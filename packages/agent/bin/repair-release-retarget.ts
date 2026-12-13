@@ -1,3 +1,4 @@
+import { isRecord } from './run-request-fields.ts';
 import {
   expectedJavascriptFiles,
   isInventorySourceEntry,
@@ -141,10 +142,6 @@ const repair = (operation: string): string => base(operation) + '/retarget';
 const archivePath = (operation: string, name: string): string => '.tmp/releases/' + operation + '/' + name;
 
 const sealed = <T extends object>(body: T): T & { digest: string } => ({ ...body, digest: sha(json(body)) });
-
-function isRecord(value: unknown): value is JsonRecord {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function keys(value: unknown, expected: readonly string[]): asserts value is JsonRecord {
   require(value &&

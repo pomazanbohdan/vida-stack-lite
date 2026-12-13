@@ -1,3 +1,4 @@
+import { isRecord } from './run-request-fields.ts';
 import { projectMappings } from './project-mapping-contract.ts';
 import { cliCommandContracts } from './cli-command-contracts.ts';
 import { installerProtectedFiles } from './cli-metadata.ts';
@@ -107,11 +108,6 @@ interface InstallEngines {
 interface InstallManifest {
   engines: InstallEngines | undefined;
   dependencyNames: string[];
-}
-
-/** @param {unknown} value @returns {value is Record<string, unknown>} */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 /** @param {unknown} value @returns {value is Record<string, string>} */

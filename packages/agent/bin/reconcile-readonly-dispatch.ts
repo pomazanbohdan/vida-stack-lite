@@ -1,3 +1,4 @@
+import { isRecord } from './run-request-fields.ts';
 import {
   createCliHostStateStore,
   closeWorkspaceDatabaseWithAdmission,
@@ -24,10 +25,6 @@ import {
 } from './read-only-dispatch-repair.ts';
 
 type ReadOnlyDispatchPlan = ReturnType<typeof planReadOnlyDispatchRepair>;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === 'string');

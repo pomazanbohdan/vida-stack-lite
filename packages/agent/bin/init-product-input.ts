@@ -1,3 +1,4 @@
+import { isRecord } from './run-request-fields.ts';
 import { isAbsolute } from 'node:path';
 import type { ZodIssue } from 'zod';
 import { productModelSchema, type ProductModelDefinition } from '../src/config/product-model.js';
@@ -31,10 +32,6 @@ export type SetupInputValidation =
       readonly reason: 'invalid_project_root' | 'invalid_model' | 'invalid_legacy_project_id_map';
       readonly issues: readonly SetupInputIssue[];
     };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function jsonPointer(path: readonly PropertyKey[]): string {
   if (path.length === 0) return '/model';

@@ -1,3 +1,4 @@
+import { isRecord } from './run-request-fields.ts';
 import { createHash } from 'node:crypto';
 import { parseDocument, isScalar, isSeq, stringify } from 'yaml';
 import { z } from 'zod';
@@ -128,10 +129,6 @@ const outputs = [
   ['templates/agent-runtime.config.template.v1.yaml', 'agent-runtime.config.v1.yaml'],
   ['templates/documentation-policy.template.v1.json', 'docs/agent-instructions/documentation-policy.v1.json'],
 ] as const;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 const digest = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex');
 const text = (data: Uint8Array): string => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data);

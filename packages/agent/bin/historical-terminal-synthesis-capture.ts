@@ -1,3 +1,4 @@
+import { isRecord } from './run-request-fields.ts';
 import {
   createCliHostStateStore,
   closeWorkspaceDatabaseWithAdmission,
@@ -121,10 +122,6 @@ type HistoricalOwnerContext = {
   receipt_binding: string;
   engine_binding: string;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function isString(value: unknown): value is string {
   return typeof value === 'string';

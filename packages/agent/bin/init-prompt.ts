@@ -1,3 +1,4 @@
+import { isRecord } from './run-request-fields.ts';
 import {
   validateSetupInput,
   type CompleteInitInput,
@@ -37,10 +38,6 @@ export type ResolveSetupInputResult =
         | 'prompt_failed';
       readonly issues: readonly SetupInputIssue[];
     };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function preservesExplicitValues(existing: unknown, completed: unknown): boolean {
   if (existing === undefined) return true;

@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { isRecord } from './run-request-fields.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, closeSync, fsyncSync, lstatSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -18,8 +19,6 @@ type RepairHandler = (argv: string[]) => Promise<Record<string, unknown>>;
 
 type ReconcileOptions = { onPhase?: (phase: string) => void };
 
-type JsonRecord = Record<string, unknown>;
-
 type CanonicalJsonDigest = typeof import('../src/contracts/public-ingress.ts').canonicalJsonDigest;
 
 type RuntimeConfig = ReturnType<typeof import('../src/config/runtime-config.ts').loadRuntimeConfig>;
@@ -29,10 +28,6 @@ const json = (value: unknown): Buffer => Buffer.from(`${JSON.stringify(value, nu
 
 function required(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(`vida repair artifacts: ${message}`);
-}
-
-function isRecord(value: unknown): value is JsonRecord {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function isString(value: unknown): value is string {

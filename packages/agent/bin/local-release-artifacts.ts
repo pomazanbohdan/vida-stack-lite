@@ -1,3 +1,4 @@
+import { isRecord } from './run-request-fields.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -152,10 +153,6 @@ export const requireRelease: ReleaseAssertion = (value, message) => {
 };
 
 export const releaseRootDefault = fileURLToPath(new URL('../../../', import.meta.url));
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !isUnknownArray(value);
-}
 
 function isUnknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value);

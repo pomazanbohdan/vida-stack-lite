@@ -1,3 +1,4 @@
+import { isRecord } from './run-request-fields.ts';
 import {
   createCliHostStateStore,
   closeWorkspaceDatabaseWithAdmission,
@@ -150,10 +151,6 @@ type PolicyEvidence = {
 };
 
 type ActiveSelectorEvidence = { readonly schema: 'ActiveRuntimeSelector/v1'; readonly payload_manifest_sha256: string };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function isCliValues(value: Record<string, string>): value is CliValues {
   return ['--mode', '--project-root', '--repair-id', '--kind', '--work-id', '--repository', '--project'].every(

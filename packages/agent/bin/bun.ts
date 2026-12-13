@@ -1,3 +1,4 @@
+import { isRecord } from './run-request-fields.ts';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -102,10 +103,6 @@ function errorCode(error: unknown): string | undefined {
   const code = errorProperty(error, 'code');
 
   return typeof code === 'string' ? code : undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function manifestRecord(value: unknown): Record<string, unknown> {

@@ -1,3 +1,4 @@
+import { isRecord } from './run-request-fields.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync,
@@ -182,10 +183,6 @@ function isCanonicalResearchRecord(value: unknown, raw: Buffer, schema: string):
     /^[a-f0-9]{64}$/.test(value.digest) &&
     raw.equals(json(value))
   );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function isString(value: unknown): value is string {

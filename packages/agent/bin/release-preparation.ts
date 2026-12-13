@@ -1,3 +1,4 @@
+import { isRecord } from './run-request-fields.ts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, renameSync } from 'node:fs';
 import path from 'node:path';
@@ -86,10 +87,6 @@ type PreparationSuccessor = Readonly<{
   commit: string;
   retirement?: NativePairRetirementGuard;
 }>;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function exactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return isRecord(value) && Object.keys(value).sort().join(',') === [...keys].sort().join(',');

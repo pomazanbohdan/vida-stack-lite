@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { isRecord } from './run-request-fields.ts';
 import {
   createCliHostStateStore,
   closeWorkspaceDatabaseWithAdmission,
@@ -150,10 +151,6 @@ function writePlan(access: SafeRepositoryAccess, repairId: string, plan: unknown
   required(bytes.length <= maxPlanBytes, 'repair plan exceeds the bounded artifact size');
   access.ensureDirectory(`.agent/work/${repairId}`, 'delivered-work continuation repair work root');
   access.writeExclusive(relative, bytes.toString('utf8'), 'delivered-work continuation repair plan');
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 type RepairBranch = 'historical_terminal_review' | 'configured_frontier';

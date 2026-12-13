@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { isRecord } from './run-request-fields.ts';
 import { developmentControllerContract } from './cli-command-contracts.ts';
 import { cliCommandEntrypoint } from './cli-metadata.ts';
 import {
@@ -83,10 +84,6 @@ type RuntimeConfigModule = Pick<
   typeof import('../src/config/runtime-config.ts'),
   'readRuntimeConfigIdentityForObservation'
 >;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function requireRuntimeConfigModule(value: unknown): asserts value is RuntimeConfigModule {
   if (!isRecord(value) || typeof value.readRuntimeConfigIdentityForObservation !== 'function')

@@ -1,3 +1,4 @@
+import { isRecord } from './run-request-fields.ts';
 import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -29,10 +30,6 @@ function sha(bytes: string | Uint8Array): string {
 
 function json(value: unknown): Buffer {
   return Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function keys(value: unknown, expected: readonly string[]): value is Record<string, unknown> {

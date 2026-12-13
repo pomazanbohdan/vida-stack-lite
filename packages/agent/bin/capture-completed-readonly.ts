@@ -1,3 +1,4 @@
+import { isRecord } from './run-request-fields.ts';
 import {
   closeWorkspaceDatabaseWithAdmission,
   createCliHostStateStore,
@@ -65,11 +66,6 @@ type CaptureRequest = {
 };
 
 type CapturedJournal = MastraSessionLedgerSnapshot;
-/** @param {unknown} value @returns {value is Record<string, unknown>} */
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 /** @param {unknown} value @returns {value is StateVersion} */
 
 function isStateVersion(value: unknown): value is StateVersion {

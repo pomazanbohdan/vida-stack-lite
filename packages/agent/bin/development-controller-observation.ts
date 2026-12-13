@@ -1,3 +1,4 @@
+import { isRecord } from './run-request-fields.ts';
 import {
   closeSync,
   existsSync,
@@ -143,11 +144,6 @@ export interface NestedObservedControllerChildInvocation {
   readonly cwd: string;
   readonly timeout?: number | undefined;
   readonly maxBuffer?: number | undefined;
-}
-
-/** @param {unknown} value */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** @param {unknown} value */

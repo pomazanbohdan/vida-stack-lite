@@ -1,3 +1,4 @@
+import { isPlainRecord as isRecord } from '../src/contracts/canonical-json-core.ts';
 import {
   createCliHostStateStore,
   closeWorkspaceDatabaseWithAdmission,
@@ -364,10 +365,6 @@ function storedPlan(access: SafeRepositoryAccess, correctionId: string): Synthes
   );
 
   return plan;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return isPlainRecord(value);
 }
 
 function isSortedProjectIds(value: unknown): value is readonly string[] {

@@ -1,3 +1,4 @@
+import { isRecord } from './run-request-fields.ts';
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -286,10 +287,6 @@ export function scanAdmittedRuntimeImports(source: string, parser: BabelParserMo
 
 function isUnknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value);
-}
-
-function isRecord(value: unknown): value is JsonRecord {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function requireString(value: JsonRecord, key: string, label: string): string {
