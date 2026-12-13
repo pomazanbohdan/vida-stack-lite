@@ -1845,7 +1845,7 @@ task evidence; they do not repeat these checks or require a new seal.
 
 Where cutover activation applies, validate the approved activation decision and its current plan, payload, selector intent and separate parity, security, assurance, rollback, DEV and UAT evidence. Check missing, rejected, stale and changed inputs, including resume. No direct selector path may bypass the decision. Integrity checks are not authenticated user observations.
 
-Declare created/modified files, exact payload destination and order, PATH/prior-install/rollback effects, repository-only items and post-install checks. Apply the Source-specific [Git order](../../../../AGENT.sidecar.md#source-package-git-policy). A failed formation is not the commit/push trigger. Changed included bytes invalidate their proof; Git metadata alone does not.
+Declare created/modified files, exact payload destination and order, PATH/prior-install/rollback effects, repository-only items and post-install checks. Apply the Source-specific [Git order](../../../../AGENT.sidecar.md#environment). A failed formation is not the commit/push trigger. Changed included bytes invalidate their proof; Git metadata alone does not.
 
 Use the installer's successful structured result for installed bytes and
 version. Confirm effective PATH once. Do not repeat these observations or add

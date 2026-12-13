@@ -60,18 +60,46 @@ interface SyntheticFileIdentity {
 function syntheticFileStats(file: string, identity: () => SyntheticFileIdentity) {
   const originalLstat = fs.lstatSync;
 
-  return spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
-    const observed = originalLstat(...args);
+  function mockLstatSync(filePath: fs.PathLike): fs.Stats;
+  function mockLstatSync(
+    filePath: fs.PathLike,
+    options?: fs.StatOptions & { bigint?: false | undefined; throwIfNoEntry?: true | undefined },
+  ): fs.Stats;
+  function mockLstatSync(
+    filePath: fs.PathLike,
+    options: fs.StatOptions & { bigint: true; throwIfNoEntry?: true | undefined },
+  ): fs.BigIntStats;
+  function mockLstatSync(
+    filePath: fs.PathLike,
+    options: fs.StatOptions & { bigint?: false | undefined; throwIfNoEntry: false },
+  ): fs.Stats | undefined;
+  function mockLstatSync(
+    filePath: fs.PathLike,
+    options: fs.StatOptions & { bigint: true; throwIfNoEntry: false },
+  ): fs.BigIntStats | undefined;
+  function mockLstatSync(
+    filePath: fs.PathLike,
+    options: fs.StatOptions & { throwIfNoEntry?: true | undefined },
+  ): fs.Stats | fs.BigIntStats;
+  function mockLstatSync(filePath: fs.PathLike, options?: fs.StatOptions): fs.Stats | fs.BigIntStats | undefined;
+  function mockLstatSync(filePath: fs.PathLike, options?: fs.StatOptions): fs.Stats | fs.BigIntStats | undefined {
+    const observed = originalLstat(filePath, options);
 
-    if (observed === undefined || args[0] !== file) return observed;
-    const exact = Object.create(observed) as typeof observed;
+    if (observed === undefined || filePath !== file) return observed;
     const current = identity();
-    const usesBigint = args[1] !== undefined && typeof args[1] === 'object' && Reflect.get(args[1], 'bigint') === true;
-    Reflect.set(exact, 'dev', usesBigint ? current.dev : Number(current.dev));
-    Reflect.set(exact, 'ino', usesBigint ? current.ino : Number(current.ino));
 
-    return exact;
-  }) as typeof fs.lstatSync);
+    if (typeof observed.dev === 'bigint') {
+      observed.dev = current.dev;
+      observed.ino = current.ino;
+    } else {
+      observed.dev = Number(current.dev);
+      observed.ino = Number(current.ino);
+    }
+
+    return observed;
+  }
+
+  return spyOn(fs, 'lstatSync').mockImplementation(mockLstatSync);
 }
 
 const largeFileIdentityA: SyntheticFileIdentity = {

@@ -258,6 +258,7 @@ function hostSnapshot(
 
 test('Tester verdicts bind only their own role, status and observed references', () => {
   const failed = JSON.stringify({ schema: 'VidaTesterVerdict/v1', status: 'fail', evidence_refs: evidenceRefs });
+
   const foreign = JSON.stringify({
     schema: 'VidaValidatorVerdict/v1',
     verdict: 'pass',

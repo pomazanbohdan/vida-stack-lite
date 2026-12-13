@@ -46,5 +46,5 @@ See the [system specification](docs/system-specification.md) for supported
 behavior, data contracts and boundaries. Keep run history and temporary status
 in work evidence, outside this guide.
 
-Use the [work item commands](docs/decisions/work-items/identity-and-types.md#локальні-команди)
+Use the [work item commands](docs/decisions/work-items/identity-and-types.md#локальні-команди-workitem)
 to read or change records for an explicit configured product.

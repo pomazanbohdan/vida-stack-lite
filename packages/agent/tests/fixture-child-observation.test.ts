@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import * as realApis from 'node:child_process';
+import type { createFixtureChildObserver } from '../tooling/fixture-child-observation.js';
 import { once } from 'node:events';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,6 +13,18 @@ const options = {
   fixtureFingerprint: 'a'.repeat(64),
   maxOutputBytes: 1024,
 };
+
+type FixtureObserverApis = ReturnType<typeof createFixtureChildObserver>['apis'];
+
+type ObjectReturningJavaScriptCall = { apply(receiver: FixtureObserverApis, args: unknown[]): object };
+
+function invokeAsJavaScript(
+  target: ObjectReturningJavaScriptCall,
+  receiver: FixtureObserverApis,
+  args: unknown[],
+): object {
+  return target.apply(receiver, args);
+}
 
 test('fixture child observer preserves decoded spawnSync output and binds the exact command', async () => {
   const module = await import('../tooling/fixture-child-observation.ts');
@@ -163,19 +176,29 @@ test('fixture child observer cannot call unread buffered streams complete', asyn
     stderr: { value: stderr },
   });
 
-  const observer = module.createFixtureChildObserver(
-    { ...realApis, spawn: (() => child) as typeof realApis.spawn },
-    options,
-  );
+  const actual = new Proxy(realApis, {
+    get(target, property) {
+      if (property === 'spawn') return () => child;
 
-  expect(observer.apis.spawn(process.execPath, ['-e', ''], { stdio: 'pipe' })).toBe(child);
-  child.emit('close', 0, null);
-  expect(stdout.readableLength).toBe(6);
-  expect(stdout.readableFlowing).toBeNull();
-  expect(observer.finish().complete).toBe(false);
-  expect(observer.finish().children[0]?.stdout.available).toBe(false);
-  stdout.destroy();
-  stderr.destroy();
+      if (property === 'spawnSync') return target['spawnSync'];
+
+      return undefined;
+    },
+  });
+
+  const observer = module.createFixtureChildObserver(actual, options);
+
+  try {
+    expect(observer.apis.spawn(process.execPath, ['-e', ''], { stdio: 'pipe' })).toBe(child);
+    child.emit('close', 0, null);
+    expect(stdout.readableLength).toBe(6);
+    expect(stdout.readableFlowing).toBeNull();
+    expect(observer.finish().complete).toBe(false);
+    expect(observer.finish().children[0]?.stdout.available).toBe(false);
+  } finally {
+    stdout.destroy();
+    stderr.destroy();
+  }
 });
 
 test('fixture child observer records explicitly requested interruption without calling it success or Killed', async () => {
@@ -212,11 +235,151 @@ test('fixture child observer records explicitly requested interruption without c
 test('fixture child observer denies unsupported direct APIs while returning their original output', async () => {
   const module = await import('../tooling/fixture-child-observation.ts');
   const observer = module.createFixtureChildObserver(realApis, options);
-  const exec: unknown = Reflect.get(observer.apis, 'execFileSync');
+  const exec = observer.apis.execFileSync;
 
-  if (typeof exec !== 'function') throw new Error('Expected unsupported API observation.');
-  const returned: unknown = Reflect.apply(exec, observer.apis, [process.execPath, ['--version'], { encoding: 'utf8' }]);
+  if (exec === undefined) throw new Error('Expected unsupported API observation.');
+  const returned: unknown = exec.call(observer.apis, process.execPath, ['--version'], { encoding: 'utf8' });
   expect(returned).toBe(process.versions.bun + '\n');
   expect(observer.finish().unsupported_calls).toBe(1);
   expect(observer.finish().complete).toBe(false);
+});
+
+test('fixture child observer preserves dynamic calls and original method receivers', async () => {
+  const module = await import('../tooling/fixture-child-observation.ts');
+  const child = realApis.spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'pipe' });
+  const childReceiver = new realApis.ChildProcess();
+  const stdout = child.stdout;
+  child.stderr?.on('data', () => {});
+  const streamReceiver = new Readable({ read() {} });
+  const nativeKill = child.kill.bind(child);
+  const closed = once(child, 'close');
+
+  let killSignal: NodeJS.Signals | number | undefined;
+  child.kill = function (signal?: NodeJS.Signals | number) {
+    if (this !== childReceiver) throw new Error('Child kill receiver changed.');
+    killSignal = signal;
+
+    return true;
+  };
+
+  const spawnCalls: unknown[][] = [];
+  const spawnSyncCalls: unknown[][] = [];
+  const unsupportedCalls: unknown[][] = [];
+  const unsupportedReturn = { identity: 'unsupported-return' };
+  const spawnSyncReturn = realApis.spawnSync(process.execPath, ['--version'], { encoding: 'buffer' });
+
+  const actual = new Proxy(realApis, {
+    get(_target, property) {
+      if (property === 'spawn')
+        return function (this: typeof realApis, ...call: unknown[]) {
+          if (this !== actual) throw new Error('Spawn receiver changed.');
+          spawnCalls.push(call);
+
+          return child;
+        };
+
+      if (property === 'spawnSync')
+        return function (this: typeof realApis, ...call: unknown[]) {
+          if (this !== actual) throw new Error('SpawnSync receiver changed.');
+          spawnSyncCalls.push(call);
+
+          return spawnSyncReturn;
+        };
+
+      if (property === 'execFileSync')
+        return function (this: typeof realApis, ...call: unknown[]) {
+          if (this !== actual) throw new Error('Unsupported API receiver changed.');
+          unsupportedCalls.push(call);
+
+          return unsupportedReturn;
+        };
+
+      return undefined;
+    },
+  });
+
+  const observer = module.createFixtureChildObserver(actual, options);
+  const marker = { identity: true };
+
+  try {
+    const spawnCall: unknown[] = [17, marker, undefined, 'extra'];
+    const returnedChild = invokeAsJavaScript(observer.apis.spawn.bind(observer.apis), observer.apis, spawnCall);
+    expect(returnedChild).toBe(child);
+    expect(spawnCalls[0]).toEqual(spawnCall);
+    expect(spawnCalls[0]).toHaveLength(spawnCall.length);
+    expect(spawnCalls[0]?.[1]).toBe(marker);
+
+    const spawnSyncCall: unknown[] = [false, marker, undefined, 'extra'];
+    const returnedSync = invokeAsJavaScript(observer.apis.spawnSync.bind(observer.apis), observer.apis, spawnSyncCall);
+    expect(returnedSync).toBe(spawnSyncReturn);
+    expect(spawnSyncCalls[0]).toEqual(spawnSyncCall);
+    expect(spawnSyncCalls[0]).toHaveLength(spawnSyncCall.length);
+    expect(spawnSyncCalls[0]?.[1]).toBe(marker);
+
+    const unsupportedCall: unknown[] = [true, marker, undefined, 'extra'];
+    const execFileSync = observer.apis.execFileSync;
+
+    if (execFileSync === undefined) throw new Error('Expected unsupported API observation.');
+
+    const returnedUnsupported = invokeAsJavaScript(execFileSync.bind(observer.apis), observer.apis, unsupportedCall);
+    expect(returnedUnsupported).toBe(unsupportedReturn);
+    expect(unsupportedCalls[0]).toEqual(unsupportedCall);
+    expect(unsupportedCalls[0]).toHaveLength(unsupportedCall.length);
+    expect(unsupportedCalls[0]?.[1]).toBe(marker);
+
+    const childEvents: unknown[][] = [];
+    childReceiver.on('fixture-event', (...args: unknown[]) => childEvents.push(args));
+    expect(child.emit.call(childReceiver, 'fixture-event', marker, undefined, 19)).toBe(true);
+    expect(childEvents).toEqual([[marker, undefined, 19]]);
+
+    expect(child.kill.call(childReceiver, 'SIGKILL')).toBe(true);
+    expect(killSignal).toBe('SIGKILL');
+
+    const streamEvents: unknown[][] = [];
+    streamReceiver.on('fixture-stream-event', (...args: unknown[]) => streamEvents.push(args));
+    expect(stdout.emit.call(streamReceiver, 'fixture-stream-event', marker, undefined, 23)).toBe(true);
+    expect(streamEvents).toEqual([[marker, undefined, 23]]);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) nativeKill.call(child, 'SIGTERM');
+    await closed;
+    streamReceiver.destroy();
+  }
+});
+
+test('fixture child observer preserves malformed spawnSync errors and forwarded arguments', async () => {
+  const module = await import('../tooling/fixture-child-observation.ts');
+  const failure = new Error('original spawnSync failure');
+  const marker = { identity: true };
+  let forwarded: unknown[] = [];
+
+  const actual = new Proxy(realApis, {
+    get(target, property) {
+      if (property === 'spawnSync')
+        return function (this: typeof realApis, ...call: unknown[]) {
+          if (this !== actual) throw new Error('SpawnSync receiver changed.');
+          forwarded = call;
+          throw failure;
+        };
+
+      if (property === 'spawn') return target['spawn'];
+
+      return undefined;
+    },
+  });
+
+  const observer = module.createFixtureChildObserver(actual, options);
+  const call: unknown[] = [false, marker, undefined, 'extra'];
+  let caught: unknown;
+
+  try {
+    invokeAsJavaScript(observer.apis.spawnSync.bind(observer.apis), observer.apis, call);
+  } catch (error) {
+    caught = error;
+  }
+
+  expect(caught).toBe(failure);
+  expect(forwarded).toEqual(call);
+  expect(forwarded).toHaveLength(call.length);
+  expect(forwarded[1]).toBe(marker);
+  expect(observer.finish().children[0]?.error_observed).toBe(true);
 });

@@ -1956,7 +1956,7 @@ function retargetArgument(
   value: unknown,
   values: Record<string, string>,
   allowedOptions: string[],
-): { key: string; value: string } {
+) {
   require(typeof key === 'string' &&
     typeof value === 'string' &&
     value.length > 0 &&

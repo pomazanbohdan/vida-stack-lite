@@ -1,4 +1,5 @@
-import Ajv2020 from 'ajv/dist/2020.js';
+import type { ValidateFunction } from 'ajv';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import componentSchema from '../../schemas/execution-catalog-component.schema.json' with { type: 'json' };
 import enablementSchema from '../../schemas/execution-catalog-enablement.schema.json' with { type: 'json' };
 import projectSchema from '../../schemas/project-configuration.schema.json' with { type: 'json' };
@@ -33,16 +34,18 @@ export type ExecutionCatalog = Readonly<{
   file_digests: Readonly<Record<string, string>>;
 }>;
 
-type SchemaValidator = ((value: unknown) => boolean) & {
-  errors?: readonly { instancePath?: string; message?: string }[] | null;
+type CatalogEnablement = {
+  meta: Record<string, unknown>;
+  enabled: Record<string, boolean>;
 };
 
-type AjvConstructor = new (options: Record<string, unknown>) => {
-  addSchema(schema: object): unknown;
-  compile(schema: object): SchemaValidator;
-};
+type CatalogValidators = Readonly<{
+  project: ValidateFunction;
+  component: ValidateFunction;
+  enablement: ValidateFunction<CatalogEnablement>;
+  routing: ValidateFunction;
+}>;
 
-const Ajv = Ajv2020 as unknown as AjvConstructor;
 const KINDS_BY_ORIGIN: readonly CatalogKind[] = CATALOG_KINDS;
 
 const KIND_SINGULAR: Readonly<Record<CatalogKind, string>> = Object.freeze({
@@ -75,29 +78,31 @@ const ENABLEMENT_PATH = '.vida/catalog/enabled.yaml';
 const ROUTING_PATH = '.vida/routing.yaml';
 const HEX_DIGEST = /^[a-f0-9]{64}$/;
 const REF_PATTERN = /^(package|custom):(role|profile|task|team|workflow)\/([a-z0-9][a-z0-9._-]{0,79})$/;
-let validators: Readonly<Record<'project' | 'component' | 'enablement' | 'routing', SchemaValidator>> | undefined;
+let validators: CatalogValidators | undefined;
 
 function fail(message: string): never {
   throw new RuntimeConfigError(message);
 }
 
-function compileValidators(): Readonly<Record<'project' | 'component' | 'enablement' | 'routing', SchemaValidator>> {
+function compileValidators(): CatalogValidators {
   if (validators !== undefined) return validators;
-  const ajv = new Ajv({ strict: true, allErrors: true, ownProperties: true });
+  const ajv = new Ajv2020({ strict: true, allErrors: true, ownProperties: true });
   ajv.addSchema(runtimeSchema);
   validators = Object.freeze({
     project: ajv.compile(projectSchema),
     component: ajv.compile(componentSchema),
-    enablement: ajv.compile(enablementSchema),
+    enablement: ajv.compile<CatalogEnablement>(enablementSchema),
     routing: ajv.compile(routingSchema),
   });
 
   return validators;
 }
 
-function assertSchema(value: unknown, schema: keyof NonNullable<typeof validators>, label: string): void {
-  const validate = compileValidators()[schema];
-
+function assertSchema<Input, Validated>(
+  value: Input,
+  validate: ValidateFunction<Validated>,
+  label: string,
+): asserts value is Input & Validated {
   if (!validate(value))
     fail(
       label +
@@ -207,26 +212,31 @@ function componentDocuments(
   const groups = asRecord(input.components, 'Catalog components');
   assertExactKeys(groups, ['package', 'custom'], 'Catalog components');
 
-  const result = {
-    package: {} as Record<CatalogKind, Record<string, unknown>>,
-    custom: {} as Record<CatalogKind, Record<string, unknown>>,
-  };
-
-  for (const origin of ['package', 'custom'] as const) {
+  function readOrigin(origin: CatalogOrigin): Record<CatalogKind, Record<string, unknown>> {
     const group = asRecord(groups[origin], origin + ' components');
     assertExactKeys(group, CATALOG_KINDS, origin + ' components');
 
-    for (const kind of KINDS_BY_ORIGIN) {
-      const document = asRecord(group[kind], origin + ' ' + kind + ' component');
-      assertSchema(document, 'component', origin + ' ' + kind + ' component');
+    function readDocument(kind: CatalogKind): Record<string, unknown> {
+      const label = origin + ' ' + kind + ' component';
+      const document = asRecord(group[kind], label);
+      assertSchema(document, compileValidators().component, label);
 
       if (document.kind !== kind || document.origin !== origin)
         fail('Component document identity does not match its manifest slot.');
-      result[origin][kind] = document;
+
+      return document;
     }
+
+    return {
+      roles: readDocument('roles'),
+      profiles: readDocument('profiles'),
+      tasks: readDocument('tasks'),
+      teams: readDocument('teams'),
+      workflows: readDocument('workflows'),
+    };
   }
 
-  return result;
+  return { package: readOrigin('package'), custom: readOrigin('custom') };
 }
 
 function registerPinnedIdentity(
@@ -272,7 +282,7 @@ function assertOriginPins(
   assertExactKeys(pins, CATALOG_KINDS, 'Catalog origin pins');
 
   for (const kind of KINDS_BY_ORIGIN)
-    assertComponentPin(origin, kind, pins[kind], documents[kind]!, digests, seenPaths, seenFileIds);
+    assertComponentPin(origin, kind, pins[kind], documents[kind], digests, seenPaths, seenFileIds);
 }
 
 function assertAuxiliaryPin(
@@ -324,7 +334,7 @@ function assertQualifiedEntries(
 
   for (const origin of ['package', 'custom'] as const) {
     for (const kind of KINDS_BY_ORIGIN) {
-      const document = documents[origin][kind]!;
+      const document = documents[origin][kind];
       const entries = asRecord(document.entries, 'Catalog entries');
 
       for (const [id, entryValue] of Object.entries(entries)) {
@@ -344,17 +354,16 @@ function assertQualifiedEntries(
 }
 
 function assertEnablement(enabledValue: unknown, refs: Set<string>): Readonly<Record<string, boolean>> {
-  assertSchema(enabledValue, 'enablement', 'Catalog enablement');
-  const enabledDoc = asRecord(enabledValue, 'Catalog enablement');
-  assertTimestamps(asRecord(enabledDoc.meta, 'Enablement metadata'), 'Enablement metadata');
-  const enabled = asRecord(enabledDoc.enabled, 'Catalog enabled map');
+  assertSchema(enabledValue, compileValidators().enablement, 'Catalog enablement');
+  assertTimestamps(enabledValue.meta, 'Enablement metadata');
+  const enabled = enabledValue.enabled;
   const actual = Object.keys(enabled).sort();
   const expected = [...refs].sort();
 
   if (actual.length !== expected.length || actual.some((ref, index) => ref !== expected[index]))
     fail('Catalog enabled map must contain exactly one switch for every component entry.');
 
-  return enabled as Record<string, boolean>;
+  return enabled;
 }
 
 function provenanceRecords(project: Record<string, unknown>): Record<string, unknown> {
@@ -374,12 +383,15 @@ function assertDerivedProvenance(
   if (!match || !refs.has(ref)) fail('Derived catalog provenance references a foreign identity.');
 
   if (ref === currentRef) fail('Catalog entry provenance cannot derive from itself.');
-  const origin = match[1] as CatalogOrigin;
-  const kind = CATALOG_KINDS.find((candidate) => KIND_SINGULAR[candidate] === match[2]);
+  const [, origin, singularKind, id] = match;
+
+  if ((origin !== 'package' && origin !== 'custom') || id === undefined)
+    fail('Derived catalog provenance references a foreign identity.');
+  const kind = CATALOG_KINDS.find((candidate) => KIND_SINGULAR[candidate] === singularKind);
 
   if (kind === undefined) fail('Derived catalog provenance references a foreign identity.');
-  const catalog = asRecord(documents[origin][kind]!.entries, 'Catalog entries');
-  const base = catalog[match[3]!];
+  const catalog = asRecord(documents[origin][kind].entries, 'Catalog entries');
+  const base = catalog[id];
 
   if (base === undefined || source.base_body_digest !== canonicalJsonDigest(base))
     fail('Derived catalog provenance does not bind its base body.');
@@ -467,7 +479,7 @@ function assertProvenance(
 
     for (const kind of KINDS_BY_ORIGIN) {
       const entries = asRecord(originMap[kind], 'Catalog provenance kind');
-      count += assertProvenanceComponent(origin, kind, documents[origin][kind]!, entries, refs, documents, derivations);
+      count += assertProvenanceComponent(origin, kind, documents[origin][kind], entries, refs, documents, derivations);
     }
   }
 
@@ -542,18 +554,22 @@ function assertRoutingClosure(
   }
 }
 
+function assertValidFileDigests(digests: Record<string, unknown>): asserts digests is Record<string, string> {
+  for (const [path, digest] of Object.entries(digests))
+    if (!validFileDigest(digest)) fail('Catalog file digest is malformed: ' + path);
+}
+
 function assertCatalogFileClosure(
   digestsValue: unknown,
   project: unknown,
   components: Record<CatalogOrigin, Record<CatalogKind, Record<string, unknown>>>,
   enablement: unknown,
   routing: unknown,
-): Record<string, unknown> {
+): Record<string, string> {
   const digests = asRecord(digestsValue, 'Catalog file digests');
   assertExactKeys(digests, fileSet(), 'Catalog file digests');
 
-  for (const [path, digest] of Object.entries(digests))
-    if (!validFileDigest(digest)) fail('Catalog file digest is malformed: ' + path);
+  assertValidFileDigests(digests);
   assertFileDigest(digests, MANIFEST_PATH, project);
   assertFileDigest(digests, ENABLEMENT_PATH, enablement);
   assertFileDigest(digests, ROUTING_PATH, routing);
@@ -570,7 +586,7 @@ export function parseExecutionCatalog(input: unknown): ExecutionCatalog {
   const captured = asRecord(snapshotRuntimeConfig(input), 'Execution catalog input');
   assertExactKeys(captured, ['project', 'routing', 'enabled', 'components', 'file_digests'], 'Execution catalog input');
   const project = snapshotRuntimeConfig(captured.project);
-  assertSchema(project, 'project', 'Project manifest');
+  assertSchema(project, compileValidators().project, 'Project manifest');
   const manifest = asRecord(project, 'Project manifest');
 
   const routing =
@@ -578,7 +594,7 @@ export function parseExecutionCatalog(input: unknown): ExecutionCatalog {
       ? parseRuntimeConfigDocument(captured.routing)
       : snapshotRuntimeConfig(captured.routing);
 
-  assertSchema(routing, 'routing', 'Execution routing');
+  assertSchema(routing, compileValidators().routing, 'Execution routing');
   const enabledValue = snapshotRuntimeConfig(captured.enabled);
   const documents = componentDocuments(captured);
   assertManifestPins(
@@ -590,7 +606,7 @@ export function parseExecutionCatalog(input: unknown): ExecutionCatalog {
   );
 
   for (const origin of ['package', 'custom'] as const)
-    for (const kind of KINDS_BY_ORIGIN) assertComponentMeta(documents[origin][kind]!, manifest, origin);
+    for (const kind of KINDS_BY_ORIGIN) assertComponentMeta(documents[origin][kind], manifest, origin);
   const knownProducts = productIds(manifest);
   const refs = assertQualifiedEntries(documents, knownProducts);
   const enabled = assertEnablement(enabledValue, refs);
@@ -603,10 +619,10 @@ export function parseExecutionCatalog(input: unknown): ExecutionCatalog {
 
   return freezeJsonValue({
     input_digest: canonicalJsonDigest(Object.entries(digests).sort(([left], [right]) => left.localeCompare(right))),
-    project,
+    project: manifest,
     routing: asRecord(routing, 'Execution routing document'),
     enabled,
     components: documents,
     file_digests: digests,
-  }) as ExecutionCatalog;
+  });
 }

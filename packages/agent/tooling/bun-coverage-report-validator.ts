@@ -3,11 +3,16 @@ import {
   historicalInventoryChildId,
   historicalReferenceJUnit,
   parseHistoricalReference,
-  type PublishedBaselineReference,
 } from './published-baseline-reference.js';
 import coverageApi from 'istanbul-lib-coverage';
+import z from 'zod';
 import { validateIstanbulFileCoverage as validateFileCoverage } from './coverage-counters.js';
-import { cliCoverageChildMaps, focusedCliCoverage, type CliCoverageContext } from './coverage-cli-child.ts';
+import {
+  cliCoverageChildMaps,
+  focusedCliCoverage,
+  type CliCoverageContext,
+  type CliCoverageManifest,
+} from './coverage-cli-child.ts';
 import {
   decodeCoverageShardInvocations,
   decodeCoverageShardPlan,
@@ -52,6 +57,7 @@ import {
   parseInstrumentedSourceDigests,
   readInstrumentedArtifact,
 } from './coverage-instrumented-sources.ts';
+import { isRecord as isObject } from '../src/contracts/forward-controller-values.ts';
 
 type CoverageSummaryData = import('istanbul-lib-coverage').CoverageSummaryData;
 
@@ -94,52 +100,6 @@ type RunManifest = {
   shard_temporary_root?: unknown;
 };
 
-type CoverageReportCommon = {
-  published_reference?: PublishedBaselineReference;
-  run_id: string;
-  manifest_path: string;
-  manifest_sha256: string;
-  runtime_executable_sha256: string;
-  sources: Digest[];
-  tests: string[];
-  test_selection: import('./bun-coverage-evidence.ts').CoverageInputs['test_selection'];
-  test_inputs: Digest[];
-  tool_inputs: Digest[];
-  module_inputs: Digest[];
-  execution_scope: unknown;
-  active_argv: unknown;
-  source_maps: Record<string, FileCoverageData>;
-  source_fingerprint: string;
-  test_fingerprint: string;
-  tool_fingerprint: string;
-  shards: Array<{
-    shard_id: string;
-    status: number | null;
-    signal: string | null;
-    error: string | null;
-    unknown: boolean;
-  }>;
-  processes: ProcessReceipt[];
-};
-
-type CoverageReport =
-  | (CoverageReportCommon & { schema: 'VidaBunCoverageReport/v1'; coverage: Record<string, FileCoverageData> })
-  | (Omit<CoverageReportCommon, 'published_reference' | 'test_selection'> & {
-      schema: 'VidaBunCoverageReport/v2';
-      published_reference?: never;
-      test_selection: Omit<CoverageReportCommon['test_selection'], 'mode'> & { mode: 'full-current-test-set' };
-    })
-  | (Omit<CoverageReportCommon, 'published_reference'> & {
-      schema: 'VidaBunFocusedCoverageDiagnostic/v1';
-      published_reference?: never;
-      qualification_scope: 'focused-diagnostic';
-      full_qualification: false;
-      frozen_budget_qualification: 'pending';
-      function_coverage_kind: 'function-entry-binary';
-      metrics: unknown[];
-      coverage: Record<string, FileCoverageData>;
-    });
-
 type SelectionMode = 'current' | 'published-baseline-bun-native';
 
 type CoverageOptions = { requireFullCoverage?: boolean; reportBytes?: Uint8Array; testSelectionMode?: SelectionMode };
@@ -153,6 +113,8 @@ type InputProjections = Awaited<ReturnType<typeof qualityInputProjections>>;
 type DecodedReport = Record<string, unknown> & {
   schema: 'VidaBunCoverageReport/v1' | 'VidaBunCoverageReport/v2' | 'VidaBunFocusedCoverageDiagnostic/v1';
   run_id: string;
+  manifest_path: string;
+  manifest_sha256: string;
   runtime_executable_sha256: string;
   sources: unknown[];
   tests: unknown[];
@@ -160,7 +122,6 @@ type DecodedReport = Record<string, unknown> & {
   tool_inputs: unknown[];
   shards: unknown[];
   processes: unknown[];
-  coverage?: Record<string, unknown>;
 };
 
 type DecodedManifest = Record<string, unknown> &
@@ -171,10 +132,15 @@ type DecodedManifest = Record<string, unknown> &
 
 type CoverageRun = Awaited<ReturnType<typeof readCoverageRun>>;
 
+type ValidatedCoverageReport = DecodedReport & {
+  source_maps: Record<string, FileCoverageData>;
+  shards: z.infer<typeof reportShardsSchema>;
+};
+
 type CoverageResult = {
-  report: CoverageReport;
+  report: ValidatedCoverageReport;
   report_sha256: string;
-  manifest: RunManifest;
+  manifest: DecodedManifest;
   inputs: CoverageInputs;
   maintained_sources: Digest[];
   tests: string[];
@@ -188,6 +154,37 @@ type CoverageResult = {
 };
 
 type CoverageResultWithInputs = CoverageResult & { input_projections: InputProjections };
+
+const stringSchema = z.string();
+const booleanSchema = z.boolean();
+const numberSchema = z.number();
+const stringArraySchema = z.array(stringSchema);
+const unknownArraySchema = z.array(z.unknown());
+const runIdSchema = z.string().regex(/^[0-9a-f-]{36}$/u);
+const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/u);
+
+const reportShardsSchema = z.array(
+  z.object({
+    shard_id: stringSchema,
+    status: numberSchema.nullable(),
+    signal: stringSchema.nullable(),
+    error: stringSchema.nullable(),
+    unknown: booleanSchema,
+  }),
+);
+
+const publishedExecutionValuesSchema = z.object({
+  env_file: stringSchema,
+  config: stringSchema,
+  randomize: booleanSchema,
+  seed: numberSchema,
+  env_expansion: booleanSchema,
+  telemetry: booleanSchema,
+  published_preload: stringSchema,
+  active_preload: stringSchema,
+  instrumentation_note: stringSchema,
+  counter_trust_scope: stringSchema,
+});
 
 const { createCoverageMap } = coverageApi;
 const metricNames = ['functions', 'lines', 'statements', 'branches'] as const;
@@ -240,9 +237,9 @@ function requireSameTestSelection(actual: unknown, expected: unknown) {
 }
 
 function record(value: unknown, label: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(`Invalid record: ${label}`);
+  if (!isObject(value)) throw new Error(`Invalid record: ${label}`);
 
-  return value as Record<string, unknown>;
+  return value;
 }
 
 function requireFull(
@@ -264,19 +261,17 @@ function requireFull(
 }
 
 function isRunManifest(value: unknown): value is DecodedManifest {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const manifest = value as Record<string, unknown>;
+  if (!isObject(value)) return false;
 
   return (
-    (manifest.schema === 'VidaBunCoverageRun/v1' ||
-      manifest.schema === 'VidaBunCoverageRun/v2' ||
-      manifest.schema === 'VidaBunCoverageRun/v3') &&
-    typeof manifest.run_id === 'string' &&
-    typeof manifest.snapshot_directory === 'string' &&
-    Array.isArray(manifest.sources) &&
-    typeof manifest.source_maps === 'object' &&
-    manifest.source_maps !== null &&
-    typeof manifest.runtime_executable_sha256 === 'string'
+    (value.schema === 'VidaBunCoverageRun/v1' ||
+      value.schema === 'VidaBunCoverageRun/v2' ||
+      value.schema === 'VidaBunCoverageRun/v3') &&
+    stringSchema.safeParse(value.run_id).success &&
+    stringSchema.safeParse(value.snapshot_directory).success &&
+    Array.isArray(value.sources) &&
+    (isObject(value.source_maps) || Array.isArray(value.source_maps)) &&
+    stringSchema.safeParse(value.runtime_executable_sha256).success
   );
 }
 
@@ -293,25 +288,45 @@ function readCoverageReport(reportPath: string, reportBytes?: Uint8Array, allowF
 
 function decodeCoverageReport(value: unknown, allowFocused = false) {
   const report = record(value, 'coverage report');
-  const focused = report.schema === 'VidaBunFocusedCoverageDiagnostic/v1';
+  const schema = report.schema;
+  const focused = schema === 'VidaBunFocusedCoverageDiagnostic/v1';
+  const runId = runIdSchema.safeParse(report.run_id);
+  const manifestPath = stringSchema.safeParse(report.manifest_path);
+  const manifestSha256 = sha256Schema.safeParse(report.manifest_sha256);
+  const runtimeExecutableSha256 = stringSchema.safeParse(report.runtime_executable_sha256);
 
   if (allowFocused && !focused) throw new Error('Expected the focused diagnostic schema.');
 
   if (
-    (report.schema !== 'VidaBunCoverageReport/v1' &&
-      report.schema !== 'VidaBunCoverageReport/v2' &&
-      (!focused || !allowFocused)) ||
-    typeof report.run_id !== 'string' ||
-    !/^[0-9a-f-]{36}$/u.test(report.run_id) ||
-    typeof report.runtime_executable_sha256 !== 'string'
+    (schema !== 'VidaBunCoverageReport/v1' && schema !== 'VidaBunCoverageReport/v2' && (!focused || !allowFocused)) ||
+    !runId.success ||
+    !manifestPath.success ||
+    !manifestSha256.success ||
+    !runtimeExecutableSha256.success
   )
     throw new Error('Coverage report schema or run identity is invalid.');
 
-  for (const key of ['sources', 'tests', 'test_inputs', 'tool_inputs', 'shards', 'processes'])
-    if (!Array.isArray(report[key])) throw new Error(`Coverage report ${key} are missing.`);
+  const sourceRows = unknownArraySchema.safeParse(report.sources);
+  const testRows = unknownArraySchema.safeParse(report.tests);
+  const testInputRows = unknownArraySchema.safeParse(report.test_inputs);
+  const toolInputRows = unknownArraySchema.safeParse(report.tool_inputs);
+  const shardRows = unknownArraySchema.safeParse(report.shards);
+  const processRows = unknownArraySchema.safeParse(report.processes);
+
+  if (!sourceRows.success) throw new Error('Coverage report sources are missing.');
+
+  if (!testRows.success) throw new Error('Coverage report tests are missing.');
+
+  if (!testInputRows.success) throw new Error('Coverage report test_inputs are missing.');
+
+  if (!toolInputRows.success) throw new Error('Coverage report tool_inputs are missing.');
+
+  if (!shardRows.success) throw new Error('Coverage report shards are missing.');
+
+  if (!processRows.success) throw new Error('Coverage report processes are missing.');
   let coverage: Record<string, unknown> | undefined;
 
-  if (report.schema === 'VidaBunCoverageReport/v1' || focused) {
+  if (schema === 'VidaBunCoverageReport/v1' || focused) {
     coverage = record(report.coverage, 'coverage report counters');
   } else {
     if (Object.hasOwn(report, 'coverage')) throw new Error('Aggregate counters are forbidden in coverage report v2.');
@@ -323,7 +338,22 @@ function decodeCoverageReport(value: unknown, allowFocused = false) {
       throw new Error('Coverage report v2 contains unknown or missing fields.');
   }
 
-  return { report: report as DecodedReport, coverage };
+  const decodedReport: DecodedReport = {
+    ...report,
+    schema,
+    run_id: runId.data,
+    manifest_path: manifestPath.data,
+    manifest_sha256: manifestSha256.data,
+    runtime_executable_sha256: runtimeExecutableSha256.data,
+    sources: sourceRows.data,
+    tests: testRows.data,
+    test_inputs: testInputRows.data,
+    tool_inputs: toolInputRows.data,
+    shards: shardRows.data,
+    processes: processRows.data,
+  };
+
+  return { report: decodedReport, coverage };
 }
 
 function coverageRunPath(report: Pick<DecodedReport, 'schema' | 'run_id'>, ...parts: string[]): string {
@@ -451,21 +481,31 @@ async function historicalSnapshotInputs(
   const sources = readDigests(manifest.sources, 'sources');
   const testInputs = readDigests(manifest.test_inputs, 'test inputs');
   const toolInputs = readDigests(manifest.tool_inputs, 'tool inputs');
-  const tests = manifest.tests;
+  const tests = stringArray(manifest.tests, 'tests');
   const rawSelection = manifest.test_selection;
 
   if (canonicalTestSelection(rawSelection) === null) throw new Error('Historical coverage test selection is invalid.');
   const selection = record(rawSelection, 'test selection');
+  const selectionTests = stringArray(selection.tests, 'test selection');
 
-  if (
-    !Array.isArray(tests) ||
-    !tests.every((entry) => typeof entry === 'string') ||
-    selection.mode !== 'published-baseline-bun-native' ||
-    !Array.isArray(selection.tests) ||
-    !selection.tests.every((entry) => typeof entry === 'string') ||
-    JSON.stringify(selection.tests) !== JSON.stringify(tests)
-  )
+  const selectionKeys = [
+    'mode',
+    'tests',
+    'baseline_ref',
+    'package_script',
+    'native_runner',
+    'published_contract_inputs',
+    'published_fixture',
+    'published_execution',
+  ];
+
+  if (selection.mode !== 'published-baseline-bun-native' || JSON.stringify(selectionTests) !== JSON.stringify(tests))
     throw new Error('Historical coverage test selection is invalid.');
+
+  const parsedSelection: CoverageInputs['test_selection'] = {
+    mode: 'published-baseline-bun-native',
+    tests: selectionTests,
+  };
 
   const parsedFixture =
     selection.published_fixture === undefined ? undefined : parsePublishedFixtureIdentity(selection.published_fixture);
@@ -475,15 +515,139 @@ async function historicalSnapshotInputs(
       ? undefined
       : readDigests(selection.published_contract_inputs, 'published contract inputs');
 
-  const parsedSelection = {
-    ...selection,
-    mode: 'published-baseline-bun-native' as const,
-    tests: selection.tests,
-  };
+  const baselineRef = selection.baseline_ref;
+  const packageScript = selection.package_script;
+  const nativeRunner = selection.native_runner;
 
-  if (parsedFixture) Object.assign(parsedSelection, { published_fixture: parsedFixture });
+  if (baselineRef !== undefined) {
+    const parsedBaselineRef = stringSchema.safeParse(baselineRef);
 
-  if (parsedContractInputs) Object.assign(parsedSelection, { published_contract_inputs: parsedContractInputs });
+    if (!parsedBaselineRef.success) throw new Error('Historical coverage test selection is invalid.');
+    parsedSelection.baseline_ref = parsedBaselineRef.data;
+  }
+
+  if (packageScript !== undefined) {
+    const parsedPackageScript = stringSchema.safeParse(packageScript);
+
+    if (!parsedPackageScript.success) throw new Error('Historical coverage test selection is invalid.');
+    parsedSelection.package_script = parsedPackageScript.data;
+  }
+
+  if (nativeRunner !== undefined) {
+    const parsedNativeRunner = stringSchema.safeParse(nativeRunner);
+
+    if (!parsedNativeRunner.success) throw new Error('Historical coverage test selection is invalid.');
+    parsedSelection.native_runner = parsedNativeRunner.data;
+  }
+
+  if (parsedFixture) parsedSelection.published_fixture = parsedFixture;
+
+  if (parsedContractInputs) parsedSelection.published_contract_inputs = parsedContractInputs;
+
+  if (selection.published_execution !== undefined) {
+    const execution = record(selection.published_execution, 'published execution');
+
+    const executionKeys = [
+      'argv',
+      'published_argv',
+      'env_file',
+      'env',
+      'config',
+      'randomize',
+      'seed',
+      'env_expansion',
+      'telemetry',
+      'published_preload',
+      'active_preload',
+      'instrumentation_note',
+      'counter_trust_scope',
+    ];
+
+    const argv = stringArray(execution.argv, 'published execution argv');
+    const publishedArgv = stringArray(execution.published_argv, 'published execution argv');
+    const rawEnvironment = record(execution.env, 'published execution environment');
+    const environment: Record<string, string> = {};
+
+    for (const [key, entry] of Object.entries(rawEnvironment)) {
+      const parsedEntry = stringSchema.safeParse(entry);
+
+      if (!parsedEntry.success) throw new Error('Historical coverage published execution is malformed.');
+      Object.defineProperty(environment, key, {
+        value: parsedEntry.data,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    }
+
+    const parsedExecutionValues = publishedExecutionValuesSchema.safeParse({
+      env_file: execution.env_file,
+      config: execution.config,
+      randomize: execution.randomize,
+      seed: execution.seed,
+      env_expansion: execution.env_expansion,
+      telemetry: execution.telemetry,
+      published_preload: execution.published_preload,
+      active_preload: execution.active_preload,
+      instrumentation_note: execution.instrumentation_note,
+      counter_trust_scope: execution.counter_trust_scope,
+    });
+
+    if (!parsedExecutionValues.success) throw new Error('Historical coverage published execution is malformed.');
+
+    const parsedExecution: NonNullable<CoverageInputs['test_selection']['published_execution']> = {
+      argv,
+      published_argv: publishedArgv,
+      env_file: parsedExecutionValues.data.env_file,
+      env: environment,
+      config: parsedExecutionValues.data.config,
+      randomize: parsedExecutionValues.data.randomize,
+      seed: parsedExecutionValues.data.seed,
+      env_expansion: parsedExecutionValues.data.env_expansion,
+      telemetry: parsedExecutionValues.data.telemetry,
+      published_preload: parsedExecutionValues.data.published_preload,
+      active_preload: parsedExecutionValues.data.active_preload,
+      instrumentation_note: parsedExecutionValues.data.instrumentation_note,
+      counter_trust_scope: parsedExecutionValues.data.counter_trust_scope,
+    };
+
+    for (const [key, entry] of Object.entries(execution)) {
+      if (executionKeys.includes(key)) continue;
+      Object.defineProperty(parsedExecution, key, {
+        value: entry,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    }
+
+    parsedSelection.published_execution = parsedExecution;
+  }
+
+  for (const [key, entry] of Object.entries(selection)) {
+    if (selectionKeys.includes(key)) continue;
+    Object.defineProperty(parsedSelection, key, { value: entry, enumerable: true, configurable: true, writable: true });
+  }
+
+  const parsedFingerprints = z
+    .object({
+      source_fingerprint: sha256Schema,
+      test_fingerprint: sha256Schema,
+      tool_fingerprint: sha256Schema,
+    })
+    .safeParse({
+      source_fingerprint: manifest.source_fingerprint,
+      test_fingerprint: manifest.test_fingerprint,
+      tool_fingerprint: manifest.tool_fingerprint,
+    });
+
+  if (!parsedFingerprints.success) throw new Error('Historical coverage input fingerprints are invalid.');
+
+  const {
+    source_fingerprint: sourceFingerprint,
+    test_fingerprint: testFingerprint,
+    tool_fingerprint: toolFingerprint,
+  } = parsedFingerprints.data;
 
   const sourceJson = canonicalJson(sources);
   const toolJson = canonicalJson(toolInputs);
@@ -491,9 +655,9 @@ async function historicalSnapshotInputs(
   if (
     sourceJson === undefined ||
     toolJson === undefined ||
-    manifest.source_fingerprint !== sha256(sourceJson) ||
-    manifest.test_fingerprint !== testSelectionFingerprint(parsedSelection, testInputs) ||
-    manifest.tool_fingerprint !== sha256(toolJson)
+    sourceFingerprint !== sha256(sourceJson) ||
+    testFingerprint !== testSelectionFingerprint(parsedSelection, testInputs) ||
+    toolFingerprint !== sha256(toolJson)
   )
     throw new Error('Historical coverage input fingerprints are invalid.');
   const expectedModules = capturedModuleInputs({ sources, test_inputs: testInputs, tool_inputs: toolInputs });
@@ -542,16 +706,27 @@ async function historicalSnapshotInputs(
 
   return {
     sources,
-    source_fingerprint: manifest.source_fingerprint as string,
-    tests: tests as string[],
-    test_selection: parsedSelection as CoverageInputs['test_selection'],
+    source_fingerprint: sourceFingerprint,
+    tests,
+    test_selection: parsedSelection,
     test_inputs: testInputs,
-    test_fingerprint: manifest.test_fingerprint as string,
+    test_fingerprint: testFingerprint,
     tool_inputs: toolInputs,
-    tool_fingerprint: manifest.tool_fingerprint as string,
+    tool_fingerprint: toolFingerprint,
     module_inputs: expectedModules,
     input_bytes: inputBytes,
   };
+}
+
+function matchesSourceMaps(
+  observed: unknown,
+  expected: Record<string, FileCoverageData>,
+): observed is Record<string, FileCoverageData> {
+  return isObject(observed) && JSON.stringify(observed) === JSON.stringify(expected);
+}
+
+function assertReportShards(shards: readonly unknown[]): asserts shards is z.infer<typeof reportShardsSchema> {
+  if (!reportShardsSchema.safeParse(shards).success) throw new Error('Coverage shard terminal receipt is malformed.');
 }
 
 function validatedCoverageSummary(
@@ -562,10 +737,11 @@ function validatedCoverageSummary(
 ) {
   const { maps: sourceMaps, code } = expectedSourceInstrumentation(root, current);
   validateInstrumentedArtifacts(root, run, current, code);
+  const reportedSourceMaps = run.report.source_maps;
 
   if (
     JSON.stringify(run.manifest.source_maps) !== JSON.stringify(sourceMaps) ||
-    JSON.stringify(run.report.source_maps) !== JSON.stringify(sourceMaps)
+    !matchesSourceMaps(reportedSourceMaps, sourceMaps)
   )
     throw new Error('Coverage initialization maps do not match pinned Istanbul output.');
   const merged = mergeProcessCoverage(root, run.report, run.manifest, current, sourceMaps, run.runtimeExecutableSha256);
@@ -573,7 +749,7 @@ function validatedCoverageSummary(
   if (
     run.manifest.schema === 'VidaBunCoverageRun/v3' &&
     run.report.schema !== 'VidaBunCoverageReport/v2' &&
-    JSON.stringify(merged.toJSON()) !== JSON.stringify(run.report.coverage)
+    JSON.stringify(merged.toJSON()) !== JSON.stringify(run.coverage)
   )
     throw new Error('Final counters do not equal the checked global shard merge.');
   const summary = merged.getCoverageSummary().toJSON();
@@ -584,7 +760,7 @@ function validatedCoverageSummary(
 
   if (requireFullCoverage) requireCompleteCoverage(current, summary, perFile);
 
-  return { summary, perFile, sourceMaps, coverage: merged.toJSON() };
+  return { summary, perFile, sourceMaps, reportedSourceMaps, coverage: merged.toJSON() };
 }
 
 function requireCompleteCoverage(
@@ -778,10 +954,11 @@ function inputDigests(current: CoverageInputs): Map<string, string> {
 }
 
 function stringArray(value: unknown, label: string): string[] {
-  if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string'))
-    throw new Error(`Coverage ${label} are malformed.`);
+  const result = stringArraySchema.safeParse(value);
 
-  return value as string[];
+  if (!result.success) throw new Error(`Coverage ${label} are malformed.`);
+
+  return result.data;
 }
 
 function verifyLoadedIdentity(
@@ -805,11 +982,8 @@ function verifyLoadedIdentity(
   const expectedArgv = shardInvocation?.argv ?? manifest.active_argv;
 
   const serialScope =
-    manifest.schema === 'VidaBunCoverageRun/v2' &&
-    typeof manifest.execution_scope === 'object' &&
-    manifest.execution_scope !== null &&
-    !Array.isArray(manifest.execution_scope)
-      ? (manifest.execution_scope as Record<string, unknown>)
+    manifest.schema === 'VidaBunCoverageRun/v2' && isObject(manifest.execution_scope)
+      ? manifest.execution_scope
       : undefined;
 
   if (
@@ -1157,13 +1331,28 @@ function mergeProcessCoverage(
   const receiptNames = new Set<string>();
   const receiptPids = new Set<number>();
 
+  const cliManifest: CliCoverageManifest = {
+    schema: manifest.schema,
+    run_id: manifest.run_id,
+    sources: current.sources,
+    tests: current.tests,
+    test_selection: current.test_selection,
+    source_fingerprint: current.source_fingerprint,
+    test_fingerprint: current.test_fingerprint,
+    tool_fingerprint: current.tool_fingerprint,
+    runtime_executable_sha256: manifest.runtime_executable_sha256,
+    module_inputs: current.module_inputs,
+    tool_inputs: current.tool_inputs,
+    execution_scope: manifest.execution_scope,
+  };
+
   const cliContext: CliCoverageContext | undefined =
     manifest.schema === 'VidaBunCoverageRun/v2' && current.test_selection.mode === 'focused-diagnostic'
       ? {
           root,
           snapshot: path.join(root, manifest.snapshot_directory),
           directory: path.join(root, coverageRunPath(report, 'processes')),
-          manifest: manifest as RunManifest,
+          manifest: cliManifest,
           manifest_sha256: String(report.manifest_sha256),
         }
       : undefined;
@@ -1212,7 +1401,7 @@ function mergeProcessCoverage(
   if (JSON.stringify(mergedPaths) !== JSON.stringify(expectedPaths))
     throw new Error('Merged coverage source cardinality differs.');
 
-  if (JSON.stringify(merged.toJSON()) !== JSON.stringify(report.coverage))
+  if (JSON.stringify(merged.toJSON()) !== JSON.stringify(record(report.coverage, 'coverage report counters')))
     throw new Error('Final counters do not equal merged process counters.');
 
   return merged;
@@ -1312,21 +1501,23 @@ async function validateCoverageReportInternal(
     }
   }
 
-  const { summary, perFile, sourceMaps, coverage } = validatedCoverageSummary(
+  const { summary, perFile, sourceMaps, reportedSourceMaps, coverage } = validatedCoverageSummary(
     root,
     run,
     current,
     options.requireFullCoverage ?? true,
   );
 
+  const shards = run.report.shards;
+  assertReportShards(shards);
+
   const result = {
-    // Full provenance, snapshot, map and counter validation precedes these trusted views.
-    report: run.report as CoverageReport,
+    report: { ...run.report, source_maps: reportedSourceMaps, shards },
     report_sha256: run.reportSha256,
-    manifest: run.manifest as RunManifest,
+    manifest: run.manifest,
     inputs: current,
     maintained_sources: current.sources,
-    tests: run.report.tests as string[],
+    tests: current.tests,
     processes: run.report.processes.length,
     totals: summary,
     files: perFile,

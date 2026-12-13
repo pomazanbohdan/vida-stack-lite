@@ -6,6 +6,17 @@ import {
   validateCoverageLocations,
   type CoverageFileLocationsLike,
 } from '../tooling/coverage-math.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
+
+type DecodedCoverageLocations = {
+  statementMap: Record<string, unknown>;
+  fnMap: Record<string, unknown>;
+  branchMap: Record<string, unknown>;
+};
+
+function isDecodedCoverageLocations(value: unknown): value is DecodedCoverageLocations {
+  return isRecord(value) && isRecord(value.statementMap) && isRecord(value.fnMap) && isRecord(value.branchMap);
+}
 
 test('exact full coverage preserves the zero-branch denominator rule', () => {
   assert.doesNotThrow(() =>
@@ -116,7 +127,10 @@ test('implicit if arm is accepted only with its exact Source-bound canonical bra
   const file = 'src/implicit-else.ts';
   const source = 'export function compute(flag: boolean): number { if (flag) return 1; return 2; }\n';
   const canonical = instrumentSource(file, source).fileCoverage;
-  const decoded = JSON.parse(JSON.stringify(canonical)) as typeof canonical;
+  const parsedDecoded: unknown = JSON.parse(JSON.stringify(canonical));
+
+  if (!isDecodedCoverageLocations(parsedDecoded)) throw new Error('Decoded canonical coverage is invalid.');
+  const decoded = parsedDecoded;
   assert.throws(() => validateCoverageLocations(file, source, decoded), /Invalid source position/u);
   assert.doesNotThrow(() => validateCoverageLocations(file, source, decoded, canonical.branchMap));
   const forged = structuredClone(decoded);
