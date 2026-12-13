@@ -282,6 +282,7 @@ const admittedHostDatabases = new WeakSet<Database>();
 const children: import('node:child_process').ChildProcess[] = [];
 const producerRoots: string[] = [];
 const failedProducerRoots = new Set<string>();
+// SAFETY: structuredClone deep-clones the runtime value unchanged; DeepMutable<T> only relaxes readonly modifiers, so the clone introduces no shape change.
 const clone = <T>(value: T): DeepMutable<T> => structuredClone(value) as DeepMutable<T>;
 
 type RecoveryJournalState = {
@@ -4602,6 +4603,7 @@ test('task-source policy denials preserve preparation and queued retries preserv
       // Deliberately violate the provider's static return contract at its runtime
       // trust boundary; Host must reject the actual malformed bytes/shape.
 
+      // SAFETY: deliberate contract-violating fixture; Host must reject the malformed decision at its runtime trust boundary.
       return invalidDecisions[mode](allowed) as PolicyDecision;
     },
   );
@@ -16122,6 +16124,7 @@ test('HostState database guard distinguishes adjacent synthetic large inode iden
   const originalLstat = nodeFs.lstatSync;
   let inode = 9_007_199_254_740_992n;
 
+  // SAFETY: spy delegates to the original lstatSync and only synthesizes stats for the targeted path; the overloaded signature cannot express the synthetic return.
   const observed = spyOn(nodeFs, 'lstatSync').mockImplementation(((...args: Parameters<typeof nodeFs.lstatSync>) => {
     const actual = Reflect.apply(originalLstat, nodeFs, args);
 
@@ -16173,6 +16176,7 @@ test.each([
 
     const originalLstat = nodeFs.lstatSync;
 
+    // SAFETY: spy delegates to the original lstatSync and only synthesizes stats for the targeted path; the overloaded signature cannot express the synthetic return.
     const observed = spyOn(nodeFs, 'lstatSync').mockImplementation(((...args: Parameters<typeof nodeFs.lstatSync>) => {
       const actual = Reflect.apply(originalLstat, nodeFs, args);
 

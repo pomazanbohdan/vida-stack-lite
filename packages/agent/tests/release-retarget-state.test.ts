@@ -29,7 +29,7 @@ import { Database } from 'bun:sqlite';
 import { createDeflateRaw } from 'node:zlib';
 import { afterEach, spyOn, test as baseTest } from 'bun:test';
 import * as safeFilesystem from '@openclaw/fs-safe/root';
-import type JSZipConstructor from 'jszip';
+import JSZip from 'jszip';
 import { pinnedEnvironment, readPin } from '../bin/bun.ts';
 import { discoveryResourceIdentity } from '../bin/standalone-resources.ts';
 import {
@@ -91,6 +91,7 @@ import {
   recordCIDeliveryRequest,
   encodeCIDeliveryResult,
   validateCIDeliveryObservation,
+  validateCIDeliveryRequest,
   verifyCIDeliveryEvidence,
   nativeDeliveryChecks,
   downloadGitHubCIDelivery,
@@ -308,6 +309,32 @@ function isFixtureRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function fixtureJSONRecord(text: string, message: string): Record<string, unknown> {
+  const value: unknown = JSON.parse(text);
+
+  if (!isFixtureRecord(value)) throw new Error(message);
+
+  return value;
+}
+
+function invokeFixtureFunction(target: unknown, receiver: unknown, args: unknown[]): unknown {
+  if (typeof target !== 'function') throw new Error('fixture call target is not callable');
+
+  const result: unknown = Reflect.apply(target, receiver, args);
+
+  return result;
+}
+
+type FixtureLstatResult = { ino: number | bigint; isSymbolicLink: () => boolean };
+
+function isFixtureLstatResult(value: unknown): value is FixtureLstatResult {
+  return (
+    isFixtureRecord(value) &&
+    (typeof value.ino === 'number' || typeof value.ino === 'bigint') &&
+    typeof value.isSymbolicLink === 'function'
+  );
+}
+
 function isArchiveReader(
   value: unknown,
 ): value is Pick<typeof import('@openclaw/fs-safe/archive'), 'readArchiveEntry'> {
@@ -328,6 +355,161 @@ function fixtureRecord(value: unknown): value is Record<string, unknown> {
 
 const obj = (root: string, file: string): Record<string, unknown> =>
   typedFixtureIO(read(root, file).toString('utf8'), fixtureRecord);
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return isFixtureRecord(value) && Object.values(value).every((entry) => typeof entry === 'string');
+}
+
+function hasFixtureKeys(value: Record<string, unknown>, required: readonly string[], optional: readonly string[] = []) {
+  const keys = Object.keys(value);
+  const allowed = new Set([...required, ...optional]);
+
+  return required.every((key) => Object.hasOwn(value, key)) && keys.every((key) => allowed.has(key));
+}
+
+function isCIRequest(value: unknown): value is CIDeliveryRequest {
+  try {
+    validateCIDeliveryRequest(value);
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isCandidateAsset(value: unknown): value is CIDeliveryCandidate['manifest']['asset'] {
+  return (
+    isFixtureRecord(value) &&
+    hasFixtureKeys(value, ['file', 'bytes', 'sha256']) &&
+    typeof value.file === 'string' &&
+    typeof value.bytes === 'number' &&
+    typeof value.sha256 === 'string'
+  );
+}
+
+function isCandidateManifest(value: unknown): value is CIDeliveryCandidate['manifest'] {
+  if (
+    !isFixtureRecord(value) ||
+    !hasFixtureKeys(value, ['schema', 'version', 'pin', 'target', 'inputs', 'payloadId', 'asset'])
+  )
+    return false;
+
+  return (
+    typeof value.schema === 'string' &&
+    typeof value.version === 'string' &&
+    typeof value.pin === 'string' &&
+    typeof value.target === 'string' &&
+    typeof value.payloadId === 'string' &&
+    Array.isArray(value.inputs) &&
+    value.inputs.every(
+      (input: unknown) =>
+        isFixtureRecord(input) &&
+        hasFixtureKeys(input, ['path', 'bytes', 'sha256']) &&
+        typeof input.path === 'string' &&
+        typeof input.bytes === 'number' &&
+        typeof input.sha256 === 'string',
+    ) &&
+    isCandidateAsset(value.asset)
+  );
+}
+
+function isPackMetadata(value: unknown): value is CIDeliveryCandidate['pack_metadata'] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (entry: unknown) =>
+        isFixtureRecord(entry) &&
+        typeof entry.filename === 'string' &&
+        Array.isArray(entry.files) &&
+        entry.files.every(
+          (file: unknown) => isFixtureRecord(file) && typeof file.path === 'string' && typeof file.size === 'number',
+        ) &&
+        (entry.name === undefined || typeof entry.name === 'string') &&
+        (entry.version === undefined || typeof entry.version === 'string'),
+    )
+  );
+}
+
+function isCandidate(value: unknown): value is CIDeliveryCandidate {
+  return (
+    isFixtureRecord(value) &&
+    hasFixtureKeys(
+      value,
+      ['operation_id', 'version', 'source_binding', 'pack_metadata', 'archive_sha256', 'manifest_sha256', 'manifest'],
+      ['candidate_digest', 'asset'],
+    ) &&
+    (!Object.hasOwn(value, 'candidate_digest') || typeof value.candidate_digest === 'string') &&
+    (!Object.hasOwn(value, 'asset') || isCandidateAsset(value.asset)) &&
+    typeof value.operation_id === 'string' &&
+    typeof value.version === 'string' &&
+    typeof value.source_binding === 'string' &&
+    typeof value.archive_sha256 === 'string' &&
+    typeof value.manifest_sha256 === 'string' &&
+    isCandidateManifest(value.manifest) &&
+    isPackMetadata(value.pack_metadata)
+  );
+}
+
+function requireCIRequest(value: unknown): CIDeliveryRequest {
+  validateCIDeliveryRequest(value);
+
+  return value;
+}
+
+function requireCandidate(value: unknown): CIDeliveryCandidate {
+  if (!isCandidate(value)) throw new Error('fixture CI candidate is malformed');
+
+  return value;
+}
+
+function candidateManifest(value: unknown): CIDeliveryCandidate['manifest'] {
+  if (!isCandidateManifest(value)) throw new Error('fixture candidate manifest is malformed');
+
+  return value;
+}
+
+function packMetadata(value: unknown): CIDeliveryCandidate['pack_metadata'] {
+  if (!isPackMetadata(value)) throw new Error('fixture pack metadata is malformed');
+
+  return value;
+}
+
+function isFormationResult(value: unknown): value is { schema: string; targets: unknown[] } {
+  return isFixtureRecord(value) && typeof value.schema === 'string' && Array.isArray(value.targets);
+}
+
+function requireFormationResult(value: unknown): { schema: string; targets: unknown[] } {
+  if (!isFormationResult(value)) throw new Error('fixture formation result is malformed');
+
+  return value;
+}
+
+type NativePairIssueResult = {
+  linux: CIDeliveryRequest;
+  windows: CIDeliveryRequest;
+  publication_admission: string;
+  publication_inputs: { source_commit: string; request: string; request_linux: string; publish: boolean };
+};
+
+function isNativePairIssueResult(value: unknown): value is NativePairIssueResult {
+  return (
+    isFixtureRecord(value) &&
+    isCIRequest(value.linux) &&
+    isCIRequest(value.windows) &&
+    typeof value.publication_admission === 'string' &&
+    isFixtureRecord(value.publication_inputs) &&
+    typeof value.publication_inputs.source_commit === 'string' &&
+    typeof value.publication_inputs.request === 'string' &&
+    typeof value.publication_inputs.request_linux === 'string' &&
+    typeof value.publication_inputs.publish === 'boolean'
+  );
+}
+
+function requireNativePairIssueResult(value: unknown): NativePairIssueResult {
+  if (!isNativePairIssueResult(value)) throw new Error('fixture native pair issue result is malformed');
+
+  return value;
+}
 
 test('release state accepts supported JSON data and preserves its persisted representation', () => {
   const state = { schema: 'VidaLocalReleaseState/v1', operation_id: operation, version, status: 'running' };
@@ -1022,6 +1204,7 @@ function nativeCandidateForRequest(request: CIDeliveryRequest, archive: Buffer):
 }
 
 function malformedObservation(value: unknown): CIDeliveryObservation {
+  // SAFETY: intentionally fabricates malformed observations, including non-objects, for validators that must reject them.
   return value as CIDeliveryObservation;
 }
 
@@ -1114,16 +1297,21 @@ test('packed source verification rejects a missing or non-file manifest and chan
 
 function isCommandReceipt(value: unknown): value is CommandReceipt {
   if (typeof value !== 'object' || value === null) return false;
-  const receipt = value as Partial<CommandReceipt>;
+  const command: unknown = Reflect.get(value, 'command');
+  const args: unknown = Reflect.get(value, 'args');
+  const elapsedMs: unknown = Reflect.get(value, 'elapsed_ms');
+  const stdout: unknown = Reflect.get(value, 'stdout');
+  const stderr: unknown = Reflect.get(value, 'stderr');
+  const code: unknown = Reflect.get(value, 'code');
+  const signal: unknown = Reflect.get(value, 'signal');
 
   return (
-    typeof receipt.command === 'string' &&
-    Array.isArray(receipt.args) &&
-    Number.isFinite(receipt.elapsed_ms) &&
-    typeof receipt.stdout === 'string' &&
-    typeof receipt.stderr === 'string' &&
-    ((Number.isInteger(receipt.code) && receipt.signal === null) ||
-      (receipt.code === null && typeof receipt.signal === 'string' && receipt.signal.length > 0))
+    typeof command === 'string' &&
+    Array.isArray(args) &&
+    Number.isFinite(elapsedMs) &&
+    typeof stdout === 'string' &&
+    typeof stderr === 'string' &&
+    ((Number.isInteger(code) && signal === null) || (code === null && typeof signal === 'string' && signal.length > 0))
   );
 }
 
@@ -2154,12 +2342,6 @@ test('CI SDK proof binds the real Bun archive and replays one legacy beforeimage
       manifest_sha256: sha(expected),
     };
 
-    const archiveEntry = createRequire(path.join(packageSource, 'packages/agent/package.json')).resolve(
-      '@openclaw/fs-safe/archive',
-    );
-
-    const JSZip = createRequire(archiveEntry)('jszip') as typeof JSZipConstructor;
-
     const members = {
       'candidate.json': Buffer.from('{}'),
       [`vida-agent-${version}.tgz`]: Buffer.from('native archive'),
@@ -2280,11 +2462,6 @@ test('CI SDK proof binds the real Bun archive and replays one legacy beforeimage
 test('CI producer ZIP extracts only the exact bounded member set', async () => {
   const root = path.resolve(process.env.VIDA_CI_READER_ROOT ?? path.resolve(import.meta.dir, '../../..'));
 
-  const archiveEntry = createRequire(path.join(root, 'packages/agent/package.json')).resolve(
-    '@openclaw/fs-safe/archive',
-  );
-
-  const JSZip = createRequire(archiveEntry)('jszip') as typeof JSZipConstructor;
   const value = await fixture();
   const request = requestForCI({ ...value.input, context: ciContext, target: 'bun-windows-x64' });
   const installer = read(root, 'packages/agent/tooling/install-windows.ps1');
@@ -2351,6 +2528,7 @@ test('CI producer ZIP extracts only the exact bounded member set', async () => {
 
         let changed = false;
 
+        // SAFETY: spy delegates to the original readFileSync and only alters the targeted path; the overloaded signature cannot express the synthetic return.
         const readSpy = spyOn(nodeFs, 'readFileSync').mockImplementation(((
           ...args: Parameters<typeof nodeFs.readFileSync>
         ) => {
@@ -2386,13 +2564,6 @@ test('CI producer ZIP extracts only the exact bounded member set', async () => {
 test('CI ZIP executable member bound rejects a compressed member above the archive limit', async () => {
   const root = path.resolve(process.env.VIDA_CI_READER_ROOT ?? path.resolve(import.meta.dir, '../../..'));
 
-  const archiveEntry = createRequire(path.join(root, 'packages/agent/package.json')).resolve(
-    '@openclaw/fs-safe/archive',
-  );
-
-  const zipRequire = createRequire(archiveEntry);
-  const JSZip = zipRequire('jszip') as typeof JSZipConstructor;
-  const crc32 = zipRequire('jszip/lib/crc32') as (data: Buffer, previous?: number) => number;
   const value = await fixture();
   const request = requestForCI({ ...value.input, context: ciContext, target: 'bun-windows-x64' });
   const name = 'vida-agent-bun-windows-x64.exe';
@@ -2403,7 +2574,7 @@ test('CI ZIP executable member bound rejects a compressed member above the archi
   async function* payload() {
     for (let remaining = size; remaining > 0; remaining -= chunk.length) {
       const part = chunk.subarray(0, Math.min(remaining, chunk.length));
-      crc = crc32(part, crc);
+      crc = Bun.hash.crc32(part, crc);
       yield part;
     }
   }
@@ -2507,11 +2678,6 @@ test('CI public observer rejects duplicate physical ZIP names before accepting r
       'GAP-VIDA-CI-DELIVERY-001: reader fixture must retain current Source metadata and exact lock',
     );
 
-  const archiveModule = createRequire(path.join(readerRoot, 'packages/agent/package.json')).resolve(
-    '@openclaw/fs-safe/archive',
-  );
-
-  const JSZip = createRequire(archiveModule)('jszip') as typeof JSZipConstructor;
   const value = await fixture();
   const request = requestForCI({ ...value.input, context: ciContext, target: 'bun-windows-x64' });
   const workflow = Buffer.from('inert workflow definition');
@@ -2645,25 +2811,7 @@ test('provider-bound formation ZIP returns candidate only after the actual run a
     dependency_cache: dependencyCacheFixture(),
   });
 
-  const archiveEntry = createRequire(path.join(repositoryRoot, 'packages/agent/package.json')).resolve(
-    '@openclaw/fs-safe/archive',
-  );
-
-  const JSZip = createRequire(archiveEntry)('jszip') as typeof JSZipConstructor;
-
-  const observe = (
-    ciEvidence as unknown as {
-      observeGitHubCIDeliveryWithCandidate: (options: {
-        root: string;
-        request: CIDeliveryRequest;
-        profile: typeof data.profile;
-        run_id: string;
-        run_attempt: number;
-        artifact_id: string;
-        transport_path: string;
-      }) => Promise<{ candidate: CIDeliveryCandidate; observation: { result_bytes: Buffer }; archive_bytes: Buffer }>;
-    }
-  ).observeGitHubCIDeliveryWithCandidate;
+  const observe = ciEvidence.observeGitHubCIDeliveryWithCandidate;
 
   assert.equal(typeof observe, 'function');
   const originalFetch = globalThis.fetch;
@@ -3054,7 +3202,11 @@ test('retarget observation sweep refuses parent replacement before returning', (
   const reader = spyOn(nodeFs, 'lstatSync').mockImplementation(
     new Proxy(original, {
       apply(target, receiver, args: unknown[]) {
-        const stat = Reflect.apply(target, receiver, args) as nodeFs.Stats | nodeFs.BigIntStats | undefined;
+        const result = invokeFixtureFunction(target, receiver, args);
+
+        if (result !== undefined && !isFixtureLstatResult(result))
+          throw new Error('fixture lstat returned an invalid stat record');
+        const stat = result;
 
         if (
           args[0] !== parent ||
@@ -3102,7 +3254,11 @@ test('retarget expected absence still checks every ancestor of the path', () => 
         if (args[0] === present) linked = true;
 
         if (args[0] === absent) linked = false;
-        const stat = Reflect.apply(target, receiver, args) as nodeFs.Stats | nodeFs.BigIntStats | undefined;
+        const result = invokeFixtureFunction(target, receiver, args);
+
+        if (result !== undefined && !isFixtureLstatResult(result))
+          throw new Error('fixture lstat returned an invalid stat record');
+        const stat = result;
 
         if (stat && args[0] === folder && linked) stat.isSymbolicLink = () => true;
 
@@ -3147,7 +3303,7 @@ test('retarget inventory refuses a replacement descriptor before reading its byt
       apply(target, receiver, args: unknown[]) {
         if (args[0] === replacedDescriptor) replacementReads++;
 
-        return Reflect.apply(target, receiver, args) as number;
+        return invokeFixtureFunction(target, receiver, args);
       },
     }),
   );
@@ -3337,7 +3493,7 @@ test('release Source scan rejects a same-content replacement during file capture
   const witness = spyOn(nodeFs, 'readFileSync').mockImplementation(
     new Proxy(originalRead, {
       apply(target, receiver: unknown, args: unknown[]) {
-        const bytes: unknown = Reflect.apply(target, receiver, args);
+        const bytes: unknown = invokeFixtureFunction(target, receiver, args);
 
         if (!replaced && typeof args[0] === 'string' && path.resolve(args[0]) === file && Buffer.isBuffer(bytes)) {
           renameSync(file, path.join(root, 'old-input.ts'));
@@ -3485,24 +3641,14 @@ for (const bundle of pairBundles) {
 
 for (const bundle of pairBundles) {
   test('release CLI issues the native dispatch pair for ' + bundle, async () => {
-    const main = (
-      releaseLocal as unknown as {
-        main: (
-          args: string[],
-          root: string,
-        ) => Promise<{
-          linux: CIDeliveryRequest;
-          windows: CIDeliveryRequest;
-          publication_admission: string;
-          publication_inputs: { source_commit: string; request: string; request_linux: string; publish: boolean };
-        }>;
-      }
-    ).main;
-
     const value = await nativePairFixture(fixtureConfigForBundle(bundle));
     assert.equal(readRuntimeConfigIdentityForObservation(value.root).bundle, bundle);
     const commit = commitFixture(value.root);
-    const pair = await main(['--issue-native-pair', operation, commit], value.root);
+
+    const pair = requireNativePairIssueResult(
+      await releaseLocal.main(['--issue-native-pair', operation, commit], value.root),
+    );
+
     assert.equal(pair.linux.schema, 'VidaCIDeliveryRequest/v1');
     assert.equal(pair.windows.schema, 'VidaCIDeliveryRequest/v1');
     assert.equal(pair.linux.target, 'bun-linux-x64');
@@ -3533,11 +3679,7 @@ test('release CLI rejects foreign repository, bundle and missing project without
   const sourceRoot = path.resolve(import.meta.dir, '../../..');
   const config = read(sourceRoot, 'agent-runtime.config.v1.yaml').toString('utf8');
 
-  const main = (
-    releaseLocal as unknown as {
-      main: (args: string[], root: string) => Promise<{ linux: CIDeliveryRequest; windows: CIDeliveryRequest }>;
-    }
-  ).main;
+  const main = releaseLocal.main;
 
   const invalidConfigs = [
     config.replace('repository_id: vida-agent', 'repository_id: foreign'),
@@ -3564,14 +3706,7 @@ test('release CLI rejects foreign repository, bundle and missing project without
 });
 
 test('approved native pair ignores dirty WIP and untracked files and resumes only matching requests', async () => {
-  const issueApprovedNativePair = (
-    ciEvidence as unknown as {
-      issueApprovedNativePair: (input: { root: string; operation: string; commit: string }) => Promise<{
-        linux: CIDeliveryRequest;
-        windows: CIDeliveryRequest;
-      }>;
-    }
-  ).issueApprovedNativePair;
+  const issueApprovedNativePair = ciEvidence.issueApprovedNativePair;
 
   const value = await nativePairFixture();
   const commit = commitFixture(value.root);
@@ -3697,7 +3832,7 @@ test('owned committed Source binds canonical inputs and reads every materialized
 
         if (typeof file === 'string' && file.includes('vida-committed-source-')) directReads.push(file);
 
-        return Reflect.apply(target, receiver, args) as Buffer | string;
+        return invokeFixtureFunction(target, receiver, args);
       },
     }),
   );
@@ -3746,7 +3881,7 @@ test('owned native pair Source rejects byte drift and preserves a substituted pa
           alteredInstaller = true;
         }
 
-        return Reflect.apply(target, receiver, args) as void;
+        return invokeFixtureFunction(target, receiver, args);
       },
     }),
   );
@@ -3777,7 +3912,11 @@ test('owned native pair Source rejects byte drift and preserves a substituted pa
     const open = spyOn(nodeFs, 'openSync').mockImplementation(
       new Proxy(originalOpen, {
         apply(target, receiver, args: unknown[]) {
-          const descriptor = Reflect.apply(target, receiver, args) as number;
+          const result = invokeFixtureFunction(target, receiver, args);
+
+          if (typeof result !== 'number' || !Number.isInteger(result) || result < 0)
+            throw new Error('fixture open returned an invalid descriptor');
+          const descriptor = result;
           selected = args[0] === file ? descriptor : undefined;
 
           return descriptor;
@@ -3788,7 +3927,11 @@ test('owned native pair Source rejects byte drift and preserves a substituted pa
     const read = spyOn(nodeFs, 'readSync').mockImplementation(
       new Proxy(originalRead, {
         apply(target, receiver, args: unknown[]) {
-          const count = Reflect.apply(target, receiver, args) as number;
+          const result = invokeFixtureFunction(target, receiver, args);
+
+          if (typeof result !== 'number' || !Number.isInteger(result) || result < 0)
+            throw new Error('fixture read returned an invalid byte count');
+          const count = result;
           const [, buffer, offset] = args;
 
           if (args[0] === selected && count > 0 && Buffer.isBuffer(buffer) && typeof offset === 'number') {
@@ -3868,14 +4011,7 @@ test('approved native pair refuses earlier requests for the same operation befor
 });
 
 test('approved native pair rejects a different commit with the same Source digest and a tampered seal', async () => {
-  const issueApprovedNativePair = (
-    ciEvidence as unknown as {
-      issueApprovedNativePair: (input: { root: string; operation: string; commit: string }) => Promise<{
-        linux: CIDeliveryRequest;
-        windows: CIDeliveryRequest;
-      }>;
-    }
-  ).issueApprovedNativePair;
+  const issueApprovedNativePair = ciEvidence.issueApprovedNativePair;
 
   const value = await nativePairFixture();
   const commit = commitFixture(value.root);
@@ -3908,21 +4044,14 @@ test('approved native pair rejects a different commit with the same Source diges
 });
 
 test('approved native pair rejects a committed manifest version differing from the pending journal', async () => {
-  const issueApprovedNativePair = (
-    ciEvidence as unknown as {
-      issueApprovedNativePair: (input: { root: string; operation: string; commit: string }) => Promise<{
-        linux: CIDeliveryRequest;
-        windows: CIDeliveryRequest;
-      }>;
-    }
-  ).issueApprovedNativePair;
+  const issueApprovedNativePair = ciEvidence.issueApprovedNativePair;
 
   const value = await nativePairFixture();
 
-  const manifest = JSON.parse(read(value.root, 'packages/agent/package.json').toString('utf8')) as Record<
-    string,
-    unknown
-  >;
+  const manifest = fixtureJSONRecord(
+    read(value.root, 'packages/agent/package.json').toString('utf8'),
+    'native pair fixture manifest is malformed',
+  );
 
   manifest.version = '0.1.3';
   write(value.root, 'packages/agent/package.json', manifest);
@@ -3935,14 +4064,7 @@ test('approved native pair rejects a committed manifest version differing from t
 });
 
 test('approved native pair rejects unsafe committed Source entries', async () => {
-  const issueApprovedNativePair = (
-    ciEvidence as unknown as {
-      issueApprovedNativePair: (input: { root: string; operation: string; commit: string }) => Promise<{
-        linux: CIDeliveryRequest;
-        windows: CIDeliveryRequest;
-      }>;
-    }
-  ).issueApprovedNativePair;
+  const issueApprovedNativePair = ciEvidence.issueApprovedNativePair;
 
   const value = await nativePairFixture();
   fixtureGit(value.root, ['init', '-q', '-b', 'main']);
@@ -3975,10 +4097,10 @@ test('committed release recipe binds the exact pre-version commit and expected f
   assert.equal(result.recipe.manifest_path, 'packages/agent/package.json');
   assert.equal(result.source_binding, releaseSourceBinding(value.root).source_binding);
 
-  const manifest = JSON.parse(read(value.root, 'packages/agent/package.json').toString('utf8')) as Record<
-    string,
-    unknown
-  >;
+  const manifest = fixtureJSONRecord(
+    read(value.root, 'packages/agent/package.json').toString('utf8'),
+    'native pair fixture manifest is malformed',
+  );
 
   manifest.version = '0.1.3';
   write(value.root, 'packages/agent/package.json', manifest);
@@ -4199,11 +4321,7 @@ test('sealed native pair stage and observe refuse drifted selection before any p
   const commit = commitFixture(value.root);
   const pair = await ciEvidence.issueApprovedNativePair({ ...value.input, commit });
 
-  const main = (
-    releaseLocal as unknown as {
-      main: (args: string[], root: string) => Promise<unknown>;
-    }
-  ).main;
+  const main = releaseLocal.main;
 
   const stageArgs = [
     '--stage-observe-native-pair',
@@ -4292,7 +4410,6 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
 
   const archiveReader: unknown = await import(readerEntry);
   assert.ok(isArchiveReader(archiveReader), 'qualified archive reader is unavailable');
-  const JSZip = createRequire(readerEntry)('jszip') as typeof JSZipConstructor;
   const { commit, pair } = value;
   const committedBinding = pair.linux.source_binding;
   const sdkManifest = sdkCompatibilityManifest({ root: path.join(value.root, 'packages/agent') }).bytes;
@@ -4355,10 +4472,10 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
       operation_id: operation,
       version,
       source_binding: committedBinding,
-      pack_metadata: descriptor.pack_metadata as CIDeliveryCandidate['pack_metadata'],
+      pack_metadata: packMetadata(descriptor.pack_metadata),
       archive_sha256: sha(item.bytes),
       manifest_sha256: sha(manifestBytes),
-      manifest: JSON.parse(manifestBytes.toString()) as CIDeliveryCandidate['manifest'],
+      manifest: candidateManifest(JSON.parse(manifestBytes.toString())),
     };
 
     const request = requests[target];
@@ -4463,11 +4580,7 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
     throw Error('Unexpected provider fixture request');
   });
 
-  const main = (
-    releaseLocal as unknown as {
-      main: (args: string[], root: string) => Promise<{ schema: string; targets: unknown[] }>;
-    }
-  ).main;
+  const main = releaseLocal.main;
 
   try {
     const stageArgs = [
@@ -4484,7 +4597,7 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
     assert.equal(existsSync(path.join(value.root, folder + '/retarget')), false);
     assert.equal(existsSync(path.join(value.root, '.tmp/ci-retarget', operation)), false);
     write(value.root, sealPath, sealedBytes);
-    const formed = (await main(stageArgs, value.root)) as { schema: string; targets: unknown[] };
+    const formed = requireFormationResult(await main(stageArgs, value.root));
     assert.equal(formed.schema, 'VidaLocalReleaseFormation/v2');
     assert.equal(formed.targets.length, 2);
     const sdkIntake = read(value.root, folder + '/ci-sdk-intake.json');
@@ -4498,9 +4611,7 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
     assert.equal(existsSync(path.join(value.root, '.vida/project.yaml')), false);
     assert.notEqual(releaseSourceBinding(value.root).source_binding, committedBinding);
 
-    const observed = (await main(['--observe-native-pair', ...stageArgs.slice(1, -1)], value.root)) as {
-      schema: string;
-    };
+    const observed: unknown = await main(['--observe-native-pair', ...stageArgs.slice(1, -1)], value.root);
 
     assert.deepEqual(observed, formed);
     assert.deepEqual(read(value.root, 'packages/agent/package.json'), workingManifest);
@@ -4723,14 +4834,16 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'handoff')
     });
 
     try {
-      const owner = (await import(
-        pathToFileURL(path.join(root, 'tooling/agent/release-local.ts')).href
-      )) as typeof releaseLocal;
+      const ownerValue: unknown = await import(pathToFileURL(path.join(root, 'tooling/agent/release-local.ts')).href);
 
-      await assert.rejects(
-        owner.main(['--operation', operation]),
-        /Terminal npm pack custody differs from the retargeted beforeimage/,
-      );
+      if (!isFixtureRecord(ownerValue)) throw new Error('fixture release owner module is malformed');
+      const ownerMain: unknown = Reflect.get(ownerValue, 'main');
+
+      if (typeof ownerMain !== 'function') throw new Error('fixture release owner has no main entrypoint');
+
+      await assert.rejects(async () => {
+        await invokeFixtureFunction(ownerMain, ownerValue, [['--operation', operation]]);
+      }, /Terminal npm pack custody differs from the retargeted beforeimage/);
       assert.equal(spawns, 0);
       assert.deepEqual(read(root, `${folder}/release.json`), journal);
       const after = new Database(path.join(root, '.vida/work/workspace.v1.sqlite'), { readonly: true });
@@ -5029,7 +5142,6 @@ async function withPairProvider(
 
   const reader: unknown = await import(readerEntry);
   assert.ok(isArchiveReader(reader));
-  const JSZip = createRequire(readerEntry)('jszip') as typeof JSZipConstructor;
   const { commit, pair } = value;
   const partialBase = `${folder}/publication-qualification/123-2`;
 
@@ -5117,7 +5229,7 @@ async function withPairProvider(
             { kind: 'tar', maxBytes: 8 * 1024 * 1024 },
           );
 
-    const manifestValue = JSON.parse(manifest.toString()) as CIDeliveryCandidate['manifest'];
+    const manifestValue = candidateManifest(JSON.parse(manifest.toString()));
 
     const asset =
       'asset' in item
@@ -5132,7 +5244,7 @@ async function withPairProvider(
       operation_id: operation,
       version,
       source_binding: request.source_binding,
-      pack_metadata: descriptor.pack_metadata as CIDeliveryCandidate['pack_metadata'],
+      pack_metadata: packMetadata(descriptor.pack_metadata),
       archive_sha256: sha(item.bytes),
       manifest_sha256: sha(manifest),
       manifest: manifestValue,
@@ -5636,6 +5748,7 @@ async function withPairProvider(
         let changed = false;
         let swapped: Buffer | undefined;
 
+        // SAFETY: spy delegates to the original readFileSync and only alters the targeted path; the overloaded signature cannot express the synthetic return.
         const readSpy = spyOn(nodeFs, 'readFileSync').mockImplementation(((
           ...args: Parameters<typeof nodeFs.readFileSync>
         ) => {
@@ -5711,6 +5824,7 @@ async function withPairProvider(
         const originalRead = nodeFs.readFileSync;
         const reads = new Map<string, number>();
 
+        // SAFETY: spy delegates to the original readFileSync and only alters the targeted path; the overloaded signature cannot express the synthetic return.
         const readSpy = spyOn(nodeFs, 'readFileSync').mockImplementation(((
           ...args: Parameters<typeof nodeFs.readFileSync>
         ) => {
@@ -5760,6 +5874,7 @@ async function withPairProvider(
             const evidenceBytes = readFileSync(evidencePath);
             let injected = false;
 
+            // SAFETY: spy delegates to the original readFileSync and only alters the targeted path; the overloaded signature cannot express the synthetic return.
             const witness = spyOn(nodeFs, 'readFileSync').mockImplementation(((
               ...readArgs: Parameters<typeof nodeFs.readFileSync>
             ) => {
@@ -6319,18 +6434,21 @@ async function withPairProvider(
                 currentRuntimeCodeDigest: '2'.repeat(64),
               };
 
-              const previous = { schema: 'ScopedSourceSnapshot/v1', entries: [], digest: request.oldRuntimeCodeDigest };
-              const next = { schema: 'ScopedSourceSnapshot/v1', entries: [], digest: request.currentRuntimeCodeDigest };
+              const previous: sourceSnapshots.ScopedSourceSnapshot = {
+                schema: 'ScopedSourceSnapshot/v1',
+                entries: [],
+                digest: request.oldRuntimeCodeDigest,
+              };
+
+              const next: ReturnType<typeof sourceSnapshots.snapshotRuntimePackageSources> = {
+                schema: 'ScopedSourceSnapshot/v1',
+                entries: [],
+                digest: request.currentRuntimeCodeDigest,
+              };
+
               let manifestRead = 0;
-              snapshot.mockImplementation(
-                () =>
-                  (manifestRead++ % 2 === 0 ? previous : next) as ReturnType<
-                    typeof sourceSnapshots.snapshotRuntimeManifestSources
-                  >,
-              );
-              installedSnapshot.mockReturnValue(
-                next as ReturnType<typeof sourceSnapshots.snapshotRuntimePackageSources>,
-              );
+              snapshot.mockImplementation(() => (manifestRead++ % 2 === 0 ? previous : next));
+              installedSnapshot.mockReturnValue(next);
               const access = requireSafeRepositoryAccess(value.root);
 
               const verify = () =>
@@ -6850,6 +6968,7 @@ test(
       const original = nodeFs.lstatSync;
       let changed = false;
 
+      // SAFETY: spy delegates to the original lstatSync and only synthesizes stats for the targeted path; the overloaded signature cannot express the synthetic return.
       const hook = spyOn(nodeFs, 'lstatSync').mockImplementation(((...args: Parameters<typeof nodeFs.lstatSync>) => {
         if (!changed && String(args[0]) === target) {
           changed = true;
@@ -6892,7 +7011,7 @@ test(
           apply(target, receiver, args: unknown[]) {
             if (typeof args[0] === 'string' && path.resolve(args[0]) === archive) rawArchiveReads++;
 
-            return Reflect.apply(target, receiver, args) as Buffer | string;
+            return invokeFixtureFunction(target, receiver, args);
           },
         }),
       );
@@ -7020,6 +7139,7 @@ test(
           };
         });
 
+        // SAFETY: spy delegates to the original lstatSync and only synthesizes stats for the targeted path; the overloaded signature cannot express the synthetic return.
         const hook = spyOn(nodeFs, 'lstatSync').mockImplementation(((...args: Parameters<typeof nodeFs.lstatSync>) => {
           if (!changed && String(args[0]) === target) {
             changed = true;
@@ -8088,7 +8208,8 @@ test('closed producer observation accepts failed overall run only with successfu
       data.profile.required_checks = ['native-build'];
       data.profile.github.steps = [{ id: 'native-build', name: 'native-build' }];
       data.profile.github.job = 'native-linux-x64';
-      delete (data.profile.github as { artifact_hosts?: string[] }).artifact_hosts;
+
+      if (data.profile.github) Reflect.deleteProperty(data.profile.github, 'artifact_hosts');
 
       const job = {
         ...data.job,
@@ -8247,11 +8368,6 @@ test('publisher observation binds exact attempt job and receipt artifact', async
   const value = await fixture();
   const request = requestForCI({ ...value.input, context: ciContext, target: 'bun-windows-x64' });
 
-  const archiveModule = createRequire(path.join(root, 'packages/agent/package.json')).resolve(
-    '@openclaw/fs-safe/archive',
-  );
-
-  const JSZip = createRequire(archiveModule)('jszip') as typeof JSZipConstructor;
   const receipt = Buffer.from('{"receipt":"fixture"}\n');
   const zip = await new JSZip().file('receipt.json', receipt).generateAsync({ type: 'nodebuffer' });
   const data = githubTransportFixture(request, zip);
@@ -8506,7 +8622,12 @@ function captureTargetFixtureInputs(root: string) {
   for (const file of standaloneBuildInputInventory(path.join(root, 'packages/agent')))
     buildInputs.set(file, read(root, 'packages/agent/' + file));
   const readMember = (file: string) => buildInputs.get(file) ?? read(root, 'packages/agent/' + file);
-  const manifest = JSON.parse(readMember('package.json').toString('utf8')) as object;
+
+  const manifest = fixtureJSONRecord(
+    readMember('package.json').toString('utf8'),
+    'captured package manifest is malformed',
+  );
+
   const inputs = [...buildInputs].map(([file, bytes]) => ({ path: file, bytes: bytes.length, sha256: sha(bytes) }));
 
   const members: Record<string, Buffer | string> = { 'package/package.json': json(manifest) };
@@ -8876,7 +8997,6 @@ test('the approved pair stages provider-bound targets before retarget and format
 
   const archiveReader: unknown = await import(readerEntry);
   assert.ok(isArchiveReader(archiveReader), 'qualified archive reader is unavailable');
-  const JSZip = createRequire(readerEntry)('jszip') as typeof JSZipConstructor;
   const workflow = read(value.root, '.github/workflows/agent-native-delivery.yml');
   const commit = 'a'.repeat(40);
 
@@ -8922,10 +9042,10 @@ test('the approved pair stages provider-bound targets before retarget and format
       operation_id: operation,
       version,
       source_binding: releaseSourceBinding(value.root).source_binding,
-      pack_metadata: descriptor.pack_metadata as CIDeliveryCandidate['pack_metadata'],
+      pack_metadata: packMetadata(descriptor.pack_metadata),
       archive_sha256: sha(item.bytes),
       manifest_sha256: sha(manifestBytes),
-      manifest: JSON.parse(manifestBytes.toString()) as CIDeliveryCandidate['manifest'],
+      manifest: candidateManifest(JSON.parse(manifestBytes.toString())),
     };
 
     const request = requestForCI({ ...value.input, context: ciContext, target });
@@ -8974,21 +9094,7 @@ test('the approved pair stages provider-bound targets before retarget and format
     selected.push({ request_id: request.request_id, artifact_id: artifactId, transport_path: transport });
   }
 
-  const stageAndObserve = (
-    releaseAssurance as unknown as {
-      stageApprovedGitHubFormationPair: (args: {
-        root: string;
-        operation: string;
-        version: string;
-        source_commit: string;
-        run_id: string;
-        run_attempt: number;
-        linux: (typeof selected)[number];
-        windows: (typeof selected)[number];
-        actor: string;
-      }) => Promise<{ schema: string; targets: unknown[] }>;
-    }
-  ).stageApprovedGitHubFormationPair;
+  const stageAndObserve = releaseAssurance.stageApprovedGitHubFormationPair;
 
   assert.equal(typeof stageAndObserve, 'function');
   const previousFetch = globalThis.fetch;
@@ -9034,12 +9140,12 @@ test('the approved pair stages provider-bound targets before retarget and format
     cpSync(value.root, mismatchRoot, { recursive: true });
     const first = selected[0]!;
     const forgedZip = await new JSZip().loadAsync(read(mismatchRoot, first.transport_path));
-    const forgedCandidate = JSON.parse(await forgedZip.file('candidate.json')!.async('string')) as CIDeliveryCandidate;
+    const forgedCandidate = requireCandidate(JSON.parse(await forgedZip.file('candidate.json')!.async('string')));
     forgedCandidate.manifest.payloadId = 'b'.repeat(64);
 
-    const request = JSON.parse(
-      read(mismatchRoot, folder + '/ci/' + first.request_id + '/request.json').toString(),
-    ) as CIDeliveryRequest;
+    const request = requireCIRequest(
+      JSON.parse(read(mismatchRoot, folder + '/ci/' + first.request_id + '/request.json').toString()),
+    );
 
     const forgedResult = encodeCIDeliveryResult({
       request,
@@ -9081,23 +9187,25 @@ test('the approved pair stages provider-bound targets before retarget and format
     assert.equal(existsSync(path.join(retainedRoot, '.agent/work/agent-local-release/formed.json')), false);
     assert.deepEqual(read(retainedRoot, pending), before);
 
-    const formed = (await releaseLocal.main(
-      [
-        '--stage-observe-native-pair',
-        operation,
-        commit,
-        '123',
-        '1',
-        selected[0]!.request_id,
-        selected[0]!.artifact_id,
-        selected[0]!.transport_path,
-        selected[1]!.request_id,
-        selected[1]!.artifact_id,
-        selected[1]!.transport_path,
-        'isolated fixture controller',
-      ],
-      value.root,
-    )) as { schema: string; targets: unknown[] };
+    const formed = requireFormationResult(
+      await releaseLocal.main(
+        [
+          '--stage-observe-native-pair',
+          operation,
+          commit,
+          '123',
+          '1',
+          selected[0]!.request_id,
+          selected[0]!.artifact_id,
+          selected[0]!.transport_path,
+          selected[1]!.request_id,
+          selected[1]!.artifact_id,
+          selected[1]!.transport_path,
+          'isolated fixture controller',
+        ],
+        value.root,
+      ),
+    );
 
     assert.equal(formed.schema, 'VidaLocalReleaseFormation/v2');
     assert.equal(formed.targets.length, 2);
@@ -9199,7 +9307,12 @@ test('target-indexed staging rejects missing and mixed targets and retains faile
 
   try {
     const linux = await targetCandidateFixture(value.root, 'bun-linux-x64');
-    const invalid = JSON.parse(read(value.root, linux.candidatePath).toString('utf8')) as Record<string, unknown>;
+
+    const invalid = fixtureJSONRecord(
+      read(value.root, linux.candidatePath).toString('utf8'),
+      'native candidate fixture is malformed',
+    );
+
     delete invalid.target;
     write(value.root, linux.candidatePath, invalid);
     await assert.rejects(stageNativeRetargetCandidate({ ...value.input, candidateFile: linux.candidatePath }));
@@ -9551,6 +9664,7 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
 
     const originalFileRead = nodeFs.readFileSync;
 
+    // SAFETY: spy delegates to the original readFileSync and only alters the targeted path; the overloaded signature cannot express the synthetic return.
     const legacyWitness = spyOn(nodeFs, 'readFileSync').mockImplementation(((
       ...args: Parameters<typeof nodeFs.readFileSync>
     ) => {
@@ -9869,9 +9983,16 @@ async function formationPairCase(
     assert.ok(
       typeof maintainedManifest === 'object' && maintainedManifest !== null && 'dependencies' in maintainedManifest,
     );
-    const maintainedDependencies = maintainedManifest.dependencies as Record<string, string>;
+    const maintainedDependenciesValue: unknown = maintainedManifest.dependencies;
+
+    if (!isStringRecord(maintainedDependenciesValue)) throw new Error('maintained manifest dependencies are malformed');
+    const maintainedDependencies = maintainedDependenciesValue;
     assert.ok('devDependencies' in maintainedManifest);
-    const maintainedDevDependencies = maintainedManifest.devDependencies as Record<string, string>;
+    const maintainedDevDependenciesValue: unknown = maintainedManifest.devDependencies;
+
+    if (!isStringRecord(maintainedDevDependenciesValue))
+      throw new Error('maintained manifest devDependencies are malformed');
+    const maintainedDevDependencies = maintainedDevDependenciesValue;
     write(value.root, 'packages/agent/package.json', {
       ...originalManifest,
       packageManager: `bun@${Bun.version}`,
@@ -10017,8 +10138,9 @@ async function formationPairCase(
     );
 
     const primaryRaw: unknown = JSON.parse(read(value.root, primary.candidatePath).toString('utf8'));
-    assert.ok(typeof primaryRaw === 'object' && primaryRaw !== null && !Array.isArray(primaryRaw));
-    const { target: _target, ...primaryFields } = primaryRaw as Record<string, unknown>;
+
+    if (!isFixtureRecord(primaryRaw)) throw new Error('primary native candidate fixture is malformed');
+    const { target: _target, ...primaryFields } = primaryRaw;
     const primaryFile = '.tmp/primary-native.json';
     write(value.root, primaryFile, { ...primaryFields, schema: 'VidaNativeRetargetCandidate/v1' });
     await stageNativeRetargetCandidate({ ...current, candidateFile: primaryFile });
@@ -10058,7 +10180,7 @@ async function formationPairCase(
       assert.deepEqual(deniedJournal, beforeDeniedInstall);
       const denied: unknown = JSON.parse(deniedJournal.toString('utf8'));
       assert.ok(typeof denied === 'object' && denied !== null && !Array.isArray(denied));
-      assert.notEqual((denied as Record<string, unknown>).install_started, true);
+      assert.notEqual(Reflect.get(denied, 'install_started'), true);
       assert.equal(existsSync(path.join(value.root, '.agent/work/agent-local-release/successful.json')), false);
       write(value.root, '.tmp/denied-native-install.json', deniedJournal);
       write(value.root, releaseFolder + '/release.json', beforeDeniedInstall);
@@ -10357,11 +10479,6 @@ async function formationPairCase(
       return;
     }
 
-    const archiveEntry = createRequire(path.join(sourceRoot, 'packages/agent/package.json')).resolve(
-      '@openclaw/fs-safe/archive',
-    );
-
-    const JSZip = createRequire(archiveEntry)('jszip') as typeof JSZipConstructor;
     const workflowBytes = read(value.root, '.github/workflows/agent-native-delivery.yml');
 
     const run = {

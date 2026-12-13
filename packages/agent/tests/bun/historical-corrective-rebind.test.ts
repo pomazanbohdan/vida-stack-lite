@@ -3579,6 +3579,7 @@ test('A2 B-1 owner-shaped: genuine retained Source-delivery proof accepted by tr
     genuineProof: DeliveredContinuationProof = proof,
     hostFence = proof.transition.fence;
 
+  // SAFETY: intentionally partial snapshot carrying only the binding planes the verifier reads; a full WorkState would change verifier inputs.
   const snapshot = {
     work: {
       workspace_id: f.workspace,

@@ -267,6 +267,7 @@ describe('planCoverageShards', () => {
     expect(() => planCoverageShards([digest('../tests/a.test.ts')], [], 2, scope)).toThrow();
     expect(() => planCoverageShards([digest('tests/a.test.js')], [], 2, scope)).toThrow();
     expect(() => planCoverageShards([{ path: 'tests/a.test.ts', sha256: 'bad' }], [], 2, scope)).toThrow();
+    // SAFETY: deliberately invalid concurrency literal; planCoverageShards must reject it at runtime.
     expect(() => planCoverageShards([digest('tests/a.test.ts')], [], 1 as 2, scope)).toThrow();
     expect(() =>
       planCoverageShards(
