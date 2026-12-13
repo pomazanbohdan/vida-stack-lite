@@ -31,7 +31,15 @@ type AjvConstructor = new (options: Record<string, unknown>) => {
   compile<T>(schema: object): ValidateFunction<T>;
 };
 
-const Constructor = Ajv2020 as unknown as AjvConstructor;
+function isAjvConstructor(value: unknown): value is AjvConstructor {
+  return typeof value === 'function';
+}
+
+const rawConstructor: unknown = Ajv2020;
+
+if (!isAjvConstructor(rawConstructor)) throw new Error('Ajv2020 constructor is unavailable');
+
+const Constructor = rawConstructor;
 let receiptValidator: ValidateFunction<RuntimeInitializationReceipt> | undefined;
 let checkedSchemaText: string | undefined;
 

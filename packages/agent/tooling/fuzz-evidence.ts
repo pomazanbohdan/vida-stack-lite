@@ -103,7 +103,14 @@ export function fuzzTerminalReceipt(input: {
   const allObservedPassed =
     tests?.cases.length && tests.cases.every((test) => test.site !== null && test.outcome === 'passed');
 
-  const producers = Array.isArray(outcome.producer_outcomes) ? (outcome.producer_outcomes as unknown[]) : [];
+  const producers: unknown[] = [];
+
+  if (Array.isArray(outcome.producer_outcomes))
+    for (const entry of outcome.producer_outcomes) {
+      const producerEntry: unknown = entry;
+      producers.push(producerEntry);
+    }
+
   const producer = producers[0];
 
   const passedProducer =
@@ -204,9 +211,14 @@ export function readRetainedFuzzRun(file: string, report: Record<string, unknown
   )
     throw new Error('Fuzz outcome and manifest input fingerprints differ.');
 
-  const tests = (manifest.test_inputs as unknown[]).filter(
-    (entry) => isRecord(entry) && plan.tests.some((name) => name === entry.path),
-  );
+  const tests: Record<string, unknown>[] = [];
+
+  if (Array.isArray(manifest.test_inputs))
+    for (const rawEntry of manifest.test_inputs) {
+      const entry: unknown = rawEntry;
+
+      if (isRecord(entry) && plan.tests.some((name) => name === entry.path)) tests.push(entry);
+    }
 
   const manifestSha256 = sha256(manifestBytes);
   const resultBytes = report.results_sha256 === null ? undefined : read(path.join(run, 'processes', fuzzResultFile));

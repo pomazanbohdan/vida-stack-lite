@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { z } from 'zod';
-import { formatWorkItemKey } from '../src/work-items/key.js';
+import { formatWorkItemKey, type WorkItemKeyParts } from '../src/work-items/key.js';
 import {
   createLocalWorkItem,
   inspectLocalWorkItemStore,
@@ -100,9 +100,16 @@ test('formats only canonical LocalWorkItem keys', () => {
   expect(() =>
     formatWorkItemKey({ repository_prefix: 'repo', project_prefix: 'DEMO', type_code: 'TASK', number: 1 }),
   ).toThrow();
-  expect(() =>
-    formatWorkItemKey({ repository_prefix: 'REPO', project_prefix: 'DEMO', type_code: 'task' as 'TASK', number: 1 }),
-  ).toThrow();
+
+  const lowercaseTypeKey: WorkItemKeyParts = {
+    repository_prefix: 'REPO',
+    project_prefix: 'DEMO',
+    type_code: 'TASK',
+    number: 1,
+  };
+
+  Reflect.set(lowercaseTypeKey, 'type_code', 'task');
+  expect(() => formatWorkItemKey(lowercaseTypeKey)).toThrow();
   expect(() =>
     formatWorkItemKey({ repository_prefix: 'REPO', project_prefix: 'DEMO', type_code: 'TASK', number: 0 }),
   ).toThrow();

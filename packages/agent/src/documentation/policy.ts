@@ -1,5 +1,4 @@
-import Ajv2020 from 'ajv/dist/2020.js';
-import type { ValidateFunction } from 'ajv';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import path from 'node:path';
 import schema from '../../schemas/documentation-policy.v1.schema.json' with { type: 'json' };
 import { freezeJsonValue, rfc3339TimestampMilliseconds } from '../contracts/public-ingress.js';
@@ -21,13 +20,7 @@ export interface DocumentationPolicy {
   readonly updated_at: string;
 }
 
-type Constructor = new (options: Record<string, unknown>) => {
-  compile<T>(schema: object): ValidateFunction<T>;
-};
-
-const PolicyValidator = Ajv2020 as unknown as Constructor;
-
-const validator = new PolicyValidator({
+const validator = new Ajv2020({
   strict: true,
   allErrors: false,
   ownProperties: true,

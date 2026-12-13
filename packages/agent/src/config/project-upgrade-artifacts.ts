@@ -224,8 +224,14 @@ export function prepareProjectUpgradeArtifacts(
   validateDependencyInventory(config, dependencies);
   const prepared = prepareVidaProjectConfiguration(config);
 
+  const configurationKeys = [
+    'project',
+    'agents',
+    'flows',
+  ] as const satisfies readonly (keyof typeof PROJECT_CONFIGURATION_PATHS)[];
+
   const files: PreparedProjectUpgradeArtifact[] = [
-    ...(Object.keys(PROJECT_CONFIGURATION_PATHS) as (keyof typeof PROJECT_CONFIGURATION_PATHS)[]).map((key) => ({
+    ...configurationKeys.map((key) => ({
       path: PROJECT_CONFIGURATION_PATHS[key],
       after: prepared.inputs[key],
     })),

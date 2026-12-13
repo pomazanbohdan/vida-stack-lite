@@ -371,14 +371,32 @@ function failClaim(message: string): never {
 
 function unknownArray(value: unknown): readonly unknown[] | undefined {
   if (!Array.isArray(value)) return undefined;
+  const entries: readonly unknown[] = value;
 
-  return value as unknown[];
+  return entries;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  if (!isRecord(value)) return undefined;
 
-  return value as Record<string, unknown>;
+  return value;
+}
+
+function isFileCoverageData(value: unknown): value is FileCoverageData {
+  return (
+    isRecord(value) &&
+    typeof value.path === 'string' &&
+    isRecord(value.statementMap) &&
+    isRecord(value.fnMap) &&
+    isRecord(value.branchMap) &&
+    isRecord(value.s) &&
+    isRecord(value.f) &&
+    isRecord(value.b)
+  );
 }
 
 function stringList(value: unknown, label: string): string[] {
@@ -859,13 +877,19 @@ export function mergeCoverageShardCounters(
   const merged = coverageApi.createCoverageMap(structuredClone(expectedSourceMaps));
 
   for (const shardCoverage of maps) {
+    const typedShardCoverage: Record<string, FileCoverageData> = {};
+
     for (const [file, rawCoverage] of Object.entries(shardCoverage)) {
       if (!Object.hasOwn(expectedSourceMaps, file))
         failClaim(`Coverage process source is outside maintained inventory: ${file}`);
       validateIstanbulFileCoverage(file, rawCoverage, expectedSourceMaps[file]);
+
+      if (!isFileCoverageData(rawCoverage))
+        failClaim(`Coverage process source is outside maintained inventory: ${file}`);
+      typedShardCoverage[file] = rawCoverage;
     }
 
-    merged.merge(shardCoverage as Record<string, FileCoverageData>);
+    merged.merge(typedShardCoverage);
   }
 
   const result = Object.fromEntries(merged.files().map((file) => [file, merged.fileCoverageFor(file).toJSON()]));

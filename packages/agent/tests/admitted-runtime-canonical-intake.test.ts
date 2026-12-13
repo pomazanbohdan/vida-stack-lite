@@ -130,31 +130,54 @@ test('admitted runtime guard denies a stale-inventory intake with no successor o
     // Prior-bundle inventory: live inventory minus the successor module.
     // Only the artifact SHA is refreshed; no join record exists.
 
-    const intake = JSON.parse(readFileSync(path.join(f.root, reference.path), 'utf8')) as {
-      runtime_code_paths: string[];
-    };
+    const intake: unknown = JSON.parse(readFileSync(path.join(f.root, reference.path), 'utf8'));
 
-    const stale = intake.runtime_code_paths.filter(
+    if (typeof intake !== 'object' || intake === null || Array.isArray(intake))
+      throw new Error('Canonical intake is missing');
+
+    const rawRuntimeCodePaths: unknown = Reflect.get(intake, 'runtime_code_paths');
+
+    if (!Array.isArray(rawRuntimeCodePaths)) throw new Error('Canonical intake runtime paths are missing');
+
+    const runtimeCodePaths: string[] = [];
+
+    for (const entry of rawRuntimeCodePaths) {
+      if (typeof entry !== 'string') throw new Error('Canonical intake runtime path is invalid');
+      runtimeCodePaths.push(entry);
+    }
+
+    const stale = runtimeCodePaths.filter(
       (entry) => entry !== 'vida-agent/src/orchestration/historical-corrective-rebind.ts',
     );
 
-    expect(stale.length).toBe(intake.runtime_code_paths.length - 1);
+    expect(stale.length).toBe(runtimeCodePaths.length - 1);
     const bytes = Buffer.from(JSON.stringify({ ...intake, runtime_code_paths: stale }));
     writeFileSync(path.join(f.root, reference.path), bytes);
 
     const row = f.database
-      .query(
+      .query<{ payload: string }, string>(
         "SELECT payload FROM agent_host_state WHERE kind='work' AND json_extract(payload,'$.binding.lifecycle_work_id')=?",
       )
-      .get('stale-inventory') as { payload: string };
+      .get('stale-inventory');
 
-    const stored = JSON.parse(row.payload) as {
-      artifacts: { artifact_id: string; sha256: string }[];
-    };
+    if (row === null) throw new Error('Stored work row is missing');
 
-    for (const artifact of stored.artifacts)
-      if (artifact.artifact_id === 'local-session-intake')
-        artifact.sha256 = createHash('sha256').update(bytes).digest('hex');
+    const stored: unknown = JSON.parse(row.payload);
+
+    if (typeof stored !== 'object' || stored === null || Array.isArray(stored))
+      throw new Error('Stored work payload is missing');
+
+    const artifacts: unknown = Reflect.get(stored, 'artifacts');
+
+    if (!Array.isArray(artifacts)) throw new Error('Stored work artifacts are missing');
+
+    for (const artifact of artifacts) {
+      if (typeof artifact !== 'object' || artifact === null || Array.isArray(artifact)) continue;
+
+      if (Reflect.get(artifact, 'artifact_id') === 'local-session-intake')
+        Reflect.set(artifact, 'sha256', createHash('sha256').update(bytes).digest('hex'));
+    }
+
     f.database
       .query(
         "UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work' AND json_extract(payload,'$.binding.lifecycle_work_id')=?",

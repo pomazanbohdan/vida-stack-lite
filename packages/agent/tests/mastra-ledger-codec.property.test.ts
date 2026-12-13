@@ -45,8 +45,8 @@ function inputFor(value: Model) {
     attempt: value.attempt,
     run_id: value.run,
     step_id: value.step,
-    items: [] as unknown[],
-    completed: value.waves.map((step) => ({ step_id: step, items: [] as unknown[] })),
+    items: Array<unknown>(),
+    completed: value.waves.map((step) => ({ step_id: step, items: Array<unknown>() })),
   };
 
   if (value.correctivePresent) Object.assign(result, { corrective_execution: null });

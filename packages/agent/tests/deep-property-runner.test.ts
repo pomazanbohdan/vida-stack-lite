@@ -1,15 +1,17 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { isPlainRecord } from '../src/contracts/canonical-json-core.ts';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 
 async function runDeepProperty(overrides: NodeJS.ProcessEnv = {}) {
-  const manifest = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8')) as {
-    scripts: Record<string, string>;
-  };
+  const manifest: unknown = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
 
-  const entry = /^bun (tooling\/run-property\.ts)$/u.exec(manifest.scripts['test:deep:pinned'] ?? '')?.[1];
+  if (!isPlainRecord(manifest) || !isPlainRecord(manifest.scripts))
+    throw new Error('Package manifest has no scripts object');
+  const deepCommand: unknown = manifest.scripts['test:deep:pinned'];
+  const entry = /^bun (tooling\/run-property\.ts)$/u.exec(typeof deepCommand === 'string' ? deepCommand : '')?.[1];
 
   if (!entry) throw new Error('Deep property command has no supported package-owned runner');
 

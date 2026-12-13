@@ -101,7 +101,7 @@ export function mutationPartitionSourceBinding(
   const orderedSources = [...sources].sort();
   const inputByPath = new Map<string, MutationInputDigest>();
 
-  for (const rawEntry of sourceInputs as readonly unknown[]) {
+  for (const rawEntry of sourceInputs) {
     if (!inputDigest(rawEntry)) return null;
     const entry = rawEntry;
 
@@ -117,7 +117,15 @@ export function mutationPartitionSourceBinding(
     orderedSources.some((source) => !inputByPath.has(source))
   )
     return null;
-  const scopedInputs = orderedSources.map((source) => inputByPath.get(source) as MutationInputDigest);
+  const scopedInputs: MutationInputDigest[] = [];
+
+  for (const source of orderedSources) {
+    const entry = inputByPath.get(source);
+
+    if (!entry) return null;
+    scopedInputs.push(entry);
+  }
+
   const canonical = canonicalJson({ partition, sources: orderedSources, source_inputs: scopedInputs });
 
   if (canonical === undefined) return null;
@@ -790,9 +798,16 @@ function runnerConfig(): MutationRunnerConfig {
   const rawSources = required(process.env.AGENT_RUNTIME_MUTATION_SOURCES, 'sources');
   const sources: unknown = JSON.parse(rawSources);
 
-  if (!Array.isArray(sources) || !sources.length || sources.some((source) => typeof source !== 'string'))
+  if (!Array.isArray(sources) || !sources.length)
     throw new Error('Mutation runner received an invalid source selection.');
-  const orderedSources = [...(sources as string[])].sort();
+  const orderedSources: string[] = [];
+
+  for (const source of sources) {
+    if (typeof source !== 'string') throw new Error('Mutation runner received an invalid source selection.');
+    orderedSources.push(source);
+  }
+
+  orderedSources.sort();
 
   if (
     new Set(orderedSources).size !== orderedSources.length ||

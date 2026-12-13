@@ -8,12 +8,39 @@ import type { RuntimeEnvelopeRevisionBinding } from '../src/contracts/envelopes.
 
 const requireEnvelopes = createRequire(import.meta.url);
 
+function isEnvelopesModule(value: unknown): value is typeof import('../src/contracts/envelopes.js') {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'validateRuntimeEnvelope' in value &&
+    typeof value.validateRuntimeEnvelope === 'function' &&
+    'consumeRuntimeEnvelope' in value &&
+    typeof value.consumeRuntimeEnvelope === 'function'
+  );
+}
+
 function loadFreshEnvelopes(): typeof import('../src/contracts/envelopes.js') {
   const file = requireEnvelopes.resolve('../src/contracts/envelopes.ts');
   delete requireEnvelopes.cache[file];
+  const loaded: unknown = requireEnvelopes(file);
 
-  return requireEnvelopes(file) as typeof import('../src/contracts/envelopes.js');
+  if (!isEnvelopesModule(loaded)) throw new Error('fresh envelopes module shape is invalid');
+
+  return loaded;
 }
+
+function isRevisionBinding(value: unknown): value is RuntimeEnvelopeRevisionBinding {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'sourceRevision' in value &&
+    typeof value.sourceRevision === 'string' &&
+    'currentRevision' in value &&
+    typeof value.currentRevision === 'number'
+  );
+}
+
+const invalidRevisionBinding: RuntimeEnvelopeRevisionBinding = { sourceRevision: '', currentRevision: 0 };
 
 describe('deterministic envelope fuzz boundaries', () => {
   test('runtime-envelope unknown-value validator returns its canonical image or fails closed', () => {
@@ -45,18 +72,18 @@ describe('deterministic envelope fuzz boundaries', () => {
     const { consumeRuntimeEnvelope } = loadFreshEnvelopes();
     assertProperty(
       fc.property(unknownValue, unknownValue, (value, binding) => {
-        const result = outcome(() => consumeRuntimeEnvelope(value, binding as RuntimeEnvelopeRevisionBinding));
+        const effectiveBinding = isRevisionBinding(binding) ? binding : invalidRevisionBinding;
+        const result = outcome(() => consumeRuntimeEnvelope(value, effectiveBinding));
 
         if (result.returned) {
           assert.ok(result.value !== null && typeof result.value === 'object' && !Array.isArray(result.value));
-          assert.ok(binding !== null && typeof binding === 'object' && !Array.isArray(binding));
+          assert.ok(isRevisionBinding(binding));
           const returned = result.value;
-          const revisionBinding = binding as Record<string, unknown>;
           assert.equal(returned.schema, 'RuntimeEnvelope/v1');
           assert.equal(typeof returned.sourceRevision, 'string');
           assert.equal(typeof returned.expectedRevision, 'number');
-          assert.equal(returned.sourceRevision, revisionBinding.sourceRevision);
-          assert.equal(returned.expectedRevision, revisionBinding.currentRevision);
+          assert.equal(returned.sourceRevision, effectiveBinding.sourceRevision);
+          assert.equal(returned.expectedRevision, effectiveBinding.currentRevision);
         }
       }),
       parameters,

@@ -235,7 +235,7 @@ const projectBindingSchema = z
     code_selectors: z.array(text),
     delivery_group: text,
     project_root: text,
-    product_definition: productDefinitionSchema.optional(),
+    product_definition: z.exactOptional(productDefinitionSchema),
     integration_binding: integrationBindingSchema,
     path_profile: pathProfileSchema,
     path_bindings: pathBindingsSchema,
@@ -251,7 +251,7 @@ const projectContextSchema = z
     integrations_digest: digest,
     repository_id: text,
     project_ids: z.array(text),
-    product_model: productModelSchema.optional(),
+    product_model: z.exactOptional(productModelSchema),
     repository_title: text,
     project_bindings: z.array(projectBindingSchema),
     integration_bindings: z.array(integrationBindingSchema),
@@ -279,8 +279,8 @@ const authenticationSchema = z
     repositoryId: text,
     projectIds: z.array(text),
     integrationsDigest: digest,
-    tenantId: text.optional(),
-    projectId: text.optional(),
+    tenantId: z.exactOptional(text),
+    projectId: z.exactOptional(text),
     principal: text,
     configRevision: z.number().int().positive(),
     permittedOperations: z.array(z.enum(['runtime.read', 'runtime.write', 'workflow'])),
@@ -291,8 +291,10 @@ const assignmentSchema = z
   .object({
     role: text,
     profile: text,
-    contour: z.enum(['requirements', 'documentation', 'code', 'platform', 'diagnostics', 'security_data']).optional(),
-    risk_flags: z.array(text).optional(),
+    contour: z.exactOptional(
+      z.enum(['requirements', 'documentation', 'code', 'platform', 'diagnostics', 'security_data']),
+    ),
+    risk_flags: z.exactOptional(z.array(text)),
   })
   .strict();
 
@@ -305,9 +307,9 @@ const stageSchema = z
     consumes: z.array(text),
     produces: z.array(text),
     required_after: z.array(text),
-    risk_flags: z.array(text).optional(),
-    context_source_ids: z.array(text).optional(),
-    context_skill_refs: z.array(text).optional(),
+    risk_flags: z.exactOptional(z.array(text)),
+    context_source_ids: z.exactOptional(z.array(text)),
+    context_skill_refs: z.exactOptional(z.array(text)),
   })
   .strict();
 
@@ -368,7 +370,7 @@ const workflowSessionReservationSchema = z
         stage: stageSchema,
         assignment: assignmentSchema,
         assignmentIndex: z.number().int().nonnegative(),
-        attempt: assignmentAttemptSchema.optional(),
+        attempt: z.exactOptional(assignmentAttemptSchema),
         profile: profileSchema,
         roleInstruction: roleInstructionSchema,
         roleInstructionDigest: digest,
@@ -389,5 +391,5 @@ const workflowSessionReservationSchema = z
 export function parseWorkflowSessionReservationData(value: unknown): WorkflowSessionReservation {
   assertCanonicalJsonValue(value, '$.host_reservation');
 
-  return workflowSessionReservationSchema.parse(value) as WorkflowSessionReservation;
+  return workflowSessionReservationSchema.parse(value);
 }

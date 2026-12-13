@@ -265,11 +265,10 @@ function verifyPendingRequestPreview(
       !same(prior.reconciliation.retry_lease, request.lease))
   )
     fail('Host request does not match a replay-safe no-effect predecessor');
-  const operationFields = { ...fields } as Record<string, unknown>;
 
   if (
     request.attempt_id !== expectedAttemptId ||
-    request.operation_hash !== canonicalJsonDigest(operationFields) ||
+    request.operation_hash !== canonicalJsonDigest(fields) ||
     work.execution.assignment_attempts.some((item) => item.attempt_id === request.attempt_id)
   )
     fail('Host request is not a current unreserved Source attempt preview');
@@ -555,6 +554,8 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
   const scopeRecord = isRecord(scope) ? scope : fail('scope contract is not an object');
   const acceptanceRecord = isRecord(acceptance) ? acceptance : fail('acceptance contract is not an object');
   const acceptedRevision = acceptedContractSourceRevision(work, journal, input.continuation);
+  const attribution: unknown = scopeRecord.attribution;
+  const attributionThreadId: unknown = isRecord(attribution) ? attribution.thread_id : undefined;
 
   if (
     isInitialSourceContinuationReceipt(input.continuation) ||
@@ -580,7 +581,7 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     !same(scopeRecord.ac_ids, binding.ac_ids) ||
     !same(scopeRecord.allowed_paths, work.lifecycle.scope.allowed_paths) ||
     !same(scopeRecord.implementation_paths, binding.implementation_paths) ||
-    (scopeRecord.attribution as Record<string, unknown> | undefined)?.thread_id !== lease.thread_id ||
+    attributionThreadId !== lease.thread_id ||
     acceptanceRecord.schema !== 'AcceptanceManifest/v1' ||
     acceptanceRecord.scope !== binding.scope_id ||
     acceptanceRecord.source_revision !== acceptedRevision ||
@@ -598,12 +599,22 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     : undefined;
 
   const packetPaths = developmentPacketPaths(work, implementationPaths);
-  const unsignedPacket = { ...taskPacket } as Record<string, unknown>;
-  delete unsignedPacket.digest;
+  const { digest: _packetDigest, ...unsignedPacket } = taskPacket;
 
-  const acceptanceContracts = Array.isArray(acceptanceRecord.contracts)
-    ? (acceptanceRecord.contracts as readonly { id: string; definition: string }[])
-    : [];
+  const contractsValue: unknown = acceptanceRecord.contracts;
+  const acceptanceContracts: { id: string; definition: string }[] = [];
+  let acceptanceContractsValid = true;
+
+  if (Array.isArray(contractsValue)) {
+    for (const entry of contractsValue) {
+      if (!isRecord(entry) || typeof entry.id !== 'string' || typeof entry.definition !== 'string') {
+        acceptanceContractsValid = false;
+        break;
+      }
+
+      acceptanceContracts.push({ id: entry.id, definition: entry.definition });
+    }
+  }
 
   if (
     taskPacket.schema !== 'DevelopmentTaskPacket/v1' ||
@@ -612,6 +623,7 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     taskPacket.workflow_id !== binding.workflow_id ||
     taskPacket.source_revision !== binding.work_source_revision ||
     taskPacket.digest !== canonicalJsonDigest(unsignedPacket) ||
+    !acceptanceContractsValid ||
     !same(taskPacket.in_scope, packetPaths.in_scope) ||
     !same(taskPacket.owned_paths, packetPaths.owned_paths) ||
     !same(

@@ -284,6 +284,54 @@ const producerRoots: string[] = [];
 const failedProducerRoots = new Set<string>();
 const clone = <T>(value: T): DeepMutable<T> => structuredClone(value) as DeepMutable<T>;
 
+type RecoveryJournalState = {
+  items: Record<string, unknown>[];
+  completed: Array<Record<string, unknown> & { items: Record<string, unknown>[] }>;
+};
+
+function isUnknownRecordArray(value: unknown): value is Record<string, unknown>[] {
+  return (
+    Array.isArray(value) && value.every((item) => typeof item === 'object' && item !== null && !Array.isArray(item))
+  );
+}
+
+function isRecoveryJournalState(value: unknown): value is RecoveryJournalState {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    'items' in value &&
+    Array.isArray(value.items) &&
+    value.items.every((item) => typeof item === 'object' && item !== null && !Array.isArray(item)) &&
+    'completed' in value &&
+    Array.isArray(value.completed) &&
+    value.completed.every(
+      (wave: unknown) =>
+        typeof wave === 'object' &&
+        wave !== null &&
+        !Array.isArray(wave) &&
+        'items' in wave &&
+        isUnknownRecordArray(wave.items),
+    )
+  );
+}
+
+function parseRecoveryJournalState(payload: string): RecoveryJournalState {
+  const parsed: unknown = JSON.parse(payload);
+
+  if (!isRecoveryJournalState(parsed)) throw new Error('recovery Journal payload shape is invalid');
+
+  return parsed;
+}
+
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+function isJournalRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 type GovernanceSqlRow = {
   readonly workspace_id: string;
   readonly store_id: string;
@@ -1545,9 +1593,9 @@ test(
         return { file, bytes: readFileSync(file) };
       });
 
-      const proposed = correctiveAssignmentAuthorizationSchema.parse(
-        JSON.parse(firstOf(retainedArtifacts, 'retained corrective authorization').bytes.toString('utf8')) as unknown,
-      );
+      const proposedBytes = firstOf(retainedArtifacts, 'retained corrective authorization').bytes;
+      const proposedParsed: unknown = JSON.parse(proposedBytes.toString('utf8'));
+      const proposed = correctiveAssignmentAuthorizationSchema.parse(proposedParsed);
 
       const retainedRecovery = requiredValue(
         retainedArtifacts.find((artifact) => artifact.file.endsWith('-recovery.json')),
@@ -1598,9 +1646,8 @@ test(
       expect(issued.stage_ids).toEqual(request.stageIds);
       const authorityBytes = readFileSync(authorityPath);
 
-      const authority = correctiveAssignmentAuthorizationSchema.parse(
-        JSON.parse(authorityBytes.toString('utf8')) as unknown,
-      );
+      const authorityParsed: unknown = JSON.parse(authorityBytes.toString('utf8'));
+      const authority = correctiveAssignmentAuthorizationSchema.parse(authorityParsed);
 
       expect(authority.user_instruction_ref).toBe(request.userInstructionRef);
       expect(authority.issued_at).toBe(proposed.issued_at);
@@ -7550,7 +7597,10 @@ async function prepareSameWorkQueuedTaskSource(f: Awaited<ReturnType<typeof crea
     },
     {
       mutate: (value: Record<string, unknown>) => {
-        value.added_resources = [...(value.added_resources as string[]), (value.added_resources as string[])[0]!];
+        const addedResources: unknown = value.added_resources;
+
+        if (!isUnknownArray(addedResources)) throw new Error('fixture added_resources is invalid');
+        value.added_resources = [...addedResources, addedResources[0]];
       },
       error: 'receipt schema invalid',
     },
@@ -11795,9 +11845,18 @@ test('Host and readonly inspection share a lazy WorkState schema without caching
     await import(`../../src/orchestration/inspect-local-session.ts?lazy=${randomUUID()}`);
     expect(compiledWorkSchemas).toEqual([]);
 
-    const freshSchema = (await import(
-      `../../src/contracts/work-state-schema.ts?lazy=${randomUUID()}`
-    )) as typeof import('../../src/contracts/work-state-schema.ts');
+    const loadedSchema: unknown = await import(`../../src/contracts/work-state-schema.ts?lazy=${randomUUID()}`);
+
+    const isWorkStateSchemaModule = (
+      value: unknown,
+    ): value is typeof import('../../src/contracts/work-state-schema.ts') =>
+      typeof value === 'object' &&
+      value !== null &&
+      'validateWorkState' in value &&
+      typeof value.validateWorkState === 'function';
+
+    if (!isWorkStateSchemaModule(loadedSchema)) throw new Error('isolated work-state-schema module shape is invalid');
+    const freshSchema = loadedSchema;
 
     expect(compiledWorkSchemas).toEqual([]);
     const request = fixture();
@@ -11807,9 +11866,16 @@ test('Host and readonly inspection share a lazy WorkState schema without caching
     expect(compiledWorkSchemas).toHaveLength(1);
     // A qualified query creates a new module instance while Ajv's constructor remains shared.
 
-    const fresh = (await import(
-      `../../src/host-state.ts?lazy=${randomUUID()}`
-    )) as typeof import('../../src/host-state.ts');
+    const loadedHostState: unknown = await import(`../../src/host-state.ts?lazy=${randomUUID()}`);
+
+    const isHostStateModule = (value: unknown): value is typeof import('../../src/host-state.ts') =>
+      typeof value === 'object' &&
+      value !== null &&
+      'HostStateStore' in value &&
+      typeof value.HostStateStore === 'function';
+
+    if (!isHostStateModule(loadedHostState)) throw new Error('isolated host-state module shape is invalid');
+    const fresh = loadedHostState;
 
     expect(compiledWorkSchemas).toHaveLength(1);
 
@@ -15987,7 +16053,7 @@ test.each([
   let directIdentityReads = 0;
   await mock.module('node:fs', () => ({
     ...originalFsExports,
-    lstatSync: ((...args: Parameters<typeof nodeFs.lstatSync>) => {
+    lstatSync: (...args: Parameters<typeof nodeFs.lstatSync>) => {
       const actual = Reflect.apply(originalFsExports.lstatSync, originalFsExports, args);
       const bigint = args[1] !== undefined && typeof args[1] === 'object' && Reflect.get(args[1], 'bigint') === true;
 
@@ -15996,21 +16062,30 @@ test.each([
       // this unique target. Match the observable call contract, not Source lines.
       directIdentityReads += 1;
       const inode = directIdentityReads === 1 ? 9_007_199_254_740_992n : afterInode;
-      const exact = Object.create(actual) as typeof actual;
+      const exact: Record<string, unknown> = {};
+      Object.setPrototypeOf(exact, actual);
       Reflect.set(exact, 'dev', 17n);
       Reflect.set(exact, 'ino', inode);
 
       return exact;
-    }) as typeof nodeFs.lstatSync,
+    },
   }));
   let opened: Database | undefined;
   let failure: unknown;
 
   try {
     try {
-      const freshHostState = (await import(
-        `../../src/host-state.ts?identity=${randomUUID()}`
-      )) as typeof import('../../src/host-state.ts');
+      const loadedFreshHostState: unknown = await import(`../../src/host-state.ts?identity=${randomUUID()}`);
+
+      const isOpenableHostStateModule = (value: unknown): value is typeof import('../../src/host-state.ts') =>
+        typeof value === 'object' &&
+        value !== null &&
+        'openHostStateDatabase' in value &&
+        typeof value.openHostStateDatabase === 'function';
+
+      if (!isOpenableHostStateModule(loadedFreshHostState))
+        throw new Error('isolated host-state module shape is invalid');
+      const freshHostState = loadedFreshHostState;
 
       opened = freshHostState.openHostStateDatabase(root, relative, workspace);
     } catch (error) {
@@ -16052,7 +16127,8 @@ test('HostState database guard distinguishes adjacent synthetic large inode iden
 
     if (actual === undefined || args[0] !== databasePath) return actual;
     // Keep this real fixture's file shape and synthesize adjacent inode values only at lstat.
-    const exact = Object.create(actual) as typeof actual;
+    const exact: Record<string, unknown> = {};
+    Object.setPrototypeOf(exact, actual);
     const bigint = args[1] !== undefined && typeof args[1] === 'object' && Reflect.get(args[1], 'bigint') === true;
     Reflect.set(exact, 'dev', bigint ? 17n : 17);
     Reflect.set(exact, 'ino', bigint ? inode : Number(inode));
@@ -16080,7 +16156,13 @@ test.each([
 ])('Mastra engine guard: $label', async ({ observedInode, rejects }) => {
   await withProducerFixtureCustody(async (f) => {
     let engineInitialized = false;
-    const initialize = Reflect.get(LibSQLStore.prototype, 'init') as typeof LibSQLStore.prototype.init;
+    const isLibSQLInit = (value: unknown): value is InstanceType<typeof LibSQLStore>['init'] =>
+      typeof value === 'function';
+    const rawInitialize: unknown = Reflect.get(LibSQLStore.prototype, 'init');
+
+    if (!isLibSQLInit(rawInitialize)) throw new Error('LibSQLStore.prototype.init is unavailable');
+
+    const initialize = rawInitialize;
 
     const initialization = spyOn(LibSQLStore.prototype, 'init').mockImplementation(async function (this: LibSQLStore) {
       const engineWasPublished = existsSync(f.enginePath);
@@ -16100,7 +16182,8 @@ test.each([
       if (!bridgeIdentityCall) return actual;
       // The bridge's seed and pre-init checks share a baseline; other consumers keep physical metadata.
       const inode = engineInitialized ? observedInode : 9_007_199_254_740_992n;
-      const exact = Object.create(actual) as typeof actual;
+      const exact: Record<string, unknown> = {};
+      Object.setPrototypeOf(exact, actual);
       const bigint = args[1] !== undefined && typeof args[1] === 'object' && Reflect.get(args[1], 'bigint') === true;
       Reflect.set(exact, 'dev', bigint ? 17n : 17);
       Reflect.set(exact, 'ino', bigint ? inode : Number(inode));
@@ -21708,6 +21791,7 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
   test('rejects a Work beyond the canonical depth budget without storing either row', () => {
     const input = fixture();
     let nested: unknown = 'project';
+
     for (let depth = 0; depth < MAX_CANONICAL_DEPTH; depth += 1) nested = [nested];
     setFixtureField(input.nextWork.binding, 'project_ids', nested);
     expect(() => commitHostState(input)).toThrow(/depth budget exceeded/);
@@ -24692,17 +24776,18 @@ test(
           'recovery Journal row',
         );
 
-        const journalState = JSON.parse(journalRow.payload) as {
-          items: Record<string, unknown>[];
-          completed: { items: Record<string, unknown>[] }[];
-        };
+        const journalState = parseRecoveryJournalState(journalRow.payload);
 
         const writerItem = requiredValue(
           journalState.items.find(
-            (entry) => (entry.request as { action_id: string }).action_id === seeded.issued.writer.request.action_id,
+            (entry) =>
+              isJournalRecord(entry.request) && entry.request.action_id === seeded.issued.writer.request.action_id,
           ),
           'recovery Journal writer item',
         );
+
+        if (!isJournalRecord(writerItem.request)) throw new Error('recovery Journal writer request is invalid');
+        const writerRequest: Record<string, unknown> = writerItem.request;
 
         const siblingActionId = canonicalJsonDigest({ fixture: 'expired-issued-sibling' });
         const siblingIssueId = randomUUID();
@@ -24715,7 +24800,7 @@ test(
         });
 
         const installJournal = (mutate: (journal: typeof journalState) => void) => {
-          const journal = JSON.parse(journalRow.payload) as typeof journalState;
+          const journal = parseRecoveryJournalState(journalRow.payload);
           mutate(journal);
           const payload = canonicalJson(journal);
           const digest = canonicalJsonDigest(journal);
@@ -24764,14 +24849,14 @@ test(
                   ...unreservedWriter,
                   issue_id: siblingIssueId,
                   request: {
-                    ...(unreservedWriter.request as Record<string, unknown>),
+                    ...writerRequest,
                     action_id: siblingActionId,
                   },
                   observation: siblingObservation,
                 },
               ],
             },
-          ] as typeof journal.completed;
+          ];
         });
 
         expect(() => commitWithJournal(replayVersion)).toThrow(/replayed outside an allowed read-only slot batch/);
@@ -24800,7 +24885,7 @@ test(
               ...writerItem,
               issue_id: siblingIssueId,
               request: {
-                ...(writerItem.request as Record<string, unknown>),
+                ...writerRequest,
                 action_id: siblingActionId,
               },
               observation: siblingObservation,

@@ -24,6 +24,27 @@ interface PackageManifest {
   readonly packageManager?: string;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function stringRecordFrom(value: unknown): Record<string, string> | undefined {
+  if (!isRecord(value)) return undefined;
+
+  const record: Record<string, string> = {};
+
+  for (const [name, entry] of Object.entries(value)) {
+    if (typeof entry !== 'string') return undefined;
+    record[name] = entry;
+  }
+
+  return record;
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+}
+
 function isolatedEnvironment(source: NodeJS.ProcessEnv, packageRoot: string): NodeJS.ProcessEnv {
   const env = { ...source };
 
@@ -64,7 +85,87 @@ function execute(executable: string, args: readonly string[], cwd: string, env: 
 }
 
 function packageManifest(root: string): PackageManifest {
-  return Bun.JSONC.parse(readFileSync(path.join(root, 'packages/agent/package.json'), 'utf8')) as PackageManifest;
+  const parsed: unknown = Bun.JSONC.parse(readFileSync(path.join(root, 'packages/agent/package.json'), 'utf8'));
+
+  if (!isRecord(parsed)) throw new Error('Staged package manifest is not a JSON object.');
+
+  const manifest: {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+    engines?: { bun?: string; node?: string };
+    packageManager?: string;
+  } = {};
+
+  const dependencies = stringRecordFrom('dependencies' in parsed ? parsed.dependencies : undefined);
+
+  if (dependencies !== undefined) manifest.dependencies = dependencies;
+  const devDependencies = stringRecordFrom('devDependencies' in parsed ? parsed.devDependencies : undefined);
+
+  if (devDependencies !== undefined) manifest.devDependencies = devDependencies;
+  const enginesValue: unknown = 'engines' in parsed ? parsed.engines : undefined;
+
+  if (isRecord(enginesValue)) {
+    const engines: { bun?: string; node?: string } = {};
+
+    if ('bun' in enginesValue && typeof enginesValue.bun === 'string') engines.bun = enginesValue.bun;
+
+    if ('node' in enginesValue && typeof enginesValue.node === 'string') engines.node = enginesValue.node;
+    manifest.engines = engines;
+  }
+
+  if ('packageManager' in parsed && typeof parsed.packageManager === 'string')
+    manifest.packageManager = parsed.packageManager;
+
+  return manifest;
+}
+
+function lockfileFromParsed(parsed: unknown): Lockfile {
+  if (!isRecord(parsed)) throw new Error('Staged Bun lockfile is not a JSON object.');
+
+  const lockfile: {
+    workspaces?: Record<string, { devDependencies?: Record<string, string>; dependencies?: Record<string, string> }>;
+    packages?: Record<string, readonly unknown[]>;
+  } = {};
+
+  const workspacesValue: unknown = 'workspaces' in parsed ? parsed.workspaces : undefined;
+
+  if (isRecord(workspacesValue)) {
+    const workspaces: Record<
+      string,
+      { devDependencies?: Record<string, string>; dependencies?: Record<string, string> }
+    > = {};
+
+    for (const [name, workspace] of Object.entries(workspacesValue)) {
+      if (!isRecord(workspace)) continue;
+      const entry: { devDependencies?: Record<string, string>; dependencies?: Record<string, string> } = {};
+      const devDependencies = stringRecordFrom('devDependencies' in workspace ? workspace.devDependencies : undefined);
+
+      if (devDependencies !== undefined) entry.devDependencies = devDependencies;
+      const dependencies = stringRecordFrom('dependencies' in workspace ? workspace.dependencies : undefined);
+
+      if (dependencies !== undefined) entry.dependencies = dependencies;
+      workspaces[name] = entry;
+    }
+
+    lockfile.workspaces = workspaces;
+  }
+
+  const packagesValue: unknown = 'packages' in parsed ? parsed.packages : undefined;
+
+  if (isRecord(packagesValue)) {
+    const packages: Record<string, readonly unknown[]> = {};
+
+    for (const [name, entry] of Object.entries(packagesValue)) if (Array.isArray(entry)) packages[name] = entry;
+    lockfile.packages = packages;
+  }
+
+  return lockfile;
+}
+
+function parseLockfile(root: string): Lockfile {
+  const parsed: unknown = Bun.JSONC.parse(readFileSync(path.join(root, 'packages/agent/bun.lock'), 'utf8'));
+
+  return lockfileFromParsed(parsed);
 }
 
 function verifyHost(bunExecutable: string, root: string, env: NodeJS.ProcessEnv, manifest: PackageManifest): void {
@@ -90,10 +191,6 @@ interface Toolchain {
   readonly oxlint: string;
   readonly tsgolintNative: string;
 }
-
-type InstalledToolMetadata = Partial<Pick<typeof import('oxlint/package.json'), 'version'>> & {
-  bin?: string | Record<string, string>;
-};
 
 function lockedToolVersion(name: string, manifest: PackageManifest, lock: Lockfile): string {
   const expected = manifest.devDependencies?.[name] ?? manifest.dependencies?.[name];
@@ -125,7 +222,22 @@ function installedPackage(root: string, name: string, manifest: PackageManifest,
     );
   }
 
-  const installed = JSON.parse(metadata) as InstalledToolMetadata;
+  const parsedInstalled: unknown = JSON.parse(metadata);
+
+  if (!isRecord(parsedInstalled)) throw new Error(`Installed ${name} metadata is not a JSON object.`);
+
+  const installed: { version?: string; bin?: string | Record<string, string> } = {};
+
+  if ('version' in parsedInstalled && typeof parsedInstalled.version === 'string')
+    installed.version = parsedInstalled.version;
+  const binValue: unknown = 'bin' in parsedInstalled ? parsedInstalled.bin : undefined;
+
+  if (typeof binValue === 'string') installed.bin = binValue;
+  else {
+    const binRecord = stringRecordFrom(binValue);
+
+    if (binRecord !== undefined) installed.bin = binRecord;
+  }
 
   if (installed.version !== expected) throw new Error(`Installed ${name} does not match staged version ${expected}.`);
 
@@ -157,9 +269,15 @@ function installedTsgolintNative(root: string, manifest: PackageManifest, lock: 
   const requireFromPackage = createRequire(path.join(root, 'packages/agent/package.json'));
   const wrapperPackageJson = requireFromPackage.resolve('oxlint-tsgolint/package.json');
 
-  const wrapper = JSON.parse(readFileSync(wrapperPackageJson, 'utf8')) as Partial<
-    Pick<typeof import('oxlint-tsgolint/package.json'), 'name' | 'version'>
-  >;
+  const parsedWrapper: unknown = JSON.parse(readFileSync(wrapperPackageJson, 'utf8'));
+
+  if (!isRecord(parsedWrapper)) throw new Error('Installed oxlint-tsgolint wrapper differs from its locked owner.');
+
+  const wrapper: { name?: string; version?: string } = {};
+
+  if ('name' in parsedWrapper && typeof parsedWrapper.name === 'string') wrapper.name = parsedWrapper.name;
+
+  if ('version' in parsedWrapper && typeof parsedWrapper.version === 'string') wrapper.version = parsedWrapper.version;
 
   if (wrapper.name !== 'oxlint-tsgolint' || wrapper.version !== expected)
     throw new Error('Installed oxlint-tsgolint wrapper differs from its locked owner.');
@@ -182,16 +300,19 @@ function installedTsgolintNative(root: string, manifest: PackageManifest, lock: 
     throw new Error(`Staged Bun lock does not pin the ${name} native helper to ${expected}.`);
   const packageRoot = path.dirname(createRequire(wrapperPackageJson).resolve(`${name}/package.json`));
 
-  const installed = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8')) as {
-    readonly version?: string;
-    readonly os?: readonly string[];
-    readonly cpu?: readonly string[];
-  };
+  const parsedInstalled: unknown = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+
+  if (!isRecord(parsedInstalled))
+    throw new Error(`Installed ${name} does not match the locked platform helper ${expected}.`);
+
+  const installedVersion: unknown = 'version' in parsedInstalled ? parsedInstalled.version : undefined;
+  const installedOs: unknown = 'os' in parsedInstalled ? parsedInstalled.os : undefined;
+  const installedCpu: unknown = 'cpu' in parsedInstalled ? parsedInstalled.cpu : undefined;
 
   if (
-    installed.version !== expected ||
-    (installed.os !== undefined && !installed.os.includes(process.platform)) ||
-    (installed.cpu !== undefined && !installed.cpu.includes(process.arch))
+    installedVersion !== expected ||
+    (installedOs !== undefined && (!isStringArray(installedOs) || !installedOs.includes(process.platform))) ||
+    (installedCpu !== undefined && (!isStringArray(installedCpu) || !installedCpu.includes(process.arch)))
   )
     throw new Error(`Installed ${name} does not match the locked platform helper ${expected}.`);
   const executable = path.join(packageRoot, `tsgolint${process.platform === 'win32' ? '.exe' : ''}`);
@@ -203,7 +324,7 @@ function installedTsgolintNative(root: string, manifest: PackageManifest, lock: 
 }
 
 function toolchain(root: string, manifest: PackageManifest): Toolchain {
-  const lock = Bun.JSONC.parse(readFileSync(path.join(root, 'packages/agent/bun.lock'), 'utf8')) as Lockfile;
+  const lock = parseLockfile(root);
   installedPackage(root, '@babel/parser', manifest, lock);
   installedTool(root, 'typescript', manifest, lock);
 
@@ -224,7 +345,7 @@ function isTestFile(file: string): boolean {
 function oxlintToolchain(
   root: string,
   manifest: PackageManifest,
-  lock: Lockfile = Bun.JSONC.parse(readFileSync(path.join(root, 'packages/agent/bun.lock'), 'utf8')) as Lockfile,
+  lock: Lockfile = parseLockfile(root),
 ): Pick<Toolchain, 'oxlint' | 'tsgolintNative'> {
   installedPackage(root, '@aranlucas/oxlint-plugin-anti-slop', manifest, lock);
   const expectedCli = installedTool(root, 'oxlint', manifest, lock);

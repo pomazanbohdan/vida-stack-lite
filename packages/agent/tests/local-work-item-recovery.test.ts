@@ -29,13 +29,16 @@ function digest(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function objectFromJson(text: string): Record<string, unknown> {
   const value: unknown = JSON.parse(text);
 
-  if (value === null || Array.isArray(value) || typeof value !== 'object')
-    throw new TypeError('expected a JSON object');
+  if (!isRecord(value)) throw new TypeError('expected a JSON object');
 
-  return value as Record<string, unknown>;
+  return value;
 }
 
 function reorderJson(text: string): string {

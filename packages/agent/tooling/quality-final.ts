@@ -103,10 +103,9 @@ async function readBoundedRegularFile(file: string, label: string, byteLimit: nu
 function parseRecord(bytes: Buffer, label: string): Record<string, unknown> {
   const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
-    throw new Error(`${label} is not a JSON object.`);
+  if (!isRecord(value)) throw new Error(`${label} is not a JSON object.`);
 
-  return value as Record<string, unknown>;
+  return value;
 }
 
 export async function readBudgetPlan(): Promise<Budget> {
@@ -276,7 +275,16 @@ async function readMutationSummary(
     throw new Error('Mutation summary bytes differ from the complete child output receipt.');
   const summary = parseRecord(bytes, 'Mutation gate summary');
   assertMutationSummary(summary, inputs);
-  const map = summary.mutant_map as { file: string; bytes: number; sha256: string };
+  const mutantMap = summary.mutant_map;
+
+  if (!isRecord(mutantMap)) throw new Error('Mutation gate summary has no current global mutant map binding.');
+
+  const mapFile: unknown = mutantMap.file;
+  const mapBytes: unknown = mutantMap.bytes;
+  const mapSha256: unknown = mutantMap.sha256;
+
+  if (typeof mapFile !== 'string' || typeof mapBytes !== 'number' || typeof mapSha256 !== 'string')
+    throw new Error('Mutation gate summary has no current global mutant map binding.');
   const directory = summary.evidence_directory;
 
   if (
@@ -285,12 +293,17 @@ async function readMutationSummary(
     !path.basename(directory).startsWith(`mutation-evidence-${String(summary.run_id)}-`)
   )
     throw new Error('Global mutant map is outside its owned mutation evidence directory.');
-  const mapBytes = await readBoundedRegularFile(path.join(directory, map.file), 'Global mutant map', 32 * 1024 * 1024);
 
-  if (mapBytes.length !== map.bytes || sha256(mapBytes) !== map.sha256)
+  const mapFileBytes = await readBoundedRegularFile(
+    path.join(directory, mapFile),
+    'Global mutant map',
+    32 * 1024 * 1024,
+  );
+
+  if (mapFileBytes.length !== mapBytes || sha256(mapFileBytes) !== mapSha256)
     throw new Error('Global mutant map bytes changed.');
   assertGlobalMutationMap(
-    parseRecord(mapBytes, 'Global mutant map'),
+    parseRecord(mapFileBytes, 'Global mutant map'),
     {
       run_id: String(summary.run_id),
       input_fingerprint: qualityFingerprint(inputs),
@@ -344,14 +357,14 @@ function positiveSafeMetricTotal(value: unknown): value is number {
 function exactCoverageMetric(value: unknown, name: string): { total: number; covered: number; pct: number } {
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error(`Coverage validator did not confirm exact 100% ${name} coverage.`);
-  const metric = value as Record<string, unknown>;
-  const total = metric.total;
-  const covered = metric.covered;
+  const total: unknown = 'total' in value ? value.total : undefined;
+  const covered: unknown = 'covered' in value ? value.covered : undefined;
+  const pct: unknown = 'pct' in value ? value.pct : undefined;
 
   if (!positiveSafeMetricTotal(total))
     throw new Error(`Coverage validator did not confirm exact 100% ${name} coverage.`);
 
-  if (typeof covered !== 'number' || covered !== total || metric.pct !== 100)
+  if (typeof covered !== 'number' || covered !== total || pct !== 100)
     throw new Error(`Coverage validator did not confirm exact 100% ${name} coverage.`);
 
   return { total, covered, pct: 100 };
@@ -397,8 +410,8 @@ async function readCoverageAndCrap(budget: Budget, expectedRunId: string | null 
   )
     throw new Error('Coverage, mutation and aggregate input identities disagree.');
   assertSameBudget(budget, currentBudget, 'coverage report validation');
-  const coverage = validated.report as Record<string, unknown>;
-  const coverageMetrics = captureFourCoverageMetrics(validated.totals as unknown as Record<string, unknown>);
+  const coverage = validated.report;
+  const coverageMetrics = captureFourCoverageMetrics(Object.fromEntries(Object.entries(validated.totals)));
   assertCoverageIdentity(coverage, inputs.coverage, expectedRunId);
   const crap = parseRecord(crapBytes, 'CRAP gate report');
   assertCrapIdentity(crap, coverage, budget, expectedRunId);

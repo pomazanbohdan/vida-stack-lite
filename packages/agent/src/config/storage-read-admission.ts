@@ -53,6 +53,10 @@ function requireAdmission(value: unknown, message: string): asserts value {
   if (!value) throw new Error('Project storage admission: ' + message);
 }
 
+function isAdmissionRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 function assertNoGateSidecars(access: ReturnType<typeof requireSafeRepositoryAccess>): void {
   const observation = repositoryReadOnlyObservation(access);
 
@@ -697,11 +701,9 @@ function assertExactCleanInitializationIntent(
     throw new Error('Project storage admission: pending clean initialization intent is invalid');
   }
 
-  requireAdmission(
-    current !== null && typeof current === 'object' && !Array.isArray(current),
-    'pending clean initialization intent is invalid',
-  );
-  const operation = current as Record<string, unknown>;
+  if (!isAdmissionRecord(current))
+    throw new Error('Project storage admission: pending clean initialization intent is invalid');
+  const operation = current;
   requireAdmission(
     operation.schema === 'ConsumerCleanInitializationOperation/v2' &&
       operation.root === root &&
@@ -894,7 +896,7 @@ const withExclusiveStorageAdmissionOwner = async <T, A>(
   const identity = gateIdentity(root);
   const database = openGate(root, false);
   const errors: unknown[] = [];
-  let result: T | undefined;
+  let result!: T;
   let live = false;
 
   const assertActive = () => {
@@ -936,7 +938,7 @@ const withExclusiveStorageAdmissionOwner = async <T, A>(
 
   if (errors.length > 1) throw new AggregateError(errors, 'exclusive storage operation and cleanup failed');
 
-  return result as T;
+  return result;
 };
 
 export type InitConfigAdmissionProof = { readonly assertActive: () => void };

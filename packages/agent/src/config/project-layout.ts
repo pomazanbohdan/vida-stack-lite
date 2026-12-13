@@ -14,7 +14,6 @@ import {
   RuntimeConfigError,
   validateRuntimeConfig,
   type AgentRuntimeConfig,
-  type PathProfileKey,
   type PathProfileOverride,
 } from './runtime-config.js';
 
@@ -34,20 +33,39 @@ const managedFiles = new Map<string, string>([
 
 export { migratedPath as migratedProjectLayoutPath };
 
-const managedProfileKeys = new Set<PathProfileKey>([
-  'wiki_path',
-  'wiki_output_root',
-  'documentation_policy_path',
-  'documentation_map_path',
-  'documentation_index_path',
-  'documentation_evidence_root',
-  'derived_output_root',
-  'coordination_root',
-  'work_root',
-  'delivery_root',
-  'import_root',
-  'ledger_root',
-]);
+type ManagedProfileKey =
+  | 'wiki_path'
+  | 'wiki_output_root'
+  | 'documentation_policy_path'
+  | 'documentation_map_path'
+  | 'documentation_index_path'
+  | 'documentation_evidence_root'
+  | 'derived_output_root'
+  | 'coordination_root'
+  | 'work_root'
+  | 'delivery_root'
+  | 'import_root'
+  | 'ledger_root';
+
+function isManagedProfileKey(key: string): key is ManagedProfileKey {
+  switch (key) {
+    case 'wiki_path':
+    case 'wiki_output_root':
+    case 'documentation_policy_path':
+    case 'documentation_map_path':
+    case 'documentation_index_path':
+    case 'documentation_evidence_root':
+    case 'derived_output_root':
+    case 'coordination_root':
+    case 'work_root':
+    case 'delivery_root':
+    case 'import_root':
+    case 'ledger_root':
+      return true;
+    default:
+      return false;
+  }
+}
 
 /** Exact managed roots only. A similarly named product path is never rewritten. */
 function migratedPath(value: string): string {
@@ -65,10 +83,10 @@ function migratedPath(value: string): string {
 function migratedProfile<T extends PathProfileOverride>(profile: T): T {
   const result = { ...profile };
 
-  for (const key of Object.keys(profile) as (keyof T & PathProfileKey)[]) {
-    const value = profile[key];
+  for (const key of Object.keys(profile).filter(isManagedProfileKey)) {
+    const value: unknown = profile[key];
 
-    if (managedProfileKeys.has(key) && typeof value === 'string')
+    if (typeof value === 'string')
       Object.defineProperty(result, key, {
         value: migratedPath(value),
         enumerable: true,

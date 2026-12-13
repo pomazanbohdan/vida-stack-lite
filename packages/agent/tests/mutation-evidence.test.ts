@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import strykerConfig from '../stryker.config.ts';
-import { mkdtemp, writeFile, rm, rename, open as openFile } from 'node:fs/promises';
+import { mkdtemp, writeFile, rm, rename, open as openFile, type FileHandle } from 'node:fs/promises';
 import { readlinkSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -21,6 +21,30 @@ import {
   testFilesWithLifecycleHooks,
   type MutationBodyEvent,
 } from '../tooling/mutation-evidence.ts';
+
+function isFileHandleWritePrototype(value: unknown): value is Pick<FileHandle, 'writeFile' | 'sync' | 'close'> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'writeFile' in value &&
+    typeof value.writeFile === 'function' &&
+    'sync' in value &&
+    typeof value.sync === 'function' &&
+    'close' in value &&
+    typeof value.close === 'function'
+  );
+}
+
+function isFileHandleSyncPrototype(value: unknown): value is Pick<FileHandle, 'sync' | 'close'> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'sync' in value &&
+    typeof value.sync === 'function' &&
+    'close' in value &&
+    typeof value.close === 'function'
+  );
+}
 
 test('passively observes owned group closure before signaling', async () => {
   const waits: number[] = [];
@@ -916,7 +940,11 @@ describe('mutation execution receipts', () => {
         const stdoutFile = path.join(root, 'stdout.log');
         const stderrFile = path.join(root, 'stderr.log');
         const probe = await openFile(path.join(root, 'handle-probe'), 'wx');
-        const handlePrototype = Object.getPrototypeOf(probe) as Pick<typeof probe, 'writeFile' | 'sync' | 'close'>;
+        const prototypeValue: unknown = Object.getPrototypeOf(probe);
+
+        if (!isFileHandleWritePrototype(prototypeValue))
+          throw new Error('File handle prototype is missing its write, sync and close methods.');
+        const handlePrototype = prototypeValue;
         await probe.close();
         const handlePath = (handle: typeof probe): string => path.resolve(readlinkSync(`/proc/self/fd/${handle.fd}`));
         const writeFailure = Object.assign(new Error('controlled capture write failure'), { code: 'EWRITE' });
@@ -934,7 +962,7 @@ describe('mutation execution receipts', () => {
             throw writeFailure;
           }
 
-          return Reflect.apply(originalWriteFile, this, args) as ReturnType<typeof originalWriteFile>;
+          return originalWriteFile.call(this, ...args);
         });
         syncSpy = spyOn(handlePrototype, 'sync').mockImplementation(async function (this: typeof probe) {
           if (handlePath(this) === stdoutFile) {
@@ -1025,7 +1053,11 @@ describe('mutation execution receipts', () => {
         const stdoutFile = path.join(root, 'stdout.log');
         const stderrFile = path.join(root, 'stderr.log');
         const probe = await openFile(path.join(root, 'handle-probe'), 'wx');
-        const handlePrototype = Object.getPrototypeOf(probe) as Pick<typeof probe, 'sync' | 'close'>;
+        const prototypeValue: unknown = Object.getPrototypeOf(probe);
+
+        if (!isFileHandleSyncPrototype(prototypeValue))
+          throw new Error('File handle prototype is missing its sync and close methods.');
+        const handlePrototype = prototypeValue;
         await probe.close();
         const handlePath = (handle: typeof probe): string => path.resolve(readlinkSync(`/proc/self/fd/${handle.fd}`));
         const originalSync = handlePrototype.sync;

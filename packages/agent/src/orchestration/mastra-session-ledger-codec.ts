@@ -5,7 +5,7 @@ import {
   validateActivationUse,
   validateObservedActivationUseWritePlan,
   validateObservedResearchRecordPlan,
-} from '../research-decision.js';
+} from '../research-journal-contract.js';
 import type { MastraLedgerItem, MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { correctiveExecutionSchema, type CorrectiveExecution } from './corrective-execution-contract.js';
 import {
@@ -117,6 +117,12 @@ function parseLedgerItem(value: unknown): MastraLedgerItem {
   return result;
 }
 
+export function parseMastraLedgerItem(value: unknown): MastraLedgerItem {
+  assertCanonicalJsonValue(value, '$.mastra_ledger_item');
+
+  return parseLedgerItem(value);
+}
+
 function parseCompletedWave(value: unknown): MastraSessionLedgerState['completed'][number] {
   if (!exactKeys(value, ['step_id', 'items']) || !Array.isArray(value.items))
     throw new Error('Mastra completed wave shape is invalid');
@@ -166,14 +172,26 @@ function parseStateFields(value: Record<string, unknown>): MastraSessionLedgerSt
 }
 
 function deepFreezeClone<T>(value: T): T {
-  if (Array.isArray(value)) return Object.freeze(value.map(deepFreezeClone)) as T;
+  if (Array.isArray(value)) {
+    const target: unknown[] = [];
+    const clone = Object.assign(target, value);
+
+    for (let index = 0; index < target.length; index += 1) target[index] = deepFreezeClone(target[index]);
+    Object.freeze(clone);
+
+    return clone;
+  }
 
   if (!isPlainRecord(value)) return value;
-  const clone = Object.create(null) as Record<string, unknown>;
+  const target: Record<string, unknown> = {};
 
-  for (const key of Object.keys(value)) clone[key] = deepFreezeClone(value[key]);
+  Object.setPrototypeOf(target, null);
+  const clone = Object.assign(target, value);
 
-  return Object.freeze(clone) as T;
+  for (const key of Object.keys(value)) target[key] = deepFreezeClone(value[key]);
+  Object.freeze(clone);
+
+  return clone;
 }
 
 /** Parse a persisted Mastra journal as immutable data. This grants no Host rights. */

@@ -14,7 +14,7 @@ import {
   type CoordinationLedger,
 } from '../contracts/envelopes.js';
 import type { DeliveredWorkContinuationReceipt, WorkState, StateVersion } from '../host-state.js';
-import { parseSessionBridgeRequest } from './mastra-session-bridge-contract.js';
+import { parseSessionBridgeObservation, parseSessionBridgeRequest } from './mastra-session-bridge-contract.js';
 import { type SessionBridgeSnapshot } from './mastra-session-bridge.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import {
@@ -72,6 +72,43 @@ export interface FrontierValidationInput {
 
 function required(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error('vida repair delivered-work-continuation: ' + message);
+}
+
+function parseSessionBridgeSnapshot(value: unknown): SessionBridgeSnapshot {
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    throw new Error('configured-frontier engine snapshot is not an object');
+
+  const runId: unknown = Reflect.get(value, 'run_id');
+  const status: unknown = Reflect.get(value, 'status');
+  const stepId: unknown = Reflect.get(value, 'step_id');
+  const requests: unknown = Reflect.get(value, 'requests');
+  const observations: unknown = Reflect.get(value, 'observations');
+
+  if (typeof runId !== 'string') throw new Error('configured-frontier engine snapshot run_id is invalid');
+
+  if (
+    status !== 'suspended' &&
+    status !== 'success' &&
+    status !== 'failed' &&
+    status !== 'canceled' &&
+    status !== 'unknown'
+  )
+    throw new Error('configured-frontier engine snapshot status is invalid');
+
+  if (stepId !== null && typeof stepId !== 'string')
+    throw new Error('configured-frontier engine snapshot step_id is invalid');
+
+  if (!Array.isArray(requests)) throw new Error('configured-frontier engine snapshot requests are invalid');
+
+  if (!Array.isArray(observations)) throw new Error('configured-frontier engine snapshot observations are invalid');
+
+  return {
+    run_id: runId,
+    status,
+    step_id: stepId,
+    requests: requests.map((request) => parseSessionBridgeRequest(request)),
+    observations: observations.map((observation) => parseSessionBridgeObservation(observation)),
+  };
 }
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -176,7 +213,7 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
       sha256(bytes) === receipt.frontier_snapshot.snapshot_sha256,
     'future configured-frontier snapshot bytes or checksum differs',
   );
-  const snapshot = JSON.parse(bytes.toString('utf8')) as SessionBridgeSnapshot;
+  const snapshot = parseSessionBridgeSnapshot(JSON.parse(bytes.toString('utf8')));
   required(
     snapshot !== null &&
       typeof snapshot === 'object' &&
@@ -435,9 +472,9 @@ export function validateConfiguredFrontierRepairReceipt(input: FrontierValidatio
   const { receipt, current } = input;
   required(input.prewriterBinding, 'trusted current prewriter binding is required for live repair');
 
-  const snapshot = JSON.parse(
-    Buffer.from(receipt.frontier_snapshot.snapshot_bytes_base64, 'base64').toString('utf8'),
-  ) as SessionBridgeSnapshot;
+  const snapshot = parseSessionBridgeSnapshot(
+    JSON.parse(Buffer.from(receipt.frontier_snapshot.snapshot_bytes_base64, 'base64').toString('utf8')),
+  );
 
   const expectedRequests = projectConfiguredPrewriterContinuationRequests({
     ...input.prewriterBinding,

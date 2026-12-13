@@ -935,17 +935,26 @@ describe('admitted development packet', () => {
 
     try {
       const acceptanceValidator = await import('../src/contracts/acceptance-manifest-schema.js');
-      expect(
-        acceptanceValidator.validateAcceptanceManifestSchema(
-          JSON.parse(input.acceptanceBytes.toString('utf8')) as unknown,
-        ),
-      ).toBe(true);
+      const parsedAcceptance: unknown = JSON.parse(input.acceptanceBytes.toString('utf8'));
+      expect(acceptanceValidator.validateAcceptanceManifestSchema(parsedAcceptance)).toBe(true);
       const compilesAfterPrime = compilation.schemas.length;
       expect(compilesAfterPrime).toBeLessThanOrEqual(1);
 
-      const freshPacketModule = (await import(
+      const loadedPacketModule: unknown = await import(
         `../src/orchestration/admitted-development-packet.ts?acceptance-reuse=${randomUUID()}`
-      )) as typeof import('../src/orchestration/admitted-development-packet.ts');
+      );
+
+      const isPacketModule = (
+        value: unknown,
+      ): value is typeof import('../src/orchestration/admitted-development-packet.ts') =>
+        typeof value === 'object' &&
+        value !== null &&
+        'buildAdmittedDevelopmentPacket' in value &&
+        typeof value.buildAdmittedDevelopmentPacket === 'function';
+
+      if (!isPacketModule(loadedPacketModule))
+        throw new Error('isolated admitted-development-packet module shape is invalid');
+      const freshPacketModule = loadedPacketModule;
 
       const first = freshPacketModule.buildAdmittedDevelopmentPacket(input);
       const second = buildAdmittedDevelopmentPacket(input);

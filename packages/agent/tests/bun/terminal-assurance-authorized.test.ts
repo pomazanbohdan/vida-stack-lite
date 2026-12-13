@@ -106,7 +106,11 @@ test('exact expired-owner consent prepares assurance and preserves execution own
         requestPath,
       ];
 
-      const exec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
+      const execValue: unknown = Object.getOwnPropertyDescriptor(Database.prototype, 'exec')?.value;
+      const isDatabaseExec = (value: unknown): value is typeof Database.prototype.exec => typeof value === 'function';
+
+      if (!isDatabaseExec(execValue)) throw new Error('Database exec method is unavailable');
+      const exec = execValue;
       const writerConnections = new Set<Database>();
 
       const observe = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql, ...params) {

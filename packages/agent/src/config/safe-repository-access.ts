@@ -104,6 +104,7 @@ type WindowsNativeBinding = {
 };
 
 type WindowsRemovalStat = NonNullable<WindowsNativeBinding['rootRemovalStat']>;
+
 type WindowsRemovalUnlink = NonNullable<WindowsNativeBinding['rootRemovalUnlink']>;
 
 interface QualifiedWindowsRemoval {
@@ -123,6 +124,14 @@ const reject = (condition: unknown, message: string): void =>
     () => fail(message),
     () => undefined,
   );
+
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function errnoCode(error: unknown): string | undefined {
+  return error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+}
 
 const moduleRequire = createRequire(import.meta.url);
 const fsSafePackageMaxBytes = 64 * 1024 * 1024;
@@ -200,10 +209,10 @@ function resolveFsSafePackageRoot(): string {
   const entry = realpathSync(moduleRequire.resolve('@openclaw/fs-safe'));
   const root = path.resolve(path.dirname(entry), '..');
 
-  const metadata = JSON.parse(readFsSafePackageFile(root, 'package.json').toString('utf8')) as {
-    name?: unknown;
-    version?: unknown;
-  };
+  const metadataValue: unknown = JSON.parse(readFsSafePackageFile(root, 'package.json').toString('utf8'));
+
+  if (!isRecordValue(metadataValue)) fail('fs-safe package identity is invalid');
+  const metadata = metadataValue;
 
   reject(
     any(metadata.name !== '@openclaw/fs-safe', metadata.version !== fsSafeVersion),
@@ -214,13 +223,14 @@ function resolveFsSafePackageRoot(): string {
 }
 
 function fsSafeNativeTarget(): string {
-  const report = (
-    process.platform === 'linux'
-      ? (process as NodeJS.Process & { report?: { getReport?: () => unknown } }).report?.getReport?.()
-      : undefined
-  ) as { header?: { glibcVersionRuntime?: string } } | undefined;
+  const reportValue: unknown = process.platform === 'linux' ? process.report?.getReport?.() : undefined;
 
-  const libc = ['musl', 'gnu'][Number(Boolean(report?.header?.glibcVersionRuntime))]!;
+  const glibcVersionRuntime: unknown =
+    isRecordValue(reportValue) && isRecordValue(reportValue.header)
+      ? reportValue.header.glibcVersionRuntime
+      : undefined;
+
+  const libc = ['musl', 'gnu'][Number(Boolean(glibcVersionRuntime))]!;
 
   const targets: Readonly<Record<string, string>> = {
     'win32-x64': 'win32-x64-msvc',
@@ -240,11 +250,10 @@ function resolveFsSafeNativePackageRoot(root: string, nativeTarget: string): str
   const entry = realpathSync(packageRequire.resolve(name));
   const nativeRoot = path.dirname(entry);
 
-  const metadata = JSON.parse(readFsSafePackageFile(nativeRoot, 'package.json').toString('utf8')) as {
-    name?: unknown;
-    version?: unknown;
-    main?: unknown;
-  };
+  const metadataValue: unknown = JSON.parse(readFsSafePackageFile(nativeRoot, 'package.json').toString('utf8'));
+
+  if (!isRecordValue(metadataValue)) fail('fs-safe native package identity is invalid');
+  const metadata = metadataValue;
 
   reject(
     any(metadata.name !== name, metadata.version !== fsSafeVersion, metadata.main !== 'fs-safe-native.node'),
@@ -346,11 +355,15 @@ function matchesAttestedNativeBinding(binding: unknown, packageStillAttested: bo
 function loadLinuxNativeBinding(): LinuxNativeBinding | undefined {
   if (!fsSafePackageAttested || process.platform !== 'linux') return undefined;
 
-  const nativeModule = moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js')) as {
-    getNativeBinding?: () => LinuxNativeBinding | undefined;
-  };
+  const requiredNativeModule: unknown = moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js'));
 
-  const binding = nativeModule.getNativeBinding?.();
+  const linuxGetterValue: unknown = isRecordValue(requiredNativeModule)
+    ? requiredNativeModule.getNativeBinding
+    : undefined;
+
+  const isLinuxGetter = (value: unknown): value is () => LinuxNativeBinding | undefined => typeof value === 'function';
+
+  const binding = isLinuxGetter(linuxGetterValue) ? linuxGetterValue() : undefined;
   const expected = fsSafePackageTreeSha256ByNativeTarget[fsSafePackageNativeTarget];
 
   const packageStillAttested =
@@ -454,13 +467,20 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
 
   if (modules !== undefined && !windowsModuleEntriesCurrent(modules)) return undefined;
 
-  const nativeModule =
-    modules?.exports ??
-    (moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js')) as QualifiedWindowsModules['exports']);
+  const requiredNativeModule: unknown =
+    modules?.exports ?? moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js'));
 
-  const getter =
-    modules?.getter ??
-    (Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value as typeof nativeModule.getNativeBinding);
+  const isNativeModuleExports = (value: unknown): value is QualifiedWindowsModules['exports'] =>
+    isRecordValue(value) &&
+    (!('getNativeBinding' in value) ||
+      value.getNativeBinding === undefined ||
+      typeof value.getNativeBinding === 'function');
+
+  if (!isNativeModuleExports(requiredNativeModule)) return undefined;
+  const nativeModule = requiredNativeModule;
+  const getterValue: unknown = Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value;
+  const isNativeGetter = (value: unknown): value is QualifiedWindowsModules['getter'] => typeof value === 'function';
+  const getter = modules?.getter ?? (isNativeGetter(getterValue) ? getterValue : undefined);
 
   if (typeof getter !== 'function') return undefined;
   const binding = getter.call(nativeModule);
@@ -764,18 +784,18 @@ export interface NativeCompareReserveReplace {
 }
 
 const noFollow = choose(
-  Boolean((fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW),
-  () => (fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW!,
+  Boolean(fsConstants.O_NOFOLLOW),
+  () => fsConstants.O_NOFOLLOW!,
   () => 0,
 );
 
 const directoryFlag = choose(
-  Boolean((fsConstants as { O_DIRECTORY?: number }).O_DIRECTORY),
-  () => (fsConstants as { O_DIRECTORY?: number }).O_DIRECTORY!,
+  Boolean(fsConstants.O_DIRECTORY),
+  () => fsConstants.O_DIRECTORY!,
   () => 0,
 );
 
-const rawNonBlockingFlag = Number((fsConstants as { O_NONBLOCK?: number }).O_NONBLOCK);
+const rawNonBlockingFlag = Number(fsConstants.O_NONBLOCK);
 const nonBlockingFlag = [0, rawNonBlockingFlag][Number(Number.isFinite(rawNonBlockingFlag))]!;
 const linuxNativeBinding = loadLinuxNativeBinding();
 const windowsNativeBinding = loadWindowsNativeBinding();
@@ -794,10 +814,11 @@ const windowsDirectoryRenameDescriptor =
 
 const windowsDirectoryRenameValue: unknown = windowsDirectoryRenameDescriptor?.value;
 
-const windowsDirectoryRename: WindowsDirectoryRename | undefined =
-  typeof windowsDirectoryRenameValue === 'function'
-    ? (windowsDirectoryRenameValue as WindowsDirectoryRename)
-    : undefined;
+const isWindowsDirectoryRename = (value: unknown): value is WindowsDirectoryRename => typeof value === 'function';
+
+const windowsDirectoryRename: WindowsDirectoryRename | undefined = isWindowsDirectoryRename(windowsDirectoryRenameValue)
+  ? windowsDirectoryRenameValue
+  : undefined;
 
 const windowsRemovalStatDescriptor =
   windowsNativeBinding && Object.getOwnPropertyDescriptor(windowsNativeBinding, 'rootRemovalStat');
@@ -815,11 +836,19 @@ const windowsRemovalUnlinkValue: unknown = windowsRemovalUnlinkDescriptor?.value
 // export is writable/configurable, so identity pinning — not descriptor
 // writability — is the qualification, exactly as for the core pinned methods
 // in liveQualifiedWindowsBinding.
-const windowsQualifiedRemovalStat: WindowsRemovalStat | undefined =
-  typeof windowsRemovalStatValue === 'function' ? (windowsRemovalStatValue as WindowsRemovalStat) : undefined;
+const isWindowsRemovalStat = (value: unknown): value is WindowsRemovalStat => typeof value === 'function';
 
-const windowsQualifiedRemovalUnlink: WindowsRemovalUnlink | undefined =
-  typeof windowsRemovalUnlinkValue === 'function' ? (windowsRemovalUnlinkValue as WindowsRemovalUnlink) : undefined;
+const windowsQualifiedRemovalStat: WindowsRemovalStat | undefined = isWindowsRemovalStat(windowsRemovalStatValue)
+  ? windowsRemovalStatValue
+  : undefined;
+
+const isWindowsRemovalUnlink = (value: unknown): value is WindowsRemovalUnlink => typeof value === 'function';
+
+const windowsQualifiedRemovalUnlink: WindowsRemovalUnlink | undefined = isWindowsRemovalUnlink(
+  windowsRemovalUnlinkValue,
+)
+  ? windowsRemovalUnlinkValue
+  : undefined;
 
 const linuxHandleProvider = all(
   process.platform === 'linux',
@@ -868,20 +897,17 @@ function publishOwnedLockPayload(fd: number, label: string): void {
 
 function lockOwnerPid(fd: number): number | null {
   const value: unknown = JSON.parse(readBoundedBuffer(fd, 'lock owner', maxRepositoryReadBytes, true).toString('utf8'));
-  const record = value as { schema?: unknown; owner_pid?: unknown };
 
-  return choose(
-    all(
-      Boolean(value),
-      typeof value === 'object',
-      !Array.isArray(value),
-      record.schema === 'SafeRepositoryAccessLock/v1',
-      Number.isInteger(record.owner_pid),
-      Number(record.owner_pid) > 0,
-    ),
-    () => record.owner_pid as number,
-    () => null,
-  );
+  if (
+    !isRecordValue(value) ||
+    value.schema !== 'SafeRepositoryAccessLock/v1' ||
+    typeof value.owner_pid !== 'number' ||
+    !Number.isInteger(value.owner_pid) ||
+    value.owner_pid <= 0
+  )
+    return null;
+
+  return value.owner_pid;
 }
 // Linux proc stat field 3 is the state; comm may itself contain spaces and ')'.
 // Only the complete, PID-bound 52-field ABI record proves zombie exit.
@@ -915,7 +941,7 @@ function processIsAlive(pid: number): boolean {
 
     return true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+    return errnoCode(error) !== 'ESRCH';
   }
 }
 
@@ -965,7 +991,7 @@ function reclaimGuardStats(parentFd: number, guardName: string, label: string): 
 
     return stats;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if (errnoCode(error) === 'ENOENT') return null;
     throw error;
   }
 }
@@ -977,7 +1003,7 @@ function readReclaimGuardOwner(guardPath: string, label: string): ReclaimGuardOw
   try {
     ownerStats = lstatSync(ownerPath, { bigint: true });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { present: false, owner: null, mtimeMs: 0 };
+    if (errnoCode(error) === 'ENOENT') return { present: false, owner: null, mtimeMs: 0 };
     throw error;
   }
 
@@ -993,22 +1019,21 @@ function readReclaimGuardOwner(guardPath: string, label: string): ReclaimGuardOw
 
     try {
       const value: unknown = JSON.parse(readBoundedText(fd, label + ' reclaim guard owner'));
-      const record = value as { schema?: unknown; owner_pid?: unknown; owner_token?: unknown };
-      const validToken = typeof record.owner_token === 'string' && record.owner_token.length === 36;
 
-      const valid = all(
-        value !== null,
-        typeof value === 'object',
-        !Array.isArray(value),
-        record.schema === reclaimGuardSchema,
-        Number.isInteger(record.owner_pid),
-        Number(record.owner_pid) > 0,
-        validToken,
-      );
+      const owner: ReclaimGuardOwner | null =
+        isRecordValue(value) &&
+        value.schema === reclaimGuardSchema &&
+        typeof value.owner_pid === 'number' &&
+        Number.isInteger(value.owner_pid) &&
+        value.owner_pid > 0 &&
+        typeof value.owner_token === 'string' &&
+        value.owner_token.length === 36
+          ? { owner_pid: value.owner_pid, owner_token: value.owner_token }
+          : null;
 
       return {
         present: true,
-        owner: valid ? { owner_pid: record.owner_pid as number, owner_token: record.owner_token as string } : null,
+        owner,
         mtimeMs: statMtimeMilliseconds(ownerStats),
       };
     } catch (error) {
@@ -1093,7 +1118,7 @@ function staleReclaimGuardStats(parentFd: number, name: string, label: string): 
 
     return current;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if (errnoCode(error) === 'ENOENT') return null;
     throw error;
   } finally {
     if (guardFd >= 0) closeQuietly(guardFd);
@@ -1117,7 +1142,7 @@ function reclaimStaleReclaimGuard(parentFd: number, name: string, label: string)
         native!.renameNoReplace(parentFd, guardName, parentFd, quarantineName);
         moved = true;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+        if (errnoCode(error) === 'ENOENT') return false;
         throw error;
       }
 
@@ -1160,7 +1185,7 @@ function mkdirReclaimGuard(parentFd: number, guardName: string): boolean {
 
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    if (errnoCode(error) === 'EEXIST') return false;
     throw error;
   }
 }
@@ -1250,7 +1275,7 @@ function releaseReclaimGuard(guard: ReclaimGuard, label: string): void {
         native!.renameNoReplace(guard.parentFd, guard.guardName, guard.parentFd, quarantineName);
         moved = true;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+        if (errnoCode(error) === 'ENOENT') return;
         throw error;
       }
 
@@ -1338,7 +1363,7 @@ function moveAndRemovePinnedLock(
         native!.renameNoReplace(parentFd, name, parentFd, quarantineName);
         moved = true;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+        if (errnoCode(error) === 'ENOENT') return false;
         throw error;
       }
 
@@ -1392,7 +1417,7 @@ function removeStaleLock(parentFd: number, name: string, label: string): boolean
   try {
     before = lstatSync(target, { bigint: true });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if (errnoCode(error) === 'ENOENT') return false;
     throw error;
   }
 
@@ -1405,7 +1430,7 @@ function removeStaleLock(parentFd: number, name: string, label: string): boolean
         const opened = fstatSync(fd, { bigint: true });
         const owner = lockOwnerPid(fd);
         reject(!sameFileIdentity(before, opened), 'lock identity changed');
-        reject(any(owner === null, processIsAlive(owner as number)), 'lock owner is alive');
+        reject(owner === null || processIsAlive(owner), 'lock owner is alive');
         // Only eligible dead-owner candidates contend for the reclaim namespace.
         // Quarantine still rechecks the pinned identity, age and owner before removal.
 
@@ -1489,7 +1514,8 @@ function openExclusiveLockAt(parentFd: number, name: string, label: string): Ope
 
       if (released.isErr()) {
         if (ownedFd === undefined) throw released.error;
-        const closed = Result.fromThrowable(() => closeQuietly(ownedFd as number))();
+        const fdToClose = ownedFd;
+        const closed = Result.fromThrowable(() => closeQuietly(fdToClose))();
         ownedFd = undefined;
 
         if (closed.isErr())
@@ -1665,8 +1691,10 @@ function assertAncestorChain(root: string, label: string): void {
 
   for (let depth = 0; depth < maxDepth; depth += 1) {
     const stats = lstatSync(ancestor);
+
     if (stats.isSymbolicLink() || !stats.isDirectory()) fail(label + ' has an unsafe ancestor: ' + ancestor);
     const parent = path.dirname(ancestor);
+
     if (parent === ancestor) return;
     ancestor = parent;
   }
@@ -2051,7 +2079,7 @@ function readBytesAtParent(
   try {
     fd = openSync(childPath(parentFd, name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
   } catch (error) {
-    if (allowMissing && (error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if (allowMissing && errnoCode(error) === 'ENOENT') return null;
     throw error;
   }
 
@@ -2276,12 +2304,12 @@ function openOrCreateDirectoryAt(parentFd: number, segment: string): number {
   try {
     return openSync(target, fsConstants.O_RDONLY | directoryFlag | noFollow);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if (errnoCode(error) !== 'ENOENT') throw error;
 
     try {
       mkdirSync(target, 0o700);
     } catch (mkdirError) {
-      if ((mkdirError as NodeJS.ErrnoException).code !== 'EEXIST') throw mkdirError;
+      if (errnoCode(mkdirError) !== 'EEXIST') throw mkdirError;
     }
 
     fsyncSync(parentFd);
@@ -2467,6 +2495,7 @@ function writeExclusiveOwnedUnlocked(
   }
 
   if (cleanupFailures.length === 1) throw cleanupFailures[0];
+
   if (cleanupFailures.length > 1)
     throw new AggregateError(cleanupFailures, label + ' descriptor close failed', { cause: cleanupFailures[0] });
 
@@ -2509,17 +2538,27 @@ function ownedParentIdentity(stats: BigIntStats, label: string): string {
   return JSON.stringify({ birthtime_ns: String(stats.birthtimeNs), dev: String(stats.dev), ino: String(stats.ino) });
 }
 
+function parseStringIdentityRecord(value: unknown): {
+  readonly birthtime_ns: string;
+  readonly dev: string;
+  readonly ino: string;
+} {
+  if (
+    !isRecordValue(value) ||
+    typeof value.birthtime_ns !== 'string' ||
+    typeof value.dev !== 'string' ||
+    typeof value.ino !== 'string'
+  )
+    fail('owned-file identity is invalid');
+
+  return { birthtime_ns: value.birthtime_ns, dev: value.dev, ino: value.ino };
+}
+
 function ownedCreatedIdentity(fileIdentity: string, parentIdentity: string): string {
-  const file = JSON.parse(fileIdentity) as {
-    readonly birthtime_ns: string;
-    readonly dev: string;
-    readonly ino: string;
-  };
-  const parent = JSON.parse(parentIdentity) as {
-    readonly birthtime_ns: string;
-    readonly dev: string;
-    readonly ino: string;
-  };
+  const fileValue: unknown = JSON.parse(fileIdentity);
+  const parentValue: unknown = JSON.parse(parentIdentity);
+  const file = parseStringIdentityRecord(fileValue);
+  const parent = parseStringIdentityRecord(parentValue);
 
   return JSON.stringify({
     birthtime_ns: file.birthtime_ns,
@@ -2547,46 +2586,36 @@ function parseOwnedCreatedIdentity(identity: string, label: string): ParsedOwned
     fail(label + ' owned-file identity is invalid');
   }
 
-  const record = parsed as {
-    readonly dev?: unknown;
-    readonly ino?: unknown;
-    readonly birthtime_ns?: unknown;
-    readonly parent?: unknown;
-  };
-  const parent = record.parent as
-    | { readonly dev?: unknown; readonly ino?: unknown; readonly birthtime_ns?: unknown }
-    | undefined;
+  if (!isRecordValue(parsed)) fail(label + ' owned-file identity is invalid');
+  const record = parsed;
+  const parentValue: unknown = record.parent;
 
-  reject(
-    any(
-      typeof parsed !== 'object',
-      parsed === null,
-      typeof record.dev !== 'string',
-      typeof record.ino !== 'string',
-      typeof record.birthtime_ns !== 'string',
-      !/^-?\d+$/u.test(record.dev as string),
-      !/^-?\d+$/u.test(record.ino as string),
-      typeof parent !== 'object',
-      parent === null,
-      typeof parent?.dev !== 'string',
-      typeof parent?.ino !== 'string',
-      typeof parent?.birthtime_ns !== 'string',
-      !/^-?\d+$/u.test(parent?.dev as string),
-      !/^-?\d+$/u.test(parent?.ino as string),
-    ),
-    label + ' owned-file identity is invalid',
-  );
+  if (!isRecordValue(parentValue)) fail(label + ' owned-file identity is invalid');
+  const parent = parentValue;
 
-  const devText = record.dev as string;
-  const inoText = record.ino as string;
-  const parentRecord = parent as { readonly dev: string; readonly ino: string; readonly birthtime_ns: string };
+  if (
+    typeof record.dev !== 'string' ||
+    typeof record.ino !== 'string' ||
+    typeof record.birthtime_ns !== 'string' ||
+    !/^-?\d+$/u.test(record.dev) ||
+    !/^-?\d+$/u.test(record.ino) ||
+    typeof parent.dev !== 'string' ||
+    typeof parent.ino !== 'string' ||
+    typeof parent.birthtime_ns !== 'string' ||
+    !/^-?\d+$/u.test(parent.dev) ||
+    !/^-?\d+$/u.test(parent.ino)
+  )
+    fail(label + ' owned-file identity is invalid');
+
+  const devText = record.dev;
+  const inoText = record.ino;
 
   return {
-    fileIdentity: JSON.stringify({ birthtime_ns: record.birthtime_ns as string, dev: devText, ino: inoText }),
+    fileIdentity: JSON.stringify({ birthtime_ns: record.birthtime_ns, dev: devText, ino: inoText }),
     parentIdentity: JSON.stringify({
-      birthtime_ns: parentRecord.birthtime_ns,
-      dev: parentRecord.dev,
-      ino: parentRecord.ino,
+      birthtime_ns: parent.birthtime_ns,
+      dev: parent.dev,
+      ino: parent.ino,
     }),
     dev: BigInt(devText),
     ino: BigInt(inoText),
@@ -2640,7 +2669,7 @@ function linuxCleanupCreatedAfterObservationFailure(
       // moved away from the basename. Only a removal actually performed on
       // the identity-bound object below verifies cleanup, so this is
       // unverified and surfaces as the named unresolved effect.
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+      if (errnoCode(error) === 'ENOENT')
         fail(
           label +
             ' created file basename is absent under its creation parent before contained removal; bound object removal is unverified',
@@ -2678,8 +2707,9 @@ function linuxCleanupCreatedAfterObservationFailure(
       lstatSync(childPath(parentFd, name), { bigint: true });
       stillPresent = true;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (errnoCode(error) !== 'ENOENT') throw error;
     }
+
     reject(stillPresent, label + ' contained cleanup removal did not verify absence under the creation parent');
   } catch (cleanupError) {
     throw ownedCreatedCleanupUnresolved(target, label, observationError, cleanupError);
@@ -2736,12 +2766,14 @@ function linuxRemoveOwnedFile(
       try {
         fd = openSync(childPath(lock.parentFd, lock.name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'absent';
+        if (errnoCode(error) === 'ENOENT') return 'absent';
         throw error;
       }
+
       const stats = fstatSync(fd, { bigint: true });
 
       if (any(!stats.isFile(), stats.isSymbolicLink(), stats.nlink !== 1n)) return 'foreign';
+
       if (observedIdentityOrNull(fd, label) !== parsed.fileIdentity) return 'foreign';
 
       if (expectedHash !== null && rawHash(readBoundedBuffer(fd, label)) !== expectedHash) return 'foreign';
@@ -2805,11 +2837,7 @@ async function withExclusiveLockAsync<T>(
 }
 
 function rawHash(value: string | Buffer): string {
-  const bytes = choose<Buffer>(
-    typeof value === 'string',
-    () => Buffer.from(value as string, 'utf8'),
-    () => value as Buffer,
-  );
+  const bytes: Buffer = typeof value === 'string' ? Buffer.from(value, 'utf8') : value;
 
   return createHash('sha256').update(bytes).digest('hex');
 }
@@ -2921,7 +2949,7 @@ function cloneOrCopyExclusive(
     // fs-safe treats reflink as optional acceleration; all copies retain exclusive descriptor-bound creation.
     const unavailable = ['EINVAL', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV'];
 
-    if (!unavailable.includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+    if (!unavailable.includes(errnoCode(error) ?? '')) throw error;
 
     return copyFileExclusiveAt(sourceFd, parentFd, name, label);
   }
@@ -2959,7 +2987,8 @@ function verifyLinuxTargetPath(
 
 function replaceAtomicLinux(root: string, target: string, expectedHash: string, contents: string, label: string): void {
   const native = linuxNativeBinding;
-  reject(!native, label + ' requires the attested Linux descriptor-bound replacement primitive');
+
+  if (!native) fail(label + ' requires the attested Linux descriptor-bound replacement primitive');
   const desiredBytes = boundedContentBytes(contents, label);
   const desiredHash = rawHash(desiredBytes);
   const parent = openParent(root, safeRelative(root, target, label), label);
@@ -2978,7 +3007,7 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
 
   try {
     lockFd = openExclusiveLockAt(parent.fd, lockName, label).fd;
-    recoverLinuxOrphanBackup(native as LinuxNativeBinding, parent.fd, name, expectedHash, desiredHash, label);
+    recoverLinuxOrphanBackup(native, parent.fd, name, expectedHash, desiredHash, label);
     const currentFd = openSync(childPath(parent.fd, name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
     const initialStats = fstatSync(currentFd, { bigint: true });
 
@@ -2990,7 +3019,7 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
         rawHash(readBoundedBuffer(currentFd, label, maxRepositoryReadBytes, false, initialSize)) !== expectedHash,
         label + ' expected content hash is stale',
       );
-      const backupFd = cloneOrCopyExclusive(native as LinuxNativeBinding, currentFd, parent.fd, backupName, label);
+      const backupFd = cloneOrCopyExclusive(native, currentFd, parent.fd, backupName, label);
 
       try {
         backupIdentity = fstatSync(backupFd, { bigint: true });
@@ -3020,7 +3049,7 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
     reject(!tempIdentity, label + ' staged replacement identity is unavailable');
     verifyLinuxTargetPath(parent.fd, name, label, [expectedHash], initialStats);
     verifyLinuxTargetPath(parent.fd, tempName, label + ' staged replacement', [desiredHash], tempIdentity);
-    (native as LinuxNativeBinding).renameReplace(parent.fd, tempName, parent.fd, name);
+    native.renameReplace(parent.fd, tempName, parent.fd, name);
     closeQuietly(tempFd);
     tempFd = -1;
     fsyncSync(parent.fd);
@@ -3085,7 +3114,7 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
 
         if (linuxOrphanBackupNames(parent.fd, name).length > 0) {
           try {
-            recoverLinuxOrphanBackup(native as LinuxNativeBinding, parent.fd, name, expectedHash, desiredHash, label);
+            recoverLinuxOrphanBackup(native, parent.fd, name, expectedHash, desiredHash, label);
           } catch (error) {
             recoveryError ??= error;
           }
@@ -3184,7 +3213,7 @@ function recoverLinuxOrphanBackup(
           (value) => value,
           (error) =>
             choose(
-              (error as NodeJS.ErrnoException).code === 'ENOENT',
+              errnoCode(error) === 'ENOENT',
               () => null,
               () => {
                 throw error;
@@ -3275,11 +3304,9 @@ function fsSafeOpen(
     allowedType: 'file',
   });
 
-  const success = opened as { ok: true; fd: number; stat: Stats };
-  const failure = opened as { ok: false; reason: string };
-  reject(!opened.ok, `${label} fs-safe boundary rejected the target (${failure.reason})`);
+  if (!opened.ok) fail(`${label} fs-safe boundary rejected the target (${opened.reason})`);
 
-  return { fd: success.fd, stat: success.stat };
+  return { fd: opened.fd, stat: opened.stat };
 }
 
 function fsSafeReadBytes(root: string, target: string, label: string, limit = maxRepositoryReadBytes): Buffer {
@@ -3483,7 +3510,9 @@ function fsSafeAssertDirectory(root: string, target: string, label: string): voi
 }
 
 function windowsNativeOpenFlags(flags: number): number {
-  return flags | ((fsConstants as { O_CLOEXEC?: number }).O_CLOEXEC ?? 0);
+  const cloexecValue: unknown = Object.getOwnPropertyDescriptor(fsConstants, 'O_CLOEXEC')?.value;
+
+  return flags | (typeof cloexecValue === 'number' ? cloexecValue : 0);
 }
 
 function windowsOpenRoot(root: string, label: string): { readonly fd: number; readonly stat: Stats } {
@@ -3638,7 +3667,7 @@ function windowsDirectoryEntry(root: string, target: string, label: string): str
   try {
     lstatSync(absolute, { bigint: true });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if (errnoCode(error) === 'ENOENT') return null;
     throw error;
   }
 
@@ -4182,11 +4211,11 @@ function windowsQualifiedRemovalCapability(label: string): QualifiedWindowsRemov
       binding !== windowsNativeBinding,
       !removalStat,
       !removalUnlink,
-      Object.getOwnPropertyDescriptor(binding as WindowsNativeBinding, 'rootRemovalStat')?.value !== removalStat,
-      Object.getOwnPropertyDescriptor(binding as WindowsNativeBinding, 'rootRemovalUnlink')?.value !== removalUnlink,
+      (binding ? Object.getOwnPropertyDescriptor(binding, 'rootRemovalStat')?.value : undefined) !== removalStat,
+      (binding ? Object.getOwnPropertyDescriptor(binding, 'rootRemovalUnlink')?.value : undefined) !== removalUnlink,
       getFsSafeNativeConfig().mode === 'off',
-      Object.getOwnPropertyDescriptor(binding as WindowsNativeBinding, 'rootRemovalStat')?.value !== removalStat,
-      Object.getOwnPropertyDescriptor(binding as WindowsNativeBinding, 'rootRemovalUnlink')?.value !== removalUnlink,
+      (binding ? Object.getOwnPropertyDescriptor(binding, 'rootRemovalStat')?.value : undefined) !== removalStat,
+      (binding ? Object.getOwnPropertyDescriptor(binding, 'rootRemovalUnlink')?.value : undefined) !== removalUnlink,
     ),
     label + ' requires the qualified pinned native identity-bound removal primitive',
   );
@@ -4215,10 +4244,11 @@ function windowsCleanupCreatedAfterObservationFailure(
       try {
         return capability.removalStat(parentFd, basename);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        if (errnoCode(error) === 'ENOENT') return null;
         throw error;
       }
     };
+
     const entry = observeEntry();
 
     // A missing basename before any removal by this helper proves nothing
@@ -4339,6 +4369,7 @@ function windowsWriteExclusiveOwned(
   }
 
   if (cleanupFailures.length === 1) throw cleanupFailures[0];
+
   if (cleanupFailures.length > 1)
     throw new AggregateError(cleanupFailures, label + ' descriptor close failed', { cause: cleanupFailures[0] });
 
@@ -4533,14 +4564,16 @@ function windowsRemoveOwnedFile(
         '; unresolved storage effect remains at: ' +
         target,
     );
+
     const observeEntry = (): WindowsRemovalEntry | null => {
       try {
         return capability.removalStat(opened.parentFd, opened.basename);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        if (errnoCode(error) === 'ENOENT') return null;
         throw error;
       }
     };
+
     const entryIsOwned = (entry: WindowsRemovalEntry): boolean =>
       all(
         !entry.directory,
@@ -4552,12 +4585,14 @@ function windowsRemoveOwnedFile(
     const before = observeEntry();
 
     if (before === null) return 'absent';
+
     if (!entryIsOwned(before)) return 'foreign';
 
     fd = binding!.openBeneath(opened.parentFd, opened.basename, windowsNativeOpenFlags(fsConstants.O_RDONLY)).fd;
     const stats = fstatSync(fd, { bigint: true });
 
     if (any(!stats.isFile(), stats.isSymbolicLink(), stats.nlink !== 1n)) return 'foreign';
+
     if (observedIdentityOrNull(fd, label) !== expected.fileIdentity) return 'foreign';
 
     if (expectedHash !== null && rawHash(readBoundedBuffer(fd, label)) !== expectedHash) return 'foreign';
@@ -4565,6 +4600,7 @@ function windowsRemoveOwnedFile(
     const rechecked = observeEntry();
 
     if (rechecked === null) return 'absent';
+
     if (!entryIsOwned(rechecked)) return 'foreign';
 
     try {
@@ -4576,6 +4612,7 @@ function windowsRemoveOwnedFile(
       const after = observeEntry();
 
       if (after === null) return 'absent';
+
       if (!entryIsOwned(after)) return 'foreign';
       throw error;
     }
@@ -4596,12 +4633,14 @@ function windowsWithExclusiveLock<T>(root: string, target: string, label: string
 
 function windowsLockDisappearanceError(error: unknown): boolean {
   if (error instanceof FsSafeError) return error.code === 'path-mismatch';
-  const denial = error as NodeJS.ErrnoException | null;
+
+  const denial: { readonly code?: unknown; readonly syscall?: unknown; readonly path?: unknown } | null =
+    error !== null && typeof error === 'object' ? error : null;
 
   return all(
     denial?.code === 'EPERM',
     denial?.syscall === 'stat',
-    /^[a-z]:\\\$Extend\\\$Deleted\\[^\\]+$/i.test(denial?.path ?? ''),
+    typeof denial?.path === 'string' && /^[a-z]:\\\$Extend\\\$Deleted\\[^\\]+$/i.test(denial.path),
   );
 }
 
@@ -4821,7 +4860,7 @@ function fsSafeFileExists(root: string, target: string, label: string): boolean 
 
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if (errnoCode(error) === 'ENOENT') return false;
     throw error;
   }
 }
@@ -4850,7 +4889,7 @@ function linuxFileExistsAtParent(parentFd: number, name: string): boolean {
 
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if (errnoCode(error) === 'ENOENT') return false;
     throw error;
   } finally {
     if (fd >= 0) closeQuietly(fd);
@@ -4869,7 +4908,7 @@ function linuxFileExistsUnlocked(root: string, target: string, label: string): b
 
     return linuxFileExistsAtParent(parent.fd, parent.name);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if (errnoCode(error) === 'ENOENT') return false;
     throw error;
   } finally {
     if (parentFd >= 0) closeQuietly(parentFd);
@@ -4888,7 +4927,7 @@ function linuxFileExists(root: string, target: string, label: string): boolean {
       return linuxFileExistsAtParent(lock.parentFd, lock.name);
     });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if (errnoCode(error) === 'ENOENT') return false;
     throw error;
   }
 }
@@ -4916,7 +4955,7 @@ function linuxObserveEntry(parentFd: number, name: string, label: string): BigIn
     try {
       fd = openSync(childPath(parentFd, name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      if (errnoCode(error) === 'ENOENT') return null;
       throw error;
     }
 
@@ -4951,7 +4990,7 @@ function linuxObserveFileExists(root: string, target: string, label: string): bo
     beforeChain = captureDirectoryChain(root, segments.slice(0, -1), label);
     parent = openParent(root, segments, label);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if (errnoCode(error) === 'ENOENT') return false;
     throw error;
   }
 
@@ -5053,7 +5092,7 @@ function linuxRemoveFile(root: string, target: string, label: string): void {
           label + ' remove target changed during removal',
         );
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        if (errnoCode(error) !== 'ENOENT') throw error;
       } finally {
         if (targetFd >= 0) closeQuietly(targetFd);
       }
@@ -5064,7 +5103,7 @@ function linuxRemoveFile(root: string, target: string, label: string): void {
       }
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if (errnoCode(error) !== 'ENOENT') throw error;
   } finally {
     if (parentFd >= 0) closeQuietly(parentFd);
   }
@@ -5560,9 +5599,7 @@ export function detectSafeRepositoryAccess(repositoryRoot: string): SafeReposito
   const root = canonicalRepositoryRoot(repositoryRoot);
   reject(!safeRepositoryProviderAvailable, 'a native component-wise no-follow provider is not available on this host');
 
-  const provider = ['fs-safe-windows', 'linux-proc-fd'][Number(Boolean(linuxHandleProvider))] as
-    | 'fs-safe-windows'
-    | 'linux-proc-fd';
+  const provider = linuxHandleProvider ? 'linux-proc-fd' : 'fs-safe-windows';
 
   const factories = { 'fs-safe-windows': windowsAccess, 'linux-proc-fd': linuxAccess };
 

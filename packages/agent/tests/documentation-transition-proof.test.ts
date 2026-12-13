@@ -25,6 +25,36 @@ const schemaIds = {
   checkpoint: 'https://vida-agent.invalid/schemas/documentation-clear-checkpoint.v1.schema.json',
 } as const;
 
+type TransitionProofModule = typeof import('../src/documentation/transition-proof.ts');
+
+function isTransitionProofModule(value: unknown): value is TransitionProofModule {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'parseForwardPolicyIdentity' in value &&
+    typeof value.parseForwardPolicyIdentity === 'function' &&
+    'parseDocumentationPolicyTransitionEnvelope' in value &&
+    typeof value.parseDocumentationPolicyTransitionEnvelope === 'function' &&
+    'parseForwardDocumentationEvent' in value &&
+    typeof value.parseForwardDocumentationEvent === 'function' &&
+    'parseForwardClearCheckpoint' in value &&
+    typeof value.parseForwardClearCheckpoint === 'function'
+  );
+}
+
+type ClearCheckpointValidatorModule = {
+  validateDocumentationClearCheckpointSchema(value: unknown): value is Record<string, unknown>;
+};
+
+function isClearCheckpointValidatorModule(value: unknown): value is ClearCheckpointValidatorModule {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'validateDocumentationClearCheckpointSchema' in value &&
+    typeof value.validateDocumentationClearCheckpointSchema === 'function'
+  );
+}
+
 const policy = { ...policyTemplate, updated_at: '2026-09-29T00:00:00.000Z' };
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { repositoryRoot, config, context } = configuredTestContext();
@@ -207,9 +237,12 @@ test('forward proof parsers compile private Ajv validators on first use', async 
 
     // Bun's qualified fresh-query loader gives this module instance a new identity.
     // Keep the ordinary static import above for the real valid-policy contract.
-    const fresh = (await expectAsyncReturned(
+    const freshValue: unknown = await expectAsyncReturned(
       () => import(`../src/documentation/transition-proof.ts?lazy=${randomUUID()}`),
-    )) as typeof import('../src/documentation/transition-proof.ts');
+    );
+
+    if (!isTransitionProofModule(freshValue)) throw new Error('Fresh transition-proof module is malformed');
+    const fresh = freshValue;
     // Import captures the scope schema but defers Ajv compilation until the
     // selected-forward proof validates accepted scope bytes.
 
@@ -250,11 +283,13 @@ test('forward proof parsers compile private Ajv validators on first use', async 
 
     // A fresh-query owner has a private module cache. It compiles on its first
     // valid use, then validates each later value with that compiled function.
-    const privateOwner = (await expectAsyncReturned(
+    const privateOwnerValue: unknown = await expectAsyncReturned(
       () => import(`../src/documentation/clear-checkpoint-validator.ts?private=${randomUUID()}`),
-    )) as {
-      validateDocumentationClearCheckpointSchema(value: unknown): value is Record<string, unknown>;
-    };
+    );
+
+    if (!isClearCheckpointValidatorModule(privateOwnerValue))
+      throw new Error('Fresh clear-checkpoint validator module is malformed');
+    const privateOwner = privateOwnerValue;
 
     expect(privateOwner.validateDocumentationClearCheckpointSchema(checkpoint)).toBe(true);
     expect(privateOwner.validateDocumentationClearCheckpointSchema(checkpoint)).toBe(true);

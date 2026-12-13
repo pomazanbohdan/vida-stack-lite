@@ -291,6 +291,16 @@ describe('fresh task-source work projection schema contract', () => {
 
 type SqlValue = null | string | number | bigint | Uint8Array;
 
+function isSqlValue(value: unknown): value is SqlValue {
+  return (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'bigint' ||
+    value instanceof Uint8Array
+  );
+}
+
 interface TableRowsSnapshot {
   readonly table: string;
   readonly columns: string[];
@@ -317,23 +327,29 @@ function rowsSnapshot(database: Database, tables: readonly string[]): TableRowsS
       .filter((column) => BigInt(column.hidden) === 0n)
       .map((column) => column.name);
 
-    const rows = database
+    const rawRows: unknown = database
       .query(
         'SELECT ' + columns.map((column) => '"' + column.replaceAll('"', '""') + '"').join(',') + ' FROM ' + quoted,
       )
-      .values() as SqlValue[][];
+      .values();
+
+    if (!Array.isArray(rawRows) || !rawRows.every((row: unknown) => Array.isArray(row)))
+      throw new Error('SQLite fixture rows are not row arrays');
+    const rows: unknown[][] = rawRows;
 
     return {
       table,
       columns,
       rows: rows.map((row) =>
-        row.map((value) =>
-          value instanceof Uint8Array
+        row.map((value) => {
+          if (!isSqlValue(value)) throw new Error('SQLite fixture row value is outside the fixture contract');
+
+          return value instanceof Uint8Array
             ? { blob_base64: Buffer.from(value).toString('base64') }
             : typeof value === 'bigint'
               ? { integer_decimal: value.toString() }
-              : value,
-        ),
+              : value;
+        }),
       ),
     };
   });
@@ -537,7 +553,9 @@ function expectCustodyChecksAndRestoreEmpty(database: Database): void {
       }
 
       expect(caught).toBeInstanceOf(Error);
-      expect((caught as Error).message).toBe(expectedError);
+
+      if (!(caught instanceof Error)) throw new Error('Custody check rejection is not an Error');
+      expect(caught.message).toBe(expectedError);
     } finally {
       database.exec('ROLLBACK TO custody_check_case');
       database.exec('RELEASE custody_check_case');

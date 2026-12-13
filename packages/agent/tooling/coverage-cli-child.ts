@@ -445,17 +445,101 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function proofRecord(value: unknown): Record<string, unknown> {
-  assert.ok(
-    typeof value === 'object' && value !== null && !Array.isArray(value),
-    'CLI coverage proof must be an object.',
-  );
+  if (!isRecord(value)) assert.fail('CLI coverage proof must be an object.');
 
-  return value as Record<string, unknown>;
+  return value;
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry: unknown) => typeof entry === 'string');
+}
+
+function checkedStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) throw new Error('CLI spawn argv must be an array.');
+  const result: string[] = [];
+
+  for (const entry of value) {
+    if (typeof entry !== 'string') throw new Error('CLI spawn argv entries must be strings.');
+    result.push(entry);
+  }
+
+  return result;
+}
+
+function isDigest(value: unknown): value is Digest {
+  return isRecord(value) && typeof value.path === 'string' && typeof value.sha256 === 'string';
+}
+
+function isOutputReference(value: unknown): value is Output {
+  return isDigest(value) && 'bytes' in value && typeof value.bytes === 'number';
+}
+
+function isCliPreparedBinding(value: unknown): value is CliPreparedBinding {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    isStringArray(value.argv) &&
+    Array.isArray(value.inputs) &&
+    value.inputs.every((entry: unknown) => isRecord(entry)) &&
+    (value.issue_targets === undefined || Array.isArray(value.issue_targets)) &&
+    isDigest(value.launch) &&
+    isDigest(value.receipt) &&
+    isDigest(value.terminal) &&
+    isOutputReference(value.stdout) &&
+    (value.prepared_output === undefined || isRecord(value.prepared_output))
+  );
+}
+
+function isCliChildLaunch(value: unknown): value is CliChildLaunch {
+  return (
+    isRecord(value) &&
+    value.schema === 'VidaBunCoverageCliLaunch/v1' &&
+    typeof value.subject_role === 'string' &&
+    typeof value.id === 'string' &&
+    typeof value.run_id === 'string' &&
+    typeof value.parent_pid === 'number' &&
+    Number.isSafeInteger(value.parent_pid) &&
+    typeof value.executable === 'string' &&
+    typeof value.runtime_executable_sha256 === 'string' &&
+    isDigest(value.entry) &&
+    isDigest(value.preload) &&
+    isStringArray(value.original_argv) &&
+    isStringArray(value.effective_argv) &&
+    value.original_encoding === 'utf8' &&
+    value.capture_encoding === 'buffer' &&
+    typeof value.cwd === 'string' &&
+    typeof value.environment_sha256 === 'string' &&
+    typeof value.manifest_sha256 === 'string' &&
+    isRecord(value.native_options) &&
+    (typeof value.budget_ms === 'string' || value.budget_ms === null) &&
+    (typeof value.deadline_ms === 'string' || value.deadline_ms === null) &&
+    (value.prepared === undefined || isCliPreparedBinding(value.prepared)) &&
+    (value.work_item_inputs === undefined ||
+      (Array.isArray(value.work_item_inputs) && value.work_item_inputs.every((entry: unknown) => isDigest(entry))))
+  );
+}
+
+function isSpawnSyncResult(value: unknown): value is SpawnSyncReturns<string | Buffer> {
+  return isRecord(value) && 'status' in value && 'output' in value && Array.isArray(value.output);
+}
+
+function checkedProcessEnvironment(value: unknown): NodeJS.ProcessEnv {
+  if (!isRecord(value)) throw new Error('CLI spawn environment must be an object.');
+  const environment: NodeJS.ProcessEnv = {};
+
+  for (const [key, entry] of Object.entries(value)) Reflect.set(environment, key, entry);
+
+  return environment;
 }
 
 function validPreparedArgv(context: CliCoverageContext, value: unknown): value is string[] {
-  if (!Array.isArray(value) || value.length !== 25 || value.some((entry) => typeof entry !== 'string')) return false;
-  const args = value as string[];
+  if (!Array.isArray(value) || value.length !== 25) return false;
+  const args: string[] = [];
+
+  for (const entry of value) {
+    if (typeof entry !== 'string') return false;
+    args.push(entry);
+  }
 
   if (args[0] !== path.join(context.root, 'bin/run.ts')) return false;
   const options = new Map<string, string>();
@@ -492,13 +576,15 @@ function validPreparedArgv(context: CliCoverageContext, value: unknown): value i
 }
 
 function validIssueArgv(context: CliCoverageContext, value: unknown, prepared: unknown): value is string[] {
-  if (!Array.isArray(value)) return false;
-  const values = value as unknown[];
+  if (!Array.isArray(value) || value.length !== 29) return false;
+  const argv: string[] = [];
 
-  if (values.length !== 29 || !values.every((entry: unknown) => typeof entry === 'string')) return false;
+  for (const entry of value) {
+    if (typeof entry !== 'string') return false;
+    argv.push(entry);
+  }
 
   if (!isRecord(prepared) || !validPreparedArgv(context, prepared.argv)) return false;
-  const argv = values as string[];
 
   return (
     isDeepStrictEqual(argv.slice(0, 23), prepared.argv.slice(0, 23)) &&
@@ -783,7 +869,8 @@ function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = c
     assert.equal(row.deadline_ms, null);
   }
 
-  const checkedRow = row as CliChildLaunch;
+  if (!isCliChildLaunch(row)) throw new Error('Checked CLI launch does not satisfy its typed contract.');
+  const checkedRow = row;
   const launch = checkedPrepared ? { ...checkedRow, prepared: checkedPrepared } : checkedRow;
 
   return { launch, subject };
@@ -900,12 +987,17 @@ function checkedPreparedBinding(
   assert.equal(receipt.parent_pid, launch.parent_pid);
   assert.equal(receipt.exit_code, 0);
   assert.equal(proofRecord(receipt.consumed_inputs).complete, true);
-  const issueTargets = preparedIssueTargets(binding.argv as string[], inputs);
+  const bindingArgv: unknown = binding.argv;
+
+  if (!validPreparedArgv(context, bindingArgv)) throw new Error('Prepared CLI binding argv is invalid.');
+  const issueTargets = preparedIssueTargets(bindingArgv, inputs);
   assert.ok(Array.isArray(binding.issue_targets));
   assert.deepEqual(binding.issue_targets, issueTargets, 'Prepared issue targets differ from the checked work binding.');
 
+  if (!isCliPreparedBinding(binding)) throw new Error('Prepared CLI binding does not satisfy its typed contract.');
+
   return {
-    ...(binding as CliPreparedBinding),
+    ...binding,
     issue_targets: issueTargets,
     prepared_output: preparedOutput,
   };
@@ -1128,10 +1220,18 @@ function preparedIssueTargets(
   assert.ok(root && path.isAbsolute(root) && path.resolve(root) === root);
   assert.ok(workId && /^mutation-run-[a-f0-9-]{36}$/u.test(workId));
   const intake = inputs.find((row) => row.role === 'intake');
-  assert.ok(intake && typeof intake.path === 'string' && typeof intake.realpath === 'string');
-  assert.ok(isRecord(intake.identity));
-  assert.ok(Number.isSafeInteger(intake.bytes) && Number(intake.bytes) > 0);
-  assert.ok(typeof intake.sha256 === 'string' && /^[a-f0-9]{64}$/u.test(intake.sha256));
+
+  if (!intake) assert.fail('Prepared intake input is missing.');
+  const intakePathValue: unknown = intake.path;
+  const intakeRealpathValue: unknown = intake.realpath;
+  const intakeIdentityValue: unknown = intake.identity;
+  const intakeBytesValue: unknown = intake.bytes;
+  const intakeSha256Value: unknown = intake.sha256;
+  assert.ok(typeof intakePathValue === 'string');
+  assert.ok(typeof intakeRealpathValue === 'string');
+  assert.ok(isRecord(intakeIdentityValue));
+  assert.ok(Number.isSafeInteger(intakeBytesValue) && Number(intakeBytesValue) > 0);
+  assert.ok(typeof intakeSha256Value === 'string' && /^[a-f0-9]{64}$/u.test(intakeSha256Value));
   const canonicalIntakePath = path.join(root, '.agent', 'work', workId, 'local-session-intake.v1.json');
 
   return issueCliInputRoles.map((role) => {
@@ -1140,11 +1240,11 @@ function preparedIssueTargets(
         role,
         path: canonicalIntakePath,
         origin: {
-          path: intake.path as string,
-          realpath: intake.realpath as string,
-          identity: intake.identity as Record<string, unknown>,
-          bytes: intake.bytes as number,
-          sha256: intake.sha256 as string,
+          path: intakePathValue,
+          realpath: intakeRealpathValue,
+          identity: intakeIdentityValue,
+          bytes: Number(intakeBytesValue),
+          sha256: intakeSha256Value,
         },
       };
     const input = inputs.find((row) => row.role === role);
@@ -1169,7 +1269,11 @@ function nextWorkItemSubject(context: CliCoverageContext, args: unknown, index: 
 
 export function createCliCoverageObserver(
   context: CliCoverageContext,
-  actual: Pick<typeof import('node:child_process'), 'spawnSync'>,
+  actual: {
+    spawnSync:
+      | typeof import('node:child_process').spawnSync
+      | ((...call: unknown[]) => SpawnSyncReturns<string | Buffer>);
+  },
   fixtureObserver?: Pick<ReturnType<typeof createFixtureChildObserver>, 'apis'>,
 ) {
   const subjects = cliSubjects(context.manifest);
@@ -1226,7 +1330,11 @@ export function createCliCoverageObserver(
           throw new Error('Armed prepared CLI launch has a foreign command or argv.');
         }
 
-        return Reflect.apply(otherSpawn, actual, call) as SpawnSyncReturns<string | Buffer>;
+        const applied: unknown = Reflect.apply(otherSpawn, actual, call);
+
+        if (!isSpawnSyncResult(applied)) throw new Error('Foreign CLI spawn did not return a spawn result.');
+
+        return applied;
       }
 
       const key = subjectKey(subject);
@@ -1289,9 +1397,10 @@ export function createCliCoverageObserver(
 
       if (runOperationRoles.has(subject.role)) {
         try {
+          const stringArgs = checkedStringArray(args);
           preparedBefore = preparedInputSnapshot(
-            args as string[],
-            String(valueAfterArg(args as string[], '--project-root')),
+            stringArgs,
+            String(valueAfterArg(stringArgs, '--project-root')),
             issueTargets,
           );
 
@@ -1314,7 +1423,7 @@ export function createCliCoverageObserver(
       mkdirSync(path.join(context.directory, 'cli', id), { recursive: true, mode: 0o700 });
 
       const effectiveEnvironment: NodeJS.ProcessEnv = runOperationRoles.has(subject.role)
-        ? (requestedEnvironment as NodeJS.ProcessEnv)
+        ? checkedProcessEnvironment(requestedEnvironment)
         : (expectedEnvironment ?? process.env);
 
       const env: NodeJS.ProcessEnv = {
@@ -1325,7 +1434,7 @@ export function createCliCoverageObserver(
       assert.equal((env.BUN_OPTIONS ?? '').trim(), '');
       const tool = context.manifest.tool_inputs.find((item) => item.path === preload);
       assert.ok(tool);
-      const originalArgv = [...(args as string[])];
+      const originalArgv = checkedStringArray(args);
 
       const launchValue = {
         schema: 'VidaBunCoverageCliLaunch/v1' as const,
@@ -1361,11 +1470,14 @@ export function createCliCoverageObserver(
       let result: SpawnSyncReturns<string | Buffer>;
 
       try {
-        result = Reflect.apply(original, actual, [
+        const applied: unknown = Reflect.apply(original, actual, [
           command,
           launch.effective_argv,
           { ...options, encoding: launch.capture_encoding, env },
-        ]) as SpawnSyncReturns<string | Buffer>;
+        ]);
+
+        if (!isSpawnSyncResult(applied)) throw new Error('CLI spawn did not return a spawn result.');
+        result = applied;
 
         if (runOperationRoles.has(subject.role)) preparedNativeResult = result;
       } catch (error) {
@@ -1397,9 +1509,10 @@ export function createCliCoverageObserver(
 
       if (runOperationRoles.has(subject.role)) {
         try {
+          const stringArgs = checkedStringArray(args);
           preparedAfter = preparedInputSnapshot(
-            args as string[],
-            String(valueAfterArg(args as string[], '--project-root')),
+            stringArgs,
+            String(valueAfterArg(stringArgs, '--project-root')),
             issueTargets,
           );
           assert.deepEqual(preparedAfter, preparedBefore, 'Prepared fixture inputs changed during the native call.');
@@ -1490,7 +1603,7 @@ export function createCliCoverageObserver(
         assert.ok(terminal.complete && processGroupState === 'gone' && preparedBefore);
         preparedBinding = {
           id,
-          argv: [...(args as string[])],
+          argv: [...originalArgv],
           inputs: preparedBefore,
           launch: launchReference,
           terminal: terminalReference,
@@ -1749,7 +1862,15 @@ export function cliCoverageChildMaps(
         assert.equal(stream.bytes, parent.bytes);
         assert.equal(typeof stream.payload_ids === 'object' && Array.isArray(stream.payload_ids), true);
 
-        const chunks = (stream.payload_ids as unknown[]).map((payloadId) => {
+        const payloadIds: unknown[] = [];
+
+        if (Array.isArray(stream.payload_ids))
+          for (const payloadId of stream.payload_ids) {
+            const entry: unknown = payloadId;
+            payloadIds.push(entry);
+          }
+
+        const chunks = payloadIds.map((payloadId) => {
           const payload = payloads.get(String(payloadId));
           assert.ok(payload && payload.path === stream.path);
 
@@ -1759,8 +1880,7 @@ export function cliCoverageChildMaps(
         const bytes = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks);
         assert.equal(bytes.length, stream.bytes);
 
-        const hash =
-          chunks.length === 1 ? payloads.get(String((stream.payload_ids as unknown[])[0]))!.sha256 : sha256(bytes);
+        const hash = chunks.length === 1 ? payloads.get(String(payloadIds[0]))!.sha256 : sha256(bytes);
 
         assert.equal(hash, stream.sha256);
         assert.equal(stream.sha256, parent.sha256);

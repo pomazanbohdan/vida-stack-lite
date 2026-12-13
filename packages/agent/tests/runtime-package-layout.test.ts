@@ -9,6 +9,15 @@ import * as runtimeConfig from '../src/config/runtime-config.js';
 import * as safeRepositoryAccess from '../src/config/safe-repository-access.js';
 import * as runtimeInventory from '../tooling/maintained-source-inventory.ts';
 
+function hasRuntimePackageCodePaths(value: unknown): value is typeof runtimeConfig {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'runtimePackageCodePaths' in value &&
+    typeof value.runtimePackageCodePaths === 'function'
+  );
+}
+
 const originalFsExports = Object.freeze({ ...fsNamespace });
 const originalInventoryExports = Object.freeze({ ...runtimeInventory });
 
@@ -122,9 +131,10 @@ test('runtime package fallback selects dist paths through the owned root', async
       },
     }));
 
-    const isolated = (await import(
-      `../src/config/runtime-config.ts?runtime-package-layout=${randomUUID()}`
-    )) as typeof runtimeConfig;
+    const loaded: unknown = await import(`../src/config/runtime-config.ts?runtime-package-layout=${randomUUID()}`);
+
+    if (!hasRuntimePackageCodePaths(loaded)) throw new Error('isolated runtime-config module shape is invalid');
+    const isolated = loaded;
 
     expect(isolated.runtimePackageCodePaths('runtime-package', access)).toEqual([
       'runtime-package/package.json',

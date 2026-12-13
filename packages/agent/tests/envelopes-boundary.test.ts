@@ -19,11 +19,50 @@ import { expectReturned } from './helpers/expect-rejection.ts';
 
 const requireEnvelopes = createRequire(import.meta.url);
 
+function isEnvelopesModule(value: unknown): value is typeof import('../src/contracts/envelopes.js') {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'validateRuntimeEnvelope' in value &&
+    typeof value.validateRuntimeEnvelope === 'function' &&
+    'consumeRuntimeEnvelope' in value &&
+    typeof value.consumeRuntimeEnvelope === 'function' &&
+    'coordinationLedgerJson' in value &&
+    typeof value.coordinationLedgerJson === 'function' &&
+    'validateCoordinationLedgerV1' in value &&
+    typeof value.validateCoordinationLedgerV1 === 'function' &&
+    'coordinationComponentJson' in value &&
+    typeof value.coordinationComponentJson === 'function' &&
+    'coordinationLedgerDigest' in value &&
+    typeof value.coordinationLedgerDigest === 'function' &&
+    'safeWorkflowOwnedPath' in value &&
+    typeof value.safeWorkflowOwnedPath === 'function' &&
+    'safeHistoricalWorkflowOwnedPath' in value &&
+    typeof value.safeHistoricalWorkflowOwnedPath === 'function' &&
+    'localToolEnvelope' in value &&
+    typeof value.localToolEnvelope === 'object'
+  );
+}
+
 function loadFreshEnvelopes(): typeof import('../src/contracts/envelopes.js') {
   const file = requireEnvelopes.resolve('../src/contracts/envelopes.ts');
   delete requireEnvelopes.cache[file];
+  const loaded: unknown = requireEnvelopes(file);
 
-  return requireEnvelopes(file) as typeof import('../src/contracts/envelopes.js');
+  if (!isEnvelopesModule(loaded)) throw new Error('fresh envelopes module shape is invalid');
+
+  return loaded;
+}
+
+function hasCreateConfiguredProjectAuthorizer(
+  value: unknown,
+): value is typeof import('../src/authorization/cedar-boundary.js') {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'createConfiguredProjectAuthorizer' in value &&
+    typeof value.createConfiguredProjectAuthorizer === 'function'
+  );
 }
 
 function hasValidateRequest(value: unknown): value is { readonly validateRequest: true } {
@@ -595,7 +634,9 @@ describe('runtime envelope canonicalization boundary', () => {
 
         if (key === 'next_sequence') return 2;
 
-        return Reflect.get(target, key, receiver) as unknown;
+        const observed: unknown = Reflect.get(target, key, receiver);
+
+        return observed;
       },
       getOwnPropertyDescriptor(target, key) {
         if (key === 'next_sequence') {
@@ -627,7 +668,7 @@ describe('runtime envelope canonicalization boundary', () => {
   test('returns an isolated mutable ledger image built from valid descriptors', async () => {
     const { validateCoordinationLedgerV1 } = loadFreshEnvelopes();
     const ledger = coordinationLedgerFixture();
-    const expected = JSON.parse(JSON.stringify(ledger)) as unknown;
+    const expected: unknown = JSON.parse(JSON.stringify(ledger));
     let liveReads = 0;
     let clockReads = 0;
 
@@ -637,7 +678,9 @@ describe('runtime envelope canonicalization boundary', () => {
 
         if (key === 'workspace_id') return 'not-a-workspace-digest';
 
-        return Reflect.get(target, key, receiver) as unknown;
+        const observed: unknown = Reflect.get(target, key, receiver);
+
+        return observed;
       },
     });
 
@@ -1595,11 +1638,7 @@ describe('runtime envelope canonicalization boundary', () => {
 
     const before = structuredClone(tiedClaims);
 
-    const comparatorObservations: Array<{
-      readonly compare: (left: unknown, right: unknown) => number;
-      readonly left: unknown;
-      readonly right: unknown;
-    }> = [];
+    const comparatorAssertions: Array<() => void> = [];
 
     const nativeToSorted = Array.prototype.toSorted;
 
@@ -1608,10 +1647,17 @@ describe('runtime envelope canonicalization boundary', () => {
       compareFn?: (left: T, right: T) => number,
     ): T[] {
       if (!compareFn) return nativeToSorted.call(this);
-      const compare = compareFn as (left: unknown, right: unknown) => number;
 
       return nativeToSorted.call(this, (left: T, right: T) => {
-        comparatorObservations.push({ compare, left, right });
+        comparatorAssertions.push(() => {
+          assert.equal(compareFn(left, left), 0, 'native sort comparator must return zero for the same row');
+          assert.equal(compareFn(right, right), 0, 'native sort comparator must return zero for the same row');
+          assert.equal(
+            Math.sign(compareFn(left, right)) + Math.sign(compareFn(right, left)),
+            0,
+            'native sort comparator must be antisymmetric for rows it compares',
+          );
+        });
 
         return compareFn(left, right);
       });
@@ -1625,17 +1671,9 @@ describe('runtime envelope canonicalization boundary', () => {
       sortSpy.mockRestore();
     }
 
-    assert.ok(comparatorObservations.length > 0, 'public validation must pass its lease comparator to native toSorted');
+    assert.ok(comparatorAssertions.length > 0, 'public validation must pass its lease comparator to native toSorted');
 
-    for (const { compare, left, right } of comparatorObservations) {
-      assert.equal(compare(left, left), 0, 'native sort comparator must return zero for the same row');
-      assert.equal(compare(right, right), 0, 'native sort comparator must return zero for the same row');
-      assert.equal(
-        Math.sign(compare(left, right)) + Math.sign(compare(right, left)),
-        0,
-        'native sort comparator must be antisymmetric for rows it compares',
-      );
-    }
+    for (const assertComparator of comparatorAssertions) assertComparator();
 
     assertLedgerAccepted(accepted, tiedClaims);
     assert.equal(accepted.ledger!.tickets[0]!.expires_at, lexicalMinimum);
@@ -2775,9 +2813,13 @@ describe('runtime envelope canonicalization boundary', () => {
   });
 
   test('rejects unauthenticated configured Cedar runtime snapshots', async () => {
-    const cedar = (await import(
+    const loadedCedar: unknown = await import(
       String('../src/authorization/cedar-boundary.js?config-authenticity-error')
-    )) as typeof import('../src/authorization/cedar-boundary.js');
+    );
+
+    if (!hasCreateConfiguredProjectAuthorizer(loadedCedar))
+      throw new Error('isolated cedar-boundary module shape is invalid');
+    const cedar = loadedCedar;
 
     const { config } = configuredTestContext();
 
@@ -2964,13 +3006,15 @@ function invokeUntrusted(
 test('runtime envelopes validate and consume one captured Proxy descriptor image', async () => {
   const { consumeRuntimeEnvelope, validateRuntimeEnvelope } = loadFreshEnvelopes();
 
-  const descriptorImage: RuntimeEnvelope = {
+  const originalPayload = { value: true };
+
+  const descriptorImage: RuntimeEnvelope<typeof originalPayload> = {
     schema: 'RuntimeEnvelope/v1',
     kind: 'quality-check',
     operation: 'runtime.read',
     sourceRevision: 'source-1',
     expectedRevision: 1,
-    payload: { value: true },
+    payload: originalPayload,
   };
 
   const liveGets = new Map<PropertyKey, number>();
@@ -2980,8 +3024,12 @@ test('runtime envelopes validate and consume one captured Proxy descriptor image
       get(object, key, receiver) {
         liveGets.set(key, (liveGets.get(key) ?? 0) + 1);
 
-        const result: unknown = Object.hasOwn(overrides, key)
-          ? overrides[key as keyof RuntimeEnvelope]
+        const override = Object.getOwnPropertyDescriptor(overrides, key);
+
+        const result: unknown = override
+          ? 'value' in override
+            ? override.value
+            : override.get?.call(overrides)
           : Reflect.get(object, key, receiver);
 
         return result;
@@ -3021,7 +3069,8 @@ test('runtime envelopes validate and consume one captured Proxy descriptor image
   expect(benignResult).toEqual(descriptorImage);
   expect(benignResult).not.toBe(benign);
   expect(Object.getPrototypeOf(benignResult)).toBeNull();
-  expect(Object.getPrototypeOf(benignResult.payload as object)).toBeNull();
+  assert.ok(benignResult.payload);
+  expect(Object.getPrototypeOf(benignResult.payload)).toBeNull();
   expect(getCount()).toBe(0);
   liveGets.clear();
 
@@ -3032,8 +3081,8 @@ test('runtime envelopes validate and consume one captured Proxy descriptor image
   expect(benignConsumed).toEqual(descriptorImage);
   expect(benignConsumed).not.toBe(benign);
   expect(Object.getPrototypeOf(benignConsumed)).toBeNull();
-  expect(Object.getPrototypeOf(benignConsumed.payload as object)).toBeNull();
-  const originalPayload = descriptorImage.payload as { value: boolean };
+  assert.ok(benignConsumed.payload);
+  expect(Object.getPrototypeOf(benignConsumed.payload)).toBeNull();
   originalPayload.value = false;
   expect(benignResult.payload).toEqual({ value: true });
   expect(benignConsumed.payload).toEqual({ value: true });

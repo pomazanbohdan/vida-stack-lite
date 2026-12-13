@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { canonicalJsonDigest, isPlainRecord } from '../src/contracts/public-ingress.js';
 import { projectInitializationIdentityDigest } from '../src/config/project-activation.js';
-import type { ProjectInitializationReceipt } from '../src/config/project-initialization-record.js';
+import {
+  validateProjectInitializationReceipt,
+  type ProjectInitializationReceipt,
+} from '../src/config/project-initialization-record.js';
 import { projectConfigurationInputDigest } from '../src/config/project-configuration.js';
 import {
   PROJECT_CONFIGURATION_PATHS,
@@ -258,7 +261,7 @@ test('completed project split rebind accepts exact operation, target inputs, and
     const baselineReceipt: unknown = JSON.parse(value.operation.plan.baseline_receipt);
 
     if (!isPlainRecord(baselineReceipt)) throw new Error('Expected a receipt beforeimage object');
-    expect(projectInitializationIdentityDigest(baselineReceipt as unknown as ProjectInitializationReceipt)).toBe(
+    expect(projectInitializationIdentityDigest(validateProjectInitializationReceipt(baselineReceipt))).toBe(
       projectInitializationIdentityDigest({
         ...value.receipt,
         current_config_digest: value.operation.plan.baseline_inputs.config_digest,
@@ -453,9 +456,8 @@ test('completed rebind rejects a receipt beforeimage whose operation pointer did
   try {
     const beforeReceipt: unknown = JSON.parse(value.operation.plan.baseline_receipt);
 
-    if (beforeReceipt === null || typeof beforeReceipt !== 'object' || Array.isArray(beforeReceipt))
-      throw new Error('Expected a receipt beforeimage object');
-    const before = beforeReceipt as Record<string, unknown>;
+    if (!isPlainRecord(beforeReceipt)) throw new Error('Expected a receipt beforeimage object');
+    const before = beforeReceipt;
     before.configuration_rebind_id = operationId;
     value.operation.plan.baseline_receipt = JSON.stringify(before);
     resign(value.operation);

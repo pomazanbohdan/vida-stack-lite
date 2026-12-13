@@ -7,11 +7,33 @@ import { callWithUntrustedArguments } from './helpers/untrusted-call.ts';
 
 const requireFacade = createRequire(import.meta.url);
 
+function isRuntimeFacade(value: unknown): value is typeof import('../src/lifecycle/runtime-facade.ts') {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'stable' in value &&
+    'buildRuntimeAssuranceContext' in value &&
+    'validateRuntimeAssuranceContext' in value &&
+    'compactRuntimeAssuranceContext' in value &&
+    'statusDelta' in value &&
+    'validateStatusDelta' in value &&
+    typeof value.stable === 'function' &&
+    typeof value.buildRuntimeAssuranceContext === 'function' &&
+    typeof value.validateRuntimeAssuranceContext === 'function' &&
+    typeof value.compactRuntimeAssuranceContext === 'function' &&
+    typeof value.statusDelta === 'function' &&
+    typeof value.validateStatusDelta === 'function'
+  );
+}
+
 function loadFreshRuntimeFacade(): typeof import('../src/lifecycle/runtime-facade.ts') {
   const file = requireFacade.resolve('../src/lifecycle/runtime-facade.ts');
   delete requireFacade.cache[file];
+  const loaded: unknown = requireFacade(file);
 
-  return requireFacade(file) as typeof import('../src/lifecycle/runtime-facade.ts');
+  if (!isRuntimeFacade(loaded)) throw new Error('Runtime facade module does not expose its public functions');
+
+  return loaded;
 }
 
 function assuranceInput(overrides: RuntimeAssuranceContextInput = {}): RuntimeAssuranceContextInput {
@@ -93,6 +115,25 @@ describe('runtime facade public boundary', () => {
     );
 
     expect(() => runtime.statusDelta(first, otherWork)).toThrow(/work id mismatch/);
+  });
+
+  test('projects missing legacy revisions as null in validated status deltas', () => {
+    const runtime = loadFreshRuntimeFacade();
+    const { revision, ...legacy } = runtime.buildRuntimeAssuranceContext(assuranceInput({ revision: null }));
+
+    expect(revision).toBeNull();
+    expect(runtime.validateRuntimeAssuranceContext(legacy)).toBe(legacy);
+
+    const current = runtime.buildRuntimeAssuranceContext(assuranceInput());
+    const forward = runtime.statusDelta(legacy, current);
+    const backward = runtime.statusDelta(current, legacy);
+
+    expect(forward.from_revision).toBeNull();
+    expect(forward.to_revision).toBe(1);
+    expect(runtime.validateStatusDelta(forward)).toBe(forward);
+    expect(backward.to_revision).toBeNull();
+    expect(backward.watermark).toEqual({ context_id: legacy.context_id, revision: null });
+    expect(runtime.validateStatusDelta(backward)).toBe(backward);
   });
 
   test('canonicalizes nested context values without changing array order', () => {

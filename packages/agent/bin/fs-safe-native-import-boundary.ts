@@ -60,6 +60,14 @@ function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function isCallExpression(value: unknown): value is CallExpression {
+  return object(value) && value.type === 'CallExpression';
+}
+
+function isIdentifierNode(value: unknown): value is Identifier {
+  return object(value) && value.type === 'Identifier' && typeof value.name === 'string';
+}
+
 function erased(value: unknown): unknown {
   while (
     object(value) &&
@@ -73,18 +81,33 @@ function erased(value: unknown): unknown {
 // This recognizes dependency edges; sealed bytes/reviews and runtime attestation
 // remain separate authorities. No generated current-source hash is an allowlist.
 
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+function isPatternArray(value: Pattern): value is readonly Pattern[] {
+  return Array.isArray(value);
+}
+
 function matches(value: unknown, pattern: Pattern): boolean {
   value = erased(value);
 
-  if (Array.isArray(pattern))
+  if (isPatternArray(pattern))
     return (
-      Array.isArray(value) &&
+      isUnknownArray(value) &&
       value.length === pattern.length &&
-      (pattern as Pattern[]).every((item, index) => matches(value[index], item))
+      pattern.every((item, index) => matches(value[index], item))
     );
 
   if (object(pattern))
-    return object(value) && Object.entries(pattern).every(([key, item]) => matches(value[key], item as Pattern));
+    return (
+      object(value) &&
+      Object.entries(pattern).every(([key, item]) => {
+        const nested: unknown = value[key];
+
+        return matches(nested, item);
+      })
+    );
 
   return value === pattern;
 }
@@ -253,7 +276,7 @@ function windowsCheckReadRoot(directory: string, fd: number, label: string): voi
   );
 }
 function windowsNativeOpenFlags(flags: number): number {
-  return flags | ((fsConstants as { O_CLOEXEC?: number }).O_CLOEXEC ?? 0);
+  return flags | (fsConstants.O_CLOEXEC ?? 0);
 }
 function sameFsSafeCaptureMetadata(left: BigIntStats, right: BigIntStats): boolean {
   return (
@@ -484,12 +507,21 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
     return undefined;
   const modules = qualifiedWindowsModules;
   if (modules !== undefined && !windowsModuleEntriesCurrent(modules)) return undefined;
-  const nativeModule =
-    modules?.exports ??
-    (moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js')) as QualifiedWindowsModules['exports']);
-  const getter =
-    modules?.getter ??
-    (Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value as typeof nativeModule.getNativeBinding);
+  const requiredNativeModule: unknown =
+    modules?.exports ?? moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js'));
+  const isNativeModuleExports = (value: unknown): value is QualifiedWindowsModules['exports'] =>
+    object(value) &&
+    (!('getNativeBinding' in value) ||
+      value.getNativeBinding === undefined ||
+      typeof value.getNativeBinding === 'function');
+
+  if (!isNativeModuleExports(requiredNativeModule)) return undefined;
+  const nativeModule = requiredNativeModule;
+  const getterValue: unknown = Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value;
+  const isNativeGetter = (value: unknown): value is QualifiedWindowsModules['getter'] =>
+    typeof value === 'function';
+  const getter = modules?.getter ?? (isNativeGetter(getterValue) ? getterValue : undefined);
+
   if (typeof getter !== 'function') return undefined;
   const binding = getter.call(nativeModule);
   if (!binding) return undefined;
@@ -559,8 +591,7 @@ function recipeSyntax(value: unknown, references?: Set<Identifier>): unknown {
 
   if (!object(value)) return value;
 
-  if (value.type === 'Identifier' && typeof value.name === 'string' && qualificationBindings.has(value.name))
-    references?.add(value as unknown as Identifier);
+  if (isIdentifierNode(value) && qualificationBindings.has(value.name)) references?.add(value);
 
   return Object.fromEntries(
     Object.entries(value)
@@ -599,8 +630,7 @@ function windowsCacheCalls(
   const [jsKey, nativeRoot, nativeKey] = attempt.block.body.map(declarationInitializer);
 
   if (
-    !object(load) ||
-    load.type !== 'CallExpression' ||
+    !isCallExpression(load) ||
     jsKey?.type !== 'CallExpression' ||
     nativeKey?.type !== 'CallExpression' ||
     nativeRoot?.type !== 'CallExpression' ||
@@ -609,7 +639,7 @@ function windowsCacheCalls(
     return null;
 
   return {
-    loads: [load as unknown as CallExpression, jsKey, nativeKey],
+    loads: [load, jsKey, nativeKey],
     recheck: attested.right.left,
     nativeRoot,
     qualifiedRoot,
@@ -1298,7 +1328,7 @@ export function createFsSafeNativeImportBoundary(
         return new Set();
       const load = erased(initializer(fn, 1));
 
-      if (object(load) && load.type === 'CallExpression') allowed.add(load as unknown as CallExpression);
+      if (isCallExpression(load)) allowed.add(load);
     }
 
     const resolution = erased(initializer(functions.get('resolveFsSafeNativePackageRoot'), 2));
@@ -1307,8 +1337,7 @@ export function createFsSafeNativeImportBoundary(
     const firstArgument: unknown =
       object(resolution) && Array.isArray(resolution.arguments) ? resolution.arguments[0] : undefined;
 
-    if (object(firstArgument) && firstArgument.type === 'CallExpression')
-      allowed.add(firstArgument as unknown as CallExpression);
+    if (isCallExpression(firstArgument)) allowed.add(firstArgument);
 
     if (
       identity?.type === 'ReturnStatement' &&

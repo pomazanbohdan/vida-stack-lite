@@ -77,7 +77,7 @@ test('opaque metadata observation rejects mixed database connections and restore
   }
 });
 
-test.each([...historyTables] as HistoryTable[])('one batched presence read tolerates missing %s', async (omitted) => {
+test.each([...historyTables])('one batched presence read tolerates missing %s', async (omitted) => {
   const fixture = await continuationFixture();
   createHistoryTables(fixture.db, omitted);
   const observed = observeMetadataReads(fixture.db, () => fixture.store.readWorkspaceSnapshot());
@@ -125,10 +125,12 @@ test('repair inspection validates an exact overlay from a real stored continuati
   const actionId = action.kind === 'historical_terminal_review' ? action.capture.action_id : action.request.action_id;
 
   const stored = fixture.db
-    .query(
+    .query<{ payload: string; digest: string }, [string, string, number, string]>(
       'SELECT payload,digest FROM agent_host_delivered_work_continuation WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
     )
-    .get(fixture.workspaceId, fixture.identity.work_id, 1, actionId) as { payload: string; digest: string };
+    .get(fixture.workspaceId, fixture.identity.work_id, 1, actionId);
+
+  if (stored === null) throw new Error('Stored continuation row is missing');
 
   const expected = deliveredWorkContinuationRecord(result.receipt);
   expect(stored.digest).toBe(expected.digest);

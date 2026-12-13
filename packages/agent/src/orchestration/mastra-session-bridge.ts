@@ -22,7 +22,7 @@ import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js
 import { deriveWorkspaceId } from '../workspace-identity.js';
 import { acquireStorageReadAdmission } from '../config/storage-read-admission.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
-import type { WorkIdentity } from '../host-state.js';
+import type { DeliveredWorkContinuationReceipt, WorkIdentity } from '../host-state.js';
 import {
   validateInitialSourceContinuationReceipt,
   type InitialSourceContinuationReceipt,
@@ -70,6 +70,18 @@ export {
 } from './mastra-session-bridge-contract.js';
 
 export type { SessionBridgeObservation, SessionBridgeRequest } from './mastra-session-bridge-contract.js';
+
+function isConfiguredFrontierReceipt(
+  value: DeliveredWorkContinuationReceipt | null | undefined,
+): value is ConfiguredFrontierReceipt {
+  return (
+    value !== null &&
+    value !== undefined &&
+    value.request.action.kind === 'configured_frontier' &&
+    value.historical_capture === null &&
+    value.frontier_snapshot !== undefined
+  );
+}
 
 const suspendSchema = z.object({ requests: z.array(requestSchema).min(1) });
 const resumeSchema = z.object({ observations: z.array(observationSchema).min(1) });
@@ -366,11 +378,15 @@ export class MastraSessionBridge {
       const stored = ledger.hostState.readDeliveredWorkContinuationReceipt(identity, attempt);
       requireBridge(stored, 'configured-frontier Host receipt is missing');
       requireBridge(stored.request.action.kind === 'configured_frontier', 'configured-frontier receipt kind differs');
+      requireBridge(
+        isConfiguredFrontierReceipt(stored),
+        'configured-frontier receipt binding differs from the current producer request',
+      );
       configuredRecovery = ledger.hostState.readFailedPrewriterRecoveryReceipt(identity, attempt);
       const runtimeCodeContinuations = ledger.hostState.readQualifiedRuntimeCodeContinuations(identity, attempt);
 
       const effective = effectiveConfiguredFrontier({
-        original: stored as ConfiguredFrontierReceipt,
+        original: stored,
         recovery: configuredRecovery,
         runtimeCodeContinuations,
       });
@@ -400,7 +416,7 @@ export class MastraSessionBridge {
           host.work.execution.status === 'active',
         'configured-frontier current Work differs from the stored receipt',
       );
-      configuredReceipt = stored as ConfiguredFrontierReceipt;
+      configuredReceipt = stored;
 
       const binding: SessionEngineBinding = {
         repositoryRoot,
@@ -700,6 +716,10 @@ export class MastraSessionBridge {
     requireBridge(key, 'configured-frontier receipt binding is missing');
     const receipt = this.#ledger.hostState.readDeliveredWorkContinuationReceipt(key.identity, key.attempt);
     requireBridge(receipt?.request.action.kind === 'configured_frontier', 'configured-frontier receipt missing');
+    requireBridge(
+      isConfiguredFrontierReceipt(receipt),
+      'configured-frontier Host receipt changed or is no longer applicable',
+    );
     const recovery = this.#ledger.hostState.readFailedPrewriterRecoveryReceipt(key.identity, key.attempt);
 
     const runtimeCodeContinuations = this.#ledger.hostState.readQualifiedRuntimeCodeContinuations(
@@ -708,7 +728,7 @@ export class MastraSessionBridge {
     );
 
     const effective = effectiveConfiguredFrontier({
-      original: receipt as ConfiguredFrontierReceipt,
+      original: receipt,
       recovery,
       runtimeCodeContinuations,
     });
@@ -737,7 +757,7 @@ export class MastraSessionBridge {
       'configured-frontier current Work no longer matches its stored receipt',
     );
 
-    return { original: receipt as ConfiguredFrontierReceipt, recovery, runtimeCodeContinuations };
+    return { original: receipt, recovery, runtimeCodeContinuations };
   }
 
   #reserve(

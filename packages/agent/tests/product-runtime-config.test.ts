@@ -165,7 +165,7 @@ describe('AgentRuntimeConfig/v1 product model', () => {
   it('rederives the full model after a serializable configuration clone', () => {
     const { template, model } = inputs();
     const emitted = applyProductModelToRuntimeConfig(template, model);
-    const reloaded = JSON.parse(JSON.stringify(emitted)) as typeof emitted;
+    const reloaded = validateRuntimeConfig(JSON.parse(JSON.stringify(emitted)));
     expect(productModelForRuntimeConfig(reloaded)).toEqual(model);
   });
 

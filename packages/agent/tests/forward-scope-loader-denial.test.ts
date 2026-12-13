@@ -90,14 +90,16 @@ async function expectDependencyDenial(
     await loadForwardPayloadRuntime(fixture.root, fixture.payload, fixture.manifestSha);
     throw new Error('loader unexpectedly accepted installed dependency drift');
   } catch (error) {
-    const failure = error as NodeJS.ErrnoException;
-    expect(failure.message).not.toContain('PUBLIC_INGRESS_IMPORT_SENTINEL');
+    const message = error instanceof Error ? error.message : String(error);
+    const code: unknown = error instanceof Error && 'code' in error ? error.code : undefined;
+    const failurePath: unknown = error instanceof Error && 'path' in error ? error.path : undefined;
+    expect(message).not.toContain('PUBLIC_INGRESS_IMPORT_SENTINEL');
 
     if (alteration === 'missing') {
-      expect(failure.code).toBe('ENOENT');
-      expect(failure.path).toBe(path.join(fixture.root, relative));
+      expect(code).toBe('ENOENT');
+      expect(failurePath).toBe(path.join(fixture.root, relative));
     } else {
-      expect(failure.message).toContain(`forward payload runtime dependency differs: ${relative}`);
+      expect(message).toContain(`forward payload runtime dependency differs: ${relative}`);
     }
   }
 }

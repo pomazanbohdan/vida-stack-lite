@@ -11,6 +11,7 @@ import { type LifecycleArtifactReference } from '../lifecycle/lifecycle-state.js
 import { snapshotAdmittedTaskSources, type ScopedSourceEntry } from './scoped-source-snapshot.js';
 import type { MastraSessionLedgerSnapshot, MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { parseMastraSessionLedgerState } from './mastra-session-ledger-codec.js';
+import { parseSessionBridgeObservation, type SessionBridgeObservation } from './mastra-session-bridge-contract.js';
 import { parseObservedTesterVerdict, parseObservedValidatorVerdict } from './observed-verdicts.js';
 import { verifyDocumentationClearReference } from '../documentation/clear.js';
 import { validateObservedEvidenceReferences } from './observed-evidence-references.js';
@@ -467,15 +468,32 @@ type PresenceEntryLike =
   | Readonly<{ path: string; presence: 'present'; sha256: string; size: number }>
   | Readonly<{ path: string; presence: 'absent'; sha256: null; size: null }>;
 
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+}
+
+function parseClearIdReference(bytes: Buffer): string {
+  const parsed: unknown = JSON.parse(bytes.toString('utf8'));
+  const clearId: unknown = isPlainRecord(parsed) ? parsed.clear_id : undefined;
+
+  if (typeof clearId !== 'string') throw new Error('GAP-FINAL-ASSURANCE-001: documentation clear reference is invalid');
+
+  return clearId;
+}
+
 function presenceEntry(value: unknown): PresenceEntryLike | null {
   if (!isPlainRecord(value) || typeof value.path !== 'string') return null;
 
   if (value.presence === 'present') {
-    return typeof value.sha256 === 'string' &&
-      /^[a-f0-9]{64}$/.test(value.sha256) &&
-      Number.isSafeInteger(value.size) &&
-      (value.size as number) >= 0
-      ? { path: value.path, presence: 'present', sha256: value.sha256, size: value.size as number }
+    const entrySha256: unknown = value.sha256;
+    const size: unknown = value.size;
+
+    return typeof entrySha256 === 'string' &&
+      /^[a-f0-9]{64}$/.test(entrySha256) &&
+      typeof size === 'number' &&
+      Number.isSafeInteger(size) &&
+      size >= 0
+      ? { path: value.path, presence: 'present', sha256: entrySha256, size }
       : null;
   }
 
@@ -533,10 +551,18 @@ export function verifyWriterCaptureReceipt(
     observation.status !== 'reported_failed' ||
     typeof observation.action_id !== 'string' ||
     typeof observation.agent_id !== 'string' ||
-    !Array.isArray(observation.changed_paths) ||
-    !observation.changed_paths.every((value) => typeof value === 'string')
+    !isStringArray(observation.changed_paths)
   )
     return null;
+
+  let parsedObservation: SessionBridgeObservation;
+
+  try {
+    parsedObservation = parseSessionBridgeObservation(observation);
+  } catch {
+    return null;
+  }
+
   const terminalReceipt = record.terminal_receipt;
 
   if (
@@ -547,11 +573,15 @@ export function verifyWriterCaptureReceipt(
     return null;
   const captured = record.captured_journal_version;
 
+  if (!isPlainRecord(captured)) return null;
+  const capturedRevision: unknown = captured.revision;
+  const capturedDigest: unknown = captured.digest;
+
   if (
-    !isPlainRecord(captured) ||
-    !Number.isSafeInteger(captured.revision) ||
-    typeof captured.digest !== 'string' ||
-    !/^[a-f0-9]{64}$/.test(captured.digest)
+    typeof capturedRevision !== 'number' ||
+    !Number.isSafeInteger(capturedRevision) ||
+    typeof capturedDigest !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(capturedDigest)
   )
     return null;
   let originalState: MastraSessionLedgerState;
@@ -610,13 +640,17 @@ export function verifyWriterCaptureReceipt(
     return null;
 
   const actorChanged = [
-    ...new Set(actors.flatMap((actor) => (actor as { changed_paths: string[] }).changed_paths)),
+    ...new Set(
+      actors.flatMap((actor) =>
+        isPlainRecord(actor) && isStringArray(actor.changed_paths) ? actor.changed_paths : [],
+      ),
+    ),
   ].sort();
 
-  const affected = [...(observation.changed_paths as string[])].sort();
+  const affected = [...observation.changed_paths].sort();
 
   if (
-    !actors.some((actor) => (actor as { actor_id: string }).actor_id === observation.agent_id) ||
+    !actors.some((actor) => isPlainRecord(actor) && actor.actor_id === observation.agent_id) ||
     canonicalJson(actorChanged) !== canonicalJson(writable) ||
     canonicalJson(affected) !== canonicalJson(writable) ||
     !terminalChanged.every((value) => implementationPaths.includes(value))
@@ -675,10 +709,13 @@ export function verifyWriterCaptureReceipt(
 
   const externalChanges = candidate.external_changes;
 
+  const externalChangePaths = externalChanges.map((change) =>
+    isPlainRecord(change) && typeof change.path === 'string' ? change.path : '',
+  );
+
   if (
-    canonicalJson(externalChanges.map((change) => (change as { path: string }).path).sort()) !==
-      canonicalJson(external) ||
-    new Set(externalChanges.map((change) => (change as { path: string }).path)).size !== externalChanges.length
+    canonicalJson([...externalChangePaths].sort()) !== canonicalJson(external) ||
+    new Set(externalChangePaths).size !== externalChanges.length
   )
     return null;
 
@@ -696,7 +733,7 @@ export function verifyWriterCaptureReceipt(
       !terminalEntry ||
       !current ||
       implementationPaths.includes(change.path) ||
-      actors.some((actor) => (actor as { actor_id: string }).actor_id === change.actor_id) ||
+      actors.some((actor) => isPlainRecord(actor) && actor.actor_id === change.actor_id) ||
       typeof change.observed_at !== 'string' ||
       !(Date.parse(change.observed_at) > Date.parse(candidate.source_io_ended_at)) ||
       !samePresence(before, presenceFromScoped(old)) ||
@@ -716,14 +753,14 @@ export function verifyWriterCaptureReceipt(
   });
 
   return Object.freeze({
-    actionId: observation.action_id as string,
+    actionId: parsedObservation.action_id,
     shape,
-    observation: observation as VerifiedWriterCorrectionCapture['observation'],
+    observation: parsedObservation,
     affectedPaths: Object.freeze(affected),
     beforeimageDigest: canonicalJsonDigest({ schema: 'ScopedSourceSnapshot/v1', entries: beforeimageEntries }),
     beforeimageEntries: Object.freeze(beforeimageEntries),
     originalScopeDigest: originalScope.digest,
-    capturedJournalVersion: Object.freeze({ revision: captured.revision as number, digest: captured.digest as string }),
+    capturedJournalVersion: Object.freeze({ revision: capturedRevision, digest: capturedDigest }),
   });
 }
 
@@ -1235,8 +1272,11 @@ export function issueFinalAssuranceWave(state: FinalAssuranceState): FinalAssura
 export function reportFinalAssurance(state: FinalAssuranceState, value: unknown): FinalAssuranceState {
   validateFinalAssuranceState(state);
 
+  const valueSchema: unknown =
+    typeof value === 'object' && value !== null && 'schema' in value ? value.schema : undefined;
+
   const report =
-    (value as { schema?: unknown })?.schema === 'FinalAssuranceReview/v1'
+    valueSchema === 'FinalAssuranceReview/v1'
       ? finalAssuranceReviewSchema.parse(value)
       : finalAssuranceReverseSchema.parse(value);
 
@@ -1537,16 +1577,16 @@ function requireReusableFinalAssurance(
 }
 
 export function prepareFinalAssurance(input: AssurancePreparationInput): FinalAssuranceSnapshot {
-  return prepareLifecycleAssurance(input, 'final') as FinalAssuranceSnapshot;
+  return prepareLifecycleAssurance(input, 'final');
 }
 /** Called by the Host with a preparation-only view bound to its producer transaction. */
 
 export function prepareBoundFinalAssurance(input: BoundAssurancePreparationInput): FinalAssuranceSnapshot {
-  return prepareLifecycleAssurance(input, 'final') as FinalAssuranceSnapshot;
+  return prepareLifecycleAssurance(input, 'final');
 }
 
 export function prepareLifecycleForCorrection(input: AssurancePreparationInput): HostStateSnapshot {
-  return prepareLifecycleAssurance(input, 'correction') as HostStateSnapshot;
+  return prepareLifecycleAssurance(input, 'correction');
 }
 
 function resolveWriterCorrectionCapture(
@@ -1594,6 +1634,8 @@ function resolveWriterCorrectionCapture(
   return verified;
 }
 
+function prepareLifecycleAssurance(input: BoundAssurancePreparationInput, goal: 'final'): FinalAssuranceSnapshot;
+function prepareLifecycleAssurance(input: BoundAssurancePreparationInput, goal: 'correction'): HostStateSnapshot;
 function prepareLifecycleAssurance(
   input: BoundAssurancePreparationInput,
   goal: 'final' | 'correction',
@@ -1720,7 +1762,7 @@ function prepareLifecycleAssurance(
       preparation.documentation_precheck_path,
       'actual current documentation precheck',
     ),
-    precheck = JSON.parse(precheckBytes.toString('utf8')) as { clear_id: string };
+    precheckClearId = parseClearIdReference(precheckBytes);
 
   const precheckCycle = /\/documentation-closeout-(\d{4})\.v1\.json$/u.exec(preparation.documentation_precheck_path);
   requireAssurance(precheckCycle, 'current documentation precheck cycle missing');
@@ -1733,7 +1775,7 @@ function prepareLifecycleAssurance(
     scope_paths: [...work.lifecycle.scope.allowed_paths],
     reference_path: preparation.documentation_precheck_path,
     reference_sha256: sha256(precheckBytes),
-    reference_id: precheck.clear_id,
+    reference_id: precheckClearId,
     expected_cycle: Number(precheckCycle[1]),
   });
   requireAssurance(
@@ -2092,7 +2134,7 @@ export function finalAssuranceReceiptReferences(
 
   const access = requireSafeRepositoryAccess(root),
     clearBytes = access.readBytes(preparation.clear_path, 'current CLEAR'),
-    clear = JSON.parse(clearBytes.toString('utf8')) as { clear_id: string };
+    clearId = parseClearIdReference(clearBytes);
 
   verifyDocumentationClearReference({
     repository_root: root,
@@ -2103,7 +2145,7 @@ export function finalAssuranceReceiptReferences(
     scope_paths: [...work.lifecycle.scope.allowed_paths],
     reference_path: preparation.clear_path,
     reference_sha256: sha256(clearBytes),
-    reference_id: clear.clear_id,
+    reference_id: clearId,
     expected_cycle: state.packet.generation,
   });
   refs.push(
@@ -2113,39 +2155,37 @@ export function finalAssuranceReceiptReferences(
       preparation.clear_path,
       clearBytes,
       'DocumentationClearCheckpoint/v1',
-      clear.clear_id,
+      clearId,
       'pass',
     ),
   );
 
-  const manifestBytes = access.readBytes(preparation.delivery_manifest_path, 'delivery manifest'),
-    manifest = JSON.parse(manifestBytes.toString('utf8')) as {
-      schema: string;
-      work_id: string;
-      implementation_fingerprint: string;
-      destination: string;
-      order: string[];
-      post_deployment_checks: string[];
-    };
+  const manifestBytes = access.readBytes(preparation.delivery_manifest_path, 'delivery manifest');
+  const parsedManifest: unknown = JSON.parse(manifestBytes.toString('utf8'));
+  const manifest = isPlainRecord(parsedManifest) ? parsedManifest : undefined;
+  const manifestSchema: unknown = manifest?.schema;
+  const manifestDestination: unknown = manifest?.destination;
+  const manifestOrder: unknown = manifest?.order;
+  const manifestPostDeploymentChecks: unknown = manifest?.post_deployment_checks;
 
-  requireAssurance(
-    manifest.schema === 'FinalAssuranceDelivery/v1' &&
-      manifest.work_id === state.packet.work_id &&
-      manifest.implementation_fingerprint === state.packet.implementation_fingerprint &&
-      typeof manifest.destination === 'string' &&
-      manifest.destination.length > 0 &&
-      Array.isArray(manifest.order) &&
-      Array.isArray(manifest.post_deployment_checks) &&
-      manifest.post_deployment_checks.length > 0,
-    'current explicit delivery manifest missing',
-  );
+  if (
+    manifestSchema !== 'FinalAssuranceDelivery/v1' ||
+    manifest?.work_id !== state.packet.work_id ||
+    manifest?.implementation_fingerprint !== state.packet.implementation_fingerprint ||
+    typeof manifestDestination !== 'string' ||
+    manifestDestination.length === 0 ||
+    !Array.isArray(manifestOrder) ||
+    !Array.isArray(manifestPostDeploymentChecks) ||
+    manifestPostDeploymentChecks.length === 0
+  )
+    throw new Error('GAP-FINAL-ASSURANCE-001: current explicit delivery manifest missing');
   refs.push(
     reference(
       work,
       'delivery_manifest',
       preparation.delivery_manifest_path,
       manifestBytes,
-      manifest.schema,
+      manifestSchema,
       'delivery-' + state.packet.packet_id,
     ),
   );

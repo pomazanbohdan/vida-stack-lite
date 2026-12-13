@@ -783,9 +783,24 @@ function verifySourceDirectories(directories: readonly SourceDirectoryIdentity[]
   }
 }
 
+function isRepairSourcePass(value: unknown): value is RepairSourcePass {
+  return typeof value === 'object' && value !== null && '__repairSourcePass' in value;
+}
+
 export function createRepairSourcePass(): RepairSourcePass {
   // Mirrors local-release-artifacts.ts: the phantom brands this frozen empty WeakMap key.
-  const pass = Object.freeze({}) as RepairSourcePass;
+  const branded: Record<string, unknown> = {};
+
+  Object.defineProperty(branded, '__repairSourcePass', {
+    value: undefined,
+    enumerable: false,
+    writable: false,
+    configurable: false,
+  });
+  const frozenHolder: unknown = Object.freeze(branded);
+
+  if (!isRepairSourcePass(frozenHolder)) throw new Error('Repair Source pass brand could not be applied.');
+  const pass = frozenHolder;
   repairSourcePasses.set(pass, {
     root: null,
     rootInput: null,
@@ -1130,14 +1145,16 @@ function committedSourceEntries(root: string, commit: string, linuxInstaller: bo
     requireRelease(tab > 0, 'committed Source tree record invalid');
     const metadata = record.slice(0, tab).split(' ');
     const file = record.slice(tab + 1);
+    const modeValue: unknown = metadata[0];
     requireRelease(
       metadata.length === 3 &&
         metadata[1] === 'blob' &&
-        (metadata[0] === '100644' || metadata[0] === '100755') &&
+        (modeValue === '100644' || modeValue === '100755') &&
         typeof metadata[2] === 'string' &&
         /^[0-9a-f]{40}$/.test(metadata[2]),
       'committed Source entry is not a regular blob',
     );
+    const mode: '100644' | '100755' = modeValue === '100755' ? '100755' : '100644';
     const parts = releaseRelative(file).split('/');
     let prefix = '';
 
@@ -1149,7 +1166,7 @@ function committedSourceEntries(root: string, commit: string, linuxInstaller: bo
       spellings.set(key, prefix);
     }
 
-    entries.push({ path: file, mode: metadata[0] as '100644' | '100755', oid: metadata[2] });
+    entries.push({ path: file, mode, oid: metadata[2] });
   }
 
   requireRelease(entries.length <= committedSourceEntryLimit, 'committed Source inventory exceeds its bound');

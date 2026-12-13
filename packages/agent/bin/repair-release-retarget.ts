@@ -461,13 +461,16 @@ function assertCandidateSealFields(
   sealValue: JsonRecord,
   operation: string,
 ): asserts sealValue is JsonRecord & {
+  schema: 'VidaNativeRetargetStage/v1' | 'VidaNativeRetargetStage/v2';
   operation_id: string;
   version: string;
   source_binding: string;
   archive_sha256: string;
-  entries: unknown[];
+  digest: string;
+  entries: Array<{ path: string; sha256: string }>;
 } {
   require(sealValue.operation_id === operation &&
+    typeof sealValue.digest === 'string' &&
     typeof sealValue.version === 'string' &&
     typeof sealValue.source_binding === 'string' &&
     /^[a-f0-9]{64}$/.test(sealValue.source_binding) &&
@@ -510,7 +513,7 @@ function candidateSeal(
   const actual = entries.filter((entry) => entry.path !== sealPath);
   require(json(actual.map(({ path: file, sha256 }) => ({ path: file, sha256 }))) ===
     json(sealValue.entries), 'candidate stage changed');
-  const seal = { ...sealValue, pack_metadata: packMetadata(sealValue.pack_metadata) } as RetargetSeal;
+  const seal: RetargetSeal = { ...sealValue, pack_metadata: packMetadata(sealValue.pack_metadata) };
   sameObservations(root, [sealObservation]);
 
   return {
@@ -1161,6 +1164,18 @@ function assertRepairPhase(
       state.release_after_sha256 === afterHash), 'repair phase UNKNOWN');
 }
 
+function assertRetargetPlan(plan: JsonRecord): asserts plan is RetargetPlan {
+  require(typeof plan.version === 'string' &&
+    typeof plan.source_binding === 'string' &&
+    typeof plan.candidate_digest === 'string' &&
+    typeof plan.archive_before === 'string' &&
+    typeof plan.archive_after === 'string' &&
+    typeof plan.digest === 'string' &&
+    isRecord(plan.release_after) &&
+    Array.isArray(plan.before) &&
+    Array.isArray(plan.custody), 'repair plan fields invalid');
+}
+
 function loadPlan(root: string, operation: string): RetargetPlan {
   const plan = unseal(object(root, repair(operation) + '/plan.json'), 'VidaReleaseRetargetPlan/v1', planFields);
   assertPlanAttribution(plan, operation);
@@ -1178,8 +1193,9 @@ function loadPlan(root: string, operation: string): RetargetPlan {
 
   require(new Set(plan.custody.map((entry) => observationPath(entry).toLowerCase())).size ===
     plan.custody.length, 'custody aliases');
+  assertRetargetPlan(plan);
 
-  return plan as RetargetPlan;
+  return plan;
 }
 
 function observePlan(root: string, operation: string, plan: RetargetPlan): ReadObservation {

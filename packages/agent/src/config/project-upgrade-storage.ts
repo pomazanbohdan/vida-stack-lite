@@ -59,10 +59,13 @@ function initializeBootstrapSentinel(database: Database, binding: WorkspaceBoots
   })();
 }
 
+function isValidatedImage(value: object): value is InitialWorkspaceDatabaseImage {
+  return validatedImages.has(value);
+}
+
 /** Exact data retained by the journal; its binding does not grant maintenance authority. */
 export function validateInitialWorkspaceDatabaseImage(value: unknown): InitialWorkspaceDatabaseImage {
-  if (value !== null && typeof value === 'object' && validatedImages.has(value))
-    return value as InitialWorkspaceDatabaseImage;
+  if (value !== null && typeof value === 'object' && isValidatedImage(value)) return value;
   const snapshot: unknown = JSON.parse(canonicalJson(value));
   const image = initialWorkspaceImageSchema.parse(snapshot);
   const bytes = Buffer.from(image.bytes_base64, 'base64');

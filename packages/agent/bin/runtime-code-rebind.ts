@@ -402,7 +402,8 @@ function requiredRuntimeCodeOption(values: RuntimeCodeRebindArgs, key: RuntimeCo
 
 function parse(args: readonly string[]): ParsedRuntimeCodeRebindArgs {
   requireRebind(args.length % 2 === 0, 'arguments must be paired');
-  const values = Object.create(null) as RuntimeCodeRebindArgs;
+  const values: RuntimeCodeRebindArgs = {};
+  Object.setPrototypeOf(values, null);
 
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index];

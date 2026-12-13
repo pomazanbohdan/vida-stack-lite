@@ -51,7 +51,8 @@ describe('explicit project mapping contract', () => {
 
   test('rejects a hole even when an inherited numeric property supplies a string', () => {
     const sparse = new Array<unknown>(1);
-    const inheritedIndex: object = Object.create(Array.prototype) as object;
+    const inheritedIndex: Record<string, unknown> = {};
+    Object.setPrototypeOf(inheritedIndex, Array.prototype);
     Object.defineProperty(inheritedIndex, '0', { value: 'alpha' });
     Object.setPrototypeOf(sparse, inheritedIndex);
     expect(() => projectMappings(sparse)).toThrow('Projects must be a non-empty explicit project mapping set');
@@ -60,7 +61,8 @@ describe('explicit project mapping contract', () => {
   test('captures actual entries instead of dispatching an inherited mapping method', () => {
     let invoked = 0;
     const input = ['alpha'];
-    const prototype = Object.create(Array.prototype) as object;
+    const prototype: Record<string, unknown> = {};
+    Object.setPrototypeOf(prototype, Array.prototype);
     Object.defineProperty(prototype, 'map', {
       value: () => {
         invoked += 1;

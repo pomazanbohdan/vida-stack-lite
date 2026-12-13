@@ -1,13 +1,17 @@
 import { spyOn } from 'bun:test';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 
+function isAjvCompile(value: unknown): value is Ajv2020['compile'] {
+  return typeof value === 'function';
+}
+
 /** Observes real compiles without changing their receiver, arguments or result. */
 export function observeAjvCompiles(select: (schema: unknown) => boolean) {
   const schemas: unknown[] = [];
   const original: unknown = Reflect.get(Ajv2020.prototype, 'compile');
 
-  if (typeof original !== 'function') throw Error('Ajv compile method is unavailable');
-  const originalCompile = original as Ajv2020['compile'];
+  if (!isAjvCompile(original)) throw Error('Ajv compile method is unavailable');
+  const originalCompile = original;
   const spy = spyOn(Ajv2020.prototype, 'compile');
   spy.mockImplementation(
     new Proxy(originalCompile, {
@@ -24,7 +28,7 @@ export function observeAjvCompiles(select: (schema: unknown) => boolean) {
     }),
   );
 
-  return { schemas: schemas as readonly unknown[], restore: () => spy.mockRestore() };
+  return { schemas, restore: () => spy.mockRestore() };
 }
 
 export function observeWorkStateSchemaCompiles() {

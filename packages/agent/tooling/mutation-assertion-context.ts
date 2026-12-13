@@ -15,13 +15,27 @@ export interface MutationBodyState {
 /** One child-run context shared by registered tests and their loader-owned helpers. */
 export const bodyContext = new AsyncLocalStorage<MutationBodyState>();
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isStrykerGlobal(value: unknown): value is { __stryker__?: unknown } {
+  return typeof value === 'object' && value !== null;
+}
+
+function isInstrumenterGlobal(value: unknown): value is { __stryker__?: InstrumenterContext } {
+  return typeof value === 'object' && value !== null;
+}
+
 /** Keep the instrumenter's process counter while attributing each hit to its active body. */
 export function installMutationActivationTracking(): void {
-  const namespace = (globalThis as typeof globalThis & { __stryker__?: unknown }).__stryker__;
+  const globalValue: unknown = globalThis;
 
-  if (namespace === null || typeof namespace !== 'object' || Array.isArray(namespace))
-    throw new Error('Mutation activation namespace is unavailable.');
-  const state = namespace as Record<string, unknown>;
+  if (!isStrykerGlobal(globalValue)) throw new Error('Mutation activation namespace is unavailable.');
+  const namespace: unknown = globalValue.__stryker__;
+
+  if (!isRecord(namespace)) throw new Error('Mutation activation namespace is unavailable.');
+  const state = namespace;
   const initial = state.hitCount;
 
   if (typeof initial !== 'number' || !Number.isSafeInteger(initial) || initial < 0)
@@ -93,8 +107,10 @@ class MutationCoverageCapture {
   #unsupported: string | undefined;
 
   constructor(readonly output: string) {
-    const globals = globalThis as typeof globalThis & { __stryker__?: InstrumenterContext };
-    const namespace = (globals.__stryker__ ??= {});
+    const globalValue: unknown = globalThis;
+
+    if (!isInstrumenterGlobal(globalValue)) throw new Error('Mutation coverage namespace is unavailable.');
+    const namespace = (globalValue.__stryker__ ??= {});
 
     if (Object.hasOwn(namespace, 'currentTestId')) throw new Error('Mutation coverage context is already configured.');
     // The instrumenter reads this public property for every hit. ALS also keeps

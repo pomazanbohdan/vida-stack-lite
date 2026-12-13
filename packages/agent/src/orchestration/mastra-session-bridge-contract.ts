@@ -117,9 +117,9 @@ export function buildSessionBridgeRequest(args: {
 
   if (configuredContext)
     Object.assign(request, {
-      configured_context_files: configuredContext.entries
-        .filter((entry) => entry.sha256 !== null)
-        .map((entry) => ({ path: entry.location, sha256: entry.sha256 as string })),
+      configured_context_files: configuredContext.entries.flatMap((entry) =>
+        entry.sha256 === null ? [] : [{ path: entry.location, sha256: entry.sha256 }],
+      ),
     });
 
   const withSchema = Object.assign(request, { schema: 'VidaSessionRequest/v1' as const });

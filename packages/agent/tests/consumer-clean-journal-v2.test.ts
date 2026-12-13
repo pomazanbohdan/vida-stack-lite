@@ -13,7 +13,7 @@ const policy = 'docs/agent-instructions/documentation-policy.v1.json';
 
 type FileObservation = { type: string; path: string; identity: string; size: number; sha256: string };
 
-function containerRecords(targets: readonly string[]) {
+function containerRecords(targets: readonly string[]): { path: string; state: string; identity: string | null }[] {
   const paths = new Set<string>();
 
   for (const target of targets) {
@@ -26,10 +26,16 @@ function containerRecords(targets: readonly string[]) {
     }
   }
 
-  return [...paths].sort().map((path) => ({ path, state: 'not-started', identity: null as string | null }));
+  return [...paths].sort().map((path) => {
+    const identity: string | null = null;
+
+    return { path, state: 'not-started', identity };
+  });
 }
 
 function draft() {
+  const preserved: FileObservation[] = [];
+
   return {
     schema: 'ConsumerCleanInitializationOperation/v2',
     version: 2,
@@ -41,7 +47,7 @@ function draft() {
     runtime: { version: '1.2.3', bundle_identity: 'bundle-id', resource_digest: digest },
     archive_root: archiveRoot,
     inventory: [{ type: 'file', path: 'AGENTS.md', identity: 'agents-id', size: 7, sha256: digest }],
-    preserved: [] as FileObservation[],
+    preserved,
     protected_paths: ['.agent/coordination', '.agent/work'],
     moves: [
       {

@@ -271,14 +271,22 @@ test('completed handoff yields a frozen receipt and changed archive is held read
     const planBytes = readFileSync(path.join(value.root, planPath));
     const stateBytes = readFileSync(path.join(value.root, statePath));
 
-    const plan = JSON.parse(planBytes.toString('utf8')) as Record<string, unknown> & {
-      before: Array<{ sha256: string | null }>;
-    };
+    const planValue: unknown = JSON.parse(planBytes.toString('utf8'));
 
-    assert.ok(plan.before[2]);
-    plan.before[2].sha256 = digest('false original release pointer');
+    if (!isPlainRecord(planValue)) throw new Error('Retarget plan fixture is not an object');
+    const plan = planValue;
+    const beforeEntries: unknown = plan.before;
+
+    if (!Array.isArray(beforeEntries)) throw new Error('Retarget plan fixture has no before entries');
+    const thirdBefore: unknown = beforeEntries[2];
+
+    if (!isPlainRecord(thirdBefore)) throw new Error('Retarget plan fixture has no third before entry');
+    thirdBefore.sha256 = digest('false original release pointer');
     const resealedPlan = reseal(plan);
-    const state = JSON.parse(stateBytes.toString('utf8')) as Record<string, unknown>;
+    const stateValue: unknown = JSON.parse(stateBytes.toString('utf8'));
+
+    if (!isPlainRecord(stateValue)) throw new Error('Retarget state fixture is not an object');
+    const state = stateValue;
     state.plan_digest = resealedPlan.digest;
     write(value.root, planPath, releaseJSON(resealedPlan));
     write(value.root, statePath, releaseJSON(reseal(state)));

@@ -218,7 +218,10 @@ export function createPreparedReadCapture(
   };
 
   const wrappedOpen = function (this: unknown, ...call: unknown[]): number {
-    const fd = Reflect.apply(originalOpen, this, call) as number;
+    const applied: unknown = Reflect.apply(originalOpen, this, call);
+
+    if (typeof applied !== 'number') throw new Error('Prepared native open did not return a descriptor.');
+    const fd = applied;
 
     if (typeof call[0] === 'string') observeOpenedFile(call[0], fd, call[1]);
 
@@ -230,7 +233,10 @@ export function createPreparedReadCapture(
     let count: number;
 
     try {
-      count = Reflect.apply(originalRead, this, call) as number;
+      const applied: unknown = Reflect.apply(originalRead, this, call);
+
+      if (typeof applied !== 'number') throw new Error('Prepared native read did not return a byte count.');
+      count = applied;
     } catch (error) {
       if (stream) issues.push('Prepared native read failed.');
       throw error;

@@ -1193,7 +1193,17 @@ describe('published version baseline', () => {
       throw new Error('unexpected fetch');
     });
 
-    const unsafe = api as unknown as PublicationAPI;
+    const unsafeCandidate: unknown = api;
+
+    const hasMutationJson = (
+      value: unknown,
+    ): value is {
+      readonly json: (method: string, suffix: string, body: unknown) => Promise<unknown>;
+      readonly upload?: unknown;
+    } => typeof value === 'object' && value !== null && 'json' in value && typeof value.json === 'function';
+
+    if (!hasMutationJson(unsafeCandidate)) throw new Error('read client json method shape is invalid');
+    const unsafe = unsafeCandidate;
     await assert.rejects(() => unsafe.json('POST', '/releases', {}));
     await assert.rejects(() => unsafe.json('PATCH', '/releases/1', {}));
     assert.equal(typeof unsafe.upload, 'undefined');
@@ -2017,8 +2027,10 @@ describe('GitHub release publication owner', () => {
         .split('\n')
         .map((line): Record<string, unknown> => {
           const value: unknown = JSON.parse(line);
-          assert.ok(value !== null && typeof value === 'object' && !Array.isArray(value));
-          const row = value as Record<string, unknown>;
+
+          if (typeof value !== 'object' || value === null || Array.isArray(value))
+            throw new Error('diagnostic log row is not an object');
+          const row: Record<string, unknown> = Object.fromEntries(Object.entries(value));
           assert.equal(typeof row.event, 'string');
           assert.ok(row.kind === undefined || typeof row.kind === 'string');
           assert.ok(row.sites === undefined || Array.isArray(row.sites));

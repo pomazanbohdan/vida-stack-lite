@@ -3293,13 +3293,12 @@ function requireTerminalReadonlyProvenance(
   )
     throw Error('Current builtin terminal task/thread provenance differs or lacks final content');
 
-  const frozenUserBrief = requireTerminalReadonlyFrozenBrief(
-    brief,
-    input,
-    issue.issue_id as string,
-    action.action_id as string,
-    launch,
-  );
+  if (!isString(issue.issue_id) || !isRecord(action) || !isString(action.action_id) || !isString(request.action_id))
+    throw Error('Original readonly issue binding or configured rights differ');
+  const resolvedIssueId = issue.issue_id;
+  const resolvedActionId = action.action_id;
+  const resolvedRequestActionId = request.action_id;
+  const frozenUserBrief = requireTerminalReadonlyFrozenBrief(brief, input, resolvedIssueId, resolvedActionId, launch);
 
   const binding = input.digestJson({
     issued,
@@ -3310,7 +3309,7 @@ function requireTerminalReadonlyProvenance(
     frozenUserBriefDigest: digest(Buffer.from(frozenUserBrief, 'utf8')),
   });
 
-  return { actionId: request.action_id as string, issueId: issue.issue_id, binding };
+  return { actionId: resolvedRequestActionId, issueId: resolvedIssueId, binding };
 }
 
 /** @param {'inspect' | 'apply'} mode @param {HistoricalOwnerReleaseInspection | undefined} supplied @param {HistoricalOwnerReleaseInspection} current @returns {HistoricalOwnerReleaseInspection} */
@@ -3416,8 +3415,9 @@ function isHistoricalScopedEntryPath(
 /** @param {Record<string, unknown>} value @returns {boolean} */
 function isHistoricalPresentScopedEntry(value: Record<string, unknown>): boolean {
   return (
+    typeof value.bytes === 'number' &&
     Number.isSafeInteger(value.bytes) &&
-    (value.bytes as number) >= 0 &&
+    value.bytes >= 0 &&
     isString(value.sha256) &&
     /^[a-f0-9]{64}$/.test(value.sha256)
   );
@@ -4150,8 +4150,9 @@ function isStoppedSourceCapturePresenceEntry(value: unknown): value is StoppedSo
     value.presence === 'present' &&
     typeof value.sha256 === 'string' &&
     /^[0-9a-f]{64}$/.test(value.sha256) &&
+    typeof value.size === 'number' &&
     Number.isSafeInteger(value.size) &&
-    (value.size as number) >= 0
+    value.size >= 0
   );
 }
 
@@ -4198,7 +4199,9 @@ function isStoppedSourceDriftCandidateInventory(value: unknown): boolean {
         isStringArray(actor.changed_paths) &&
         isStringArray(actor.in_scope_paths),
     ) &&
-    new Set(value.actors.map((actor) => (actor as { actor_id: string }).actor_id)).size === value.actors.length
+    new Set(
+      value.actors.flatMap((actor: unknown) => (isRecord(actor) && isString(actor.actor_id) ? [actor.actor_id] : [])),
+    ).size === value.actors.length
   );
 }
 
@@ -4436,7 +4439,8 @@ async function captureStoppedSource(args: string[]) {
       throw Error('actual terminal fixture evidence differs');
 
     if (input.candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1') {
-      const candidate = input.candidateSnapshot as StoppedSourceDriftCandidate;
+      const candidateSnapshot = input.candidateSnapshot;
+      const candidate: StoppedSourceDriftCandidate = candidateSnapshot;
 
       if (
         terminal.source_io_ended_at !== candidate.source_io_ended_at ||
@@ -4819,7 +4823,23 @@ async function recoverUnpreparedWork(args: string[]) {
       };
     }
 
-    const supplied = input.request as UnpreparedWorkRecoveryRequest;
+    const suppliedValue: unknown = input.request;
+
+    const isRetainedRequest = (value: unknown): value is UnpreparedWorkRecoveryRequest =>
+      isRecord(value) &&
+      isWorkIdentity(value.identity) &&
+      typeof value.attempt === 'number' &&
+      typeof value.operatorHandle === 'string' &&
+      typeof value.decisionPointer === 'string' &&
+      isStateVersion(value.expectedWork) &&
+      isStateVersion(value.expectedLedger) &&
+      typeof value.expectedMaintenanceGeneration === 'number' &&
+      isRecord(value.originalWork) &&
+      isRecord(value.originalTicket) &&
+      Array.isArray(value.originalClaims);
+
+    if (!isRetainedRequest(suppliedValue)) throw Error('Unprepared recovery retained request shape differs');
+    const supplied = suppliedValue;
     const result = store.releaseUnpreparedWork(context, supplied);
 
     return {
@@ -10029,6 +10049,9 @@ export async function run(args: string[] = process.argv.slice(2)) {
         const { correctiveExecutionPlanSchema, prepareLifecycleForCorrection, readCorrectiveAuthorizationArtifact } =
           await import('../src/orchestration/final-assurance.ts');
 
+        const { validateClosedConfigRebindProof, validateClosedConfigTransitionProof } =
+          await import('../src/orchestration/delivered-work-continuation.ts');
+
         const plan = correctiveExecutionPlanSchema.parse(readBoundedReport(values.correct));
 
         if (plan.work_id !== context.work_id || plan.attempt !== context.attempt)
@@ -10063,10 +10086,14 @@ export async function run(args: string[] = process.argv.slice(2)) {
             ? (ledger.hostState.readHistoricalCorrectiveSuccessor?.(admissionIdentity, context.attempt) ?? null)
             : null;
 
+        const successorTransition: unknown = successorPlan?.source_transition;
+
         const planTransitionDigest =
           successorPlan === null
             ? null
-            : (successorPlan.source_transition as { transition_digest?: string }).transition_digest;
+            : isRecord(successorTransition) && typeof successorTransition.transition_digest === 'string'
+              ? successorTransition.transition_digest
+              : undefined;
 
         const alreadySuccessorBound =
           existingSuccessor !== null &&
@@ -10159,6 +10186,13 @@ export async function run(args: string[] = process.argv.slice(2)) {
           )
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Correction journal version is stale.');
 
+          const successorTransitionValue: unknown = successorPlan!.source_transition;
+
+          const sourceTransition =
+            isRecord(successorTransitionValue) && successorTransitionValue.status === 'closed_config_rebind_proven'
+              ? validateClosedConfigRebindProof(successorTransitionValue)
+              : validateClosedConfigTransitionProof(successorTransitionValue);
+
           const committed = ledger.hostState.commitHistoricalCorrectiveSuccessor({
             identity: admissionIdentity,
             attempt: context.attempt,
@@ -10170,8 +10204,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             config,
             targetRuntimeCodeDigest: successorPlan!.target_runtime_code_digest,
             targetSchemaDigest: successorPlan!.target_schema_digest,
-            sourceTransition: successorPlan!
-              .source_transition as import('../src/orchestration/delivered-work-continuation.ts').DeliveredContinuationProof,
+            sourceTransition,
           });
 
           const journalAfter = ledger.hostState.readWorkSessionJournal(admissionIdentity);

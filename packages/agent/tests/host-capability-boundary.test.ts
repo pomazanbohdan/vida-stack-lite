@@ -15,10 +15,28 @@ const hostCapabilityModulePath = hostCapabilityRequire.resolve('../src/config/ho
 const providerAccess = (provider: SafeRepositoryAccess['provider']) =>
   ({ provider }) satisfies Pick<SafeRepositoryAccess, 'provider'>;
 
+function isHostCapabilityModule(value: unknown): value is typeof import('../src/config/host-capability.ts') {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'detectNativeNoFollowCapability' in value &&
+    typeof value.detectNativeNoFollowCapability === 'function' &&
+    'requireNativeNoFollowCapability' in value &&
+    typeof value.requireNativeNoFollowCapability === 'function' &&
+    'noFollowFlag' in value &&
+    typeof value.noFollowFlag === 'number' &&
+    'nativeNoFollowAvailable' in value &&
+    typeof value.nativeNoFollowAvailable === 'boolean'
+  );
+}
+
 function loadHostCapability(): typeof import('../src/config/host-capability.ts') {
   delete hostCapabilityRequire.cache[hostCapabilityModulePath];
+  const loaded: unknown = hostCapabilityRequire(hostCapabilityModulePath);
 
-  return hostCapabilityRequire(hostCapabilityModulePath) as typeof import('../src/config/host-capability.ts');
+  if (!isHostCapabilityModule(loaded)) throw new Error('Host capability module did not load its expected exports.');
+
+  return loaded;
 }
 
 function expectCapabilityCall(

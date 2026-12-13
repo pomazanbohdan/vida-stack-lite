@@ -126,7 +126,9 @@ test('a body at its deadline cannot qualify success', async () => {
 
   expect(result.didThrow).toBe(true);
   expect(result.error).toBeInstanceOf(Error);
-  expect((result.error as Error).message).toContain('exceeded its monotonic deadline');
+
+  if (!(result.error instanceof Error)) throw result.error;
+  expect(result.error.message).toContain('exceeded its monotonic deadline');
   expect(clock.calls()).toBe(3);
   await assertRetained(fixture);
 });
@@ -148,7 +150,9 @@ test('checks the same deadline after owned cleanup completes', async () => {
 
   expect(result.didThrow).toBe(true);
   expect(result.error).toBeInstanceOf(Error);
-  expect((result.error as Error).message).toContain('exceeded its monotonic deadline');
+
+  if (!(result.error instanceof Error)) throw result.error;
+  expect(result.error.message).toContain('exceeded its monotonic deadline');
   expect(clock.calls()).toBe(3);
   await assertRetained(fixture);
 });
@@ -191,7 +195,9 @@ test('keeps an unsettled case active until its body settles', async () => {
 
   expect(overlap.didThrow).toBe(true);
   expect(overlap.error).toBeInstanceOf(Error);
-  expect((overlap.error as Error).message).toContain('cannot overlap');
+
+  if (!(overlap.error instanceof Error)) throw overlap.error;
+  expect(overlap.error.message).toContain('cannot overlap');
   expect(await firstOutcome).toEqual({ status: 'fulfilled', value: 'settled' });
   expect(fixture).toBeDefined();
   await assertRetained(fixture!);

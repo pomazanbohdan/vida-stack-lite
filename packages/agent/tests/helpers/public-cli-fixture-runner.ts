@@ -57,7 +57,7 @@ export function bunCpuProfileArgs(originalPackageRoot: string, profileRoot?: str
     try {
       mkdirSync(child, { mode: 0o700 });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
+      if (error instanceof Error && 'code' in error && error.code === 'EEXIST') continue;
       throw error;
     }
 
@@ -135,7 +135,8 @@ function makeTimingRecord(
   elapsedMs: number,
   fixtureRoot: string,
 ): Record<string, unknown> {
-  const error = result.error as NodeJS.ErrnoException | undefined;
+  const error = result.error;
+  const spawnErrorCode = error !== undefined && 'code' in error && typeof error.code === 'string' ? error.code : null;
   const unknown = isUnknownSynchronousChild(result);
 
   const timingRecord: Record<string, unknown> = {
@@ -147,9 +148,9 @@ function makeTimingRecord(
     status: result.status,
     signal: result.signal,
     spawn_error_name: error?.name ?? null,
-    spawn_error_code: error?.code ?? null,
+    spawn_error_code: spawnErrorCode,
     timeout_ms: 30000,
-    timed_out: error?.code === 'ETIMEDOUT',
+    timed_out: spawnErrorCode === 'ETIMEDOUT',
     stderr_runtime_tail: String(result.stderr ?? '')
       .slice(-4096)
       .split(/\r?\n/u)

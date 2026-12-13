@@ -43,10 +43,14 @@ import type { AgentRuntimeConfig } from '../../src/config/runtime-config.js';
 
 const bundle = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
-function requireRecord(value: unknown, label: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(label + ' is malformed');
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
-  return value as Record<string, unknown>;
+function requireRecord(value: unknown, label: string): Record<string, unknown> {
+  if (!isRecord(value)) throw new Error(label + ' is malformed');
+
+  return value;
 }
 
 function requireSnapshot(value: MastraSessionLedgerSnapshot | null): MastraSessionLedgerSnapshot {

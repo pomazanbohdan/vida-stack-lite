@@ -145,7 +145,10 @@ async function withBindingLock<T>(
       return await operation();
     });
   } catch (error) {
-    const code = (error as { readonly code?: unknown })?.code;
+    const code: unknown =
+      ((typeof error === 'object' && error !== null) || typeof error === 'function') && 'code' in error
+        ? error.code
+        : undefined;
 
     if (
       entered ||

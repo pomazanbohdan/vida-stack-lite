@@ -18,10 +18,14 @@ function write(root: string, file: string, bytes: string | Uint8Array): void {
   writeFileSync(absolute, bytes);
 }
 
-function record(value: unknown): Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected fixture record');
+function isFixtureRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
 
-  return value as Record<string, unknown>;
+function record(value: unknown): Record<string, unknown> {
+  if (!isFixtureRecord(value)) throw new Error('Expected fixture record');
+
+  return value;
 }
 
 // Real producer over inert owned Source, not candidate quality or historical evidence.
@@ -246,10 +250,11 @@ mock.module('./bun-coverage-evidence.ts', () => ({
 
     for (const value of launches) {
       const row = record(value);
-      expect(row.started_ms).toBeGreaterThanOrEqual(priorFinish);
-      expect(row.finished_ms).toBeGreaterThan(row.started_ms as number);
 
-      if (typeof row.finished_ms !== 'number') throw new Error('Observed child finish time is missing.');
+      if (typeof row.finished_ms !== 'number' || typeof row.started_ms !== 'number')
+        throw new Error('Observed child finish time is missing.');
+      expect(row.started_ms).toBeGreaterThanOrEqual(priorFinish);
+      expect(row.finished_ms).toBeGreaterThan(row.started_ms);
       priorFinish = row.finished_ms;
     }
 
@@ -263,12 +268,17 @@ mock.module('./bun-coverage-evidence.ts', () => ({
     expect(Array.isArray(rows)).toBe(true);
 
     if (!Array.isArray(rows)) throw new Error('Producer instrumented source rows are missing.');
-    expect(rows.map((entry) => record(entry).path)).toEqual(
-      (manifest.sources as Array<{ path: string }>).map(({ path: sourcePath }) => sourcePath),
-    );
+    const manifestSources = manifest.sources;
+
+    if (!Array.isArray(manifestSources)) throw new Error('Producer manifest sources are missing.');
+    expect(rows.map((entry) => record(entry).path)).toEqual(manifestSources.map((entry) => record(entry).path));
     const snapshotRoot = path.join(root, String(manifest.snapshot_directory));
 
-    for (const entry of manifest.sources as Array<{ path: string; sha256: string }>) {
+    for (const sourceValue of manifestSources) {
+      const entry = record(sourceValue);
+
+      if (typeof entry.path !== 'string' || typeof entry.sha256 !== 'string')
+        throw new Error('Producer manifest source binding is missing.');
       const row = rows.map((value) => record(value)).find((value) => value.path === entry.path);
 
       if (!row || typeof row.artifact_path !== 'string' || typeof row.artifact_sha256 !== 'string')

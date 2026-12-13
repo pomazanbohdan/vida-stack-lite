@@ -144,6 +144,11 @@ export type ProjectUpgradePlan = z.infer<typeof planSchema>;
 export type ProjectUpgradeOperation = z.infer<typeof operationSchema>;
 
 const validatedOperations = new WeakSet<object>();
+
+function isValidatedOperation(value: unknown): value is ProjectUpgradeOperation {
+  return value !== null && typeof value === 'object' && validatedOperations.has(value);
+}
+
 let originalConfiguration: { bytes: string; config: ReturnType<typeof validateRuntimeConfig> } | undefined;
 // One process-local marker for a pure closure; no files, live ownership or authority are cached.
 
@@ -209,8 +214,7 @@ function projectUpgradeBootstrapBinding(operation: ProjectUpgradeOperation): Wor
 
 /** Validate frozen intent again on restart. A valid journal grants no execution or activation rights. */
 export function validateProjectUpgradeOperation(value: unknown): ProjectUpgradeOperation {
-  if (value !== null && typeof value === 'object' && validatedOperations.has(value))
-    return value as ProjectUpgradeOperation;
+  if (isValidatedOperation(value)) return value;
   const checked: unknown = JSON.parse(canonicalJson(value));
   const operation = operationSchema.parse(checked);
   const plan = operation.plan;

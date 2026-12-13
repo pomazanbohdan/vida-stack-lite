@@ -56,27 +56,41 @@ export function parseHistoricalReference(value: unknown, runId: string): Publish
     junit.path !== path.posix.join('coverage/bun-unified/runs', runId, 'processes/suite.junit.xml') ||
     typeof junit.sha256 !== 'string' ||
     !/^[0-9a-f]{64}$/u.test(junit.sha256) ||
+    typeof junit.bytes !== 'number' ||
     !Number.isSafeInteger(junit.bytes) ||
     Number(junit.bytes) < 1 ||
     Number(junit.bytes) > 4 * 1024 * 1024 ||
     Object.keys(inventory).sort().join(',') !== 'child_id,pid,process_file' ||
     typeof inventory.process_file !== 'string' ||
     !new RegExp('^' + runId + '\\.bun-test\\.\\d+\\.[0-9a-f-]{36}\\.json$', 'u').test(inventory.process_file) ||
+    typeof inventory.pid !== 'number' ||
     !Number.isSafeInteger(inventory.pid) ||
     Number(inventory.pid) < 1 ||
+    typeof inventory.child_id !== 'number' ||
     !Number.isSafeInteger(inventory.child_id) ||
     Number(inventory.child_id) < 1
   )
     throw new Error('Historical reference metadata is invalid.');
 
-  return reference as PublishedBaselineReference;
+  return {
+    schema: 'PublishedBaselineReference/v1',
+    kind: 'measurement_admitted',
+    suite_passed: false,
+    quality_passed: false,
+    failure_id: 'b549951/mutation-inventory-gap-37',
+    junit: { path: junit.path, sha256: junit.sha256, bytes: junit.bytes },
+    inventory: { process_file: inventory.process_file, pid: inventory.pid, child_id: inventory.child_id },
+  };
+}
+
+function isHistoricalRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function record(value: unknown, label: string): Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value))
-    throw new Error(`Historical reference ${label} is not a record.`);
+  if (!isHistoricalRecord(value)) throw new Error(`Historical reference ${label} is not a record.`);
 
-  return value as Record<string, unknown>;
+  return value;
 }
 
 function rows(value: unknown, label: string): unknown[] {

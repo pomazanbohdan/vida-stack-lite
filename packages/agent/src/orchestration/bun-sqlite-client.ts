@@ -59,12 +59,11 @@ function resultValue(value: unknown): SqliteValue {
   if (value instanceof Uint8Array) return Uint8Array.from(value).buffer;
 
   if (typeof value === 'bigint' && Number.isSafeInteger(Number(value))) return Number(value);
-  requireClient(
-    value === null || ['string', 'number', 'bigint'].includes(typeof value),
-    'unsupported SQLite result value',
-  );
 
-  return value as SqliteValue;
+  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'bigint')
+    return value;
+
+  throw new Error('Bun SQLite client: unsupported SQLite result value');
 }
 
 function statement(input: string | SqliteStatement): { sql: string; bindings: SQLQueryBindings[] } {

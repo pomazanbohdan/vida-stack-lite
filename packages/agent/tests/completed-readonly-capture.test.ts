@@ -80,7 +80,9 @@ test('completed readonly capture rejects an invalid active selector before readi
   );
 
   expect(failure).toBeInstanceOf(Error);
-  expect((failure as Error).message).toContain('selected generation invalid');
+
+  if (!(failure instanceof Error)) throw failure;
+  expect(failure.message).toContain('selected generation invalid');
   expect(phases).toEqual([]);
   expect(readFileSync(database).equals(before)).toBe(true);
 }, 30000);

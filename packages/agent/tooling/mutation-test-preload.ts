@@ -27,15 +27,24 @@ if (nativeCliAssertion !== undefined && nativeCliAssertion !== '1')
 if (perTestCapture !== undefined && perTestCapture !== '1')
   throw new Error('Mutation per-test capture setting is invalid.');
 
-const strykerState = (globalThis as typeof globalThis & { __stryker__?: unknown }).__stryker__;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
-if (
-  strykerState !== undefined &&
-  (strykerState === null || typeof strykerState !== 'object' || Array.isArray(strykerState))
-)
-  throw new Error('Stryker activation state is invalid.');
+function isMutationAssertionContext(value: unknown): value is typeof import('./mutation-assertion-context.ts') {
+  return (
+    isRecord(value) &&
+    typeof value.installMutationActivationTracking === 'function' &&
+    (value.mutationCoverage === undefined ||
+      (isRecord(value.mutationCoverage) && typeof value.mutationCoverage.finish === 'function'))
+  );
+}
 
-const activationState = (strykerState ?? {}) as Record<string, unknown>;
+const strykerState: unknown = Reflect.get(globalThis, '__stryker__');
+
+if (strykerState !== undefined && !isRecord(strykerState)) throw new Error('Stryker activation state is invalid.');
+
+const activationState: Record<string, unknown> = strykerState ?? {};
 
 if (
   activationState.hitCount !== undefined &&
@@ -45,7 +54,7 @@ if (
 
 activationState.hitCount = 0;
 
-(globalThis as typeof globalThis & { __stryker__?: unknown }).__stryker__ = activationState;
+Reflect.set(globalThis, '__stryker__', activationState);
 
 function requiredAdapterDirectory(): string {
   const value = adapterDirectorySetting;
@@ -72,7 +81,12 @@ writeBoundAdapterModule(
 );
 
 const contextUrl = pathToFileURL(contextPath).href;
-const context = (await import(contextUrl)) as typeof import('./mutation-assertion-context.ts');
+const loadedContext: unknown = await import(contextUrl);
+
+if (!isMutationAssertionContext(loadedContext))
+  throw new Error('Mutation assertion context did not load its expected exports.');
+
+const context = loadedContext;
 
 context.installMutationActivationTracking();
 

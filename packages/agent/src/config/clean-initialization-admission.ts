@@ -75,10 +75,37 @@ interface CapabilityState {
 
 const capabilities = new WeakMap<object, CapabilityState>();
 
-function snapshotBinding(binding: MaintenanceFenceBinding): MaintenanceFenceBinding {
-  return freezeJsonValue(
-    canonicalJsonImageWithNodeLimit(binding, 0, MAX_CANONICAL_NODES).image as MaintenanceFenceBinding,
+function isMaintenanceFenceBinding(value: unknown): value is MaintenanceFenceBinding {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    'schema' in value &&
+    value.schema === 'MaintenanceFenceBinding/v1' &&
+    'project_ids' in value &&
+    Array.isArray(value.project_ids) &&
+    value.project_ids.every((projectId) => typeof projectId === 'string') &&
+    'operation_id' in value &&
+    typeof value.operation_id === 'string' &&
+    'manifest_digest' in value &&
+    typeof value.manifest_digest === 'string' &&
+    'request_digest' in value &&
+    typeof value.request_digest === 'string' &&
+    'bindings_digest' in value &&
+    typeof value.bindings_digest === 'string' &&
+    'closure_digest' in value &&
+    typeof value.closure_digest === 'string' &&
+    'bundle_digest' in value &&
+    typeof value.bundle_digest === 'string'
   );
+}
+
+function snapshotBinding(binding: MaintenanceFenceBinding): MaintenanceFenceBinding {
+  const image: unknown = canonicalJsonImageWithNodeLimit(binding, 0, MAX_CANONICAL_NODES).image;
+
+  if (!isMaintenanceFenceBinding(image)) throw new Error(label + ': expected fence binding image is invalid');
+
+  return freezeJsonValue(image);
 }
 
 function observeHostPathIdentity(access: ReturnType<typeof requireSafeRepositoryAccess>, relative: string): string {

@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import Ajv2020 from 'ajv/dist/2020.js';
-import type { ValidateFunction } from 'ajv';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import schema from '../schemas/consumer-configuration-operation.v1.schema.json' with { type: 'json' };
 import schemaV2 from '../schemas/consumer-configuration-operation.v2.schema.json' with { type: 'json' };
 import productSchema from '../schemas/product-model.v1.schema.json' with { type: 'json' };
@@ -84,24 +83,20 @@ export type ConsumerConfigurationOperation = ConsumerConfigurationOperationBase 
       }
   );
 
-type AjvConstructor = new (options: Record<string, unknown>) => { compile<T>(schema: object): ValidateFunction<T> };
-
-const Constructor = Ajv2020 as unknown as AjvConstructor;
-
-const validate = new Constructor({
+const validate = new Ajv2020({
   strict: true,
   allErrors: false,
   ownProperties: true,
 }).compile<ConsumerConfigurationOperation>(schema);
 
-const validateV2 = new Constructor({
+const validateV2 = new Ajv2020({
   strict: true,
   allErrors: false,
   ownProperties: true,
   schemas: [productSchema],
 }).compile<ConsumerConfigurationOperation>(schemaV2);
 
-const validateRelocation = new Constructor({
+const validateRelocation = new Ajv2020({
   strict: true,
   allErrors: false,
   ownProperties: true,

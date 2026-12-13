@@ -114,7 +114,7 @@ function createPolicyGraph(
       execute: async (context) => {
         const { inputData, resumeData, state, suspend } = context;
         const command = (resumeData ?? inputData).command;
-        const next = copy(command.kind === 'seek' && command.state ? command.state : state);
+        const next = copyState(command.kind === 'seek' && command.state ? command.state : state);
         next.activeStage = stage?.id ?? '';
         const advance = apply(stage, index, next, command);
         await context.setState(next);
@@ -133,8 +133,20 @@ function createPolicyGraph(
 
 type PolicyGraph = ReturnType<typeof createPolicyGraph>;
 
-function copy<T>(value: T): T {
-  return JSON.parse(canonicalJson(value)) as T;
+function copyState(value: PolicyState): PolicyState {
+  return structuredClone(value);
+}
+
+function copyDefinition(value: WorkflowDefinition): WorkflowDefinition {
+  return structuredClone(value);
+}
+
+function copyCommand<T>(value: T): T {
+  return structuredClone(value);
+}
+
+function copyRecord(value: Record<string, unknown>): Record<string, unknown> {
+  return structuredClone(value);
 }
 
 function initialState(sessionId: string, definition: WorkflowDefinition): PolicyState {
@@ -220,7 +232,7 @@ export class PolicyWorkflowRuntime {
 
   constructor(definition: WorkflowDefinition, sessionId: string) {
     if (definition.stages.length === 0) throw new Error('governance workflow needs a stage');
-    this.definition = freezeJsonValue(copy(definition)) as WorkflowDefinition;
+    this.definition = freezeJsonValue(copyDefinition(definition));
     this.#sessionId = sessionId;
     this.#snapshot = initialState(sessionId, this.definition);
     this.#workflow = createPolicyGraph(this.definition, (stage, index, state, command) =>
@@ -306,7 +318,7 @@ export class PolicyWorkflowRuntime {
         const results = state.evidence.mcpResults[command.call.toolName] ?? [];
 
         if (results.length >= 1000) throw new Error('workflow result evidence capacity reached');
-        state.evidence.mcpResults[command.call.toolName] = [...results, copy(command.result)];
+        state.evidence.mcpResults[command.call.toolName] = [...results, copyRecord(command.result)];
       }
 
       if (
@@ -463,22 +475,22 @@ export class PolicyWorkflowRuntime {
     return this.#events.map(({ action, ...details }) => ({ action, workflow: { ...snapshot, ...details } }));
   }
   evaluate(session: PolicySession, call: ToolCall): Promise<WorkflowEvaluation> {
-    const input = copy({ kind: 'evaluate' as const, call });
+    const input = copyCommand({ kind: 'evaluate' as const, call });
 
     return this.#serialized(session, async () => {
       await this.#dispatch(input);
 
       if (!this.#evaluation) throw new Error('governance evaluation is unavailable');
 
-      return freezeJsonValue({ ...this.#evaluation, events: this.#resultEvents() }) as WorkflowEvaluation;
+      return freezeJsonValue({ ...this.#evaluation, events: this.#resultEvents() });
     });
   }
   state(session: PolicySession): Promise<WorkflowState> {
     return this.#serialized(session, async () => {
       if (this.#failed) throw new Error('governance policy snapshot is unavailable');
-      const { recordedStages: _recorded, ...state } = copy(this.#snapshot);
+      const { recordedStages: _recorded, ...state } = copyState(this.#snapshot);
 
-      return freezeJsonValue(state) as WorkflowState;
+      return freezeJsonValue(state);
     });
   }
   recordedStages(session: PolicySession): Promise<readonly string[]> {
@@ -505,7 +517,7 @@ export class PolicyWorkflowRuntime {
     const inputDraft = { kind: 'result' as const, stageId, call };
 
     if (result != null) Object.assign(inputDraft, { result });
-    const input = copy(inputDraft);
+    const input = copyCommand(inputDraft);
 
     return this.#serialized(session, async () => {
       await this.#dispatch(input);
@@ -524,7 +536,7 @@ export class PolicyWorkflowRuntime {
 
     return this.#serialized(session, async () => {
       const index = this.definition.stages.indexOf(stage);
-      const state = copy(this.#snapshot);
+      const state = copyState(this.#snapshot);
       state.activeStage = stageId;
       state.completedStages = this.definition.stages.slice(0, index).map((item) => item.id);
 

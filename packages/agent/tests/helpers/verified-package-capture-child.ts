@@ -18,7 +18,10 @@ await mock.module('node:fs', () => ({
   ...actualFs,
   readSync(...args: Parameters<typeof fs.readSync>): number {
     const fd = args[0];
-    const count = Reflect.apply(actualFs.readSync, actualFs, args) as number;
+    const rawCount: unknown = Reflect.apply(actualFs.readSync, actualFs, args);
+
+    if (typeof rawCount !== 'number') throw new TypeError('readSync did not return a byte count');
+    const count = rawCount;
 
     if (count > 0 && !mutationApplied && actualFs.realpathSync('/proc/self/fd/' + fd) === source) {
       mutationApplied = true;

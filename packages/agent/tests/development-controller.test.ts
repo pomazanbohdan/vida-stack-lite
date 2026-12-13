@@ -105,12 +105,17 @@ test('controller checks the Bun pin against the manifest captured for package id
   const originalRead = controllerFilesystem.readFileSync;
   let manifestReads = 0;
 
-  const read = spyOn(controllerFilesystem, 'readFileSync').mockImplementation(((...args: unknown[]) => {
+  const readFileSyncImpl = (...args: unknown[]) => {
     if (args[0] === manifestPath && args[1] === 'utf8' && ++manifestReads === 1) return wrongPin;
     const captured: unknown = Reflect.apply(originalRead, undefined, args);
 
     return captured;
-  }) as typeof readFileSync);
+  };
+
+  const isReadFileSync = (value: unknown): value is typeof readFileSync => typeof value === 'function';
+
+  if (!isReadFileSync(readFileSyncImpl)) throw new Error('readFileSync mock implementation is not callable');
+  const read = spyOn(controllerFilesystem, 'readFileSync').mockImplementation(readFileSyncImpl);
 
   const lock = spyOn(controllerInstall, 'readPortableLock').mockImplementation(() => {
     throw new Error(`Controller accepted a different manifest after ${manifestReads} reads.`);
@@ -744,17 +749,13 @@ test('qualified development controller preserves Source identity and accepts a s
     const verifyValue: unknown = JSON.parse(verifyOutput);
     const inspectValue: unknown = JSON.parse(inspectOutput);
 
-    if (
-      typeof verifyValue !== 'object' ||
-      verifyValue === null ||
-      Array.isArray(verifyValue) ||
-      typeof inspectValue !== 'object' ||
-      inspectValue === null ||
-      Array.isArray(inspectValue)
-    )
+    const isRecordValue = (value: unknown): value is Record<string, unknown> =>
+      typeof value === 'object' && value !== null && !Array.isArray(value);
+
+    if (!isRecordValue(verifyValue) || !isRecordValue(inspectValue))
       throw new TypeError('Controller CLI output must be a record.');
-    const verifyResult = verifyValue as Record<string, unknown>;
-    const inspectResult = inspectValue as Record<string, unknown>;
+    const verifyResult = verifyValue;
+    const inspectResult = inspectValue;
     expect(verifyResult.schema).toBe('VidaDevelopmentController/v1');
     expect(verifyResult.status).toBe('ready');
     expect(verifyResult.next_action).toBe('exec');

@@ -161,11 +161,7 @@ export function compileDevelopmentWorkflow(
 
   const requiresSecurityPrewriter =
     sourceWritingWorkflowIds.has(workflowId) &&
-    Boolean(
-      effectiveRiskFlags.some((risk) =>
-        sourcePrewriterRiskFlags.includes(risk as (typeof sourcePrewriterRiskFlags)[number]),
-      ),
-    );
+    Boolean(effectiveRiskFlags.some((risk) => sourcePrewriterRiskFlags.some((flag) => flag === risk)));
 
   const waves = workflowWaves(workflow!).map((wave) =>
     wave.map((stage) => ({

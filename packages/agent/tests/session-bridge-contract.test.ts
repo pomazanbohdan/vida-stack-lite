@@ -424,7 +424,9 @@ test('cold HostState and pure bridge contracts load without resolving the engine
     const child = requireTerminalCommand(raw, 'cold HostState contract import');
     expect(child.status, String(child.stdout) + String(child.stderr)).toBe(0);
     expect(typeof child.stdout).toBe('string');
-    const output: unknown = JSON.parse(child.stdout as string);
+
+    if (typeof child.stdout !== 'string') throw new Error('Cold HostState contract import stdout is not text');
+    const output: unknown = JSON.parse(child.stdout);
     expect(output).toEqual({
       marker: 'cold-host-contract/v1',
       status: 'ok',

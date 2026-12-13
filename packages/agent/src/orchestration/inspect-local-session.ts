@@ -8,7 +8,7 @@ import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js
 import { validateWorkState as validWork } from '../contracts/work-state-schema.js';
 import { canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
 import { coordinationLedgerDigest, sameCoordinationStrings, type CoordinationLedger } from '../contracts/envelopes.js';
-import type { StateVersion, WorkState } from '../host-state.js';
+import type { StateVersion } from '../host-state.js';
 import { deriveWorkspaceId } from '../workspace-identity.js';
 import type { AgentRuntimeConfig } from '../config/runtime-config.js';
 import { correctiveExecutionSchema, validateWorkSessionBinding } from './final-assurance.js';
@@ -83,6 +83,21 @@ function journalItems(value: unknown) {
   });
 }
 
+function isCoordinationLedger(value: unknown): value is CoordinationLedger {
+  return (
+    isPlainRecord(value) &&
+    typeof value.workspace_id === 'string' &&
+    typeof value.revision === 'number' &&
+    Array.isArray(value.tickets)
+  );
+}
+
+function requireCoordinationLedger(value: unknown): CoordinationLedger {
+  if (!isCoordinationLedger(value)) throw new Error('local session inspection: coordination ledger is invalid');
+
+  return value;
+}
+
 function readRow(
   db: Database,
   table: string,
@@ -94,18 +109,23 @@ function readRow(
       ? 'workspace_id=? AND work_id=? AND attempt=?'
       : 'workspace_id=? AND kind=? AND id=?';
 
-  const row = db.query(`SELECT revision,payload,digest FROM ${table} WHERE ${key}`).get(...args) as Omit<
-    Row,
-    'value'
-  > | null;
+  const rawRow: unknown = db.query(`SELECT revision,payload,digest FROM ${table} WHERE ${key}`).get(...args);
 
-  if (!row) return null;
-  const value: unknown = JSON.parse(row.payload);
+  if (rawRow === null || rawRow === undefined) return null;
 
-  if (!Number.isSafeInteger(row.revision) || row.revision < 1 || digest(value) !== row.digest)
+  if (!isPlainRecord(rawRow)) throw new Error('local session inspection: persisted row is invalid');
+  const revision: unknown = rawRow.revision;
+  const payload: unknown = rawRow.payload;
+  const rowDigest: unknown = rawRow.digest;
+
+  if (typeof revision !== 'number' || typeof payload !== 'string' || typeof rowDigest !== 'string')
+    throw new Error('local session inspection: persisted row is invalid');
+  const value: unknown = JSON.parse(payload);
+
+  if (!Number.isSafeInteger(revision) || revision < 1 || digest(value) !== rowDigest)
     throw new Error('local session inspection: persisted row is invalid');
 
-  return { ...row, value };
+  return { revision, payload, digest: rowDigest, value };
 }
 
 export type LocalSessionInspectionInput = {
@@ -155,7 +175,7 @@ export function inspectLocalSessionSnapshot(
     const journalState = journal ? journal.value : null;
     const workState = work ? work.value : null;
     // The selected digest codec validates the complete ledger before this projection.
-    const ledgerState = ledger ? (ledger.value as CoordinationLedger) : null;
+    const ledgerState = ledger ? requireCoordinationLedger(ledger.value) : null;
 
     if (
       journal &&
@@ -168,7 +188,7 @@ export function inspectLocalSessionSnapshot(
     )
       throw new Error('local session inspection: journal identity is invalid');
     // The unchanged identity guard above admits only a plain record or an absent journal.
-    const inspectedJournal = journalState as Record<string, unknown> | null;
+    const inspectedJournal = journal && isPlainRecord(journalState) ? journalState : null;
 
     if (
       work &&
@@ -184,7 +204,7 @@ export function inspectLocalSessionSnapshot(
 
     if (ledgerState && (ledgerState.workspace_id !== workspaceId || ledgerState.revision !== ledger!.revision))
       throw new Error('local session inspection: coordination ledger is invalid');
-    const inspectedWork = work ? (workState as WorkState) : null;
+    const inspectedWork = work && validWork(workState) ? workState : null;
 
     if (inspectedWork && inspectedJournal) {
       if (inspectedJournal.corrective_execution != null) {

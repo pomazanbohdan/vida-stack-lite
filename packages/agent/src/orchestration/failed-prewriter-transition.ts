@@ -114,9 +114,18 @@ const recoveryByteLimit = 64 * 1024 * 1024;
 function componentJson(value: unknown, depth: number, key: string): string {
   if (key === 'prior_ledger' || key === 'successor_ledger') return coordinationLedgerJson(value, depth);
 
-  if (key === 'original') return serializeDeliveredWorkContinuationReceipt(value as ConfiguredFrontierReceipt, depth);
-
   return canonicalJsonAtDepth(value, depth);
+}
+
+function isFailedPrewriterRecoveryReceipt(value: unknown): value is FailedPrewriterRecoveryReceipt {
+  return (
+    isPlainRecord(value) &&
+    Object.keys(value).sort().join(',') === [...recoveryKeys].sort().join(',') &&
+    value.schema === 'FailedPrewriterRecoveryReceipt/v1' &&
+    value.rights_granted === false &&
+    value.accepted_result === false &&
+    value.runtime_acceptance === false
+  );
 }
 
 function envelopeGuard(value: unknown, keys: readonly string[]): void {
@@ -154,7 +163,14 @@ export function serializeFailedPrewriterRecoveryReceipt(receipt: FailedPrewriter
     '{' +
       [...recoveryKeys]
         .sort()
-        .map((key) => JSON.stringify(key) + ':' + componentJson(receipt[key], depth + 1, key))
+        .map(
+          (key) =>
+            JSON.stringify(key) +
+            ':' +
+            (key === 'original'
+              ? serializeDeliveredWorkContinuationReceipt(receipt.original, depth + 1)
+              : componentJson(receipt[key], depth + 1, key)),
+        )
         .join(',') +
       '}',
   );
@@ -176,9 +192,12 @@ export function failedPrewriterRecoveryRecord(receipt: FailedPrewriterRecoveryRe
 export function snapshotFailedPrewriterRecoveryReceipt(
   receipt: FailedPrewriterRecoveryReceipt,
 ): FailedPrewriterRecoveryReceipt {
-  return freezeJsonValue(
-    JSON.parse(serializeFailedPrewriterRecoveryReceipt(receipt)) as FailedPrewriterRecoveryReceipt,
-  );
+  const parsed: unknown = JSON.parse(serializeFailedPrewriterRecoveryReceipt(receipt));
+
+  if (!isFailedPrewriterRecoveryReceipt(parsed))
+    throw new Error('failed prewriter transition: serialized recovery receipt is malformed');
+
+  return freezeJsonValue(parsed);
 }
 
 export function configuredFrontierRecoveryViewDigest(view: ConfiguredFrontierRecoveryView | null): string {
@@ -194,7 +213,7 @@ export function configuredFrontierRecoveryViewDigest(view: ConfiguredFrontierRec
 
   const text = boundedArtifact(
     '{"original":' +
-      componentJson(view.original, 1, 'original') +
+      serializeDeliveredWorkContinuationReceipt(view.original, 1) +
       ',"recovery":' +
       (view.recovery === null ? 'null' : serializeFailedPrewriterRecoveryReceipt(view.recovery, 1)) +
       (history.length ? ',"runtimeCodeContinuations":' + historyJson : '') +

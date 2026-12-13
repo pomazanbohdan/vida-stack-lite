@@ -138,7 +138,8 @@ function assertHistoryInitialization(outputs: readonly ProjectActivationOutput[]
   const entries = outputs.filter((entry) => entry.path === PROJECT_INITIALIZATION_PATH);
 
   if (entries.length !== 1) throw new Error('Project activation initialization history is missing or duplicated.');
-  const receipt = validateProjectInitializationReceipt(JSON.parse(entries[0]!.after) as unknown);
+  const parsedReceipt: unknown = JSON.parse(entries[0]!.after);
+  const receipt = validateProjectInitializationReceipt(parsedReceipt);
 
   if (
     receipt.operation_id !== activation.operation_id ||

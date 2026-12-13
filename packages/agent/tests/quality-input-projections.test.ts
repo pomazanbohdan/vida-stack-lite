@@ -1773,7 +1773,7 @@ describe('final quality input projections', () => {
         qualityInputProjections('/does-not-exist', {
           coverage: [],
           mutation: [],
-          guard: 'not-a-path-list' as unknown,
+          guard: 'not-a-path-list',
         }),
       /malformed/u,
     );

@@ -383,15 +383,30 @@ function executorModelRequest(root: string) {
   return { projectRoot: root, repository: 'example', projectMappings: ['one=one'] };
 }
 
+function isScalarValueNode(value: unknown): value is { readonly value?: unknown } {
+  return typeof value === 'object' && value !== null && 'value' in value;
+}
+
+function isScalarRangeNode(value: unknown): value is { readonly range?: readonly [number, number, number] } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'range' in value &&
+    Array.isArray(value.range) &&
+    value.range.length === 3 &&
+    value.range.every((entry) => typeof entry === 'number')
+  );
+}
+
 function onlyExecutorModelDiffers(before: string, after: string, model: string): void {
   const beforeDoc = parseDocument(before);
   const afterDoc = parseDocument(after);
-  const modelNode = afterDoc.getIn(modelPath, true) as { value?: unknown } | undefined;
+  const modelNodeUnknown: unknown = afterDoc.getIn(modelPath, true);
+  const modelNode = isScalarValueNode(modelNodeUnknown) ? modelNodeUnknown : undefined;
   expect(modelNode?.value).toBe(model);
 
-  const beforeNode = beforeDoc.getIn(modelPath, true) as
-    | { readonly range?: readonly [number, number, number] }
-    | undefined;
+  const beforeNodeUnknown: unknown = beforeDoc.getIn(modelPath, true);
+  const beforeNode = isScalarRangeNode(beforeNodeUnknown) ? beforeNodeUnknown : undefined;
 
   expect(beforeNode?.range).toBeDefined();
   const [start, end] = beforeNode!.range!;
@@ -619,9 +634,8 @@ test('executor model capture preserves a custom runtime path byte-exactly', asyn
     const captured = captureConsumerConfiguration(request, EXECUTOR_MODEL);
     expect(planConsumerConfiguration(request, EXECUTOR_MODEL)).toEqual(captured.plan);
 
-    const modelNode = parseDocument(custom).getIn(modelPath, true) as
-      | { readonly range?: readonly [number, number, number] }
-      | undefined;
+    const modelNodeUnknown: unknown = parseDocument(custom).getIn(modelPath, true);
+    const modelNode = isScalarRangeNode(modelNodeUnknown) ? modelNodeUnknown : undefined;
 
     expect(modelNode?.range).toBeDefined();
     const [start, end] = modelNode!.range!;

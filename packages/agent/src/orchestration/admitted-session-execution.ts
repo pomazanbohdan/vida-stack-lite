@@ -9,7 +9,7 @@ import {
 } from '../config/runtime-config.js';
 import { loadProjectSetContext } from '../config/project-context.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
-import { canonicalJsonDigest } from '../contracts/public-ingress.js';
+import { canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
 import type {
   HostStateStore,
   TaskSourceWriterReport,
@@ -63,31 +63,45 @@ export function readAdmittedSessionIntakeForWork(
     'admitted local session intake changed',
   );
 
-  const intake = JSON.parse(intakeBytes.toString('utf8')) as {
-    work_item: unknown;
-    runtime_code_paths: string[];
-    native_session_handle: string;
-  };
+  const parsedIntake: unknown = JSON.parse(intakeBytes.toString('utf8'));
 
   requireExecution(
-    canonicalJsonDigest(intake.work_item) === work.binding.work_item_digest &&
-      typeof intake.native_session_handle === 'string' &&
-      intake.native_session_handle.length > 0 &&
-      Array.isArray(intake.runtime_code_paths) &&
-      intake.runtime_code_paths.every(
-        (entry) =>
+    isPlainRecord(parsedIntake),
+    'admitted local session intake identity or protected runtime path inventory differs',
+  );
+  const workItem: unknown = parsedIntake.work_item;
+  const nativeSessionHandle: unknown = parsedIntake.native_session_handle;
+  const runtimeCodePathsValue: unknown = parsedIntake.runtime_code_paths;
+
+  requireExecution(
+    canonicalJsonDigest(workItem) === work.binding.work_item_digest &&
+      typeof nativeSessionHandle === 'string' &&
+      nativeSessionHandle.length > 0 &&
+      Array.isArray(runtimeCodePathsValue) &&
+      runtimeCodePathsValue.every(
+        (entry: unknown) =>
           typeof entry === 'string' &&
           entry.length > 0 &&
           !entry.includes('\\') &&
           !entry.startsWith('/') &&
           entry.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..'),
-      ) &&
-      canonicalJsonDigest(intake.runtime_code_paths) ===
-        canonicalJsonDigest([...new Set(intake.runtime_code_paths)].sort()),
+      ),
+    'admitted local session intake identity or protected runtime path inventory differs',
+  );
+  const runtimeCodePaths: string[] = [];
+
+  for (const entry of runtimeCodePathsValue) {
+    if (typeof entry !== 'string')
+      throw new Error('admitted local session intake identity or protected runtime path inventory differs');
+    runtimeCodePaths.push(entry);
+  }
+
+  requireExecution(
+    canonicalJsonDigest(runtimeCodePaths) === canonicalJsonDigest([...new Set(runtimeCodePaths)].sort()),
     'admitted local session intake identity or protected runtime path inventory differs',
   );
 
-  return intake;
+  return { work_item: workItem, runtime_code_paths: runtimeCodePaths, native_session_handle: nativeSessionHandle };
 }
 
 /** Check the canonical package closure before issuing any native action. */
@@ -472,9 +486,7 @@ async function openSessionExecution(
       },
       validateWorkflowAssignmentResult: (_invocation, result) => {
         requireExecution(
-          result !== null &&
-            typeof result === 'object' &&
-            (result as { status?: unknown }).status === 'reported_complete',
+          result !== null && typeof result === 'object' && 'status' in result && result.status === 'reported_complete',
           'native session result is not a successful observation',
         );
 

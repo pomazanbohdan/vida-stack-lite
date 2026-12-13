@@ -426,6 +426,8 @@ export function prepareSessionWorkflowHandoffFromConfig(
   assertContext(context);
   const selected = selectWorkflow(config, selection);
 
+  const outcomes: readonly SessionAgentOutcome[] = [];
+
   const base = {
     schema: 'SessionWorkflowHandoff/v1' as const,
     config_digest: runtimeConfigDigest(config),
@@ -435,7 +437,7 @@ export function prepareSessionWorkflowHandoffFromConfig(
     binding_id: selected.binding_id,
     wave_index: 0,
     status: 'awaiting_agent_outcomes' as const,
-    outcomes: [] as readonly SessionAgentOutcome[],
+    outcomes,
   };
 
   const actions = waveActions(config, base);

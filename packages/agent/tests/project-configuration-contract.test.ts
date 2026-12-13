@@ -393,10 +393,14 @@ function isFrozenTree(value: unknown): boolean {
   });
 }
 
-function asRecord(value: unknown): Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Expected a record.');
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
 
-  return value as Record<string, unknown>;
+function asRecord(value: unknown): Record<string, unknown> {
+  if (!isObjectRecord(value) || Array.isArray(value)) throw new TypeError('Expected a record.');
+
+  return value;
 }
 
 function setNumericField(root: unknown, pathParts: readonly (string | number)[], value: number): void {
@@ -407,15 +411,13 @@ function setNumericField(root: unknown, pathParts: readonly (string | number)[],
       if (!Array.isArray(current) || current[segment] === undefined) throw new Error('numeric test path is invalid');
       current = current[segment];
     } else {
-      if (typeof current !== 'object' || current === null || !(segment in current))
-        throw new Error('numeric test path is invalid');
-      current = (current as Record<string, unknown>)[segment];
+      if (!isObjectRecord(current) || !(segment in current)) throw new Error('numeric test path is invalid');
+      current = current[segment];
     }
   }
 
   const leaf = pathParts[pathParts.length - 1];
 
-  if (typeof leaf !== 'string' || typeof current !== 'object' || current === null)
-    throw new Error('numeric test path leaf is invalid');
-  (current as Record<string, unknown>)[leaf] = value;
+  if (typeof leaf !== 'string' || !isObjectRecord(current)) throw new Error('numeric test path leaf is invalid');
+  current[leaf] = value;
 }

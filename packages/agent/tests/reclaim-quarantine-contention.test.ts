@@ -15,6 +15,10 @@ import { nativeBinding, type NativeBinding, type NativePathArgs } from './helper
 
 type Identity = { readonly dev: number; readonly ino: number };
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 type RenameTarget = {
   readonly source: string;
   readonly prefix: string;
@@ -45,7 +49,31 @@ async function verifyLockRepairPhase(phase: 'live' | 'fresh' | 'fault'): Promise
   const sourceUrl = pathToFileURL(path.resolve('src/config/safe-repository-access.ts')).href;
   const markerPath = (name: string): string => path.join(control, name + '.json');
   const writeMarker = (name: string, value: unknown): void => writeFileSync(markerPath(name), JSON.stringify(value));
-  const readMarker = <T>(name: string): T => JSON.parse(readFileSync(markerPath(name), 'utf8')) as T;
+
+  const readMarker = (name: string): unknown => {
+    const parsed: unknown = JSON.parse(readFileSync(markerPath(name), 'utf8'));
+
+    return parsed;
+  };
+
+  const readMarkerRecord = (name: string): Record<string, unknown> => {
+    const parsed = readMarker(name);
+
+    if (!isRecord(parsed)) throw new Error('lock protocol marker is not an object: ' + name);
+
+    return parsed;
+  };
+
+  const markerIdentity = (value: unknown, label: string): { dev: string; ino: string } => {
+    if (!isRecord(value) || typeof value.dev !== 'string' || typeof value.ino !== 'string')
+      throw new Error('lock protocol marker identity is malformed: ' + label);
+
+    return { dev: value.dev, ino: value.ino };
+  };
+
+  const markerIdentityOrNull = (value: unknown, label: string): { dev: string; ino: string } | null =>
+    value === null ? null : markerIdentity(value, label);
+
   const markerExists = (name: string): boolean => existsSync(markerPath(name));
 
   const waitForAny = async (names: readonly string[], timeoutMs = 2_000): Promise<string> => {
@@ -326,14 +354,14 @@ async function verifyLockRepairPhase(phase: 'live' | 'fresh' | 'fault'): Promise
 
       if (ownerReady === 'owner-error')
         throw new Error('owner child failed: ' + JSON.stringify(readMarker('owner-error')));
-      const originalLock = readMarker<{ lock: { dev: string; ino: string } }>('owner-ready').lock;
+      const originalLock = markerIdentity(readMarkerRecord('owner-ready').lock, 'owner-ready.lock');
 
       candidate = launch('candidate');
       const candidateDone = await waitForAny(['candidate-done', 'candidate-error']);
 
       if (candidateDone === 'candidate-error')
         throw new Error('candidate child failed: ' + JSON.stringify(readMarker('candidate-error')));
-      const denial = readMarker<{ callbackEntered: boolean; name: string; code: string }>('candidate-denied');
+      const denial = readMarkerRecord('candidate-denied');
       expect(denial.callbackEntered).toBe(false);
       expect(denial.name).toBe('SafeRepositoryLockContentionError');
       expect(markerExists('candidate-entered')).toBe(false);
@@ -353,9 +381,12 @@ async function verifyLockRepairPhase(phase: 'live' | 'fresh' | 'fault'): Promise
       if (ownerWindow !== 'owner-unlinked')
         throw new Error('owner failed before the one release unlink: ' + JSON.stringify(readMarker('owner-error')));
 
-      const release = readMarker<{ lock: { dev: string; ino: string }; guard: { dev: string; ino: string } }>(
-        'owner-unlinked',
-      );
+      const releaseRecord = readMarkerRecord('owner-unlinked');
+
+      const release = {
+        lock: markerIdentity(releaseRecord.lock, 'owner-unlinked.lock'),
+        guard: markerIdentity(releaseRecord.guard, 'owner-unlinked.guard'),
+      };
 
       expect(release.lock).toEqual(originalLock);
       expect(release.guard).not.toBeNull();
@@ -378,24 +409,30 @@ async function verifyLockRepairPhase(phase: 'live' | 'fresh' | 'fault'): Promise
       if (freshDone === 'fresh-error')
         throw new Error('fresh create failed: ' + JSON.stringify(readMarker('fresh-error')));
       expect(markerExists('fresh-gate-created')).toBe(true);
-      const gate = readMarker<{ guard: { dev: string; ino: string } }>('fresh-gate-created').guard;
+      const gate = markerIdentity(readMarkerRecord('fresh-gate-created').guard, 'fresh-gate-created.guard');
+      const openedRecord = readMarkerRecord('fresh-exclusive-open');
 
-      const opened = readMarker<{
-        beforeGuard: { dev: string; ino: string } | null;
-        afterGuard: { dev: string; ino: string } | null;
-        lock: { dev: string; ino: string };
-        pathLock: { dev: string; ino: string };
-      }>('fresh-exclusive-open');
+      const opened = {
+        beforeGuard: markerIdentityOrNull(openedRecord.beforeGuard, 'fresh-exclusive-open.beforeGuard'),
+        afterGuard: markerIdentityOrNull(openedRecord.afterGuard, 'fresh-exclusive-open.afterGuard'),
+        lock: markerIdentity(openedRecord.lock, 'fresh-exclusive-open.lock'),
+        pathLock: markerIdentity(openedRecord.pathLock, 'fresh-exclusive-open.pathLock'),
+      };
 
-      const payload = readMarker<{
-        lock: { dev: string; ino: string };
-        pathLock: { dev: string; ino: string };
-        guard: { dev: string; ino: string };
-      }>('fresh-payload-published');
+      const payloadRecord = readMarkerRecord('fresh-payload-published');
 
-      const entered = readMarker<{ guard: { dev: string; ino: string } | null; lock: { dev: string; ino: string } }>(
-        'fresh-callback',
-      );
+      const payload = {
+        lock: markerIdentity(payloadRecord.lock, 'fresh-payload-published.lock'),
+        pathLock: markerIdentity(payloadRecord.pathLock, 'fresh-payload-published.pathLock'),
+        guard: markerIdentity(payloadRecord.guard, 'fresh-payload-published.guard'),
+      };
+
+      const enteredRecord = readMarkerRecord('fresh-callback');
+
+      const entered = {
+        guard: markerIdentityOrNull(enteredRecord.guard, 'fresh-callback.guard'),
+        lock: markerIdentity(enteredRecord.lock, 'fresh-callback.lock'),
+      };
 
       expect(opened.beforeGuard).toEqual(gate);
       expect(opened.afterGuard).toEqual(gate);
@@ -418,32 +455,25 @@ async function verifyLockRepairPhase(phase: 'live' | 'fresh' | 'fault'): Promise
         console.error('dual cleanup fault child failed: ' + JSON.stringify(readMarker('fault-error')));
       expect(faultDone).toBe('fault-result');
 
-      const faultResult = readMarker<{
-        callbackCount: number;
-        lockRestored: boolean;
-        guardRetained: boolean;
-        guardUnresolved: boolean;
-        lockQuarantine: string[];
-        guardQuarantine: string[];
-        lock: { dev: string; ino: string };
-        guard: { dev: string; ino: string };
-        lockBytes: string;
-        guardOwnerBytes: string;
-        primaryQuarantine: { identity: { dev: string; ino: string }; bytes: string };
-        guardOwnerCreated: { identity: { dev: string; ino: string }; bytes: string };
-        guardQuarantineWindow: { identity: { dev: string; ino: string }; ownerBytes: string };
-      }>('fault-result');
+      const faultResult = readMarkerRecord('fault-result');
 
       expect(faultResult.callbackCount).toBe(1);
       expect(faultResult.lockRestored).toBe(true);
       expect(faultResult.guardRetained).toBe(true);
       expect(faultResult.guardUnresolved).toBe(true);
-      expect(faultResult.lock).toEqual(faultResult.primaryQuarantine.identity);
-      expect(faultResult.guard).toEqual(faultResult.guardQuarantineWindow.identity);
-      expect(faultResult.guard).toEqual(faultResult.guardOwnerCreated.identity);
-      expect(faultResult.lockBytes).toBe(faultResult.primaryQuarantine.bytes);
-      expect(faultResult.guardOwnerBytes).toBe(faultResult.guardQuarantineWindow.ownerBytes);
-      expect(faultResult.guardOwnerBytes).toBe(faultResult.guardOwnerCreated.bytes);
+
+      const primaryQuarantine: unknown = faultResult.primaryQuarantine;
+      const guardOwnerCreated: unknown = faultResult.guardOwnerCreated;
+      const guardQuarantineWindow: unknown = faultResult.guardQuarantineWindow;
+
+      if (!isRecord(primaryQuarantine) || !isRecord(guardOwnerCreated) || !isRecord(guardQuarantineWindow))
+        throw new Error('dual cleanup fault marker quarantine records are malformed');
+      expect(faultResult.lock).toEqual(primaryQuarantine.identity);
+      expect(faultResult.guard).toEqual(guardQuarantineWindow.identity);
+      expect(faultResult.guard).toEqual(guardOwnerCreated.identity);
+      expect(faultResult.lockBytes).toBe(primaryQuarantine.bytes);
+      expect(faultResult.guardOwnerBytes).toBe(guardQuarantineWindow.ownerBytes);
+      expect(faultResult.guardOwnerBytes).toBe(guardOwnerCreated.bytes);
       expect(faultResult.lockQuarantine).toEqual([]);
       expect(faultResult.guardQuarantine).toEqual([]);
       const faultTerminal = await fault.terminal;

@@ -53,7 +53,9 @@ async function answer(question: Question, label: string, json = false): Promise<
 
   if (text === undefined) throw new Cancelled();
 
-  return json ? (JSON.parse(text) as unknown) : text;
+  const parsed: unknown = json ? JSON.parse(text) : text;
+
+  return parsed;
 }
 
 async function fillFields(

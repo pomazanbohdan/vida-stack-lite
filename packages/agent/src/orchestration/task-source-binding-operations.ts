@@ -8,7 +8,7 @@ import { closeWorkspaceDatabaseWithAdmission } from '../config/storage-read-admi
 import { withWorkspaceDatabaseClose, withWorkspaceDatabaseCloseAsync } from '../config/workspace-database-raw.js';
 import { sessionHandoffDatabaseRelativePath } from '../config/project-paths.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
-import { compareScopedSourceSnapshots, type ScopedSourceSnapshot } from './scoped-source-snapshot.js';
+import { compareScopedSourceSnapshots } from './scoped-source-snapshot.js';
 import {
   HostStateStore,
   createTaskSourceMutationPolicyRequest as createHostTaskSourceMutationPolicyRequest,
@@ -24,7 +24,12 @@ import {
   sessionHandoffDatabasePath,
   type MastraSessionLedgerState,
 } from './persistent-session-handoff.js';
-import { validateTaskSourceBindingRequest, type TaskSourceBindingRequest } from './task-source-binding.js';
+import {
+  validateTaskSourceBindingReport,
+  validateTaskSourceBindingRequest,
+  type TaskSourceBindingReport,
+  type TaskSourceBindingRequest,
+} from './task-source-binding.js';
 import type { TaskSourceMutationPolicyRequest } from './source-preflight-operations.js';
 import {
   acceptedSourceAuthorizationRevision,
@@ -94,10 +99,34 @@ export function createTaskSourceMutationPolicyRequest(input: {
 
 function requireOperation(condition: unknown, message: string): asserts condition {
   if (!condition) {
-    const error = new Error(message) as Error & { code: string };
-    error.code = 'GAP-VIDA-RUN-TASK-SOURCE-001';
+    const error = Object.assign(new Error(message), { code: 'GAP-VIDA-RUN-TASK-SOURCE-001' });
+
     throw error;
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isStateVersion(value: unknown): value is StateVersion {
+  return (
+    isRecord(value) &&
+    typeof value.revision === 'number' &&
+    Number.isSafeInteger(value.revision) &&
+    value.revision > 0 &&
+    typeof value.digest === 'string' &&
+    /^[a-f0-9]{64}$/.test(value.digest)
+  );
+}
+
+function errnoCode(error: unknown): string | undefined {
+  if ((typeof error !== 'object' || error === null) && typeof error !== 'function') return undefined;
+
+  if (!('code' in error)) return undefined;
+  const code: unknown = error.code;
+
+  return typeof code === 'string' ? code : undefined;
 }
 
 function validDigest(value: unknown): value is string {
@@ -114,7 +143,7 @@ export function assertExistingTaskSourceHostDatabase(repositoryRoot: string, dat
   try {
     stats = lstatSync(databasePath);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+    if (errnoCode(error) === 'ENOENT')
       requireOperation(
         false,
         'canonical Host database is missing; task source operation denied before storage creation',
@@ -181,17 +210,16 @@ function readReport(
   }
 
   requireOperation(
-    value !== null &&
-      typeof value === 'object' &&
-      !Array.isArray(value) &&
-      Object.keys(value).sort().join(',') === 'expected_action_state_version,report',
+    isRecord(value) && Object.keys(value).sort().join(',') === 'expected_action_state_version,report',
     'task source report envelope fields are invalid',
   );
 
-  return value as {
-    readonly expected_action_state_version: StateVersion;
-    readonly report: import('./task-source-binding.js').TaskSourceBindingReport;
-  };
+  const expectedVersion: unknown = value.expected_action_state_version;
+
+  requireOperation(isStateVersion(expectedVersion), 'task source report envelope fields are invalid');
+  const report: TaskSourceBindingReport = validateTaskSourceBindingReport(value.report);
+
+  return { expected_action_state_version: expectedVersion, report };
 }
 
 function currentSourceAuthority(
@@ -224,23 +252,28 @@ function currentSourceAuthority(
     'task source request does not match the current Host configuration, ProjectContext or owner',
   );
   const sourceScope = journal.source_scope;
+
   requireOperation(
-    sourceScope?.schema === 'ScopedSourceSnapshot/v1' &&
+    sourceScope !== null &&
+      sourceScope !== undefined &&
+      sourceScope.schema === 'ScopedSourceSnapshot/v1' &&
       validDigest(sourceScope.digest) &&
       Array.isArray(sourceScope.entries),
     'task source request has no valid current durable Host source scope',
   );
 
   try {
-    compareScopedSourceSnapshots(sourceScope as ScopedSourceSnapshot, sourceScope as ScopedSourceSnapshot);
+    compareScopedSourceSnapshots(sourceScope, sourceScope);
   } catch {
     requireOperation(false, 'task source current durable Host source scope integrity differs');
   }
 
   const allowedPaths = new Set([...work.lifecycle.scope.allowed_paths, ...work.lifecycle.scope.implementation_paths]);
   requireOperation(
-    sourceScope.entries.every((entry) => {
-      const relative = (entry as { path?: unknown })?.path;
+    sourceScope.entries.every((entry: unknown) => {
+      if (!isRecord(entry)) return false;
+
+      const relative: unknown = entry.path;
 
       return (
         typeof relative === 'string' &&

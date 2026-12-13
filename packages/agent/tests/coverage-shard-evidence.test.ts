@@ -360,10 +360,10 @@ describe('versioned coverage shard evidence (structural synthetic controls only)
 
   test('requires the exact five output role names', () => {
     const changedInvocations = structuredClone(invocations);
-    const outputPaths = changedInvocations[0]!.output_paths as Record<string, string>;
-    const coverageDirectory = outputPaths.coverage_directory!;
-    delete outputPaths.coverage_directory;
-    outputPaths.unrecognized_output = coverageDirectory;
+    const outputPaths = changedInvocations[0]!.output_paths;
+    const coverageDirectory = outputPaths.coverage_directory;
+    Reflect.deleteProperty(outputPaths, 'coverage_directory');
+    Reflect.set(outputPaths, 'unrecognized_output', coverageDirectory);
 
     const changedRun = {
       ...run,

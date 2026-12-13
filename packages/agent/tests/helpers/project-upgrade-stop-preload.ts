@@ -106,9 +106,22 @@ type FilesystemMethod = (typeof filesystemMethods)[number];
 
 type FilesystemTiming = { calls: number; failed: number; total_ms: number; max_ms: number };
 
-const filesystemTiming = Object.fromEntries(
-  filesystemMethods.map((method) => [method, { calls: 0, failed: 0, total_ms: 0, max_ms: 0 }]),
-) as Record<FilesystemMethod, FilesystemTiming>;
+const zeroTiming = (): FilesystemTiming => ({ calls: 0, failed: 0, total_ms: 0, max_ms: 0 });
+
+const filesystemTiming: Record<FilesystemMethod, FilesystemTiming> = {
+  openSync: zeroTiming(),
+  closeSync: zeroTiming(),
+  fstatSync: zeroTiming(),
+  lstatSync: zeroTiming(),
+  realpathSync: zeroTiming(),
+  readdirSync: zeroTiming(),
+  readSync: zeroTiming(),
+  writeFileSync: zeroTiming(),
+  fsyncSync: zeroTiming(),
+  mkdirSync: zeroTiming(),
+  unlinkSync: zeroTiming(),
+  rmdirSync: zeroTiming(),
+};
 
 let filesystemReadDepth = 0;
 

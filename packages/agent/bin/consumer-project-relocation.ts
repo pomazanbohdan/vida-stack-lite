@@ -23,12 +23,16 @@ export function rebaseProjectPath(value: string, moves: readonly ConsumerProject
   return value;
 }
 
+function isPolicyRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 export function rebaseDocumentationPolicy(text: string, moves: readonly ConsumerProjectMove[]): string {
   if (!moves.length) return text;
   const policy: unknown = JSON.parse(text);
 
-  if (!policy || typeof policy !== 'object' || Array.isArray(policy)) throw new Error('Invalid documentation policy');
-  const object = policy as Record<string, unknown>;
+  if (!isPolicyRecord(policy)) throw new Error('Invalid documentation policy');
+  const object = policy;
   let changed = false;
 
   for (const key of ['canonical_roots', 'map_paths', 'excluded_roots'] as const) {
@@ -181,14 +185,23 @@ export interface ConsumerProjectMoveInventory {
 
 type FrozenMove = NonNullable<ConsumerConfigurationOperation['relocation']>['inventory'][number];
 
+function isIdentityRecord(value: unknown): value is { dev?: unknown; ino?: unknown; birthtime_ns?: unknown } {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 function inventoryDevice(identity: string): string {
-  const value = JSON.parse(identity) as { dev?: string; ino?: string; birthtime_ns?: string };
+  const value: unknown = JSON.parse(identity);
+
+  if (!isIdentityRecord(value)) throw new Error('Native relocation identity is unavailable');
 
   if (
+    typeof value.dev !== 'string' ||
     !value.dev ||
     value.dev === '0' ||
+    typeof value.ino !== 'string' ||
     !value.ino ||
     value.ino === '0' ||
+    typeof value.birthtime_ns !== 'string' ||
     !value.birthtime_ns ||
     value.birthtime_ns === '0'
   )
@@ -278,7 +291,7 @@ export function observeFrozenProjectMove(root: string, frozen: FrozenMove): Cons
   }
 
   const expectedSource = new Map(frozen.directories.map((dir) => [dir.path, [...dir.entries]]));
-  const expectedTarget = new Map(targetDirs.map((dir) => [dir.path, [] as string[]]));
+  const expectedTarget: Map<string, string[]> = new Map(targetDirs.map((dir) => [dir.path, []]));
 
   const addTarget = (name: string) => {
     const slash = name.lastIndexOf('/');

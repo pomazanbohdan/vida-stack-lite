@@ -17,6 +17,7 @@ import { requireSynchronousChildSuccess } from './helpers/synchronous-child-outc
 import { expectRejection } from './helpers/expect-rejection.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import {
+  readMutationPerTestCapture,
   validateMutationPerTestJoin,
   validateMutationPerTestRegistration,
 } from '../tooling/mutation-per-test-evidence.ts';
@@ -570,21 +571,6 @@ test('failed result classification settles its body before a late task', async (
   }
 });
 
-type PerTestCapture = {
-  schema: string;
-  coverage_observed: boolean;
-  registrations: { test_file: string; body_id: number; expected_failure: boolean; describe_ids: number[] }[];
-  invocations: {
-    test_file: string;
-    kind: 'body' | 'hook';
-    id: number;
-    hook?: string;
-    outcome: string;
-    elapsed_ms: number;
-  }[];
-  mutant_coverage: { static: Record<string, number>; perTest: Record<string, Record<string, number>> };
-};
-
 const perTestSubject = `
 import { test, expect, beforeEach, afterAll } from 'bun:test';
 const ns = globalThis.__stryker__;
@@ -612,9 +598,9 @@ test('per-test diagnostic capture isolates concurrent bodies, expanded rows and 
   try {
     const child = await runAdapterChild(root, perTestSubject, 'coverage', { capture: true, exitCode: 0 });
 
-    const capture = JSON.parse(
-      await readFile(path.join(root, 'adapters-coverage', 'per-test-coverage.json'), 'utf8'),
-    ) as PerTestCapture;
+    const capture = readMutationPerTestCapture(
+      JSON.parse(await readFile(path.join(root, 'adapters-coverage', 'per-test-coverage.json'), 'utf8')),
+    );
 
     expect(capture.schema).toBe('MutationPerTestCapture/v2');
     expect(capture.coverage_observed).toBe(true);
@@ -671,9 +657,9 @@ test('per-test file token can select one expanded row while preserving registrat
       pattern: `\\[mutation-body:4\\] \\[mutation-file:${token}\\] `,
     });
 
-    const capture = JSON.parse(
-      await readFile(path.join(root, 'adapters-filter', 'per-test-coverage.json'), 'utf8'),
-    ) as PerTestCapture;
+    const capture = readMutationPerTestCapture(
+      JSON.parse(await readFile(path.join(root, 'adapters-filter', 'per-test-coverage.json'), 'utf8')),
+    );
 
     expect(capture.registrations).toHaveLength(5);
     expect(capture.invocations.filter((entry) => entry.kind === 'body').map((entry) => entry.id)).toEqual([4]);
@@ -1485,9 +1471,9 @@ test('second',async()=>{release();await detached;hit('second');expect(1).toBe(2)
       { capture: true },
     );
 
-    const capture = JSON.parse(
-      await readFile(path.join(root, 'adapters-cause', 'per-test-coverage.json'), 'utf8'),
-    ) as PerTestCapture;
+    const capture = readMutationPerTestCapture(
+      JSON.parse(await readFile(path.join(root, 'adapters-cause', 'per-test-coverage.json'), 'utf8')),
+    );
 
     expect(capture.mutant_coverage.static).toEqual({ detached: 1 });
     expect(capture.mutant_coverage.perTest).toEqual({

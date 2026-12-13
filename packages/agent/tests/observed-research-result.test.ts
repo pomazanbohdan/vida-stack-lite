@@ -366,9 +366,21 @@ test('uses only substantive observed research and host-bound identity', async ()
     const compilesAfterPrime = compilation.schemas.length;
     expect(compilesAfterPrime).toBeLessThanOrEqual(1);
 
-    const freshConsumer = (await import(
+    const loadedConsumer: unknown = await import(
       `../src/orchestration/observed-research-result.ts?acceptance-reuse=${randomUUID()}`
-    )) as typeof import('../src/orchestration/observed-research-result.ts');
+    );
+
+    const isResearchConsumer = (
+      value: unknown,
+    ): value is typeof import('../src/orchestration/observed-research-result.ts') =>
+      typeof value === 'object' &&
+      value !== null &&
+      'buildObservedResearchResult' in value &&
+      typeof value.buildObservedResearchResult === 'function';
+
+    if (!isResearchConsumer(loadedConsumer))
+      throw new Error('isolated observed-research-result module shape is invalid');
+    const freshConsumer = loadedConsumer;
 
     const freshResult = freshConsumer.buildObservedResearchResult(input);
     expect(freshResult.result_id).toBe(`research-${input.request.action_id.slice(0, 40)}`);

@@ -16,6 +16,25 @@ export function instrumentedArtifactPath(sourcePath: string): string {
   return `__coverage_instrumented__/${sourcePath}`;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isInstrumentedSourceEntry(value: unknown): value is InstrumentedSourceDigest {
+  return (
+    isRecord(value) &&
+    Object.keys(value).sort().join(',') === 'artifact_path,artifact_sha256,path,source_sha256' &&
+    typeof value.path === 'string' &&
+    canonicalSourcePath(value.path) &&
+    typeof value.source_sha256 === 'string' &&
+    /^[0-9a-f]{64}$/u.test(value.source_sha256) &&
+    typeof value.artifact_path === 'string' &&
+    canonicalSourcePath(value.artifact_path) &&
+    typeof value.artifact_sha256 === 'string' &&
+    /^[0-9a-f]{64}$/u.test(value.artifact_sha256)
+  );
+}
+
 function canonicalSourcePath(value: unknown): value is string {
   if (typeof value !== 'string' || value.length === 0 || value.includes('\0') || value.includes('\\')) return false;
 
@@ -37,9 +56,8 @@ export function parseInstrumentedSourceDigests(
   const seenArtifacts = new Set<string>();
 
   return value.map((raw, index) => {
-    if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
-      throw new Error('Coverage instrumented-source entry is invalid.');
-    const entry = raw as Record<string, unknown>;
+    if (!isRecord(raw)) throw new Error('Coverage instrumented-source entry is invalid.');
+    const entry = raw;
 
     if (Object.keys(entry).sort().join(',') !== 'artifact_path,artifact_sha256,path,source_sha256')
       throw new Error('Coverage instrumented-source entry fields are invalid.');
@@ -72,7 +90,10 @@ export function parseInstrumentedSourceDigests(
     seenSources.add(entry.path);
     seenArtifacts.add(entry.artifact_path);
 
-    return entry as InstrumentedSourceDigest;
+    if (!isInstrumentedSourceEntry(entry))
+      throw new Error('Coverage instrumented-source artifact identity is invalid.');
+
+    return entry;
   });
 }
 

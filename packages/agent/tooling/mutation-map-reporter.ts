@@ -13,6 +13,18 @@ import {
   type MutationMapBinding,
 } from './mutation-map.ts';
 
+function isSourceInputEntry(value: unknown): value is { path: string; sha256: string } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    'path' in value &&
+    typeof value.path === 'string' &&
+    'sha256' in value &&
+    typeof value.sha256 === 'string'
+  );
+}
+
 function reporterBinding(directory: string, partition: string): MutationMapBinding {
   const bytes = readBoundedInput(
     path.join(directory, `${partition}.inputs.json`),
@@ -27,37 +39,59 @@ function reporterBinding(directory: string, partition: string): MutationMapBindi
     throw new Error('Mutation map descriptor is invalid.');
   const read = (key: string): unknown => Reflect.get(descriptor, key);
 
+  const partitionSourcesValue = read('partition_sources');
+  const partitionSourceInputsValue = read('partition_source_inputs');
+
   if (
     !isMutationInputDescriptorSchema(read('schema')) ||
     read('partition') !== partition ||
-    !Array.isArray(read('partition_sources')) ||
-    !Array.isArray(read('partition_source_inputs'))
+    !Array.isArray(partitionSourcesValue) ||
+    !Array.isArray(partitionSourceInputsValue)
   )
     throw new Error('Mutation map descriptor binding is invalid.');
 
-  const sourceBinding = mutationPartitionSourceBinding(
-    partition,
-    read('partition_sources') as string[],
-    read('partition_source_inputs') as { path: string; sha256: string }[],
-  );
+  const partitionSources: string[] = partitionSourcesValue.every((value) => typeof value === 'string')
+    ? partitionSourcesValue.filter((value): value is string => typeof value === 'string')
+    : [];
+
+  const partitionSourceInputs: { path: string; sha256: string }[] = [];
+
+  for (const entry of partitionSourceInputsValue) {
+    if (!isSourceInputEntry(entry)) {
+      partitionSourceInputs.length = 0;
+      break;
+    }
+
+    partitionSourceInputs.push({ path: entry.path, sha256: entry.sha256 });
+  }
+
+  const sourceBinding = mutationPartitionSourceBinding(partition, partitionSources, partitionSourceInputs);
 
   if (!sourceBinding || sourceBinding.fingerprint !== process.env.AGENT_RUNTIME_MUTATION_PARTITION_SOURCE_FINGERPRINT)
     throw new Error('Mutation map Source binding differs from its parent.');
 
-  const hashes = Object.fromEntries(
-    ['input', 'source', 'test', 'tool'].map((name) => {
-      const value = read(`${name}_fingerprint`);
+  const readFingerprint = (name: string): string => {
+    const value = read(`${name}_fingerprint`);
 
-      if (
-        typeof value !== 'string' ||
-        !/^[a-f0-9]{64}$/u.test(value) ||
-        value !== process.env[`AGENT_RUNTIME_${name.toUpperCase()}_FINGERPRINT`]
-      )
-        throw new Error('Mutation map input fingerprints differ from their parent.');
+    if (
+      typeof value !== 'string' ||
+      !/^[a-f0-9]{64}$/u.test(value) ||
+      value !== process.env[`AGENT_RUNTIME_${name.toUpperCase()}_FINGERPRINT`]
+    )
+      throw new Error('Mutation map input fingerprints differ from their parent.');
 
-      return [`${name}_fingerprint`, value];
-    }),
-  ) as Pick<MutationMapBinding, 'input_fingerprint' | 'source_fingerprint' | 'test_fingerprint' | 'tool_fingerprint'>;
+    return value;
+  };
+
+  const hashes: Pick<
+    MutationMapBinding,
+    'input_fingerprint' | 'source_fingerprint' | 'test_fingerprint' | 'tool_fingerprint'
+  > = {
+    input_fingerprint: readFingerprint('input'),
+    source_fingerprint: readFingerprint('source'),
+    test_fingerprint: readFingerprint('test'),
+    tool_fingerprint: readFingerprint('tool'),
+  };
 
   const runId = process.env.AGENT_RUNTIME_MUTATION_RUN_ID;
 

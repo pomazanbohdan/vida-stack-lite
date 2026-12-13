@@ -1092,7 +1092,9 @@ function reconcileRouteSummary(detail: ReconcileCliRouteSummaryInput) {
 /** Build command-level help only from the parser's shared reconcile declarations. */
 export function reconcileCommandHelp() {
   const kinds = reconcileKinds.map((kind) => {
-    const contract = reconcileCliContracts[kind] as ReconcileCliContract;
+    const contract = reconcileCliContracts[kind];
+
+    if (!contract) throw new Error('Reconcile contract is missing for kind ' + kind);
 
     const kindSummary: {
       kind: string;
@@ -1111,7 +1113,9 @@ export function reconcileCommandHelp() {
     return kindSummary;
   });
 
-  const defaultContract = reconcileCliContracts['research-records'] as ReconcileCliContract;
+  const defaultContract = reconcileCliContracts['research-records'];
+
+  if (!defaultContract) throw new Error('Reconcile contract is missing for kind research-records');
   const options = reconcileOptionNames();
   const modeValues = [...new Set(Object.values(reconcileCliContracts).flatMap((contract) => contract.modes))];
   const basisValues = [...new Set(Object.values(reconcileCliContracts).flatMap((contract) => contract.bases ?? []))];

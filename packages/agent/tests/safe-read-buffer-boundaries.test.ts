@@ -23,6 +23,10 @@ import { runBoundedSubprocess, subprocessFailure } from './helpers/bounded-subpr
 
 const maximumReadBytes = 8 * 1024 * 1024;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function createRepositoryFixture(): string {
   return mkdtempSync(path.join(tmpdir(), 'vida-safe-read-bounds-'));
 }
@@ -221,12 +225,14 @@ for (const scenario of ['appeared', 'disappeared', 'changed', 'read-error', 'rea
         try {
           return originalOpen(...args);
         } catch (error) {
+          const errorCode: unknown = error instanceof Error && 'code' in error ? error.code : undefined;
+
           if (
             scenario === 'appeared' &&
             !faulted &&
             typeof args[0] === 'string' &&
             args[0].endsWith('/drift.bin') &&
-            (error as NodeJS.ErrnoException).code === 'ENOENT'
+            errorCode === 'ENOENT'
           ) {
             faulted = true;
             writeFileSync(target, changed);
@@ -350,18 +356,42 @@ test.skipIf(process.platform !== 'linux')(
 
     let changed = false;
 
-    const stats = spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
+    function changedOwnerLstat(filePath: fs.PathLike): fs.Stats;
+    function changedOwnerLstat(
+      filePath: fs.PathLike,
+      options?: fs.StatOptions & { bigint?: false | undefined; throwIfNoEntry?: true | undefined },
+    ): fs.Stats;
+    function changedOwnerLstat(
+      filePath: fs.PathLike,
+      options: fs.StatOptions & { bigint: true; throwIfNoEntry?: true | undefined },
+    ): fs.BigIntStats;
+    function changedOwnerLstat(
+      filePath: fs.PathLike,
+      options: fs.StatOptions & { bigint?: false | undefined; throwIfNoEntry: false },
+    ): fs.Stats | undefined;
+    function changedOwnerLstat(
+      filePath: fs.PathLike,
+      options: fs.StatOptions & { bigint: true; throwIfNoEntry: false },
+    ): fs.BigIntStats | undefined;
+    function changedOwnerLstat(
+      filePath: fs.PathLike,
+      options: fs.StatOptions & { throwIfNoEntry?: true | undefined },
+    ): fs.Stats | fs.BigIntStats;
+    function changedOwnerLstat(filePath: fs.PathLike, options?: fs.StatOptions): fs.Stats | fs.BigIntStats | undefined;
+    function changedOwnerLstat(filePath: fs.PathLike, options?: fs.StatOptions): fs.Stats | fs.BigIntStats | undefined {
       if (
         !changed &&
-        typeof args[0] === 'string' &&
-        /[.]owned-resource[.]lock[.][0-9a-f-]{36}[.]reclaimed$/.test(args[0])
+        typeof filePath === 'string' &&
+        /[.]owned-resource[.]lock[.][0-9a-f-]{36}[.]reclaimed$/.test(filePath)
       ) {
         changed = true;
-        writeFileSync(args[0], foreignPayload);
+        writeFileSync(filePath, foreignPayload);
       }
 
-      return originalStat(...args);
-    }) as typeof fs.lstatSync);
+      return originalStat(filePath, options);
+    }
+
+    const stats = spyOn(fs, 'lstatSync').mockImplementation(changedOwnerLstat);
 
     let passed = false;
 
@@ -1017,10 +1047,9 @@ async function raceCapture(
   expect(child.exitCode, subprocessFailure('verified capture ' + race + ' race child', child)).toBe(0);
   const value: unknown = JSON.parse(child.stdout.toString('utf8'));
 
-  if (value === null || typeof value !== 'object' || Array.isArray(value))
-    throw new Error('Verified capture child result must be an object.');
+  if (!isRecord(value)) throw new Error('Verified capture child result must be an object.');
 
-  return value as Record<string, unknown>;
+  return value;
 }
 
 linuxTest('verified capture returns BOM-identical bytes, accepts 8 MiB, rejects overflow, and leaves no sidecars', () =>

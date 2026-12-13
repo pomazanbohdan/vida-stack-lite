@@ -22,9 +22,22 @@ import { createFailedFinalCorrectionFixture } from '../helpers/failed-final-corr
 import { nativeDatabaseSnapshotReader } from '../helpers/native-database-snapshot.ts';
 import { qualifiedRuntimeCodeEndpointFixture } from '../helpers/qualified-runtime-code-fixture.ts';
 
-const { withPairedQualifiedFixture, readFixtureManifest } = (await import(
-  '../release-retarget-state.test.ts' + '?paired-host-fixture'
-)) as typeof import('../release-retarget-state.test.ts');
+function isPairedFixtureModule(value: unknown): value is typeof import('../release-retarget-state.test.ts') {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'withPairedQualifiedFixture' in value &&
+    'readFixtureManifest' in value &&
+    typeof value.withPairedQualifiedFixture === 'function' &&
+    typeof value.readFixtureManifest === 'function'
+  );
+}
+
+const pairedFixtureModule: unknown = await import('../release-retarget-state.test.ts' + '?paired-host-fixture');
+
+if (!isPairedFixtureModule(pairedFixtureModule)) throw new Error('Paired host fixture module shape is invalid');
+
+const { withPairedQualifiedFixture, readFixtureManifest } = pairedFixtureModule;
 
 test('first ordinary terminal code adoption preserves seven reports, lease and Ledger', async () => {
   const f = await createFailedFinalCorrectionFixture('passing');
@@ -391,7 +404,7 @@ test('paired ordinary terminal adoption validates retained qualification before 
 
       const snapshots = spyOn(sourceSnapshots, 'snapshotRuntimeManifestSources').mockImplementation(
         (value, scope, selected) =>
-          (value as { payloadId?: string }).payloadId === manifest.payloadId
+          isRecord(value) && value.payloadId === manifest.payloadId
             ? nativeSnapshot
             : realManifestSnapshot(value, scope, selected),
       );

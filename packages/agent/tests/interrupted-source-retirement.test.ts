@@ -1102,15 +1102,26 @@ test('protected public issue aborts an unentered attempt and fences stale author
     const readJournal = () => f.readJournal('stopped', 1);
     const journal = readJournal();
 
-    const begin = Reflect.get(
+    const beginValue: unknown = Object.getOwnPropertyDescriptor(
       HostStateStore.prototype,
       'beginWorkflowAttemptEffect',
-    ) as HostStateStore['beginWorkflowAttemptEffect'];
+    )?.value;
 
-    const abort = Reflect.get(
+    const abortValue: unknown = Object.getOwnPropertyDescriptor(
       HostStateStore.prototype,
       'abortUnstartedWorkflowAttempt',
-    ) as HostStateStore['abortUnstartedWorkflowAttempt'];
+    )?.value;
+
+    const isBegin = (value: unknown): value is HostStateStore['beginWorkflowAttemptEffect'] =>
+      typeof value === 'function';
+
+    const isAbort = (value: unknown): value is HostStateStore['abortUnstartedWorkflowAttempt'] =>
+      typeof value === 'function';
+
+    if (!isBegin(beginValue) || !isAbort(abortValue))
+      throw new Error('HostStateStore workflow attempt methods are unavailable');
+    const begin = beginValue;
+    const abort = abortValue;
 
     let entered: WorkflowAttemptApprovalAuthorization | undefined;
     let before: HostStateSnapshot | undefined;

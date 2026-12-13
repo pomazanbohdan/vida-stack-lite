@@ -249,10 +249,12 @@ function walkDirectory(state: ScanState, relativeDirectory: string, depth: numbe
 export function parseArguments(arguments_: readonly string[]): GateArguments {
   if (arguments_.length === 0) return { format: 'json' };
 
-  if (arguments_.length !== 2 || arguments_[0] !== '--format' || !['json', 'table'].includes(arguments_[1] ?? ''))
+  const format = arguments_[1];
+
+  if (arguments_.length !== 2 || arguments_[0] !== '--format' || (format !== 'json' && format !== 'table'))
     throw new Error('Unsupported arguments. Usage: ts-only-source-gate [--format json|table].');
 
-  return { format: arguments_[1] as GateArguments['format'] };
+  return { format };
 }
 
 function renderTable(report: SourceGateReport): string {

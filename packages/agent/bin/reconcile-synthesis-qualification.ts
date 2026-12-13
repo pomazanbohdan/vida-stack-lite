@@ -1717,7 +1717,8 @@ function parseCliPairs(args: readonly string[]) {
   required(args.length % 2 === 0, 'arguments must be paired');
   /** Exact-key validation below closes this dictionary before it is returned. */
 
-  const values = Object.create(null) as Record<string, string>;
+  const values: Record<string, string> = {};
+  Object.setPrototypeOf(values, null);
 
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index];

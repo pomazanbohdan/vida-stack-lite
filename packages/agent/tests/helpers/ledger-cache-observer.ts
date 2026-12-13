@@ -19,17 +19,25 @@ export interface MetadataRead {
   readonly bindings: readonly unknown[];
 }
 
+function isDatabaseQuery(value: unknown): value is Database['query'] {
+  return typeof value === 'function';
+}
+
 export function observeMetadataReads<T>(
   database: Database | null,
   operation: () => T,
 ): { result?: T; error?: unknown; reads: MetadataRead[] } {
-  const originalQuery = Reflect.get(Database.prototype, 'query') as typeof Database.prototype.query,
+  const rawOriginalQuery: unknown = Reflect.get(Database.prototype, 'query');
+
+  if (!isDatabaseQuery(rawOriginalQuery)) throw new Error('Database.prototype.query is unavailable');
+
+  const originalQuery = rawOriginalQuery,
     reads: MetadataRead[] = [];
 
   const observedConnection = { database };
 
   const observedQuery = function (this: Database, sql: string) {
-    const statement = Reflect.apply(originalQuery, this, [sql]);
+    const statement = originalQuery.call(this, sql);
 
     if (!sql.toLowerCase().includes('sqlite_master') || (database !== null && this !== database)) return statement;
 
@@ -49,10 +57,10 @@ export function observeMetadataReads<T>(
           return Reflect.apply(member, target, bindings);
         };
       },
-    }) as typeof statement;
-  } as unknown as typeof Database.prototype.query;
+    });
+  };
 
-  Database.prototype.query = observedQuery;
+  Object.defineProperty(Database.prototype, 'query', { value: observedQuery });
 
   try {
     return { result: operation(), reads };

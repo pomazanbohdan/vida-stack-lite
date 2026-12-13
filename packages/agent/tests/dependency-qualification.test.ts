@@ -14,7 +14,8 @@ test('canonical wire bytes preserve Unicode ordering, number boundaries, and rej
   const wire = '{"a":[1e-7,0.25,9007199254740991],"😀":"astral","�":"replacement"}';
   expect(canonicalJson(value)).toBe(wire);
   expect(canonicalJsonDigest(value)).toBe(sha256(wire));
-  expect(canonicalJson(JSON.parse(wire) as unknown)).toBe(wire);
+  const parsedWire: unknown = JSON.parse(wire);
+  expect(canonicalJson(parsedWire)).toBe(wire);
   expect(() => canonicalJson('\ud800')).toThrow();
   expect(() => canonicalJson({ '\udfff': 'invalid key' })).toThrow();
 });

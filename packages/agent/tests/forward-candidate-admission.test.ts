@@ -155,9 +155,9 @@ test('directory anchor facts deny a foreign Program and reuse the same Program f
 test('admitted import scan reads direct module declarations once per parsed invocation', () => {
   let directModuleBodyScans = 0;
 
-  const countingParser = {
+  const countingParser: typeof parser = {
     ...parser,
-    parse: (...args: Parameters<typeof parser.parse>) => {
+    parse: (...args: Parameters<typeof parser.parse>): ReturnType<typeof parser.parse> => {
       const tree = parser.parse(...args);
 
       const body = new Proxy(tree.program.body, {
@@ -176,7 +176,7 @@ test('admitted import scan reads direct module declarations once per parsed invo
 
       return tree;
     },
-  } as typeof parser;
+  };
 
   expect(
     scanAdmittedRuntimeImports(

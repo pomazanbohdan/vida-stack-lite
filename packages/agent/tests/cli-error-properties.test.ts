@@ -57,7 +57,8 @@ test('caught error property reading denies primitives and preserves missing valu
 
 test('caught error property reading preserves own, inherited and callable values', () => {
   const inherited = { message: 'inherited' };
-  const own = Object.create(inherited) as { message: string; exitCode?: number };
+  const own: Record<string, unknown> = {};
+  Object.setPrototypeOf(own, inherited);
   own.exitCode = 9;
   const callable = Object.assign(() => undefined, { code: 'CALLABLE' });
   expect(readCliErrorProperty(own, 'message')).toBe('inherited');

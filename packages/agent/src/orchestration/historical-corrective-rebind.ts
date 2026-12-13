@@ -92,10 +92,84 @@ function exactKeys(value: unknown, keys: readonly string[]): value is Record<str
 function validVersion(value: unknown): value is StateVersion {
   return (
     exactKeys(value, ['revision', 'digest']) &&
+    typeof value.revision === 'number' &&
     Number.isSafeInteger(value.revision) &&
-    (value.revision as number) > 0 &&
+    value.revision > 0 &&
     typeof value.digest === 'string' &&
     digestPattern.test(value.digest)
+  );
+}
+
+function isSuccessorIdentity(value: unknown): value is WorkIdentity {
+  if (!exactKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id'])) return false;
+
+  if (typeof value.repository_id !== 'string' || value.repository_id.length === 0) return false;
+
+  if (!Array.isArray(value.project_ids) || value.project_ids.length === 0) return false;
+  const projectIds: readonly unknown[] = value.project_ids;
+
+  for (let index = 0; index < projectIds.length; index++) {
+    const project: unknown = projectIds[index];
+
+    if (typeof project !== 'string' || project.length === 0) return false;
+
+    if (index > 0) {
+      const previous: unknown = projectIds[index - 1];
+
+      if (typeof previous !== 'string' || !(previous < project)) return false;
+    }
+  }
+
+  return (
+    typeof value.integrations_digest === 'string' &&
+    digestPattern.test(value.integrations_digest) &&
+    typeof value.work_id === 'string' &&
+    value.work_id.length > 0
+  );
+}
+
+function isSuccessorConfig(value: unknown): value is AgentRuntimeConfig {
+  if (!isPlainRecord(value)) return false;
+  const workflows: unknown = value.workflows;
+  const repository: unknown = value.repository;
+
+  return isPlainRecord(workflows) && isPlainRecord(repository) && typeof repository.repository_id === 'string';
+}
+
+function isHistoricalCorrectiveSuccessorRequestFields(value: unknown): value is HistoricalCorrectiveSuccessorRequest {
+  if (!isPlainRecord(value)) return false;
+  const identity: unknown = value.identity;
+  const attempt: unknown = value.attempt;
+  const expectedWork: unknown = value.expectedWork;
+  const expectedLedger: unknown = value.expectedLedger;
+  const expectedJournal: unknown = value.expectedJournal;
+  const expectedMaintenanceGeneration: unknown = value.expectedMaintenanceGeneration;
+  const nativeSessionHandle: unknown = value.nativeSessionHandle;
+  const config: unknown = value.config;
+  const targetRuntimeCodeDigest: unknown = value.targetRuntimeCodeDigest;
+  const targetSchemaDigest: unknown = value.targetSchemaDigest;
+
+  return (
+    isSuccessorIdentity(identity) &&
+    typeof attempt === 'number' &&
+    Number.isSafeInteger(attempt) &&
+    attempt > 0 &&
+    validVersion(expectedWork) &&
+    validVersion(expectedLedger) &&
+    validVersion(expectedJournal) &&
+    typeof expectedMaintenanceGeneration === 'number' &&
+    Number.isSafeInteger(expectedMaintenanceGeneration) &&
+    expectedMaintenanceGeneration >= 0 &&
+    typeof nativeSessionHandle === 'string' &&
+    nativeSessionHandle.length > 0 &&
+    nativeSessionHandle.length <= 256 &&
+    nativeSessionHandle.trim() === nativeSessionHandle &&
+    !/\p{Cc}/u.test(nativeSessionHandle) &&
+    isSuccessorConfig(config) &&
+    typeof targetRuntimeCodeDigest === 'string' &&
+    digestPattern.test(targetRuntimeCodeDigest) &&
+    typeof targetSchemaDigest === 'string' &&
+    digestPattern.test(targetSchemaDigest)
   );
 }
 
@@ -133,52 +207,15 @@ export function validateHistoricalCorrectiveSuccessorRequest(value: unknown): Hi
     ]),
     'request fields are invalid',
   );
-  const request = value as unknown as HistoricalCorrectiveSuccessorRequest;
+  const request: Record<string, unknown> = value;
 
   const proof =
     isPlainRecord(request.sourceTransition) && request.sourceTransition.status === 'closed_config_rebind_proven'
       ? validateClosedConfigRebindProof(request.sourceTransition)
       : validateClosedConfigTransitionProof(request.sourceTransition);
 
-  requireSuccessor(
-    isPlainRecord(request.identity) &&
-      exactKeys(request.identity, ['repository_id', 'project_ids', 'integrations_digest', 'work_id']) &&
-      typeof request.identity.repository_id === 'string' &&
-      request.identity.repository_id.length > 0 &&
-      Array.isArray(request.identity.project_ids) &&
-      request.identity.project_ids.length > 0 &&
-      request.identity.project_ids.every(
-        (project, index) =>
-          typeof project === 'string' &&
-          project.length > 0 &&
-          (index === 0 || request.identity.project_ids[index - 1]! < project),
-      ) &&
-      typeof request.identity.integrations_digest === 'string' &&
-      digestPattern.test(request.identity.integrations_digest) &&
-      typeof request.identity.work_id === 'string' &&
-      request.identity.work_id.length > 0 &&
-      Number.isSafeInteger(request.attempt) &&
-      request.attempt > 0 &&
-      validVersion(request.expectedWork) &&
-      validVersion(request.expectedLedger) &&
-      validVersion(request.expectedJournal) &&
-      Number.isSafeInteger(request.expectedMaintenanceGeneration) &&
-      request.expectedMaintenanceGeneration >= 0 &&
-      typeof request.nativeSessionHandle === 'string' &&
-      request.nativeSessionHandle.length > 0 &&
-      request.nativeSessionHandle.length <= 256 &&
-      request.nativeSessionHandle.trim() === request.nativeSessionHandle &&
-      !/\p{Cc}/u.test(request.nativeSessionHandle) &&
-      isPlainRecord(request.config) &&
-      isPlainRecord(request.config.workflows) &&
-      isPlainRecord(request.config.repository) &&
-      typeof request.config.repository.repository_id === 'string' &&
-      typeof request.targetRuntimeCodeDigest === 'string' &&
-      digestPattern.test(request.targetRuntimeCodeDigest) &&
-      typeof request.targetSchemaDigest === 'string' &&
-      digestPattern.test(request.targetSchemaDigest),
-    'request identity, CAS versions, configuration B or target planes are invalid',
-  );
+  if (!isHistoricalCorrectiveSuccessorRequestFields(request))
+    historicalCorrectiveSuccessorDeny('request identity, CAS versions, configuration B or target planes are invalid');
 
   return { ...request, sourceTransition: proof };
 }
@@ -239,8 +276,9 @@ function parseOperationPlan(
   requireTransition(
     typeof record.schema === 'string' &&
       schemas.includes(record.schema) &&
+      typeof record.revision === 'number' &&
       Number.isSafeInteger(record.revision) &&
-      (record.revision as number) >= 1 &&
+      record.revision >= 1 &&
       record.phase === 'applied' &&
       record.maintenance_released === true &&
       typeof record.plan_digest === 'string' &&
@@ -275,6 +313,15 @@ function requireTransitionDigest(value: unknown): value is string {
   return typeof value === 'string' && digestPattern.test(value);
 }
 
+function planInitializationSchemaDigest(plan: Record<string, unknown>): string {
+  const digest: unknown = plan.initialization_schema_digest;
+
+  if (!requireTransitionDigest(digest))
+    failTransition('transition operation record content differs from its retained plan');
+
+  return digest;
+}
+
 function checkOperationPlan(input: {
   readonly plan: Record<string, unknown>;
   readonly operationId: string;
@@ -285,6 +332,8 @@ function checkOperationPlan(input: {
   readonly bundleDigest: string | undefined;
 }): void {
   const { plan } = input;
+  const planProjectIds: readonly unknown[] = Array.isArray(plan.project_ids) ? plan.project_ids : [];
+
   requireTransition(
     plan.operation_id === input.operationId &&
       plan.old_config_digest === input.baselineConfigDigest &&
@@ -294,7 +343,7 @@ function checkOperationPlan(input: {
       // A1 semantics (runtime-code-rebind.ts): the work identity may cover a
       // subset of the transition's configured projects.
       Array.isArray(plan.project_ids) &&
-      input.identity.project_ids.every((project) => (plan.project_ids as readonly unknown[]).includes(project)) &&
+      input.identity.project_ids.every((project) => planProjectIds.includes(project)) &&
       requireTransitionDigest(plan.initialization_schema_digest) &&
       requireTransitionDigest(plan.selector_digest) &&
       requireTransitionDigest(plan.state_digest) &&
@@ -315,6 +364,8 @@ function checkInitializationReceipt(input: {
   readonly initializationSchemaDigest: string;
 }): void {
   const { receipt } = input;
+  const receiptProjectIds: readonly unknown[] = Array.isArray(receipt.project_ids) ? receipt.project_ids : [];
+
   requireTransition(
     receipt.config_digest === input.targetConfigDigest &&
       receipt.workspace_id === input.workspaceId &&
@@ -323,7 +374,7 @@ function checkInitializationReceipt(input: {
       receipt.schema_sha256 === input.initializationSchemaDigest &&
       receipt.integrations_digest === canonicalJsonDigest(input.config.integrations) &&
       Array.isArray(receipt.project_ids) &&
-      input.identity.project_ids.every((project) => (receipt.project_ids as readonly unknown[]).includes(project)),
+      input.identity.project_ids.every((project) => receiptProjectIds.includes(project)),
     'transition receipt record content differs from the transition target',
   );
 }
@@ -393,11 +444,13 @@ function rebuildHistoricalTransitionProof(input: {
     targetConfigDigest = runtimeConfigDigest(request.config);
 
   requireTransition(binding.workspace_id === workspaceId, 'transition workspace differs from the Host workspace');
+  const bindingProjectIds: readonly unknown[] = Array.isArray(binding.project_ids) ? binding.project_ids : [];
+
   requireTransition(
     // A1 subset semantics: identity projects must be covered by the proof's
     // configured projects (equality would false-deny subset identities).
     Array.isArray(binding.project_ids) &&
-      request.identity.project_ids.every((project) => (binding.project_ids as readonly unknown[]).includes(project)),
+      request.identity.project_ids.every((project) => bindingProjectIds.includes(project)),
     'transition projects differ from the work identity',
   );
   requireTransition(
@@ -494,7 +547,7 @@ function rebuildHistoricalTransitionProof(input: {
       workspaceId,
       identity: request.identity,
       config: request.config,
-      initializationSchemaDigest: plan.initialization_schema_digest as string,
+      initializationSchemaDigest: planInitializationSchemaDigest(plan),
     });
     const intakeRef = work!.artifacts.find((artifact) => artifact.artifact_id === 'local-session-intake');
     requireTransition(
@@ -518,14 +571,19 @@ function rebuildHistoricalTransitionProof(input: {
 
     try {
       const intake: unknown = JSON.parse(intakeBytes.toString('utf8'));
-      requireTransition(
-        isPlainRecord(intake) &&
-          Array.isArray(intake.runtime_code_paths) &&
-          intake.runtime_code_paths.length > 0 &&
-          intake.runtime_code_paths.every((entry) => typeof entry === 'string' && entry.length > 0),
-        'transition intake record content differs from the admitted work intake',
-      );
-      intakePaths = intake.runtime_code_paths as string[];
+
+      if (!isPlainRecord(intake))
+        failTransition('transition intake record content differs from the admitted work intake');
+      const runtimeCodePaths: unknown = intake.runtime_code_paths;
+
+      if (!Array.isArray(runtimeCodePaths))
+        failTransition('transition intake record content differs from the admitted work intake');
+      const entries: readonly unknown[] = runtimeCodePaths;
+      const paths = entries.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0);
+
+      if (paths.length === 0 || paths.length !== entries.length)
+        failTransition('transition intake record content differs from the admitted work intake');
+      intakePaths = paths;
     } catch {
       return failTransition('transition intake record content differs from the admitted work intake');
     }
@@ -655,7 +713,7 @@ function rebuildHistoricalTransitionProof(input: {
       workspaceId,
       identity: request.identity,
       config: request.config,
-      initializationSchemaDigest: plan.initialization_schema_digest as string,
+      initializationSchemaDigest: planInitializationSchemaDigest(plan),
     });
     const hostFence = input.hostFence;
     requireTransition(
@@ -771,50 +829,91 @@ const receiptKeys = [
   'runtime_acceptance',
 ] as const;
 
+function isHistoricalCorrectiveSuccessorReceipt(value: unknown): value is HistoricalCorrectiveSuccessorReceipt {
+  if (!isPlainRecord(value)) return false;
+
+  if (value.schema !== 'HistoricalCorrectiveSuccessorReceipt/v1') return false;
+  const operationId: unknown = value.operation_id;
+
+  if (typeof operationId !== 'string' || operationId.length === 0) return false;
+  const transitionDigest: unknown = value.transition_digest;
+
+  if (typeof transitionDigest !== 'string' || !digestPattern.test(transitionDigest)) return false;
+  const priorConfigDigest: unknown = value.prior_config_digest;
+
+  if (typeof priorConfigDigest !== 'string' || !digestPattern.test(priorConfigDigest)) return false;
+  const targetConfigDigest: unknown = value.target_config_digest;
+
+  if (typeof targetConfigDigest !== 'string' || !digestPattern.test(targetConfigDigest)) return false;
+  const targetRuntimeCodeDigest: unknown = value.target_runtime_code_digest;
+
+  if (typeof targetRuntimeCodeDigest !== 'string' || !digestPattern.test(targetRuntimeCodeDigest)) return false;
+  const targetSchemaDigest: unknown = value.target_schema_digest;
+
+  if (typeof targetSchemaDigest !== 'string' || !digestPattern.test(targetSchemaDigest)) return false;
+  const attempt: unknown = value.attempt;
+
+  if (typeof attempt !== 'number' || !Number.isSafeInteger(attempt) || attempt <= 0) return false;
+  const priorWork: unknown = value.prior_work;
+
+  if (!validateWorkState(priorWork)) return false;
+  const identity: unknown = value.identity;
+
+  if (!isPlainRecord(identity)) return false;
+
+  if (
+    !(
+      identity.repository_id === priorWork.binding.repository_id &&
+      canonicalJson(identity.project_ids) === canonicalJson(priorWork.binding.project_ids) &&
+      identity.integrations_digest === priorWork.binding.integrations_digest &&
+      identity.work_id === priorWork.binding.lifecycle_work_id
+    )
+  )
+    return false;
+
+  if (priorWork.binding.config_digest !== priorConfigDigest) return false;
+
+  if (
+    !sameJsonValue(
+      value.successor_binding,
+      historicalCorrectiveSuccessorBinding(priorWork.binding, {
+        targetConfigDigest,
+        targetRuntimeCodeDigest,
+        targetSchemaDigest,
+      }),
+    )
+  )
+    return false;
+  const priorVersion: unknown = value.prior_work_version;
+
+  if (!validVersion(priorVersion)) return false;
+
+  if (priorVersion.revision !== priorWork.revision) return false;
+
+  if (priorVersion.digest !== canonicalJsonDigest(priorWork)) return false;
+  const workVersion: unknown = value.work_version;
+
+  if (!validVersion(workVersion)) return false;
+
+  if (workVersion.revision !== priorVersion.revision + 1) return false;
+  const nativeSessionHandle: unknown = value.native_session_handle;
+
+  if (typeof nativeSessionHandle !== 'string' || nativeSessionHandle.length === 0) return false;
+  const createdAt: unknown = value.created_at;
+
+  if (typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt))) return false;
+
+  return value.rights_granted === false && value.accepted_result === false && value.runtime_acceptance === false;
+}
+
 /** Structural receipt validation used by the stored-history loader and tests. */
 export function validateHistoricalCorrectiveSuccessorReceipt(value: unknown): HistoricalCorrectiveSuccessorReceipt {
   requireSuccessor(exactKeys(value, receiptKeys), 'successor receipt fields are invalid');
-  const receipt = value as unknown as HistoricalCorrectiveSuccessorReceipt;
-  requireSuccessor(
-    receipt.schema === 'HistoricalCorrectiveSuccessorReceipt/v1' &&
-      typeof receipt.operation_id === 'string' &&
-      receipt.operation_id.length > 0 &&
-      [
-        receipt.transition_digest,
-        receipt.prior_config_digest,
-        receipt.target_config_digest,
-        receipt.target_runtime_code_digest,
-        receipt.target_schema_digest,
-      ].every((entry) => typeof entry === 'string' && digestPattern.test(entry)) &&
-      Number.isSafeInteger(receipt.attempt) &&
-      receipt.attempt > 0 &&
-      validateWorkState(receipt.prior_work) &&
-      sameBindingIdentity(receipt.prior_work.binding, receipt.identity) &&
-      receipt.prior_work.binding.config_digest === receipt.prior_config_digest &&
-      sameJsonValue(
-        receipt.successor_binding,
-        historicalCorrectiveSuccessorBinding(receipt.prior_work.binding, {
-          targetConfigDigest: receipt.target_config_digest,
-          targetRuntimeCodeDigest: receipt.target_runtime_code_digest,
-          targetSchemaDigest: receipt.target_schema_digest,
-        }),
-      ) &&
-      validVersion(receipt.prior_work_version) &&
-      receipt.prior_work_version.revision === receipt.prior_work.revision &&
-      receipt.prior_work_version.digest === canonicalJsonDigest(receipt.prior_work) &&
-      validVersion(receipt.work_version) &&
-      receipt.work_version.revision === receipt.prior_work_version.revision + 1 &&
-      typeof receipt.native_session_handle === 'string' &&
-      receipt.native_session_handle.length > 0 &&
-      typeof receipt.created_at === 'string' &&
-      Number.isFinite(Date.parse(receipt.created_at)) &&
-      receipt.rights_granted === false &&
-      receipt.accepted_result === false &&
-      receipt.runtime_acceptance === false,
-    'successor receipt binding history is not continuous',
-  );
 
-  return receipt;
+  if (!isHistoricalCorrectiveSuccessorReceipt(value))
+    historicalCorrectiveSuccessorDeny('successor receipt binding history is not continuous');
+
+  return value;
 }
 
 /**
@@ -1022,15 +1121,6 @@ export function historicalCorrectivePreparationConfigMatches(input: {
     join !== null &&
     input.configDigest === join.prior_config_digest &&
     input.configDigest === join.prior_work.binding.config_digest
-  );
-}
-
-function sameBindingIdentity(binding: WorkState['binding'], identity: WorkIdentity): boolean {
-  return (
-    binding.repository_id === identity.repository_id &&
-    canonicalJson(binding.project_ids) === canonicalJson(identity.project_ids) &&
-    binding.integrations_digest === identity.integrations_digest &&
-    binding.lifecycle_work_id === identity.work_id
   );
 }
 

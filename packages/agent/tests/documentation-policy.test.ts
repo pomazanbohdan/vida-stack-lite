@@ -51,12 +51,12 @@ test('validates zero, one and many optional path collection entries', () => {
   const one = { ...basePolicy(), canonical_roots: ['docs'] };
   expect(validateDocumentationPolicy(one, one.source_path).canonical_roots).toEqual(['docs']);
 
-  const many = {
+  const many: DocumentationPolicy = {
     ...basePolicy(),
     canonical_roots: ['docs', 'guides'],
     map_paths: ['docs/MAP.md', 'guides/MAP.md'],
     excluded_roots: ['docs/archive', 'guides/drafts'],
-    relations: ['owns', 'documents'] as DocumentationPolicy['relations'],
+    relations: ['owns', 'documents'],
   };
 
   expect(validateDocumentationPolicy(many, many.source_path)).toMatchObject(many);

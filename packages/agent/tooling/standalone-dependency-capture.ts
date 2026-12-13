@@ -80,7 +80,22 @@ export async function captureStandaloneDependencies(root: string): Promise<reado
   return captured;
 }
 
-const request = workerData as ReadRequest | null;
+function isReadRequest(value: unknown): value is ReadRequest {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'module' in value &&
+    'root' in value &&
+    'files' in value &&
+    typeof value.module === 'string' &&
+    typeof value.root === 'string' &&
+    Array.isArray(value.files) &&
+    value.files.every((file: unknown) => typeof file === 'string')
+  );
+}
+
+const rawRequest: unknown = workerData;
+const request = isReadRequest(rawRequest) ? rawRequest : null;
 
 if (!isMainThread && parentPort && request?.module === import.meta.url)
   parentPort.postMessage(readFiles(request.root, request.files));

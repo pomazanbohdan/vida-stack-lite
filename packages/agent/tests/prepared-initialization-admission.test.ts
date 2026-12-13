@@ -34,6 +34,30 @@ import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH } from '../src/config/project-paths.ts';
 
 const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function preparedIntentReceipt(intent: string): {
+  provenance: string;
+  templates: Array<{ output: string; output_sha256: string }>;
+} {
+  const parsed: unknown = JSON.parse(intent);
+
+  if (!isRecord(parsed) || typeof parsed.provenance !== 'string' || !Array.isArray(parsed.templates))
+    throw new Error('Prepared initialization intent is malformed');
+  const templates: Array<{ output: string; output_sha256: string }> = [];
+
+  for (const entry of parsed.templates) {
+    if (!isRecord(entry) || typeof entry.output !== 'string' || typeof entry.output_sha256 !== 'string')
+      throw new Error('Prepared initialization intent template is malformed');
+    templates.push({ output: entry.output, output_sha256: entry.output_sha256 });
+  }
+
+  return { provenance: parsed.provenance, templates };
+}
+
 const pendingPath = '.agent/runtime-initialization.pending.v1.json';
 const preservedPreparationTimeoutMs = 30_000;
 
@@ -215,7 +239,12 @@ test('prepared intent requires the live bound gate and resumes the exact journal
     await Promise.resolve(
       expect(
         Promise.resolve().then(() =>
-          finishPreparedInitializationUnderAdmission(failedProof!, request, {} as never, digest(clean)),
+          finishPreparedInitializationUnderAdmission(
+            failedProof!,
+            request,
+            { intent: '', rootIdentity: '', bundleIdentity: '', projectIdentities: [], resourceDigest: '' },
+            digest(clean),
+          ),
         ),
       ).rejects.toThrow(),
     );
@@ -367,10 +396,7 @@ test(
         const prepared = prepareInitializationUnderAdmission(proof, request, digest(clean));
         assertWithinBudget();
 
-        const receipt = JSON.parse(prepared.intent) as {
-          provenance: string;
-          templates: Array<{ output: string; output_sha256: string }>;
-        };
+        const receipt = preparedIntentReceipt(prepared.intent);
 
         expect(receipt.provenance).toBe('adopted_existing');
         expect(receipt.templates.find((entry) => entry.output === 'AGENT.sidecar.md')?.output_sha256).toBe(

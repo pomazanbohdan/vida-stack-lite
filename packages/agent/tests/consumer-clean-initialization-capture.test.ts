@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { parse, stringify } from 'yaml';
-import type { AgentRuntimeConfig } from '../src/config/runtime-config.ts';
+import { parseRuntimeConfigYaml, type AgentRuntimeConfig } from '../src/config/runtime-config.ts';
 import * as safeRepositoryAccess from '../src/config/safe-repository-access.ts';
 import {
   captureConsumerCleanInitializationV2,
@@ -35,6 +35,24 @@ const pendingPaths = [
   '.agent/clean-initialization-history',
 ] as const;
 
+function isMutableAgentRuntimeConfig(value: unknown): value is DeepMutable<AgentRuntimeConfig> {
+  try {
+    parseRuntimeConfigYaml(stringify(value));
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function mutableConfigAt(configPath: string): DeepMutable<AgentRuntimeConfig> {
+  const parsed: unknown = parse(readFileSync(configPath, 'utf8'));
+
+  if (!isMutableAgentRuntimeConfig(parsed)) throw new Error('fixture config is invalid');
+
+  return parsed;
+}
+
 function expectNoInitializationEffects(root: string): void {
   for (const relative of pendingPaths) expect(existsSync(path.join(root, ...relative.split('/')))).toBe(false);
 }
@@ -49,7 +67,7 @@ test('captures approved file observations and protected project paths without ef
     writeFileSync(path.join(root, '.agent/work/evidence.txt'), 'work evidence\n');
     writeFileSync(path.join(root, '.vida/state.txt'), 'vida state\n');
     const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
-    const config = parse(readFileSync(configPath, 'utf8')) as DeepMutable<AgentRuntimeConfig>;
+    const config = mutableConfigAt(configPath);
     config.paths.defaults.project_root = '.';
 
     const products = [
@@ -271,7 +289,7 @@ test(
 
     try {
       const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
-      const config = parse(readFileSync(configPath, 'utf8')) as DeepMutable<AgentRuntimeConfig>;
+      const config = mutableConfigAt(configPath);
       const project = config.projects[0];
 
       if (!project) throw new Error('fixture project is missing');
@@ -404,7 +422,7 @@ test('refuses a non-dot protected default overlap without changing managed input
   try {
     mkdirSync(path.join(root, 'packages/fixture'), { recursive: true });
     const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
-    const config = parse(readFileSync(configPath, 'utf8')) as DeepMutable<AgentRuntimeConfig>;
+    const config = mutableConfigAt(configPath);
     const project = config.projects[0];
 
     if (project === undefined) throw new Error('fixture project is missing');

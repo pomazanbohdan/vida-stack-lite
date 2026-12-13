@@ -28,7 +28,9 @@ function blob(commit: string, path: string, text: string): QualityGitBlob {
   };
 }
 
-function fixture(): QualityGitSnapshot {
+type MutableQualityGitSnapshot = Omit<QualityGitSnapshot, 'baselinePaths'> & { baselinePaths: string[] };
+
+function fixture(): MutableQualityGitSnapshot {
   return {
     schema: 'VidaQualityGitSnapshot/v1',
     baselineRef: QUALITY_BASELINE_REF,
@@ -68,7 +70,7 @@ test('snapshot reader serves only committed immutable baseline and pinned budget
 test('reader owns its path inventory after schema validation', () => {
   const input = fixture();
   const reader = readQualityGitSnapshot(input);
-  (input.baselinePaths as string[]).splice(0);
+  input.baselinePaths.splice(0);
   expect(reader.listPaths(QUALITY_BASELINE_COMMIT, 'packages/agent/tests')).toEqual([
     'packages/agent/tests/core.test.ts',
   ]);

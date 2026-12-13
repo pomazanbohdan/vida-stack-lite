@@ -125,7 +125,11 @@ const schema = {
   },
 } as const;
 
-const validateProfile = new Ajv({ allErrors: false }).compile(schema);
+const validateProfile = new Ajv({ allErrors: false }).compile<ProfileDocument>(schema);
+
+function isPatternName(value: string): value is PatternName {
+  return patternNames.some((name) => name === value);
+}
 
 function mergePatterns(...maps: Array<PatternMap | undefined>): PatternMap {
   const merged: PatternMap = {};
@@ -133,7 +137,8 @@ function mergePatterns(...maps: Array<PatternMap | undefined>): PatternMap {
   for (const map of maps) {
     if (!map) continue;
 
-    for (const [name, state] of Object.entries(map)) if (state) merged[name as PatternName] = state;
+    for (const [name, state] of Object.entries(map))
+      if (state !== undefined && isPatternName(name)) merged[name] = state;
   }
 
   return merged;
@@ -167,7 +172,7 @@ function profilePatterns(
 
 export function normalizeProfile(value: unknown): Record<string, unknown> | null {
   if (!validateProfile(value)) return null;
-  const document = value as ProfileDocument;
+  const document = value;
   const profiles = uniqueIndex(document.profiles);
   const scenarios = uniqueIndex(document.scenarios);
 

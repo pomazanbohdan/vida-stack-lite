@@ -187,6 +187,23 @@ function tableNames(objects: readonly SchemaObject[]): string[] {
   return objects.flatMap((object) => (object.type === 'table' ? [object.name] : []));
 }
 
+function isSqlValue(value: unknown): value is SqlValue {
+  return (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'bigint' ||
+    value instanceof Uint8Array
+  );
+}
+
+function requireSqlValueRows(value: unknown): SqlValue[][] {
+  if (!Array.isArray(value) || !value.every((row) => Array.isArray(row) && row.every(isSqlValue)))
+    throw new Error('Existing storage merge: SQLite row values are invalid');
+
+  return value;
+}
+
 function canonicalSqlValues(values: readonly SqlValue[]): unknown[] {
   return values.map((value) => {
     if (value instanceof Uint8Array) return { blob_base64: Buffer.from(value).toString('base64') };
@@ -216,9 +233,9 @@ function rowsDigest(database: Database, names: readonly string[]): string {
 
     requireMerge(columns.length > 0, 'table has no columns: ' + name);
 
-    const selected = database
-      .query('SELECT ' + columns.map(quoteSqlIdentifier).join(',') + ' FROM ' + quoted)
-      .values() as SqlValue[][];
+    const selected = requireSqlValueRows(
+      database.query('SELECT ' + columns.map(quoteSqlIdentifier).join(',') + ' FROM ' + quoted).values(),
+    );
 
     const ordered = selected.map((row) => canonicalJson(canonicalSqlValues(row))).sort();
     parts.push({ name, columns, rows: ordered });
@@ -400,7 +417,7 @@ function importMastraRows(
       try {
         const selected = columns.map(quoteSqlIdentifier).join(',');
 
-        for (const row of mastra.query('SELECT ' + selected + ' FROM ' + quoted).values() as SqlValue[][]) {
+        for (const row of requireSqlValueRows(mastra.query('SELECT ' + selected + ' FROM ' + quoted).values())) {
           statement.run(...row);
         }
       } catch (error) {

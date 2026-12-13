@@ -247,9 +247,10 @@ test.skipIf(process.platform !== 'linux')(
     expect(readdirSync(configRoot).sort()).toEqual(['present.json']);
     expect(readdirSync(root).sort()).toEqual(['config']);
     expect(existsSync(path.join(root, '..vida.cas.lock'))).toBe(false);
-    expect(() =>
-      repositoryReadOnlyObservation({ ...access, readVerifiedCaptureBytes: undefined } as unknown as typeof access),
-    ).toThrow(/verified read-only observation/);
+    const brokenAccess = { ...access };
+
+    Reflect.set(brokenAccess, 'readVerifiedCaptureBytes', undefined);
+    expect(() => repositoryReadOnlyObservation(brokenAccess)).toThrow(/verified read-only observation/);
 
     access.withExclusiveLock('config/.present.json.cas', 'read-only observation lock owner', () => {
       const ownerPath = path.join(configRoot, '.present.json.cas.lock');

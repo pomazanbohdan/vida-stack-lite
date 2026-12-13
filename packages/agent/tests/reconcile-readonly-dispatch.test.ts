@@ -869,7 +869,12 @@ test('public read-only dispatch CLI preserves a body failure when admitted datab
     return database;
   });
 
-  const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
+  const isDatabaseClose = (value: unknown): value is Database['close'] => typeof value === 'function';
+  const rawOriginalClose: unknown = Reflect.get(Database.prototype, 'close');
+
+  if (!isDatabaseClose(rawOriginalClose)) throw new Error('Database.prototype.close is unavailable');
+
+  const originalClose = rawOriginalClose;
 
   const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
     this: Database,

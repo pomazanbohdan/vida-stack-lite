@@ -87,10 +87,10 @@ export async function createStagedRuntimeWitness(input: {
 
     try {
       const governance = database
-        .query(
+        .query<{ record_key: string; revision: number; payload: string; digest: string }, string>(
           "SELECT record_key,revision,payload,digest FROM agent_host_governance WHERE workspace_id=? AND store_id='vida-session-producers' AND kind='operation'",
         )
-        .all(workspaceId) as { record_key: string; revision: number; payload: string; digest: string }[];
+        .all(workspaceId);
 
       for (const row of governance) {
         const record = validateHostOperationReservation(JSON.parse(row.payload));
@@ -112,10 +112,10 @@ export async function createStagedRuntimeWitness(input: {
       }
 
       const row = database
-        .query(
+        .query<{ revision: number; payload: string; digest: string }, [string, string, number]>(
           'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
         )
-        .get(workspaceId, workId, attempt) as { revision: number; payload: string; digest: string } | null;
+        .get(workspaceId, workId, attempt);
 
       requireWitness(row && Number.isSafeInteger(row.revision) && row.revision > 0, 'persisted journal is absent');
       const state = parseMastraSessionLedgerState(JSON.parse(row.payload));

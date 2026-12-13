@@ -9,6 +9,10 @@ import {
 } from '../../tooling/crap-gate.ts';
 import { instrumentSource } from '../../tooling/bun-coverage-evidence.ts';
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
 const scope = fsSafeApplicabilityReview;
 const packageRoot = path.resolve(import.meta.dirname, '../..');
 
@@ -40,14 +44,14 @@ export function crapApplicabilityFixture() {
     if (typeof value !== 'object' || value === null) throw new Error('Invalid unit review subject.');
     const review: unknown = Reflect.get(value, scope.key);
 
-    if (typeof review !== 'object' || review === null) throw new Error('Missing unit review scope.');
+    if (!isRecord(review)) throw new Error('Missing unit review scope.');
     const original: unknown = Reflect.get(review, 'original_baseline');
 
-    if (typeof original !== 'object' || original === null) throw new Error('Missing unit original scope.');
+    if (!isRecord(original)) throw new Error('Missing unit original scope.');
     const file = path.join(packageRoot, scope.source);
     captured = {
-      review: review as Record<string, unknown>,
-      original: original as Record<string, unknown>,
+      review,
+      original,
       sourceMap: instrumentSource(file, readFileSync(file, 'utf8')).fileCoverage,
     };
   }

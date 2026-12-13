@@ -152,10 +152,12 @@ test('v2 request refuses mixed, malformed and ambiguous input before target obse
     captureConsumerConfiguration({
       ...request,
       projectRoot: path.join(root, 'absent'),
+      // @ts-expect-error Deliberately malformed boundary input for the runtime validator.
       productModel: { ...request.productModel, extra: true },
-    } as typeof request),
+    }),
   ).toThrow();
-  expect(() => captureConsumerConfiguration({ ...request, projectMappings: ['one=one'] } as typeof request)).toThrow();
+  // @ts-expect-error Deliberately malformed boundary input for the runtime validator.
+  expect(() => captureConsumerConfiguration({ ...request, projectMappings: ['one=one'] })).toThrow();
   expect(() => captureConsumerConfiguration({ ...request, legacyProjectIdMap: { unknown: 'codex' } })).toThrow();
   expect(() => captureConsumerConfiguration({ ...request, repository: 'foreign' })).toThrow(/repository/);
   expect(existsSync(path.join(root, '.agent'))).toBe(false);

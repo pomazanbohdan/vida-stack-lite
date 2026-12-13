@@ -129,6 +129,10 @@ const outputs = [
   ['templates/documentation-policy.template.v1.json', 'docs/agent-instructions/documentation-policy.v1.json'],
 ] as const;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 const digest = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex');
 const text = (data: Uint8Array): string => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data);
 
@@ -525,10 +529,10 @@ function capture(
       [['documents', 'index'], project.documents.index],
       [['documents', 'requirements', 'root'], project.documents.requirements.root],
       ...Object.entries(project.documents.requirements.areas).flatMap(([area, paths]) =>
-        Object.entries(paths).map(
-          ([kind, value]) =>
-            [['documents', 'requirements', 'areas', area, kind], value] as [readonly (string | number)[], string],
-        ),
+        Object.entries(paths).map(([kind, value]): [readonly (string | number)[], string] => [
+          ['documents', 'requirements', 'areas', area, kind],
+          value,
+        ]),
       ),
       [['documents', 'research'], project.documents.research],
       [['documents', 'decisions'], project.documents.decisions],
@@ -624,13 +628,21 @@ function capture(
 
   if (executorModel !== undefined) {
     const withoutExecutorModel = (value: unknown): unknown => {
-      const copy = JSON.parse(JSON.stringify(value)) as {
-        agents?: { profiles?: Record<string, { model?: unknown }> };
-      };
+      const copy: unknown = JSON.parse(JSON.stringify(value));
 
-      const executor = copy.agents?.profiles?.executor;
+      if (isRecord(copy)) {
+        const agents: unknown = copy.agents;
 
-      if (executor !== null && typeof executor === 'object') executor.model = null;
+        if (isRecord(agents)) {
+          const profiles: unknown = agents.profiles;
+
+          if (isRecord(profiles)) {
+            const executor: unknown = profiles.executor;
+
+            if (executor !== null && typeof executor === 'object') Object.assign(executor, { model: null });
+          }
+        }
+      }
 
       return copy;
     };

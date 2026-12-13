@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import * as fs from 'node:fs';
+import type { BufferView, NonSharedBuffer } from 'node:buffer';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -61,6 +62,50 @@ interface PackageManifest {
   packageManager: string;
   engines: { bun: string; node?: string };
   scripts: Record<string, string>;
+}
+
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isPackageManifest(value: unknown): value is PackageManifest {
+  if (!isRecordValue(value)) return false;
+  const name: unknown = Reflect.get(value, 'name');
+  const packageManager: unknown = Reflect.get(value, 'packageManager');
+  const engines: unknown = Reflect.get(value, 'engines');
+  const scripts: unknown = Reflect.get(value, 'scripts');
+
+  if (
+    typeof name !== 'string' ||
+    typeof packageManager !== 'string' ||
+    !isRecordValue(engines) ||
+    !isRecordValue(scripts)
+  )
+    return false;
+  const bun: unknown = Reflect.get(engines, 'bun');
+  const node: unknown = Reflect.get(engines, 'node');
+
+  return (
+    typeof bun === 'string' &&
+    (node === undefined || typeof node === 'string') &&
+    Object.values(scripts).every((entry) => typeof entry === 'string')
+  );
+}
+
+function parsePackageManifest(value: unknown): PackageManifest {
+  if (!isPackageManifest(value)) throw new Error('Package manifest fixture is invalid.');
+
+  return value;
+}
+
+function isStatsValue(value: unknown): value is fs.Stats {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'ino' in value &&
+    'isFile' in value &&
+    typeof value.isFile === 'function'
+  );
 }
 
 function invokeRuntimeArguments(target: (...args: never[]) => unknown, args: readonly unknown[]): unknown {
@@ -482,13 +527,35 @@ test('embedded runtime markers select one package root and strip loader options 
   let manifestReads = 0;
   let pinReads = 0;
 
-  const read = spyOn(fs, 'readFileSync').mockImplementation(((...args: Parameters<typeof fs.readFileSync>) => {
-    if (args[0] === manifest) manifestReads++;
+  function countingRead<T extends NodeJS.ArrayBufferView>(
+    target: fs.PathOrFileDescriptor,
+    options: fs.ReadFileSyncOptionsWithBuffer<T>,
+  ): BufferView<T>;
+  function countingRead(
+    target: fs.PathOrFileDescriptor,
+    options?: fs.ReadFileSyncOptionsWithBufferEncoding | null,
+  ): NonSharedBuffer;
+  function countingRead(
+    target: fs.PathOrFileDescriptor,
+    options: fs.ReadFileSyncOptionsWithStringEncoding | BufferEncoding,
+  ): string;
+  function countingRead(target: fs.PathOrFileDescriptor, options: fs.ReadFileSyncOptions): string | NonSharedBuffer;
+  function countingRead(
+    target: fs.PathOrFileDescriptor,
+    options?: fs.ReadFileSyncOptions | BufferEncoding | null,
+  ): string | Buffer {
+    if (target === manifest) manifestReads++;
 
-    if (args[0] === pinFile) pinReads++;
+    if (target === pinFile) pinReads++;
 
-    return nativeRead(...args);
-  }) as typeof fs.readFileSync);
+    if (typeof options === 'string') return nativeRead(target, options);
+
+    if (options == null) return nativeRead(target, options);
+
+    return nativeRead(target, options);
+  }
+
+  const read = spyOn(fs, 'readFileSync').mockImplementation(countingRead);
 
   let exit: number;
 
@@ -930,7 +997,7 @@ test('sync closes its staged descriptor and removes the stage when fsync fails',
     assert.ok(stagedName, 'the staged manifest exists while its descriptor is open');
     const stagedPath = path.join(root, stagedName);
     assert.equal(
-      (JSON.parse(readFileSync(stagedPath, 'utf8')) as PackageManifest).packageManager,
+      parsePackageManifest(JSON.parse(readFileSync(stagedPath, 'utf8'))).packageManager,
       'bun@9.8.7',
       'the real staged bytes contain the intended pin before fsync fails',
     );
@@ -961,20 +1028,45 @@ test('sync rejects a changed manifest identity after staging and removes the sta
   const originalLstat = fs.lstatSync;
   let manifestStats = 0;
 
-  const stat = spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
-    const observed = originalLstat(...args);
+  function changedLstat(filePath: fs.PathLike): fs.Stats;
+  function changedLstat(
+    filePath: fs.PathLike,
+    options?: fs.StatOptions & { bigint?: false | undefined; throwIfNoEntry?: true | undefined },
+  ): fs.Stats;
+  function changedLstat(
+    filePath: fs.PathLike,
+    options: fs.StatOptions & { bigint: true; throwIfNoEntry?: true | undefined },
+  ): fs.BigIntStats;
+  function changedLstat(
+    filePath: fs.PathLike,
+    options: fs.StatOptions & { bigint?: false | undefined; throwIfNoEntry: false },
+  ): fs.Stats | undefined;
+  function changedLstat(
+    filePath: fs.PathLike,
+    options: fs.StatOptions & { bigint: true; throwIfNoEntry: false },
+  ): fs.BigIntStats | undefined;
+  function changedLstat(
+    filePath: fs.PathLike,
+    options: fs.StatOptions & { throwIfNoEntry?: true | undefined },
+  ): fs.Stats | fs.BigIntStats;
+  function changedLstat(filePath: fs.PathLike, options?: fs.StatOptions): fs.Stats | fs.BigIntStats | undefined;
+  function changedLstat(filePath: fs.PathLike, options?: fs.StatOptions): fs.Stats | fs.BigIntStats | undefined {
+    const observed = originalLstat(filePath, options);
 
     if (observed === undefined) return observed;
 
-    if (String(args[0]) !== manifestPath || ++manifestStats !== 2) return observed;
+    if (String(filePath) !== manifestPath || ++manifestStats !== 2) return observed;
 
     const stagedName = readdirSync(root).find((name) => name.startsWith('.bun-pin-'));
     assert.ok(stagedName, 'the real staged file exists at final identity revalidation');
     assert.equal(
-      (JSON.parse(readFileSync(path.join(root, stagedName), 'utf8')) as PackageManifest).packageManager,
+      parsePackageManifest(JSON.parse(readFileSync(path.join(root, stagedName), 'utf8'))).packageManager,
       'bun@9.8.7',
     );
-    const changedIdentity = Object.create(observed) as typeof observed;
+    const changedHolder: unknown = Object.create(observed);
+
+    if (!isStatsValue(changedHolder)) throw new Error('Changed lstat identity fixture is invalid.');
+    const changedIdentity = changedHolder;
 
     const changedInode =
       typeof observed.ino === 'bigint' ? (observed.ino === 0n ? 1n : 0n) : observed.ino === 0 ? 1 : 0;
@@ -983,7 +1075,9 @@ test('sync rejects a changed manifest identity after staging and removes the sta
     assert.notEqual(changedIdentity.ino, observed.ino);
 
     return changedIdentity;
-  }) as typeof fs.lstatSync);
+  }
+
+  const stat = spyOn(fs, 'lstatSync').mockImplementation(changedLstat);
 
   try {
     assert.throws(() => syncPin(root), {
@@ -1390,7 +1484,7 @@ test('manifest mismatch fails before matching PATH Bun can be probed', () => {
   const directory = path.join(root, 'PATH Bun');
   mkdirSync(directory);
   writeFileSync(path.join(directory, process.platform === 'win32' ? 'bun.exe' : 'bun'), 'fixture binary');
-  const manifest = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as PackageManifest;
+  const manifest = parsePackageManifest(JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')));
   manifest.engines.bun = '99.0.0';
   writeFileSync(path.join(root, 'package.json'), JSON.stringify(manifest));
   assert.throws(
@@ -1471,8 +1565,10 @@ test('successful timeout cleanup does not swallow the primary payload timeout', 
     thrown.message,
     /Timed out after \d+ ms; process-tree cleanup was attempted\. Cleanup outcome: command_succeeded\./,
   );
-  assert.equal((thrown as Error & { cause?: unknown }).cause, timeoutError);
-  assert.equal((thrown as Error & { timedOut?: boolean }).timedOut, true);
+  const thrownCause: unknown = 'cause' in thrown ? thrown.cause : undefined;
+  const thrownTimedOut: unknown = 'timedOut' in thrown ? thrown.timedOut : undefined;
+  assert.equal(thrownCause, timeoutError);
+  assert.equal(thrownTimedOut, true);
   assert.equal(cleanupCalls, 1, 'the cleanup observation must complete before the caller rethrows the primary error');
 });
 
@@ -1500,9 +1596,12 @@ test('pinned command preserves the payload spawn error as its cause', () => {
   assert.equal(calls, 2, 'the version probe succeeds before the payload launch fails');
   assert.ok(thrown instanceof Error);
   assert.equal(thrown.message, 'Pinned Bun command failed.');
-  assert.equal((thrown as Error & { exitCode?: number }).exitCode, 1);
-  assert.equal((thrown as Error & { cause?: unknown }).cause, payloadError);
-  assert.equal((thrown as Error & { cause: NodeJS.ErrnoException }).cause.code, 'ENOENT');
+  const thrownExitCode: unknown = 'exitCode' in thrown ? thrown.exitCode : undefined;
+  const thrownCause: unknown = 'cause' in thrown ? thrown.cause : undefined;
+  const causeCode: unknown = thrownCause instanceof Error && 'code' in thrownCause ? thrownCause.code : undefined;
+  assert.equal(thrownExitCode, 1);
+  assert.equal(thrownCause, payloadError);
+  assert.equal(causeCode, 'ENOENT');
 });
 
 test.each([
@@ -2340,7 +2439,7 @@ test('sync replaces a hardlinked manifest without modifying the other file or le
   writeFileSync(path.join(root, '.bun-version'), '9.8.7');
   assert.equal(syncPin(root), true);
   assert.equal(readFileSync(alias, 'utf8'), original);
-  assert.equal((JSON.parse(readFileSync(file, 'utf8')) as PackageManifest).engines?.bun, '9.8.7');
+  assert.equal(parsePackageManifest(JSON.parse(readFileSync(file, 'utf8'))).engines?.bun, '9.8.7');
   assert.equal(
     readdirSync(root).some((name) => name.startsWith('.bun-pin-')),
     false,
@@ -2348,9 +2447,9 @@ test('sync replaces a hardlinked manifest without modifying the other file or le
 });
 
 test('every public developer script enters the pinned bootstrap without recursion', () => {
-  const manifest = JSON.parse(
-    readFileSync(path.resolve(import.meta.dirname, '../package.json'), 'utf8'),
-  ) as PackageManifest;
+  const manifest = parsePackageManifest(
+    JSON.parse(readFileSync(path.resolve(import.meta.dirname, '../package.json'), 'utf8')),
+  );
 
   const publicTasks = Object.keys(manifest.scripts).filter(
     (name) => !name.endsWith(':pinned') && name !== 'toolchain:sync',
@@ -2396,9 +2495,9 @@ test('every public developer script enters the pinned bootstrap without recursio
 });
 
 test('public test phases assign each literal test file to one phase', () => {
-  const manifest = JSON.parse(
-    readFileSync(path.resolve(import.meta.dirname, '../package.json'), 'utf8'),
-  ) as PackageManifest;
+  const manifest = parsePackageManifest(
+    JSON.parse(readFileSync(path.resolve(import.meta.dirname, '../package.json'), 'utf8')),
+  );
 
   const aggregate = manifest.scripts.test;
   assert.ok(aggregate, 'public test aggregate must exist');

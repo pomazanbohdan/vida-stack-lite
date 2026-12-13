@@ -295,6 +295,8 @@ test('final quality budget preflight rejects a missing frozen plan before creati
   process.env.VIDA_CRAP_BUDGET_PLAN = missingPath;
   const failure = await rejectionReason(readBudgetPlan());
   expect(failure).toBeInstanceOf(Error);
-  expect((failure as Error).message).toContain('ENOENT');
-  expect((failure as Error).message).toContain(missingPath);
+
+  if (!(failure instanceof Error)) throw new Error('Budget preflight rejection is not an Error');
+  expect(failure.message).toContain('ENOENT');
+  expect(failure.message).toContain(missingPath);
 });

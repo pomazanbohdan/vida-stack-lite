@@ -80,9 +80,9 @@ function configPrefix(value: string): string {
 }
 
 type DeepMutable<T> = T extends readonly [unknown, ...unknown[]]
-  ? { -readonly [K in keyof T]: DeepMutable<T[K]> }
+  ? { readonly [K in keyof T]: DeepMutable<T[K]> }
   : T extends readonly (infer U)[]
-    ? DeepMutable<U>[]
+    ? readonly DeepMutable<U>[]
     : T extends object
       ? { -readonly [K in keyof T]: DeepMutable<T[K]> }
       : T;
@@ -830,8 +830,13 @@ type OriginalContextEntry = {
 function stableVersionParts(value: unknown): [number, number, number] | null {
   if (typeof value !== 'string' || !stableVersion.test(value)) return null;
   const parts = value.split('.').map(Number);
+  const [major, minor, patch] = parts;
 
-  return parts.every(Number.isSafeInteger) ? (parts as [number, number, number]) : null;
+  if (major === undefined || minor === undefined || patch === undefined) return null;
+
+  if (![major, minor, patch].every(Number.isSafeInteger)) return null;
+
+  return [major, minor, patch];
 }
 
 function isCurrentOrLaterStableVersion(candidate: unknown, baseline: unknown) {
@@ -1106,6 +1111,33 @@ function uniqueOriginalContextSource(
   return source;
 }
 
+function isRebindConfiguredContextEntry(value: unknown): value is RebindConfiguredContext['entries'][number] {
+  return (
+    hasExactKeys(value, ['id', 'kind', 'location', 'title', 'status', 'sha256', 'bytes', 'content', 'truncated']) &&
+    typeof value.id === 'string' &&
+    (value.kind === 'official' || value.kind === 'local' || value.kind === 'skill') &&
+    typeof value.location === 'string' &&
+    typeof value.title === 'string' &&
+    (value.status === 'unfetched_reference' || value.status === 'local_excerpt') &&
+    (typeof value.sha256 === 'string' || value.sha256 === null) &&
+    (typeof value.bytes === 'number' || value.bytes === null) &&
+    (typeof value.content === 'string' || value.content === null) &&
+    typeof value.truncated === 'boolean'
+  );
+}
+
+function isRebindConfiguredContext(value: unknown): value is RebindConfiguredContext {
+  return (
+    hasExactKeys(value, ['schema', 'work_id', 'attempt', 'entries', 'digest']) &&
+    value.schema === 'ConfiguredContext/v1' &&
+    typeof value.work_id === 'string' &&
+    typeof value.attempt === 'number' &&
+    typeof value.digest === 'string' &&
+    Array.isArray(value.entries) &&
+    value.entries.every((entry: unknown) => isRebindConfiguredContextEntry(entry))
+  );
+}
+
 function validateOriginalConfiguredContext(
   value: unknown,
   config: RebindAgentRuntimeConfig,
@@ -1184,7 +1216,11 @@ function validateOriginalConfiguredContext(
   requireRebind(digest === canonicalJsonDigest(body), 'original configured context self binding differs');
   // The guards above validate the entire context; preserve the retained body.
 
-  return structuredClone<unknown>(value) as RebindConfiguredContext;
+  const cloned: unknown = structuredClone<unknown>(value);
+
+  if (!isRebindConfiguredContext(cloned)) throw new Error('original configured context clone is invalid');
+
+  return cloned;
 }
 
 function originalContextEntryPair(
@@ -1425,7 +1461,7 @@ function exactPrewriterTemplateDelta(oldConfig: RebindAgentRuntimeConfig, target
       return false;
   }
 
-  const normalized = structuredClone(target) as DeepMutable<RebindAgentRuntimeConfig>;
+  const normalized = structuredClone<DeepMutable<RebindAgentRuntimeConfig>>(target);
   const normalizedDevelopmentTeam = normalized.teams['default-development'];
   requireRebind(normalizedDevelopmentTeam, 'default development team is missing');
 
@@ -1440,7 +1476,7 @@ function exactPrewriterTemplateDelta(oldConfig: RebindAgentRuntimeConfig, target
     if (!normalizePrewriterWorkflow(oldConfig, normalized, target, maintainedTemplate, workflowId, developerId))
       return false;
 
-  const baseline = structuredClone(oldConfig) as DeepMutable<RebindAgentRuntimeConfig>;
+  const baseline = structuredClone<DeepMutable<RebindAgentRuntimeConfig>>(oldConfig);
 
   for (const [workflowId] of prewriterWorkflows) {
     const workflow = baseline.workflows[workflowId];
@@ -1456,7 +1492,7 @@ export function isExactProfileRebindDelta(
   target: RebindAgentRuntimeConfig,
 ): boolean {
   if (oldConfig.schema !== 'AgentRuntimeConfig/v1' || target.schema !== 'AgentRuntimeConfig/v1') return false;
-  const normalized = structuredClone(target) as DeepMutable<RebindAgentRuntimeConfig>;
+  const normalized = structuredClone<DeepMutable<RebindAgentRuntimeConfig>>(target);
 
   for (const id of ['executor', 'reviewer-correctness', 'reviewer-requirements']) {
     const before = oldConfig.agents.profiles[id],
@@ -1520,7 +1556,7 @@ function targetConfig(
     return { bytes, config: target };
   }
 
-  const unchanged = structuredClone(target) as DeepMutable<RebindAgentRuntimeConfig>,
+  const unchanged = structuredClone<DeepMutable<RebindAgentRuntimeConfig>>(target),
     unchangedExecutor = unchanged.agents.profiles.executor,
     oldExecutor = oldConfig.agents.profiles.executor;
 

@@ -8,6 +8,42 @@ const packageRoot = path.resolve(import.meta.dirname, '../..');
 const repositoryRoot = path.resolve(packageRoot, '../..');
 const tools = ['@aranlucas/oxlint-plugin-anti-slop', 'knip', 'oxlint', 'oxlint-tsgolint', 'typescript'] as const;
 
+interface FixtureManifest {
+  readonly dependencies: Record<string, string>;
+  readonly devDependencies: Record<string, string>;
+  readonly engines: Record<string, string>;
+  readonly packageManager: string;
+}
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.values(value).every((entry) => typeof entry === 'string')
+  );
+}
+
+function isFixtureManifest(value: unknown): value is FixtureManifest {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    'dependencies' in value &&
+    isStringRecord(value.dependencies) &&
+    'devDependencies' in value &&
+    isStringRecord(value.devDependencies) &&
+    'engines' in value &&
+    isStringRecord(value.engines) &&
+    'packageManager' in value &&
+    typeof value.packageManager === 'string'
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export function fixtureGit(root: string, args: readonly string[]): string {
   const result = spawnSync('git', [...args], { cwd: root, encoding: 'utf8' });
 
@@ -36,12 +72,10 @@ export function createPrecommitFixture(
 ): string {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-knip-gate-')));
 
-  const manifest = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8')) as {
-    dependencies: Record<string, string>;
-    devDependencies: Record<string, string>;
-    engines: Record<string, string>;
-    packageManager: string;
-  };
+  const manifestParsed: unknown = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+
+  if (!isFixtureManifest(manifestParsed)) throw new Error('fixture package manifest shape is invalid');
+  const manifest = manifestParsed;
 
   const devDependencies = Object.fromEntries(tools.map((name) => [name, manifest.devDependencies[name]]));
   const dependencies = { '@babel/parser': manifest.dependencies['@babel/parser'] };
@@ -87,7 +121,10 @@ export function createPrecommitFixture(
     }),
   );
   writeFileSync(path.join(pkg, '.bun-version'), readFileSync(path.join(packageRoot, '.bun-version')));
-  const lock = Bun.JSONC.parse(readFileSync(path.join(packageRoot, 'bun.lock'), 'utf8')) as Record<string, unknown>;
+  const lockParsed: unknown = Bun.JSONC.parse(readFileSync(path.join(packageRoot, 'bun.lock'), 'utf8'));
+
+  if (!isRecord(lockParsed)) throw new Error('fixture lockfile shape is invalid');
+  const lock = lockParsed;
   writeFileSync(
     path.join(pkg, 'bun.lock'),
     JSON.stringify({ ...lock, workspaces: { '': { devDependencies, dependencies } } }),

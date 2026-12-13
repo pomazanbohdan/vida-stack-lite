@@ -1085,11 +1085,9 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
 
     const reportMetadata = structuredClone(report);
 
-    const refuseMutatedGroupWithoutChangingReport = (
-      mutate: (outcome: (typeof group.outcomes)[number] & Record<string, unknown>) => void,
-    ) => {
+    const refuseMutatedGroupWithoutChangingReport = (mutate: (outcome: (typeof group.outcomes)[number]) => void) => {
       const candidate = structuredClone(group);
-      const selected = candidate.outcomes[0] as (typeof group.outcomes)[number] & Record<string, unknown>;
+      const selected = candidate.outcomes[0]!;
       mutate(selected);
       expect(candidate.outcomes[1]).toEqual(group.outcomes[1]);
       expect(() => collectCoverageShardReport({ root, manifestPath, manifest, group: candidate })).toThrow();

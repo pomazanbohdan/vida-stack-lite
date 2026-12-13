@@ -539,34 +539,43 @@ async function runWithReadAndCloseErrors(
     try {
       const target = originalFsExports.statSync(targetPath, { bigint: true });
 
-      const replacement = {
-        ...originalFsExports,
-        readSync: ((...args: Parameters<typeof fs.readSync>): number => {
-          const fd = args[0];
-          const descriptor = originalFsExports.fstatSync(fd, { bigint: true });
+      const readSyncImpl = (...args: Parameters<typeof fs.readSync>): number => {
+        const fd = args[0];
+        const descriptor = originalFsExports.fstatSync(fd, { bigint: true });
 
-          if (descriptor.dev === target.dev && descriptor.ino === target.ino) {
-            targetFd = fd;
-            events.push('target-read');
-            throw bodyError;
-          }
+        if (descriptor.dev === target.dev && descriptor.ino === target.ino) {
+          targetFd = fd;
+          events.push('target-read');
+          throw bodyError;
+        }
 
-          return Reflect.apply(originalFsExports.readSync, originalFsExports, args) as number;
-        }) as typeof fs.readSync,
-        closeSync: ((...args: Parameters<typeof fs.closeSync>): void => {
-          const fd = args[0];
+        const rawCount: unknown = Reflect.apply(originalFsExports.readSync, originalFsExports, args);
 
-          if (fd === targetFd) {
-            targetFd = undefined;
-            Reflect.apply(originalFsExports.closeSync, originalFsExports, args);
-            events.push('real-close-completed');
-            events.push('injected-close-error');
-            throw closeError;
-          }
+        if (typeof rawCount !== 'number') throw new TypeError('readSync did not return a byte count');
 
-          Reflect.apply(originalFsExports.closeSync, originalFsExports, args);
-        }) as typeof fs.closeSync,
+        return rawCount;
       };
+
+      const closeSyncImpl = (...args: Parameters<typeof fs.closeSync>): void => {
+        const fd = args[0];
+
+        if (fd === targetFd) {
+          targetFd = undefined;
+          Reflect.apply(originalFsExports.closeSync, originalFsExports, args);
+          events.push('real-close-completed');
+          events.push('injected-close-error');
+          throw closeError;
+        }
+
+        Reflect.apply(originalFsExports.closeSync, originalFsExports, args);
+      };
+
+      const isReadSync = (value: unknown): value is typeof fs.readSync => typeof value === 'function';
+      const isCloseSync = (value: unknown): value is typeof fs.closeSync => typeof value === 'function';
+
+      if (!isReadSync(readSyncImpl) || !isCloseSync(closeSyncImpl))
+        throw new Error('Filesystem mock implementations are not callable');
+      const replacement = { ...originalFsExports, readSync: readSyncImpl, closeSync: closeSyncImpl };
 
       await mock.module('node:fs', () => replacement);
       const runner = await sourceCorrectionRebindWithNative(fixture.native.runtime);

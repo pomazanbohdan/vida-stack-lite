@@ -2,7 +2,7 @@
 export function freezeCliDeclaration<T>(value: T): T {
   if (value === null || typeof value !== 'object') return value;
 
-  for (const child of Object.values(value as Record<string, unknown>)) freezeCliDeclaration(child);
+  for (const child of Object.values(value)) freezeCliDeclaration(child);
 
   return Object.freeze(value);
 }

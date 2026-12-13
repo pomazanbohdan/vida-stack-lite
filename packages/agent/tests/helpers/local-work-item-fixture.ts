@@ -56,10 +56,10 @@ export async function withLocalWorkItemFixtureCase<TResult>(
   activeCase = custody;
   let bodyFailed = false;
   let bodyError: unknown;
-  let value: TResult | undefined;
+  let holder: { readonly value: TResult } | undefined;
 
   try {
-    value = await body();
+    holder = { value: await body() };
   } catch (error) {
     bodyFailed = true;
     bodyError = error;
@@ -97,7 +97,9 @@ export async function withLocalWorkItemFixtureCase<TResult>(
   if (lateAfterBody || lateAfterCleanup)
     throw new Error('LocalWorkItem fixture case exceeded its monotonic deadline; root retained');
 
-  return value as TResult;
+  if (holder === undefined) throw new Error('LocalWorkItem fixture case produced no result');
+
+  return holder.value;
 }
 
 export function localWorkItemTest(
@@ -111,13 +113,13 @@ export function localWorkItemTest(
 
 function errorShape(error: unknown): NonNullable<BoundaryEvent['error']> {
   if (!(error instanceof Error)) return { name: typeof error, message: String(error) };
-  const coded = error as NodeJS.ErrnoException;
+  const code: unknown = 'code' in error ? error.code : undefined;
 
   const shape = {
     name: error.name,
   };
 
-  if (coded.code) Object.assign(shape, { code: coded.code });
+  if (typeof code === 'string' && code) Object.assign(shape, { code });
 
   const withMessage = Object.assign(shape, { message: error.message });
 

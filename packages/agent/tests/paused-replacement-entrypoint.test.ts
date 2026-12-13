@@ -50,12 +50,14 @@ function isLauncher(value: unknown): value is Launcher {
   return typeof value === 'function';
 }
 
-function requireModuleExports(value: unknown, label: string): Record<string, unknown> {
-  // Keep the looser object check local to values returned by trusted imports.
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
-    throw new Error(`${label} is not a module namespace.`);
+function isModuleExports(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
-  return value as Record<string, unknown>;
+function requireModuleExports(value: unknown, label: string): Record<string, unknown> {
+  if (!isModuleExports(value)) throw new Error(`${label} is not a module namespace.`);
+
+  return value;
 }
 
 function requireLaunchers(

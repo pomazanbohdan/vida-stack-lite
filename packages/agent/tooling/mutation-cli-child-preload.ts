@@ -7,8 +7,15 @@ delete process.env.AGENT_MUTATION_CLI_TOKEN;
 
 if (!token || !mutantId) throw new Error('Mutation CLI activation channel is missing.');
 
-const globals = globalThis as typeof globalThis & { __stryker__?: { hitCount?: number } };
-const namespace = (globals.__stryker__ ??= {});
+function isStrykerGlobal(value: unknown): value is { __stryker__?: { hitCount?: number } } {
+  return typeof value === 'object' && value !== null;
+}
+
+const globalValue: unknown = globalThis;
+
+if (!isStrykerGlobal(globalValue)) throw new Error('Mutation CLI namespace is unavailable.');
+
+const namespace = (globalValue.__stryker__ ??= {});
 
 Object.defineProperty(namespace, 'activeMutant', { value: mutantId });
 

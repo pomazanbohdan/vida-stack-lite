@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { bunCpuProfileArgs } from './helpers/public-cli-fixture-runner.ts';
 import { recoverFailedPrewriterOwner } from '../bin/recover-failed-prewriter-owner.ts';
 import { afterAll, beforeAll, describe, expect, mock, setSystemTime, test, spyOn } from 'bun:test';
-import { Database, type SQLQueryBindings } from 'bun:sqlite';
+import { Database, type SQLQueryBindings, type Statement } from 'bun:sqlite';
 import {
   acquireStorageReadAdmission,
   openAdmittedWorkspaceDatabase,
@@ -152,6 +152,69 @@ import {
   type TerminalUtf8SpawnResult,
   type TestRunPayload,
 } from './helpers/run-entrypoint-test-support.ts';
+
+function requireTypedFunction<T>(value: unknown, label: string): asserts value is T {
+  if (typeof value !== 'function') throw Error(label);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isStateVersion(value: unknown): value is StateVersion {
+  return (
+    isRecord(value) &&
+    typeof value.revision === 'number' &&
+    Number.isSafeInteger(value.revision) &&
+    value.revision > 0 &&
+    typeof value.digest === 'string' &&
+    /^[a-f0-9]{64}$/.test(value.digest)
+  );
+}
+
+function isBoundedSpawnResult(value: unknown): value is ReturnType<typeof boundedSpawnSync> {
+  return isRecord(value) && 'status' in value && 'stdout' in value && 'stderr' in value;
+}
+
+function isDatabaseStatementFor<RowType, ParamsType extends SQLQueryBindings | SQLQueryBindings[]>(
+  value: unknown,
+): value is Statement<RowType, ParamsType extends unknown[] ? ParamsType : [ParamsType]> {
+  return (
+    isRecord(value) &&
+    typeof value.get === 'function' &&
+    typeof value.run === 'function' &&
+    typeof value.all === 'function'
+  );
+}
+
+function isSpawnSyncObserver(value: unknown): value is typeof spawnSync & {
+  armPrepared?: () => void;
+  armIssue?: () => void;
+  preparedProcessGroupState?: () => 'gone' | 'present' | 'unknown' | undefined;
+  preparedNativeResult?: () => ReturnType<typeof boundedSpawnSync> | undefined;
+} {
+  return typeof value === 'function';
+}
+
+function isInspectLocalSessionModule(
+  value: unknown,
+): value is typeof import('../src/orchestration/inspect-local-session.ts') {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'inspectLocalSession' in value &&
+    typeof value.inspectLocalSession === 'function'
+  );
+}
+
+function isReconcileArtifactsModule(value: unknown): value is typeof import('../bin/reconcile-artifacts.ts') {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'runReconcileArtifacts' in value &&
+    typeof value.runReconcileArtifacts === 'function'
+  );
+}
 
 // Bun updates imported module namespaces when a module mock is registered.
 const originalFs = Object.freeze({ ...fs });
@@ -315,9 +378,10 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
     try {
       // Admission already used the shared schema. A fresh inspection module
       // must reuse it, including during its first actual persisted read.
-      const fresh = (await import(
-        `../src/orchestration/inspect-local-session.ts?shared=${randomUUID()}`
-      )) as typeof import('../src/orchestration/inspect-local-session.ts');
+      const freshValue: unknown = await import(`../src/orchestration/inspect-local-session.ts?shared=${randomUUID()}`);
+
+      if (!isInspectLocalSessionModule(freshValue)) throw Error('fresh inspection module is unavailable');
+      const fresh = freshValue;
 
       initialInspection = fresh.inspectLocalSession(input);
       expect(compilation.schemas).toHaveLength(0);
@@ -342,18 +406,20 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
 
     const commitNextSnapshot = () => {
       const currentWorkRow = writerDatabase!
-          .query("SELECT revision,payload,digest FROM agent_host_state WHERE workspace_id=? AND kind='work' AND id=?")
-          .get(fixture.store.workspaceId, workKey) as { revision: number; payload: string; digest: string } | null,
+          .query<{ revision: number; payload: string; digest: string }, [string, string]>(
+            "SELECT revision,payload,digest FROM agent_host_state WHERE workspace_id=? AND kind='work' AND id=?",
+          )
+          .get(fixture.store.workspaceId, workKey),
         currentLedgerRow = writerDatabase!
-          .query(
+          .query<{ revision: number; payload: string; digest: string }, [string]>(
             "SELECT revision,payload,digest FROM agent_host_state WHERE workspace_id=? AND kind='ledger' AND id='shared'",
           )
-          .get(fixture.store.workspaceId) as { revision: number; payload: string; digest: string } | null,
+          .get(fixture.store.workspaceId),
         currentJournalRow = writerDatabase!
-          .query(
+          .query<{ revision: number; payload: string; digest: string }, [string, string, number]>(
             'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
           )
-          .get(fixture.store.workspaceId, workId, 1) as { revision: number; payload: string; digest: string } | null;
+          .get(fixture.store.workspaceId, workId, 1);
 
       if (!currentWorkRow || !currentLedgerRow || !currentJournalRow)
         throw Error('inspection snapshot writer is missing a valid persisted row');
@@ -414,10 +480,18 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
 
     const originalQuery: unknown = Object.getOwnPropertyDescriptor(Database.prototype, 'query')?.value;
 
-    if (typeof originalQuery !== 'function') throw Error('SQLite query method is unavailable');
+    requireTypedFunction<Database['query']>(originalQuery, 'SQLite query method is unavailable');
 
-    const observedQuery = function (this: Database, sql: string) {
-      const statement = Reflect.apply(originalQuery, this, [sql]) as ReturnType<Database['query']>;
+    const observedQuery = function <RowType, ParamsType extends SQLQueryBindings | SQLQueryBindings[]>(
+      this: Database,
+      sql: string,
+      ..._params: ParamsType extends unknown[] ? ParamsType : [ParamsType]
+    ): Statement<RowType, ParamsType extends unknown[] ? ParamsType : [ParamsType]> {
+      const statementValue: unknown = Reflect.apply(originalQuery, this, [sql]);
+
+      if (!isDatabaseStatementFor<RowType, ParamsType>(statementValue))
+        throw Error('SQLite query did not return a statement');
+      const statement: Statement<RowType, ParamsType extends unknown[] ? ParamsType : [ParamsType]> = statementValue;
 
       if (/^\s*(?:UPDATE|INSERT|DELETE|REPLACE)\b/iu.test(sql)) mutationQueries += 1;
 
@@ -444,12 +518,10 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
             return row;
           };
         },
-      }) as typeof statement;
+      });
     };
 
-    const querySpy = spyOn(Database.prototype, 'query').mockImplementation(
-      observedQuery as typeof Database.prototype.query,
-    );
+    const querySpy = spyOn(Database.prototype, 'query').mockImplementation(observedQuery);
 
     let duringCommit: ReturnType<typeof inspectLocalSession>;
 
@@ -534,10 +606,10 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
     if (!lease) throw Error('inspection expiry fixture has no admitted lease');
 
     const currentLedgerRow = writerDatabase
-      .query(
+      .query<{ revision: number; payload: string; digest: string }, [string]>(
         "SELECT revision,payload,digest FROM agent_host_state WHERE workspace_id=? AND kind='ledger' AND id='shared'",
       )
-      .get(fixture.store.workspaceId) as { revision: number; payload: string; digest: string } | null;
+      .get(fixture.store.workspaceId);
 
     if (!currentLedgerRow) throw Error('inspection expiry fixture has no persisted ledger');
     const parsedLedger: unknown = JSON.parse(currentLedgerRow.payload);
@@ -605,10 +677,10 @@ test('readonly local inspection keeps Work, Ledger and Journal on one committed 
     expect(inspectionRows()).toEqual(beforeExpiredInspection);
 
     const journalRow = writerDatabase
-      .query(
+      .query<{ revision: number; payload: string; digest: string }, [string, string, number]>(
         'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
       )
-      .get(fixture.store.workspaceId, workId, 1) as { revision: number; payload: string; digest: string } | null;
+      .get(fixture.store.workspaceId, workId, 1);
 
     if (!journalRow) throw Error('inspection priority fixture has no persisted journal');
     const parsedJournal: unknown = JSON.parse(journalRow.payload);
@@ -1089,11 +1161,13 @@ test('readonly release validators preserve plans, unique matches, arrays and CLI
     'Readonly release actual engine completion differs',
   );
 
+  const missingMode: string | undefined = undefined;
+
   const args: string[] = [
     '--release-completed-readonly',
     'true',
     '--mode',
-    undefined as unknown as string,
+    missingMode!,
     '--project-root',
     '/unused',
     '--request',
@@ -1426,11 +1500,15 @@ test('unknown prepared group retains native raw output when post-return diagnost
 
   const failing = spyOn(native, 'spawnSync').mockImplementation((...call: unknown[]) => {
     const [command, args, settings] = call;
-    observed = Reflect.apply(original, native, [
+
+    const applied: unknown = Reflect.apply(original, native, [
       command,
       args,
       { ...requireRecord(settings, 'inert native child settings'), encoding: 'buffer' },
-    ]) as ReturnType<typeof boundedSpawnSync>;
+    ]);
+
+    if (!isBoundedSpawnResult(applied)) throw Error('native spawnSync did not return a spawn result');
+    observed = applied;
     throw diagnosticFailure;
   });
 
@@ -1460,9 +1538,15 @@ test('unknown prepared group retains native raw output when post-return diagnost
   expect(retained).toBe(true);
   expect(observed?.status).toBe(0);
   expect(Buffer.isBuffer(observed?.stdout)).toBe(true);
-  const failure = caught as Error & { evidenceRoot?: string };
-  expect(typeof failure.evidenceRoot).toBe('string');
-  const evidence = failure.evidenceRoot!;
+
+  if (!(caught instanceof Error)) throw Error('diagnostic failure was not retained as an Error');
+  const failure = caught;
+  const evidenceRoot: unknown = 'evidenceRoot' in failure ? failure.evidenceRoot : undefined;
+
+  expect(typeof evidenceRoot).toBe('string');
+
+  if (typeof evidenceRoot !== 'string') throw Error('diagnostic failure has no evidence root');
+  const evidence: string = evidenceRoot;
   expect(readFileSync(path.join(evidence, 'stdout.log'), 'utf8')).toBe(stdout);
   expect(readFileSync(path.join(evidence, 'stderr.log'), 'utf8')).toBe(stderr);
   const terminal: unknown = JSON.parse(readFileSync(path.join(evidence, 'terminal.json'), 'utf8'));
@@ -2006,7 +2090,9 @@ describe('unprepared recovery', () => {
       const args = recoveryInspectionArgs(fixture.root, fixture.context);
       const hostConnections = new Set<Database>();
       const writableConnections = new Set<Database>();
-      const exec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
+      const exec: unknown = Reflect.get(Database.prototype, 'exec');
+
+      requireTypedFunction<Database['exec']>(exec, 'SQLite exec method is unavailable');
 
       const observe = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql, ...params) {
         if (this.filename === fixture.file) {
@@ -2131,16 +2217,18 @@ describe('unprepared recovery', () => {
       expect(f.observed()).toEqual(before);
       requireTime();
 
-      const originalInspect = Reflect.get(
-        HostStateStore.prototype,
-        'inspectUnpreparedWorkRecovery',
-      ) as HostStateStore['inspectUnpreparedWorkRecovery'];
+      const originalInspect: unknown = Reflect.get(HostStateStore.prototype, 'inspectUnpreparedWorkRecovery');
+
+      requireTypedFunction<HostStateStore['inspectUnpreparedWorkRecovery']>(
+        originalInspect,
+        'inspectUnpreparedWorkRecovery method is unavailable',
+      );
 
       const inspectSpy = spyOn(HostStateStore.prototype, 'inspectUnpreparedWorkRecovery').mockImplementation(function (
         this: HostStateStore,
         ...parameters: Parameters<HostStateStore['inspectUnpreparedWorkRecovery']>
       ) {
-        const result = Reflect.apply(originalInspect, this, parameters);
+        const result = originalInspect.call(this, ...parameters);
 
         if (this !== f.store && parameters[0].identity.work_id === f.identity.work_id) inspectionCompleted = true;
 
@@ -2148,14 +2236,16 @@ describe('unprepared recovery', () => {
       });
 
       restoreInspect = () => inspectSpy.mockRestore();
-      const originalClose = Reflect.get(Database.prototype, 'close') as Database['close'];
+      const originalClose: unknown = Reflect.get(Database.prototype, 'close');
+
+      requireTypedFunction<Database['close']>(originalClose, 'SQLite close method is unavailable');
 
       const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
         this: Database,
         ...parameters: Parameters<Database['close']>
       ) {
         const file = path.resolve(this.filename);
-        Reflect.apply(originalClose, this, parameters);
+        originalClose.call(this, ...parameters);
 
         if (inspectionCompleted && !linked && this !== f.db && file === path.resolve(f.file)) {
           linkSync(f.file, alias);
@@ -3273,7 +3363,9 @@ test.serial('durable controller publication preserves cleanup and afterimage fai
 
         if (cleanupCode === 'EIO') {
           expect(outcome).toBeInstanceOf(AggregateError);
-          expect((outcome as AggregateError).errors).toEqual([bodyError, cleanupError]);
+
+          if (!(outcome instanceof AggregateError)) throw Error('cleanup outcome is not an AggregateError');
+          expect(outcome.errors).toEqual([bodyError, cleanupError]);
         } else expect(outcome).toBe(bodyError);
       } finally {
         await mock.module('node:fs', () => originalFs);
@@ -3660,12 +3752,10 @@ function invoke(
 ): TerminalUtf8SpawnResult {
   const budget = options.budget ?? executionBudget(5_000, 250);
 
-  const observer = spawnSync as typeof spawnSync & {
-    armPrepared?: () => void;
-    armIssue?: () => void;
-    preparedProcessGroupState?: () => 'gone' | 'present' | 'unknown' | undefined;
-    preparedNativeResult?: () => ReturnType<typeof boundedSpawnSync> | undefined;
-  };
+  const spawnSyncValue: unknown = spawnSync;
+
+  if (!isSpawnSyncObserver(spawnSyncValue)) throw new Error('spawnSync observer is unavailable');
+  const observer = spawnSyncValue;
 
   const arm = options.coverageRole === 'run-issue-wave' ? observer.armIssue : observer.armPrepared;
   const observingPrepared = options.coverageRole !== undefined && typeof arm === 'function';
@@ -3675,7 +3765,7 @@ function invoke(
         if (typeof arm !== 'function') throw new Error('Prepared CLI coverage observer is unavailable.');
         arm();
 
-        return Reflect.apply(spawnSync, undefined, call) as ReturnType<typeof spawnSync>;
+        return spawnSync(...call);
       }
     : spawnSync;
 
@@ -3997,7 +4087,7 @@ describe('vida-agent run entrypoint fast checks', () => {
       const lockPath = path.join(root, 'maintenance-lock.released.v1.json');
       const releasePath = path.join(root, 'maintenance-release.v1.json');
 
-      const writeProof = (lock: typeof releasedLock) => {
+      const writeProof = (lock: unknown) => {
         writeFileSync(lockPath, record(lock));
         writeFileSync(releasePath, record({ ...release, lock_sha256: recordDigest(lock) }));
       };
@@ -4005,13 +4095,13 @@ describe('vida-agent run entrypoint fast checks', () => {
       writeProof(releasedLock);
       expect(() => assertNoActiveCutoverMaintenance(selectedGeneration)).not.toThrow();
 
-      const invalidBindings: readonly (typeof releasedLock)[] = [
+      const invalidBindings: readonly unknown[] = [
         { ...releasedLock, attestation: 'runtime_not_quiesced' },
         { ...releasedLock, activation_decision_path: '.agent/other/decision.json' },
-        { ...releasedLock, plan: null as unknown as typeof releasedLock.plan },
+        { ...releasedLock, plan: null },
         { ...releasedLock, plan: { ...releasedLock.plan, schema: 'OtherPlan/v1' } },
         { ...releasedLock, plan: { ...releasedLock.plan, plan_sha256: 'f'.repeat(64) } },
-        { ...releasedLock, archive_manifest: null as unknown as typeof releasedLock.archive_manifest },
+        { ...releasedLock, archive_manifest: null },
         { ...releasedLock, archive_manifest: { manifest_sha256: 'f'.repeat(64) } },
       ];
 
@@ -4851,13 +4941,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       (...parameters: Parameters<typeof originalHostOpen>) => track(originalHostOpen(...parameters)),
     );
 
-    const originalClose = Reflect.get(Database.prototype, 'close') as Database['close'];
+    const originalClose: unknown = Reflect.get(Database.prototype, 'close');
+
+    requireTypedFunction<Database['close']>(originalClose, 'SQLite close method is unavailable');
 
     const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
       this: Database,
       ...parameters: Parameters<Database['close']>
     ) {
-      Reflect.apply(originalClose, this, parameters);
+      originalClose.call(this, ...parameters);
 
       if (openedHandles.has(this)) closedHandles.add(this);
     });
@@ -6611,14 +6703,8 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const reconcilerUrl = pathToFileURL(path.join(bundleRoot, 'bin', 'reconcile-artifacts.ts')).href;
       const importedReconciler: unknown = await import(reconcilerUrl);
 
-      if (
-        importedReconciler === null ||
-        typeof importedReconciler !== 'object' ||
-        !('runReconcileArtifacts' in importedReconciler) ||
-        typeof importedReconciler.runReconcileArtifacts !== 'function'
-      )
-        throw new Error('reconcile entrypoint export is absent');
-      const runTransition = importedReconciler.runReconcileArtifacts as (values: string[]) => Promise<unknown>;
+      if (!isReconcileArtifactsModule(importedReconciler)) throw new Error('reconcile entrypoint export is absent');
+      const runTransition = importedReconciler.runReconcileArtifacts;
 
       const transitionArgs = (mode: string): string[] => {
         const values = args(mode);
@@ -9327,10 +9413,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const failure = new Error('injected valid admission-attempt write failure');
         let failureInjected = false;
 
-        const originalRecord = Reflect.get(
-          HostStateStore.prototype,
-          'recordAdmissionAttempt',
-        ) as HostStateStore['recordAdmissionAttempt'];
+        const originalRecord: unknown = Reflect.get(HostStateStore.prototype, 'recordAdmissionAttempt');
+
+        requireTypedFunction<HostStateStore['recordAdmissionAttempt']>(
+          originalRecord,
+          'recordAdmissionAttempt method is unavailable',
+        );
 
         const admissionSpy = spyOn(HostStateStore.prototype, 'recordAdmissionAttempt').mockImplementation(function (
           this: HostStateStore,
@@ -9341,7 +9429,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             throw failure;
           }
 
-          return Reflect.apply(originalRecord, this, parameters);
+          return originalRecord.call(this, ...parameters);
         });
 
         restoreAdmissionSpy = () => admissionSpy.mockRestore();
@@ -9447,10 +9535,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const failure = new Error('injected admission Host snapshot read failure');
         let snapshotFailureInjected = false;
 
-        const originalRead = Reflect.get(
-          HostStateStore.prototype,
-          'readHostStateSnapshot',
-        ) as HostStateStore['readHostStateSnapshot'];
+        const originalRead: unknown = Reflect.get(HostStateStore.prototype, 'readHostStateSnapshot');
+
+        requireTypedFunction<HostStateStore['readHostStateSnapshot']>(
+          originalRead,
+          'readHostStateSnapshot method is unavailable',
+        );
 
         const snapshotSpy = spyOn(HostStateStore.prototype, 'readHostStateSnapshot').mockImplementation(function (
           this: HostStateStore,
@@ -9461,11 +9551,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             throw failure;
           }
 
-          return Reflect.apply(originalRead, this, [identity]) as ReturnType<HostStateStore['readHostStateSnapshot']>;
+          return originalRead.call(this, identity);
         });
 
         restoreSnapshotSpy = () => snapshotSpy.mockRestore();
-        const originalClose = Reflect.get(Database.prototype, 'close') as Database['close'];
+        const originalClose: unknown = Reflect.get(Database.prototype, 'close');
+
+        requireTypedFunction<Database['close']>(originalClose, 'SQLite close method is unavailable');
         const closedDatabasePaths: string[] = [];
 
         const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
@@ -9473,7 +9565,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           ...parameters: Parameters<Database['close']>
         ) {
           const filename = path.resolve(this.filename);
-          Reflect.apply(originalClose, this, parameters);
+          originalClose.call(this, ...parameters);
 
           if (filename === databasePath) closedDatabasePaths.push(filename);
         });
@@ -9615,10 +9707,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         let snapshotFailureInjected = false;
         const failedHostStates = new WeakSet<HostStateStore>();
 
-        const originalSnapshot = Reflect.get(
-          HostStateStore.prototype,
-          'snapshotCurrentTaskSourceSources',
-        ) as HostStateStore['snapshotCurrentTaskSourceSources'];
+        const originalSnapshot: unknown = Reflect.get(HostStateStore.prototype, 'snapshotCurrentTaskSourceSources');
+
+        requireTypedFunction<HostStateStore['snapshotCurrentTaskSourceSources']>(
+          originalSnapshot,
+          'snapshotCurrentTaskSourceSources method is unavailable',
+        );
 
         const snapshotSpy = spyOn(HostStateStore.prototype, 'snapshotCurrentTaskSourceSources').mockImplementation(
           function (
@@ -9635,20 +9729,20 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               throw failure;
             }
 
-            return Reflect.apply(originalSnapshot, this, [identity, threadId, paths, attempt]) as ReturnType<
-              HostStateStore['snapshotCurrentTaskSourceSources']
-            >;
+            return originalSnapshot.call(this, identity, threadId, paths, attempt);
           },
         );
 
-        const originalClose = Reflect.get(MastraSessionLedger.prototype, 'close') as MastraSessionLedger['close'];
+        const originalClose: unknown = Reflect.get(MastraSessionLedger.prototype, 'close');
+
+        requireTypedFunction<MastraSessionLedger['close']>(originalClose, 'session ledger close method is unavailable');
         const closedOwnerLedgers: MastraSessionLedger[] = [];
 
         const closeSpy = spyOn(MastraSessionLedger.prototype, 'close').mockImplementation(function (
           this: MastraSessionLedger,
           ...parameters: Parameters<MastraSessionLedger['close']>
         ) {
-          Reflect.apply(originalClose, this, parameters);
+          originalClose.call(this, ...parameters);
 
           if (failedHostStates.has(this.hostState)) closedOwnerLedgers.push(this);
         });
@@ -9753,10 +9847,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           expect(readDatabase()).toEqual(beforeReport);
           expect(readFileSync(reportPath)).toEqual(reportBefore);
 
-          const originalSnapshot = Reflect.get(
-            HostStateStore.prototype,
-            'readHostStateSnapshot',
-          ) as HostStateStore['readHostStateSnapshot'];
+          const originalSnapshot: unknown = Reflect.get(HostStateStore.prototype, 'readHostStateSnapshot');
+
+          requireTypedFunction<HostStateStore['readHostStateSnapshot']>(
+            originalSnapshot,
+            'readHostStateSnapshot method is unavailable',
+          );
 
           let matchingSnapshotCount = 0;
 
@@ -9764,9 +9860,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             this: HostStateStore,
             identity: WorkIdentity,
           ): ReturnType<HostStateStore['readHostStateSnapshot']> {
-            const snapshot = Reflect.apply(originalSnapshot, this, [identity]) as ReturnType<
-              HostStateStore['readHostStateSnapshot']
-            >;
+            const snapshot = originalSnapshot.call(this, identity);
 
             if (identity.work_id === request.identity.work_id) {
               matchingSnapshotCount += 1;
@@ -10195,8 +10289,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         assert.ok(typeof synthesisAction.issue_id === 'string');
         expect(synthesisAction.request.stage_id).toBe('synthesize_research');
 
+        const issuedActionsValue: unknown = synthesisRaw.issued_actions;
+
+        if (!Array.isArray(issuedActionsValue)) throw Error('Issued synthesis actions are absent');
+        const issuedActions: readonly unknown[] = issuedActionsValue;
+
         const catalog = requireRecord(
-          requireRecord((synthesisRaw.issued_actions as unknown[])[0], 'Issued synthesis').synthesis_source_catalog,
+          requireRecord(issuedActions[0], 'Issued synthesis').synthesis_source_catalog,
           'Admitted synthesis source catalog',
         );
 
@@ -10204,9 +10303,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const key = requireRecord(catalog.sources[0], 'Admitted synthesis source').key;
         assert.equal(typeof key, 'string');
 
-        const researchOutput = JSON.parse(researchFixtureSummary(0, admitted.sourceEntry.sha256)) as {
-          completeness: unknown;
-        };
+        const completeness: unknown = requireRecord(
+          JSON.parse(researchFixtureSummary(0, admitted.sourceEntry.sha256)),
+          'research fixture output',
+        ).completeness;
 
         const summary = JSON.stringify({
           schema: 'VidaSynthesisObservationOutput/v1',
@@ -10235,7 +10335,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             },
           ],
           recommendation: { option_id: 'retain', rationale: 'Use admitted research.', evidence_refs: [key] },
-          completeness: researchOutput.completeness,
+          completeness,
           readiness: 'informational',
         });
 
@@ -10629,7 +10729,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             generation: beforeWork.state.lease.generation,
           },
         });
-        const renewedVersion = requireStateVersion(renewed.journal_version as StateVersion | undefined);
+        const renewedJournalVersion: unknown = renewed.journal_version;
+
+        if (!isStateVersion(renewedJournalVersion)) throw Error('run result state version is missing');
+        const renewedVersion = requireStateVersion(renewedJournalVersion);
         expect(renewedVersion).toEqual({ revision: preparedVersion.revision + 1, digest: preparedVersion.digest });
         const afterRenewal = inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId);
         const afterWork = afterRenewal.work[0];
@@ -11277,7 +11380,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             if (!sourceProject) await bindRuntimeInitialization(f.root, f.store);
             const args = initialSourceRunArguments(f);
             const originalHistory = parseTestRunPayload(await runSuccessfully(args));
-            expect(historicalConfiguredContexts(originalHistory.next_actions as unknown[])).toHaveLength(1);
+            expect(historicalConfiguredContexts(requireNextActions(originalHistory))).toHaveLength(1);
             const beforeIssue = f.ledger.resume(f.identity.work_id, 1);
             assert.ok(beforeIssue);
             expect(beforeIssue.state.items.map((item) => item.request.stage_id)).toEqual(['synthesize_task']);
@@ -11700,11 +11803,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             assertHistoricalInputsUnchanged();
             expect(readFileSync(historyPath)).toEqual(historyBytes);
             const foreignHistory = structuredClone(originalHistory);
-            const foreignContexts = historicalConfiguredContexts(foreignHistory.next_actions as unknown[]);
+            const foreignContexts = historicalConfiguredContexts(requireNextActions(foreignHistory));
             assert.ok(foreignContexts[0]);
             foreignContexts[0].digest = 'f'.repeat(64);
             expect(foreignContexts[0].digest).not.toBe(
-              historicalConfiguredContexts(originalHistory.next_actions as unknown[])[0]?.digest,
+              historicalConfiguredContexts(requireNextActions(originalHistory))[0]?.digest,
             );
 
             try {
@@ -13306,37 +13409,44 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
         try {
           const row = database
-            .query(
+            .query<{ revision: number; payload: string; digest: string }, [string, string, number]>(
               'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
             )
-            .get(workspaceId, sourceFixture.identity.work_id, 1) as {
-            revision: number;
-            payload: string;
-            digest: string;
-          } | null;
+            .get(workspaceId, sourceFixture.identity.work_id, 1);
 
           assert.ok(row);
 
-          const state = JSON.parse(row.payload) as {
-            research_wave_exposure?: string;
-            items: { readonly issue_id: string | null }[];
-          };
+          const stateValue: unknown = JSON.parse(row.payload);
+
+          if (!isRecord(stateValue)) throw Error('persisted journal state is not an object');
+          const state = stateValue;
+          const itemsValue: unknown = state.items;
+
+          if (!Array.isArray(itemsValue)) throw Error('persisted journal items are absent');
+          const items: readonly unknown[] = itemsValue;
 
           expect(state.research_wave_exposure).toBe('possible');
-          expect(state.items).toHaveLength(2);
-          expect(state.items.every((item) => item.issue_id !== null)).toBe(true);
+          expect(items).toHaveLength(2);
+          expect(items.every((item) => isRecord(item) && item.issue_id !== null)).toBe(true);
 
           const partial = {
             ...state,
             research_wave_exposure: 'preparing' as const,
-            items: state.items.map((item, index) => {
+            items: items.map((item, index) => {
               if (index !== 1) return item;
-              const unprepared = { ...item, issue_id: null, observation: null } as Record<string, unknown>;
+              const itemRecord = requireRecord(item, 'persisted journal item');
+
+              const unprepared: Record<string, unknown> = {
+                ...itemRecord,
+                issue_id: null,
+                observation: null,
+              };
+
               delete unprepared.host_reservation;
               delete unprepared.research_activation;
               delete unprepared.research_normalization;
 
-              return unprepared as typeof item;
+              return unprepared;
             }),
           };
 

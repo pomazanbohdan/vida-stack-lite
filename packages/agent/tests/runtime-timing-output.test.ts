@@ -4,7 +4,7 @@ import { boundedSpawnSync, executionBudget, requireTerminalCommand } from '../bi
 import { requireSynchronousChildSuccess } from './helpers/synchronous-child-outcome.ts';
 
 function readTimingEvent(json: string): { schema: unknown; operation: unknown; outcome: unknown } {
-  const value = JSON.parse(json) as unknown;
+  const value: unknown = JSON.parse(json);
 
   if (
     typeof value !== 'object' ||

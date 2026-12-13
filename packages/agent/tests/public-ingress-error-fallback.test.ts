@@ -3,6 +3,33 @@ import { spyOn, test } from 'bun:test';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { randomUUID } from 'node:crypto';
 
+function isAjvCompile(value: unknown): value is Ajv2020['compile'] {
+  return typeof value === 'function';
+}
+
+type PublicIngressModule = typeof import('../src/contracts/public-ingress.ts');
+
+function isPublicIngressModule(value: unknown): value is PublicIngressModule {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'validateAuthorizationRequest' in value &&
+    typeof value.validateAuthorizationRequest === 'function' &&
+    'validateGovernedWriteIntent' in value &&
+    typeof value.validateGovernedWriteIntent === 'function' &&
+    'validateGovernedWriteRequest' in value &&
+    typeof value.validateGovernedWriteRequest === 'function'
+  );
+}
+
+async function loadPublicIngress(specifier: string): Promise<PublicIngressModule> {
+  const loaded: unknown = await import(String(specifier));
+
+  if (!isPublicIngressModule(loaded)) throw new Error('Public ingress module did not load with its validators');
+
+  return loaded;
+}
+
 const formatterSchemaIds = new Set([
   'https://vida-agent.invalid/schemas/authorization-request.v1.schema.json',
   'https://vida-agent.invalid/schemas/governed-write-intent.v1.schema.json',
@@ -12,8 +39,8 @@ const formatterSchemaIds = new Set([
 test('public ingress retains diagnostic fallbacks after a real Ajv rejection', async () => {
   const original: unknown = Reflect.get(Ajv2020.prototype, 'compile');
 
-  if (typeof original !== 'function') throw new Error('Ajv compile method is unavailable');
-  const originalCompile = original as Ajv2020['compile'];
+  if (!isAjvCompile(original)) throw new Error('Ajv compile method is unavailable');
+  const originalCompile = original;
   const compiledSchemaIds = new Set<string>();
   const rejectedSchemaIds = new Set<string>();
   const compileSpy = spyOn(Ajv2020.prototype, 'compile');
@@ -69,9 +96,7 @@ test('public ingress retains diagnostic fallbacks after a real Ajv rejection', a
   let faultIngress: typeof import('../src/contracts/public-ingress.ts') | undefined;
 
   try {
-    faultIngress = (await import(
-      String(`../src/contracts/public-ingress.ts?diagnostic-fault=${randomUUID()}`)
-    )) as typeof import('../src/contracts/public-ingress.ts');
+    faultIngress = await loadPublicIngress(`../src/contracts/public-ingress.ts?diagnostic-fault=${randomUUID()}`);
     assert.deepEqual(compiledSchemaIds, new Set());
     assert.ok(faultIngress);
     const ingress = faultIngress;
@@ -94,9 +119,7 @@ test('public ingress retains diagnostic fallbacks after a real Ajv rejection', a
   assert.equal(restoredCompile, originalCompile);
   assert.ok(faultIngress);
 
-  const normalIngress = (await import(
-    String(`../src/contracts/public-ingress.ts?normal-diagnostic=${randomUUID()}`)
-  )) as typeof import('../src/contracts/public-ingress.ts');
+  const normalIngress = await loadPublicIngress(`../src/contracts/public-ingress.ts?normal-diagnostic=${randomUUID()}`);
 
   assert.throws(
     () => normalIngress.validateAuthorizationRequest({}),

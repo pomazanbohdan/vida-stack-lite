@@ -73,6 +73,68 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+}
+
+function isSourceDigestArray(value: unknown): value is SourceDigest[] {
+  return (
+    Array.isArray(value) &&
+    value.every((entry) => isRecord(entry) && typeof entry.path === 'string' && typeof entry.sha256 === 'string')
+  );
+}
+
+function isRunManifest(value: unknown): value is RunManifest {
+  return (
+    isRecord(value) &&
+    typeof value.schema === 'string' &&
+    typeof value.run_id === 'string' &&
+    typeof value.snapshot_directory === 'string' &&
+    typeof value.source_fingerprint === 'string' &&
+    typeof value.test_fingerprint === 'string' &&
+    isRecord(value.test_selection) &&
+    isStringArray(value.tests) &&
+    typeof value.tool_fingerprint === 'string' &&
+    typeof value.runtime_executable_sha256 === 'string' &&
+    isSourceDigestArray(value.module_inputs) &&
+    isStringArray(value.active_argv) &&
+    isSourceDigestArray(value.test_inputs) &&
+    isSourceDigestArray(value.tool_inputs) &&
+    isRecord(value.execution_scope) &&
+    isSourceDigestArray(value.sources) &&
+    isRecord(value.source_maps) &&
+    Array.isArray(value.instrumented_sources) &&
+    (value.coverage_plan === undefined || isRecord(value.coverage_plan)) &&
+    (value.assignment_plan_sha256 === undefined || typeof value.assignment_plan_sha256 === 'string') &&
+    (value.shard_invocations === undefined || Array.isArray(value.shard_invocations))
+  );
+}
+
+interface CoverageGlobal {
+  __vidaAgentCoverage__?: Record<string, FileCoverageData>;
+}
+
+function isCoverageGlobal(value: unknown): value is CoverageGlobal {
+  return typeof value === 'object' && value !== null;
+}
+
+function isFileCoverageData(value: unknown): value is FileCoverageData {
+  return (
+    isRecord(value) &&
+    typeof value.path === 'string' &&
+    isRecord(value.statementMap) &&
+    isRecord(value.fnMap) &&
+    isRecord(value.branchMap) &&
+    isRecord(value.s) &&
+    isRecord(value.f) &&
+    isRecord(value.b)
+  );
+}
+
+function isCoverageRegistry(value: unknown): value is Record<string, FileCoverageData> {
+  return isRecord(value) && Object.values(value).every((entry) => isFileCoverageData(entry));
+}
+
 const root = path.resolve(process.env.VIDA_BUN_COVERAGE_ROOT ?? process.cwd());
 const repositoryRoot = repositoryRootForPackage(root);
 const preloadPath = fileURLToPath(import.meta.url);
@@ -94,7 +156,9 @@ const manifestValue: unknown = JSON.parse(manifestBytes.toString('utf8'));
 
 if (!isRecord(manifestValue)) throw new Error('Bun coverage manifest must be an object.');
 
-const manifest = manifestValue as RunManifest;
+if (!isRunManifest(manifestValue)) throw new Error('Bun coverage manifest fields are invalid.');
+
+const manifest = manifestValue;
 const preverifiedBootstrap = new Map<string, SourceDigest>();
 let shardAssignedTests: readonly string[] = manifest.tests;
 
@@ -502,8 +566,20 @@ for (const entry of manifest.test_selection.tests) {
     throw new Error('Selected test is absent from the captured module closure: ' + entry);
 }
 
-const globalRecord = globalThis as unknown as Record<string, unknown>;
-const coverage = (globalRecord['__vidaAgentCoverage__'] ??= {}) as Record<string, FileCoverageData>;
+const globalValue: unknown = globalThis;
+
+if (!isCoverageGlobal(globalValue)) throw new Error('Bun coverage global registry is unavailable.');
+
+const existingCoverage: unknown = globalValue.__vidaAgentCoverage__;
+let coverage: Record<string, FileCoverageData>;
+
+if (existingCoverage === undefined || existingCoverage === null) {
+  coverage = {};
+  globalValue.__vidaAgentCoverage__ = coverage;
+} else if (isCoverageRegistry(existingCoverage)) {
+  coverage = existingCoverage;
+} else throw new Error('Bun coverage global registry is invalid.');
+
 const sourceMaps = manifest.source_maps;
 
 if (

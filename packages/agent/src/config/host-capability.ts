@@ -32,7 +32,9 @@ export interface NativeNoFollowCapability {
   readonly attested: boolean;
 }
 
-export const noFollowFlag = (fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
+export const noFollowFlag =
+  'O_NOFOLLOW' in fsConstants && typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0;
+
 export const nativeNoFollowAvailable = safeRepositoryProviderAvailable && noFollowFlag !== 0;
 
 function reject(conditions: readonly boolean[], message: string): void {

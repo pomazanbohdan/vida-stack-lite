@@ -10,6 +10,15 @@ const windows = test.skipIf(process.platform !== 'win32');
 const rootFixture = () => realpathSync(mkdtempSync(path.join(os.tmpdir(), 'vida-directory-custody-')));
 const digest = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
 
+function errnoCode(error: unknown): string | undefined {
+  if ((typeof error !== 'object' || error === null) && typeof error !== 'function') return undefined;
+
+  if (!('code' in error)) return undefined;
+  const code: unknown = error.code;
+
+  return typeof code === 'string' ? code : undefined;
+}
+
 const identity = (file: string) => {
   const s = lstatSync(file, { bigint: true });
 
@@ -34,7 +43,7 @@ windows(
         writeFileSync(entry + ':custody', 'stream');
         streams.push(path.relative(root, entry));
       } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
+        const code = errnoCode(error);
 
         if (!['ENOTSUP', 'EOPNOTSUPP', 'EINVAL', 'ENOSYS'].includes(code ?? '')) throw error;
         console.log('ADS unsupported', entry, code);

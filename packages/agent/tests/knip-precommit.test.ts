@@ -12,6 +12,42 @@ import {
 } from './helpers/precommit-repository-fixture.js';
 import { rejectionReason } from './helpers/expect-rejection.ts';
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseManifestWithDevDependencies(
+  text: string,
+): { devDependencies: Record<string, string> } & Record<string, unknown> {
+  const parsed: unknown = JSON.parse(text);
+
+  if (!isRecord(parsed) || !isRecord(parsed.devDependencies)) throw new Error('fixture manifest shape is invalid');
+
+  const devDependencies: Record<string, string> = {};
+
+  for (const [name, version] of Object.entries(parsed.devDependencies)) {
+    if (typeof version !== 'string') throw new Error('fixture manifest devDependency version is invalid');
+    devDependencies[name] = version;
+  }
+
+  return { ...parsed, devDependencies };
+}
+
+function parseLockfilePackages(text: string): { packages: Record<string, unknown[]> } & Record<string, unknown> {
+  const parsed: unknown = JSON.parse(text);
+
+  if (!isRecord(parsed) || !isRecord(parsed.packages)) throw new Error('fixture lockfile shape is invalid');
+
+  const packages: Record<string, unknown[]> = {};
+
+  for (const [name, entry] of Object.entries(parsed.packages)) {
+    if (!Array.isArray(entry)) throw new Error('fixture lockfile package entry is invalid');
+    packages[name] = entry;
+  }
+
+  return { ...parsed, packages };
+}
+
 test('accepts the locked native lint helper nested under its wrapper without a flat native package', async () => {
   const root = fixture();
   const dependencies = mkdtempSync(path.join(tmpdir(), 'vida-isolated-lint-dependencies-'));
@@ -149,7 +185,7 @@ test('blocks staged Knip findings and missing pins before later gates, without c
     expect(guarded).toBe(false);
     expect(readFileSync(path.join(root, '.git/index'))).toEqual(index);
     const manifestFile = path.join(root, 'packages/agent/package.json');
-    const manifest = JSON.parse(readFileSync(manifestFile, 'utf8')) as { devDependencies: Record<string, string> };
+    const manifest = parseManifestWithDevDependencies(readFileSync(manifestFile, 'utf8'));
     delete manifest.devDependencies.knip;
     writeFileSync(manifestFile, JSON.stringify(manifest));
     git(root, ['add', '--', 'packages/agent/package.json']);
@@ -198,7 +234,7 @@ test('rejects a parser lock mismatch before invoking the focused-test guard', as
 
   try {
     const file = path.join(root, 'packages/agent/bun.lock');
-    const lock = JSON.parse(readFileSync(file, 'utf8')) as { packages: Record<string, unknown[]> };
+    const lock = parseLockfilePackages(readFileSync(file, 'utf8'));
     lock.packages['@babel/parser'] = ['@babel/parser@0.0.0'];
     writeFileSync(file, JSON.stringify(lock));
     git(root, ['add', '--', 'packages/agent/bun.lock']);
@@ -222,7 +258,7 @@ test('rejects a native lint helper without its locked wrapper dependency edge be
 
   try {
     const file = path.join(root, 'packages/agent/bun.lock');
-    const lock = JSON.parse(readFileSync(file, 'utf8')) as { packages: Record<string, unknown[]> };
+    const lock = parseLockfilePackages(readFileSync(file, 'utf8'));
     const wrapper = lock.packages['oxlint-tsgolint'];
 
     if (!wrapper) throw new Error('fixture lint wrapper is missing');

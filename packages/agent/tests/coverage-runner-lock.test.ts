@@ -14,6 +14,7 @@ import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isPlainRecord } from '../src/contracts/canonical-json-core.ts';
 import { prepareCoverageRunnerInputs, restoreOwnedCoverageDirectoryWrites } from './helpers/coverage-fixture.ts';
 import { requireSynchronousChildSuccess } from './helpers/synchronous-child-outcome.ts';
 
@@ -366,10 +367,10 @@ test('current coverage typecheck failure releases the owned lock before capture'
   let passed = false;
 
   try {
-    const manifest = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
-      scripts: Record<string, string>;
-    };
+    const manifest: unknown = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 
+    if (!isPlainRecord(manifest) || !isPlainRecord(manifest.scripts))
+      throw new Error('Coverage runner fixture manifest has no scripts object');
     manifest.scripts['typecheck:pinned'] = 'bun -e "process.exit(7)"';
     write(root, 'package.json', JSON.stringify(manifest));
     const preload = writeCaptureProbe(root, "throw new Error('capture must not follow failed typecheck');");

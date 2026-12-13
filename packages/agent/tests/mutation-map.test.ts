@@ -18,7 +18,6 @@ import {
   validateMutationMapEvents,
   validateMutationPartitionMap,
   type NativeMutationArtifactRef,
-  type NativeMutationBatchResult,
   type NativeMutationProofEvidence,
   type NativeMutationReceiptReference,
   type MutationMapBinding,
@@ -946,7 +945,10 @@ test('native partition proof rejects survivors, unknown or interrupted batches, 
   expectRejectedNativeProof((fixture) => {
     const first = fixture.evidence.batches[0]!;
     const rows = [...first.value.results];
-    rows[0] = { ...rows[0]!, status: 'survived' } as NativeMutationBatchResult['results'][number];
+    const survivedRow = { ...rows[0]! };
+
+    Reflect.set(survivedRow, 'status', 'survived');
+    rows[0] = survivedRow;
     fixture.evidence.batches = fixture.evidence.batches.map((batch, index) =>
       index === 0 ? { ...batch, value: { ...batch.value, results: rows } } : batch,
     );
@@ -954,7 +956,10 @@ test('native partition proof rejects survivors, unknown or interrupted batches, 
   expectRejectedNativeProof((fixture) => {
     const first = fixture.evidence.batches[0]!;
     const rows = [...first.value.results];
-    rows[0] = { ...rows[0]!, status: 'unknown' } as NativeMutationBatchResult['results'][number];
+    const unknownRow = { ...rows[0]! };
+
+    Reflect.set(unknownRow, 'status', 'unknown');
+    rows[0] = unknownRow;
     fixture.evidence.batches = fixture.evidence.batches.map((batch, index) =>
       index === 0 ? { ...batch, value: { ...batch.value, results: rows } } : batch,
     );
@@ -1017,7 +1022,10 @@ test('native partition proof requires outer launcher output and process-group cu
   expectRejectedNativeProof((fixture) => {
     const firstId = fixture.universe.mutants[0]!.local_id;
     const receipt = fixture.evidence.receipts.get(firstId)!;
-    fixture.evidence.receipts.set(firstId, { ...receipt, launcher: undefined } as unknown as typeof receipt);
+    const brokenReceipt = { ...receipt };
+
+    Reflect.set(brokenReceipt, 'launcher', undefined);
+    fixture.evidence.receipts.set(firstId, brokenReceipt);
   });
   expectRejectedNativeProof((fixture) => {
     const firstId = fixture.universe.mutants[0]!.local_id;
@@ -1219,6 +1227,7 @@ test('map event Killed remains unconfirmed and every planned ID needs its matchi
   const item = plan();
   const map = mutationPartitionMap(root, binding, [item]);
   const validated = validateMutationPartitionMap(map, root, binding);
+  expect(Object.keys(validated).sort()).toEqual(['localIds', 'mutants', 'sourceCounts']);
   const event = mutationResultMapRow(root, binding, result(item));
   expect(event.confirmed_status).toBe('unconfirmed');
   const statuses = new Map([['0', 'Killed']]);
@@ -1236,7 +1245,11 @@ test('map event Killed remains unconfirmed and every planned ID needs its matchi
 
 test('map metadata equality accepts reordered JSON keys while keeping all binding values exact', () => {
   const map = mutationPartitionMap(root, binding, [plan()]);
-  const reordered = Object.fromEntries(Object.entries(binding).reverse()) as MutationMapBinding;
+  const reordered: MutationMapBinding = { ...binding };
+
+  for (const key of Object.keys(reordered)) Reflect.deleteProperty(reordered, key);
+
+  for (const [key, value] of Object.entries(binding).reverse()) Reflect.set(reordered, key, value);
   expect(() => validateMutationPartitionMap({ ...map, binding: reordered }, root, binding)).not.toThrow();
 });
 

@@ -121,7 +121,7 @@ function ciResult(schema: 'VidaCIDeliveryResult/v1' | 'VidaCIDeliveryResult/v2',
     run_id: '1',
     run_attempt: 1,
     checks: [{ id: 'native-build', status: 'passed' }],
-  } as Record<string, unknown>;
+  };
 }
 
 function dependencyCache(version: string): Record<string, unknown> {

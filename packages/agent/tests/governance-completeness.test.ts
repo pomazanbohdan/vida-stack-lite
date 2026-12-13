@@ -1279,9 +1279,14 @@ describe('governed write completeness', () => {
 
           const filename = readdirSync(temporaryRoot).find((name) => {
             if (!name.endsWith('.json')) return false;
-            const value = JSON.parse(readFileSync(path.join(temporaryRoot, name), 'utf8')) as { operation_key: string };
+            const value: unknown = JSON.parse(readFileSync(path.join(temporaryRoot, name), 'utf8'));
 
-            return value.operation_key === fixture.operationHash;
+            return (
+              typeof value === 'object' &&
+              value !== null &&
+              'operation_key' in value &&
+              value.operation_key === fixture.operationHash
+            );
           });
 
           if (filename === undefined) throw new Error('peer fixture reservation file is missing');

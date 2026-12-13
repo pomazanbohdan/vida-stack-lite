@@ -1139,7 +1139,11 @@ if (!isolated && !underStryker) {
 
       expect(errorCode(failure)).toBe('SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN');
       expect(errorMessage(failure)).toContain('destination identity was not verified');
-      expect(errorCode((failure as { cause?: unknown } | undefined)?.cause)).toBe('EIO');
+
+      const failureCause: unknown =
+        failure !== null && typeof failure === 'object' && 'cause' in failure ? failure.cause : undefined;
+
+      expect(errorCode(failureCause)).toBe('EIO');
       expect(realFs.existsSync(path.join(repositoryRoot, 'move/source.bin'))).toBe(false);
       expect(realFs.readFileSync(path.join(repositoryRoot, 'move/target.bin'), 'utf8')).toBe('same bytes');
       expect(realFs.readFileSync(path.join(repositoryRoot, 'move/target.bin.displaced'), 'utf8')).toBe('same bytes');

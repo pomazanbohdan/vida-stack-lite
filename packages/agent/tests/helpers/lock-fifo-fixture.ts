@@ -60,7 +60,7 @@ if (scenario === 'stale' || scenario === 'guard') {
   if (scenario === 'guard') actualFs.utimesSync(guard, old, old);
   await mock.module('node:fs', () => ({
     ...actualFs,
-    lstatSync: ((...args: Parameters<typeof fs.lstatSync>) => {
+    lstatSync: (...args: Parameters<typeof fs.lstatSync>): ReturnType<typeof fs.lstatSync> => {
       const captured = actualFs.lstatSync(...args);
 
       if (
@@ -73,7 +73,7 @@ if (scenario === 'stale' || scenario === 'guard') {
         replaceWithFifo(args[0]);
 
       return captured;
-    }) as typeof fs.lstatSync,
+    },
   }));
 }
 

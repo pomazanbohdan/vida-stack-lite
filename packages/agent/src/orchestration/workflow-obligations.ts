@@ -88,10 +88,21 @@ function completionObligations(completion: CompletionProfile): ObligationSet {
   return result;
 }
 
+const OBLIGATION_KEYS: readonly (keyof ObligationSet)[] = [
+  'source_effect',
+  'source_plan_required',
+  'security_prewrite',
+  'focused_security',
+  'independent_tester',
+  'independent_review',
+  'delivery_prepare',
+  'deployment_verification',
+];
+
 function mergeObligationSets(...sets: readonly ObligationSet[]): ObligationSet {
   const merged = emptyObligations();
 
-  for (const set of sets) for (const key of Object.keys(merged) as (keyof ObligationSet)[]) merged[key] ||= set[key];
+  for (const set of sets) for (const key of OBLIGATION_KEYS) merged[key] ||= set[key];
 
   return merged;
 }
@@ -389,7 +400,7 @@ function assertArtifactFlow(index: GraphIndex): void {
 
 function assertAssignmentClasses(index: GraphIndex): void {
   for (const stage of index.stages) {
-    const allowed = STAGE_ACTOR_CLASSES[stage.kind] as readonly WorkflowActorClass[] | undefined;
+    const allowed = STAGE_ACTOR_CLASSES[stage.kind];
 
     for (const assignment of stage.assignments)
       if (allowed === undefined || !allowed.includes(assignment.actor.class))

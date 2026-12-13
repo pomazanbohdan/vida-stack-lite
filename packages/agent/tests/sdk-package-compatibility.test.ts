@@ -20,17 +20,20 @@ function sourceVersions(): { bun: string; node: string; npm: string } {
 
   if (source === null || typeof source !== 'object' || Array.isArray(source))
     throw new Error('Source package manifest must be an object');
-  const packageValue = source as Record<string, unknown>;
-  const engines = packageValue.engines;
+  const engines: unknown = 'engines' in source ? source.engines : undefined;
 
   if (engines === null || typeof engines !== 'object' || Array.isArray(engines))
     throw new Error('Source package engines must be an object');
-  const values = engines as Record<string, unknown>;
 
-  if (typeof values.node !== 'string' || typeof values.npm !== 'string')
+  if (
+    !('node' in engines) ||
+    typeof engines.node !== 'string' ||
+    !('npm' in engines) ||
+    typeof engines.npm !== 'string'
+  )
     throw new Error('Source Node and npm engine declarations must be strings');
 
-  return { bun: readPin(packageRoot), node: values.node, npm: values.npm };
+  return { bun: readPin(packageRoot), node: engines.node, npm: engines.npm };
 }
 
 function writeManifest(
@@ -66,11 +69,17 @@ function packageFixture(npm: unknown, node: string): string {
 }
 
 test('SDK compatibility manifest keeps only the SDK prepack hook and payload', () => {
-  const source = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8')) as {
-    exports: unknown;
-    main: string;
-    types: string;
-  };
+  const parsedSource: unknown = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+
+  if (parsedSource === null || typeof parsedSource !== 'object' || Array.isArray(parsedSource))
+    throw new Error('Source package manifest must be an object');
+
+  const sourceExports: unknown = 'exports' in parsedSource ? parsedSource.exports : undefined;
+  const sourceMain: unknown = 'main' in parsedSource ? parsedSource.main : undefined;
+  const sourceTypes: unknown = 'types' in parsedSource ? parsedSource.types : undefined;
+
+  if (typeof sourceMain !== 'string' || typeof sourceTypes !== 'string')
+    throw new Error('Source package manifest exports, main, and types must be present');
 
   const { value } = sdkCompatibilityManifest({ root: packageRoot });
 
@@ -90,9 +99,9 @@ test('SDK compatibility manifest keeps only the SDK prepack hook and payload', (
     'tooling/preflight.ts',
   ]);
 
-  expect(value.exports).toEqual(source.exports);
-  expect(value.main).toBe(source.main);
-  expect(value.types).toBe(source.types);
+  expect(value.exports).toEqual(sourceExports);
+  expect(value.main).toBe(sourceMain);
+  expect(value.types).toBe(sourceTypes);
   expect(typeof trustedHost.suspendCompletedSourceWorkflowWork).toBe('function');
   expect(value.files).toContain('dist/src/index.js');
   expect(value.files).toContain('dist/src/runtime.js');
