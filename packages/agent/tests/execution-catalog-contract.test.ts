@@ -12,8 +12,17 @@ import { standaloneBuildInputInventory } from '../tooling/maintained-source-inve
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repositoryRoot = path.resolve(packageRoot, '../..');
-const componentKinds = ['roles', 'profiles', 'tasks', 'teams', 'workflows'] as const;
-const levels = ['compact', 'standard', 'extended'] as const;
+const catalogOrigins: readonly CatalogOrigin[] = ['package', 'custom'];
+const componentKinds: readonly CatalogKind[] = ['roles', 'profiles', 'tasks', 'teams', 'workflows'];
+const levels: readonly string[] = ['compact', 'standard', 'extended'];
+
+const singularByKind: Readonly<Record<CatalogKind, string>> = {
+  roles: 'role',
+  profiles: 'profile',
+  tasks: 'task',
+  teams: 'team',
+  workflows: 'workflow',
+};
 
 interface DocumentMeta {
   file_id: string;
@@ -356,7 +365,7 @@ function makeInput(): CatalogInput {
     enabled,
   };
 
-  for (const origin of ['package', 'custom'] as const) {
+  for (const origin of catalogOrigins) {
     for (const kind of componentKinds) {
       const document = components[origin][kind];
       const filePath = `.vida/catalog/${origin}/${kind}.yaml`;
@@ -365,9 +374,7 @@ function makeInput(): CatalogInput {
       const kindProof: Record<string, EntryProof> = {};
 
       for (const [id, body] of Object.entries(entries)) {
-        const refKind = (
-          { roles: 'role', profiles: 'profile', tasks: 'task', teams: 'team', workflows: 'workflow' } as const
-        )[kind];
+        const refKind = singularByKind[kind];
 
         enabled[`${origin}:${refKind}/${id}`] = true;
         kindProof[id] = { file_id: fileId, body_digest: canonicalJsonDigest(body) };
@@ -402,7 +409,7 @@ function makeInput(): CatalogInput {
 }
 
 function refreshDigests(input: CatalogInput): void {
-  for (const origin of ['package', 'custom'] as const) {
+  for (const origin of catalogOrigins) {
     const provenance = input.project.catalog_provenance[origin];
 
     for (const kind of componentKinds) {
@@ -421,12 +428,10 @@ function refreshDigests(input: CatalogInput): void {
     }
   }
 
-  for (const origin of ['package', 'custom'] as const)
+  for (const origin of catalogOrigins)
     for (const kind of componentKinds)
       for (const id of Object.keys(input.components[origin][kind].entries)) {
-        const singular = (
-          { roles: 'role', profiles: 'profile', tasks: 'task', teams: 'team', workflows: 'workflow' } as const
-        )[kind];
+        const singular = singularByKind[kind];
 
         input.enabled.enabled[`${origin}:${singular}/${id}`] = true;
       }
@@ -472,9 +477,12 @@ test('catalog-t01-parse-all-three-levels', () => {
   for (const level of levels) {
     const input = makeInput();
     input.routing.routes.standard!.default_level = level;
-    expect((parsed(input).routing.routes as { standard: { default_level: string } }).standard.default_level).toBe(
-      level,
-    );
+    const routes = parsed(input).routing.routes;
+
+    if (!isPlainRecord(routes) || !isPlainRecord(routes.standard))
+      throw new TypeError('Parsed standard route must contain a default level.');
+
+    expect(routes.standard.default_level).toBe(level);
   }
 
   const incomplete = makeInput();
@@ -498,12 +506,17 @@ test('catalog-t01-reject-unknown-class-contract-field-when-disabled', () => {
 
 test('catalog-t01-preserve-product-paths-metadata-across-json-clone', () => {
   const input = makeInput();
-  const cloned = JSON.parse(JSON.stringify(input)) as CatalogInput;
-  const catalog = parsed(cloned);
+  const cloned: unknown = JSON.parse(JSON.stringify(input));
+  const catalog = parseExecutionCatalog(cloned);
   expect(catalog.project.projects).toEqual(input.project.projects);
   expect(catalog.components.package.roles.meta).toEqual(input.components.package.roles.meta);
   expect(Object.isFrozen(catalog.project)).toBe(true);
-  expect(Object.isFrozen((catalog.components.package.roles.entries as { developer: object }).developer)).toBe(true);
+  const entries = catalog.components.package.roles.entries;
+
+  if (!isPlainRecord(entries) || !isPlainRecord(entries.developer))
+    throw new TypeError('Parsed developer entry must be a plain record.');
+
+  expect(Object.isFrozen(entries.developer)).toBe(true);
 });
 
 test('catalog-t01-refuse-malformed-model-foreign-identity', () => {
@@ -586,7 +599,11 @@ test('catalog-t01-bind-file-identity-revision-timestamps-to-digest', () => {
   invalidRoutingDate.routing.meta.updated_at = '2026-99-90T00:00:00Z';
   refreshDigests(invalidRoutingDate);
   expect(() => parseExecutionCatalog(invalidRoutingDate)).toThrow();
-  expect((parsed(makeInput()).components.package.roles.meta as { revision: number }).revision).toBe(1);
+  const meta = parsed(makeInput()).components.package.roles.meta;
+
+  if (!isPlainRecord(meta)) throw new TypeError('Parsed component metadata must contain a revision.');
+
+  expect(meta.revision).toBe(1);
 });
 
 test('catalog-t01-strict-manifest-rejects-missing-extra-duplicate-refs', () => {
@@ -616,13 +633,13 @@ test('catalog-t01-strict-manifest-rejects-missing-extra-duplicate-refs', () => {
 });
 
 test('catalog-t01-resolve-all-five-route-tiers', () => {
-  const expected = [
+  const expected: readonly (readonly [string, string])[] = [
     ['explicit', 'explicit'],
     ['product_kind', 'product-kind'],
     ['product_default', 'product-default'],
     ['global_kind', 'global-kind'],
     ['global_default', 'global-default'],
-  ] as const;
+  ];
 
   const productId = projectIds(baseProject())[0]!;
 
@@ -743,7 +760,8 @@ test('catalog-t01-enforce-scope-and-class-checks', () => {
 
 test('catalog-t01-keep-resolved-route-level-team-digest-stable-on-restart', () => {
   const first = parsed();
-  const second = parsed(JSON.parse(JSON.stringify(makeInput())) as CatalogInput);
+  const secondInput: unknown = JSON.parse(JSON.stringify(makeInput()));
+  const second = parseExecutionCatalog(secondInput);
   const a = resolveExecutionRoute(routeInput(first));
   const b = resolveExecutionRoute(routeInput(second));
   expect([a.route_id, a.level, a.team_ref, a.route_digest]).toEqual([b.route_id, b.level, b.team_ref, b.route_digest]);
@@ -784,13 +802,23 @@ test('catalog-t01-preserve-obligations-across-intent-labels-flags', () => {
 
 test('catalog-t01-refuse-unknown-intent-and-legacy-team-fields', () => {
   const catalog = parsed();
-  expect(() => resolveExecutionRoute({ ...routeInput(catalog), intent: 'mystery' } as never)).toThrow(/intent/);
-  expect(() => resolveExecutionRoute({ ...routeInput(catalog), team: 'caller-team' } as never)).toThrow(
-    /unknown or legacy/,
-  );
-  expect(() => resolveExecutionRoute({ ...routeInput(catalog), team_id: 'caller-team' } as never)).toThrow(
-    /unknown or legacy/,
-  );
+  const invalidIntent = routeInput(catalog);
+
+  if (!Reflect.set(invalidIntent, 'intent', 'mystery')) throw new TypeError('Could not set malformed intent.');
+
+  expect(() => resolveExecutionRoute(invalidIntent)).toThrow(/intent/);
+
+  const legacyTeam = routeInput(catalog);
+
+  if (!Reflect.set(legacyTeam, 'team', 'caller-team')) throw new TypeError('Could not set legacy team field.');
+
+  expect(() => resolveExecutionRoute(legacyTeam)).toThrow(/unknown or legacy/);
+
+  const legacyTeamId = routeInput(catalog);
+
+  if (!Reflect.set(legacyTeamId, 'team_id', 'caller-team')) throw new TypeError('Could not set legacy team ID field.');
+
+  expect(() => resolveExecutionRoute(legacyTeamId)).toThrow(/unknown or legacy/);
 });
 
 test('catalog-t01-bind-five-schemas-in-sdk-standalone-and-package', () => {
@@ -802,13 +830,18 @@ test('catalog-t01-bind-five-schemas-in-sdk-standalone-and-package', () => {
     'test-plan.v1.schema.json',
   ];
 
-  const sourcePackage = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8')) as { files: string[] };
+  const sourcePackageValue: unknown = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+
+  if (!isPlainRecord(sourcePackageValue) || !Array.isArray(sourcePackageValue.files))
+    throw new TypeError('Agent package manifest must contain a file list.');
+
+  const sourcePackageFiles = sourcePackageValue.files;
   const sdk = sdkCompatibilityManifest({ root: packageRoot }).value;
   const standalone = standaloneBuildInputInventory(packageRoot);
 
   for (const name of names) {
-    expect(sourcePackage.files.filter((entry) => entry === `schemas/${name}`)).toHaveLength(1);
-    expect(sourcePackage.files.filter((entry) => entry === `dist/schemas/${name}`)).toHaveLength(1);
+    expect(sourcePackageFiles.filter((entry) => entry === `schemas/${name}`)).toHaveLength(1);
+    expect(sourcePackageFiles.filter((entry) => entry === `dist/schemas/${name}`)).toHaveLength(1);
     expect(sdk.files.filter((entry) => entry === `schemas/${name}`)).toHaveLength(1);
     expect(sdk.files.filter((entry) => entry === `dist/schemas/${name}`)).toHaveLength(1);
     expect(standalone.filter((entry) => entry === `schemas/${name}`)).toHaveLength(1);

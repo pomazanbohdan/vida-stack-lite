@@ -185,20 +185,29 @@ function parseCommittedRecipe(value: unknown, prepared: PreparedRelease): Commit
   const manifestAfter = value.manifest_after;
   const expected = value.expected_source_binding;
   requireRelease(
-    value.schema === 'VidaCommittedReleaseSource/v1' &&
-      value.operation_id === prepared.operation_id &&
-      typeof predecessor === 'string' &&
-      /^[a-z0-9][a-z0-9-]{0,95}$/.test(predecessor) &&
-      typeof commit === 'string' &&
-      /^[0-9a-f]{40}$/.test(commit) &&
-      value.version === prepared.version &&
-      value.manifest_path === manifestPath &&
-      typeof manifestBefore === 'string' &&
+    value.schema === 'VidaCommittedReleaseSource/v1' && value.operation_id === prepared.operation_id,
+    'committed release recipe binding differs',
+  );
+  requireRelease(
+    typeof predecessor === 'string' && /^[a-z0-9][a-z0-9-]{0,95}$/.test(predecessor),
+    'committed release recipe binding differs',
+  );
+  requireRelease(
+    typeof commit === 'string' && /^[0-9a-f]{40}$/.test(commit),
+    'committed release recipe binding differs',
+  );
+  requireRelease(
+    value.version === prepared.version && value.manifest_path === manifestPath,
+    'committed release recipe binding differs',
+  );
+  requireRelease(
+    typeof manifestBefore === 'string' &&
       typeof manifestAfter === 'string' &&
       typeof expected === 'string' &&
       /^[a-f0-9]{64}$/.test(expected),
     'committed release recipe binding differs',
   );
+
   const beforeBytes = decodeImage(manifestBefore);
   const afterBytes = decodeImage(manifestAfter);
   const beforeValue: unknown = JSON.parse(beforeBytes.toString('utf8'));
@@ -218,13 +227,13 @@ function parseCommittedRecipe(value: unknown, prepared: PreparedRelease): Commit
   return {
     schema: 'VidaCommittedReleaseSource/v1',
     operation_id: prepared.operation_id,
-    predecessor_operation_id: predecessor as string,
-    commit: commit as string,
+    predecessor_operation_id: predecessor,
+    commit,
     version: prepared.version,
     manifest_path: manifestPath,
-    manifest_before: manifestBefore as string,
-    manifest_after: manifestAfter as string,
-    expected_source_binding: expected as string,
+    manifest_before: manifestBefore,
+    manifest_after: manifestAfter,
+    expected_source_binding: expected,
   };
 }
 
@@ -443,7 +452,11 @@ function validateIntent(value: unknown): PreparationIntent {
             'current_source_binding',
             'pending_digest',
             'journal_digest',
-          ].every((key) => typeof witness[key] === 'string' && /^[a-f0-9]{64}$/.test(witness[key] as string)) &&
+          ].every((key) => {
+            const digest = witness[key];
+
+            return typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest);
+          }) &&
           Array.isArray(witness.requests) &&
           witness.requests.length === 2 &&
           witness.requests.every(

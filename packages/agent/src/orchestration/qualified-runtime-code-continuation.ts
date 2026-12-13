@@ -126,6 +126,7 @@ const receiptKeys = [
 const hash = /^[a-f0-9]{64}$/;
 const compareIdentifiers = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
 const same = (a: unknown, b: unknown) => canonicalJsonDigest(a) === canonicalJsonDigest(b);
+const identityKeys = ['repository_id', 'project_ids', 'integrations_digest', 'work_id'];
 
 function requireContinuation(value: unknown, message: string): asserts value {
   if (!value) throw new Error('qualified runtime code continuation: ' + message);
@@ -169,32 +170,34 @@ function paths(value: unknown): value is readonly string[] {
   );
 }
 
-export function validateQualifiedRuntimeCodeContinuationRequest(
+function assertQualifiedRuntimeCodeContinuationRequestValue(
   value: unknown,
-): QualifiedRuntimeCodeContinuationRequest {
+): asserts value is QualifiedRuntimeCodeContinuationRequest {
   exact(value, requestKeys);
-  const request = value as unknown as QualifiedRuntimeCodeContinuationRequest;
-  exact(request.identity, ['repository_id', 'project_ids', 'integrations_digest', 'work_id']);
+
+  const request = value,
+    identityValue = request.identity;
+
+  exact(identityValue, identityKeys);
+
+  const identity = identityValue,
+    projectIds = identity.project_ids;
+
   requireContinuation(
     request.schema === 'QualifiedRuntimeCodeContinuationRequest/v1' &&
       Number.isSafeInteger(request.attempt) &&
-      request.attempt > 0 &&
+      Number(request.attempt) > 0 &&
       Number.isSafeInteger(request.leaseGeneration) &&
-      request.leaseGeneration > 0 &&
+      Number(request.leaseGeneration) > 0 &&
       Number.isSafeInteger(request.expectedMaintenanceGeneration) &&
-      request.expectedMaintenanceGeneration >= 0 &&
+      Number(request.expectedMaintenanceGeneration) >= 0 &&
       version(request.expectedWork) &&
       version(request.expectedLedger) &&
       version(request.expectedJournal),
     'identity, schema or CAS invalid',
   );
   requireContinuation(
-    [
-      request.identity.repository_id,
-      request.identity.work_id,
-      request.nativeSessionHandle,
-      request.systemUpdateOperationId,
-    ].every(
+    [identity.repository_id, identity.work_id, request.nativeSessionHandle, request.systemUpdateOperationId].every(
       (item) =>
         typeof item === 'string' &&
         item.length > 0 &&
@@ -202,22 +205,22 @@ export function validateQualifiedRuntimeCodeContinuationRequest(
         item.trim() === item &&
         !/\p{Cc}/u.test(item),
     ) &&
-      Array.isArray(request.identity.project_ids) &&
-      request.identity.project_ids.length > 0 &&
-      request.identity.project_ids.every(
-        (item) =>
+      Array.isArray(projectIds) &&
+      projectIds.length > 0 &&
+      projectIds.every(
+        (item): item is string =>
           typeof item === 'string' &&
           item.length > 0 &&
           item.length <= 256 &&
           item.trim() === item &&
           !/\p{Cc}/u.test(item),
       ) &&
-      same(request.identity.project_ids, [...new Set(request.identity.project_ids)].sort(compareIdentifiers)),
+      same(projectIds, [...new Set(projectIds)].sort(compareIdentifiers)),
     'owner or identity invalid',
   );
   requireContinuation(
     [
-      request.identity.integrations_digest,
+      identity.integrations_digest,
       request.originalSourceScopeDigest,
       request.journalSourceScopeDigest,
       request.oldRuntimeCodeDigest,
@@ -249,8 +252,14 @@ export function validateQualifiedRuntimeCodeContinuationRequest(
     ),
     'native reference invalid',
   );
+}
 
-  return freezeJsonValue(request);
+export function validateQualifiedRuntimeCodeContinuationRequest(
+  value: unknown,
+): QualifiedRuntimeCodeContinuationRequest {
+  assertQualifiedRuntimeCodeContinuationRequestValue(value);
+
+  return freezeJsonValue(value);
 }
 
 export function validateQualifiedRuntimeCodePreparedPlanRefresh(
@@ -282,36 +291,46 @@ export function validateQualifiedRuntimeCodePreparedPlanRefresh(
   return after;
 }
 
-export function validateQualifiedRuntimeCodeEndpoints(
+function assertQualifiedRuntimeCodeEndpointProofValue(
   value: unknown,
   request: QualifiedRuntimeCodeContinuationRequest,
-): QualifiedRuntimeCodeEndpoints {
+): asserts value is QualifiedRuntimeCodeEndpoints {
   exact(value, ['oldRuntime', 'currentRuntime', 'systemUpdate', 'nativeSelfAttestationDigest']);
+
   exact(value.oldRuntime, ['codeDigest', 'codePaths', 'manifestRef', 'manifestDigest', 'installRef']);
+
   exact(value.currentRuntime, ['codeDigest', 'codePaths', 'manifestRef', 'manifestDigest', 'installRef']);
+
   exact(value.systemUpdate, ['ref', 'operationId']);
-  const proof = value as unknown as QualifiedRuntimeCodeEndpoints;
+
   requireContinuation(
-    same(proof.oldRuntime, {
+    same(value.oldRuntime, {
       codeDigest: request.oldRuntimeCodeDigest,
       codePaths: request.oldRuntimeCodePaths,
       manifestRef: request.oldManifestRef,
       manifestDigest: request.oldManifestDigest,
       installRef: request.oldInstallRef,
     }) &&
-      same(proof.currentRuntime, {
+      same(value.currentRuntime, {
         codeDigest: request.currentRuntimeCodeDigest,
         codePaths: request.currentRuntimeCodePaths,
         manifestRef: request.currentManifestRef,
         manifestDigest: request.currentManifestDigest,
         installRef: request.currentInstallRef,
       }) &&
-      same(proof.systemUpdate, { ref: request.systemUpdateRef, operationId: request.systemUpdateOperationId }) &&
-      proof.nativeSelfAttestationDigest === request.nativeSelfAttestationDigest,
+      same(value.systemUpdate, { ref: request.systemUpdateRef, operationId: request.systemUpdateOperationId }) &&
+      value.nativeSelfAttestationDigest === request.nativeSelfAttestationDigest,
     'native endpoint proof differs',
   );
+}
 
-  return freezeJsonValue(proof);
+export function validateQualifiedRuntimeCodeEndpoints(
+  value: unknown,
+  request: QualifiedRuntimeCodeContinuationRequest,
+): QualifiedRuntimeCodeEndpoints {
+  assertQualifiedRuntimeCodeEndpointProofValue(value, request);
+
+  return freezeJsonValue(value);
 }
 
 export function runtimeCodeContinuationProtectedWorkDigest(work: WorkState): string {
@@ -344,47 +363,55 @@ function qualifiedPriorRuntimeMatches(work: WorkState, request: QualifiedRuntime
   );
 }
 
-function assertQualifiedRuntimePriorWork(
-  receipt: QualifiedRuntimeCodeContinuationReceipt,
-  request: QualifiedRuntimeCodeContinuationRequest,
-): void {
-  if (!Object.hasOwn(receipt, 'prior_work')) return;
-  const prior = receipt.prior_work;
-  requireContinuation(validateWorkState(prior), 'qualified prior Work schema differs');
-  requireContinuation(
-    prior.revision === request.expectedWork.revision &&
-      canonicalJsonDigest(prior) === request.expectedWork.digest &&
-      runtimeCodeContinuationProtectedWorkDigest(prior) === receipt.protected_work_digest &&
-      qualifiedPriorRuntimeMatches(prior, request) &&
-      prior.execution.assignment_attempts.length > 0 &&
-      prior.execution.assignment_attempts.every((attempt) => ['completed', 'no_effect'].includes(attempt.status)),
-    'qualified prior Work custody or terminal history differs',
-  );
-}
-
-export function validateQualifiedRuntimeCodeContinuationReceipt(
+function assertQualifiedRuntimeCodeContinuationReceiptValue(
   value: unknown,
-): QualifiedRuntimeCodeContinuationReceipt {
+): asserts value is QualifiedRuntimeCodeContinuationReceipt {
   exact(value, qualifiedRuntimeReceiptKeys(value));
-  const receipt = value as unknown as QualifiedRuntimeCodeContinuationReceipt;
+  const receipt = value;
   const request = validateQualifiedRuntimeCodeContinuationRequest(receipt.request);
   validateQualifiedRuntimeCodeEndpoints(receipt.endpoint_proof, request);
-  assertQualifiedRuntimePriorWork(receipt, request);
+
+  if (Object.hasOwn(receipt, 'prior_work')) {
+    const priorValue = receipt.prior_work;
+
+    if (!validateWorkState(priorValue))
+      throw new Error('qualified runtime code continuation: qualified prior Work schema differs');
+
+    const prior = priorValue;
+    requireContinuation(
+      prior.revision === request.expectedWork.revision &&
+        canonicalJsonDigest(prior) === request.expectedWork.digest &&
+        runtimeCodeContinuationProtectedWorkDigest(prior) === receipt.protected_work_digest &&
+        qualifiedPriorRuntimeMatches(prior, request) &&
+        prior.execution.assignment_attempts.length > 0 &&
+        prior.execution.assignment_attempts.every((attempt) => ['completed', 'no_effect'].includes(attempt.status)),
+      'qualified prior Work custody or terminal history differs',
+    );
+  }
+
+  const workVersion = receipt.work_version;
+
   requireContinuation(
     receipt.schema === 'QualifiedRuntimeCodeContinuationReceipt/v1' &&
       receipt.request_digest === canonicalJsonDigest(request) &&
       typeof receipt.protected_work_digest === 'string' &&
       hash.test(receipt.protected_work_digest) &&
-      version(receipt.work_version) &&
-      receipt.work_version.revision === request.expectedWork.revision + 1 &&
+      version(workVersion) &&
+      workVersion.revision === request.expectedWork.revision + 1 &&
       receipt.status === 'adopted' &&
       receipt.rights_granted === false &&
       receipt.accepted_result === false &&
       receipt.runtime_acceptance === false,
     'receipt integrity or rights differ',
   );
+}
 
-  return freezeJsonValue(receipt);
+export function validateQualifiedRuntimeCodeContinuationReceipt(
+  value: unknown,
+): QualifiedRuntimeCodeContinuationReceipt {
+  assertQualifiedRuntimeCodeContinuationReceiptValue(value);
+
+  return freezeJsonValue(value);
 }
 
 /** Validate code-only history and expose the historical code to immutable receipt readers. */

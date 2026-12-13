@@ -1,4 +1,4 @@
-import Ajv2020 from 'ajv/dist/2020.js';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
 import runtimeSchema from '../../schemas/agent-runtime-config.v1.schema.json' with { type: 'json' };
 import componentsSchema from '../../schemas/project-configuration.v1.schema.json' with { type: 'json' };
@@ -23,6 +23,14 @@ import {
 const COMPONENT_REFERENCES = Object.freeze({ agents: 'agents.yaml', flows: 'flows.yaml' });
 
 type ComponentKey = keyof typeof PROJECT_CONFIGURATION_PATHS;
+
+const COMPONENT_KEYS: readonly ComponentKey[] = ['project', 'agents', 'flows'];
+
+interface ProjectConfigurationDocumentsCandidate {
+  readonly project: unknown;
+  readonly agents: unknown;
+  readonly flows: unknown;
+}
 
 type PartitionedField =
   | 'schema'
@@ -66,16 +74,18 @@ export interface ParsedProjectConfiguration extends ComposedProjectConfiguration
 /** Hash the bounded fixed inputs without parsing YAML, for a validated loader-cache lookup. */
 export function projectConfigurationInputDigest(inputs: unknown): string {
   const sources = snapshotRuntimeConfig(inputs);
-  const keys = Object.keys(PROJECT_CONFIGURATION_PATHS) as ComponentKey[];
 
-  if (!isPlainRecord(sources) || Object.keys(sources).length !== keys.length)
+  if (
+    Object.keys(PROJECT_CONFIGURATION_PATHS).length !== COMPONENT_KEYS.length ||
+    !isPlainRecord(sources) ||
+    Object.keys(sources).length !== COMPONENT_KEYS.length
+  )
     throw new RuntimeConfigError('Project configuration requires exactly project, agents and flows text inputs.');
-  const captured = sources as Record<ComponentKey, unknown>;
   const binding = new Bun.CryptoHasher('sha256').update('VidaProjectConfigurationInputs/v1\0');
   let bytes = 0;
 
-  for (const key of keys) {
-    const raw = captured[key];
+  for (const key of COMPONENT_KEYS) {
+    const raw = sources[key];
 
     if (typeof raw !== 'string') throw new RuntimeConfigError('Project configuration input must be UTF-8 text.');
     const size = Buffer.byteLength(raw, 'utf8');
@@ -91,17 +101,11 @@ export function projectConfigurationInputDigest(inputs: unknown): string {
   return binding.digest('hex');
 }
 
-type AjvConstructor = new (options: Record<string, unknown>) => {
-  addSchema(schema: object): unknown;
-  compile<T>(schema: object): ValidateFunction<T>;
-};
-
-const AjvConstructor = Ajv2020 as unknown as AjvConstructor;
 let componentValidator: ValidateFunction<ProjectConfiguration> | undefined;
 
 function validator(): ValidateFunction<ProjectConfiguration> {
   if (componentValidator === undefined) {
-    const ajv = new AjvConstructor({ strict: true, allErrors: false, ownProperties: true });
+    const ajv = new Ajv2020({ strict: true, allErrors: false, ownProperties: true });
     ajv.addSchema(runtimeSchema);
     componentValidator = ajv.compile<ProjectConfiguration>(componentsSchema);
   }
@@ -117,7 +121,7 @@ function compose(
   repositoryRoot?: string,
   source: RuntimeConfigurationSource = LEGACY_RUNTIME_CONFIGURATION_PATH,
 ): ComposedProjectConfiguration {
-  const documents = {
+  const documents: ProjectConfigurationDocumentsCandidate = {
     project: snapshotRuntimeConfig(project),
     agents: snapshotRuntimeConfig(agents),
     flows: snapshotRuntimeConfig(flows),
@@ -125,7 +129,7 @@ function compose(
 
   if (!validator()(documents))
     throw new RuntimeConfigError('Project configuration component schema is invalid; use a supported upgrade.');
-  const checkedDocuments = documents as ProjectConfiguration;
+  const checkedDocuments = documents;
 
   if (
     checkedDocuments.project.config_id !== checkedDocuments.agents.config_id ||
@@ -159,9 +163,12 @@ export function composeProjectConfigurationInputs(
   source: RuntimeConfigurationSource = LEGACY_RUNTIME_CONFIGURATION_PATH,
 ): ProjectConfigurationComposition {
   const sources = snapshotRuntimeConfig(inputs);
-  const keys = Object.keys(PROJECT_CONFIGURATION_PATHS) as ComponentKey[];
 
-  if (!isPlainRecord(sources) || Object.keys(sources).length !== keys.length)
+  if (
+    Object.keys(PROJECT_CONFIGURATION_PATHS).length !== COMPONENT_KEYS.length ||
+    !isPlainRecord(sources) ||
+    Object.keys(sources).length !== COMPONENT_KEYS.length
+  )
     throw new RuntimeConfigError('Project configuration requires exactly project, agents and flows text inputs.');
   const { project, agents, flows } = sources;
 

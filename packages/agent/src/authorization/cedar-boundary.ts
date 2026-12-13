@@ -52,21 +52,21 @@ function reject(conditions: readonly boolean[], message: string): void {
   });
 }
 
-export function validateCedarPolicySet(staticPolicies: string): {
+type CedarPolicySetValidation = {
   readonly valid: boolean;
   readonly diagnostics: readonly string[];
-} {
+};
+
+export function validateCedarPolicySet(staticPolicies: string): CedarPolicySetValidation {
   const parsed = checkParsePolicySet({ staticPolicies });
-  const failureResult = parsed as Extract<typeof parsed, { type: 'failure' }>;
 
-  const failure = (): { valid: boolean; diagnostics: readonly string[] } => ({
-    valid: false,
-    diagnostics: failureResult.errors.map((error) => error.message),
-  });
+  if (parsed.type === 'failure')
+    return {
+      valid: false,
+      diagnostics: parsed.errors.map((error) => error.message),
+    };
 
-  const success = (): { valid: boolean; diagnostics: readonly string[] } => ({ valid: true, diagnostics: [] });
-
-  return parsed.type === 'failure' ? failure() : success();
+  return { valid: true, diagnostics: [] };
 }
 
 type AuthorizationParameters = readonly [
@@ -93,45 +93,43 @@ function deniedByError(message: string): ProjectAuthorizationResult {
 const authorizationAttempt = Result.fromThrowable((parameters: AuthorizationParameters): ProjectAuthorizationResult => {
   const [input, identity, projectContext, trustedRepositoryRoot, staticPolicies, cedarSchema] = parameters;
   const request = validateAuthorizationRequest(input);
-  const identityFields = identity ?? ({} as Partial<TrustedProjectIdentity>);
-  const contextFields = projectContext ?? ({} as Partial<ProjectContext>);
 
   const identityValid = [
-    identityFields.schema === 'TrustedProjectIdentity/v1',
-    identityFields.source === 'authenticated-context',
+    identity?.schema === 'TrustedProjectIdentity/v1',
+    identity?.source === 'authenticated-context',
   ].every(Boolean);
 
   const bindingValid =
     projectContext !== undefined &&
-    (validateProjectContextBinding(projectContext!, requireAbsoluteRepositoryRoot(trustedRepositoryRoot)), true);
+    (validateProjectContextBinding(projectContext, requireAbsoluteRepositoryRoot(trustedRepositoryRoot)), true);
 
   const claimValid = [
-    contextFields.repository_id === request.tenant,
-    contextFields.repository_id === request.resourceTenant,
+    projectContext?.repository_id === request.tenant,
+    projectContext?.repository_id === request.resourceTenant,
     // The issued context validator proves these bindings and project_ids have identical membership.
-    contextFields.integration_bindings?.some((binding) => binding.project_id === request.project) === true,
-    contextFields.integration_bindings?.some((binding) => binding.project_id === request.resourceProject) === true,
-    request.registryHash === contextFields.registry_hash,
-    identityFields.registry_hash === contextFields.registry_hash,
+    projectContext?.integration_bindings?.some((binding) => binding.project_id === request.project) === true,
+    projectContext?.integration_bindings?.some((binding) => binding.project_id === request.resourceProject) === true,
+    request.registryHash === projectContext?.registry_hash,
+    identity?.registry_hash === projectContext?.registry_hash,
   ].every(Boolean);
 
   const operationValid = [request.action === 'read', request.operationHash !== undefined].some(Boolean);
 
   const identityClaimsValid = [
-    identityFields.principal === request.principal,
-    identityFields.role === request.role,
-    identityFields.tenant === request.tenant,
-    identityFields.project === request.project,
+    identity?.principal === request.principal,
+    identity?.role === request.role,
+    identity?.tenant === request.tenant,
+    identity?.project === request.project,
   ].every(Boolean);
 
   const valid = [identityValid, bindingValid, claimValid, operationValid, identityClaimsValid].every(Boolean);
 
-  const execute = (): ProjectAuthorizationResult => {
+  const execute = (validatedProjectContext: ProjectContext): ProjectAuthorizationResult => {
     const result: AuthorizationAnswer = isAuthorized({
       principal: { type: 'User', id: request.principal },
       action: { type: 'Action', id: request.action },
       resource: { type: 'Project', id: request.resourceProject },
-      context: { registry_hash: projectContext!.registry_hash },
+      context: { registry_hash: validatedProjectContext.registry_hash },
       schema: cedarSchema,
       validateRequest: true,
       policies: policySet(staticPolicies),
@@ -144,23 +142,16 @@ const authorizationAttempt = Result.fromThrowable((parameters: AuthorizationPara
       ],
     });
 
-    const successful = result.type !== 'failure';
-    const successResult = result as Extract<AuthorizationAnswer, { type: 'success' }>;
-    const allowed = [successful, successResult.response?.decision === 'allow'].every(Boolean);
     const decisionId = 'cedar-' + canonicalJsonDigest(request).slice(0, 24);
     const receipt = toAuthorizationReceipt(request, decisionId, new Date().toISOString());
-    const failureResult = result as Extract<AuthorizationAnswer, { type: 'failure' }>;
 
-    const diagnostics = [
-      () => failureResult.errors.map((error) => error.message),
-      () => successResult.response.diagnostics.reason,
-    ][Number(successful)]!();
+    if (result.type === 'failure') return deny(result.errors.map((error) => error.message));
 
-    if (!allowed) return deny(diagnostics);
+    if (result.response?.decision !== 'allow') return deny(result.response.diagnostics.reason);
 
     const authorization: ProjectAuthorizationResult = {
       decision: 'allow',
-      diagnostics: successResult.response.diagnostics.reason,
+      diagnostics: result.response.diagnostics.reason,
     };
 
     if (receipt !== undefined) Object.assign(authorization, { receipt });
@@ -168,9 +159,10 @@ const authorizationAttempt = Result.fromThrowable((parameters: AuthorizationPara
     return authorization;
   };
 
-  const factories = [() => deny(['authorization claims do not satisfy the configured project boundary']), execute];
+  if (!valid || projectContext === undefined)
+    return deny(['authorization claims do not satisfy the configured project boundary']);
 
-  return factories[Number(valid)]!();
+  return execute(projectContext);
 }, errorMessage);
 
 export function authorizeProject(

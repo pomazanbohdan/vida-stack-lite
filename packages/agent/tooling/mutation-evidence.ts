@@ -309,8 +309,12 @@ function suiteRoots(document: Record<string, unknown>): {
     root = roots[0];
     const values = entries(root.testsuite);
 
-    if (values.some((value) => !evidenceRecord(value))) throw new Error('JUnit child suite is malformed.');
-    suites = values as Record<string, unknown>[];
+    suites = [];
+
+    for (const value of values) {
+      if (!evidenceRecord(value)) throw new Error('JUnit child suite is malformed.');
+      suites.push(value);
+    }
   } else throw new Error('JUnit suite root is malformed.');
 
   if (!suites.length) throw new Error('JUnit report contains no test suites.');
@@ -322,15 +326,17 @@ function assertSelectedTestFiles(
   suites: Record<string, unknown>[],
   expectedTests: string[],
   allowIncompleteKilled = false,
-): boolean {
+) {
   const expected = new Set(expectedTests.map((file) => file.replaceAll('\\', '/').replace(/^\.\//u, '')));
 
-  const actual = suites.map((suite) => {
+  const boundSuites = suites.map((suite) => {
     if (!evidenceRecord(suite) || typeof suite['@_file'] !== 'string')
       throw new Error('JUnit test suite has no source file binding.');
 
-    return suite['@_file'].replaceAll('\\', '/').replace(/^\.\//u, '');
+    return { suite, suiteFile: suite['@_file'].replaceAll('\\', '/') };
   });
+
+  const actual = boundSuites.map(({ suiteFile }) => suiteFile.replace(/^\.\//u, ''));
 
   if (
     expected.size !== expectedTests.length ||
@@ -342,14 +348,16 @@ function assertSelectedTestFiles(
 
   if (!complete && !allowIncompleteKilled) throw new Error('JUnit suite files do not match the selected test files.');
 
-  return complete;
+  return { complete, boundSuites };
 }
 
-function countTopLevelSuites(suites: Record<string, unknown>[], observation: JUnitObservation) {
+function countTopLevelSuites(
+  suites: ReturnType<typeof assertSelectedTestFiles>['boundSuites'],
+  observation: JUnitObservation,
+) {
   const totals = emptyTotals();
 
-  for (const suite of suites) {
-    const suiteFile = (suite['@_file'] as string).replaceAll('\\', '/');
+  for (const { suite, suiteFile } of suites) {
     addTotals(totals, countSuite(suite, suiteFile, observation));
   }
 
@@ -395,12 +403,12 @@ function collectJUnitReport(
   allowIncomplete = false,
 ) {
   const { root, suites } = suiteRoots(document);
-  const completeSelectedFiles = assertSelectedTestFiles(suites, expectedTests, allowIncomplete);
-  const totals = countTopLevelSuites(suites, observation);
+  const selected = assertSelectedTestFiles(suites, expectedTests, allowIncomplete);
+  const totals = countTopLevelSuites(selected.boundSuites, observation);
 
   if (root !== suites[0] || root['@_name'] === 'bun test') assertCounters(root, totals);
 
-  return { totals, completeSelectedFiles };
+  return { totals, completeSelectedFiles: selected.complete };
 }
 
 function junitOutcomeFromDocument(
@@ -476,7 +484,7 @@ function bodyHookEvent(value: Record<string, unknown>): value is Extract<Mutatio
 
 function parseBodyEventLine(line: string, allowed: Set<string>, ids: Set<string>): MutationBodyEvent {
   if (!line) throw new Error('Mutation body receipt has an empty event line.');
-  const value = JSON.parse(line) as unknown;
+  const value: unknown = JSON.parse(line);
 
   if (!bodyEventHeader(value, allowed)) throw new Error('Mutation body receipt has an invalid test binding.');
 
@@ -534,7 +542,7 @@ export function nativeMutationActivationHitCount(
 
 function readJUnitDocument(xml: string): Record<string, unknown> {
   if (XMLValidator.validate(xml) !== true) throw new Error('JUnit XML is malformed.');
-  const document = parser.parse(xml) as unknown;
+  const document: unknown = parser.parse(xml);
 
   if (!evidenceRecord(document)) throw new Error('JUnit root is malformed.');
 
@@ -621,7 +629,7 @@ function moduleSpecifiers(source: string, file: string): string[] {
     return [];
   }
 
-  const tree = parse(source, { sourceType: 'unambiguous', plugins: typescriptSyntaxPlugins(file) }) as unknown;
+  const tree: unknown = parse(source, { sourceType: 'unambiguous', plugins: typescriptSyntaxPlugins(file) });
 
   return collectModuleSpecifiers(tree);
 }
@@ -999,8 +1007,10 @@ function sendTimeoutSignal(
   try {
     if (child.nativeGroup) return child.nativeGroup.signal(signal);
 
-    if (target === 'process-group') process.kill(-(pid as number), signal);
-    else child.kill(signal);
+    if (target === 'process-group') {
+      if (pid === null) throw new Error('Mutation process group has no safe process ID.');
+      process.kill(-pid, signal);
+    } else child.kill(signal);
 
     return { signal, target, outcome: 'sent' };
   } catch (error) {
@@ -1041,10 +1051,12 @@ async function escalateTimedOutChild(
   let processGroupGone = false;
   const groupCleanup = (ownedProcessGroup && process.platform !== 'win32') || Boolean(child.nativeGroup);
 
-  for (const [signal, waitMs] of [
+  const signals: readonly (readonly [NodeJS.Signals, number])[] = [
     ['SIGTERM', terminationGraceMs],
     ['SIGKILL', forceWaitMs],
-  ] as [NodeJS.Signals, number][]) {
+  ];
+
+  for (const [signal, waitMs] of signals) {
     if (observed.observed && !groupCleanup) break;
     const result = await signalAndObserveTimeout(child, signal, waitMs, ownedProcessGroup);
     attempts.push(result.attempt);

@@ -52,6 +52,71 @@ const secondProjectId = 'second';
 
 type PathProfileResolutionEntry = Parameters<typeof resolveProjectPathMembership>[0][number];
 
+type LstatSyncInterception = (path: fs.PathLike, options: fs.StatOptions | undefined) => void;
+
+type BigIntStatInterception = (path: fs.PathLike, options: fs.StatOptions | undefined, stats: fs.BigIntStats) => void;
+
+function interceptLstatSync(
+  originalStat: typeof fs.lstatSync,
+  interception?: LstatSyncInterception,
+  onBigIntStat?: BigIntStatInterception,
+): typeof fs.lstatSync {
+  function implementation(path: fs.PathLike): fs.Stats;
+  function implementation(
+    path: fs.PathLike,
+    options?: fs.StatOptions & {
+      bigint?: false | undefined;
+      throwIfNoEntry?: true | undefined;
+    },
+  ): fs.Stats;
+  function implementation(
+    path: fs.PathLike,
+    options: fs.StatOptions & {
+      bigint: true;
+      throwIfNoEntry?: true | undefined;
+    },
+  ): fs.BigIntStats;
+  function implementation(
+    path: fs.PathLike,
+    options: fs.StatOptions & {
+      bigint?: false | undefined;
+      throwIfNoEntry: false;
+    },
+  ): fs.Stats | undefined;
+  function implementation(
+    path: fs.PathLike,
+    options: fs.StatOptions & {
+      bigint: true;
+      throwIfNoEntry: false;
+    },
+  ): fs.BigIntStats | undefined;
+  function implementation(
+    path: fs.PathLike,
+    options: fs.StatOptions & {
+      throwIfNoEntry?: true | undefined;
+    },
+  ): fs.Stats | fs.BigIntStats;
+  function implementation(path: fs.PathLike, options?: fs.StatOptions): fs.Stats | fs.BigIntStats | undefined;
+  function implementation(path: fs.PathLike, options?: fs.StatOptions): ReturnType<typeof fs.lstatSync> {
+    interception?.(path, options);
+
+    if (options?.bigint === true) {
+      const observed =
+        options.throwIfNoEntry === false
+          ? originalStat(path, { ...options, bigint: true, throwIfNoEntry: false })
+          : originalStat(path, { ...options, bigint: true, throwIfNoEntry: true });
+
+      if (observed !== undefined) onBigIntStat?.(path, options, observed);
+
+      return observed;
+    }
+
+    return options === undefined ? originalStat(path) : originalStat(path, options);
+  }
+
+  return implementation;
+}
+
 let repositoryRoot: string;
 let config: AgentRuntimeConfig;
 let project: ProjectContext;
@@ -636,26 +701,14 @@ describe('project context path boundary', () => {
     const expectedIno = 9_007_199_254_740_993n;
     const originalStat = fs.lstatSync;
 
-    const stats = spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
-      const observed = originalStat(...args);
-
-      const isPathProfileRootStat =
-        args[0] === repositoryRoot &&
-        args[1] !== undefined &&
-        typeof args[1] === 'object' &&
-        Reflect.get(args[1], 'bigint') === true &&
-        Reflect.get(args[1], 'throwIfNoEntry') === false;
-
-      if (observed !== undefined && isPathProfileRootStat) {
-        const exact = Object.create(observed) as typeof observed;
-        Reflect.set(exact, 'dev', expectedDev);
-        Reflect.set(exact, 'ino', expectedIno);
-
-        return exact;
-      }
-
-      return observed;
-    }) as typeof fs.lstatSync);
+    const stats = spyOn(fs, 'lstatSync').mockImplementation(
+      interceptLstatSync(originalStat, undefined, (statPath, options, exact) => {
+        if (statPath === repositoryRoot && options?.bigint === true && options.throwIfNoEntry === false) {
+          exact.dev = expectedDev;
+          exact.ino = expectedIno;
+        }
+      }),
+    );
 
     try {
       const profile = resolvePathProfile(repositoryRoot, config, { processing_scope: 'whole_repository' });
@@ -806,19 +859,13 @@ describe('project context path boundary', () => {
 
     const originalStat = fs.lstatSync;
 
-    const stats = spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
-      const target = path.resolve(String(args[0]));
+    const stats = spyOn(fs, 'lstatSync').mockImplementation(
+      interceptLstatSync(originalStat, (statPath, options) => {
+        const target = path.resolve(String(statPath));
 
-      if (
-        targets.has(target) &&
-        args[1] !== null &&
-        typeof args[1] === 'object' &&
-        Reflect.get(args[1], 'bigint') === true
-      )
-        targets.set(target, (targets.get(target) ?? 0) + 1);
-
-      return originalStat(...args);
-    }) as typeof fs.lstatSync);
+        if (targets.has(target) && options?.bigint === true) targets.set(target, (targets.get(target) ?? 0) + 1);
+      }),
+    );
 
     try {
       expect(validateProjectContext(context, repositoryRoot)).toBe(context);
@@ -846,20 +893,20 @@ describe('project context path boundary', () => {
     const originalStat = fs.lstatSync;
     let changed = false;
 
-    const stats = spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
-      if (!changed && path.resolve(String(args[0])) === target) {
-        changed = true;
-        writeFileSync(
-          runtimeConfigPath,
-          JSON.stringify({
-            ...structuredClone(config),
-            control: { ...config.control, checkpoint_name: config.control.checkpoint_name + '-changed' },
-          }) + '\n',
-        );
-      }
-
-      return originalStat(...args);
-    }) as typeof fs.lstatSync);
+    const stats = spyOn(fs, 'lstatSync').mockImplementation(
+      interceptLstatSync(originalStat, (statPath) => {
+        if (!changed && path.resolve(String(statPath)) === target) {
+          changed = true;
+          writeFileSync(
+            runtimeConfigPath,
+            JSON.stringify({
+              ...structuredClone(config),
+              control: { ...config.control, checkpoint_name: config.control.checkpoint_name + '-changed' },
+            }) + '\n',
+          );
+        }
+      }),
+    );
 
     try {
       expect(() => validateProjectContext(project, repositoryRoot)).toThrow();
@@ -883,19 +930,16 @@ describe('project context path boundary', () => {
     const target = finalProfile.resolved_paths.project_root;
     const originalStat = fs.lstatSync;
 
-    const isTargetProfileStat = (args: Parameters<typeof fs.lstatSync>): boolean =>
-      path.resolve(String(args[0])) === target &&
-      args[1] !== null &&
-      typeof args[1] === 'object' &&
-      Reflect.get(args[1], 'bigint') === true;
+    const isTargetProfileStat = (statPath: fs.PathLike, options: fs.StatOptions | undefined): boolean =>
+      path.resolve(String(statPath)) === target && options?.bigint === true;
 
     let expectedTargetStats = 0;
 
-    const warmStats = spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
-      if (isTargetProfileStat(args)) expectedTargetStats += 1;
-
-      return originalStat(...args);
-    }) as typeof fs.lstatSync);
+    const warmStats = spyOn(fs, 'lstatSync').mockImplementation(
+      interceptLstatSync(originalStat, (statPath, options) => {
+        if (isTargetProfileStat(statPath, options)) expectedTargetStats += 1;
+      }),
+    );
 
     try {
       loadProjectSetContext(repositoryRoot, config, config.repository.repository_id, [secondProjectId, projectId]);
@@ -908,24 +952,24 @@ describe('project context path boundary', () => {
     let observedTargetStats = 0;
     let changed = false;
 
-    const stats = spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
-      if (isTargetProfileStat(args)) {
-        observedTargetStats += 1;
+    const stats = spyOn(fs, 'lstatSync').mockImplementation(
+      interceptLstatSync(originalStat, (statPath, options) => {
+        if (isTargetProfileStat(statPath, options)) {
+          observedTargetStats += 1;
 
-        if (!changed && observedTargetStats === expectedTargetStats) {
-          changed = true;
-          writeFileSync(
-            runtimeConfigPath,
-            JSON.stringify({
-              ...structuredClone(config),
-              control: { ...config.control, checkpoint_name: config.control.checkpoint_name + '-changed' },
-            }) + '\n',
-          );
+          if (!changed && observedTargetStats === expectedTargetStats) {
+            changed = true;
+            writeFileSync(
+              runtimeConfigPath,
+              JSON.stringify({
+                ...structuredClone(config),
+                control: { ...config.control, checkpoint_name: config.control.checkpoint_name + '-changed' },
+              }) + '\n',
+            );
+          }
         }
-      }
-
-      return originalStat(...args);
-    }) as typeof fs.lstatSync);
+      }),
+    );
 
     try {
       expect(() =>

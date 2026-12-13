@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, URL } from 'node:url';
 import { deriveWorkspaceId } from '../src/workspace-identity.js';
 import { loadRuntimeConfig } from '../src/config/runtime-config.js';
 import {
@@ -31,6 +31,138 @@ import { inspectClosedWorkspaceDatabaseImage } from '../src/config/project-upgra
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.js';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.js';
 import { expectRejection, rejectionReason } from './helpers/expect-rejection.ts';
+import { callWithUntrustedArguments } from './helpers/untrusted-call.ts';
+
+interface RepositoryFixture {
+  readonly root: string;
+  readonly workspaceId: string;
+}
+
+function spyOnNativeDatabaseMethod<Method extends 'close' | 'exec'>(method: Method) {
+  const spy = spyOn(Database.prototype, method);
+  const original = spy.getMockImplementation();
+
+  if (original === undefined) {
+    spy.mockRestore();
+    throw new Error('Native SQLite method unavailable for the test: ' + method);
+  }
+
+  return { spy, original };
+}
+
+function nativePathString(file: fs.PathLike): string | undefined {
+  if (file instanceof URL) return undefined;
+
+  if (Buffer.isBuffer(file)) return undefined;
+
+  return file;
+}
+
+function readSyncWithObserver(original: typeof fs.readSync, observe: (fd: number) => void): typeof fs.readSync {
+  return function readSync(
+    fd: number,
+    buffer: NodeJS.ArrayBufferView,
+    ...args: [options?: fs.ReadOptions | undefined] | [offset: number, length: number, position: number | bigint | null]
+  ) {
+    observe(fd);
+
+    if (args.length === 3) {
+      const [offset, length, position] = args;
+
+      return original(fd, buffer, offset, length, position);
+    }
+
+    return original(fd, buffer, ...args);
+  };
+}
+
+function lstatSyncWithIdentity(
+  original: typeof fs.lstatSync,
+  target: fs.PathLike,
+  expectedDev: bigint,
+  expectedIno: bigint,
+): typeof fs.lstatSync {
+  function lstatSync(file: fs.PathLike): fs.Stats;
+  function lstatSync(
+    file: fs.PathLike,
+    options?: fs.StatOptions & { bigint?: false | undefined; throwIfNoEntry?: true | undefined },
+  ): fs.Stats;
+  function lstatSync(
+    file: fs.PathLike,
+    options: fs.StatOptions & { bigint: true; throwIfNoEntry?: true | undefined },
+  ): fs.BigIntStats;
+  function lstatSync(
+    file: fs.PathLike,
+    options: fs.StatOptions & { bigint?: false | undefined; throwIfNoEntry: false },
+  ): fs.Stats | undefined;
+  function lstatSync(
+    file: fs.PathLike,
+    options: fs.StatOptions & { bigint: true; throwIfNoEntry: false },
+  ): fs.BigIntStats | undefined;
+  function lstatSync(
+    file: fs.PathLike,
+    options: fs.StatOptions & { throwIfNoEntry?: true | undefined },
+  ): fs.Stats | fs.BigIntStats;
+  function lstatSync(file: fs.PathLike, options?: fs.StatOptions): fs.Stats | fs.BigIntStats | undefined;
+  function lstatSync(file: fs.PathLike, options?: fs.StatOptions): fs.Stats | fs.BigIntStats | undefined {
+    const stats = original(file, options);
+
+    if (stats !== undefined && file === target && options?.bigint === true) {
+      Object.defineProperties(stats, {
+        dev: { configurable: true, enumerable: true, value: expectedDev, writable: true },
+        ino: { configurable: true, enumerable: true, value: expectedIno, writable: true },
+      });
+    }
+
+    return stats;
+  }
+
+  return lstatSync;
+}
+
+function nativeOpenFlagBits(flags: string | number): number | undefined {
+  if (!Number.isSafeInteger(flags)) return undefined;
+
+  return Number(flags);
+}
+
+async function rejectedError(operation: Promise<unknown>): Promise<Error> {
+  const reason = await rejectionReason(operation);
+
+  if (!(reason instanceof Error)) throw new Error('Expected the operation to reject with an Error.');
+
+  return reason;
+}
+
+function includesError(error: Error, target: Error): boolean {
+  return countError(error, target) > 0;
+}
+
+function countError(error: Error, target: Error): number {
+  if (error === target) return 1;
+
+  if (!(error instanceof AggregateError)) return 0;
+  const nestedErrors: unknown = Object.getOwnPropertyDescriptor(error, 'errors')?.value;
+
+  if (!Array.isArray(nestedErrors)) return 0;
+  const causes: readonly unknown[] = nestedErrors;
+  let count = 0;
+
+  for (const nested of causes) if (nested instanceof Error) count += countError(nested, target);
+
+  return count;
+}
+
+function includesExpiredMessage(error: Error): boolean {
+  if (/expired/u.test(error.message)) return true;
+
+  if (!(error instanceof AggregateError)) return false;
+  const nestedErrors: unknown = error.errors;
+
+  if (!Array.isArray(nestedErrors)) return false;
+
+  return nestedErrors.some((nested) => nested instanceof Error && includesExpiredMessage(nested));
+}
 
 test.each([
   ['missing', null, 'existing storage gate is unavailable'],
@@ -152,20 +284,23 @@ test('pre-open validation rejects thenables before constructing the source datab
   try {
     const target = path.join(fixture.root, '.vida', 'not-created.sqlite');
     let opened = false;
+
+    const open = (capture: (database: Database) => void) => {
+      opened = true;
+      const database = new Database(target, { create: true });
+      capture(database);
+
+      return database;
+    };
+
     expect(() =>
-      openDatabaseWithStorageAdmission(
+      callWithUntrustedArguments(openDatabaseWithStorageAdmission, [
         fixture.root,
         fixture.workspaceId,
         '.vida/not-created.sqlite',
-        (capture) => {
-          opened = true;
-          const db = new Database(target, { create: true });
-          capture(db);
-
-          return db;
-        },
-        (() => Promise.resolve()) as unknown as () => undefined,
-      ),
+        open,
+        () => Promise.resolve(),
+      ]),
     ).toThrow('pre-open validation must be synchronous');
     expect(opened).toBe(false);
     expect(fs.existsSync(target)).toBe(false);
@@ -234,11 +369,14 @@ test('storage sidecar observations avoid CAS writes and preserve retained conten
       const originalOpen = fs.openSync;
 
       const open = spyOn(fs, 'openSync').mockImplementation((file, flags, mode) => {
+        const filePath = nativePathString(file);
+        const flagBits = nativeOpenFlagBits(flags);
+
         if (
-          typeof file === 'string' &&
-          /\.sqlite-(?:wal|shm|journal)\.cas\.lock$/u.test(file) &&
-          typeof flags === 'number' &&
-          (flags & fs.constants.O_CREAT) !== 0
+          filePath !== undefined &&
+          /\.sqlite-(?:wal|shm|journal)\.cas\.lock$/u.test(filePath) &&
+          flagBits !== undefined &&
+          (flagBits & fs.constants.O_CREAT) !== 0
         )
           sidecarCasCreates++;
 
@@ -305,24 +443,13 @@ test('storage sidecar observations avoid CAS writes and preserve retained conten
         let injected = false;
 
         const read = spyOn(fs, 'readSync').mockImplementation(
-          new Proxy(originalRead, {
-            apply(nativeRead, receiver, args: unknown[]) {
-              const fd = args[0];
+          readSyncWithObserver(originalRead, (fd) => {
+            const actual = fs.fstatSync(fd, { bigint: true });
 
-              if (typeof fd !== 'number') throw new Error('Expected a native file descriptor.');
-              const actual = fs.fstatSync(fd, { bigint: true });
-
-              if (!injected && actual.dev === identity.dev && actual.ino === identity.ino) {
-                writeFileSync(sidecar, 'journal appeared during database read', { flag: 'wx' });
-                injected = true;
-              }
-
-              const count: unknown = Reflect.apply(nativeRead, receiver, args);
-
-              if (typeof count !== 'number') throw new Error('Native read did not return its byte count.');
-
-              return count;
-            },
+            if (!injected && actual.dev === identity.dev && actual.ino === identity.ino) {
+              writeFileSync(sidecar, 'journal appeared during database read', { flag: 'wx' });
+              injected = true;
+            }
           }),
         );
 
@@ -484,25 +611,9 @@ describe('fresh storage admission gate', () => {
     const expectedIno = 9_007_199_254_740_993n;
     const originalStat = fs.lstatSync;
 
-    const stats = spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
-      const observed = originalStat(...args);
-
-      if (
-        observed !== undefined &&
-        args[0] === file &&
-        args[1] !== undefined &&
-        typeof args[1] === 'object' &&
-        Reflect.get(args[1], 'bigint') === true
-      ) {
-        const exact = Object.create(observed) as typeof observed;
-        Reflect.set(exact, 'dev', expectedDev);
-        Reflect.set(exact, 'ino', expectedIno);
-
-        return exact;
-      }
-
-      return observed;
-    }) as typeof fs.lstatSync);
+    const stats = spyOn(fs, 'lstatSync').mockImplementation(
+      lstatSyncWithIdentity(originalStat, file, expectedDev, expectedIno),
+    );
 
     let passed = false;
 
@@ -582,8 +693,6 @@ describe('fresh storage admission gate', () => {
     const admission = acquireStorageReadAdmission(fixture.root, fixture.workspaceId, relative);
     const firstCloseError = new Error('injected reader close interruption');
     const secondCloseError = new Error('injected reader retry interruption');
-    // oxlint-disable-next-line typescript/unbound-method -- Forward only with the exact native receiver below.
-    const originalClose = Database.prototype.close;
     let gate: Database | undefined;
     let next: StorageReadAdmission | undefined;
     let closeAttempts = 0;
@@ -593,7 +702,8 @@ describe('fresh storage admission gate', () => {
     const cleanupErrors: unknown[] = [];
     // Interrupt before native close, to qualify cleanup custody rather than native I/O failure.
 
-    const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean) {
+    const { spy: closeSpy, original: originalClose } = spyOnNativeDatabaseMethod('close');
+    closeSpy.mockImplementation(function (this: Database, force?: boolean) {
       // oxlint-disable-next-line typescript/no-this-alias -- Capture the exact native handle for cleanup custody.
       gate ??= this;
 
@@ -673,8 +783,6 @@ describe('fresh storage admission gate', () => {
     let source: Database | undefined;
     const sourceCloseError = new Error('injected paired source close interruption');
     const gateCloseError = new Error('injected paired gate close interruption');
-    const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
-    const originalExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
     let gate: Database | undefined;
     let sourceCloseAttempts = 0;
     let gateCloseAttempts = 0;
@@ -688,7 +796,8 @@ describe('fresh storage admission gate', () => {
     const deferredBegins: Database[] = [];
     // Inject before Bun's native close call to exercise paired cleanup ordering and custody.
 
-    const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean) {
+    const { spy: closeSpy, original: originalClose } = spyOnNativeDatabaseMethod('close');
+    closeSpy.mockImplementation(function (this: Database, force?: boolean) {
       if (this === source) {
         sourceCloseAttempts += 1;
 
@@ -707,7 +816,7 @@ describe('fresh storage admission gate', () => {
         }
       }
 
-      const result = Reflect.apply(originalClose, this, [force]);
+      const result = originalClose.call(this, force);
 
       if (this === source) {
         sourceClosed = true;
@@ -722,14 +831,15 @@ describe('fresh storage admission gate', () => {
       return result;
     });
 
-    const execSpy = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql: string) {
+    const { spy: execSpy, original: originalExec } = spyOnNativeDatabaseMethod('exec');
+    execSpy.mockImplementation(function (this: Database, sql, ...bindings) {
       if (sql.trim().toUpperCase() === 'BEGIN DEFERRED') {
         // oxlint-disable-next-line typescript/no-this-alias -- Capture the exact admission handle at BEGIN DEFERRED.
         gate ??= this;
         deferredBegins.push(this);
       }
 
-      return originalExec.call(this, sql);
+      return originalExec.call(this, sql, ...bindings);
     });
 
     try {
@@ -862,11 +972,10 @@ describe('fresh storage admission gate', () => {
     const cleanupErrors: unknown[] = [];
     let passed = false;
 
-    const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
-    const originalExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
     // This fault is injected before the native close call; it tests handle custody, not a native I/O close fault.
 
-    const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean) {
+    const { spy: closeSpy, original: originalClose } = spyOnNativeDatabaseMethod('close');
+    closeSpy.mockImplementation(function (this: Database, force?: boolean) {
       if (armed) {
         // oxlint-disable-next-line typescript/no-this-alias -- Capture the exact owned native handle after arming.
         if (!gateHandle) gateHandle = this;
@@ -880,17 +989,18 @@ describe('fresh storage admission gate', () => {
         }
       }
 
-      const result = Reflect.apply(originalClose, this, [force]);
+      const result = originalClose.call(this, force);
 
       if (this === gateHandle) gateClosed = true;
 
       return result;
     });
 
-    const execSpy = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql: string) {
+    const { spy: execSpy, original: originalExec } = spyOnNativeDatabaseMethod('exec');
+    execSpy.mockImplementation(function (this: Database, sql, ...bindings) {
       if (sql.trim().toUpperCase() === 'BEGIN EXCLUSIVE') exclusiveBegins.push(this);
 
-      return originalExec.call(this, sql);
+      return originalExec.call(this, sql, ...bindings);
     });
 
     const verifyOwner = () => {
@@ -932,16 +1042,9 @@ describe('fresh storage admission gate', () => {
       const callbacksBeforeRetry = operationCalls;
       const retryAttempt = invoke(async () => {});
 
-      const retryReason = await retryAttempt.then(
-        () => undefined,
-        (error: unknown) => error,
-      );
+      const retryReason = await rejectedError(retryAttempt);
 
       await expectRejection(retryAttempt, /pending.*(?:close|cleanup)|(?:close|cleanup).*pending/u);
-
-      const includesError = (error: unknown, target: unknown): boolean =>
-        error === target ||
-        (error instanceof AggregateError && error.errors.some((nested) => includesError(nested, target)));
 
       expect(includesError(retryReason, secondCloseError)).toBe(true);
       expect(gateCloseAttempts).toBe(2);
@@ -1038,10 +1141,9 @@ describe('fresh storage admission gate', () => {
     let passed = false;
     let operationError: unknown;
     const cleanupErrors: unknown[] = [];
-    const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
-    const originalExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
 
-    const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean) {
+    const { spy: closeSpy, original: originalClose } = spyOnNativeDatabaseMethod('close');
+    closeSpy.mockImplementation(function (this: Database, force?: boolean) {
       if (this === source) {
         sourceCloseAttempts += 1;
 
@@ -1057,7 +1159,7 @@ describe('fresh storage admission gate', () => {
       }
 
       if (this === gate) gateCloseAttempts += 1;
-      const result = Reflect.apply(originalClose, this, [force]);
+      const result = originalClose.call(this, force);
 
       if (this === source) {
         sourceClosed = true;
@@ -1072,7 +1174,8 @@ describe('fresh storage admission gate', () => {
       return result;
     });
 
-    const execSpy = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql: string) {
+    const { spy: execSpy, original: originalExec } = spyOnNativeDatabaseMethod('exec');
+    execSpy.mockImplementation(function (this: Database, sql, ...bindings) {
       const normalized = sql.trim().toUpperCase();
 
       if (normalized === 'BEGIN EXCLUSIVE') {
@@ -1085,12 +1188,8 @@ describe('fresh storage admission gate', () => {
         sourceCloseOrder.push('gate-rollback');
       }
 
-      return Reflect.apply(originalExec, this, [sql]);
+      return originalExec.call(this, sql, ...bindings);
     });
-
-    const includesError = (error: unknown, target: unknown): boolean =>
-      error === target ||
-      (error instanceof AggregateError && error.errors.some((nested) => includesError(nested, target)));
 
     const invoke = () =>
       withExclusiveStorageAdmission(
@@ -1127,10 +1226,7 @@ describe('fresh storage admission gate', () => {
     try {
       const firstAttempt = invoke();
 
-      const firstError = await firstAttempt.then(
-        () => undefined,
-        (error: unknown) => error,
-      );
+      const firstError = await rejectedError(firstAttempt);
 
       expect(firstError).toBeDefined();
       expect(includesError(firstError, bodyError)).toBe(true);
@@ -1162,10 +1258,7 @@ describe('fresh storage admission gate', () => {
       const bodyCallsBeforeRetry = bodyCalls;
       const retryAttempt = invoke();
 
-      const retryError = await retryAttempt.then(
-        () => undefined,
-        (error: unknown) => error,
-      );
+      const retryError = await rejectedError(retryAttempt);
 
       await expectRejection(retryAttempt, /pending.*(?:close|cleanup)|(?:close|cleanup).*pending/u);
       expect(includesError(retryError, secondSourceCloseError)).toBe(true);
@@ -1253,10 +1346,9 @@ describe('fresh storage admission gate', () => {
     let passed = false;
     let bodyError: unknown;
     const cleanupErrors: unknown[] = [];
-    const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
-    const originalExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
 
-    const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean) {
+    const { spy: closeSpy, original: originalClose } = spyOnNativeDatabaseMethod('close');
+    closeSpy.mockImplementation(function (this: Database, force?: boolean) {
       const sourceAttempts = captured.includes(this) ? (sourceCloseAttempts.get(this) ?? 0) + 1 : 0;
 
       if (captured.includes(this)) sourceCloseAttempts.set(this, sourceAttempts);
@@ -1274,7 +1366,7 @@ describe('fresh storage admission gate', () => {
         }
       }
 
-      const result = Reflect.apply(originalClose, this, [force]);
+      const result = originalClose.call(this, force);
 
       if (captured.includes(this)) closed.add(this);
 
@@ -1287,19 +1379,16 @@ describe('fresh storage admission gate', () => {
       return result;
     });
 
-    const execSpy = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql: string) {
+    const { spy: execSpy, original: originalExec } = spyOnNativeDatabaseMethod('exec');
+    execSpy.mockImplementation(function (this: Database, sql, ...bindings) {
       const normalized = sql.trim().toUpperCase();
 
       if (normalized === 'BEGIN EXCLUSIVE') exclusiveBegins.push(this);
 
       if (this === exclusiveBegins[0] && normalized === 'ROLLBACK') closeOrder.push('gate-rollback');
 
-      return Reflect.apply(originalExec, this, [sql]);
+      return originalExec.call(this, sql, ...bindings);
     });
-
-    const includesError = (error: unknown, target: unknown): boolean =>
-      error === target ||
-      (error instanceof AggregateError && error.errors.some((nested) => includesError(nested, target)));
 
     const invoke = () =>
       withExclusiveStorageAdmission(
@@ -1328,10 +1417,7 @@ describe('fresh storage admission gate', () => {
     try {
       const firstAttempt = invoke();
 
-      const firstError = await firstAttempt.then(
-        () => undefined,
-        (error: unknown) => error,
-      );
+      const firstError = await rejectedError(firstAttempt);
 
       expect(includesError(firstError, sourceCloseError)).toBe(true);
       expect(captured).toHaveLength(2);
@@ -1351,10 +1437,7 @@ describe('fresh storage admission gate', () => {
       const bodyCallsBeforeRetry = bodyCalls;
       const secondAttempt = invoke();
 
-      const secondError = await secondAttempt.then(
-        () => undefined,
-        (error: unknown) => error,
-      );
+      const secondError = await rejectedError(secondAttempt);
 
       await expectRejection(secondAttempt, /pending.*(?:close|cleanup)|(?:close|cleanup).*pending/u);
       expect(includesError(secondError, gateCloseError)).toBe(true);
@@ -1441,10 +1524,9 @@ describe('fresh storage admission gate', () => {
     let passed = false;
     let unexpectedError: unknown;
     const cleanupErrors: unknown[] = [];
-    const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
-    const originalExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
 
-    const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean) {
+    const { spy: closeSpy, original: originalClose } = spyOnNativeDatabaseMethod('close');
+    closeSpy.mockImplementation(function (this: Database, force?: boolean) {
       if (this === source) {
         sourceCloseAttempts += 1;
 
@@ -1452,7 +1534,7 @@ describe('fresh storage admission gate', () => {
       }
 
       if (this === gate) gateCloseAttempts += 1;
-      const result = Reflect.apply(originalClose, this, [force]);
+      const result = originalClose.call(this, force);
 
       if (this === source) sourceClosed = true;
 
@@ -1461,28 +1543,15 @@ describe('fresh storage admission gate', () => {
       return result;
     });
 
-    const execSpy = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql: string) {
+    const { spy: execSpy, original: originalExec } = spyOnNativeDatabaseMethod('exec');
+    execSpy.mockImplementation(function (this: Database, sql, ...bindings) {
       if (sql.trim().toUpperCase() === 'BEGIN EXCLUSIVE') {
         exclusiveBegins.push(this);
         gate = exclusiveBegins[0];
       }
 
-      return Reflect.apply(originalExec, this, [sql]);
+      return originalExec.call(this, sql, ...bindings);
     });
-
-    const countError = (value: unknown, target: unknown): number => {
-      if (value === target) return 1;
-
-      if (!(value instanceof AggregateError)) return 0;
-      const errors: unknown = Object.getOwnPropertyDescriptor(value, 'errors')?.value;
-
-      if (!Array.isArray(errors)) return 0;
-      let count = 0;
-
-      for (const nested of errors as unknown[]) count += countError(nested, target);
-
-      return count;
-    };
 
     try {
       const attempt = withExclusiveStorageAdmission(
@@ -1510,10 +1579,7 @@ describe('fresh storage admission gate', () => {
         },
       );
 
-      const observedError = await attempt.then(
-        () => undefined,
-        (error: unknown) => error,
-      );
+      const observedError = await rejectedError(attempt);
 
       expect(observedError).toBe(bodyAndCloseError);
       expect(bodyAndCloseError.errors).toHaveLength(2);
@@ -1588,15 +1654,11 @@ describe('fresh storage admission gate', () => {
       let passed = false;
       let operationError: unknown;
       const cleanupErrors: unknown[] = [];
-      const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
-      const originalExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
       const closeOrder: string[] = [];
 
-      const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
-        this: Database,
-        force?: boolean,
-      ) {
-        const result = Reflect.apply(originalClose, this, [force]);
+      const { spy: closeSpy, original: originalClose } = spyOnNativeDatabaseMethod('close');
+      closeSpy.mockImplementation(function (this: Database, force?: boolean) {
+        const result = originalClose.call(this, force);
 
         if (this === source) {
           sourceClosed = true;
@@ -1611,7 +1673,8 @@ describe('fresh storage admission gate', () => {
         return result;
       });
 
-      const execSpy = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql: string) {
+      const { spy: execSpy, original: originalExec } = spyOnNativeDatabaseMethod('exec');
+      execSpy.mockImplementation(function (this: Database, sql, ...bindings) {
         const normalized = sql.trim().toUpperCase();
 
         if (normalized === 'BEGIN EXCLUSIVE') {
@@ -1621,7 +1684,7 @@ describe('fresh storage admission gate', () => {
 
         if (this === gate && normalized === 'ROLLBACK') closeOrder.push('gate-rollback');
 
-        return Reflect.apply(originalExec, this, [sql]);
+        return originalExec.call(this, sql, ...bindings);
       });
 
       try {
@@ -1647,7 +1710,7 @@ describe('fresh storage admission gate', () => {
           },
           async (proof) => {
             bodyCalls += 1;
-            expect(typeof proof.assertActive).toBe('function');
+            expect(proof.assertActive).toBeTypeOf('function');
 
             if (failurePoint === 'body') throw expectedError;
           },
@@ -1655,10 +1718,7 @@ describe('fresh storage admission gate', () => {
 
         await expectRejection(attempt, expectedError.message);
 
-        const observedReason = await attempt.then(
-          () => undefined,
-          (error: unknown) => error,
-        );
+        const observedReason = await rejectedError(attempt);
 
         expect(observedReason).toBe(expectedError);
         expect(source).toBeDefined();
@@ -1737,10 +1797,9 @@ describe('fresh storage admission gate', () => {
     let bodyError: unknown;
     let passed = false;
     const cleanupErrors: unknown[] = [];
-    const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
-    const originalExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
 
-    const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean) {
+    const { spy: closeSpy, original: originalClose } = spyOnNativeDatabaseMethod('close');
+    closeSpy.mockImplementation(function (this: Database, force?: boolean) {
       if (this === gate) gateCloseAttempts += 1;
 
       if (this === capturedSource) {
@@ -1749,7 +1808,7 @@ describe('fresh storage admission gate', () => {
         if (closeAttempts.length === 1) throw closeError;
       }
 
-      const result = Reflect.apply(originalClose, this, [force]);
+      const result = originalClose.call(this, force);
 
       if (this === gate) gateClosed = true;
 
@@ -1758,22 +1817,15 @@ describe('fresh storage admission gate', () => {
       return result;
     });
 
-    const execSpy = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql: string) {
+    const { spy: execSpy, original: originalExec } = spyOnNativeDatabaseMethod('exec');
+    execSpy.mockImplementation(function (this: Database, sql, ...bindings) {
       if (sql.trim().toUpperCase() === 'BEGIN EXCLUSIVE') {
         exclusiveBegins.push(this);
         gate = exclusiveBegins[0];
       }
 
-      return Reflect.apply(originalExec, this, [sql]);
+      return originalExec.call(this, sql, ...bindings);
     });
-
-    const includesError = (error: unknown, target: unknown): boolean =>
-      error === target ||
-      (error instanceof AggregateError && error.errors.some((nested) => includesError(nested, target)));
-
-    const includesExpiredMessage = (error: unknown): boolean =>
-      (error instanceof Error && /expired/u.test(error.message)) ||
-      (error instanceof AggregateError && error.errors.some(includesExpiredMessage));
 
     try {
       await withExclusiveStorageAdmission(
@@ -1802,6 +1854,10 @@ describe('fresh storage admission gate', () => {
       }
 
       expect(captureError).toBeDefined();
+
+      if (!(captureError instanceof Error))
+        throw new Error('Expected captured source admission to fail with an Error.');
+
       expect(includesExpiredMessage(captureError)).toBe(true);
       expect(includesError(captureError, closeError)).toBe(true);
       expect(capturedSource).toBeDefined();
@@ -1856,8 +1912,6 @@ describe('fresh storage admission gate', () => {
     const initial = acquireStorageReadAdmission(fixture.root, fixture.workspaceId, '.vida/unused.sqlite');
     initial.close();
     const closeError = new Error('injected gate inspection close interruption');
-    // oxlint-disable-next-line typescript/unbound-method -- Forward only with the exact native receiver below.
-    const originalClose = Database.prototype.close;
     let gate: Database | undefined;
     let closeAttempts = 0;
     let gateClosed = false;
@@ -1867,7 +1921,8 @@ describe('fresh storage admission gate', () => {
     let passed = false;
     // This controlled boundary fault does not claim to simulate a native SQLite I/O failure.
 
-    const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean) {
+    const { spy: closeSpy, original: originalClose } = spyOnNativeDatabaseMethod('close');
+    closeSpy.mockImplementation(function (this: Database, force?: boolean) {
       // oxlint-disable-next-line typescript/no-this-alias -- Capture the exact inspection handle for cleanup custody.
       if (!gate) gate = this;
 
@@ -1955,7 +2010,7 @@ describe('fresh storage admission gate', () => {
   });
 });
 
-function openRepositoryFixture(prefix: string): { readonly root: string; readonly workspaceId: string } {
+function openRepositoryFixture(prefix: string): RepositoryFixture {
   const root = mkdtempSync(path.join(tmpdir(), prefix));
 
   try {

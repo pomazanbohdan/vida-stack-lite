@@ -27,6 +27,10 @@ import type { WorkItemSelection } from '../src/config/runtime-config.ts';
 import { createSessionActionProjector } from '../src/orchestration/session-handoff.ts';
 import type { CorrectiveExecution } from '../src/orchestration/corrective-execution-contract.ts';
 
+function databasePrototypeMethod<Key extends 'close' | 'exec'>(key: Key): Database[Key] {
+  return Database.prototype[key];
+}
+
 type MutableScopeFixture = {
   schema: 'ScopedSourceSnapshot/v1';
   digest: string;
@@ -261,7 +265,7 @@ function fixture() {
 
   const snapshot = {
     runId,
-    status: 'suspended' as 'suspended' | 'unknown',
+    status: 'suspended',
     context: {
       input,
       'wave-0': {
@@ -375,8 +379,8 @@ test('retains unknown frontier validation with its admitted source close failure
       const sourceHandles: Database[] = [];
       const gateHandles: Database[] = [];
       let admissionWasLiveBeforeValidation = false;
-      const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
-      const originalExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
+      const originalClose = databasePrototypeMethod('close');
+      const originalExec = databasePrototypeMethod('exec');
 
       const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
         this: Database,
@@ -390,7 +394,7 @@ test('retains unknown frontier validation with its admitted source close failure
 
         if (this === gate) closeOrder.push('gate');
 
-        return Reflect.apply(originalClose, this, [force]);
+        return originalClose.call(this, force);
       });
 
       const execSpy = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql: string) {
@@ -401,7 +405,7 @@ test('retains unknown frontier validation with its admitted source close failure
           gate = gateHandles.at(-1);
         }
 
-        const result = Reflect.apply(originalExec, this, [sql]);
+        const result = originalExec.call(this, sql);
 
         if (path.resolve(this.filename) === databasePath && statement === 'PRAGMA busy_timeout=1000') {
           assertWorkspaceDatabaseAdmission(
@@ -538,8 +542,8 @@ test.each([
       }
 
       const beforeBytes = readFileSync(databasePath);
-      const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
-      const originalExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
+      const originalClose = databasePrototypeMethod('close');
+      const originalExec = databasePrototypeMethod('exec');
       const closedSources: Database[] = [];
       const closedGates: Database[] = [];
       const pairedGates: Database[] = [];
@@ -549,7 +553,7 @@ test.each([
       const execSpy = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql: string) {
         if (path.resolve(this.filename) === gatePath && sql === 'BEGIN DEFERRED') pairedGates.push(this);
 
-        return Reflect.apply(originalExec, this, [sql]);
+        return originalExec.call(this, sql);
       });
 
       const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
@@ -1032,27 +1036,52 @@ test('rejects adjacent large inode identities at the admitted snapshot close fen
     let matchingStats = 0;
     const originalStat = fs.lstatSync;
 
-    const stats = spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
-      const observed = originalStat(...args);
+    function interceptedLstatSync(pathValue: fs.PathLike): fs.Stats;
+    function interceptedLstatSync(
+      pathValue: fs.PathLike,
+      options?: fs.StatOptions & { bigint?: false | undefined; throwIfNoEntry?: true | undefined },
+    ): fs.Stats;
+    function interceptedLstatSync(
+      pathValue: fs.PathLike,
+      options: fs.StatOptions & { bigint: true; throwIfNoEntry?: true | undefined },
+    ): fs.BigIntStats;
+    function interceptedLstatSync(
+      pathValue: fs.PathLike,
+      options: fs.StatOptions & { bigint?: false | undefined; throwIfNoEntry: false },
+    ): fs.Stats | undefined;
+    function interceptedLstatSync(
+      pathValue: fs.PathLike,
+      options: fs.StatOptions & { bigint: true; throwIfNoEntry: false },
+    ): fs.BigIntStats | undefined;
+    function interceptedLstatSync(
+      pathValue: fs.PathLike,
+      options: fs.StatOptions & { throwIfNoEntry?: true | undefined },
+    ): fs.Stats | fs.BigIntStats;
+    function interceptedLstatSync(
+      pathValue: fs.PathLike,
+      options?: fs.StatOptions,
+    ): fs.Stats | fs.BigIntStats | undefined;
+    function interceptedLstatSync(
+      pathValue: fs.PathLike,
+      options?: fs.StatOptions,
+    ): fs.Stats | fs.BigIntStats | undefined {
+      const observed = originalStat(pathValue, options);
 
-      if (
-        observed !== undefined &&
-        args[0] === databasePath &&
-        args[1] !== undefined &&
-        typeof args[1] === 'object' &&
-        Reflect.get(args[1], 'bigint') === true
-      ) {
+      if (observed !== undefined && pathValue === databasePath && options?.bigint === true) {
         matchingStats += 1;
         const ino = matchingStats <= 2 ? originalIno : originalIno + 1n;
-        const exact = Object.create(observed) as typeof observed;
-        Reflect.set(exact, 'dev', expectedDev);
-        Reflect.set(exact, 'ino', ino);
+        const deviceUpdated = Reflect.set(observed, 'dev', expectedDev);
+        const inodeUpdated = Reflect.set(observed, 'ino', ino);
 
-        return exact;
+        if (!deviceUpdated || !inodeUpdated) throw new Error('unable to update the retained stat fixture identity');
+
+        return observed;
       }
 
       return observed;
-    }) as typeof fs.lstatSync);
+    }
+
+    const stats = spyOn(fs, 'lstatSync').mockImplementation(interceptedLstatSync);
 
     try {
       expect(() =>

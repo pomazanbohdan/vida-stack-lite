@@ -121,15 +121,10 @@ export type RunBunCoverageOptions = {
   }) => Promise<void>;
 };
 
-function freezeCopiedReviewValue(value: unknown): unknown {
-  if (Array.isArray(value)) return Object.freeze(value.map(freezeCopiedReviewValue));
-
+function freezeCopiedReviewValue<T>(value: T): T {
   if (typeof value === 'object' && value !== null) {
-    const copy: Record<string, unknown> = {};
-
-    for (const [key, member] of Object.entries(value)) copy[key] = freezeCopiedReviewValue(member);
-
-    return Object.freeze(copy);
+    for (const member of Object.values(value)) freezeCopiedReviewValue(member);
+    Object.freeze(value);
   }
 
   return value;
@@ -138,7 +133,13 @@ function freezeCopiedReviewValue(value: unknown): unknown {
 function freezeCopiedReviewMetadata(inputs: CoverageInputs): CoverageReviewMetadata {
   const { input_bytes: _privateCapture, ...metadata } = inputs;
 
-  return freezeCopiedReviewValue(metadata) as CoverageReviewMetadata;
+  return freezeCopiedReviewValue(structuredClone(metadata));
+}
+
+function freezeCopiedReviewConsumerConfiguration(
+  configuration: Awaited<ReturnType<typeof captureCoverageConsumerBinding>>,
+): DeepReadonly<Awaited<ReturnType<typeof captureCoverageConsumerBinding>>> {
+  return freezeCopiedReviewValue(structuredClone(configuration));
 }
 
 const mainRuntimeCoreShardSources = ['src/runtime-kernel.ts'] as const;
@@ -453,6 +454,26 @@ type ShardReportManifest = Pick<
   shard_invocations: CoverageShardInvocation[];
   shard_temporary_root: string;
 };
+
+function shardReportManifestForCollection(manifest: RunManifest): ShardReportManifest {
+  if (
+    manifest.schema !== 'VidaBunCoverageRun/v3' ||
+    manifest.coverage_plan === undefined ||
+    manifest.assignment_plan_sha256 === undefined ||
+    manifest.shard_invocations === undefined ||
+    manifest.shard_temporary_root === undefined
+  )
+    reportRejected('Coverage shard report manifest is incomplete.');
+
+  return {
+    ...manifest,
+    schema: 'VidaBunCoverageRun/v3',
+    coverage_plan: manifest.coverage_plan,
+    assignment_plan_sha256: manifest.assignment_plan_sha256,
+    shard_invocations: manifest.shard_invocations,
+    shard_temporary_root: manifest.shard_temporary_root,
+  };
+}
 
 /** Assemble accounted native receipts. The existing validator alone admits and merges counters. */
 export function collectCoverageShardReport(input: {
@@ -904,9 +925,7 @@ export function prepareCurrentCoverageShardLaunches(input: {
 
       if (input.consumerConfiguration)
         Object.assign(reviewInput, {
-          consumer_configuration: freezeCopiedReviewValue(input.consumerConfiguration) as DeepReadonly<
-            Awaited<ReturnType<typeof captureCoverageConsumerBinding>>
-          >,
+          consumer_configuration: freezeCopiedReviewConsumerConfiguration(input.consumerConfiguration),
         });
 
       envelope = input.reviewCurrentInputs(reviewInput);
@@ -983,16 +1002,16 @@ export async function superviseCoverageProducers(
 }
 
 function snapshotCoverageProducerLaunches(launches: readonly PreparedCoverageProducer[]): PreparedCoverageProducer[] {
-  if (!Array.isArray(launches) || launches.length < 1 || launches.length > 2)
-    throw new Error('Invalid coverage producer group size.');
+  assertCoverageProducerLaunchArray(launches);
+
+  if (launches.length < 1 || launches.length > 2) throw new Error('Invalid coverage producer group size.');
   const ids = new Set<string>();
   const prepared: PreparedCoverageProducer[] = [];
 
-  for (const value of launches as readonly unknown[]) {
-    if (!isPreparedCoverageProducer(value)) throw new Error('Invalid coverage producer launch descriptor.');
+  for (const value of launches) {
+    assertPreparedCoverageProducer(value);
     const launch = snapshotCoverageProducer(value);
-
-    if (!isPreparedCoverageProducer(launch)) throw new Error('Invalid coverage producer launch descriptor.');
+    assertPreparedCoverageProducer(launch);
 
     if (ids.has(launch.shard_id)) throw new Error('Invalid coverage producer launch descriptor.');
     ids.add(launch.shard_id);
@@ -1000,6 +1019,10 @@ function snapshotCoverageProducerLaunches(launches: readonly PreparedCoveragePro
   }
 
   return prepared;
+}
+
+function assertCoverageProducerLaunchArray(launches: readonly PreparedCoverageProducer[]): void {
+  if (!Array.isArray(launches)) throw new Error('Invalid coverage producer group size.');
 }
 
 function snapshotCoverageProducer(launch: PreparedCoverageProducer): PreparedCoverageProducer {
@@ -1020,30 +1043,27 @@ function snapshotCoverageProducer(launch: PreparedCoverageProducer): PreparedCov
   return snapshot;
 }
 
-function isPreparedCoverageProducer(value: unknown): value is PreparedCoverageProducer {
-  if (typeof value !== 'object' || value === null) return false;
-  const launch = value as PreparedCoverageProducer;
-
-  if (typeof launch.shard_id !== 'string' || !launch.shard_id) return false;
-
-  if (!Array.isArray(launch.args) || launch.args.some((arg) => typeof arg !== 'string')) return false;
-
-  if (typeof launch.cwd !== 'string' || !launch.cwd) return false;
-
-  return isCoverageProducerOptions(launch);
-}
-
-function isCoverageProducerOptions(launch: PreparedCoverageProducer): boolean {
-  if (!launch.env || typeof launch.env !== 'object') return false;
-
-  if (launch.log_fd !== undefined && (!Number.isSafeInteger(launch.log_fd) || launch.log_fd < 0)) return false;
-
-  return (
-    launch.maximum_duration_ms === undefined ||
-    (Number.isSafeInteger(launch.maximum_duration_ms) &&
-      launch.maximum_duration_ms > 0 &&
-      launch.maximum_duration_ms <= 300_000)
-  );
+function assertPreparedCoverageProducer(launch: PreparedCoverageProducer): void {
+  if (
+    launch === null ||
+    typeof launch !== 'object' ||
+    Array.isArray(launch) ||
+    typeof launch.shard_id !== 'string' ||
+    !launch.shard_id ||
+    !Array.isArray(launch.args) ||
+    launch.args.some((arg) => typeof arg !== 'string') ||
+    typeof launch.cwd !== 'string' ||
+    !launch.cwd ||
+    !launch.env ||
+    typeof launch.env !== 'object' ||
+    Array.isArray(launch.env) ||
+    (launch.log_fd !== undefined && (!Number.isSafeInteger(launch.log_fd) || launch.log_fd < 0)) ||
+    (launch.maximum_duration_ms !== undefined &&
+      (!Number.isSafeInteger(launch.maximum_duration_ms) ||
+        launch.maximum_duration_ms <= 0 ||
+        launch.maximum_duration_ms > 300_000))
+  )
+    throw new Error('Invalid coverage producer launch descriptor.');
 }
 
 function unattemptedCoverageProducer(
@@ -1921,8 +1941,10 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
 
     const manifestPath = path.join(runDirectory, 'manifest.json');
 
+    const shardInvocationEnvironment: NodeJS.ProcessEnv = {};
+
     const invocation = preparedShards
-      ? { args: [], env: {} as NodeJS.ProcessEnv, cwd: root }
+      ? { args: [], env: shardInvocationEnvironment, cwd: root }
       : bunTestInvocation(evidence.tests, manifest, manifestPath, reportDirectory);
 
     commandBudget.remaining();
@@ -2116,7 +2138,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       finalReport = collectCoverageShardReport({
         root,
         manifestPath,
-        manifest: manifest as ShardReportManifest,
+        manifest: shardReportManifestForCollection(manifest),
         group: shardGroup,
       });
 
@@ -2545,7 +2567,8 @@ function isCoverageAdapter(value: unknown): value is { runCoverage: () => unknow
     typeof value === 'object' &&
     value !== null &&
     !Array.isArray(value) &&
-    typeof Reflect.get(value, 'runCoverage') === 'function'
+    'runCoverage' in value &&
+    typeof value.runCoverage === 'function'
   );
 }
 
@@ -2553,7 +2576,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   if (process.argv.slice(2).includes('--published-baseline=b549951')) await runBunCoverage();
   else if (existsSync(path.resolve(root, '../../tooling/agent/run-coverage.ts'))) {
     const adapter = path.resolve(root, '../../tooling/agent/run-coverage.ts');
-    const adapterModule = (await import(pathToFileURL(adapter).href)) as unknown;
+    const adapterModule = await Promise.resolve<unknown>(import(pathToFileURL(adapter).href));
 
     if (!isCoverageAdapter(adapterModule)) throw new Error('Current coverage adapter entrypoint is missing.');
     await adapterModule.runCoverage();

@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, 
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import z from 'zod';
 import {
   assertCoverageSnapshotBytes,
   validateCoverageReport,
@@ -15,11 +16,149 @@ import { expectRejection } from './helpers/expect-rejection.ts';
 
 const packageRoot = fileURLToPath(new URL('../', import.meta.url));
 
-function testRecord(value: unknown, label: string): Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} is invalid.`);
+const jsonRecordSchema = z.record(z.string(), z.json());
 
-  return value as Record<string, unknown>;
-}
+const digestSchema = z.object({ path: z.string(), sha256: z.string() }).catchall(z.json());
+
+const executionScopeSchema = z.object({ kind: z.string() }).catchall(z.json());
+
+const digestListSchema = z.array(digestSchema);
+
+const processReceiptSchema = z
+  .object({
+    file: z.string(),
+    pid: z.number(),
+    shard_id: z.string(),
+    sha256: z.string(),
+  })
+  .catchall(z.json());
+
+const shardSchema = z
+  .object({
+    shard_id: z.string(),
+    status: z.number(),
+    signal: z.null(),
+    error: z.null(),
+    unknown: z.boolean(),
+  })
+  .catchall(z.json());
+
+const publishedFixtureSchema = z
+  .object({
+    schema: z.string(),
+    commit: z.string(),
+    directory: z.string(),
+    inputs: z.array(
+      z
+        .object({
+          path: z.string(),
+          mode: z.string(),
+          blob_oid: z.string(),
+          sha256: z.string(),
+        })
+        .catchall(z.json()),
+    ),
+  })
+  .catchall(z.json());
+
+const publishedReferenceSchema = z
+  .object({
+    schema: z.string(),
+    kind: z.string(),
+    suite_passed: z.boolean(),
+    quality_passed: z.boolean(),
+    failure_id: z.string(),
+    junit: z.object({ path: z.string(), sha256: z.string(), bytes: z.number() }).catchall(z.json()),
+    inventory: z.object({ process_file: z.string(), pid: z.number(), child_id: z.number() }).catchall(z.json()),
+  })
+  .catchall(z.json());
+
+const manifestSchema = z
+  .object({
+    schema: z.string(),
+    run_id: z.string(),
+    bun_version: z.string(),
+    runtime_executable_sha256: z.string(),
+    snapshot_directory: z.string(),
+    source_fingerprint: z.string(),
+    test_fingerprint: z.string(),
+    test_selection: jsonRecordSchema,
+    tool_fingerprint: z.string(),
+    sources: digestListSchema,
+    tests: z.array(z.string()),
+    test_inputs: digestListSchema,
+    tool_inputs: digestListSchema,
+    module_inputs: digestListSchema,
+    execution_scope: executionScopeSchema,
+    active_argv: z.array(z.string()),
+    source_maps: jsonRecordSchema,
+    instrumented_sources: z
+      .array(
+        z
+          .object({
+            path: z.string(),
+            source_sha256: z.string(),
+            artifact_path: z.string(),
+            artifact_sha256: z.string(),
+          })
+          .catchall(z.json()),
+      )
+      .optional(),
+  })
+  .catchall(z.json());
+
+const reportSchema = z
+  .object({
+    schema: z.string(),
+    run_id: z.string(),
+    manifest_path: z.string(),
+    manifest_sha256: z.string(),
+    runtime_executable_sha256: z.string(),
+    sources: digestListSchema,
+    tests: z.array(z.string()),
+    test_selection: jsonRecordSchema,
+    test_inputs: digestListSchema,
+    tool_inputs: digestListSchema,
+    module_inputs: digestListSchema,
+    source_fingerprint: z.string(),
+    test_fingerprint: z.string(),
+    tool_fingerprint: z.string(),
+    execution_scope: executionScopeSchema,
+    active_argv: z.array(z.string()),
+    source_maps: jsonRecordSchema,
+    shards: z.array(shardSchema),
+    processes: z.array(processReceiptSchema),
+    coverage: z.json(),
+    published_reference: publishedReferenceSchema.optional(),
+  })
+  .catchall(z.json());
+
+const childSchema = z
+  .object({
+    schema: z.string(),
+    run_id: z.string(),
+    shard_id: z.string(),
+    source_fingerprint: z.string(),
+    test_fingerprint: z.string(),
+    tool_fingerprint: z.string(),
+    runtime_executable_sha256: z.string(),
+    test_selection: jsonRecordSchema,
+    pid: z.number(),
+    sources: digestListSchema,
+    module_inputs: digestListSchema,
+    execution_scope: executionScopeSchema,
+    active_argv: z.array(z.string()),
+    preload_input: digestSchema,
+    external_module_inputs: z.array(z.json()),
+    loaded_inputs: digestListSchema,
+    coverage: z.json(),
+    published_fixture: publishedFixtureSchema.optional(),
+    loaded_fixture_inputs: z
+      .array(z.object({ path: z.string(), root_id: z.string(), sha256: z.string() }).catchall(z.json()))
+      .optional(),
+    fixture_children: z.json().optional(),
+  })
+  .catchall(z.json());
 
 function testSha256(value: string | Uint8Array): string {
   return createHash('sha256').update(value).digest('hex');
@@ -161,10 +300,10 @@ async function historicalBootstrapFixture(
   const fixture = await createSyntheticCoverageFixture();
 
   try {
-    const report = testRecord(fixture.report, 'Synthetic report');
-    const manifest = testRecord(fixture.manifest, 'Synthetic manifest');
-    const child = testRecord(fixture.child, 'Synthetic process');
-    const sources = report.sources as Array<{ path: string; sha256: string }>;
+    const report = reportSchema.parse(fixture.report);
+    const manifest = manifestSchema.parse(fixture.manifest);
+    const child = childSchema.parse(fixture.child);
+    const sources = report.sources;
     const fixtureBytes = new Map<string, Buffer>();
 
     for (const source of sources)
@@ -197,7 +336,7 @@ async function historicalBootstrapFixture(
       .map(([file, bytes]) => ({ path: file, sha256: testSha256(bytes) }))
       .sort((left, right) => left.path.localeCompare(right.path));
 
-    const originalTools = report.tool_inputs as Array<{ path: string; sha256: string }>;
+    const originalTools = report.tool_inputs;
     const evidenceTs = 'tooling/bun-coverage-evidence.ts';
     const evidenceMjs = 'tooling/bun-coverage-evidence.mjs';
     const tools = originalTools.filter((entry) => entry.path !== evidenceTs);
@@ -218,7 +357,7 @@ async function historicalBootstrapFixture(
     const runtimeBytes = readFileSync(process.execPath);
 
     const selection = {
-      ...testRecord(report.test_selection, 'Test selection'),
+      ...report.test_selection,
       mode: 'published-baseline-bun-native',
       tests: syntheticHistoricalTests,
       published_fixture: publishedFixture,
@@ -250,32 +389,32 @@ async function historicalBootstrapFixture(
     child.active_argv = activeArgv;
     child.module_inputs = modules;
     child.published_fixture = publishedFixture;
-    child.loaded_fixture_inputs = [...syntheticHistoricalTests, ...sources.map((entry) => entry.path)].map((file) => ({
-      path: file,
-      root_id: 'published_fixture',
-      sha256: publishedFixture.inputs.find((entry) => entry.path === file)?.sha256,
-    }));
+    child.loaded_fixture_inputs = [...syntheticHistoricalTests, ...sources.map((entry) => entry.path)].map((file) => {
+      const entry = publishedFixture.inputs.find((candidate) => candidate.path === file);
+
+      if (!entry) throw new Error(`Synthetic published fixture input is missing: ${file}`);
+
+      return { path: file, root_id: 'published_fixture', sha256: entry.sha256 };
+    });
     child.fixture_children = syntheticFixtureChildren(
-      String(report.run_id),
-      Number(child.pid),
+      report.run_id,
+      child.pid,
       fixtureRoot,
       publishedFixture.inputs,
       runtimeBytes,
     );
     // The historical receipt attests the original module filename, not a loose alias.
 
-    if (Array.isArray(child.loaded_inputs)) {
-      const loadedInputs = child.loaded_inputs.filter((entry) => {
-        const file = testRecord(entry, 'Loaded input').path;
+    const loadedInputs = child.loaded_inputs.filter((entry) => {
+      const file = entry.path;
 
-        return file !== evidenceTs && !String(file).startsWith('tests/');
-      });
+      return file !== evidenceTs && !file.startsWith('tests/');
+    });
 
-      for (const [file, bytes] of testInputBytes) loadedInputs.push({ path: file, sha256: testSha256(bytes) });
+    for (const [file, bytes] of testInputBytes) loadedInputs.push({ path: file, sha256: testSha256(bytes) });
 
-      if (options.includeLegacyProvider) loadedInputs.push({ path: evidenceMjs, sha256: legacyDigest });
-      child.loaded_inputs = loadedInputs;
-    }
+    if (options.includeLegacyProvider) loadedInputs.push({ path: evidenceMjs, sha256: legacyDigest });
+    child.loaded_inputs = loadedInputs;
 
     if (options.includeLegacyProvider) {
       const snapshotPath = path.join(fixture.snapshotDirectory, ...evidenceMjs.split('/'));
@@ -286,7 +425,7 @@ async function historicalBootstrapFixture(
     const junitBytes = syntheticHistoricalJunit();
     mkdirSync(path.dirname(junitAbsolute), { recursive: true });
     writeFileSync(junitAbsolute, junitBytes);
-    const receipt = (report.processes as Array<{ file: string; pid: number }>)[0];
+    const receipt = report.processes[0];
 
     if (!receipt) throw new Error('Synthetic process receipt is missing.');
     report.published_reference = {
@@ -298,17 +437,18 @@ async function historicalBootstrapFixture(
       junit: { path: junitRelative, sha256: testSha256(junitBytes), bytes: junitBytes.length },
       inventory: { process_file: receipt.file, pid: receipt.pid, child_id: 3 },
     };
-    const shards = report.shards as Array<Record<string, unknown>>;
+    const shards = report.shards;
 
     if (!shards[0]) throw new Error('Synthetic shard receipt is missing.');
     shards[0].status = 1;
     const manifestRelative = report.manifest_path;
-
-    if (typeof manifestRelative !== 'string') throw new Error('Synthetic manifest path is invalid.');
     const manifestFile = path.join(fixture.root, ...manifestRelative.split('/'));
     const manifestBytes = Buffer.from(JSON.stringify(manifest));
     writeFileSync(manifestFile, manifestBytes);
     report.manifest_sha256 = testSha256(manifestBytes);
+    Object.assign(fixture.report, report);
+    Object.assign(fixture.manifest, manifest);
+    Object.assign(fixture.child, child);
     const runtimePath = path.join(fixture.root, 'retained-runtime-fixture');
     writeFileSync(runtimePath, runtimeBytes);
     const reportBytes = fixture.rewriteChildAndReceiptHash(() => {});
@@ -625,13 +765,12 @@ test('synthetic historical selection rejects an unbound foreign same-basename bo
 
   try {
     const reportBytes = fixture.fixture.rewriteChildAndReceiptHash((child) => {
-      const childRecord = testRecord(child, 'Synthetic process');
-
-      if (!Array.isArray(childRecord.loaded_inputs)) throw new Error('Synthetic loaded inputs are missing.');
-      childRecord.loaded_inputs.push({
+      const loadedInputs = digestListSchema.parse(child.loaded_inputs);
+      loadedInputs.push({
         path: 'foreign/bun-coverage-evidence.mjs',
         sha256: 'f'.repeat(64),
       });
+      child.loaded_inputs = loadedInputs;
     });
 
     await expectRejection(

@@ -4,6 +4,8 @@ import * as fs from 'node:fs';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { z } from 'zod';
+import { isRecord } from '../src/contracts/forward-controller-values.js';
 import {
   closeNativeWorkspaceDatabase,
   finishWorkspaceDatabaseCloseAsync,
@@ -32,6 +34,8 @@ import {
 } from '../src/config/project-upgrade-storage.js';
 
 const testBudgetNs = 5_000_000_000n;
+const closeCallableSchema = z.function();
+const inodeSchema = z.bigint();
 
 interface ExistingDatabaseFixture {
   readonly root: string;
@@ -39,6 +43,56 @@ interface ExistingDatabaseFixture {
 }
 
 type FixtureCleanup = () => void;
+
+interface CapturableStorageAdmission {
+  readonly schema: 'VidaStorageReadAdmission/v1';
+  close(): void;
+}
+
+function isCapturableStorageAdmission(value: unknown): value is CapturableStorageAdmission {
+  return (
+    isRecord(value) &&
+    value.schema === 'VidaStorageReadAdmission/v1' &&
+    closeCallableSchema.safeParse(value.close).success
+  );
+}
+
+function withLstatSyncImplementation(
+  nativeStat: typeof fs.lstatSync,
+  inspect: (
+    file: fs.PathLike,
+    options: fs.StatOptions | undefined,
+    observed: fs.Stats | fs.BigIntStats | undefined,
+  ) => fs.Stats | fs.BigIntStats | undefined,
+): typeof fs.lstatSync {
+  function inspectedStat(file: fs.PathLike): fs.Stats;
+  function inspectedStat(
+    file: fs.PathLike,
+    options?: fs.StatOptions & { bigint?: false | undefined; throwIfNoEntry?: true | undefined },
+  ): fs.Stats;
+  function inspectedStat(
+    file: fs.PathLike,
+    options: fs.StatOptions & { bigint: true; throwIfNoEntry?: true | undefined },
+  ): fs.BigIntStats;
+  function inspectedStat(
+    file: fs.PathLike,
+    options: fs.StatOptions & { bigint?: false | undefined; throwIfNoEntry: false },
+  ): fs.Stats | undefined;
+  function inspectedStat(
+    file: fs.PathLike,
+    options: fs.StatOptions & { bigint: true; throwIfNoEntry: false },
+  ): fs.BigIntStats | undefined;
+  function inspectedStat(
+    file: fs.PathLike,
+    options: fs.StatOptions & { throwIfNoEntry?: true | undefined },
+  ): fs.Stats | fs.BigIntStats;
+  function inspectedStat(file: fs.PathLike, options?: fs.StatOptions): fs.Stats | fs.BigIntStats | undefined;
+  function inspectedStat(file: fs.PathLike, options?: fs.StatOptions): fs.Stats | fs.BigIntStats | undefined {
+    return inspect(file, options, nativeStat(file, options));
+  }
+
+  return inspectedStat;
+}
 
 function withExistingDatabaseFixture(
   prefix: string,
@@ -196,7 +250,10 @@ test('native sync close accumulator preserves each exact terminal outcome', () =
     } else {
       expect(result.threw).toBe(true);
       expect(result.error).toBeInstanceOf(AggregateError);
-      expect((result.error as AggregateError).errors).toEqual([bodyError, closeError]);
+
+      if (!(result.error instanceof AggregateError))
+        throw new Error('expected aggregate sync body and close failure', { cause: result.error });
+      expect(result.error.errors).toEqual([bodyError, closeError]);
       closeNativeWorkspaceDatabase(database);
     }
   }
@@ -257,7 +314,10 @@ test('native async close accumulator awaits work and preserves each exact termin
     } else {
       expect(result.threw).toBe(true);
       expect(result.error).toBeInstanceOf(AggregateError);
-      expect((result.error as AggregateError).errors).toEqual([bodyError, closeError]);
+
+      if (!(result.error instanceof AggregateError))
+        throw new Error('expected aggregate async body and close failure', { cause: result.error });
+      expect(result.error.errors).toEqual([bodyError, closeError]);
       closeNativeWorkspaceDatabase(database);
     }
   }
@@ -393,7 +453,10 @@ test('native async close-only and body-plus-close failures preserve exact causes
 
     if (bodyFails) {
       expect(outcome).toBeInstanceOf(AggregateError);
-      expect((outcome as AggregateError).errors).toEqual([undefined, closeError]);
+
+      if (!(outcome instanceof AggregateError))
+        throw new Error('expected aggregate undefined-body and close failure', { cause: outcome });
+      expect(outcome.errors).toEqual([undefined, closeError]);
     } else {
       expect(outcome).toBe(closeError);
     }
@@ -488,18 +551,24 @@ for (const failurePoint of ['schema', 'sentinel'] as const) {
             : 'VIDA upgrade storage: bootstrap sentinel belongs to another operation';
 
         const sourceCloseError = new Error(`injected ${failurePoint} inspection close interruption`);
-        const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
-        const originalExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
+        const closeSpy = spyOn(Database.prototype, 'close');
+        const originalClose = closeSpy.getMockImplementation();
+        const execSpy = spyOn(Database.prototype, 'exec');
+        const originalExec = execSpy.getMockImplementation();
+
+        if (!originalClose || !originalExec) {
+          execSpy.mockRestore();
+          closeSpy.mockRestore();
+          throw new Error('native SQLite close or exec implementation was unavailable');
+        }
+
         const sourceHandles: Database[] = [];
         const gateHandles: Database[] = [];
         let sourceCloseAttempts = 0;
         let closeSpyRestored = false;
         const failOnAttempt = failurePoint === 'schema' ? 2 : 1;
 
-        const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
-          this: Database,
-          force?: boolean,
-        ): void {
+        closeSpy.mockImplementation(function (this: Database, force?: boolean): void {
           if (path.resolve(this.filename) === fixture.file) {
             sourceHandles.push(this);
             sourceCloseAttempts += 1;
@@ -513,9 +582,11 @@ for (const failurePoint of ['schema', 'sentinel'] as const) {
           originalClose.call(this, force);
         });
 
-        const execSpy = spyOn(Database.prototype, 'exec').mockImplementation(function <
-          ParamsType extends SQLQueryBindings[],
-        >(this: Database, sql: string, ...bindings: ParamsType[]): Changes {
+        execSpy.mockImplementation(function <ParamsType extends SQLQueryBindings[]>(
+          this: Database,
+          sql: string,
+          ...bindings: ParamsType[]
+        ): Changes {
           if (
             path.resolve(this.filename) === path.join(fixture.root, '.vida/storage-admission.v1.sqlite') &&
             sql.trim().toUpperCase() === 'BEGIN DEFERRED'
@@ -631,12 +702,19 @@ test('reusing one admission cannot replace its existing source connection owner'
     const workspaceId = 'a'.repeat(64);
     const admission = acquireStorageReadAdmission(fixture.root, workspaceId, relative);
     const source = openExistingWorkspaceDatabaseWithAdmission(fixture.root, relative, admission, false);
-    const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
+    const closeSpy = spyOn(Database.prototype, 'close');
+    const originalClose = closeSpy.getMockImplementation();
+
+    if (!originalClose) {
+      closeSpy.mockRestore();
+      throw new Error('native SQLite close implementation was unavailable');
+    }
+
     let sourceCloseAttempts = 0;
     let sourceClosed = false;
     let pairedCloseCompleted = false;
 
-    const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean) {
+    closeSpy.mockImplementation(function (this: Database, force?: boolean) {
       if (this === source) sourceCloseAttempts += 1;
       const result = originalClose.call(this, force);
 
@@ -682,57 +760,64 @@ test('fresh factory closes its acquired gate when the pre-open identity guard fa
 
     if (process.platform === 'win32') {
       // Bun's open SQLite handle prevents a physical rename on Windows.
-      const nativeStat = fs.lstatSync;
+      const statSpy = spyOn(fs, 'lstatSync');
+      const nativeStat = statSpy.getMockImplementation();
 
-      const statSpy = spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
-        const observed = nativeStat(...args);
+      if (!nativeStat) {
+        statSpy.mockRestore();
+        throw new Error('native filesystem stat implementation was unavailable');
+      }
 
-        if (gateReplaced && args[0] === gatePath && observed && typeof observed.ino === 'bigint')
-          return Object.assign(observed, { ino: observed.ino + 1n });
+      statSpy.mockImplementation(
+        withLstatSyncImplementation(nativeStat, (file, _options, observed) => {
+          if (!gateReplaced || file !== gatePath || observed === undefined) return observed;
+          const inode = inodeSchema.safeParse(observed.ino);
 
-        return observed;
-      }) as typeof fs.lstatSync);
+          return inode.success ? Object.assign(observed, { ino: inode.data + 1n }) : observed;
+        }),
+      );
 
       addCleanup(() => statSpy.mockRestore());
     }
 
-    const nativeFreeze = Reflect.get(Object, 'freeze') as <T>(value: T) => Readonly<T>;
-    const nativeExec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
-    const nativeClose = Reflect.get(Database.prototype, 'close') as (this: Database, force?: boolean) => void;
+    const freezeSpy = spyOn(Object, 'freeze');
+    const nativeFreeze = freezeSpy.getMockImplementation();
+    const execSpy = spyOn(Database.prototype, 'exec');
+    const nativeExec = execSpy.getMockImplementation();
+    const closeSpy = spyOn(Database.prototype, 'close');
+    const nativeClose = closeSpy.getMockImplementation();
 
-    const execSpy = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql: string) {
+    if (!nativeFreeze || !nativeExec || !nativeClose) {
+      closeSpy.mockRestore();
+      execSpy.mockRestore();
+      freezeSpy.mockRestore();
+      throw new Error('native freeze, exec or close implementation was unavailable');
+    }
+
+    execSpy.mockImplementation(function (this: Database, sql: string) {
       if (sql.trim().toUpperCase() === 'BEGIN DEFERRED') gateReceivers.push(this);
 
       return nativeExec.call(this, sql);
     });
 
-    const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
-      this: Database,
-      force?: boolean,
-    ): void {
+    closeSpy.mockImplementation(function (this: Database, force?: boolean): void {
       if (this === gateReceivers[0]) gateCloseAttempts += 1;
 
       return nativeClose.call(this, force);
     });
 
-    const freezeSpy = spyOn(Object, 'freeze').mockImplementation(<T>(value: T): Readonly<T> => {
+    freezeSpy.mockImplementation(<T>(value: T): Readonly<T> => {
       const frozen = nativeFreeze(value);
-      const actualAdmission: unknown = frozen;
 
-      if (typeof actualAdmission === 'object' && actualAdmission !== null && 'schema' in actualAdmission) {
-        const schema: unknown = Reflect.get(actualAdmission, 'schema');
-        const savedClose: unknown = Reflect.get(actualAdmission, 'close');
+      if (isCapturableStorageAdmission(frozen)) {
+        closeCapturedAdmission = () => {
+          frozen.close();
+        };
 
-        if (schema === 'VidaStorageReadAdmission/v1' && typeof savedClose === 'function') {
-          closeCapturedAdmission = () => {
-            Reflect.apply(savedClose, actualAdmission, []);
-          };
-
-          if (process.platform === 'win32') gateReplaced = true;
-          else {
-            renameSync(gatePath, displacedGatePath);
-            writeFileSync(gatePath, '', { flag: 'wx' });
-          }
+        if (process.platform === 'win32') gateReplaced = true;
+        else {
+          renameSync(gatePath, displacedGatePath);
+          writeFileSync(gatePath, '', { flag: 'wx' });
         }
       }
 
@@ -773,14 +858,20 @@ test('capture failure retains the exact native handle until shared retry closes 
     const captureError = new Error('injected capture interruption');
     const firstCloseError = new Error('injected first native close-boundary interruption');
     const secondCloseError = new Error('injected second native close-boundary interruption');
-    // oxlint-disable-next-line typescript/unbound-method -- Forward only with the exact native receiver below.
-    const originalClose = Database.prototype.close;
     let captured: Database | undefined;
     let closeAttempts = 0;
     let closed = false;
     // This interrupts before native close; it tests cleanup custody, not native I/O close failure.
 
-    const closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean) {
+    const closeSpy = spyOn(Database.prototype, 'close');
+    const originalClose = closeSpy.getMockImplementation();
+
+    if (!originalClose) {
+      closeSpy.mockRestore();
+      throw new Error('native SQLite close implementation was unavailable');
+    }
+
+    closeSpy.mockImplementation(function (this: Database, force?: boolean) {
       if (this === captured) {
         closeAttempts += 1;
 
@@ -881,27 +972,22 @@ test('raw open preserves exact large stat identities from the native stat bounda
   withExistingDatabaseFixture('workspace-db-large-stat-identity-', (fixture, addCleanup) => {
     const expectedDev = 9_007_199_254_740_992n;
     const expectedIno = 9_007_199_254_740_993n;
-    const originalStat = fs.lstatSync;
+    const stats = spyOn(fs, 'lstatSync');
+    const originalStat = stats.getMockImplementation();
 
-    const stats = spyOn(fs, 'lstatSync').mockImplementation(((...args: Parameters<typeof fs.lstatSync>) => {
-      const observed = originalStat(...args);
+    if (!originalStat) {
+      stats.mockRestore();
+      throw new Error('native filesystem stat implementation was unavailable');
+    }
 
-      if (
-        observed !== undefined &&
-        args[0] === fixture.file &&
-        args[1] !== undefined &&
-        typeof args[1] === 'object' &&
-        Reflect.get(args[1], 'bigint') === true
-      ) {
-        const exact = Object.create(observed) as typeof observed;
-        Reflect.set(exact, 'dev', expectedDev);
-        Reflect.set(exact, 'ino', expectedIno);
+    stats.mockImplementation(
+      withLstatSyncImplementation(originalStat, (file, options, observed) => {
+        if (observed !== undefined && file === fixture.file && options?.bigint === true)
+          return Object.assign(observed, { dev: expectedDev, ino: expectedIno });
 
-        return exact;
-      }
-
-      return observed;
-    }) as typeof fs.lstatSync);
+        return observed;
+      }),
+    );
 
     let database: Database | undefined;
 

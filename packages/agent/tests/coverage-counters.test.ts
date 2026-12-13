@@ -18,9 +18,10 @@ function freshCoverage() {
   return structuredClone(expected);
 }
 
-function firstKey(map: Record<string, unknown>, label: string): string {
+function firstKey<T>(map: Readonly<Record<string, T>>, label: string): string {
   const key = Object.keys(map)[0];
-  assert.ok(key, `fixture must contain a ${label}`);
+
+  if (key === undefined) throw new Error(`fixture must contain a ${label}`);
 
   return key;
 }
@@ -29,8 +30,9 @@ test('Istanbul validator accepts complete maps and structurally valid one-sided 
   const complete = freshCoverage();
   const branchId = firstKey(complete.branchMap, 'branch');
   const branch = complete.branchMap[branchId];
-  assert.ok(typeof branch === 'object' && branch !== null && 'locations' in branch);
-  assert.equal((branch as { locations: unknown[] }).locations.length, 2);
+  assert.ok(branch instanceof Object && 'locations' in branch);
+  assert.ok(Array.isArray(branch.locations));
+  assert.equal(branch.locations.length, 2);
   complete.b[branchId] = [1, 1];
   assert.doesNotThrow(() => validateIstanbulFileCoverage(file, complete, expected));
 
@@ -95,8 +97,8 @@ test('Istanbul validator rejects branch counter arrays with the wrong arm cardin
   assert.throws(() => validateIstanbulFileCoverage(file, coverage, expected));
 
   const nonArray = freshCoverage();
-  (nonArray.b as Record<string, unknown>)[branchId] = null;
-  assert.throws(() => validateIstanbulFileCoverage(file, nonArray, expected));
+  const invalidNonArray = { ...nonArray, b: { ...nonArray.b, [branchId]: null } };
+  assert.throws(() => validateIstanbulFileCoverage(file, invalidNonArray, expected));
 });
 
 test('Istanbul validator rejects malformed statement counters without coercion', () => {
@@ -104,8 +106,8 @@ test('Istanbul validator rejects malformed statement counters without coercion',
   const malformed: unknown[] = ['1', 0.5, -1, Number.MAX_SAFE_INTEGER + 1, [1], null];
 
   for (const value of malformed) {
-    const coverage = freshCoverage();
-    (coverage.s as Record<string, unknown>)[statementId] = value;
+    const sourceCoverage = freshCoverage();
+    const coverage = { ...sourceCoverage, s: { ...sourceCoverage.s, [statementId]: value } };
     assert.throws(() => validateIstanbulFileCoverage(file, coverage, expected));
   }
 });
@@ -115,8 +117,8 @@ test('Istanbul validator rejects malformed, sparse branch arm counters', () => {
   const malformed: unknown[] = ['1', 0.5, -1, Number.MAX_SAFE_INTEGER + 1, [1], null];
 
   for (const value of malformed) {
-    const coverage = freshCoverage();
-    (coverage.b as Record<string, unknown>)[branchId] = [value, 0];
+    const sourceCoverage = freshCoverage();
+    const coverage = { ...sourceCoverage, b: { ...sourceCoverage.b, [branchId]: [value, 0] } };
     assert.throws(() => validateIstanbulFileCoverage(file, coverage, expected));
   }
 

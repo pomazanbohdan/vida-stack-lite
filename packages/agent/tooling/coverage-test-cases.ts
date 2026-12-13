@@ -164,6 +164,18 @@ function natural(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
+function unknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+function mutationOutcome(value: unknown): value is MutationJUnitCase['outcome'] {
+  return value === 'passed' || value === 'skipped' || value === 'failed' || value === 'error';
+}
+
+function caseSite(value: unknown, testFile: string, sites: ReadonlyMap<number, string>): value is number | null {
+  return value === null || (natural(value) && sites.get(value) === testFile);
+}
+
 function location(value: unknown): value is CaseLocation {
   return (
     isRecord(value) &&
@@ -194,51 +206,67 @@ export function readCoverageTestCases(
     !/^[A-Za-z0-9_-]+$/u.test(runId) ||
     !isRecord(value) ||
     !sha256(value.manifest_sha256) ||
-    !Array.isArray(value.junit) ||
+    !unknownArray(value.junit) ||
     !value.junit.length ||
-    !Array.isArray(value.files) ||
+    !unknownArray(value.files) ||
     !value.files.length ||
-    !Array.isArray(value.cases)
+    !unknownArray(value.cases)
   )
     throw new Error('Invalid retained coverage test case results.');
   const reportPrefix = 'coverage/bun-unified/diagnostics/runs/' + runId + '/';
   const paths = new Set<string>();
+  const junit: InputDigest[] = [];
 
-  for (const junit of value.junit as unknown[]) {
+  for (const entry of value.junit) {
     if (
-      !digest(junit) ||
-      !junit.path.startsWith(reportPrefix) ||
-      !junit.path.endsWith('/suite.junit.xml') ||
-      paths.has(junit.path)
+      !digest(entry) ||
+      !entry.path.startsWith(reportPrefix) ||
+      !entry.path.endsWith('/suite.junit.xml') ||
+      paths.has(entry.path)
     )
       throw new Error('Coverage test results have a foreign JUnit binding.');
-    paths.add(junit.path);
+    paths.add(entry.path);
+    junit.push(entry);
   }
 
   const files = new Map<string, string>();
   const sites = new Map<number, string>();
+  const capturedFiles: CoverageTestCases['files'] = [];
 
-  for (const file of value.files as unknown[]) {
-    if (!isRecord(file) || !digest(file) || files.has(file.path) || !Array.isArray(file.sites))
+  for (const file of value.files) {
+    if (!isRecord(file) || !digest(file) || files.has(file.path) || !unknownArray(file.sites))
       throw new Error('Invalid captured test file binding.');
     files.set(file.path, file.sha256);
+    const capturedSites: CaseLocation[] = [];
 
-    for (const site of file.sites as unknown[]) {
+    for (const site of file.sites) {
       if (!location(site) || sites.has(site.id)) throw new Error('Invalid captured test AST site.');
       sites.set(site.id, file.path);
+      capturedSites.push(site);
     }
+
+    capturedFiles.push({ ...file, sites: capturedSites });
   }
 
-  for (const observed of value.cases as unknown[]) {
+  const cases: CoverageTestCases['cases'] = [];
+
+  for (const observed of value.cases) {
+    if (!isRecord(observed)) throw new Error('Coverage test result does not bind to its captured file.');
+    const testFile = observed.test_file;
+    const name = observed.name;
+    const outcome = observed.outcome;
+    const site = observed.site;
+
     if (
-      !isRecord(observed) ||
-      typeof observed.test_file !== 'string' ||
-      !files.has(observed.test_file) ||
-      typeof observed.name !== 'string' ||
-      !['passed', 'skipped', 'failed', 'error'].some((status) => observed.outcome === status) ||
-      (observed.site !== null && (!natural(observed.site) || sites.get(observed.site) !== observed.test_file))
+      typeof testFile !== 'string' ||
+      !files.has(testFile) ||
+      typeof name !== 'string' ||
+      !mutationOutcome(outcome) ||
+      !caseSite(site, testFile, sites)
     )
       throw new Error('Coverage test result does not bind to its captured file.');
+
+    cases.push({ ...observed, test_file: testFile, name, outcome, site });
   }
 
   if (report) {
@@ -246,8 +274,8 @@ export function readCoverageTestCases(
 
     if (
       report.manifest_sha256 !== value.manifest_sha256 ||
-      !Array.isArray(report.tests) ||
-      !(report.tests as unknown[]).every(
+      !unknownArray(report.tests) ||
+      !report.tests.every(
         (test) => digest(test) && observed.get(test.path) === test.sha256 && observed.delete(test.path),
       ) ||
       observed.size
@@ -255,5 +283,13 @@ export function readCoverageTestCases(
       throw new Error('Coverage test results differ from the diagnostic input binding.');
   }
 
-  return value as CoverageTestCases;
+  const result: CoverageTestCases = {
+    ...value,
+    manifest_sha256: value.manifest_sha256,
+    junit,
+    files: capturedFiles,
+    cases,
+  };
+
+  return result;
 }

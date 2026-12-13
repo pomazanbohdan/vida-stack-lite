@@ -203,9 +203,7 @@ function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
 
   if (value !== null && typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>).sort(([left], [right]) =>
-      left.localeCompare(right),
-    );
+    const entries: [string, unknown][] = Object.entries(value).sort(([left], [right]) => left.localeCompare(right));
 
     return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(',')}}`;
   }
@@ -379,19 +377,23 @@ function captureBinding(input: LocalWorkItemBinding): ReturnType<typeof validate
 
 function captureRequest(operation: Journal['operation'], input: unknown): LocalWorkItemRequest {
   if (operation === 'create') {
-    const { description, parent_id, provider_refs, ...required } = createRequestSchema.parse(structuredClone(input));
-
-    return {
-      ...required,
-      ...(description !== undefined && { description }),
-      ...(parent_id !== undefined && { parent_id }),
-      ...(provider_refs !== undefined && { provider_refs }),
-    };
+    return normalizeCreateRequest(createRequestSchema.parse(structuredClone(input)));
   }
 
   if (operation === 'reclassify') return reclassifyRequestSchema.parse(structuredClone(input));
 
   return reparentRequestSchema.parse(structuredClone(input));
+}
+
+function normalizeCreateRequest(parsed: z.infer<typeof createRequestSchema>): CreateLocalWorkItemRequest {
+  const { description, parent_id, provider_refs, ...required } = parsed;
+
+  return {
+    ...required,
+    ...(description !== undefined && { description }),
+    ...(parent_id !== undefined && { parent_id }),
+    ...(provider_refs !== undefined && { provider_refs }),
+  };
 }
 
 function belongsToWorkItemStore(binding: LocalWorkItemBinding, item: LocalWorkItemRecord): boolean {
@@ -691,7 +693,7 @@ function matchesJournalPostimage(binding: LocalWorkItemBinding, journal: Journal
   if (item.internal_id !== journal.item_id || !belongsToWorkItemStore(binding, item)) return false;
 
   if (journal.operation === 'create') {
-    const request = journal.request as CreateLocalWorkItemRequest;
+    const request = normalizeCreateRequest(createRequestSchema.parse(journal.request));
 
     return (
       journal.before_hash === null &&
@@ -700,9 +702,12 @@ function matchesJournalPostimage(binding: LocalWorkItemBinding, journal: Journal
     );
   }
 
-  return (
-    journal.before_hash !== null && matchesMutationPostimage(binding, journal.request as WorkItemMutationRequest, item)
-  );
+  if (journal.before_hash === null) return false;
+
+  if (journal.operation === 'reclassify')
+    return matchesMutationPostimage(binding, reclassifyRequestSchema.parse(journal.request), item);
+
+  return matchesMutationPostimage(binding, reparentRequestSchema.parse(journal.request), item);
 }
 
 function matchesMutationFrom(
@@ -712,7 +717,11 @@ function matchesMutationFrom(
   next: LocalWorkItemRecord,
 ): boolean {
   if (journal.operation === 'create') return false;
-  const request = journal.request as WorkItemMutationRequest;
+
+  const request =
+    journal.operation === 'reclassify'
+      ? reclassifyRequestSchema.parse(journal.request)
+      : reparentRequestSchema.parse(journal.request);
 
   return (
     request.internal_id === prior.internal_id &&
@@ -1488,7 +1497,7 @@ async function applyOperation(
 
 export function createLocalWorkItem(binding: LocalWorkItemBinding, request: unknown): Promise<LocalWorkItemOutcome> {
   return applyOperation(binding, 'create', request, (capturedBinding, inventory, number, captured, policy) => {
-    const requested = captured as CreateLocalWorkItemRequest;
+    const requested = normalizeCreateRequest(createRequestSchema.parse(captured));
 
     if (!Number.isSafeInteger(number) || number <= 0 || number === Number.MAX_SAFE_INTEGER)
       throw new RangeError('product work item number exhausted');
@@ -1512,7 +1521,7 @@ export function reclassifyLocalWorkItem(
   request: unknown,
 ): Promise<LocalWorkItemOutcome> {
   return applyOperation(binding, 'reclassify', request, (capturedBinding, inventory, _number, captured, policy) => {
-    const requested = captured as ReclassifyLocalWorkItemRequest;
+    const requested = reclassifyRequestSchema.parse(captured);
     const prior = inventory.byId.get(requested.internal_id);
 
     if (!prior) throw new TypeError('work item does not exist');
@@ -1537,7 +1546,7 @@ export function reclassifyLocalWorkItem(
 
 export function reparentLocalWorkItem(binding: LocalWorkItemBinding, request: unknown): Promise<LocalWorkItemOutcome> {
   return applyOperation(binding, 'reparent', request, (capturedBinding, inventory, _number, captured, policy) => {
-    const requested = captured as ReparentLocalWorkItemRequest;
+    const requested = reparentRequestSchema.parse(captured);
     const prior = inventory.byId.get(requested.internal_id);
 
     if (!prior) throw new TypeError('work item does not exist');

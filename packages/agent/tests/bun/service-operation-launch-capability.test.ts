@@ -43,6 +43,16 @@ interface LegacyReleaseAdapter {
   claimReleaseWorker(root: string, operation: string, pid: number): Promise<unknown>;
 }
 
+type ServiceOperationProof = Awaited<ReturnType<Parameters<typeof reconcileServiceOperationCustody>[7]>>;
+
+function withRuntimeField<Target extends object, Value>(target: Target, key: PropertyKey, value: Value): void {
+  Object.defineProperty(target, key, { configurable: true, enumerable: true, value, writable: true });
+}
+
+function member<Target extends object, Key extends keyof Target>(target: Target, key: Key): Target[Key] {
+  return target[key];
+}
+
 function isLegacyReleaseAdapter(value: unknown): value is LegacyReleaseAdapter {
   return (
     typeof value === 'object' &&
@@ -836,6 +846,9 @@ describe('private service launch capability', () => {
         [undefined, 'Service operation launch capability is invalid.'],
         [otherCapability, 'worker does not match the exact one-shot launch reservation'],
       ] as const) {
+        const capabilityInput = { value: reservation.child_capability };
+        withRuntimeField(capabilityInput, 'value', attemptedCapability);
+
         expect(() =>
           claimReservedServiceOperationLaunch(
             fixture.database,
@@ -844,7 +857,7 @@ describe('private service launch capability', () => {
             operationId,
             requestDigest,
             pid,
-            attemptedCapability as string,
+            capabilityInput.value,
           ),
         ).toThrow(expectedFailure);
 
@@ -1345,6 +1358,9 @@ test('an unresolved receipt keeps its diagnostic and persists UNKNOWN custody', 
         'c'.repeat(64),
       ),
     );
+    const unresolvedProof: ServiceOperationProof = { phase: 'prepared', evidence_digest: 'e'.repeat(64) };
+    withRuntimeField(unresolvedProof, 'phase', 'unknown');
+
     await expectRejection(
       reconcileServiceOperationCustody(
         fixture.database,
@@ -1354,7 +1370,7 @@ test('an unresolved receipt keeps its diagnostic and persists UNKNOWN custody', 
         'release-pack-worker',
         operationId,
         requestDigest,
-        () => ({ phase: 'unknown', evidence_digest: 'e'.repeat(64) }) as never,
+        () => unresolvedProof,
       ),
       'Service operation custody: existing operation receipt is unresolved',
     );
@@ -1544,7 +1560,7 @@ test('an active child paired lease denies exclusive reconciliation without chang
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
     );
 
-    const nativeExec = Reflect.get(Database.prototype, 'exec') as Database['exec'];
+    const nativeExec = member(Database.prototype, 'exec');
     const gatePath = path.join(fixture.root, '.vida', storageAdmission.STORAGE_ADMISSION_GATE_FILE);
     let exclusiveAttempts = 0;
     let immediateTimeouts = 0;
@@ -2054,14 +2070,18 @@ test('an exact prepared image can be reserved again with a fresh revision and ca
 });
 
 test('closing a non-live handle is rejected before reading its custody', () => {
-  for (const value of [null, undefined, 0, false, '', () => undefined, {}]) {
-    expect(() =>
-      closeServiceOperationCustody(
-        value as unknown as Parameters<typeof closeServiceOperationCustody>[0],
-        'prepared',
-        null,
-      ),
-    ).toThrow('Service operation custody: live operation handle is required');
+  const database = new Database(':memory:');
+
+  try {
+    for (const value of [null, undefined, 0, false, '', () => undefined, {}]) {
+      const input = { handle: { database } } satisfies { handle: Parameters<typeof closeServiceOperationCustody>[0] };
+      withRuntimeField(input, 'handle', value);
+      expect(() => closeServiceOperationCustody(input.handle, 'prepared', null)).toThrow(
+        'Service operation custody: live operation handle is required',
+      );
+    }
+  } finally {
+    database.close();
   }
 });
 

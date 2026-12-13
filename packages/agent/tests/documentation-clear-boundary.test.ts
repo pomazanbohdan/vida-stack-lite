@@ -1,3 +1,4 @@
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import { configuredTestContext } from './configured-context.ts';
 import { describe, expect, test } from 'bun:test';
 import path from 'node:path';
@@ -16,8 +17,13 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as runtime from '../src/index.ts';
+import documentationClearCheckpointSchema from '../schemas/documentation-clear-checkpoint.v1.schema.json' with { type: 'json' };
 import type { DocumentationClearCheckpoint, DocumentationClearInput } from '../src/documentation/clear.ts';
-import { documentationRelativePath, validateDocumentationPolicy } from '../src/documentation/policy.ts';
+import {
+  documentationRelativePath,
+  validateDocumentationPolicy,
+  type DocumentationPolicy,
+} from '../src/documentation/policy.ts';
 import { expectAsyncReturned, expectReturned } from './helpers/expect-rejection.ts';
 import { prepareAuditedPolicyTransition } from './helpers/documentation-policy-cycle.ts';
 import { runReconcileArtifacts } from '../bin/reconcile-artifacts.ts';
@@ -31,6 +37,11 @@ test('public CLEAR verifies an authorized map after an audited policy transition
 
 const packageRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const { repositoryRoot, config, context } = configuredTestContext();
+
+const validateDocumentationClearCheckpointFixture = new Ajv2020({
+  strict: true,
+  allErrors: true,
+}).compile<DocumentationClearCheckpoint>(documentationClearCheckpointSchema);
 
 const clearFixtureSourceText: Readonly<
   Record<'AGENTS.md' | 'AGENT.sidecar.md' | 'agent-runtime.config.v1.yaml', string>
@@ -127,64 +138,19 @@ function documentationClearFixture(
   };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function isUnknownArray(value: unknown): value is unknown[] {
-  return Array.isArray(value);
-}
-
-function isDocumentHash(value: unknown): value is DocumentationClearCheckpoint['documents'][number] {
-  return (
-    isRecord(value) &&
-    typeof value.path === 'string' &&
-    typeof value.sha256 === 'string' &&
-    typeof value.size === 'number'
-  );
-}
-
-function isDocumentationClearCheckpoint(value: unknown): value is DocumentationClearCheckpoint {
-  if (!isRecord(value)) return false;
-
-  const stringFields = [
-    'clear_id',
-    'work_id',
-    'source_revision',
-    'repository_id',
-    'project_id',
-    'project_context_digest',
-    'config_digest',
-    'scope_digest',
-    'policy_id',
-    'policy_path',
-    'policy_digest',
-    'inventory_digest',
-    'created_at',
-    'digest',
-  ];
-
-  return (
-    value.schema === 'DocumentationClearCheckpoint/v1' &&
-    stringFields.every((field) => typeof value[field] === 'string') &&
-    isUnknownArray(value.documents) &&
-    value.documents.every(isDocumentHash) &&
-    (value.baseline_path === null || typeof value.baseline_path === 'string') &&
-    (value.baseline_digest === null || typeof value.baseline_digest === 'string') &&
-    (value.phase === 'baseline' || value.phase === 'closeout') &&
-    (value.status === 'pass' || value.status === 'blocked' || value.status === 'not_required') &&
-    typeof value.required === 'boolean' &&
-    isUnknownArray(value.gaps) &&
-    value.gaps.every((gap) => typeof gap === 'string')
-  );
-}
-
 function readCheckpoint(filename: string): DocumentationClearCheckpoint {
   const value: unknown = JSON.parse(readFileSync(filename, 'utf8'));
 
-  if (!isDocumentationClearCheckpoint(value)) throw new Error('CLEAR checkpoint fixture has an invalid shape.');
+  if (!validateDocumentationClearCheckpointFixture(value))
+    throw new Error('CLEAR checkpoint fixture has an invalid shape.');
 
   return value;
+}
+
+function parseDocumentationPolicyFixture(serialized: string, expectedPath: string): DocumentationPolicy {
+  const value: unknown = JSON.parse(serialized);
+
+  return validateDocumentationPolicy(value, expectedPath);
 }
 
 async function documentationCloseout(fixture: DocumentationClearFixture): Promise<{
@@ -281,9 +247,7 @@ describe('documentation CLEAR public ZOMBIES boundary', () => {
       }
 
       writeFileSync(path.join(fixture.root, scopePath), scopeBytes);
-      const policy: unknown = JSON.parse(policyBytes.toString('utf8'));
-
-      if (!isRecord(policy)) throw new Error('Fixture policy is not a record.');
+      const policy = parseDocumentationPolicyFixture(policyBytes.toString('utf8'), policyPath);
       const foreignPolicy = JSON.stringify({ ...policy, project_id: 'foreign-project' }) + '\n';
       fixture.write(policyPath, foreignPolicy);
       await Promise.resolve(
@@ -483,7 +447,11 @@ describe('documentation CLEAR public ZOMBIES boundary', () => {
         ),
       ).toThrow(/baseline cycle invalid/);
 
-      const baselinePath = path.join(fixture.root, checkpoint.baseline_path!);
+      const checkpointBaselinePath = checkpoint.baseline_path;
+
+      if (checkpointBaselinePath === null) throw new Error('CLEAR checkpoint has no baseline path.');
+
+      const baselinePath = path.join(fixture.root, checkpointBaselinePath);
       const baselineBytes = readFileSync(baselinePath);
       const baseline = readCheckpoint(baselinePath);
       const futureBaseline = resign({ ...baseline, created_at: '9999-01-01T00:00:00.000Z' });
@@ -566,11 +534,10 @@ describe('documentation CLEAR public ZOMBIES boundary', () => {
       };
 
       const before = readFileSync(path.join(fixture.root, 'docs/agent-instructions/current.md'));
+      const invalidSchemaBaseline = { ...baseline };
+      Object.assign(invalidSchemaBaseline, { schema: 'invalid' });
       expect(() =>
-        runtime.produceDocumentationClearCheckpoint({
-          ...input,
-          baseline: resign({ ...baseline, schema: 'invalid' as DocumentationClearCheckpoint['schema'] }),
-        }),
+        runtime.produceDocumentationClearCheckpoint({ ...input, baseline: resign(invalidSchemaBaseline) }),
       ).toThrow('documentation CLEAR checkpoint schema invalid');
       expect(() =>
         runtime.produceDocumentationClearCheckpoint({
@@ -653,7 +620,7 @@ describe('documentation CLEAR public ZOMBIES boundary', () => {
     try {
       const policyPath = 'docs/agent-instructions/documentation-policy.v1.json';
       const policyBytes = readFileSync(path.join(fixture.root, policyPath));
-      const policy = JSON.parse(policyBytes.toString('utf8')) as Record<string, unknown>;
+      const policy = parseDocumentationPolicyFixture(policyBytes.toString('utf8'), policyPath);
       fixture.write(
         policyPath,
         JSON.stringify({ ...policy, excluded_roots: ['.agent', '.planning', 'docs/agent-instructions/excluded'] }) +
@@ -691,7 +658,7 @@ describe('documentation CLEAR public ZOMBIES boundary', () => {
 
     try {
       const pathName = 'docs/agent-instructions/documentation-policy.v1.json';
-      const policy = JSON.parse(readFileSync(path.join(fixture.root, pathName), 'utf8')) as Record<string, unknown>;
+      const policy = parseDocumentationPolicyFixture(readFileSync(path.join(fixture.root, pathName), 'utf8'), pathName);
       fixture.write(pathName, JSON.stringify({ ...policy, changelog_required: true, changelog_path: null }) + '\n');
       const baseline = runtime.produceDocumentationClearCheckpoint({ ...fixture.input, phase: 'baseline' });
       expect(baseline).toMatchObject({ status: 'blocked', gaps: ['GAP-DOCUMENTATION-CHANGELOG-001'] });
@@ -822,7 +789,7 @@ describe('documentation CLEAR public ZOMBIES boundary', () => {
       expect(baseline.status).toBe('pass');
       const policyPath = 'docs/agent-instructions/documentation-policy.v1.json';
       const policyBytes = readFileSync(path.join(fixture.root, policyPath));
-      const policy = JSON.parse(policyBytes.toString('utf8')) as Record<string, unknown>;
+      const policy = parseDocumentationPolicyFixture(policyBytes.toString('utf8'), policyPath);
       fixture.write(policyPath, JSON.stringify({ ...policy, owner: 'project:changed-owner' }) + '\n');
       const input = { ...fixture.input, phase: 'closeout' as const, baseline, baseline_path: baselineResult.path };
       const blocked = runtime.produceDocumentationClearCheckpoint(input);

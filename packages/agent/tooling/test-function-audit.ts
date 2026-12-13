@@ -600,14 +600,6 @@ function exportedClasses(ast: BabelFile, rows: AuditFunction[], file: string): M
   return result;
 }
 
-function astRecord(node: BabelNode): Record<string, unknown> {
-  return node as unknown as Record<string, unknown>;
-}
-
-function isBabelNode(value: unknown): value is BabelNode {
-  return Boolean(value && typeof value === 'object' && 'type' in value && typeof value.type === 'string');
-}
-
 function collectAst(ast: BabelFile): { nodes: BabelNode[]; parents: Map<BabelNode, BabelNode> } {
   const nodes: BabelNode[] = [];
   const parents = new Map<BabelNode, BabelNode>();
@@ -660,21 +652,16 @@ function declarationScope(
 
 function importBinding(
   statement: Extract<BabelNode, { type: 'ImportDeclaration' }>,
-  specifier: BabelNode,
+  specifier: Extract<BabelNode, { type: 'ImportSpecifier' | 'ImportDefaultSpecifier' | 'ImportNamespaceSpecifier' }>,
 ): ImportBinding {
-  const typeOnly = statement.importKind === 'type' || astRecord(specifier).importKind === 'type';
+  const typeOnly = statement.importKind === 'type' || ('importKind' in specifier && specifier.importKind === 'type');
 
   if (specifier.type === 'ImportNamespaceSpecifier')
     return { modulePath: statement.source.value, namespace: true, exported: null, typeOnly };
 
   if (specifier.type === 'ImportDefaultSpecifier')
     return { modulePath: statement.source.value, namespace: false, exported: 'default', typeOnly };
-  const imported = astRecord(specifier).imported;
-
-  if (!isBabelNode(imported)) throw new Error('Import specifier is malformed.');
-  const exported = imported.type === 'Identifier' ? astRecord(imported).name : astRecord(imported).value;
-
-  if (typeof exported !== 'string') throw new Error('Import specifier name is malformed.');
+  const exported = specifier.imported.type === 'Identifier' ? specifier.imported.name : specifier.imported.value;
 
   return { modulePath: statement.source.value, namespace: false, exported, typeOnly };
 }
@@ -728,20 +715,20 @@ function collectImportBindings(ast: BabelFile): Map<string, ImportBinding> {
 
 function shadowDeclaration(node: BabelNode, parents: Map<BabelNode, BabelNode>, addShadow: AddImportedShadow): void {
   if (
-    ![
-      'FunctionDeclaration',
-      'FunctionExpression',
-      'ClassDeclaration',
-      'ClassExpression',
-      'VariableDeclarator',
-      'TSEnumDeclaration',
-      'TSModuleDeclaration',
-    ].includes(node.type)
+    node.type !== 'FunctionDeclaration' &&
+    node.type !== 'FunctionExpression' &&
+    node.type !== 'ClassDeclaration' &&
+    node.type !== 'ClassExpression' &&
+    node.type !== 'VariableDeclarator' &&
+    node.type !== 'TSEnumDeclaration' &&
+    node.type !== 'TSModuleDeclaration'
   )
     return;
-  const id = astRecord(node).id;
 
-  if (!isBabelNode(id)) return;
+  const id = node.id;
+
+  if (!id) return;
+
   const declaration = parents.get(node);
   const functionScoped = declaration?.type === 'VariableDeclaration' && declaration.kind === 'var';
 
@@ -824,36 +811,26 @@ function shadowedAt(node: BabelNode, name: string, context: Pick<ImportScope, 'p
 
 function staticMemberName(node: BabelNode): string | null {
   if (node.type !== 'MemberExpression') return null;
-  const property = astRecord(node).property;
 
-  if (!isBabelNode(property)) return null;
+  if (!node.computed && node.property.type === 'Identifier') return node.property.name;
 
-  if (!astRecord(node).computed && property.type === 'Identifier') {
-    const name = astRecord(property).name;
+  if (node.computed && node.property.type === 'StringLiteral') return node.property.value;
 
-    return typeof name === 'string' ? name : null;
-  }
-
-  const value = astRecord(property).value;
-
-  return typeof value === 'string' ? value : null;
+  return null;
 }
 
 function importedIdentifierBinding(node: BabelNode, reference: BabelNode, context: ImportScope): ImportBinding | null {
   if (node.type !== 'Identifier') return null;
-  const name = astRecord(node).name;
+  const name = node.name;
 
-  if (typeof name !== 'string' || shadowedAt(reference, name, context)) return null;
+  if (shadowedAt(reference, name, context)) return null;
 
   return context.imports.get(name) ?? null;
 }
 
 function namespaceCallImport(callee: BabelNode, reference: BabelNode, context: ImportScope): ImportBinding | null {
   if (callee.type !== 'MemberExpression') return null;
-  const object = astRecord(callee).object;
-
-  if (!isBabelNode(object)) return null;
-  const binding = importedIdentifierBinding(object, reference, context);
+  const binding = importedIdentifierBinding(callee.object, reference, context);
 
   if (!binding?.namespace) return null;
   const exported = staticMemberName(callee);
@@ -962,10 +939,7 @@ function assertionMemberImport(
   context: TestScanContext,
 ): ImportBinding | null {
   if (callee.type !== 'MemberExpression') return null;
-  const receiver = astRecord(callee).object;
-
-  if (!isBabelNode(receiver)) return null;
-  const binding = importedIdentifierBinding(receiver, reference, context);
+  const binding = importedIdentifierBinding(callee.object, reference, context);
 
   if (!binding || !nodeAssertionModule(binding.modulePath)) return null;
 
@@ -975,24 +949,20 @@ function assertionMemberImport(
   return exported ? { modulePath: binding.modulePath, namespace: false, exported } : null;
 }
 
-function expectationFactoryForMatcher(call: BabelNode, context: TestScanContext): BabelNode | null {
+function expectationFactoryForMatcher(call: BabelNode, context: TestScanContext): CallExpression | null {
   if (call.type !== 'CallExpression') return null;
-  const callee = astRecord(call).callee;
+  const callee = call.callee;
 
-  if (!isBabelNode(callee) || callee.type !== 'MemberExpression') return null;
+  if (callee.type !== 'MemberExpression') return null;
   const matcher = staticMemberName(callee);
 
   if (!matcher || !builtInExpectationMatchers.has(matcher)) return null;
-  let receiver = astRecord(callee).object;
+  let receiver = callee.object;
 
-  while (
-    isBabelNode(receiver) &&
-    receiver.type === 'MemberExpression' &&
-    expectationModifiers.has(staticMemberName(receiver) ?? '')
-  )
-    receiver = astRecord(receiver).object;
+  while (receiver.type === 'MemberExpression' && expectationModifiers.has(staticMemberName(receiver) ?? ''))
+    receiver = receiver.object;
 
-  if (!isBabelNode(receiver) || receiver.type !== 'CallExpression') return null;
+  if (receiver.type !== 'CallExpression') return null;
   const binding = callImport(receiver, context);
 
   return binding?.modulePath === 'bun:test' && binding.exported === 'expect' ? receiver : null;
@@ -1000,9 +970,7 @@ function expectationFactoryForMatcher(call: BabelNode, context: TestScanContext)
 
 function callImport(call: BabelNode, context: TestScanContext): ImportBinding | null {
   if (call.type !== 'CallExpression') return null;
-  const callee = astRecord(call).callee;
-
-  if (!isBabelNode(callee)) return null;
+  const callee = call.callee;
 
   const binding =
     importedIdentifierBinding(callee, call, context) ??
@@ -1309,10 +1277,10 @@ function nearestFunction(node: BabelNode, parents: Map<BabelNode, BabelNode>): B
 }
 
 function currentCase(call: BabelNode, context: TestScanContext): ScannedCase | undefined {
-  const start = astRecord(call).start;
-  const end = astRecord(call).end;
+  const start = call.start;
+  const end = call.end;
 
-  if (typeof start !== 'number' || typeof end !== 'number') return undefined;
+  if (start === null || start === undefined || end === null || end === undefined) return undefined;
 
   return context.cases.find((item) => start >= item.start && end <= item.end);
 }
@@ -1511,33 +1479,30 @@ export function testRegistrationSites(source: string, file: string): TestRegistr
   });
 }
 
-function caseArguments(call: BabelNode): CaseArguments | null {
-  const args = astRecord(call).arguments;
-
-  if (!Array.isArray(args) || typeof args[0] !== 'object' || !args[0] || !('value' in args[0])) return null;
-  const name = (args[0] as { value?: unknown }).value;
-  const callback: unknown = args[1] as unknown;
+function caseArguments(call: CallExpression): CaseArguments | null {
+  const title = call.arguments[0];
+  const callback = call.arguments[1];
 
   if (
-    typeof name !== 'string' ||
-    !isBabelNode(callback) ||
+    title?.type !== 'StringLiteral' ||
+    !callback ||
     (callback.type !== 'ArrowFunctionExpression' && callback.type !== 'FunctionExpression')
   )
     return null;
 
-  return { name, callback };
+  return { name: title.value, callback };
 }
 
 function sourceRange(node: BabelNode): SourceRange | null {
-  const start = astRecord(node).start;
-  const end = astRecord(node).end;
+  const start = node.start;
+  const end = node.end;
 
-  if (typeof start !== 'number' || typeof end !== 'number') return null;
+  if (start === null || start === undefined || end === null || end === undefined) return null;
 
   return { start, end };
 }
 
-function scannedCase(call: BabelNode, context: TestScanContext): ScannedCase | null {
+function scannedCase(call: CallExpression, context: TestScanContext): ScannedCase | null {
   const binding = callImport(call, context);
 
   if (binding?.modulePath !== 'bun:test' || !['test', 'it'].includes(binding.exported ?? '')) return null;
@@ -1553,13 +1518,13 @@ function scannedCase(call: BabelNode, context: TestScanContext): ScannedCase | n
     name: args.name,
     callback: args.callback,
     ...range,
-    skipped: skippedCase(astRecord(call).callee as BabelNode),
+    skipped: skippedCase(call.callee),
     assertion: false,
     references: new Set(),
   };
 }
 
-function registerCase(context: TestScanContext, call: BabelNode): void {
+function registerCase(context: TestScanContext, call: CallExpression): void {
   const item = scannedCase(call, context);
 
   if (item) context.cases.push(item);
@@ -1571,20 +1536,19 @@ function registerCases(context: TestScanContext, nodes: BabelNode[]): void {
 
 function registerThrowAssertionCallback(
   call: BabelNode,
-  expectCall: BabelNode | null,
+  expectCall: CallExpression | null,
   item: ScannedCase | undefined,
   context: TestScanContext,
 ): void {
-  const callee = Object(astRecord(call).callee) as BabelNode;
-  const args = expectCall ? astRecord(expectCall).arguments : undefined;
-  const callback: unknown = Array.isArray(args) ? args[0] : undefined;
+  if (call.type !== 'CallExpression') return;
+  const callback = expectCall?.arguments[0];
 
   if (
-    ['toThrow', 'toThrowError'].includes(staticMemberName(callee) ?? '') &&
+    ['toThrow', 'toThrowError'].includes(staticMemberName(call.callee) ?? '') &&
     expectCall !== null &&
     item !== undefined &&
-    isBabelNode(callback) &&
-    ['ArrowFunctionExpression', 'FunctionExpression'].includes(callback.type) &&
+    callback !== undefined &&
+    (callback.type === 'ArrowFunctionExpression' || callback.type === 'FunctionExpression') &&
     directCaseBody(expectCall, item, context)
   )
     context.throwAssertionCallbacks.set(callback, item);
@@ -1657,13 +1621,13 @@ function processCallNode(node: BabelNode, context: TestScanContext): void {
 }
 
 function directImportCall(node: BabelNode, parent: BabelNode, grandparent: BabelNode | undefined): boolean {
-  const isDirectCallee = parent.type === 'CallExpression' && astRecord(parent).callee === node;
+  const isDirectCallee = parent.type === 'CallExpression' && parent.callee === node;
 
   const isNamespaceCall =
     parent.type === 'MemberExpression' &&
-    astRecord(parent).object === node &&
+    parent.object === node &&
     grandparent?.type === 'CallExpression' &&
-    astRecord(grandparent).callee === parent;
+    grandparent.callee === parent;
 
   return isDirectCallee || isNamespaceCall;
 }
@@ -1676,9 +1640,9 @@ function identifierImport(
   const parent = context.parents.get(node);
 
   if (!parent || !isReferenced(node, parent, context.parents.get(parent))) return null;
-  const name = astRecord(node).name;
 
-  if (typeof name !== 'string') return null;
+  if (node.type !== 'Identifier') return null;
+  const name = node.name;
   const binding = context.imports.get(name);
 
   if (!binding || shadowedAt(node, name, context) || binding.modulePath === 'bun:test') return null;
@@ -1714,17 +1678,15 @@ function processIdentifierNode(node: BabelNode, context: TestScanContext): void 
 
   if (directImportCall(node, parent, grandparent)) return;
 
-  const memberName =
-    parent.type === 'MemberExpression' && astRecord(parent).object === node ? staticMemberName(parent) : null;
+  const memberName = parent.type === 'MemberExpression' && parent.object === node ? staticMemberName(parent) : null;
 
   const reference = binding.namespace && memberName ? { ...binding, namespace: false, exported: memberName } : binding;
   markReferences(context, reference);
 }
 
 function processConstruction(node: BabelNode, context: TestScanContext): void {
-  const callee = astRecord(node).callee;
-
-  if (!isBabelNode(callee)) return;
+  if (node.type !== 'NewExpression') return;
+  const callee = node.callee;
   const binding = importedIdentifierBinding(callee, node, context) ?? namespaceCallImport(callee, node, context);
 
   if (!binding || binding.typeOnly) return;
@@ -1992,7 +1954,7 @@ function captureResolutionInputs(
 
 /** Export shape only: helper bodies never generate product function rows or test evidence. */
 function runtimeDeclaration(node: BabelNode): boolean {
-  if (astRecord(node).declare === true) return false;
+  if ('declare' in node && node.declare === true) return false;
 
   return !node.type.startsWith('TS') || node.type === 'TSEnumDeclaration' || node.type === 'TSModuleDeclaration';
 }
@@ -2570,7 +2532,9 @@ function hasCompleteDirectCaseMapping(entry: MatrixFunction, assertedCases: Map<
 
 function parseMatrix(text: string, file: string, diagnostics: Diagnostic[]): unknown {
   try {
-    return JSON.parse(text) as unknown;
+    const parsed: unknown = JSON.parse(text);
+
+    return parsed;
   } catch (error) {
     diagnostics.push({ code: 'matrix-invalid', file, message: String(error) });
 
@@ -2675,14 +2639,15 @@ function validateMappedCase(
 }
 
 function validPatternMap(patterns: MatrixCase['patterns'], justification?: string): boolean {
-  if (!patterns || Object.keys(patterns).some((name) => !patternNames.includes(name as PatternName))) return false;
+  if (!patterns || Object.keys(patterns).some((name) => !patternNames.some((patternName) => patternName === name)))
+    return false;
 
   return patternNames.every((name) => validPatternState(patterns[name], justification));
 }
 
 function validPatternState(state: PatternState | undefined, justification?: string): boolean {
   return (
-    validPatternStates.has((state ?? 'unreviewed') as PatternState) &&
+    validPatternStates.has(state ?? 'unreviewed') &&
     (state !== 'not-applicable' || Boolean(justification && justification.trim().length >= 12))
   );
 }
@@ -2759,8 +2724,8 @@ function reducePatterns(patterns: MatrixCase['patterns'], justification?: string
 }
 
 function sameObject(left: unknown, right: Record<string, string>): boolean {
-  if (!left || typeof left !== 'object' || Array.isArray(left)) return false;
-  const record = left as Record<string, unknown>;
+  if (!isRecord(left)) return false;
+  const record = left;
 
   const leftKeys = Object.keys(record).sort(),
     rightKeys = Object.keys(right).sort();

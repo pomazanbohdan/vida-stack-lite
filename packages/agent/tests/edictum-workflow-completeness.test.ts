@@ -258,31 +258,8 @@ describe('configured Edictum workflow completeness', () => {
     const originalLoadDescriptor = Object.getOwnPropertyDescriptor(WorkflowsInMemory.prototype, 'loadWorkflowSnapshot');
 
     if (typeof originalLoadDescriptor?.value !== 'function') throw new Error('the SDK snapshot loader is unavailable');
-    const originalLoad = originalLoadDescriptor.value as WorkflowsInMemory['loadWorkflowSnapshot'];
     let injectedLoads = 0;
-
-    const snapshotRead = spyOn(WorkflowsInMemory.prototype, 'loadWorkflowSnapshot').mockImplementation(async function (
-      this: WorkflowsInMemory,
-      input,
-    ) {
-      const snapshot = await originalLoad.call(this, input);
-
-      if (input.runId !== sessionId || injectedLoads !== 0) return snapshot;
-      const state: unknown = snapshot?.value;
-
-      if (
-        !isRecord(state) ||
-        state.activeStage !== 'final' ||
-        !Array.isArray(state.completedStages) ||
-        state.completedStages.length !== 0
-      )
-        throw new Error('expected the real suspended SDK policy state before completion');
-      state.completedStages = ['final'];
-      injectedLoads += 1;
-
-      return snapshot;
-    });
-
+    let snapshotRead: { mockRestore(): void };
     let restored = false;
 
     const restore = () => {
@@ -293,6 +270,36 @@ describe('configured Edictum workflow completeness', () => {
 
       return undefined;
     };
+
+    const installSnapshotRead = () => {
+      snapshotRead = spyOn(WorkflowsInMemory.prototype, 'loadWorkflowSnapshot').mockImplementation(async function (
+        this: WorkflowsInMemory,
+        input,
+      ) {
+        restore();
+        const originalLoad = this.loadWorkflowSnapshot.bind(this);
+        installSnapshotRead();
+        const snapshot = await originalLoad(input);
+
+        if (input.runId !== sessionId || injectedLoads !== 0) return snapshot;
+        const state: unknown = snapshot?.value;
+
+        if (
+          !isRecord(state) ||
+          state.activeStage !== 'final' ||
+          !Array.isArray(state.completedStages) ||
+          state.completedStages.length !== 0
+        )
+          throw new Error('expected the real suspended SDK policy state before completion');
+        state.completedStages = ['final'];
+        injectedLoads += 1;
+
+        return snapshot;
+      });
+      restored = false;
+    };
+
+    installSnapshotRead();
 
     onTestFinished(restore);
     let primaryFailure: { error: unknown } | undefined;
@@ -332,30 +339,9 @@ describe('configured Edictum workflow completeness', () => {
     const descriptor = Object.getOwnPropertyDescriptor(Run.prototype, 'resume');
 
     if (typeof descriptor?.value !== 'function') throw new Error('the public SDK resume method is unavailable');
-    const originalResume = descriptor.value as Run['resume'];
     let injectedResumes = 0;
     let observedStatus: string | undefined;
-
-    const resume = spyOn(Run.prototype, 'resume').mockImplementation(async function (this: Run, params) {
-      if (this.runId !== sessionId) return Reflect.apply(originalResume, this, [params]) as ReturnType<Run['resume']>;
-
-      if (
-        !isRecord(params.resumeData) ||
-        !isRecord(params.resumeData.command) ||
-        params.resumeData.command.kind !== 'evaluate'
-      )
-        throw new Error('expected the real public evaluation command at the SDK boundary');
-      injectedResumes += 1;
-
-      const result = await (Reflect.apply(originalResume, this, [
-        { ...params, resumeData: { command: { kind: 'seek', stageId: 'final' } } },
-      ]) as ReturnType<Run['resume']>);
-
-      observedStatus = result.status;
-
-      return result;
-    });
-
+    let resume: { mockRestore(): void };
     let restored = false;
 
     const restore = () => {
@@ -366,6 +352,41 @@ describe('configured Edictum workflow completeness', () => {
 
       return undefined;
     };
+
+    const installResumeSpy = () => {
+      resume = spyOn(Run.prototype, 'resume').mockImplementation(async function (this: Run, params) {
+        const targetRun = this.runId === sessionId;
+        restore();
+        const originalResume = this.resume.bind(this);
+        installResumeSpy();
+
+        if (!targetRun) return originalResume(params);
+
+        const resumeData = params.resumeData;
+
+        if (!isRecord(resumeData)) throw new Error('expected the real public evaluation command at the SDK boundary');
+        const command = resumeData['command'];
+
+        if (!isRecord(command) || command.kind !== 'evaluate')
+          throw new Error('expected the real public evaluation command at the SDK boundary');
+        injectedResumes += 1;
+
+        const alteredResumeData = Object.assign({}, resumeData, { command: { kind: 'seek', stageId: 'final' } });
+
+        for (const key of Reflect.ownKeys(alteredResumeData))
+          if (key !== 'command' && !Reflect.deleteProperty(alteredResumeData, key))
+            throw new Error('unable to isolate the injected SDK command');
+
+        const result = await originalResume({ ...params, resumeData: alteredResumeData });
+
+        observedStatus = result.status;
+
+        return result;
+      });
+      restored = false;
+    };
+
+    installResumeSpy();
 
     onTestFinished(restore);
     let primaryFailure: { error: unknown } | undefined;
@@ -1145,9 +1166,7 @@ describe('configured Edictum workflow completeness', () => {
           try {
             await mock.module(safeAccessSpecifier, () => originalRepositoryAccess);
 
-            const restored = (await import(
-              safeAccessSpecifier
-            )) as typeof import('../src/config/safe-repository-access.ts');
+            const restored = await import('../src/config/safe-repository-access.ts');
 
             expect(restored.requireSafeRepositoryAccess).toBe(originalRepositoryAccess.requireSafeRepositoryAccess);
           } catch (error: unknown) {
@@ -1796,7 +1815,6 @@ describe('configured Edictum workflow completeness', () => {
 
     if (typeof originalDescriptor?.value !== 'function')
       throw new Error('Date.prototype.toISOString is unavailable for the SDK failure control');
-    const originalToISOString = originalDescriptor.value as (this: Date) => string;
     const injectedFailure = new Error('injected policy-step timestamp failure');
     let restored = false;
 
@@ -1810,19 +1828,27 @@ describe('configured Edictum workflow completeness', () => {
     onTestFinished(restore);
     let armed = true;
     let injectedCalls = 0;
-    let evaluationFailure: unknown;
-    Object.defineProperty(Date.prototype, 'toISOString', {
-      ...originalDescriptor,
-      value(this: Date) {
-        if (armed) {
-          armed = false;
-          injectedCalls += 1;
-          throw injectedFailure;
-        }
 
-        return originalToISOString.call(this);
-      },
-    });
+    const injectedToISOString: Date['toISOString'] = function (this: Date) {
+      if (armed) {
+        armed = false;
+        injectedCalls += 1;
+        throw injectedFailure;
+      }
+
+      restore();
+      const originalToISOString = this.toISOString.bind(this);
+      Object.defineProperty(Date.prototype, 'toISOString', {
+        ...originalDescriptor,
+        value: injectedToISOString,
+      });
+      restored = false;
+
+      return originalToISOString();
+    };
+
+    let evaluationFailure: unknown;
+    Object.defineProperty(Date.prototype, 'toISOString', { ...originalDescriptor, value: injectedToISOString });
 
     try {
       evaluationFailure = await runtime.evaluate(session, { toolName: 'runtime.foreign', args: {} }).then(

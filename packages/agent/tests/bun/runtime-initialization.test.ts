@@ -1,7 +1,9 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { Database } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { isSeq, parseDocument } from 'yaml';
 import { execFile, type ChildProcess } from 'node:child_process';
 import type { Writable } from 'node:stream';
@@ -80,6 +82,34 @@ const initializationSchemaSha256 = createHash('sha256')
   .digest('hex');
 
 const initializationTemplates = fixtureInitializationTemplates(repositoryRoot, bundleRoot);
+const runtimeInitializationRequire = createRequire(import.meta.url);
+
+async function loadFreshRuntimeInitializationModule() {
+  const modulePath = runtimeInitializationRequire.resolve('../../src/runtime-initialization.ts');
+
+  if (!runtimeInitializationRequire.cache[modulePath])
+    throw new Error('Runtime initialization module cache entry is unavailable');
+  const previous = await import('../../src/runtime-initialization.ts');
+  delete runtimeInitializationRequire.cache[modulePath];
+
+  const fresh = await import('../../src/runtime-initialization.ts');
+
+  if (fresh === previous) throw new Error('Runtime initialization module was not reloaded');
+
+  return fresh;
+}
+
+function invokeWorkspaceIdentityAtJavaScriptBoundary(
+  repositoryId: string | number | { toString: () => string },
+  repositoryRoot: string | null,
+): never {
+  runInNewContext('deriveWorkspaceId(repositoryId, repositoryRoot)', {
+    deriveWorkspaceId,
+    repositoryId,
+    repositoryRoot,
+  });
+  throw new Error('Workspace identity accepted an invalid runtime argument.');
+}
 
 async function expectInitializationResult<T>(action: () => Promise<T>): Promise<T> {
   let result!: T;
@@ -91,14 +121,14 @@ async function expectInitializationResult<T>(action: () => Promise<T>): Promise<
 }
 
 async function expectNoRetryDelay<T>(action: () => Promise<T>): Promise<T> {
-  const originalSleep = Bun.sleep;
   let retrySleeps = 0;
   let result!: T;
   let failure: { readonly error: unknown } | undefined;
-  Bun.sleep = (() => {
+
+  const sleepSpy = spyOn(Bun, 'sleep').mockImplementation(() => {
     retrySleeps += 1;
     throw new Error('Initialization scheduled a forbidden retry delay');
-  }) as typeof Bun.sleep;
+  });
 
   try {
     try {
@@ -107,7 +137,7 @@ async function expectNoRetryDelay<T>(action: () => Promise<T>): Promise<T> {
       failure = { error };
     }
   } finally {
-    Bun.sleep = originalSleep;
+    sleepSpy.mockRestore();
   }
   // Preserve a primary assertion, but always reject an attempted forbidden retry.
 
@@ -369,7 +399,7 @@ test('derives one stable workspace ID for normalized spelling and different IDs 
   let numericIdentityFailure: unknown;
 
   try {
-    deriveWorkspaceId(123 as unknown as string, root);
+    invokeWorkspaceIdentityAtJavaScriptBoundary(123, root);
   } catch (error) {
     numericIdentityFailure = error;
   }
@@ -389,12 +419,12 @@ test('derives one stable workspace ID for normalized spelling and different IDs 
 
       return 'valid-repository';
     },
-  } as unknown as string;
+  };
 
   let observableIdentityFailure: unknown;
 
   try {
-    deriveWorkspaceId(observableIdentity, root);
+    invokeWorkspaceIdentityAtJavaScriptBoundary(observableIdentity, root);
   } catch (error) {
     observableIdentityFailure = error;
   }
@@ -429,7 +459,9 @@ test('derives one stable workspace ID for normalized spelling and different IDs 
     code: 'GAP-WORKSPACE-IDENTITY-001',
     message: 'repository root must be absolute',
   });
-  expect(() => deriveWorkspaceId(receipt.repository_id, null as unknown as string)).toThrow(WorkspaceIdentityError);
+  expect(() => invokeWorkspaceIdentityAtJavaScriptBoundary(receipt.repository_id, null)).toThrow(
+    WorkspaceIdentityError,
+  );
   const missingRoot = path.join(root, 'missing-repository-root');
   expect(existsSync(missingRoot)).toBe(false);
   expect(() => deriveWorkspaceId(receipt.repository_id, missingRoot)).toThrow('repository root is unavailable');
@@ -738,7 +770,6 @@ async function captureReplacementFailure(
   const guardPath = path.join(path.dirname(receiptPath), '.' + path.basename(receiptPath) + '.cas.lock.reclaim');
   expect(existsSync(guardPath)).toBe(false);
   const safeModuleUrl = new URL('../../src/config/safe-repository-access.ts', import.meta.url).href;
-  const initModuleUrl = new URL('../../src/runtime-initialization.ts', import.meta.url).href;
   await import('../../src/runtime-initialization.ts');
   const originalSafeExports = Object.freeze({ ...(await import('../../src/config/safe-repository-access.ts')) });
 
@@ -785,9 +816,7 @@ async function captureReplacementFailure(
       },
     }));
 
-    const isolatedInitialization = (await import(
-      `${initModuleUrl}?replacement-fault=${randomUUID()}`
-    )) as typeof import('../../src/runtime-initialization.ts');
+    const isolatedInitialization = await loadFreshRuntimeInitializationModule();
 
     isolatedBindingError = isolatedInitialization.RuntimeInitializationBindingError;
     await expectNoRetryDelay(() => isolatedInitialization.bindRuntimeInitialization(root, store));
@@ -1092,7 +1121,6 @@ test('binding preserves a non-Error replacement failure and retries only after r
 
 async function expectPreEntryLockRetry(code: 'EEXIST' | 'file_lock_timeout'): Promise<unknown> {
   const safeModuleUrl = new URL('../../src/config/safe-repository-access.ts', import.meta.url).href;
-  const initModuleUrl = new URL('../../src/runtime-initialization.ts', import.meta.url).href;
   const originalSafeExports = Object.freeze({ ...(await import('../../src/config/safe-repository-access.ts')) });
   const receiptRelative = path.relative(root, receiptPath).replaceAll('\\', '/');
   const receiptBytes = readFileSync(receiptPath);
@@ -1142,9 +1170,7 @@ async function expectPreEntryLockRetry(code: 'EEXIST' | 'file_lock_timeout'): Pr
       },
     }));
 
-    const isolated = (await import(
-      `${initModuleUrl}?pre-entry-retry=${randomUUID()}`
-    )) as typeof import('../../src/runtime-initialization.ts');
+    const isolated = await loadFreshRuntimeInitializationModule();
 
     const upgradeMarkerPath = path.join(root, PROJECT_UPGRADE_OPERATION_PATH);
     mkdirSync(path.dirname(upgradeMarkerPath), { recursive: true });
@@ -1257,7 +1283,6 @@ test('binding retries one pre-entry file_lock_timeout collision and performs exa
 test('binding denies a disagreeing configuration-source observation before replacing the real receipt', async () => {
   const pathsModuleUrl = new URL('../../src/config/project-paths.ts', import.meta.url).href;
   const safeModuleUrl = new URL('../../src/config/safe-repository-access.ts', import.meta.url).href;
-  const initModuleUrl = new URL('../../src/runtime-initialization.ts', import.meta.url).href;
   const originalPaths = Object.freeze({ ...(await import('../../src/config/project-paths.ts')) });
   const originalSafe = Object.freeze({ ...(await import('../../src/config/safe-repository-access.ts')) });
   const receiptBytes = readFileSync(receiptPath);
@@ -1298,9 +1323,7 @@ test('binding denies a disagreeing configuration-source observation before repla
       },
     }));
 
-    const isolated = (await import(
-      `${initModuleUrl}?selection-fault=${randomUUID()}`
-    )) as typeof import('../../src/runtime-initialization.ts');
+    const isolated = await loadFreshRuntimeInitializationModule();
 
     let failure: unknown;
 
@@ -1329,7 +1352,6 @@ test('binding denies a disagreeing configuration-source observation before repla
 test('binding propagates a generic pre-entry lock error without retrying or changing receipt bytes', async () => {
   const receiptBytes = readFileSync(receiptPath);
   const safeModuleUrl = new URL('../../src/config/safe-repository-access.ts', import.meta.url).href;
-  const initModuleUrl = new URL('../../src/runtime-initialization.ts', import.meta.url).href;
   await import('../../src/runtime-initialization.ts');
   const originalSafeExports = Object.freeze({ ...(await import('../../src/config/safe-repository-access.ts')) });
 
@@ -1359,9 +1381,7 @@ test('binding propagates a generic pre-entry lock error without retrying or chan
       },
     }));
 
-    const isolatedInitialization = (await import(
-      `${initModuleUrl}?pre-entry-lock=${randomUUID()}`
-    )) as typeof import('../../src/runtime-initialization.ts');
+    const isolatedInitialization = await loadFreshRuntimeInitializationModule();
 
     isolatedBindingError = isolatedInitialization.RuntimeInitializationBindingError;
     await expectNoRetryDelay(() => isolatedInitialization.bindRuntimeInitialization(root, store));
@@ -1576,7 +1596,6 @@ describe('separate process initialization', () => {
 
     const access = requireSafeRepositoryAccess(root);
     const safeModuleUrl = new URL('../../src/config/safe-repository-access.ts', import.meta.url).href;
-    const initModuleUrl = new URL('../../src/runtime-initialization.ts', import.meta.url).href;
     const originalSafeExports = Object.freeze({ ...(await import('../../src/config/safe-repository-access.ts')) });
     const receiptRelative = path.relative(root, receiptPath).replaceAll('\\', '/');
     let parentReceiptLockAttempts = 0;
@@ -1633,9 +1652,7 @@ describe('separate process initialization', () => {
         },
       }));
 
-      const isolated = (await import(
-        `${initModuleUrl}?receipt-race=${randomUUID()}`
-      )) as typeof import('../../src/runtime-initialization.ts');
+      const isolated = await loadFreshRuntimeInitializationModule();
 
       for (const racer of racers) {
         if (!racer.stdin) throw new Error('Initialization racer stdin is unavailable');
@@ -1673,7 +1690,8 @@ describe('separate process initialization', () => {
     } finally {
       release();
       const drained = await Promise.allSettled([lock, ...(observedBinding ? [observedBinding] : [])]);
-      drainErrors = drained.flatMap((outcome) => (outcome.status === 'rejected' ? [outcome.reason as unknown] : []));
+
+      for (const outcome of drained) if (outcome.status === 'rejected') drainErrors.push(outcome.reason);
 
       try {
         await mock.module(safeModuleUrl, () => originalSafeExports);

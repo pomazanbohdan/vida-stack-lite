@@ -1,49 +1,190 @@
 import { expectAsyncReturned, expectRejection, expectReturned, rejectionReason } from './helpers/expect-rejection.ts';
-import { Database } from 'bun:sqlite';
+import { Database, type SQLQueryBindings, type Statement } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { describe, expect, spyOn, test } from 'bun:test';
 import { LibSQLStore } from '@mastra/libsql';
 import canonicalize from 'canonicalize';
+import { z } from 'zod';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { initializeHostDatabaseSchema } from '../src/host-state.js';
-import { type ClosedDatabaseImage, type ExistingMergeBinding } from '../src/config/project-upgrade-existing-storage.js';
+import {
+  type ClosedDatabaseImage,
+  type ExistingMergeBinding,
+  type UnifiedDatabaseImage,
+} from '../src/config/project-upgrade-existing-storage.js';
 import { createInMemoryBunSqliteClient } from '../src/orchestration/bun-sqlite-client.js';
 import { callWithUntrustedArguments } from './helpers/untrusted-call.ts';
 
 const workspaceId = 'a'.repeat(64);
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const requireStorageImage = createRequire(import.meta.url);
+const nativeDeserialize = Database.deserialize.bind(Database);
+const imageHash = z.string().regex(/^[a-f0-9]{64}$/u);
 
-function loadFreshStorageImage(): typeof import('../src/config/project-upgrade-existing-storage.ts') {
+const existingMergeBindingSchema = z.strictObject({
+  schema: z.literal('VidaExistingStorageMerge/v1'),
+  operation_id: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,79}$/u),
+  workspace_id: imageHash,
+  plan_digest: imageHash,
+  held_fence_token_digest: imageHash,
+  source_host_digest: imageHash,
+  source_mastra_digest: imageHash,
+}) satisfies z.ZodType<ExistingMergeBinding>;
+
+const unifiedDatabaseImageContract = z.strictObject({
+  schema: z.literal('VidaUnifiedWorkspaceImage/v1'),
+  binding: existingMergeBindingSchema,
+  size: z
+    .number()
+    .int()
+    .positive()
+    .max(4 * 1024 * 1024),
+  sha256: imageHash,
+  bytes_base64: z
+    .string()
+    .min(1)
+    .max(6 * 1024 * 1024),
+  schema_digest: imageHash,
+  host_rows_digest: imageHash,
+  mastra_rows_digest: imageHash,
+}) satisfies z.ZodType<UnifiedDatabaseImage>;
+
+const preparedDatabaseImageSchema = z.custom<z.output<typeof unifiedDatabaseImageContract>>(
+  (value) => unifiedDatabaseImageContract.safeParse(value).success,
+);
+
+const freshStorageImageSchema = z.object({
+  prepareUnifiedExistingStorageImage: z.function({
+    input: z.tuple([z.unknown(), z.unknown(), z.unknown()]),
+    output: z.promise(z.unknown()),
+  }),
+  validateUnifiedDatabaseImage: z.function({
+    input: z.tuple([z.unknown()]),
+    output: z.unknown(),
+  }),
+});
+
+type FreshStoragePreparation = z.infer<typeof freshStorageImageSchema>['prepareUnifiedExistingStorageImage'];
+
+function loadFreshStorageImage(): z.infer<typeof freshStorageImageSchema> {
   const file = requireStorageImage.resolve('../src/config/project-upgrade-existing-storage.ts');
   delete requireStorageImage.cache[file];
+  const loadedModule: unknown = requireStorageImage(file);
 
-  return requireStorageImage(file) as typeof import('../src/config/project-upgrade-existing-storage.ts');
+  return freshStorageImageSchema.parse(loadedModule);
+}
+
+type NativeMethodOwner = typeof Database.prototype | typeof LibSQLStore.prototype;
+
+type NativeMethod =
+  | typeof Database.prototype.query
+  | typeof Database.prototype.serialize
+  | typeof Database.prototype.close
+  | typeof Database.prototype.exec
+  | typeof LibSQLStore.prototype.init
+  | typeof LibSQLStore.prototype.close;
+
+function assertNativeMethod(owner: NativeMethodOwner, property: string, method: NativeMethod, label: string): void {
+  if (Object.getOwnPropertyDescriptor(owner, property)?.value !== method) throw new Error(label);
+}
+
+const nativeMethods = {
+  initStore: LibSQLStore.prototype['init'],
+  closeStore: LibSQLStore.prototype['close'],
+  query: Database.prototype['query'],
+  serialize: Database.prototype['serialize'],
+  closeDatabase: Database.prototype['close'],
+  exec: Database.prototype['exec'],
+};
+
+assertNativeMethod(Database.prototype, 'query', nativeMethods.query, 'Native SQLite query method is unavailable.');
+
+assertNativeMethod(
+  Database.prototype,
+  'serialize',
+  nativeMethods.serialize,
+  'Native SQLite serialize method is unavailable.',
+);
+
+assertNativeMethod(
+  Database.prototype,
+  'close',
+  nativeMethods.closeDatabase,
+  'Native SQLite close method is unavailable.',
+);
+
+assertNativeMethod(Database.prototype, 'exec', nativeMethods.exec, 'Native SQLite exec method is unavailable.');
+
+assertNativeMethod(
+  LibSQLStore.prototype,
+  'init',
+  nativeMethods.initStore,
+  'Native LibSQLStore init method is unavailable.',
+);
+
+assertNativeMethod(
+  LibSQLStore.prototype,
+  'close',
+  nativeMethods.closeStore,
+  'Native LibSQLStore close method is unavailable.',
+);
+
+function serializeDatabase(database: Database, ...args: Parameters<typeof Database.prototype.serialize>) {
+  return nativeMethods.serialize.apply(database, args);
+}
+
+function closeDatabase(database: Database, ...args: Parameters<typeof Database.prototype.close>) {
+  return nativeMethods.closeDatabase.apply(database, args);
+}
+
+function execDatabase(database: Database, ...args: Parameters<typeof Database.prototype.exec>) {
+  return nativeMethods.exec.apply(database, args);
+}
+
+function initializeStore(store: LibSQLStore, ...args: Parameters<typeof LibSQLStore.prototype.init>) {
+  return nativeMethods.initStore.apply(store, args);
+}
+
+function closeStore(store: LibSQLStore, ...args: Parameters<typeof LibSQLStore.prototype.close>) {
+  return nativeMethods.closeStore.apply(store, args);
 }
 
 type PrepareUnifiedExistingStorageImage =
   typeof import('../src/config/project-upgrade-existing-storage.ts').prepareUnifiedExistingStorageImage;
 
+function queryDatabase<Row, Bindings extends SQLQueryBindings | SQLQueryBindings[]>(
+  database: Database,
+  sql: string,
+): ReturnType<typeof Database.prototype.query<Row, Bindings>> {
+  const query = nativeMethods.query<Row, Bindings>;
+
+  return query.call(database, sql);
+}
+
+function deserializeDatabase(
+  bytes: Parameters<typeof Database.deserialize>[0],
+  options: boolean | Parameters<typeof Database.deserialize>[1],
+): Database {
+  if (options === true || options === false) return nativeDeserialize(bytes, options);
+
+  return nativeDeserialize(bytes, options);
+}
+
 function prepareUnifiedExistingStorageImage(
   ...args: Parameters<PrepareUnifiedExistingStorageImage>
-): ReturnType<PrepareUnifiedExistingStorageImage> {
+): ReturnType<FreshStoragePreparation> {
   return loadFreshStorageImage().prepareUnifiedExistingStorageImage(...args);
 }
 
 async function expectPreparedImage(
-  operation: () => ReturnType<PrepareUnifiedExistingStorageImage>,
+  operation: () => ReturnType<FreshStoragePreparation>,
 ): ReturnType<PrepareUnifiedExistingStorageImage> {
-  const image = await expectAsyncReturned(operation);
-  expect(image !== null && typeof image === 'object').toBe(true);
+  const image = preparedDatabaseImageSchema.parse(await expectAsyncReturned(operation));
   expect(image.schema).toBe('VidaUnifiedWorkspaceImage/v1');
-  expect(image.binding !== null && typeof image.binding === 'object').toBe(true);
   expect(Number.isSafeInteger(image.size)).toBe(true);
-
-  for (const key of ['sha256', 'bytes_base64', 'schema_digest', 'host_rows_digest', 'mastra_rows_digest'] as const)
-    expect(typeof image[key]).toBe('string');
 
   return image;
 }
@@ -333,11 +474,56 @@ function serializedBytesEqual(bytes: Parameters<typeof Database.deserialize>[0],
   return Buffer.from(view).equals(expected);
 }
 
-function nativeStatementMember(statement: object, property: PropertyKey): unknown {
-  const value: unknown = Reflect.get(statement, property, statement);
-
-  return typeof value === 'function' ? (...args: unknown[]): unknown => Reflect.apply(value, statement, args) : value;
+function nativeStatementMember<Row, Bindings extends SQLQueryBindings[]>(
+  statement: Statement<Row, Bindings>,
+  property: PropertyKey,
+) {
+  switch (property) {
+    case 'all':
+      return statement.all.bind(statement);
+    case 'get':
+      return statement.get.bind(statement);
+    case 'iterate':
+      return statement.iterate.bind(statement);
+    case 'raw':
+      return statement.raw.bind(statement);
+    case 'run':
+      return statement.run.bind(statement);
+    case 'values':
+      return statement.values.bind(statement);
+    case 'finalize':
+      return statement.finalize.bind(statement);
+    default:
+      throw new Error('Unexpected native SQLite statement member: ' + String(property));
+  }
 }
+
+type SettleOwner = Pick<ReturnType<typeof createInMemoryBunSqliteClient>, 'settle'>;
+
+function assertSettleOwner(value: unknown, client: SettleOwner): asserts value is SettleOwner {
+  const prototype = z.instanceof(Object).parse(value);
+
+  const descriptor = Object.getOwnPropertyDescriptor(prototype, 'settle');
+  const settle: unknown = descriptor?.value;
+
+  if (settle !== client.settle)
+    throw new Error('Native SQLite client prototype does not own its expected settle method.');
+}
+
+type SetupDatabaseObservation = { database?: Database };
+
+type InventoryDatabaseObservation = { inventoryBuilder?: Database };
+
+type CloneDatabaseObservation = { clone?: Database };
+
+type TargetDatabaseObservation = { target?: Database };
+
+type CloseProbe = {
+  readonly first: IteratorResult<{ value: number | bigint }>;
+  readonly next: () => IteratorResult<{ value: number | bigint }>;
+  readonly all: () => { value: number | bigint }[];
+  readonly finalize: () => void;
+};
 
 async function expectPinnedPhaseFailure(
   phase: 'inventory' | 'Host clone',
@@ -354,11 +540,6 @@ async function expectPinnedPhaseFailure(
   const targetInit = phase === 'inventory' ? 1 : 2;
   const bodyError: unknown = undefined;
   const storeCloseError = new Error(phase + ' LibSQLStore close acknowledgement failed');
-  const init = Reflect.get(LibSQLStore.prototype, 'init') as typeof LibSQLStore.prototype.init;
-  const storeClose = Reflect.get(LibSQLStore.prototype, 'close') as typeof LibSQLStore.prototype.close;
-  const query = Reflect.get(Database.prototype, 'query') as typeof Database.prototype.query;
-  const serialize = Reflect.get(Database.prototype, 'serialize') as typeof Database.prototype.serialize;
-  const databaseClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
   let initCount = 0;
   let observingTargetInit = false;
   let targetReady = false;
@@ -368,7 +549,7 @@ async function expectPinnedPhaseFailure(
   let storeCloseReached = false;
   let databaseCloseReached = false;
   let closingStoreInProgress = false;
-  const closeProbes: { first: unknown; next: () => unknown; all: () => unknown; finalize: () => void }[] = [];
+  const closeProbes: CloseProbe[] = [];
 
   const initializing = spyOn(LibSQLStore.prototype, 'init').mockImplementation(async function (
     this: LibSQLStore,
@@ -382,7 +563,7 @@ async function expectPinnedPhaseFailure(
     }
 
     try {
-      const result = await init.apply(this, args);
+      const result = await initializeStore(this, ...args);
 
       if (current === targetInit) targetReady = true;
 
@@ -398,8 +579,8 @@ async function expectPinnedPhaseFailure(
   ) {
     if (observingTargetInit) targetDatabases.add(this);
 
-    return Reflect.apply(query, this, [sql]);
-  } as typeof Database.prototype.query);
+    return queryDatabase(this, sql);
+  });
 
   let settling: { mockRestore(): void } | undefined;
 
@@ -409,7 +590,9 @@ async function expectPinnedPhaseFailure(
 
     try {
       const client = createInMemoryBunSqliteClient(probe);
-      settleOwner = Object.getPrototypeOf(client) as typeof settleOwner;
+      const prototype: unknown = Object.getPrototypeOf(client);
+      assertSettleOwner(prototype, client);
+      settleOwner = prototype;
       await client.close();
     } finally {
       probe.close(true);
@@ -435,7 +618,7 @@ async function expectPinnedPhaseFailure(
   }
 
   const serializing = spyOn(Database.prototype, 'serialize').mockImplementation(function (this: Database, ...args) {
-    const bytes = serialize.apply(this, args);
+    const bytes = serializeDatabase(this, ...args);
 
     if (targetReady && targetDatabases.has(this)) {
       targetReady = false;
@@ -474,7 +657,7 @@ async function expectPinnedPhaseFailure(
         throw storeCloseError;
       }
 
-      const result = await storeClose.apply(this, args);
+      const result = await closeStore(this, ...args);
 
       if (targetStores.has(this)) {
         storeCloseReached = true;
@@ -489,7 +672,7 @@ async function expectPinnedPhaseFailure(
   });
 
   const closingDatabase = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, ...args) {
-    databaseClose.apply(this, args);
+    closeDatabase(this, ...args);
 
     if (targetDatabases.has(this)) {
       databaseCloseReached = true;
@@ -567,7 +750,7 @@ async function expectPinnedPhaseFailure(
     if (faults.storeCloseBeforeNative) {
       for (const store of targetStores) {
         try {
-          await storeClose.call(store);
+          await closeStore(store);
         } catch (error) {
           cleanupFailures.push(error);
         }
@@ -575,7 +758,7 @@ async function expectPinnedPhaseFailure(
 
       for (const database of targetDatabases) {
         try {
-          databaseClose.call(database, true);
+          closeDatabase(database, true);
         } catch (error) {
           cleanupFailures.push(error);
         }
@@ -639,10 +822,8 @@ test.each([
   const host = makeHost();
   const mastra = await makeMastra();
   const setupError = new Error('memory-client setup failed');
-  const query = Reflect.get(Database.prototype, 'query') as typeof Database.prototype.query;
-  const close = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
   const setupDatabases = new Set<Database>();
-  const observed: { database?: Database } = {};
+  const observed: SetupDatabaseObservation = {};
   let ownedCloses = 0;
 
   const querying = spyOn(Database.prototype, 'query').mockImplementation(function (this: Database, sql: string) {
@@ -655,11 +836,11 @@ test.each([
       }
     }
 
-    return Reflect.apply(query, this, [sql]);
-  } as typeof Database.prototype.query);
+    return queryDatabase(this, sql);
+  });
 
   const closing = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, ...args) {
-    const result = close.apply(this, args);
+    const result = closeDatabase(this, ...args);
 
     if (this === observed.database) ownedCloses++;
 
@@ -698,36 +879,32 @@ test.each([
     const mastraBefore = Buffer.from(mastra.bytes);
     const bodyError: unknown = bodyFailure === 'error' ? new Error('pinned catalog body failure') : undefined;
     const closeError = new Error('pinned catalog close acknowledgement failed');
-    const query = Reflect.get(Database.prototype, 'query') as typeof Database.prototype.query;
-    const serialize = Reflect.get(Database.prototype, 'serialize') as typeof Database.prototype.serialize;
-    const close = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
-    const deserialize = Database.deserialize.bind(Database);
 
     const schemaQuery =
       'SELECT type,name,tbl_name AS table_name,sql FROM sqlite_master ' +
       "WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name";
 
-    const observed: { inventoryBuilder?: Database } = {};
+    const observed: InventoryDatabaseObservation = {};
     let inventoryBytes: Buffer | undefined;
     let catalog: Database | undefined;
     let schemaQueryReached = false;
     let catalogCloseReached = false;
     let originalCatalogRows: unknown;
 
-    const locatingBuilder = spyOn(Database.prototype, 'query').mockImplementation(function (
-      this: Database,
-      sql: string,
-    ) {
+    const locatingBuilder = spyOn(Database.prototype, 'query').mockImplementation(function <
+      Row,
+      Bindings extends SQLQueryBindings | SQLQueryBindings[],
+    >(this: Database, sql: string) {
       if (observed.inventoryBuilder === undefined && sql === 'PRAGMA database_list') observed.inventoryBuilder = this;
 
       if (this === catalog && sql === schemaQuery) {
-        const statement = Reflect.apply(query, this, [sql]);
+        const statement = queryDatabase<Row, Bindings>(this, sql);
 
         return new Proxy(statement, {
           get(target, property) {
             if (property === 'all')
-              return (...args: unknown[]) => {
-                const rows: unknown = Reflect.apply(Reflect.get(target, property, target), target, args);
+              return (...args: Parameters<typeof target.all>) => {
+                const rows = target.all(...args);
                 schemaQueryReached = true;
                 originalCatalogRows = rows;
 
@@ -736,7 +913,7 @@ test.each([
                 if (inventoryMode === 'empty') return [];
 
                 if (inventoryMode === 'exact-bound' || inventoryMode === 'over-bound') {
-                  if (!Array.isArray(rows) || rows.length === 0)
+                  if (rows.length === 0)
                     throw new Error('Expected native pinned catalog rows for the controlled-bound fixture.');
                   const nativeRows: readonly unknown[] = rows;
                   const rowCount = inventoryMode === 'exact-bound' ? 1024 : 1025;
@@ -749,17 +926,17 @@ test.each([
 
             return nativeStatementMember(target, property);
           },
-        }) as ReturnType<typeof query>;
+        });
       }
 
-      return Reflect.apply(query, this, [sql]);
-    } as typeof Database.prototype.query);
+      return queryDatabase<Row, Bindings>(this, sql);
+    });
 
     const capturingInventoryBytes = spyOn(Database.prototype, 'serialize').mockImplementation(function (
       this: Database,
       ...args
     ) {
-      const bytes = serialize.apply(this, args);
+      const bytes = serializeDatabase(this, ...args);
 
       if (this === observed.inventoryBuilder) inventoryBytes = Buffer.from(bytes);
 
@@ -767,11 +944,12 @@ test.each([
     });
 
     const locatingCatalog = spyOn(Database, 'deserialize').mockImplementation((bytes, options) => {
-      const database = typeof options === 'boolean' ? deserialize(bytes, options) : deserialize(bytes, options);
+      const database = deserializeDatabase(bytes, options);
 
       if (
         inventoryBytes !== undefined &&
-        typeof options !== 'boolean' &&
+        options !== true &&
+        options !== false &&
         options?.readonly === true &&
         serializedBytesEqual(bytes, inventoryBytes)
       )
@@ -784,7 +962,7 @@ test.each([
       this: Database,
       ...args
     ) {
-      const result = close.apply(this, args);
+      const result = closeDatabase(this, ...args);
 
       if (this === catalog) {
         catalogCloseReached = true;
@@ -848,10 +1026,8 @@ test.each([
 test('rejects an extra table on the observed Host clone before importing rows', async () => {
   const host = makeHost();
   const mastra = await makeMastra();
-  const query = Reflect.get(Database.prototype, 'query') as typeof Database.prototype.query;
-  const exec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
   const setupDatabases = new Set<Database>();
-  const observed: { clone?: Database } = {};
+  const observed: CloneDatabaseObservation = {};
   let insertedExtraTable = false;
 
   const observing = spyOn(Database.prototype, 'query').mockImplementation(function (this: Database, sql: string) {
@@ -860,13 +1036,13 @@ test('rejects an extra table on the observed Host clone before importing rows', 
 
       if (setupDatabases.size === 2) {
         observed.clone = this;
-        exec.apply(this, ['CREATE TABLE unexpected_host_clone_fixture(id INTEGER PRIMARY KEY)']);
+        execDatabase(this, 'CREATE TABLE unexpected_host_clone_fixture(id INTEGER PRIMARY KEY)');
         insertedExtraTable = true;
       }
     }
 
-    return Reflect.apply(query, this, [sql]);
-  } as typeof Database.prototype.query);
+    return queryDatabase(this, sql);
+  });
 
   try {
     await expectRejection(
@@ -886,22 +1062,19 @@ test('reports an outer close acknowledgement error after a successful merge and 
   const host = makeHost();
   const mastra = await makeMastra();
   const closeError = new Error('unified target close acknowledgement failed');
-  const deserialize = Database.deserialize.bind(Database);
-  const exec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
-  const close = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
   const opened: Database[] = [];
   const targets = new Set<Database>();
   let targetCloseReached = false;
 
   const opening = spyOn(Database, 'deserialize').mockImplementation((bytes, options) => {
-    const database = typeof options === 'boolean' ? deserialize(bytes, options) : deserialize(bytes, options);
+    const database = deserializeDatabase(bytes, options);
     opened.push(database);
 
     return database;
   });
 
   const executing = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, ...args) {
-    const result = exec.apply(this, args);
+    const result = execDatabase(this, ...args);
 
     if (String(args[0]).includes('CREATE TABLE vida_workspace_storage_migration')) targets.add(this);
 
@@ -909,7 +1082,7 @@ test('reports an outer close acknowledgement error after a successful merge and 
   });
 
   const closing = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, ...args) {
-    close.apply(this, args);
+    closeDatabase(this, ...args);
 
     if (targets.has(this)) {
       targetCloseReached = true;
@@ -973,18 +1146,16 @@ test('preserves strict named bindings and exact integer reads on every prepared 
   const mastra = await makeMastra();
   const hostBefore = Buffer.from(host.bytes);
   const mastraBefore = Buffer.from(mastra.bytes);
-  const deserialize = Database.deserialize.bind(Database);
-  const close = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
   const opened: Database[] = [];
 
   const probes: { missingBindingError: string | undefined; missingBindingIsNull: boolean; exactInteger: unknown }[] =
     [];
 
-  const closeProbes: { next: () => unknown; all: () => unknown; first: unknown; finalize: () => void }[] = [];
+  const closeProbes: CloseProbe[] = [];
   const closingHandles = new Set<Database>();
 
   const opening = spyOn(Database, 'deserialize').mockImplementation((bytes, options) => {
-    const database = typeof options === 'boolean' ? deserialize(bytes, options) : deserialize(bytes, options);
+    const database = deserializeDatabase(bytes, options);
     opened.push(database);
     let missingBindingError: string | undefined;
     let missingBindingIsNull = false;
@@ -1022,7 +1193,7 @@ test('preserves strict named bindings and exact integer reads on every prepared 
       });
     }
 
-    return close.apply(this, args);
+    return closeDatabase(this, ...args);
   });
 
   try {
@@ -1052,7 +1223,7 @@ test('preserves strict named bindings and exact integer reads on every prepared 
 
     for (const database of opened) {
       try {
-        close.call(database, true);
+        closeDatabase(database, true);
       } catch {}
     }
   }
@@ -1120,21 +1291,19 @@ test.each([false, true])(
     const image = makeHost();
     const primary = new Error('second image open failed');
     const cleanup = new Error('first image close acknowledgement failed');
-    const deserialize = Database.deserialize.bind(Database);
-    const close = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
     let opened: Database | undefined;
     let closed = false;
     let opens = 0;
 
     const opening = spyOn(Database, 'deserialize').mockImplementation((bytes, options) => {
       if (++opens === 2) throw primary;
-      opened = typeof options === 'boolean' ? deserialize(bytes, options) : deserialize(bytes, options);
+      opened = deserializeDatabase(bytes, options);
 
       return opened;
     });
 
     const closing = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, ...args) {
-      close.apply(this, args);
+      closeDatabase(this, ...args);
 
       if (this === opened) {
         closed = true;
@@ -1165,11 +1334,10 @@ test.each([false, true])(
 
 test('existing merge preserves a thrown undefined inspection cause while closing both images', async () => {
   const image = makeHost();
-  const deserialize = Database.deserialize.bind(Database);
   const opened: Database[] = [];
 
   const opening = spyOn(Database, 'deserialize').mockImplementation((bytes, options) => {
-    const database = typeof options === 'boolean' ? deserialize(bytes, options) : deserialize(bytes, options);
+    const database = deserializeDatabase(bytes, options);
     opened.push(database);
 
     return database;
@@ -1639,26 +1807,25 @@ describe('existing storage image preparation', () => {
     const mastra = await makeMastra();
     const hostBefore = Buffer.from(host.bytes);
     const mastraBefore = Buffer.from(mastra.bytes);
-    const query = Reflect.get(Database.prototype, 'query') as typeof Database.prototype.query;
 
-    const faultyEncodingQuery = function (this: Database, sql: string) {
-      const statement = Reflect.apply(query, this, [sql]);
+    const faultyEncodingQuery = function <Row, Bindings extends SQLQueryBindings | SQLQueryBindings[]>(
+      this: Database,
+      sql: string,
+    ) {
+      const statement = queryDatabase<Row, Bindings>(this, sql);
 
       if (sql !== 'PRAGMA encoding') return statement;
 
       return new Proxy(statement, {
         get(target, property) {
           if (property === 'get') return () => ({ encoding: 'UTF-32' });
-          const original: unknown = Reflect.get(target, property, target);
 
-          return original;
+          return nativeStatementMember(target, property);
         },
       });
     };
 
-    const encodingFault = spyOn(Database.prototype, 'query').mockImplementation(
-      faultyEncodingQuery as typeof Database.prototype.query,
-    );
+    const encodingFault = spyOn(Database.prototype, 'query').mockImplementation(faultyEncodingQuery);
 
     try {
       await expectRejection(
@@ -1741,8 +1908,6 @@ describe('existing storage image preparation', () => {
       const mastra = await makeMastra();
       const hostBefore = Buffer.from(host.bytes);
       const mastraBefore = Buffer.from(mastra.bytes);
-      const query = Reflect.get(Database.prototype, 'query') as typeof Database.prototype.query;
-      const deserialize = Database.deserialize.bind(Database);
       const opened = new Set<Database>();
       let finalTarget: Database | undefined;
       const occurrences = new Map<Database, number>();
@@ -1750,7 +1915,7 @@ describe('existing storage image preparation', () => {
       let faultReached = false;
 
       const locatingDatabases = spyOn(Database, 'deserialize').mockImplementation((bytes, options) => {
-        const database = typeof options === 'boolean' ? deserialize(bytes, options) : deserialize(bytes, options);
+        const database = deserializeDatabase(bytes, options);
         opened.add(database);
 
         if (opened.size === 5) finalTarget = database;
@@ -1758,11 +1923,11 @@ describe('existing storage image preparation', () => {
         return database;
       });
 
-      const injectingMissingRow = spyOn(Database.prototype, 'query').mockImplementation(function (
-        this: Database,
-        sql: string,
-      ) {
-        const statement = Reflect.apply(query, this, [sql]);
+      const injectingMissingRow = spyOn(Database.prototype, 'query').mockImplementation(function <
+        Row,
+        Bindings extends SQLQueryBindings | SQLQueryBindings[],
+      >(this: Database, sql: string) {
+        const statement = queryDatabase<Row, Bindings>(this, sql);
 
         if (sql !== faultSql || (targetOnly && this !== finalTarget)) return statement;
         const occurrence = (occurrences.get(this) ?? 0) + 1;
@@ -1779,7 +1944,7 @@ describe('existing storage image preparation', () => {
             return nativeStatementMember(target, property);
           },
         });
-      } as typeof Database.prototype.query);
+      });
 
       try {
         const failure = await rejectionReason(prepareUnifiedExistingStorageImage(host, mastra, binding(host, mastra)));
@@ -1787,7 +1952,10 @@ describe('existing storage image preparation', () => {
         expect(faultDatabases.size).toBe(1);
         expect([...faultDatabases].every((database) => opened.has(database))).toBe(true);
         expect(failure).toBeInstanceOf(Error);
-        expect((failure as Error).message).toBe(expectedMessage);
+
+        if (!(failure instanceof Error)) throw new Error('Expected the configured SQLite query failure.');
+
+        expect(failure.message).toBe(expectedMessage);
         expect(Buffer.from(host.bytes).equals(hostBefore)).toBe(true);
         expect(Buffer.from(mastra.bytes).equals(mastraBefore)).toBe(true);
         expect(opened.size).toBeGreaterThan(0);
@@ -1811,8 +1979,6 @@ describe('existing storage image preparation', () => {
     const mastra = await makeMastra();
     const hostBefore = Buffer.from(host.bytes);
     const mastraBefore = Buffer.from(mastra.bytes);
-    const query = Reflect.get(Database.prototype, 'query') as typeof Database.prototype.query;
-    const deserialize = Database.deserialize.bind(Database);
     const occurrences = new Map<Database, number>();
     const observed = { hostHiddenRow: 0, mastraImportHiddenRows: 0 };
     let sourceHost: Database | undefined;
@@ -1820,9 +1986,9 @@ describe('existing storage image preparation', () => {
     let readonlyInputs = 0;
 
     const locatingInputs = spyOn(Database, 'deserialize').mockImplementation((bytes, options) => {
-      const database = typeof options === 'boolean' ? deserialize(bytes, options) : deserialize(bytes, options);
+      const database = deserializeDatabase(bytes, options);
 
-      if (typeof options !== 'boolean' && options?.readonly === true) {
+      if (options !== true && options !== false && options?.readonly === true) {
         readonlyInputs++;
 
         if (readonlyInputs === 1) sourceHost = database;
@@ -1833,11 +1999,11 @@ describe('existing storage image preparation', () => {
       return database;
     });
 
-    const injectingHiddenColumns = spyOn(Database.prototype, 'query').mockImplementation(function (
-      this: Database,
-      sql: string,
-    ) {
-      const statement = Reflect.apply(query, this, [sql]);
+    const injectingHiddenColumns = spyOn(Database.prototype, 'query').mockImplementation(function <
+      Row,
+      Bindings extends SQLQueryBindings | SQLQueryBindings[],
+    >(this: Database, sql: string) {
+      const statement = queryDatabase<Row, Bindings>(this, sql);
       let injected: { readonly name: string; readonly hidden: number }[] | undefined;
 
       if (this === sourceHost && sql === 'PRAGMA table_xinfo("agent_host_state")') {
@@ -1862,9 +2028,8 @@ describe('existing storage image preparation', () => {
       return new Proxy(statement, {
         get(target, property) {
           if (property === 'all')
-            return (...args: unknown[]) => {
-              const nativeAll = nativeStatementMember(target, property) as (...values: unknown[]) => unknown;
-              const rows = nativeAll(...args);
+            return (...args: Parameters<typeof target.all>) => {
+              const rows = target.all(...args);
 
               if (!Array.isArray(rows)) throw new Error('Native table_xinfo result is not an array');
               const nativeRows: readonly unknown[] = rows;
@@ -1875,7 +2040,7 @@ describe('existing storage image preparation', () => {
           return nativeStatementMember(target, property);
         },
       });
-    } as typeof Database.prototype.query);
+    });
 
     let image: Awaited<ReturnType<PrepareUnifiedExistingStorageImage>>;
 
@@ -1888,7 +2053,10 @@ describe('existing storage image preparation', () => {
 
     expect(observed.hostHiddenRow).toBe(1);
     expect(observed.mastraImportHiddenRows).toBe(1);
-    expect(occurrences.get(sourceMastra as Database)).toBe(2);
+
+    if (sourceMastra === undefined) throw new Error('Expected the readonly Mastra input database.');
+
+    expect(occurrences.get(sourceMastra)).toBe(2);
     expect(image).toMatchObject({ schema: 'VidaUnifiedWorkspaceImage/v1', binding: binding(host, mastra) });
     expect(Buffer.from(host.bytes).equals(hostBefore)).toBe(true);
     expect(Buffer.from(mastra.bytes).equals(mastraBefore)).toBe(true);
@@ -2109,16 +2277,15 @@ describe('existing storage image preparation', () => {
     async (_label, mutationSql, observationSql, expectedCount, diagnostic) => {
       const host = makeHost();
       const mastra = await makeMastra();
-      const exec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
-      const observed: { target?: Database } = {};
+      const observed: TargetDatabaseObservation = {};
       let changedState: number | bigint | undefined;
 
       const mutating = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, ...args) {
-        const result = exec.apply(this, args);
+        const result = execDatabase(this, ...args);
 
         if (String(args[0]).includes('CREATE TABLE vida_workspace_storage_migration')) {
           observed.target = this;
-          exec.apply(this, [mutationSql]);
+          execDatabase(this, mutationSql);
           changedState = this.query<{ count: number | bigint }, []>(observationSql).get()?.count;
         }
 
@@ -2146,12 +2313,11 @@ describe('existing storage image preparation', () => {
     async (label, diagnostic) => {
       const host = makeHost();
       const mastra = await makeMastra();
-      const exec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
-      const observed: { target?: Database } = {};
+      const observed: TargetDatabaseObservation = {};
       let changedRows = 0;
 
       const mutating = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, ...args) {
-        const result = exec.apply(this, args);
+        const result = execDatabase(this, ...args);
 
         if (String(args[0]).includes('CREATE TABLE vida_workspace_storage_migration')) {
           observed.target = this;
@@ -2195,33 +2361,36 @@ describe('existing storage image preparation', () => {
     const mastraBytes = Buffer.from(mastra.bytes);
     const bodyError: unknown = bodyFailure === 'error' ? new Error('Mastra row import body failure') : undefined;
     const finalizeError = new Error('Mastra import statement finalization failed');
-    const query = Reflect.get(Database.prototype, 'query') as typeof Database.prototype.query;
-    const deserialize = Database.deserialize.bind(Database);
     let sourceMastra: Database | undefined;
     let awaitingThreadInsert = false;
     let threadInsertPrepared = false;
     let targetStatementFinalized = false;
     let rowReadReached = false;
     let rowsRead = 0;
-    const observed: { target?: Database } = {};
+    const observed: TargetDatabaseObservation = {};
 
     const locatingMastra = spyOn(Database, 'deserialize').mockImplementation((bytes, options) => {
-      const database = typeof options === 'boolean' ? deserialize(bytes, options) : deserialize(bytes, options);
+      const database = deserializeDatabase(bytes, options);
 
-      if (typeof options !== 'boolean' && options?.readonly === true && serializedBytesEqual(bytes, mastraBytes))
+      if (
+        options !== true &&
+        options !== false &&
+        options?.readonly === true &&
+        serializedBytesEqual(bytes, mastraBytes)
+      )
         sourceMastra = database;
 
       return database;
     });
 
-    const interceptingStatements = spyOn(Database.prototype, 'query').mockImplementation(function (
-      this: Database,
-      sql: string,
-    ) {
+    const interceptingStatements = spyOn(Database.prototype, 'query').mockImplementation(function <
+      Row,
+      Bindings extends SQLQueryBindings | SQLQueryBindings[],
+    >(this: Database, sql: string) {
       if (this === sourceMastra && sql === 'PRAGMA table_xinfo("mastra_threads")') awaitingThreadInsert = true;
 
       if (this === sourceMastra && awaitingThreadInsert && sql.startsWith('SELECT ')) awaitingThreadInsert = false;
-      const statement = Reflect.apply(query, this, [sql]);
+      const statement = queryDatabase<Row, Bindings>(this, sql);
 
       if (this !== sourceMastra && awaitingThreadInsert && sql.startsWith('INSERT INTO "mastra_threads"')) {
         awaitingThreadInsert = false;
@@ -2231,8 +2400,8 @@ describe('existing storage image preparation', () => {
         return new Proxy(statement, {
           get(target, property) {
             if (property === 'finalize')
-              return (...args: unknown[]) => {
-                Reflect.apply(Reflect.get(target, property, target), target, args);
+              return () => {
+                target.finalize();
                 targetStatementFinalized = true;
 
                 if (failFinalize) throw finalizeError;
@@ -2240,7 +2409,7 @@ describe('existing storage image preparation', () => {
 
             return nativeStatementMember(target, property);
           },
-        }) as ReturnType<typeof query>;
+        });
       }
 
       if (
@@ -2252,8 +2421,8 @@ describe('existing storage image preparation', () => {
         return new Proxy(statement, {
           get(target, property) {
             if (property === 'values')
-              return (...args: unknown[]) => {
-                const rows: unknown = Reflect.apply(Reflect.get(target, property, target), target, args);
+              return (...args: Parameters<typeof target.values>) => {
+                const rows = target.values(...args);
                 rowsRead = Array.isArray(rows) ? rows.length : 0;
                 rowReadReached = true;
 
@@ -2264,10 +2433,10 @@ describe('existing storage image preparation', () => {
 
             return nativeStatementMember(target, property);
           },
-        }) as ReturnType<typeof query>;
+        });
 
       return statement;
-    } as typeof Database.prototype.query);
+    });
 
     let failure: unknown;
 
@@ -2459,7 +2628,8 @@ describe('existing storage image preparation', () => {
     }
 
     expect(image.size).toBeLessThanOrEqual(maximumBytes);
-    expect(expectReturned(() => loadFreshStorageImage().validateUnifiedDatabaseImage(image))).toEqual(image);
+    const { validateUnifiedDatabaseImage } = loadFreshStorageImage();
+    expect(expectReturned(() => validateUnifiedDatabaseImage(image))).toEqual(image);
     expect(Buffer.from(host.bytes).equals(before)).toBe(true);
     const merged = openUnified(image.bytes_base64);
 
@@ -2539,13 +2709,12 @@ describe('existing storage image preparation', () => {
       const invalid = mismatch === 'size' ? { ...image, size: image.size + 1 } : { ...image, sha256: '0'.repeat(64) };
       const invalidHost = label === 'Host' ? invalid : host;
       const invalidMastra = label === 'Mastra' ? invalid : mastra;
-      const deserialize = Database.deserialize.bind(Database);
       let opens = 0;
 
       const opening = spyOn(Database, 'deserialize').mockImplementation((bytes, options) => {
         opens++;
 
-        return typeof options === 'boolean' ? deserialize(bytes, options) : deserialize(bytes, options);
+        return deserializeDatabase(bytes, options);
       });
 
       try {
@@ -2620,7 +2789,7 @@ describe('existing storage image preparation', () => {
           .query<{ count: bigint }, []>("SELECT COUNT(*) AS count FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'")
           .get()?.count;
 
-        expect(typeof initialCount).toBe('bigint');
+        expect(initialCount).toBeTypeOf('bigint');
 
         if (initialCount === undefined || initialCount >= BigInt(targetCount))
           throw new Error('Mastra fixture has no room for the exact schema boundary');
@@ -2832,12 +3001,10 @@ describe('existing storage image preparation', () => {
   test('checks the final target integrity after earlier merge checks', async () => {
     const host = makeHostWithCheckFixture();
     const mastra = await makeMastra();
-    const query = Reflect.get(Database.prototype, 'query') as typeof Database.prototype.query;
-    const exec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
-    const observed: { target?: Database } = {};
+    const observed: TargetDatabaseObservation = {};
 
     const observingExec = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, ...args) {
-      const result = exec.apply(this, args);
+      const result = execDatabase(this, ...args);
 
       if (String(args[0]).includes('CREATE TABLE vida_workspace_storage_migration')) observed.target = this;
 
@@ -2849,13 +3016,13 @@ describe('existing storage image preparation', () => {
       sql: string,
     ) {
       if (this === observed.target && sql === 'PRAGMA integrity_check') {
-        exec.apply(this, ['PRAGMA ignore_check_constraints=ON']);
-        Reflect.apply(query, this, ['UPDATE final_integrity_fixture SET value=-1']).run();
-        exec.apply(this, ['PRAGMA ignore_check_constraints=OFF']);
+        execDatabase(this, 'PRAGMA ignore_check_constraints=ON');
+        queryDatabase(this, 'UPDATE final_integrity_fixture SET value=-1').run();
+        execDatabase(this, 'PRAGMA ignore_check_constraints=OFF');
       }
 
-      return Reflect.apply(query, this, [sql]);
-    } as typeof Database.prototype.query);
+      return queryDatabase(this, sql);
+    });
 
     try {
       await expectRejection(
@@ -2876,12 +3043,10 @@ describe('existing storage image preparation', () => {
     const mastra = await makeMastra();
     const bodyError = new Error('private target body fault');
     const closeError = new Error('private target close fault');
-    const exec = Reflect.get(Database.prototype, 'exec') as typeof Database.prototype.exec;
-    const close = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
-    const observed: { target?: Database } = {};
+    const observed: TargetDatabaseObservation = {};
 
     const failingBody = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, ...args) {
-      const result = exec.apply(this, args);
+      const result = execDatabase(this, ...args);
 
       if (String(args[0]).includes('CREATE TABLE vida_workspace_storage_migration')) {
         observed.target = this;
@@ -2892,7 +3057,7 @@ describe('existing storage image preparation', () => {
     });
 
     const failingClose = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, ...args) {
-      const result = close.apply(this, args);
+      const result = closeDatabase(this, ...args);
 
       if (this === observed.target) throw closeError;
 

@@ -615,10 +615,8 @@ test('native CLI adapter uses the synchronous publisher last-value semantics for
       ),
     );
 
-    const snapshot = mergeContourProgress(
-      JSON.parse(readFileSync(path.join(output, 'CONTOUR-STATUS.json'), 'utf8')) as unknown,
-      [],
-    );
+    const persisted: unknown = JSON.parse(readFileSync(path.join(output, 'CONTOUR-STATUS.json'), 'utf8'));
+    const snapshot = mergeContourProgress(persisted, []);
 
     expect(snapshot.attempts[0]).toMatchObject({ commit: 'later', recorded_at: later });
   } finally {
@@ -722,7 +720,8 @@ test.each(['PASS', 'FAIL', 'UNKNOWN', 'BLOCKED'])(
         ).toEqual(['--coverage-run', 'coverage.json', '--report', 'frozen.json', '--report', 'mutation.json']);
       runContourProgress(args, root);
       const bytes = readFileSync(path.join(output, 'CONTOUR-STATUS.json'), 'utf8');
-      const snapshot = mergeContourProgress(JSON.parse(bytes) as unknown, []);
+      const persisted: unknown = JSON.parse(bytes);
+      const snapshot = mergeContourProgress(persisted, []);
       expect(snapshot.attempts).toHaveLength(2);
       expect(snapshot.attempts.find((row) => row.lane === 'coverage-outcome')).toMatchObject({
         status,
@@ -739,7 +738,7 @@ test.each(['PASS', 'FAIL', 'UNKNOWN', 'BLOCKED'])(
       writeFileSync(path.join(unrelated, 'unrelated.json'), 'not a diagnostic');
       const published = path.join(output, 'CONTOUR-STATUS.json');
       const inspect = [...args, '--file', sourceFile];
-      const view = JSON.parse(runContourProgress(inspect, root)) as unknown;
+      const view: unknown = JSON.parse(runContourProgress(inspect, root));
 
       const expectedObservation = {
         operation_status: status,
@@ -1340,13 +1339,63 @@ function frozenCrapV2(c = coverage()) {
   };
 }
 
+type ScopedCrapFunctionFixture =
+  | {
+      kind: 'retained';
+      identity: string;
+      current_identity: string;
+      original_source_complexity: number;
+      maximum_complexity: number;
+      maximum_crap: number;
+      complexity: number;
+      coverage: number;
+      crap: number;
+      rationale: string;
+    }
+  | {
+      kind: 'new';
+      identity: string;
+      current_identity: string;
+      maximum_complexity: number;
+      maximum_crap: number;
+      complexity: number;
+      coverage: number;
+      crap: number;
+      rationale: string;
+    }
+  | { kind: 'removed'; identity: string; file: string; rationale: string };
+
+function currentScopedCrapFunction(
+  row: ScopedCrapFunctionFixture,
+): Exclude<ScopedCrapFunctionFixture, { kind: 'removed' }> {
+  if (row.kind === 'removed') throw new Error('Expected a current scoped CRAP fixture function.');
+
+  return row;
+}
+
+type ScopedCrapIdentityReuseFixture = {
+  original_identity: string;
+  successor_identity: string;
+  rationale: string;
+};
+
+type ScopedCrossRoleIdentityReuseFixture = {
+  identity: string;
+  current_owner_original_identity: string;
+  rationale: string;
+};
+
 function frozenCrapV3() {
   const base = frozenCrapV2();
   const partition = mutationPartitions().find((row) => row.name === 'main-config')!;
   const originals = ['src/config/runtime-config.ts', 'src/config/legacy-project-context.ts'];
   const currents = ['src/config/runtime-config.ts', 'src/config/project-context.ts'];
 
-  const kept = (identity: string, current_identity: string, originalComplexity: number) => ({
+  const kept = (
+    identity: string,
+    current_identity: string,
+    originalComplexity: number,
+  ): Extract<ScopedCrapFunctionFixture, { kind: 'retained' }> => ({
     kind: 'retained',
     identity,
     current_identity,
@@ -1359,13 +1408,13 @@ function frozenCrapV3() {
     rationale: 'Explicit reviewed implementation responsibility.',
   });
 
-  const functions: Record<string, unknown>[] = [
+  const functions: ScopedCrapFunctionFixture[] = [
     kept('src/config/runtime-config.ts#old-runtime', 'src/config/runtime-config.ts#runtime', 2),
     kept('src/config/runtime-config.ts#old-project', 'src/config/project-context.ts#project', 4),
     kept('src/config/legacy-project-context.ts#old-other', 'src/config/project-context.ts#other', 6),
   ];
 
-  const identityReuses: Record<string, unknown>[] = [];
+  const identityReuses: ScopedCrapIdentityReuseFixture[] = [];
 
   const newSourcePaths: string[] = [],
     removedSourcePaths: string[] = [];
@@ -1417,7 +1466,7 @@ function frozenCrapV4() {
     rationale: 'Retired predicate has no successor or transferred allowance.',
   });
 
-  const edges: Record<string, unknown>[] = [
+  const edges: ScopedCrossRoleIdentityReuseFixture[] = [
     {
       identity: `${stem}2`,
       current_owner_original_identity: `${stem}3`,
@@ -1443,7 +1492,7 @@ test.each(['v3', 'v4'] as const)('paired scoped CRAP %s compares split-source cu
 
     const metrics = proof.sources.map(({ path: file }) => {
       const functions = current
-        .filter((row) => typeof row.current_identity === 'string' && row.current_identity.startsWith(`${file}#`))
+        .filter((row) => row.current_identity.startsWith(`${file}#`))
         .map((row) => ({
           identity: row.current_identity,
           complexity: row.complexity,
@@ -1543,12 +1592,10 @@ test.each([
   'legacy-version',
 ] as const)('v4 projection rejects %s cross-role proof', (kind) => {
   const report = frozenCrapV4();
-  const malformed: Record<string, unknown> = report;
+  const malformedList = { ...report, cross_role_identity_reuses: {} };
   const first = report.cross_role_identity_reuses[0]!;
 
-  if (kind === 'missing-field') delete malformed.cross_role_identity_reuses;
-
-  if (kind === 'malformed-list') malformed.cross_role_identity_reuses = {};
+  if (kind === 'missing-field') Reflect.deleteProperty(report, 'cross_role_identity_reuses');
 
   if (kind === 'missing-edge') report.cross_role_identity_reuses.pop();
 
@@ -1563,20 +1610,20 @@ test.each([
   if (kind === 'surplus')
     report.cross_role_identity_reuses.push({ ...first, identity: 'src/config/runtime-config.ts#predicate4' });
 
-  if (kind === 'extra-field') first.unreviewed_claim = true;
+  if (kind === 'extra-field') Object.assign(first, { unreviewed_claim: true });
 
   if (kind === 'inherited-field') {
     Object.setPrototypeOf(first, { rationale: first.rationale });
     Reflect.deleteProperty(first, 'rationale');
-    first.unreviewed_claim = true;
+    Object.assign(first, { unreviewed_claim: true });
   }
 
-  if (kind === 'cap-transfer') report.functions[0]!.maximum_complexity = 6;
+  if (kind === 'cap-transfer') currentScopedCrapFunction(report.functions[0]!).maximum_complexity = 6;
 
-  if (kind === 'uncovered') report.functions[0]!.coverage = 0;
+  if (kind === 'uncovered') currentScopedCrapFunction(report.functions[0]!).coverage = 0;
 
   if (kind === 'legacy-version') report.schema = 'VidaScopedCrapBudgetReport/v3';
-  expect(() => contourAttempts(report, receipt)).toThrow();
+  expect(() => contourAttempts(kind === 'malformed-list' ? malformedList : report, receipt)).toThrow();
 });
 
 function frozenCrapV3WithAdapter() {
@@ -1610,11 +1657,11 @@ test('v3 projects reviewed source splits and merges and preserves its snapshot s
   });
   const snapshot = mergeContourProgress(empty, [attempt!]);
   expect(mergeContourProgress(snapshot, []).attempts).toHaveLength(1);
-  const legacy: Record<string, unknown> = { ...frozenCrapV3(), schema: 'VidaScopedCrapBudgetReport/v2' };
-  delete legacy.source_mapping_kind;
-  delete legacy.identity_reuses;
-  delete legacy.new_source_paths;
-  delete legacy.removed_source_paths;
+  const legacy = { ...frozenCrapV3(), schema: 'VidaScopedCrapBudgetReport/v2' };
+  Reflect.deleteProperty(legacy, 'source_mapping_kind');
+  Reflect.deleteProperty(legacy, 'identity_reuses');
+  Reflect.deleteProperty(legacy, 'new_source_paths');
+  Reflect.deleteProperty(legacy, 'removed_source_paths');
   expect(() => contourAttempts(legacy, receipt)).toThrow('one-to-one');
 });
 
@@ -1629,7 +1676,6 @@ test.each([
   'extra-field',
 ] as const)('v3 rejects %s proof claims', (kind) => {
   const report = frozenCrapV3();
-  const malformed: Record<string, unknown> = report;
 
   if (kind === 'duplicate-edge') report.source_mappings.push({ ...report.source_mappings[0]! });
 
@@ -1642,16 +1688,16 @@ test.each([
 
   if (kind === 'missing-pair') report.source_mappings.splice(1, 1);
 
-  if (kind === 'cap-transfer') report.functions[2]!.maximum_complexity = 4;
+  if (kind === 'cap-transfer') currentScopedCrapFunction(report.functions[2]!).maximum_complexity = 4;
 
   if (kind === 'duplicate-function') report.functions.push({ ...report.functions[0]! });
 
-  if (kind === 'missing-kind') delete malformed.source_mapping_kind;
+  if (kind === 'missing-kind') Reflect.deleteProperty(report, 'source_mapping_kind');
 
-  if (kind === 'missing-reuses') delete malformed.identity_reuses;
+  if (kind === 'missing-reuses') Reflect.deleteProperty(report, 'identity_reuses');
 
-  if (kind === 'extra-field') malformed.unreviewed_claim = true;
-  expect(() => contourAttempts(malformed, receipt)).toThrow();
+  if (kind === 'extra-field') Object.assign(report, { unreviewed_claim: true });
+  expect(() => contourAttempts(report, receipt)).toThrow();
 });
 
 test('v3 admits a reviewed implementation successor and independently capped reused adapter name', () => {
@@ -1706,11 +1752,10 @@ test.each([
   'downgrade',
 ] as const)('v3 rejects %s source disposition', (kind) => {
   const report = frozenCrapV3();
-  const malformed: Record<string, unknown> = report;
 
-  if (kind === 'missing-new') delete malformed.new_source_paths;
+  if (kind === 'missing-new') Reflect.deleteProperty(report, 'new_source_paths');
 
-  if (kind === 'missing-removed') delete malformed.removed_source_paths;
+  if (kind === 'missing-removed') Reflect.deleteProperty(report, 'removed_source_paths');
 
   if (kind === 'mapped-new') report.new_source_paths.push('src/config/project-context.ts');
 
@@ -1718,14 +1763,14 @@ test.each([
 
   if (kind === 'duplicate-inventory') report.sources.push({ ...report.sources[0]! });
 
-  if (kind === 'downgrade') malformed.schema = 'VidaScopedCrapBudgetReport/v2';
-  expect(() => contourAttempts(malformed, receipt)).toThrow();
+  if (kind === 'downgrade') report.schema = 'VidaScopedCrapBudgetReport/v2';
+  expect(() => contourAttempts(report, receipt)).toThrow();
 });
 
 test('v3 identity reuse is independent of new/retained/removed row ordering', () => {
   const report = frozenCrapV3WithAdapter();
 
-  const removed = {
+  const removed: Extract<ScopedCrapFunctionFixture, { kind: 'removed' }> = {
     kind: 'removed',
     identity: 'src/config/runtime-config.ts#discarded',
     file: 'src/config/runtime-config.ts',
@@ -1894,9 +1939,9 @@ test.each([
 
   if (kind === 'no-adapter') report.functions.pop();
 
-  if (kind === 'uncapped-adapter') report.functions[3]!.maximum_complexity = 11;
+  if (kind === 'uncapped-adapter') currentScopedCrapFunction(report.functions[3]!).maximum_complexity = 11;
 
-  if (kind === 'extra-field') report.identity_reuses[0]!.unreviewed_claim = true;
+  if (kind === 'extra-field') Object.assign(report.identity_reuses[0]!, { unreviewed_claim: true });
   expect(() => contourAttempts(report, receipt)).toThrow();
 });
 
@@ -2321,10 +2366,8 @@ test.each(['coverage_report_sha256', 'manifest_sha256'] as const)(
         root,
       );
 
-      const snapshot = mergeContourProgress(
-        JSON.parse(readFileSync(path.join(output, 'CONTOUR-STATUS.json'), 'utf8')) as unknown,
-        [],
-      );
+      const persisted: unknown = JSON.parse(readFileSync(path.join(output, 'CONTOUR-STATUS.json'), 'utf8'));
+      const snapshot = mergeContourProgress(persisted, []);
 
       const displayed = readFileSync(path.join(output, 'CONTOUR-STATUS.md'), 'utf8');
       expect(snapshot.attempts).toHaveLength(4);
@@ -2531,7 +2574,10 @@ test.each([
   if (kind === 'source-overlap') crap.source_mappings.push({ ...crap.source_mappings[0]! });
 
   if (kind === 'function-overlap') {
-    const retainedCurrent = String((crap.functions[0]! as Record<string, unknown>).current_identity);
+    const retained = crap.functions[0]!;
+
+    if (retained.kind === 'removed') throw new Error('The first scoped CRAP fixture function must be retained.');
+    const retainedCurrent = retained.current_identity;
     Object.assign(crap.functions[1]!, { identity: retainedCurrent, current_identity: retainedCurrent });
   }
 
@@ -3185,7 +3231,8 @@ test('fuzz receipts retain exact property observations and show differing input 
     runContourProgress(['--report', file, '--output', output], root);
     const snapshot = path.join(output, 'CONTOUR-STATUS.json');
     const published = readFileSync(snapshot, 'utf8');
-    const imported = mergeContourProgress(JSON.parse(published) as unknown, []);
+    const persisted: unknown = JSON.parse(published);
+    const imported = mergeContourProgress(persisted, []);
     expect(imported.attempts).toHaveLength(1);
     expect(imported.attempts[0]).toMatchObject({ lane: 'fuzz', status: 'PASS', accepted: true });
     expect(renderContourProgress(imported)).toContain('7 trials across 1 properties');

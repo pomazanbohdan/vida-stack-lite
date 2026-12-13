@@ -101,7 +101,9 @@ describe('canonical JSON core contract', () => {
 
     expect(injectedCalls).toBe(1);
     expect(failure).toBeInstanceOf(Error);
-    expect((failure as Error).message).toBe('canonical JSON serializer returned no output');
+
+    if (!(failure instanceof Error)) throw new Error('captured serializer failure was not an Error');
+    expect(failure.message).toBe('canonical JSON serializer returned no output');
     expect(canonicalJson(17)).toBe('17');
   });
 
@@ -137,11 +139,16 @@ describe('canonical JSON core contract', () => {
     expect(valueGets).toBe(0);
     expect(hookCalls).toBe(0);
 
-    const nullRecord = Object.assign(Object.create(null) as Record<string, unknown>, {
+    const nullRecordCandidate: unknown = Object.assign(Object.create(null), {
       ['__proto__']: { safe: true },
       constructor: 7,
       toJSON: { data: true },
     });
+
+    if (!isPlainRecord(nullRecordCandidate) || Reflect.getPrototypeOf(nullRecordCandidate) !== null)
+      throw new Error('null-record fixture has an unexpected shape');
+
+    const nullRecord = nullRecordCandidate;
 
     const nullRecordJson = '{"__proto__":{"safe":true},"constructor":7,"toJSON":{"data":true}}';
     expect(expectReturned(() => canonicalJson(nullRecord))).toBe(nullRecordJson);
@@ -228,7 +235,7 @@ describe('canonical JSON core contract', () => {
         getPrototypeOf() {
           prototypeReads += 1;
 
-          return prototypeReads === 1 ? (Object.prototype as object) : alternate;
+          return prototypeReads === 1 ? Reflect.getPrototypeOf({}) : alternate;
         },
       },
     );
@@ -238,8 +245,10 @@ describe('canonical JSON core contract', () => {
     expect(captured.json).toBe('{"value":1}');
     expect(typeof captured.image).toBe('object');
     expect(captured.image).not.toBeNull();
+
+    if (!isPlainRecord(captured.image)) throw new Error('captured image is not a plain record');
     expect(Object.getPrototypeOf(captured.image)).toBe(null);
-    expect('inheritedOnly' in (captured.image as object)).toBe(false);
+    expect('inheritedOnly' in captured.image).toBe(false);
   });
 
   test('shadows late inherited toJSON hooks only during canonical serialization', () => {

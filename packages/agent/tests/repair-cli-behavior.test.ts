@@ -408,27 +408,27 @@ async function injectRepairFilesystemFaults(
 
   const replacement = {
     ...originalFsExports,
-    lstatSync: ((...args: Parameters<typeof fs.lstatSync>) => {
+    lstatSync: (...args: Parameters<typeof fs.lstatSync>) => {
       if (fileOwner(String(args[0]), root) === faults.owner && faults.lstat) {
         events.push('lstat');
         throw faults.lstat.value;
       }
 
-      return Reflect.apply(originalFsExports.lstatSync, originalFsExports, args) as ReturnType<typeof fs.lstatSync>;
-    }) as typeof fs.lstatSync,
-    openSync: ((...args: Parameters<typeof fs.openSync>) => {
+      return originalFsExports.lstatSync(...args);
+    },
+    openSync: (...args: Parameters<typeof fs.openSync>) => {
       if (fileOwner(String(args[0]), root) === faults.owner && faults.openCollision !== undefined) {
         originalFsExports.writeFileSync(args[0], faults.openCollision, { flag: 'wx' });
         events.push('open-collision');
       }
 
-      const fd = Reflect.apply(originalFsExports.openSync, originalFsExports, args) as number;
+      const fd = originalFsExports.openSync(...args);
 
       if (fileOwner(String(args[0]), root) !== null) descriptors.set(fd, String(args[0]));
 
       return fd;
-    }) as typeof fs.openSync,
-    writeFileSync: ((...args: Parameters<typeof fs.writeFileSync>) => {
+    },
+    writeFileSync: (...args: Parameters<typeof fs.writeFileSync>) => {
       const target = typeof args[0] === 'number' ? descriptors.get(args[0]) : undefined;
 
       if (target && fileOwner(target, root) === faults.owner && faults.write) {
@@ -436,9 +436,9 @@ async function injectRepairFilesystemFaults(
         throw faults.write.value;
       }
 
-      return Reflect.apply(originalFsExports.writeFileSync, originalFsExports, args) as void;
-    }) as typeof fs.writeFileSync,
-    fsyncSync: ((...args: Parameters<typeof fs.fsyncSync>) => {
+      return originalFsExports.writeFileSync(...args);
+    },
+    fsyncSync: (...args: Parameters<typeof fs.fsyncSync>) => {
       const target = descriptors.get(args[0]);
 
       if (target && fileOwner(target, root) === faults.owner && faults.fsync) {
@@ -446,36 +446,36 @@ async function injectRepairFilesystemFaults(
         throw faults.fsync.value;
       }
 
-      return Reflect.apply(originalFsExports.fsyncSync, originalFsExports, args) as void;
-    }) as typeof fs.fsyncSync,
-    closeSync: ((...args: Parameters<typeof fs.closeSync>) => {
+      return originalFsExports.fsyncSync(...args);
+    },
+    closeSync: (...args: Parameters<typeof fs.closeSync>) => {
       const target = descriptors.get(args[0]);
       const owner = target ? fileOwner(target, root) : null;
-      Reflect.apply(originalFsExports.closeSync, originalFsExports, args);
+      originalFsExports.closeSync(...args);
       descriptors.delete(args[0]);
 
       if (owner === faults.owner && faults.close) {
         events.push('close');
         throw faults.close.value;
       }
-    }) as typeof fs.closeSync,
-    unlinkSync: ((...args: Parameters<typeof fs.unlinkSync>) => {
+    },
+    unlinkSync: (...args: Parameters<typeof fs.unlinkSync>) => {
       if (fileOwner(String(args[0]), root) === faults.owner && faults.unlink) {
         events.push('unlink');
         throw faults.unlink.value;
       }
 
-      return Reflect.apply(originalFsExports.unlinkSync, originalFsExports, args) as void;
-    }) as typeof fs.unlinkSync,
-    renameSync: ((...args: Parameters<typeof fs.renameSync>) => {
-      Reflect.apply(originalFsExports.renameSync, originalFsExports, args);
+      return originalFsExports.unlinkSync(...args);
+    },
+    renameSync: (...args: Parameters<typeof fs.renameSync>) => {
+      originalFsExports.renameSync(...args);
 
       if (!renameInjected && fileOwner(String(args[0]), root) === faults.owner && faults.afterRename !== undefined) {
         renameInjected = true;
         originalFsExports.writeFileSync(args[0], faults.afterRename, { flag: 'wx' });
         events.push('rename-then-foreign');
       }
-    }) as typeof fs.renameSync,
+    },
   };
 
   await mock.module('node:fs', () => replacement);
@@ -540,7 +540,7 @@ afterEach(() => {
         rmSync(root, { recursive: true, force: true });
         break;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EBUSY' || attempt >= 20) throw error;
+        if (!(error instanceof Error) || !('code' in error) || error.code !== 'EBUSY' || attempt >= 20) throw error;
         Bun.sleepSync(100);
       }
     }
@@ -2565,10 +2565,10 @@ test('public research repair preserves record-phase and admitted database close 
   const sourceDatabasePath = path.resolve(context.root, sessionHandoffDatabaseRelativePath(context.config));
   const bodyError = new Error('injected research repair record-phase failure');
   const closeError = new Error('injected admitted research repair database close failure');
-  const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
   const events: string[] = [];
   retainRepairFixture(context.root, 'record-phase and admitted database close afterimage');
   let closeSpy: { mockRestore(): void } | undefined;
+
   let outcome: RepairCallOutcome;
 
   try {
@@ -2577,17 +2577,23 @@ test('public research repair preserves record-phase and admitted database close 
         onPhase(phase) {
           if (phase !== 'record_0') return;
           events.push(phase);
-          closeSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
-            this: Database,
-            force?: boolean,
-          ): void {
-            if (path.resolve(this.filename) === sourceDatabasePath && events.length === 1) {
-              Reflect.apply(originalClose, this, [true]);
+          const spy = spyOn(Database.prototype, 'close');
+          const originalClose = spy.getMockImplementation();
+
+          if (originalClose === undefined) {
+            spy.mockRestore();
+            throw new Error('Native SQLite close method is required for the repair fixture');
+          }
+
+          closeSpy = spy;
+          spy.mockImplementation(function (this: Database, force?: boolean) {
+            const sourceClose = path.resolve(this.filename) === sourceDatabasePath && events.length === 1;
+            originalClose.call(this, sourceClose ? true : force);
+
+            if (sourceClose) {
               events.push('source_close');
               throw closeError;
             }
-
-            Reflect.apply(originalClose, this, [force]);
           });
           throw bodyError;
         },

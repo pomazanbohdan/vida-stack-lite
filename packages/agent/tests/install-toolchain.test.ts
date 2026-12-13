@@ -2,6 +2,13 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import * as childProcess from 'node:child_process';
 import * as nodeFs from 'node:fs';
+import type {
+  PathOrFileDescriptor,
+  ReadFileSyncOptions,
+  ReadFileSyncOptionsWithBuffer,
+  ReadFileSyncOptionsWithBufferEncoding,
+  ReadFileSyncOptionsWithStringEncoding,
+} from 'node:fs';
 import {
   existsSync,
   linkSync,
@@ -17,6 +24,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import type { BufferView, NonSharedBuffer } from 'node:buffer';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,14 +33,60 @@ import { afterEach, spyOn, test } from 'bun:test';
 import * as toolchain from '../bin/bun.ts';
 import { assertCliSubprocess } from '../tooling/mutation-cli-child.ts';
 import agentPackage from '../package.json' with { type: 'json' };
+import { z } from 'zod';
 
-type InstallerModule = typeof import('../bin/install.ts');
+type InstallerModule = Pick<typeof import('../bin/install.ts'), 'install' | 'main' | 'readPortableLock'>;
 
 const requireInstaller = createRequire(import.meta.url);
 const installerModulePath = requireInstaller.resolve('../bin/install.ts');
 
 function installer(): InstallerModule {
-  return requireInstaller(installerModulePath) as InstallerModule;
+  const loaded: unknown = requireInstaller(installerModulePath);
+  assert.ok(loaded);
+  const exportedValues = z.record(z.string(), z.unknown()).parse(loaded);
+  const installMethod = exportedValues.install;
+  const mainMethod = exportedValues.main;
+  const readPortableLockMethod = exportedValues.readPortableLock;
+  assert.ok(installMethod instanceof Function);
+  assert.ok(mainMethod instanceof Function);
+  assert.ok(readPortableLockMethod instanceof Function);
+
+  const install: InstallerModule['install'] = (...args) => {
+    const result: unknown = installMethod.apply(loaded, args);
+
+    const candidate = {
+      value: result,
+      isInstallerRecord(): this is { value: ReturnType<InstallerModule['install']> } {
+        if (!(this.value instanceof Object)) return false;
+        const prototype: unknown = Object.getPrototypeOf(this.value);
+
+        return !Array.isArray(this.value) && prototype === Object.prototype;
+      },
+    };
+
+    assert.ok(candidate.isInstallerRecord());
+
+    return candidate.value;
+  };
+
+  const main: InstallerModule['main'] = (...args) => {
+    const result: unknown = mainMethod.apply(loaded, args);
+
+    assert.ok(result instanceof Promise);
+
+    return result.then((value: void) => {
+      assert.equal(value, undefined);
+    });
+  };
+
+  const readPortableLock: InstallerModule['readPortableLock'] = (...args) => {
+    const result: unknown = readPortableLockMethod.apply(loaded, args);
+    assert.ok(Buffer.isBuffer(result));
+
+    return result;
+  };
+
+  return { install, main, readPortableLock };
 }
 
 const install: InstallerModule['install'] = (...args) => installer().install(...args);
@@ -48,7 +102,7 @@ afterEach(() => {
   temporaryRoots.clear();
 });
 
-function fixture(): { root: string; pin: string } {
+function fixture(dependencies: Readonly<Record<string, string>> = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'install-bun-toolchain-'));
   temporaryRoots.add(root);
   const pin = toolchain.readPin();
@@ -62,7 +116,7 @@ function fixture(): { root: string; pin: string } {
       bin: agentPackage.bin,
       packageManager: `bun@${pin}`,
       engines: { bun: pin },
-      dependencies: {},
+      dependencies,
     }),
   );
   writeFileSync(path.join(root, 'bun.lock'), '{}\n');
@@ -80,6 +134,44 @@ function expectInstallerResult<T>(action: () => T): T {
   });
 
   return result;
+}
+
+type ReadFileObserver = (file: PathOrFileDescriptor, contents: string | ArrayBufferView) => void;
+
+type ReadFileSyncReceiver = typeof nodeFs | undefined;
+
+function observeReadFileSync(observer: ReadFileObserver): typeof nodeFs.readFileSync {
+  const originalRead = nodeFs.readFileSync;
+  const readMethod: Function = originalRead;
+
+  function read<T extends NodeJS.ArrayBufferView>(
+    file: PathOrFileDescriptor,
+    options: ReadFileSyncOptionsWithBuffer<T>,
+  ): BufferView<T>;
+  function read(file: PathOrFileDescriptor, options?: ReadFileSyncOptionsWithBufferEncoding | null): NonSharedBuffer;
+  function read(file: PathOrFileDescriptor, options: ReadFileSyncOptionsWithStringEncoding | BufferEncoding): string;
+  function read(file: PathOrFileDescriptor, options: ReadFileSyncOptions): string | NonSharedBuffer;
+  function read(
+    this: ReadFileSyncReceiver,
+    file: PathOrFileDescriptor,
+    _options?: ReadFileSyncOptionsWithBuffer<NodeJS.ArrayBufferView> | ReadFileSyncOptions | BufferEncoding | null,
+  ): string | ArrayBufferView {
+    const contents: unknown = readMethod.apply(this, arguments);
+    let observedContents: string | ArrayBufferView;
+
+    if (ArrayBuffer.isView(contents)) observedContents = contents;
+    else {
+      const stringContents = String(contents);
+      assert.equal(contents, stringContents);
+      observedContents = stringContents;
+    }
+
+    observer(file, observedContents);
+
+    return observedContents;
+  }
+
+  return read;
 }
 
 test.each([
@@ -396,16 +488,16 @@ test('embedded prerequisites refuse a manifest change between snapshots', () => 
   const { root } = fixture();
   const manifest = path.join(root, 'package.json');
   let reads = 0;
-  const originalRead = nodeFs.readFileSync;
   const embedded = spyOn(toolchain, 'standaloneRuntime').mockReturnValue({ root, executable: process.execPath });
 
-  const files = spyOn(nodeFs, 'readFileSync').mockImplementation(((...args: Parameters<typeof originalRead>) => {
-    const result = originalRead(...args);
+  const readWithSnapshotChange = observeReadFileSync((file, contents) => {
+    if (file === manifest && ++reads === 1) {
+      if (!Buffer.isBuffer(contents)) throw new TypeError('Installer snapshots must read manifest bytes.');
+      writeFileSync(manifest, contents.toString() + '\n');
+    }
+  });
 
-    if (args[0] === manifest && ++reads === 1) writeFileSync(manifest, String(result) + '\n');
-
-    return result;
-  }) as typeof originalRead);
+  const files = spyOn(nodeFs, 'readFileSync').mockImplementation(readWithSnapshotChange);
 
   try {
     assert.throws(() => install(['--check']), {
@@ -782,14 +874,13 @@ test('default Bun installer check qualifies the absolute pinned host without Nod
 test('Bun installer prerequisites check reads the manifest exactly three times', () => {
   const { root } = fixture();
   const manifest = path.join(root, 'package.json');
-  const originalRead = nodeFs.readFileSync;
   let reads = 0;
 
-  const reader = spyOn(nodeFs, 'readFileSync').mockImplementation(((...args: Parameters<typeof originalRead>) => {
-    if (args[0] === manifest) reads++;
+  const readForCounting = observeReadFileSync((file) => {
+    if (file === manifest) reads++;
+  });
 
-    return originalRead(...args);
-  }) as typeof originalRead);
+  const reader = spyOn(nodeFs, 'readFileSync').mockImplementation(readForCounting);
 
   try {
     assert.equal(expectInstallerResult(() => install(['--check'], { root })).status, 'prerequisites_valid');
@@ -973,11 +1064,7 @@ test('embedded public install --check stays in the running dispatcher', () => {
 });
 
 test('default Bun installer resolves a declared local dependency with its pinned executable and no Node PATH', () => {
-  const { root } = fixture();
-  const manifestFile = path.join(root, 'package.json');
-  const manifest = JSON.parse(readFileSync(manifestFile, 'utf8')) as { dependencies: Record<string, string> };
-  manifest.dependencies = { 'fixture-dependency': '1.0.0' };
-  writeFileSync(manifestFile, JSON.stringify(manifest));
+  const { root } = fixture({ 'fixture-dependency': '1.0.0' });
   const dependency = path.join(root, 'node_modules/fixture-dependency');
   mkdirSync(dependency, { recursive: true });
   writeFileSync(
@@ -991,11 +1078,7 @@ test('default Bun installer resolves a declared local dependency with its pinned
 });
 
 test('missing declared dependency fails without installation or initialization effects', () => {
-  const { root } = fixture();
-  const manifestFile = path.join(root, 'package.json');
-  const manifest = JSON.parse(readFileSync(manifestFile, 'utf8')) as { dependencies: Record<string, string> };
-  manifest.dependencies = { 'vida-nonexistent-fixture-dependency': '1.0.0' };
-  writeFileSync(manifestFile, JSON.stringify(manifest));
+  const { root } = fixture({ 'vida-nonexistent-fixture-dependency': '1.0.0' });
   const before = readdirSync(root).sort();
   const lock = readFileSync(path.join(root, 'bun.lock'));
   assert.throws(() => install([], { root, env: { PATH: '' } }), /Bun dependency entrypoint check|Pinned Bun/u);

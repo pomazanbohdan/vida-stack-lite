@@ -1,8 +1,25 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'bun:test';
+import { z } from 'zod';
 import { observeAjvCompiles } from './helpers/ajv-compile-observer.ts';
 
-const acceptance = () => ({
+type AcceptanceFixture = {
+  schema: 'AcceptanceManifest/v1';
+  id: string;
+  version: number;
+  ac_ids: string[];
+  source: string;
+  scope?: string;
+  source_revision: string;
+  contracts: Array<{
+    id: string;
+    definition: string;
+    sr: string;
+    evidence: string[];
+  }>;
+};
+
+const acceptance = (): AcceptanceFixture => ({
   schema: 'AcceptanceManifest/v1',
   id: 'acceptance-schema-test',
   version: 1,
@@ -20,11 +37,28 @@ const acceptance = () => ({
   ],
 });
 
+const acceptanceSchemaIdentifier = z.object({ $id: z.string() });
+
+const acceptanceValidatorModule = z.object({
+  validateAcceptanceManifestSchema: z.function({
+    input: [z.unknown()],
+    output: z.boolean(),
+  }),
+});
+
+const acceptanceRequiredFields = z.object({ required: z.array(z.string()) });
+
+const acceptanceRequiredFieldsReference = z.custom<z.infer<typeof acceptanceRequiredFields>>(
+  (value) => acceptanceRequiredFields.safeParse(value).success,
+);
+
 test('acceptance schema compilation is lazy, shared, and validates each value', async () => {
   const compilation = observeAjvCompiles((schema) => {
-    if (typeof schema !== 'object' || schema === null || !('$id' in schema)) return false;
+    const identifiedSchema = acceptanceSchemaIdentifier.safeParse(schema);
 
-    return schema.$id === 'https://vida-agent.invalid/schemas/acceptance-manifest.v1.schema.json';
+    if (!identifiedSchema.success) return false;
+
+    return identifiedSchema.data.$id === 'https://vida-agent.invalid/schemas/acceptance-manifest.v1.schema.json';
   });
 
   try {
@@ -36,9 +70,9 @@ test('acceptance schema compilation is lazy, shared, and validates each value', 
     await import(`../src/orchestration/observed-research-result.ts?acceptance=${query}`);
     expect(compilation.schemas).toHaveLength(0);
 
-    const validatorModule = (await import(
-      `../src/contracts/acceptance-manifest-schema.ts?acceptance=${query}`
-    )) as typeof import('../src/contracts/acceptance-manifest-schema.js');
+    const validatorModule = acceptanceValidatorModule.parse(
+      await import(`../src/contracts/acceptance-manifest-schema.ts?acceptance=${query}`),
+    );
 
     expect(compilation.schemas).toHaveLength(0);
 
@@ -49,7 +83,7 @@ test('acceptance schema compilation is lazy, shared, and validates each value', 
     expect(compilation.schemas).toHaveLength(1);
 
     const mutated = valid;
-    delete (mutated as Partial<typeof mutated>).scope;
+    delete mutated.scope;
     expect(validatorModule.validateAcceptanceManifestSchema(mutated)).toBe(false);
     expect(compilation.schemas).toHaveLength(1);
     mutated.scope = 'scope-1';
@@ -65,24 +99,26 @@ test('acceptance schema predicate captures its schema before callers can mutate 
     with: { type: 'json' },
   });
 
-  const schema = schemaModule.default as { required: string[] };
+  const schema = acceptanceRequiredFieldsReference.parse(schemaModule.default);
   const originalRequired = schema.required;
 
   const compilation = observeAjvCompiles((candidate) => {
-    if (typeof candidate !== 'object' || candidate === null || !('$id' in candidate)) return false;
+    const identifiedSchema = acceptanceSchemaIdentifier.safeParse(candidate);
 
-    return candidate.$id === 'https://vida-agent.invalid/schemas/acceptance-manifest.v1.schema.json';
+    if (!identifiedSchema.success) return false;
+
+    return identifiedSchema.data.$id === 'https://vida-agent.invalid/schemas/acceptance-manifest.v1.schema.json';
   });
 
   try {
-    const validatorModule = (await import(
-      `../src/contracts/acceptance-manifest-schema.ts?capture=${randomUUID()}`
-    )) as typeof import('../src/contracts/acceptance-manifest-schema.js');
+    const validatorModule = acceptanceValidatorModule.parse(
+      await import(`../src/contracts/acceptance-manifest-schema.ts?capture=${randomUUID()}`),
+    );
 
     schema.required = [];
 
     const missingScope = acceptance();
-    delete (missingScope as Partial<typeof missingScope>).scope;
+    delete missingScope.scope;
     expect(validatorModule.validateAcceptanceManifestSchema(missingScope)).toBe(false);
     expect(compilation.schemas).toHaveLength(1);
   } finally {

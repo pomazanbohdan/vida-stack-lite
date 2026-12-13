@@ -4,9 +4,40 @@ import path from 'node:path';
 import os from 'node:os';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { z } from 'zod';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { instrumentSource } from '../tooling/bun-coverage-evidence.ts';
 import { functionInventory } from '../tooling/function-inventory.ts';
 import { baselineFunctionEvidenceForSource } from '../tooling/coverage-math.ts';
+
+const counterSchema = z.number().int().nonnegative();
+
+const instrumentedCoverageSchema = z.object({
+  path: z.string(),
+  statementMap: z.record(z.string(), z.unknown()),
+  fnMap: z.record(z.string(), z.unknown()),
+  branchMap: z.record(z.string(), z.unknown()),
+  s: z.record(z.string(), counterSchema),
+  f: z.record(z.string(), counterSchema),
+  b: z.record(z.string(), z.array(counterSchema)),
+});
+
+const fixtureMethodSchema = z.custom<(this: object, ...args: unknown[]) => unknown>(
+  (value) => value instanceof Function,
+);
+
+function readCoverageEntry(file: string) {
+  const registry: unknown = Object.getOwnPropertyDescriptor(globalThis, '__vidaAgentCoverage__')?.value;
+  assert.ok(isRecord(registry));
+
+  return instrumentedCoverageSchema.parse(registry[file]);
+}
+
+function removeCoverageEntry(file: string): void {
+  const registry: unknown = Object.getOwnPropertyDescriptor(globalThis, '__vidaAgentCoverage__')?.value;
+
+  if (isRecord(registry)) delete registry[file];
+}
 
 test('instrumentation exposes original function identities before counter insertion', () => {
   const source = 'class Box { #hidden() { return [1].map(value => value + 1); } run() { return this.#hidden(); } }';
@@ -29,15 +60,17 @@ test('instrumentation preserves statement, function and branch counters at runti
   assert.equal(Object.keys(result.fileCoverage.s).length, Object.keys(result.fileCoverage.statementMap).length);
   assert.equal(Object.keys(result.fileCoverage.f).length, Object.keys(result.fileCoverage.fnMap).length);
   assert.equal(Object.keys(result.fileCoverage.b).length, Object.keys(result.fileCoverage.branchMap).length);
-  const coverage = globalThis as unknown as Record<string, Record<string, typeof result.fileCoverage>>;
 
   try {
     writeFileSync(file, result.code);
-    const loaded = (await import(pathToFileURL(file).href)) as { choose(flag: boolean): number };
+
+    const loaded = z
+      .object({ choose: z.function({ input: [z.boolean()], output: z.number() }) })
+      .parse(await import(pathToFileURL(file).href));
+
     assert.equal(loaded.choose(true), 1);
     assert.equal(loaded.choose(false), 0);
-    const executed = coverage.__vidaAgentCoverage__?.[file];
-    assert.ok(executed);
+    const executed = readCoverageEntry(file);
     assert.deepEqual(Object.keys(executed.s), Object.keys(result.fileCoverage.s));
     assert.ok(Object.values(executed.s).every((count) => count > 0));
     assert.deepEqual(Object.keys(executed.f), Object.keys(result.fileCoverage.f));
@@ -49,7 +82,7 @@ test('instrumentation preserves statement, function and branch counters at runti
         .every((count) => count > 0),
     );
   } finally {
-    if (coverage.__vidaAgentCoverage__) delete coverage.__vidaAgentCoverage__[file];
+    removeCoverageEntry(file);
     rmSync(root, { recursive: true, force: true });
   }
 });
@@ -69,19 +102,21 @@ test('instrumentation preserves standard import attributes with the selected Bab
   const file = path.join(root, 'attributes.ts');
   const source = 'import data from "./data.json" with { type: "json" }; export function read() { return data.value; }';
   const result = instrumentSource(file, source);
-  const coverage = globalThis as unknown as Record<string, Record<string, typeof result.fileCoverage>>;
 
   try {
     writeFileSync(path.join(root, 'data.json'), '{"value":42}');
     writeFileSync(file, result.code);
-    const loaded = (await import(pathToFileURL(file).href)) as { read(): number };
+
+    const loaded = z
+      .object({ read: z.function({ input: [], output: z.number() }) })
+      .parse(await import(pathToFileURL(file).href));
+
     assert.equal(loaded.read(), 42);
-    const executed = coverage.__vidaAgentCoverage__?.[file];
-    assert.ok(executed);
+    const executed = readCoverageEntry(file);
     assert.deepEqual(Object.values(executed.f), [1]);
     assert.equal(Object.keys(executed.fnMap).length, functionInventory(source, 'src/attributes.ts').length);
   } finally {
-    if (coverage.__vidaAgentCoverage__) delete coverage.__vidaAgentCoverage__[file];
+    removeCoverageEntry(file);
     rmSync(root, { recursive: true, force: true });
   }
 });
@@ -93,14 +128,12 @@ test('private method instrumentation retains exact inventory and unexecuted func
   const rows = functionInventory(source, 'src/private.ts');
   const result = instrumentSource(file, source);
   assert.equal(Object.keys(result.fileCoverage.fnMap).length, rows.length);
-  const coverage = globalThis as unknown as Record<string, Record<string, typeof result.fileCoverage>>;
 
   try {
     writeFileSync(file, result.code + '; export const result = new Box().run();');
-    const loaded = (await import(pathToFileURL(file).href)) as { result: number };
+    const loaded = z.object({ result: z.number() }).parse(await import(pathToFileURL(file).href));
     assert.equal(loaded.result, 2);
-    const executed = coverage.__vidaAgentCoverage__?.[file];
-    assert.ok(executed);
+    const executed = readCoverageEntry(file);
     const evidence = baselineFunctionEvidenceForSource('src/private.ts', rows, executed);
     assert.deepEqual(
       evidence.map((row) => row.coverage),
@@ -111,7 +144,7 @@ test('private method instrumentation retains exact inventory and unexecuted func
       rows.map((row) => row.identity),
     );
   } finally {
-    if (coverage.__vidaAgentCoverage__) delete coverage.__vidaAgentCoverage__[file];
+    removeCoverageEntry(file);
     rmSync(root, { recursive: true, force: true });
   }
 });
@@ -131,7 +164,7 @@ test('instrumentation preserves private brands, accessors, static, super, async 
     '  later() { return this.#later(); }',
     '  items() { return [...this.#items()]; }',
     '  static twice(value: number) { return this.#twice(value); }',
-    '  static has(value: unknown) { return #state in (value as object); }',
+    '  static has(value: object) { return #state in value; }',
     '}',
   ].join('\n');
 
@@ -140,36 +173,35 @@ test('instrumentation preserves private brands, accessors, static, super, async 
   const rows = functionInventory(source, 'src/private-semantics.ts');
   const result = instrumentSource(file, source);
   assert.equal(Object.keys(result.fileCoverage.fnMap).length, rows.length);
-  const coverage = globalThis as unknown as Record<string, Record<string, typeof result.fileCoverage>>;
 
   try {
     writeFileSync(file, result.code + '; export const BoxType = Box;');
 
-    const loaded = (await import(pathToFileURL(file).href)) as {
-      BoxType: {
-        new (): { run(): number; later(): Promise<number>; items(): number[] };
-        twice(value: number): number;
-        has(value: unknown): boolean;
-        prototype: { run(): number };
-      };
-    };
-
+    const loaded = z.object({ BoxType: z.instanceof(Function) }).parse(await import(pathToFileURL(file).href));
     const Box = loaded.BoxType;
-    const instance = new Box();
-    assert.equal(instance.run(), 9);
-    assert.equal(await instance.later(), 5);
-    assert.deepEqual(instance.items(), [5, 10]);
-    assert.equal(Box.twice(3), 6);
-    assert.equal(Box.has(instance), true);
-    assert.equal(Box.has({}), false);
-    assert.throws(() => Box.prototype.run.call({}), TypeError);
-    const executed = coverage.__vidaAgentCoverage__?.[file];
-    assert.ok(executed);
+    const instance: unknown = Reflect.construct(Box, []);
+    assert.ok(isRecord(instance));
+
+    const methods = z
+      .object({ run: fixtureMethodSchema, later: fixtureMethodSchema, items: fixtureMethodSchema })
+      .parse(instance);
+
+    const twice = fixtureMethodSchema.parse(Object.getOwnPropertyDescriptor(Box, 'twice')?.value);
+    const has = fixtureMethodSchema.parse(Object.getOwnPropertyDescriptor(Box, 'has')?.value);
+
+    assert.equal(methods.run.call(instance), 9);
+    assert.equal(await methods.later.call(instance), 5);
+    assert.deepEqual(methods.items.call(instance), [5, 10]);
+    assert.equal(twice.call(Box, 3), 6);
+    assert.equal(has.call(Box, instance), true);
+    assert.equal(has.call(Box, {}), false);
+    assert.throws(() => methods.run.call({}), TypeError);
+    const executed = readCoverageEntry(file);
     const evidence = baselineFunctionEvidenceForSource('src/private-semantics.ts', rows, executed);
     assert.equal(evidence.length, rows.length);
     assert.ok(evidence.every((row) => row.coverage === 1));
   } finally {
-    if (coverage.__vidaAgentCoverage__) delete coverage.__vidaAgentCoverage__[file];
+    removeCoverageEntry(file);
     rmSync(root, { recursive: true, force: true });
   }
 });

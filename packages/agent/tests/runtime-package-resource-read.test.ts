@@ -807,17 +807,17 @@ waitForRelease();
         id: caller.id,
         expectedCase: caller.expectedCase,
         child,
-        events: [] as PilotEvent[],
-        waiters: [] as PilotState['waiters'],
-        stdout: [] as Buffer[],
-        stderr: [] as Buffer[],
+        events: [],
+        waiters: [],
+        stdout: [],
+        stderr: [],
         stdoutBytes: 0,
         stderrBytes: 0,
         outputOverflow: false,
-        childError: null as string | null,
+        childError: null,
         terminalObserved: false,
-        observedTerminal: null as PilotState['observedTerminal'],
-        terminal: Promise.resolve({ closeObserved: false, exitCode: null, signal: null as string | null }),
+        observedTerminal: null,
+        terminal: Promise.resolve({ closeObserved: false, exitCode: null, signal: null }),
         waitFor(kind: string): Promise<PilotEvent> {
           const existing = state.events.find((event) => event.kind === kind);
 
@@ -854,7 +854,7 @@ waitForRelease();
           try {
             const value: unknown = JSON.parse(line.slice(marker.length));
 
-            if (isRecord(value) && typeof value.kind === 'string') publish(state, value as PilotEvent);
+            if (isRecord(value) && typeof value.kind === 'string') publish(state, { ...value, kind: value.kind });
             else state.childError ??= 'malformed child observation';
           } catch {
             state.childError ??= 'malformed child observation JSON';
@@ -885,7 +885,7 @@ waitForRelease();
             try {
               const value: unknown = JSON.parse(stdoutPending.slice(marker.length));
 
-              if (isRecord(value) && typeof value.kind === 'string') publish(state, value as PilotEvent);
+              if (isRecord(value) && typeof value.kind === 'string') publish(state, { ...value, kind: value.kind });
             } catch {
               state.childError ??= 'malformed final child observation JSON';
             }

@@ -80,14 +80,15 @@ test('catalog-t01-refuse-high-risk-security', () => {
     security_prewrite: true,
     focused_security: true,
   });
-  expect(() =>
-    deriveWorkflowObligations({
-      risk: 'high',
-      effects: ['source_write'],
-      completion: 'source_only',
-      configured: { security_prewrite: false },
-    } as never),
-  ).toThrow();
+
+  const disabledSecurity: WorkflowObligationInput = {
+    risk: 'high',
+    effects: ['source_write'],
+    completion: 'source_only',
+  };
+
+  withRuntimeField(disabledSecurity, 'configured', { security_prewrite: false });
+  expect(() => deriveWorkflowObligations(disabledSecurity)).toThrow();
 });
 
 test('catalog-t01-refuse-high-risk-test', () => {
@@ -295,6 +296,36 @@ function stageById(graph: ObligationGraph, id: string): ObligationStage {
   return stage;
 }
 
+type WorkflowObligationInput = Parameters<typeof deriveWorkflowObligations>[0];
+
+function validObligationInput(): WorkflowObligationInput {
+  return { risk: 'low', effects: ['read'], completion: 'source_only' };
+}
+
+function withRuntimeField<Value>(
+  target: WorkflowObligationInput | ObligationAssignment,
+  key: PropertyKey,
+  value: Value,
+): void {
+  Object.defineProperty(target, key, { configurable: true, enumerable: true, value, writable: true });
+}
+
+function firstAssignment(stage: ObligationStage): ObligationAssignment {
+  const assignment = stage.assignments[0];
+
+  if (assignment === undefined) throw new Error('missing fixture assignment ' + stage.id);
+
+  return assignment;
+}
+
+function mappedId(ids: ReadonlyMap<string, string>, id: string): string {
+  const mapped = ids.get(id);
+
+  if (mapped === undefined) throw new Error('missing fixture id ' + id);
+
+  return mapped;
+}
+
 function assignmentByContract(graph: ObligationGraph, contract: string): ObligationAssignment {
   for (const stage of graph.stages)
     for (const assignment of stage.assignments) if (assignment.contract === contract) return assignment;
@@ -313,14 +344,14 @@ function renameObligationGraph(graph: ObligationGraph): ObligationGraph {
     obligations: graph.obligations,
     stages: graph.stages.map((stage) => ({
       ...stage,
-      id: stageIds.get(stage.id)!,
-      required_after: stage.required_after.map((id) => stageIds.get(id)!),
+      id: mappedId(stageIds, stage.id),
+      required_after: stage.required_after.map((id) => mappedId(stageIds, id)),
       assignments: stage.assignments.map((assignment) => ({
         ...assignment,
         task: `${assignment.task}-renamed`,
         role: `${assignment.role}-renamed`,
         profile: `${assignment.profile}-renamed`,
-        actor: { ...assignment.actor, id: actorIds.get(assignment.actor.id)! },
+        actor: { ...assignment.actor, id: mappedId(actorIds, assignment.actor.id) },
       })),
     })),
   };
@@ -426,10 +457,9 @@ test('catalog-t01-refuse-reversed-wrong-contract-class-effect-gates', () => {
 
 test('catalog-t01-refuse-author-writer-and-independent-gate-substitutions', () => {
   const writerIsAuthor = obligationGraph('low');
-  stageById(writerIsAuthor, 'implement').assignments[0]!.actor.id = stageById(
-    writerIsAuthor,
-    'seal_packet',
-  ).assignments[0]!.actor.id;
+  firstAssignment(stageById(writerIsAuthor, 'implement')).actor.id = firstAssignment(
+    stageById(writerIsAuthor, 'seal_packet'),
+  ).actor.id;
   expect(() => validateObligations(writerIsAuthor)).toThrow(/author|writer/);
 
   const plannerIsAuthor = obligationGraph('low');
@@ -461,11 +491,11 @@ test('catalog-t01-refuse-source-effect-flag-and-writer-mismatch', () => {
   expect(() => validateObligations(unflaggedWriter)).toThrow(/source_effect|Source writer|source-writing/);
 
   const missingWriter = obligationGraph('low');
-  stageById(missingWriter, 'implement').assignments[0]!.actor.allowed_effects = ['read'];
+  firstAssignment(stageById(missingWriter, 'implement')).actor.allowed_effects = ['read'];
   expect(() => validateObligations(missingWriter)).toThrow(/Source writer|source_write|compatible/);
 
   const incompatibleWriter = obligationGraph('low');
-  stageById(incompatibleWriter, 'implement').assignments[0]!.actor.allowed_effects = [
+  firstAssignment(stageById(incompatibleWriter, 'implement')).actor.allowed_effects = [
     'read',
     'source_write',
     'delivery_prepare',
@@ -475,7 +505,7 @@ test('catalog-t01-refuse-source-effect-flag-and-writer-mismatch', () => {
 
 test('catalog-t01-refuse-test-execute-on-source-writer', () => {
   const writerExecutesTests = obligationGraph('low');
-  stageById(writerExecutesTests, 'implement').assignments[0]!.actor.allowed_effects = [
+  firstAssignment(stageById(writerExecutesTests, 'implement')).actor.allowed_effects = [
     'read',
     'source_write',
     'test_execute',
@@ -485,7 +515,7 @@ test('catalog-t01-refuse-test-execute-on-source-writer', () => {
 
 test('catalog-t01-refuse-source-write-on-incompatible-assignment', () => {
   const strayWriter = obligationGraph('low');
-  stageById(strayWriter, 'seal_packet').assignments[0]!.actor.allowed_effects = ['read', 'source_write'];
+  firstAssignment(stageById(strayWriter, 'seal_packet')).actor.allowed_effects = ['read', 'source_write'];
   expect(() => validateObligations(strayWriter)).toThrow(/source_write|writer|assignment/);
 });
 
@@ -545,15 +575,17 @@ test('catalog-t01-refuse-missing-high-risk-security-gates', () => {
 });
 
 test('catalog-t01-refuse-unknown-obligation-inputs', () => {
-  expect(() =>
-    deriveWorkflowObligations({ risk: 'critical', effects: ['read'], completion: 'source_only' } as never),
-  ).toThrow(/lifecycle risk|risk/);
-  expect(() =>
-    deriveWorkflowObligations({ risk: 'low', effects: ['bogus'], completion: 'source_only' } as never),
-  ).toThrow(/effect/);
-  expect(() => deriveWorkflowObligations({ risk: 'low', effects: ['read'], completion: 'bogus' } as never)).toThrow(
-    /completion/,
-  );
+  const unknownRisk = validObligationInput();
+  withRuntimeField(unknownRisk, 'risk', 'critical');
+  expect(() => deriveWorkflowObligations(unknownRisk)).toThrow(/lifecycle risk|risk/);
+
+  const unknownEffect = validObligationInput();
+  withRuntimeField(unknownEffect, 'effects', ['bogus']);
+  expect(() => deriveWorkflowObligations(unknownEffect)).toThrow(/effect/);
+
+  const unknownCompletion = validObligationInput();
+  withRuntimeField(unknownCompletion, 'completion', 'bogus');
+  expect(() => deriveWorkflowObligations(unknownCompletion)).toThrow(/completion/);
 });
 
 test('catalog-t01-derive-delivery-prepare-from-effects', () => {
@@ -601,7 +633,7 @@ test('catalog-t01-refuse-missing-upstream-implementation', () => {
 
 test('catalog-t01-refuse-unknown-contract-and-wrong-stage-kind', () => {
   const unknownContract = obligationGraph('low');
-  stageById(unknownContract, 'seal_packet').assignments[0]!.contract = 'mystery_gate' as never;
+  withRuntimeField(firstAssignment(stageById(unknownContract, 'seal_packet')), 'contract', 'mystery_gate');
   expect(() => validateObligations(unknownContract)).toThrow(/unknown obligation contract/);
 
   const wrongKind = obligationGraph('low');

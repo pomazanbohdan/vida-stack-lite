@@ -4,6 +4,8 @@ import path from 'node:path';
 
 type RecordValue = Record<string, unknown>;
 
+type DecodedRow = RecordValue & { decoded: RecordValue };
+
 const maxOperations = 4096;
 const maxSerializedBytes = 4 * 1024 * 1024;
 
@@ -92,8 +94,9 @@ function checkBlobRefs(value: unknown, payloads: Map<number, Uint8Array>, depth 
   if (!record(value)) return;
 
   if (value.type === 'blob') {
-    assert(Number.isSafeInteger(value.ref) && typeof value.ref === 'number', 'blob reference id invalid');
-    const bytes = payloads.get(value.ref as number);
+    const ref = value.ref;
+    assert(Number.isSafeInteger(ref) && typeof ref === 'number', 'blob reference id invalid');
+    const bytes = payloads.get(ref);
     assert(
       bytes !== undefined && value.byte_length === bytes.byteLength,
       'blob reference is missing or has wrong length',
@@ -115,7 +118,7 @@ function blobBytes(value: unknown, payloads: Map<number, Uint8Array>): Uint8Arra
   return bytes;
 }
 
-function exactRow(value: unknown, payloads: Map<number, Uint8Array>, label: string): RecordValue {
+function exactRow(value: unknown, payloads: Map<number, Uint8Array>, label: string): DecodedRow {
   const row = jsonRecord(value, `${label} row`);
   assert(text(row.payload) && digest(row.digest) && Number.isSafeInteger(row.revision), `${label} row fields invalid`);
   const bytes = blobBytes(row.raw_payload_bytes, payloads);
@@ -152,8 +155,8 @@ function readRows(
   table: string,
   keys: readonly string[],
   label: string,
-): RecordValue[] {
-  const found: RecordValue[] = [];
+): DecodedRow[] {
+  const found: DecodedRow[] = [];
 
   for (const op of operations) {
     if (
@@ -187,9 +190,10 @@ function readRows(
   return found;
 }
 
-function storedRowsFor(rows: RecordValue[], key: (row: RecordValue) => boolean, label: string): RecordValue {
+function storedRowsFor(rows: DecodedRow[], key: (row: DecodedRow) => boolean, label: string): DecodedRow {
   const matches = rows.filter(key);
-  assert(matches.length > 0, `no exact ${label} read row observed`);
+  const latest = matches.at(-1);
+  assert(latest !== undefined, `no exact ${label} read row observed`);
 
   const fingerprints = new Set(
     matches.map((row) => `${String(row.revision)}:${String(row.digest)}:${String(row.payload)}`),
@@ -197,7 +201,7 @@ function storedRowsFor(rows: RecordValue[], key: (row: RecordValue) => boolean, 
 
   assert(fingerprints.size === 1, `${label} read rows disagree within the child`);
 
-  return matches[matches.length - 1]!;
+  return latest;
 }
 
 function assertHostIdentity(
@@ -259,7 +263,8 @@ function assertHostIdentity(
     const pragma = host.pragma_database_list;
     assert(Array.isArray(pragma), 'Host PRAGMA database_list missing');
     const mains = pragma.filter((row: unknown): row is RecordValue => record(row) && row.name === 'main');
-    assert(mains.length === 1 && mains[0]!.file === host.database_path, 'Host PRAGMA main path differs');
+    const main = mains[0];
+    assert(mains.length === 1 && record(main) && main.file === host.database_path, 'Host PRAGMA main path differs');
   }
 
   return { physical, connectionIds };
@@ -336,7 +341,7 @@ function checkJournalCas(
   attempt: number,
   workspaceId: string,
   output: RecordValue,
-  initial: RecordValue,
+  initial: DecodedRow,
   journalConnectionId: string,
   readyActionIds: ReadonlySet<string>,
 ): RecordValue {
@@ -350,7 +355,7 @@ function checkJournalCas(
     initial.revision === expectedRevision && initial.digest === expectedDigest,
     'initial raw Journal row differs from argv version',
   );
-  const firstState = initial.decoded as RecordValue;
+  const firstState = initial.decoded;
   assert(
     firstState.schema === 'MastraSessionLedger/v1' &&
       firstState.workspace_id === workspaceId &&
@@ -381,9 +386,10 @@ function checkJournalCas(
     );
     const bindings = op.arguments;
     assert(Array.isArray(bindings) && bindings.length === 8, 'Journal CAS bindings invalid');
+    const checkedBindings: readonly unknown[] = bindings;
 
     const [nextRevision, payload, nextDigest, boundWorkspace, boundWork, boundAttempt, priorRevision, priorDigest] =
-      bindings as unknown[];
+      checkedBindings;
 
     assert(
       nextRevision === revision + 1 && priorRevision === revision && priorDigest === expectedDigest,
@@ -410,12 +416,12 @@ function checkJournalCas(
       decoded.run_id === firstState.run_id && decoded.step_id === firstState.step_id,
       'Journal CAS changed run or step identity',
     );
+    const oldItems = previous.items;
+    const newItems = decoded.items;
     assert(
-      Array.isArray(previous.items) && Array.isArray(decoded.items) && previous.items.length === decoded.items.length,
+      Array.isArray(oldItems) && Array.isArray(newItems) && oldItems.length === newItems.length,
       'Journal CAS changed the item set',
     );
-    const oldItems = previous.items as unknown[];
-    const newItems = decoded.items as unknown[];
 
     for (let index = 0; index < oldItems.length; index++) {
       const before = jsonRecord(oldItems[index], 'prior Journal item');
@@ -531,7 +537,7 @@ export function validateIssueSqlConsumption(
     Array.isArray(raw.operations) && raw.operations.length > 0 && raw.operations.length <= maxOperations,
     'SQLite operation count outside bound',
   );
-  let serialized: string;
+  let serialized: string | undefined;
 
   try {
     serialized = JSON.stringify(raw);
@@ -539,8 +545,9 @@ export function validateIssueSqlConsumption(
     assert.fail('SQLite capture cannot be serialized');
   }
 
+  assert(serialized !== undefined, 'SQLite capture cannot be serialized');
   assert(
-    Buffer.byteLength(serialized!) <= maxSerializedBytes,
+    Buffer.byteLength(serialized) <= maxSerializedBytes,
     'SQLite capture exceeds the shared serialized-byte bound',
   );
   const payloads = payloadsById(raw);
@@ -633,7 +640,7 @@ export function validateIssueSqlConsumption(
   const matchingWork = storedRowsFor(
     stateRows,
     (row) => {
-      const decoded = row.decoded as RecordValue;
+      const decoded = row.decoded;
 
       return (
         decoded.schema === 'WorkState/v1' &&
@@ -655,7 +662,7 @@ export function validateIssueSqlConsumption(
     digest(workspaceId) && matchingWork.kind === 'work' && text(matchingWork.id),
     'Work SQL row key differs from its query',
   );
-  const work = matchingWork.decoded as RecordValue;
+  const work = matchingWork.decoded;
   assert(
     work.workspace_id === workspaceId && work.revision === matchingWork.revision,
     'Work row payload identity/revision differs',
@@ -674,7 +681,7 @@ export function validateIssueSqlConsumption(
   const matchingLedger = storedRowsFor(
     stateRows,
     (row) => {
-      const decoded = row.decoded as RecordValue;
+      const decoded = row.decoded;
 
       return decoded.schema === 'CoordinationLedger/v1' && decoded.workspace_id === workspaceId;
     },
@@ -691,12 +698,12 @@ export function validateIssueSqlConsumption(
       matchingLedger.id === 'shared',
     'CoordinationLedger SQL key differs',
   );
-  const coordination = matchingLedger.decoded as RecordValue;
-  assert(record(coordination) && Array.isArray(coordination.tickets), 'CoordinationLedger ticket list missing');
+  const coordination = matchingLedger.decoded;
+  assert(Array.isArray(coordination.tickets), 'CoordinationLedger ticket list missing');
   const lease = jsonRecord(work.lease, 'Work lease');
   const tickets = coordination.tickets.filter((ticket) => record(ticket) && ticket.ticket_id === lease.ticket_id);
   assert(tickets.length === 1, 'Work lease does not join one current ticket');
-  const ticket = tickets[0] as RecordValue;
+  const ticket = jsonRecord(tickets[0], 'Work lease ticket');
   assert(
     ticket.work_id === workId &&
       ticket.thread_id === lease.thread_id &&
@@ -719,7 +726,7 @@ export function validateIssueSqlConsumption(
   for (const claimId of claimIds) {
     const matches = ledgerClaims.filter((claim: unknown) => record(claim) && claim.claim_id === claimId);
     assert(matches.length === 1, 'current ticket claim does not join exactly one active ledger row');
-    const claim = matches[0] as RecordValue;
+    const claim = jsonRecord(matches[0], 'active ledger claim');
     assert(
       claim.ticket_id === ticket.ticket_id &&
         claim.work_id === workId &&
@@ -742,9 +749,9 @@ export function validateIssueSqlConsumption(
       row.digest === initialDigest,
   );
 
-  assert(initialMatches.length > 0, 'no exact initial Journal version was read');
-  const initialJournal = initialMatches[0]!;
-  const initial = initialJournal.decoded as RecordValue;
+  const initialJournal = initialMatches[0];
+  assert(initialJournal !== undefined, 'no exact initial Journal version was read');
+  const initial = initialJournal.decoded;
   const journalArgs = initialJournal.__query_args;
   assert(
     Array.isArray(journalArgs) &&

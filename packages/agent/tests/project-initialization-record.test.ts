@@ -3,6 +3,8 @@ import {
   readProjectInitializationReceipt,
   validateProjectInitializationReceipt,
 } from '../src/config/project-initialization-record.js';
+import type { ProjectInitializationReceipt } from '../src/config/project-initialization-record.js';
+import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.js';
 import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.js';
 import {
   PROJECT_CONFIGURATION_PATHS,
@@ -12,7 +14,20 @@ import {
 
 const digest = (value: string): string => value.repeat(64);
 
-function validReceipt(): Record<string, unknown> {
+type PreparedArtifact = ProjectInitializationReceipt['prepared_artifacts'][number];
+
+type ReceiptFixture = Omit<ProjectInitializationReceipt, 'prepared_artifacts'> & {
+  prepared_artifacts: [PreparedArtifact, PreparedArtifact, ...PreparedArtifact[]];
+};
+
+function preparedArtifact(index: number): PreparedArtifact {
+  return {
+    path: `runtime/artifact-${index}.json`,
+    sha256: digest('1'),
+  };
+}
+
+function validReceipt(): ReceiptFixture {
   return {
     schema: 'RuntimeInitialization/v2',
     version: 2,
@@ -35,23 +50,27 @@ function validReceipt(): Record<string, unknown> {
       agents: PROJECT_CONFIGURATION_PATHS.agents,
       flows: PROJECT_CONFIGURATION_PATHS.flows,
     },
-    prepared_artifacts: Array.from({ length: 8 }, (_, index) => ({
-      path: `runtime/artifact-${index}.json`,
-      sha256: digest('1'),
-    })),
+    prepared_artifacts: [
+      preparedArtifact(0),
+      preparedArtifact(1),
+      ...Array.from({ length: 6 }, (_, index) => preparedArtifact(index + 2)),
+    ],
     created_at: '2026-10-10T00:00:00.000Z',
   };
 }
 
 function accessReturning(bytes: Buffer): SafeRepositoryAccess {
+  const access = requireSafeRepositoryAccess(process.cwd());
+
   return {
+    ...access,
     readBytes(target: string, label: string): Buffer {
       expect(target).toBe(PROJECT_INITIALIZATION_PATH);
       expect(label).toBe('project initialization receipt');
 
       return bytes;
     },
-  } as unknown as SafeRepositoryAccess;
+  };
 }
 
 test('validates a complete sorted receipt and freezes an owned snapshot', () => {
@@ -72,7 +91,7 @@ test('validates a complete sorted receipt and freezes an owned snapshot', () => 
 test('rejects schema drift, malformed digests, unsorted or duplicate identities, and duplicate artifact paths', () => {
   const invalidValues: unknown[] = [];
 
-  for (const [key, value] of [
+  const invalidFields: readonly (readonly [string, unknown])[] = [
     ['schema', 'RuntimeInitialization/v1'],
     ['version', 1],
     ['provenance', 'init'],
@@ -80,15 +99,17 @@ test('rejects schema drift, malformed digests, unsorted or duplicate identities,
     ['bundle_digest', 'g'.repeat(64)],
     ['database_path', '../workspace.db'],
     ['unexpected', true],
-  ] as const) {
+  ];
+
+  for (const [key, value] of invalidFields) {
     invalidValues.push({ ...validReceipt(), [key]: value });
   }
 
   invalidValues.push({ ...validReceipt(), project_ids: ['beta', 'alpha'] });
   invalidValues.push({ ...validReceipt(), project_ids: ['alpha', 'alpha'] });
   const duplicateArtifacts = validReceipt();
-  const artifacts = duplicateArtifacts.prepared_artifacts as Array<{ path: string; sha256: string }>;
-  artifacts[1] = { ...artifacts[1]!, path: artifacts[0]!.path };
+  const artifacts = duplicateArtifacts.prepared_artifacts;
+  artifacts[1] = { ...artifacts[1], path: artifacts[0].path };
   invalidValues.push(duplicateArtifacts);
 
   const unsafeArtifactPaths = [
@@ -102,7 +123,7 @@ test('rejects schema drift, malformed digests, unsorted or duplicate identities,
 
   for (const artifactPath of unsafeArtifactPaths) {
     const value = validReceipt();
-    (value.prepared_artifacts as Array<{ path: string; sha256: string }>)[0]!.path = artifactPath;
+    value.prepared_artifacts[0].path = artifactPath;
     invalidValues.push(value);
   }
 

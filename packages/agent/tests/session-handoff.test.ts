@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { initializeProjectFromBundle } from '../bin/init-core.ts';
-import { loadRuntimeConfig, type AgentRuntimeConfig, type WorkItemSelection } from '../src/config/runtime-config.js';
+import { loadRuntimeConfig, type WorkItemSelection } from '../src/config/runtime-config.js';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.js';
 import {
   advanceSessionWorkflowHandoff,
@@ -313,9 +313,16 @@ describe('advisory session agent handoff', () => {
     expect(effectiveWorkflowRiskFlags(['high'], 'high')).toEqual(['high']);
     expect(effectiveWorkflowRiskFlags(flags, 'low')).toBe(flags);
 
-    const plan = {
-      waves: [[{ id: 'empty', assignments: [] }], [{ id: 'worker', assignments: [{ role: 'tester' }] }]],
-    } as unknown as Parameters<typeof executableWorkflowWaveIndices>[0];
+    const runtimeConfig = loadRuntimeConfig(root);
+
+    const configuredStage = runtimeConfig.workflows.task_execution?.stages.find(
+      (stage) => stage.assignments.length > 0,
+    );
+
+    if (!configuredStage) throw new Error('task execution workflow has no assigned stage');
+    const emptyStage = { ...configuredStage, id: 'empty', assignments: [] };
+    const workerStage = { ...configuredStage, id: 'worker' };
+    const plan = { waves: [[emptyStage], [workerStage]] };
 
     expect(executableWorkflowWaveIndices(plan)).toEqual([1]);
     expect(executableWorkflowWaveIndices(plan, ['worker'])).toEqual([1]);
@@ -420,47 +427,36 @@ describe('advisory session agent handoff', () => {
     expect(allowsSharedInvocationForConfiguredSlots(config, { ...left, stage_id: 'missing' }, right)).toBe(false);
     expect(allowsSharedInvocationForConfiguredSlots(config, { ...left, assignment_index: 99 }, right)).toBe(false);
 
-    const nonParallel = structuredClone(config) as unknown as {
-      workflows: Record<string, { stages: Array<{ id: string; kind: string; mode: string }> }>;
-    };
+    const nonParallel = structuredClone(config);
 
     const stage = nonParallel.workflows.task_execution!.stages.find((entry) => entry.id === 'validate_focused');
 
     if (!stage) throw new Error('focused validator stage is missing');
-    stage.mode = 'single';
-    expect(allowsSharedInvocationForConfiguredSlots(nonParallel as unknown as AgentRuntimeConfig, left, right)).toBe(
-      false,
-    );
 
-    const nonValidate = structuredClone(config) as unknown as {
-      workflows: Record<string, { stages: Array<{ id: string; kind: string }> }>;
-    };
+    if (!Reflect.set(stage, 'mode', 'single')) throw new Error('could not change validator stage mode');
+    expect(allowsSharedInvocationForConfiguredSlots(nonParallel, left, right)).toBe(false);
+
+    const nonValidate = structuredClone(config);
 
     const alteredStage = nonValidate.workflows.task_execution!.stages.find((entry) => entry.id === 'validate_focused');
 
     if (!alteredStage) throw new Error('focused validator stage is missing');
-    alteredStage.kind = 'develop';
-    expect(allowsSharedInvocationForConfiguredSlots(nonValidate as unknown as AgentRuntimeConfig, left, right)).toBe(
-      false,
-    );
 
-    const unexpectedRoles = structuredClone(config) as unknown as {
-      workflows: Record<string, { stages: Array<{ id: string; assignments: Array<{ role: string }> }> }>;
-    };
+    if (!Reflect.set(alteredStage, 'kind', 'develop')) throw new Error('could not change validator stage kind');
+    expect(allowsSharedInvocationForConfiguredSlots(nonValidate, left, right)).toBe(false);
+
+    const unexpectedRoles = structuredClone(config);
 
     const alteredAssignments = unexpectedRoles.workflows.task_execution!.stages.find(
       (entry) => entry.id === 'validate_focused',
     )?.assignments;
 
     if (!alteredAssignments?.[0]) throw new Error('focused validator assignment is missing');
-    alteredAssignments[0].role = 'tester';
-    expect(
-      allowsSharedInvocationForConfiguredSlots(unexpectedRoles as unknown as AgentRuntimeConfig, left, right),
-    ).toBe(false);
 
-    const mutatingProfile = structuredClone(config) as unknown as AgentRuntimeConfig & {
-      agents: { profiles: Record<string, { mutation_scope: string }> };
-    };
+    if (!Reflect.set(alteredAssignments[0], 'role', 'tester')) throw new Error('could not change validator role');
+    expect(allowsSharedInvocationForConfiguredSlots(unexpectedRoles, left, right)).toBe(false);
+
+    const mutatingProfile = structuredClone(config);
 
     const focusedStage = config.workflows.task_execution?.stages.find((entry) => entry.id === 'validate_focused');
     const assignment = focusedStage?.assignments[0];
@@ -469,10 +465,10 @@ describe('advisory session agent handoff', () => {
     const profile = mutatingProfile.agents.profiles[assignment.profile];
 
     if (!profile) throw new Error('focused validator profile is missing');
-    profile.mutation_scope = 'repository_source';
-    expect(
-      allowsSharedInvocationForConfiguredSlots(mutatingProfile as unknown as AgentRuntimeConfig, left, right),
-    ).toBe(false);
+
+    if (!Reflect.set(profile, 'mutation_scope', 'repository_source'))
+      throw new Error('could not change validator profile mutation scope');
+    expect(allowsSharedInvocationForConfiguredSlots(mutatingProfile, left, right)).toBe(false);
   });
 
   test('projector exposes executable waves, stage kinds, and corrective action filtering', () => {

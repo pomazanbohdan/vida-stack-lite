@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
+import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import {
   existsSync,
   lstatSync,
@@ -109,11 +109,11 @@ async function withNativeHostFence<T>(
   }
 }
 
-function requestFor(
+function requestFor<T>(
   root: string,
   receipt: MaintenanceFenceReceipt,
   closeHostOwner: () => void,
-  operation: (capability: CleanInitializationHostAdmissionCapability) => Promise<unknown>,
+  operation: (capability: CleanInitializationHostAdmissionCapability) => Promise<T>,
   overrides: Partial<{
     workspaceId: string;
     operationId: string;
@@ -163,13 +163,12 @@ test('native held Host admission rechecks the real fence under one exclusive gat
     expect(result).toBe('admitted');
     expect(operations).toBe(1);
     expect(admittedCapability).toBeDefined();
+
+    const capturedCapability = admittedCapability;
+
+    if (capturedCapability === undefined) throw new Error('Expected the admission capability to be captured');
     expect(() =>
-      assertCleanInitializationHostAdmission(
-        admittedCapability as CleanInitializationHostAdmissionCapability,
-        root,
-        digest,
-        hostBinding.operation_id,
-      ),
+      assertCleanInitializationHostAdmission(capturedCapability, root, digest, hostBinding.operation_id),
     ).toThrow(/expired/u);
     expect(() =>
       assertCleanInitializationHostAdmission(
@@ -363,13 +362,10 @@ test('native Host admission preserves a caller owner-close failure before operat
 test('native Host source close failure retains the captured gate owner until native retry completes', async () => {
   await withNativeHostFence(async ({ root, receipt, closeHostOwner }) => {
     const closeFailure = new Error('captured Host source close failed once');
-    const originalQuery = Reflect.get(Database.prototype, 'query') as typeof Database.prototype.query;
-    const originalClose = Reflect.get(Database.prototype, 'close') as typeof Database.prototype.close;
+    const originalQuery = Database.prototype['query'];
+    const originalClose = Database.prototype['close'];
 
-    const originalAssertFence = Reflect.get(
-      HostStateStore.prototype,
-      'assertMaintenanceFence',
-    ) as typeof HostStateStore.prototype.assertMaintenanceFence;
+    const originalAssertFence = HostStateStore.prototype['assertMaintenanceFence'];
 
     let callerOwnerClosed = false;
     let observingFence = false;
@@ -378,30 +374,36 @@ test('native Host source close failure retains the captured gate owner until nat
     let caught: unknown;
     const retainedSources = new Set<Database>();
 
-    const observedQuery = function (this: Database, sql: string) {
+    const observedQuery: typeof Database.prototype.query = function <
+      ReturnType,
+      ParamsType extends SQLQueryBindings | SQLQueryBindings[],
+    >(this: Database, sql: string) {
       if (observingFence) retainedSources.add(this);
 
-      return Reflect.apply(originalQuery, this, [sql]) as object;
-    } as unknown as typeof Database.prototype.query;
+      return originalQuery.bind(this)<ReturnType, ParamsType>(sql);
+    };
 
-    const observedAssertFence = function (this: HostStateStore, actualReceipt: MaintenanceFenceReceipt) {
+    const observedAssertFence: typeof HostStateStore.prototype.assertMaintenanceFence = function (
+      this: HostStateStore,
+      actualReceipt: MaintenanceFenceReceipt,
+    ) {
       observingFence = callerOwnerClosed;
 
       try {
-        return Reflect.apply(originalAssertFence, this, [actualReceipt]);
+        return originalAssertFence.call(this, actualReceipt);
       } finally {
         observingFence = false;
       }
     };
 
-    const observedClose = function (this: Database, throwOnError?: boolean): void {
+    const observedClose: typeof Database.prototype.close = function (this: Database, throwOnError?: boolean) {
       if (callerOwnerClosed && retainedSources.has(this) && !injected) {
         injected = true;
         throw closeFailure;
       }
 
-      return Reflect.apply(originalClose, this, [throwOnError]);
-    } as typeof Database.prototype.close;
+      return originalClose.call(this, throwOnError);
+    };
 
     Database.prototype.query = observedQuery;
     Database.prototype.close = observedClose;
@@ -580,13 +582,12 @@ test('native Host admission preserves callback failure and releases captured sou
         ),
       ).rejects.toBe(failure),
     );
+    const escapedCapability = escaped;
+
+    if (escapedCapability === undefined) throw new Error('Expected the operation capability to be captured');
+
     expect(() =>
-      assertCleanInitializationHostAdmission(
-        escaped as CleanInitializationHostAdmissionCapability,
-        root,
-        digest,
-        hostBinding.operation_id,
-      ),
+      assertCleanInitializationHostAdmission(escapedCapability, root, digest, hostBinding.operation_id),
     ).toThrow(/expired/u);
     const reader = acquireStorageReadAdmission(root, digest, hostRelative);
     reader.close();

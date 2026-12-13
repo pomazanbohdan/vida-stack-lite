@@ -2,6 +2,7 @@ import { expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import * as storageAdmission from '../../src/config/storage-read-admission.js';
 import * as workspaceRaw from '../../src/config/workspace-database-raw.js';
+import { spawnSync } from 'node:child_process';
 import { copyFileSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -36,17 +37,11 @@ type HandoffVerifier = Parameters<typeof handoffServiceOperationCustody>[7];
 for (const route of ['handoff', 'reconciliation'] as const) {
   test(`${route} rejects an inert admission response without a custody result`, async () => {
     const fixture = openCustodyFixture('service-inert-admission-result-');
-    let restoreAdmission: (() => void) | undefined;
     let failure: { error: unknown } | undefined;
 
     try {
-      let source = fixture.database;
-
       if (route === 'handoff') {
         finishOperation(fixture, 'release-pack-worker');
-        source = expectReturned(() =>
-          openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
-        );
       } else
         expectReturned(() =>
           reserveServiceOperationLaunch(
@@ -59,55 +54,57 @@ for (const route of ['handoff', 'reconciliation'] as const) {
           ),
         );
 
-      const before = expectReturned(() =>
-        readServiceOperationCustodyForOperation(source, fixture.workspaceId, operationId),
+      const before = readCurrentServiceOperationCustody(fixture);
+
+      const message = `Service operation custody: same-operation ${route === 'handoff' ? 'handoff' : 'reconciliation'} did not close`;
+
+      const input = {
+        root: fixture.root,
+        relative: fixture.relative,
+        workspaceId: fixture.workspaceId,
+        operationId,
+        requestDigest,
+        retargetDigest,
+        evidenceDigest,
+        handoffDigest,
+        route,
+      };
+
+      const admissionModuleUrl = new URL('../../src/config/storage-read-admission.ts', import.meta.url).href;
+
+      const custodyModuleUrl = new URL('../../src/config/service-operation-custody.ts', import.meta.url).href;
+
+      const program = `
+const { spyOn } = await import('bun:test');
+const admission = await import(${JSON.stringify(admissionModuleUrl)});
+const custody = await import(${JSON.stringify(custodyModuleUrl)});
+const input = ${JSON.stringify(input)};
+let verifierCalls = 0;
+const inert = spyOn(admission, 'withExclusiveServiceOperationAdmission').mockImplementation(async () => undefined);
+const source = custody.openServiceOperationDatabase(input.root, input.relative, input.workspaceId);
+try {
+  if (input.route === 'handoff') {
+    await custody.handoffServiceOperationCustody(source, input.root, input.relative, input.workspaceId, input.operationId, input.requestDigest, input.retargetDigest, async () => {
+      verifierCalls++;
+      return { phase: 'prepared', evidence_digest: input.evidenceDigest, handoff_digest: input.handoffDigest };
+    });
+  } else {
+    await custody.reconcileServiceOperationCustody(source, input.root, input.relative, input.workspaceId, 'release-pack-worker', input.operationId, input.requestDigest, () => {
+      verifierCalls++;
+      return { phase: 'prepared', evidence_digest: input.evidenceDigest };
+    });
+  }
+  process.stdout.write(JSON.stringify({ status: 'returned', verifierCalls }) + '\\n');
+} catch (error) {
+  process.stdout.write(JSON.stringify({ status: 'rejected', message: error instanceof Error ? error.message : String(error), verifierCalls }) + '\\n');
+} finally {
+  inert.mockRestore();
+}
+`;
+
+      expect(runJavaScriptProbe(program)).toBe(
+        JSON.stringify({ status: 'rejected', message, verifierCalls: 0 }) + '\n',
       );
-
-      const inert = spyOn(storageAdmission, 'withExclusiveServiceOperationAdmission').mockImplementation(
-        async () => undefined as never,
-      );
-
-      restoreAdmission = () => inert.mockRestore();
-      let verifierCalls = 0;
-
-      const operation =
-        route === 'handoff'
-          ? handoffServiceOperationCustody(
-              source,
-              fixture.root,
-              fixture.relative,
-              fixture.workspaceId,
-              operationId,
-              requestDigest,
-              retargetDigest,
-              async () => {
-                verifierCalls++;
-
-                return { phase: 'prepared', evidence_digest: evidenceDigest, handoff_digest: handoffDigest };
-              },
-            )
-          : reconcileServiceOperationCustody(
-              source,
-              fixture.root,
-              fixture.relative,
-              fixture.workspaceId,
-              'release-pack-worker',
-              operationId,
-              requestDigest,
-              () => {
-                verifierCalls++;
-
-                return { phase: 'prepared', evidence_digest: evidenceDigest };
-              },
-            );
-
-      await expectRejection(
-        operation,
-        `Service operation custody: same-operation ${route === 'handoff' ? 'handoff' : 'reconciliation'} did not close`,
-      );
-      restoreAdmission();
-      restoreAdmission = undefined;
-      expect(verifierCalls).toBe(0);
 
       const reader = expectReturned(() =>
         openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
@@ -126,11 +123,6 @@ for (const route of ['handoff', 'reconciliation'] as const) {
     } finally {
       completeOwnedCleanup(
         [
-          () => {
-            restoreAdmission?.();
-
-            return undefined;
-          },
           () => {
             closeServiceOperationDatabase(fixture.database);
 
@@ -332,57 +324,67 @@ test('reconciliation rejects malformed keys and request digests before verifying
   let completed = false;
   let failure: { error: unknown } | undefined;
 
+  const invalidKeys: readonly { kind: string; operation: string; digest: string; message: string }[] = [
+    {
+      kind: 'release-pack-worker',
+      operation: '!' + operationId,
+      digest: requestDigest,
+      message: 'operation identity is invalid',
+    },
+    {
+      kind: 'invalid-worker',
+      operation: operationId,
+      digest: requestDigest,
+      message: 'owner kind is invalid',
+    },
+    {
+      kind: 'release-pack-worker',
+      operation: operationId,
+      digest: 'g'.repeat(64),
+      message: 'request digest is invalid',
+    },
+  ];
+
   try {
     closeServiceOperationDatabase(fixture.database);
-    let verifierCalls = 0;
 
-    for (const key of [
-      {
-        kind: 'release-pack-worker' as const,
-        operation: '!' + operationId,
-        digest: requestDigest,
-        message: 'operation identity is invalid',
-      },
-      {
-        kind: 'invalid-worker' as 'release-pack-worker',
-        operation: operationId,
-        digest: requestDigest,
-        message: 'owner kind is invalid',
-      },
-      {
-        kind: 'release-pack-worker' as const,
-        operation: operationId,
-        digest: 'g'.repeat(64),
-        message: 'request digest is invalid',
-      },
-    ]) {
-      const source = expectReturned(() =>
-        openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
+    for (const key of invalidKeys) {
+      const input = {
+        root: fixture.root,
+        relative: fixture.relative,
+        workspaceId: fixture.workspaceId,
+        operationId,
+        key,
+        requestDigest,
+        evidenceDigest,
+      };
+
+      const custodyModuleUrl = new URL('../../src/config/service-operation-custody.ts', import.meta.url).href;
+
+      const program = `
+const custody = await import(${JSON.stringify(custodyModuleUrl)});
+const input = ${JSON.stringify(input)};
+const source = custody.openServiceOperationDatabase(input.root, input.relative, input.workspaceId);
+let verifierCalls = 0;
+try {
+  await custody.reconcileServiceOperationCustody(source, input.root, input.relative, input.workspaceId, input.key.kind, input.key.operation, input.key.digest, () => {
+    verifierCalls++;
+    return { phase: 'prepared', evidence_digest: input.evidenceDigest };
+  });
+  process.stdout.write(JSON.stringify({ status: 'returned', verifierCalls }) + '\\n');
+} catch (error) {
+  process.stdout.write(JSON.stringify({ status: 'rejected', message: error instanceof Error ? error.message : String(error), verifierCalls }) + '\\n');
+}
+`;
+
+      expect(runJavaScriptProbe(program)).toBe(
+        JSON.stringify({
+          status: 'rejected',
+          message: 'Service operation custody: ' + key.message,
+          verifierCalls: 0,
+        }) + '\n',
       );
-
-      reader = source;
-      await expectRejection(
-        reconcileServiceOperationCustody(
-          source,
-          fixture.root,
-          fixture.relative,
-          fixture.workspaceId,
-          key.kind,
-          key.operation,
-          key.digest,
-          () => {
-            verifierCalls++;
-
-            return { phase: 'prepared', evidence_digest: evidenceDigest };
-          },
-        ),
-        'Service operation custody: ' + key.message,
-      );
-      closeServiceOperationDatabase(source);
-      reader = undefined;
     }
-
-    expect(verifierCalls).toBe(0);
 
     const reopened = expectReturned(() =>
       openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
@@ -1248,21 +1250,16 @@ test('handoff keeps its source-read diagnostic when owned source cleanup also fa
     const closeError = new Error('injected handoff source cleanup failure');
     let closeFaultReached = false;
     let verifierCalls = 0;
-    const nativeClose = Reflect.get(Database.prototype, 'close') as Database['close'];
 
-    const watchedClose = spyOn(Database.prototype, 'close').mockImplementation(function (
-      this: Database,
-      force?: boolean,
-    ): void {
-      if (this === ownedSource && !closeFaultReached) {
+    restoreClose = spyOnDatabaseClose((database) => {
+      if (database === ownedSource && !closeFaultReached) {
         closeFaultReached = true;
-        throw closeError;
+
+        return closeError;
       }
 
-      nativeClose.call(this, force);
+      return undefined;
     });
-
-    restoreClose = () => watchedClose.mockRestore();
 
     const failure = await rejectionReason(
       handoffServiceOperationCustody(
@@ -1427,21 +1424,16 @@ test('reconciliation keeps its source-read diagnostic when owned source cleanup 
     const closeError = new Error('injected reconciliation source cleanup failure');
     let closeFaultReached = false;
     let verifierCalls = 0;
-    const nativeClose = Reflect.get(Database.prototype, 'close') as Database['close'];
 
-    const watchedClose = spyOn(Database.prototype, 'close').mockImplementation(function (
-      this: Database,
-      force?: boolean,
-    ): void {
-      if (this === ownedSource && !closeFaultReached) {
+    restoreClose = spyOnDatabaseClose((database) => {
+      if (database === ownedSource && !closeFaultReached) {
         closeFaultReached = true;
-        throw closeError;
+
+        return closeError;
       }
 
-      nativeClose.call(this, force);
+      return undefined;
     });
-
-    restoreClose = () => watchedClose.mockRestore();
 
     const failure = await rejectionReason(
       reconcileServiceOperationCustody(
@@ -1576,21 +1568,16 @@ test('handoff stops before receipt verification when a valid source read cannot 
 
     const closeError = new Error('injected handoff source close failure after successful read');
     let closeFaultReached = false;
-    const nativeClose = Reflect.get(Database.prototype, 'close') as Database['close'];
 
-    const watchedClose = spyOn(Database.prototype, 'close').mockImplementation(function (
-      this: Database,
-      force?: boolean,
-    ): void {
-      if (this === ownedSource && !closeFaultReached) {
+    restoreClose = spyOnDatabaseClose((database) => {
+      if (database === ownedSource && !closeFaultReached) {
         closeFaultReached = true;
-        throw closeError;
+
+        return closeError;
       }
 
-      nativeClose.call(this, force);
+      return undefined;
     });
-
-    restoreClose = () => watchedClose.mockRestore();
 
     let verifierCalls = 0;
 
@@ -1697,14 +1684,33 @@ test('handoff rejects a missing verifier before touching the exact terminal pack
 
   try {
     const prior = finishOperation(fixture, 'release-pack-worker');
-    expect(
-      await expectHandoffFailure(
-        fixture,
-        prior,
-        undefined as unknown as HandoffVerifier,
-        'Service operation custody: handoff verifier is required',
-      ),
-    ).toEqual(prior);
+    const custodyModuleUrl = new URL('../../src/config/service-operation-custody.ts', import.meta.url).href;
+
+    const input = {
+      root: fixture.root,
+      relative: fixture.relative,
+      workspaceId: fixture.workspaceId,
+      operationId,
+      requestDigest,
+      retargetDigest,
+    };
+
+    const program = `
+const custody = await import(${JSON.stringify(custodyModuleUrl)});
+const input = ${JSON.stringify(input)};
+const source = custody.openServiceOperationDatabase(input.root, input.relative, input.workspaceId);
+try {
+  await custody.handoffServiceOperationCustody(source, input.root, input.relative, input.workspaceId, input.operationId, input.requestDigest, input.retargetDigest, undefined);
+  process.stdout.write(JSON.stringify({ status: 'returned' }) + '\\n');
+} catch (error) {
+  process.stdout.write(JSON.stringify({ status: 'rejected', message: error instanceof Error ? error.message : String(error) }) + '\\n');
+}
+`;
+
+    expect(runJavaScriptProbe(program)).toBe(
+      JSON.stringify({ status: 'rejected', message: 'Service operation custody: handoff verifier is required' }) + '\n',
+    );
+    expect(readCurrentServiceOperationCustody(fixture)).toEqual(prior);
     completed = true;
   } finally {
     if (completed) rmSync(fixture.root, { recursive: true, force: true });
@@ -1761,20 +1767,42 @@ test('verifier rejection and malformed prepared receipt preserve the terminal pa
 
     expect(afterMalformedHandoffReceipt).toEqual(prior);
 
-    const wrongPhaseReceipt = (async () => ({
-      phase: 'terminal',
-      evidence_digest: evidenceDigest,
-      handoff_digest: handoffDigest,
-    })) as unknown as HandoffVerifier;
+    const custodyModuleUrl = new URL('../../src/config/service-operation-custody.ts', import.meta.url).href;
 
-    const afterWrongPhaseReceipt = await expectHandoffFailure(
-      fixture,
-      prior,
-      wrongPhaseReceipt,
-      /handoff receipt is not a prepared install image/u,
+    const input = {
+      root: fixture.root,
+      relative: fixture.relative,
+      workspaceId: fixture.workspaceId,
+      operationId,
+      requestDigest,
+      retargetDigest,
+      proof: { phase: 'terminal', evidence_digest: evidenceDigest, handoff_digest: handoffDigest },
+    };
+
+    const program = `
+const custody = await import(${JSON.stringify(custodyModuleUrl)});
+const input = ${JSON.stringify(input)};
+const source = custody.openServiceOperationDatabase(input.root, input.relative, input.workspaceId);
+let verifierCalls = 0;
+try {
+  await custody.handoffServiceOperationCustody(source, input.root, input.relative, input.workspaceId, input.operationId, input.requestDigest, input.retargetDigest, async () => {
+    verifierCalls++;
+    return input.proof;
+  });
+  process.stdout.write(JSON.stringify({ status: 'returned', verifierCalls }) + '\\n');
+} catch (error) {
+  process.stdout.write(JSON.stringify({ status: 'rejected', message: error instanceof Error ? error.message : String(error), verifierCalls }) + '\\n');
+}
+`;
+
+    expect(runJavaScriptProbe(program)).toBe(
+      JSON.stringify({
+        status: 'rejected',
+        message: 'Service operation custody: handoff receipt is not a prepared install image',
+        verifierCalls: 1,
+      }) + '\n',
     );
-
-    expect(afterWrongPhaseReceipt).toEqual(prior);
+    expect(readCurrentServiceOperationCustody(fixture)).toEqual(prior);
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }
@@ -1979,39 +2007,30 @@ test('receipt failure retains its cause when closing the real UNKNOWN connection
 });
 
 function failExactServiceClose(fixture: ServiceCustodyFixture, error: Error): () => void {
-  const nativeClose = Reflect.get(Database.prototype, 'close') as Database['close'];
   const file = path.join(fixture.root, fixture.relative);
 
-  const close = spyOn(Database.prototype, 'close').mockImplementation(function (this: Database, force?: boolean): void {
-    if (path.resolve(this.filename) === file) throw error;
-    nativeClose.call(this, force);
-  });
+  return spyOnDatabaseClose((database) => {
+    if (path.resolve(database.filename) === file) return error;
 
-  return () => close.mockRestore();
+    return undefined;
+  });
 }
 
 for (const operation of ['handoff', 'reconciliation'] as const) {
   test(`${operation} rejects a custody row removed after its real COMMIT`, async () => {
     const fixture = openCustodyFixture('service-missing-committed-afterimage-');
     const file = path.join(fixture.root, fixture.relative);
-    const nativeExec = Reflect.get(Database.prototype, 'exec') as Database['exec'];
     let restoreExec: (() => void) | undefined;
     let removals = 0;
 
     const removeAfterCommit = () => {
-      const exec = spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database, sql: string) {
-        const result = nativeExec.call(this, sql);
-
-        if (path.resolve(this.filename) === file && sql === 'COMMIT') {
+      restoreExec = spyOnDatabaseExec((database, sql) => {
+        if (path.resolve(database.filename) === file && sql === 'COMMIT') {
           // A real commit followed by an external deletion, not a forged CAS result.
-          nativeExec.call(this, 'DELETE FROM agent_host_service_operation_custody');
+          Database.prototype.exec.call(database, 'DELETE FROM agent_host_service_operation_custody');
           removals++;
         }
-
-        return result;
       });
-
-      restoreExec = () => exec.mockRestore();
     };
 
     try {
@@ -2710,6 +2729,104 @@ async function expectHandoffFailure(
   } finally {
     closeServiceOperationDatabase(reopened);
   }
+}
+
+function readCurrentServiceOperationCustody(fixture: ServiceCustodyFixture) {
+  const reader = expectReturned(() =>
+    openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId),
+  );
+
+  try {
+    return expectReturned(() => readServiceOperationCustodyForOperation(reader, fixture.workspaceId, operationId));
+  } finally {
+    closeServiceOperationDatabase(reader);
+  }
+}
+
+function spyOnDatabaseClose(failureForDatabase: (database: Database) => Error | undefined): () => void {
+  let restoreClose: (() => void) | undefined;
+  let installClose = () => undefined;
+
+  const implementation = function (this: Database, force?: boolean): void {
+    const failure = failureForDatabase(this);
+
+    if (failure) throw failure;
+
+    const restore = restoreClose;
+
+    if (!restore) throw new Error('Native database close spy is not active.');
+    restore();
+    restoreClose = undefined;
+
+    try {
+      Database.prototype.close.call(this, force);
+    } finally {
+      installClose();
+    }
+  };
+
+  installClose = () => {
+    const close = spyOn(Database.prototype, 'close').mockImplementation(implementation);
+    restoreClose = () => close.mockRestore();
+  };
+
+  installClose();
+
+  return () => {
+    const restore = restoreClose;
+    restoreClose = undefined;
+    restore?.();
+  };
+}
+
+function spyOnDatabaseExec(afterExecution: (database: Database, sql: string) => void): () => void {
+  let restoreExec: (() => void) | undefined;
+  let installExec = () => undefined;
+
+  const implementation = function (this: Database, sql: string): ReturnType<typeof Database.prototype.exec> {
+    const restore = restoreExec;
+
+    if (!restore) throw new Error('Native database exec spy is not active.');
+    restore();
+    restoreExec = undefined;
+
+    try {
+      const result = Database.prototype.exec.call(this, sql);
+      afterExecution(this, sql);
+
+      return result;
+    } finally {
+      installExec();
+    }
+  };
+
+  installExec = () => {
+    const exec = spyOn(Database.prototype, 'exec').mockImplementation(implementation);
+    restoreExec = () => exec.mockRestore();
+  };
+
+  installExec();
+
+  return () => {
+    const restore = restoreExec;
+    restoreExec = undefined;
+    restore?.();
+  };
+}
+
+function runJavaScriptProbe(program: string): string {
+  const child = spawnSync(process.execPath, ['--eval', program], {
+    cwd: path.resolve(import.meta.dir, '../..'),
+    encoding: 'utf8',
+    timeout: 4_000,
+    windowsHide: true,
+  });
+
+  if (child.error) throw child.error;
+
+  if (child.status !== 0) throw new Error(child.stderr || `JavaScript probe exited with status ${child.status}.`);
+
+  return child.stdout;
 }
 
 const preparedReceipt: HandoffVerifier = async () => ({

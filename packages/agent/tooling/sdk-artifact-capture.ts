@@ -31,27 +31,32 @@ function parseEntries(value: unknown, label: string): ReceiptEntry[] {
   let totalBytes = 0;
 
   return value.map((entry): ReceiptEntry => {
+    if (!isRecord(entry)) throw new Error(`SDK formation ${label} entry is invalid or duplicated.`);
+    const entryPath = entry.path;
+    const entryBytes = entry.bytes;
+    const digest = entry.sha256;
+
     if (
-      !isRecord(entry) ||
       Object.keys(entry).sort().join(',') !== 'bytes,path,sha256' ||
-      typeof entry.path !== 'string' ||
-      entry.path.length === 0 ||
-      entry.path.startsWith('/') ||
-      entry.path.includes('\\') ||
-      entry.path.split('/').some((part) => part === '' || part === '.' || part === '..') ||
-      !Number.isSafeInteger(entry.bytes) ||
-      (entry.bytes as number) < 0 ||
-      !isDigest(entry.sha256) ||
-      seen.has(entry.path)
+      typeof entryPath !== 'string' ||
+      entryPath.length === 0 ||
+      entryPath.startsWith('/') ||
+      entryPath.includes('\\') ||
+      entryPath.split('/').some((part) => part === '' || part === '.' || part === '..') ||
+      typeof entryBytes !== 'number' ||
+      !Number.isSafeInteger(entryBytes) ||
+      entryBytes < 0 ||
+      !isDigest(digest) ||
+      seen.has(entryPath)
     )
       throw new Error(`SDK formation ${label} entry is invalid or duplicated.`);
-    seen.add(entry.path);
-    totalBytes += entry.bytes as number;
+    seen.add(entryPath);
+    totalBytes += entryBytes;
 
     if (!Number.isSafeInteger(totalBytes) || totalBytes > 128 * 1024 * 1024)
       throw new Error(`SDK formation ${label} inventory exceeds its byte bound.`);
 
-    return { path: entry.path, bytes: entry.bytes as number, sha256: entry.sha256 };
+    return { path: entryPath, bytes: entryBytes, sha256: digest };
   });
 }
 
@@ -86,7 +91,7 @@ function validateSelectedManifest(selectedInputs: ReadonlyMap<string, Buffer>): 
     throw new Error('Selected SDK formation is missing its manifest or Bun pin.');
 
   return {
-    manifestValue: JSON.parse(Buffer.from(selectedManifestBytes).toString('utf8')) as unknown,
+    manifestValue: JSON.parse(Buffer.from(selectedManifestBytes).toString('utf8')),
     selectedPin: Buffer.from(selectedPinBytes).toString('utf8').trim(),
   };
 }
@@ -145,12 +150,14 @@ function hasReceiptEnvelope(receiptValue: Record<string, unknown>): boolean {
 }
 
 function hasReceiptCustody(receiptValue: Record<string, unknown>): boolean {
-  return (
-    receiptValue.dependency_custody ===
-      'External node_modules is linked; selected manifest and frozen lock are captured, dependency bytes are outside snapshot custody.' &&
-    Number.isSafeInteger(receiptValue.schemas) &&
-    (receiptValue.schemas as number) >= 1
-  );
+  if (
+    receiptValue.dependency_custody !==
+    'External node_modules is linked; selected manifest and frozen lock are captured, dependency bytes are outside snapshot custody.'
+  )
+    return false;
+  const schemas = receiptValue.schemas;
+
+  return typeof schemas === 'number' && Number.isSafeInteger(schemas) && schemas >= 1;
 }
 
 function hasVirtualRuntimeEntry(receiptValue: Record<string, unknown>): boolean {
@@ -211,9 +218,16 @@ function validateReceiptOutputs(
   return captured;
 }
 
-function capturedResult(outputPaths: string[], captured: ReadonlyMap<string, Buffer>) {
-  return Object.freeze({
-    evidence: 'selected-input-inventory-and-output-integrity' as const,
+function capturedResult(
+  outputPaths: string[],
+  captured: ReadonlyMap<string, Buffer>,
+): {
+  evidence: 'selected-input-inventory-and-output-integrity';
+  paths: readonly string[];
+  readBytes(relative: string): Buffer;
+} {
+  const result: ReturnType<typeof capturedResult> = {
+    evidence: 'selected-input-inventory-and-output-integrity',
     paths: Object.freeze(outputPaths),
     readBytes(relative: string): Buffer {
       const bytes = captured.get(relative);
@@ -222,7 +236,9 @@ function capturedResult(outputPaths: string[], captured: ReadonlyMap<string, Buf
 
       return Buffer.from(bytes);
     },
-  });
+  };
+
+  return Object.freeze(result);
 }
 
 /**
@@ -261,7 +277,7 @@ export function captureSelectedSdkTestInputsFromCapturedBytes(
   let decodedValue: unknown;
 
   try {
-    decodedValue = JSON.parse(receiptBytes.toString('utf8')) as unknown;
+    decodedValue = JSON.parse(receiptBytes.toString('utf8'));
   } catch {
     throw new Error('SDK formation output receipt is not valid JSON.');
   }
@@ -325,7 +341,7 @@ function validateCapturedSdkJavascriptOutputs(
   const receiptBytes = ownedArtifacts.get('dist/sdk-formation.json');
 
   if (!receiptBytes) throw new Error('SDK formation output receipt is missing.');
-  const receipt = decodeSdkFormationReceipt(JSON.parse(receiptBytes.toString('utf8')) as unknown);
+  const receipt = decodeSdkFormationReceipt(JSON.parse(receiptBytes.toString('utf8')));
 
   validateReceiptInputs(receipt.inputs, selectedRows);
   validateReceiptIdentity(receipt.value, manifestValue, selectedPin);

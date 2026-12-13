@@ -1,5 +1,12 @@
 import { expect, test, spyOn } from 'bun:test';
-import { spawnSync } from 'node:child_process';
+import type { NonSharedBuffer } from 'node:buffer';
+import {
+  spawnSync,
+  type SpawnSyncOptions,
+  type SpawnSyncOptionsWithBufferEncoding,
+  type SpawnSyncOptionsWithStringEncoding,
+  type SpawnSyncReturns,
+} from 'node:child_process';
 import * as childProcess from 'node:child_process';
 import {
   copyFileSync,
@@ -91,10 +98,12 @@ test('public CLI main preserves local exit state for metadata and returns bounde
       expect(missing.exitCode).toBe(1);
       expect(stdout).toEqual([]);
 
-      const missingResult = JSON.parse(stderr.join('')) as {
-        code: string;
-        details: { instructions: string[]; nearest?: string };
-      };
+      const missingResult = z
+        .object({
+          code: z.string(),
+          details: z.object({ instructions: z.array(z.string()), nearest: z.string().optional() }),
+        })
+        .parse(JSON.parse(stderr.join('')));
 
       expect(missingResult.code).toBe('INSTRUCTION_NOT_FOUND');
       expect(missingResult.details.instructions).toContain('development-lifecycle');
@@ -317,42 +326,133 @@ test('public CLI refuses an instruction reached through a real file symlink', as
 
 test('public CLI forwarding normalizes absolute roots and preserves native refusal and adapter errors', async () => {
   const root = path.resolve(import.meta.dirname, '..');
-  const originalArgs = ['scope', '--project-root', path.join(root, '..') + '/agent/../missing-public-project'];
-  const before = [...originalArgs];
+
+  const originalArgs: [string, string, string] = [
+    'scope',
+    '--project-root',
+    path.join(root, '..') + '/agent/../missing-public-project',
+  ];
+
+  const before: [string, string, string] = [originalArgs[0], originalArgs[1], originalArgs[2]];
   const originalSpawn = childProcess.spawnSync;
   const failure = new Error('native adapter refused');
   let fault: 'error' | 'signal' | undefined;
   const calls = spyOn(childProcess, 'spawnSync');
   const forwarded = () => calls.mock.calls.filter((call) => Array.isArray(call[1]) && call[1][0] !== '--version');
 
+  type SpawnSyncForwarder = (
+    receiver: typeof childProcess,
+    call: unknown[],
+  ) => SpawnSyncReturns<string | NonSharedBuffer>;
+
+  function forwardOriginalSpawn(
+    receiver: typeof childProcess,
+    call: unknown[],
+  ): SpawnSyncReturns<string | NonSharedBuffer> {
+    return originalSpawn.bind(receiver, ...call)();
+  }
+
+  let forwardNativeSpawn: SpawnSyncForwarder = forwardOriginalSpawn;
+
+  function interceptedSpawn(command: string): SpawnSyncReturns<NonSharedBuffer>;
+  function interceptedSpawn(command: string, options: SpawnSyncOptionsWithStringEncoding): SpawnSyncReturns<string>;
+  function interceptedSpawn(
+    command: string,
+    options: SpawnSyncOptionsWithBufferEncoding,
+  ): SpawnSyncReturns<NonSharedBuffer>;
+  function interceptedSpawn(command: string, options?: SpawnSyncOptions): SpawnSyncReturns<string | NonSharedBuffer>;
+  function interceptedSpawn(command: string, args: readonly string[]): SpawnSyncReturns<NonSharedBuffer>;
+  function interceptedSpawn(
+    command: string,
+    args: readonly string[],
+    options: SpawnSyncOptionsWithStringEncoding,
+  ): SpawnSyncReturns<string>;
+  function interceptedSpawn(
+    command: string,
+    args: readonly string[],
+    options: SpawnSyncOptionsWithBufferEncoding,
+  ): SpawnSyncReturns<NonSharedBuffer>;
+  function interceptedSpawn(
+    command: string,
+    args?: readonly string[],
+    options?: SpawnSyncOptions,
+  ): SpawnSyncReturns<string | NonSharedBuffer>;
+  function interceptedSpawn(...call: unknown[]): SpawnSyncReturns<string | NonSharedBuffer> {
+    const argsOrOptions: unknown = call[1];
+
+    if (Array.isArray(argsOrOptions) && argsOrOptions[0] === path.join(root, 'bin/scope.ts') && fault !== undefined) {
+      const result: SpawnSyncReturns<NonSharedBuffer> = {
+        pid: 0,
+        status: null,
+        signal: fault === 'signal' ? 'SIGTERM' : null,
+        output: [null, null, null],
+        stdout: Buffer.alloc(0),
+        stderr: Buffer.alloc(0),
+      };
+
+      if (fault === 'error') result.error = failure;
+
+      return result;
+    }
+
+    return forwardNativeSpawn(childProcess, call);
+  }
+
+  const forwardedCalls: { receiver: typeof childProcess; call: unknown[] }[] = [];
+
+  const originalForwarder = forwardNativeSpawn;
+
+  const forwardingResult: SpawnSyncReturns<NonSharedBuffer> = {
+    pid: 0,
+    status: 0,
+    signal: null,
+    output: [null, null, null],
+    stdout: Buffer.alloc(0),
+    stderr: Buffer.alloc(0),
+  };
+
+  const forwardingOptions: SpawnSyncOptions = { stdio: 'ignore' };
+
   try {
-    calls.mockImplementation(((...call: unknown[]) => {
-      if (Array.isArray(call[1]) && call[1][0] === path.join(root, 'bin/scope.ts') && fault !== undefined) {
-        const result = {
-          pid: 0,
-          status: null,
-          signal: fault === 'signal' ? 'SIGTERM' : null,
-        };
+    forwardNativeSpawn = (receiver, call) => {
+      forwardedCalls.push({ receiver, call });
 
-        if (fault === 'error') Object.assign(result, { error: failure });
-        Object.assign(result, {
-          output: [null, null, null],
-          stdout: Buffer.alloc(0),
-          stderr: Buffer.alloc(0),
-        });
+      return forwardingResult;
+    };
 
-        return result;
-      }
+    interceptedSpawn(process.execPath);
+    interceptedSpawn(process.execPath, forwardingOptions);
+    interceptedSpawn(process.execPath, undefined);
+    interceptedSpawn(process.execPath, ['--version']);
+    interceptedSpawn(process.execPath, ['--version'], undefined);
+    interceptedSpawn(process.execPath, undefined, forwardingOptions);
+    expect(forwardedCalls.map(({ call }) => call.length)).toEqual([1, 2, 2, 2, 3, 3]);
+    expect(forwardedCalls.map(({ receiver }) => receiver)).toEqual([
+      childProcess,
+      childProcess,
+      childProcess,
+      childProcess,
+      childProcess,
+      childProcess,
+    ]);
+    expect(forwardedCalls[1]?.call[1]).toBe(forwardingOptions);
+    expect(forwardedCalls[2]?.call[1]).toBeUndefined();
+    expect(forwardedCalls[4]?.call[2]).toBeUndefined();
+    expect(forwardedCalls[5]?.call[1]).toBeUndefined();
+    expect(forwardedCalls[5]?.call[2]).toBe(forwardingOptions);
+  } finally {
+    forwardNativeSpawn = originalForwarder;
+  }
 
-      return Reflect.apply(originalSpawn, childProcess, call) as ReturnType<typeof spawnSync>;
-    }) as typeof spawnSync);
+  try {
+    calls.mockImplementation(interceptedSpawn);
     const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
     await publicCliMain({ args: originalArgs, exit });
     expect(exit.exitCode).toBe(1);
     expect(originalArgs).toEqual(before);
     const first = forwarded()[0];
     expect(first?.[0]).toBe(process.execPath);
-    expect(first?.[1]).toEqual([path.join(root, 'bin/scope.ts'), '--project-root', path.resolve(before[2]!)]);
+    expect(first?.[1]).toEqual([path.join(root, 'bin/scope.ts'), '--project-root', path.resolve(before[2])]);
     expect(first?.[2]?.cwd).toBe(process.cwd());
     expect(first?.[2]?.env === process.env).toBe(true);
     expect(first?.[2]?.stdio).toBe('inherit');
@@ -446,10 +546,9 @@ test('materialized CLI import still dispatches instructions when its module is n
 });
 
 test('malformed scope argv reports actual public help syntax before configuration access', async () => {
-  const help = cliMetadataResult(['scope', '--help'], manifest);
+  const help = z.object({ syntax: z.string() }).safeParse(cliMetadataResult(['scope', '--help'], manifest));
 
-  if (!help || typeof help !== 'object' || !('syntax' in help) || typeof help.syntax !== 'string')
-    throw new Error('scope help is unavailable');
+  if (!help.success) throw new Error('scope help is unavailable');
 
   const malformed: readonly (readonly string[])[] = [
     ['--project-root', '/never-read', '--repository', 'example', '--unknown', 'value'],
@@ -460,10 +559,10 @@ test('malformed scope argv reports actual public help syntax before configuratio
     ['--project-root', '', '--repository', 'example', '--project', 'agent', '--path', 'src/a.ts'],
   ];
 
-  for (const args of malformed) await expectRejection(inspectScope(args), help.syntax);
+  for (const args of malformed) await expectRejection(inspectScope(args), help.data.syntax);
   const sparse = new Array<string>(2);
   sparse[1] = 'unpaired-value';
-  await expectRejection(inspectScope(sparse), help.syntax);
+  await expectRejection(inspectScope(sparse), help.data.syntax);
   await expectRejection(
     inspectScope([
       '--project-root',
@@ -693,11 +792,11 @@ async function assertDirectHelpMetadataClosure(command: string, entry: string): 
     const entryPath = `bin/${entry}`;
     const inputBytes = await readQualityInputs(packageRoot, [entryPath]);
     await captureRuntimeInputClosure(packageRoot, [entryPath], [], [], inputBytes);
-    const files = [...inputBytes.keys()].sort();
+    const files = [...inputBytes.entries()].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
 
-    for (const file of files) mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    for (const [file] of files) mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
 
-    for (const file of files) writeFileSync(path.join(root, file), inputBytes.get(file)!);
+    for (const [file, bytes] of files) writeFileSync(path.join(root, file), bytes);
 
     const child = spawnSync(process.execPath, ['--no-env-file', '--no-install', path.join(root, entryPath), '--help'], {
       cwd: root,
@@ -720,7 +819,7 @@ async function assertDirectHelpMetadataClosure(command: string, entry: string): 
     expect(child.status).toBe(0);
     expect(child.stderr).toBe('');
     expect(JSON.parse(child.stdout)).toEqual(cliMetadataResult([command, '--help'], manifest));
-    expect(readdirSync(root).sort()).toEqual([...new Set(files.map((file) => file.split('/', 1).join('')))].sort());
+    expect(readdirSync(root).sort()).toEqual([...new Set(files.map(([file]) => file.split('/', 1).join('')))].sort());
     passed = true;
   } finally {
     if (passed) rmSync(root, { recursive: true, force: true });
@@ -742,20 +841,41 @@ test('public command, nested route and compatibility help complete without proje
   let complete = true;
   let children = 0;
 
-  const record = (value: unknown): Record<string, unknown> => {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('help object is malformed');
+  const helpJsonSchema = z.json();
 
-    return value as Record<string, unknown>;
+  type HelpJson = z.infer<typeof helpJsonSchema>;
+
+  const helpObjectSchema = z.record(z.string(), helpJsonSchema);
+
+  type HelpObject = z.infer<typeof helpObjectSchema>;
+
+  const parseHelpJson = (serialized: string): HelpJson => helpJsonSchema.parse(JSON.parse(serialized));
+
+  const record = (value: HelpJson): HelpObject => {
+    const parsed = helpObjectSchema.safeParse(value);
+
+    if (!parsed.success) throw new Error('help object is malformed');
+
+    return parsed.data;
   };
 
-  const strings = (value: unknown): string[] => {
-    if (!Array.isArray(value) || !value.every((item: unknown) => typeof item === 'string'))
-      throw new Error('help selector list is malformed');
+  const expectedHelp = (args: string[]): HelpObject => {
+    const parsed = helpObjectSchema.safeParse(cliMetadataResult(args, manifest));
 
-    return value as string[];
+    if (!parsed.success) throw new Error('help object is malformed');
+
+    return parsed.data;
   };
 
-  const help = (args: string[], executable = entry, metadataArgs = args): Record<string, unknown> => {
+  const strings = (value: HelpJson | undefined): string[] => {
+    const parsed = z.array(z.string()).safeParse(value);
+
+    if (!parsed.success) throw new Error('help selector list is malformed');
+
+    return parsed.data;
+  };
+
+  const help = (args: string[], executable = entry, metadataArgs = args): HelpObject => {
     const started = performance.now();
 
     const child = spawnSync(process.execPath, ['--no-env-file', '--no-install', executable, ...args], {
@@ -784,8 +904,8 @@ test('public command, nested route and compatibility help complete without proje
     expect(child.status).toBe(0);
     expect(child.stderr).toBe('');
     expect(performance.now() - started).toBeLessThan(2000);
-    const result = record(JSON.parse(child.stdout));
-    expect(result).toEqual(record(cliMetadataResult(metadataArgs, manifest)));
+    const result = record(parseHelpJson(child.stdout));
+    expect(result).toEqual(expectedHelp(metadataArgs));
     expect(result).toMatchObject({ schema: 'VidaAgentCommandResult/v1', status: 'help' });
     expect(readdirSync(root)).toEqual([]);
     children++;
@@ -793,7 +913,7 @@ test('public command, nested route and compatibility help complete without proje
     return result;
   };
 
-  const withoutAlias = (value: Record<string, unknown>): Record<string, unknown> => {
+  const withoutAlias = (value: HelpObject) => {
     const result = { ...value };
     delete result.alias;
 
@@ -806,7 +926,7 @@ test('public command, nested route and compatibility help complete without proje
     expect(help(['help', '--help'])).toEqual(rootHelp);
     const commands = strings(rootHelp.commands);
     expect(commands).toEqual([...cliCommandNames]);
-    const commandHelp = new Map<string, Record<string, unknown>>();
+    const commandHelp = new Map<string, HelpObject>();
     const nestedCases = new Map<string, string[][]>();
 
     for (const command of commands.filter((name) => name !== 'help')) {
@@ -828,29 +948,40 @@ test('public command, nested route and compatibility help complete without proje
       }
 
       if (command === 'reconcile-artifacts') {
-        if (!Array.isArray(result.kinds) || result.kinds.length === 0) throw new Error('reconcile help has no kinds');
+        const kinds = z.array(helpJsonSchema).safeParse(result.kinds);
+
+        if (!kinds.success || kinds.data.length === 0) throw new Error('reconcile help has no kinds');
         const seen = new Set<string>();
 
-        for (const rawKind of result.kinds) {
+        for (const rawKind of kinds.data) {
           const kind = record(rawKind);
+          const parsedKind = z.object({ kind: z.string(), routes: z.array(helpJsonSchema) }).safeParse(kind);
 
-          if (typeof kind.kind !== 'string' || !Array.isArray(kind.routes) || kind.routes.length === 0)
+          if (!parsedKind.success || parsedKind.data.routes.length === 0)
             throw new Error('reconcile kind has no public routes');
-          expect(help([command, '--help', kind.kind]).kind).toBe(kind.kind);
+          expect(help([command, '--help', parsedKind.data.kind]).kind).toBe(parsedKind.data.kind);
 
-          for (const rawRoute of kind.routes) {
+          for (const rawRoute of parsedKind.data.routes) {
             const route = record(rawRoute);
+            const parsedRoute = z.object({ mode: z.string(), basis: z.string().optional() }).safeParse(route);
 
-            if (typeof route.mode !== 'string' || (route.basis !== undefined && typeof route.basis !== 'string'))
-              throw new Error('reconcile route selectors are malformed');
-            const args = [command, '--help', kind.kind, route.mode, ...(route.basis ? [route.basis] : [])];
+            if (!parsedRoute.success) throw new Error('reconcile route selectors are malformed');
+
+            const args = [
+              command,
+              '--help',
+              parsedKind.data.kind,
+              parsedRoute.data.mode,
+              ...(parsedRoute.data.basis ? [parsedRoute.data.basis] : []),
+            ];
+
             const key = JSON.stringify(args);
             expect(seen.has(key)).toBe(false);
             seen.add(key);
             const selected = help(args);
-            expect(selected.kind).toBe(kind.kind);
-            expect(selected.mode).toBe(route.mode);
-            expect(selected.basis).toBe(route.basis);
+            expect(selected.kind).toBe(parsedKind.data.kind);
+            expect(selected.mode).toBe(parsedRoute.data.mode);
+            expect(selected.basis).toBe(parsedRoute.data.basis);
 
             for (const field of ['options', 'required', 'optional', 'conflicts', 'conditionalGroups'])
               if (route[field] !== undefined) expect(selected[field]).toEqual(route[field]);
@@ -862,29 +993,34 @@ test('public command, nested route and compatibility help complete without proje
       nestedCases.set(command, nested);
     }
 
-    if (!Array.isArray(rootHelp.aliases)) throw new Error('root help has no compatibility aliases');
-    const aliases = rootHelp.aliases.map(record).filter((alias) => alias.primary === false);
+    const rootAliases = z.array(helpJsonSchema).safeParse(rootHelp.aliases);
+
+    if (!rootAliases.success) throw new Error('root help has no compatibility aliases');
+    const aliases = rootAliases.data.map(record).filter((alias) => alias.primary === false);
     expect(aliases.length).toBe(Object.keys(manifest.bin).length - 1);
 
     for (const alias of aliases) {
-      if (typeof alias.name !== 'string' || typeof alias.command !== 'string') throw new Error('malformed alias');
-      const canonical = commandHelp.get(alias.command);
+      const parsedAlias = z.object({ name: z.string(), command: z.string() }).safeParse(alias);
+
+      if (!parsedAlias.success) throw new Error('malformed alias');
+      const { name, command } = parsedAlias.data;
+      const canonical = commandHelp.get(command);
 
       if (!canonical) throw new Error('alias has no canonical command');
-      const aliased = help([alias.name, '--help']);
-      expect(aliased.alias).toBe(alias.name);
+      const aliased = help([name, '--help']);
+      expect(aliased.alias).toBe(name);
       expect(withoutAlias(aliased)).toEqual(canonical);
-      const target = manifest.bin[alias.name as keyof typeof manifest.bin];
+      const target = Object.entries(manifest.bin).find(([binName]) => binName === name)?.[1];
 
       if (!target) throw new Error('alias has no package executable');
-      expect(
-        help(['--help'], fileURLToPath(new URL('../' + target, import.meta.url)), [alias.command, '--help']),
-      ).toEqual(canonical);
-      const firstNested = nestedCases.get(alias.command)?.[0];
+      expect(help(['--help'], fileURLToPath(new URL('../' + target, import.meta.url)), [command, '--help'])).toEqual(
+        canonical,
+      );
+      const firstNested = nestedCases.get(command)?.[0];
 
       if (firstNested) {
-        const nested = help([alias.name, ...firstNested.slice(1)]);
-        expect(withoutAlias(nested)).toEqual(record(cliMetadataResult(firstNested, manifest)));
+        const nested = help([name, ...firstNested.slice(1)]);
+        expect(withoutAlias(nested)).toEqual(expectedHelp(firstNested));
       }
     }
 

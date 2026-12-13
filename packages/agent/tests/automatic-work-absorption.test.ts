@@ -2607,6 +2607,10 @@ test('work-state inspection CLI refuses missing canonical SQLite without creatin
   }
 });
 
+function member<Target extends object, Key extends keyof Target>(target: Target, key: Key): Target[Key] {
+  return target[key];
+}
+
 for (const { bodyFails, closeFails } of [
   { bodyFails: false, closeFails: false },
   { bodyFails: true, closeFails: false },
@@ -2619,12 +2623,9 @@ for (const { bodyFails, closeFails } of [
     const bodyError = new Error('repair operation failed'),
       closeError = new Error('repair database close failed');
 
-    const originalRepair = Reflect.get(
-      HostStateStore.prototype,
-      'repairCorrectionGeneration',
-    ) as HostStateStore['repairCorrectionGeneration'];
+    const originalRepair = member(HostStateStore.prototype, 'repairCorrectionGeneration');
+    const originalClose = member(Database.prototype, 'close');
 
-    const originalClose = Reflect.get(Database.prototype, 'close') as Database['close'];
     let closeFaultInjected = false;
     let repairStarted = false;
 
@@ -2878,10 +2879,8 @@ test('public consumer wrapper checks the separate Mastra store and recovers the 
     const canonicalDatabasePath = path.join(f.root, f.config.control.work_root, 'session-handoff.v1.sqlite');
     const gateDatabasePath = path.join(f.root, '.vida/storage-admission.v1.sqlite');
     const closeEvents: string[] = [];
-    const databaseCloseValue: unknown = Object.getOwnPropertyDescriptor(Database.prototype, 'close')?.value;
+    const originalDatabaseClose = member(Database.prototype, 'close');
 
-    if (typeof databaseCloseValue !== 'function') throw new Error('SQLite close method is unavailable');
-    const originalDatabaseClose = databaseCloseValue as (this: Database, force?: boolean) => void;
     databaseCloseSpy = spyOn(Database.prototype, 'close').mockImplementation(function (
       this: Database,
       force?: boolean,
@@ -3186,15 +3185,17 @@ test('public consumer wrapper checks the separate Mastra store and recovers the 
 
     try {
       const row = persistedBaseline
-        .query('SELECT payload FROM agent_host_consumer_migration WHERE operation_id=?')
-        .get(input.operationId) as { payload: string } | null;
+        .query<{ payload: string }, [string]>('SELECT payload FROM agent_host_consumer_migration WHERE operation_id=?')
+        .get(input.operationId);
 
       expect(row).not.toBeNull();
 
       if (!row) throw new Error('consumer migration baseline row was not persisted');
-      expect((JSON.parse(row.payload) as { binding: { bundle_digest: string } }).binding.bundle_digest).toBe(
-        expectedBundleDigest,
-      );
+      const persistedMigration: unknown = JSON.parse(row.payload);
+
+      if (!isPlainRecord(persistedMigration) || !isPlainRecord(persistedMigration.binding))
+        throw new Error('consumer migration baseline row has an invalid binding');
+      expect(persistedMigration.binding.bundle_digest).toBe(expectedBundleDigest);
     } finally {
       persistedBaseline.close();
     }

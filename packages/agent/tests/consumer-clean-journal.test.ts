@@ -57,14 +57,14 @@ function afterArchive(phase: 'initializing' | 'complete') {
   };
 }
 
-function workDraft(count: number, size = 0) {
+function workDraft(count: number, size = 0, directoryChildren?: string[]) {
   const value = draft();
   const names = Array.from({ length: count - 1 }, (_, index) => `file-${String(index).padStart(5, '0')}`);
 
   const work = {
     ...value,
     inventory: [
-      { type: 'directory', path: '.agent/work', identity: 'work-id', children: names },
+      { type: 'directory', path: '.agent/work', identity: 'work-id', children: directoryChildren ?? names },
       ...names.map((name) => ({
         type: 'file',
         path: `.agent/work/${name}`,
@@ -116,18 +116,17 @@ describe('clean initialization journal data', () => {
     const first = sealCleanInitializationOperation(value);
     const reordered = Object.fromEntries(Object.entries(value).reverse());
     expect(sealCleanInitializationOperation(reordered).binding).toBe(first.binding);
-    const progressed = structuredClone(first);
+    const snapshot = structuredClone(first);
 
-    const mutable = progressed as unknown as {
-      phase: string;
-      moves: { state: string }[];
-      containers: { state: string; identity: string | null }[];
+    const progressed = {
+      ...snapshot,
+      phase: 'archiving',
+      moves: snapshot.moves.map((move, index) => (index === 0 ? { ...move, state: 'issued' } : move)),
+      containers: snapshot.containers.map((container, index) =>
+        index === 0 ? { ...container, state: 'completed', identity: 'container-id' } : container,
+      ),
     };
 
-    mutable.phase = 'archiving';
-    mutable.moves[0]!.state = 'issued';
-    mutable.containers[0]!.state = 'completed';
-    mutable.containers[0]!.identity = 'container-id';
     expect(validateCleanInitializationOperation(progressed).binding).toBe(first.binding);
   });
   test('rejects accessors without invoking them, unknown keys and binding tampering', () => {
@@ -157,8 +156,7 @@ describe('clean initialization journal data', () => {
     const duplicate = workDraft(2);
     duplicate.inventory.push({ ...duplicate.inventory[1]! });
     expect(() => sealCleanInitializationOperation(duplicate)).toThrow();
-    const duplicateChild = workDraft(2);
-    (duplicateChild.inventory[0] as { children: string[] }).children = ['file-00000', 'FILE-00000'];
+    const duplicateChild = workDraft(2, 0, ['file-00000', 'FILE-00000']);
     expect(() => sealCleanInitializationOperation(duplicateChild)).toThrow('duplicate paths');
     const collision = workDraft(3);
     collision.inventory[2]!.path = '.agent/work/FILE-00000';
@@ -166,8 +164,7 @@ describe('clean initialization journal data', () => {
     const escape = draft();
     escape.inventory[0]!.path = '../AGENTS.md';
     expect(() => sealCleanInitializationOperation(escape)).toThrow();
-    const missing = workDraft(2);
-    (missing.inventory[0] as { children: string[] }).children = [];
+    const missing = workDraft(2, 0, []);
     expect(() => sealCleanInitializationOperation(missing)).toThrow();
     const wrongRoot = draft();
     wrongRoot.moves[0]!.source_identity = 'other';

@@ -273,6 +273,19 @@ const digestFields = ['sources', 'tests', 'tools', 'closure', 'selected_tests'] 
 
 type DigestField = (typeof digestFields)[number];
 
+const validateDigestReferences = new Ajv().compile<Record<DigestField, string>>({
+  type: 'object',
+  additionalProperties: false,
+  required: ['sources', 'tests', 'tools', 'closure', 'selected_tests'],
+  properties: {
+    sources: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+    tests: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+    tools: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+    closure: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+    selected_tests: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+  },
+});
+
 export type CompactSnapshot = {
   schema: 'VidaContourProgress/v3';
   digest_entries: Digest[];
@@ -308,17 +321,21 @@ export function serializeContourProgress(snapshot: Snapshot): CompactSnapshot {
 
   const attempts = snapshot.attempts.map((attempt) => {
     const { sources, tests, tools, closure, selected_tests, ...rest } = attempt;
-    const lists: Record<DigestField, Digest[]> = { sources, tests, tools, closure, selected_tests };
 
-    const digest_refs = Object.fromEntries(
-      digestFields.map((field) => {
-        const list = lists[field];
-        const id = digestCatalogKey(canonicalJson(list));
-        digest_catalog[id] ??= list.map(entryIndex);
+    const catalogReference = (list: Digest[]): string => {
+      const id = digestCatalogKey(canonicalJson(list));
+      digest_catalog[id] ??= list.map(entryIndex);
 
-        return [field, id];
-      }),
-    ) as Record<DigestField, string>;
+      return id;
+    };
+
+    const digest_refs: Record<DigestField, string> = {
+      sources: catalogReference(sources),
+      tests: catalogReference(tests),
+      tools: catalogReference(tools),
+      closure: catalogReference(closure),
+      selected_tests: catalogReference(selected_tests),
+    };
 
     return { ...rest, digest_refs };
   });
@@ -400,19 +417,30 @@ function expandCompactSnapshot(value: unknown): Snapshot {
     if (!isRecord(raw) || !isRecord(raw.digest_refs)) throw new Error('Invalid compact contour attempt.');
     const refs = raw.digest_refs;
 
-    if (
-      Object.keys(refs).length !== digestFields.length ||
-      digestFields.some((field) => typeof refs[field] !== 'string' || !catalog[refs[field] as string])
-    )
+    if (Object.keys(refs).length !== digestFields.length || !validateDigestReferences(refs))
       throw new Error('Compact contour attempt has unresolved digest references.');
+
+    const digestList = (reference: string): Digest[] => {
+      const entries = catalog[reference];
+
+      if (entries === undefined) throw new Error('Compact contour attempt has unresolved digest references.');
+
+      return entries;
+    };
+
+    const lists: Pick<Attempt, DigestField> = {
+      sources: digestList(refs.sources),
+      tests: digestList(refs.tests),
+      tools: digestList(refs.tools),
+      closure: digestList(refs.closure),
+      selected_tests: digestList(refs.selected_tests),
+    };
+
     const { digest_refs: _refs, ...attempt } = raw;
 
-    for (const field of digestFields) referenced.add(refs[field] as string);
+    for (const field of digestFields) referenced.add(refs[field]);
 
-    return Object.assign(
-      attempt,
-      Object.fromEntries(digestFields.map((field) => [field, catalog[refs[field] as string]])),
-    );
+    return Object.assign(attempt, lists);
   });
 
   if (referenced.size !== Object.keys(catalog).length)
@@ -660,9 +688,9 @@ function selectedTests(
   value: unknown,
   inputs: Digest[],
 ): { selected_tests: Digest[]; selection_complete: boolean } {
-  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string'))
+  if (!Array.isArray(value) || !value.every((item: unknown): item is string => typeof item === 'string'))
     return { selected_tests: [], selection_complete: false };
-  const selected = value as string[];
+  const selected = value;
 
   if (new Set(selected).size !== selected.length) throw new Error('Duplicate selected test.');
 
@@ -1031,19 +1059,21 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
     )
       throw new Error('Coverage metrics differ from declared Sources.');
 
-    const coverage = Object.fromEntries(
-      metrics.map((name) => {
-        const counters = measurements.map((row) => object(object(row.coverage)[name]));
+    const metric = (name: keyof Coverage): Counter => {
+      const counters = measurements.map((row) => object(object(row.coverage)[name]));
 
-        return [
-          name,
-          {
-            covered: counters.reduce((sum, row) => sum + number(row.covered), 0),
-            total: counters.reduce((sum, row) => sum + number(row.total), 0),
-          },
-        ];
-      }),
-    ) as Coverage;
+      return {
+        covered: counters.reduce((sum, row) => sum + number(row.covered), 0),
+        total: counters.reduce((sum, row) => sum + number(row.total), 0),
+      };
+    };
+
+    const coverage: Coverage = {
+      functions: metric('functions'),
+      lines: metric('lines'),
+      statements: metric('statements'),
+      branches: metric('branches'),
+    };
 
     const functions = measurements.flatMap((row) => rows(row.functions));
 

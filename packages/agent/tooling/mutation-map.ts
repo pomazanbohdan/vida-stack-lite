@@ -127,8 +127,39 @@ export function mutationMapIdentity(
     replacement: mutant.replacement,
   };
 
-  return { identity: sha256(canonicalJson(tuple)!), ...tuple };
+  return { identity: sha256(canonicalJson(tuple)), ...tuple };
 }
+
+type MutationGeneratedUniverse = {
+  schema: 'MutationGeneratedUniverse/v1';
+  binding: MutationMapBinding;
+  position_basis: 'one-based-start-inclusive-end-exclusive';
+  generated_universe_complete: true;
+  globally_qualified: false;
+  mutants: Array<
+    ReturnType<typeof mutationMapIdentity> & {
+      local_id: string;
+      generated_status: string;
+      confirmed_status: 'unconfirmed';
+    }
+  >;
+};
+
+type ValidatedMutationUniverse = {
+  mutants: number;
+  mutationRows: { identity: string; local_id: string }[];
+  localIds: Map<string, string>;
+  sourceCounts: Record<string, number>;
+};
+
+type MutationBatchPlan = {
+  schema: 'MutationBatchPlan/v2';
+  qualification: 'planning-only';
+  binding: MutationMapBinding;
+  universe_sha256: string;
+  limit: number;
+  batches: { identities: string[]; local_ids: string[] }[];
+};
 
 export function mutationPartitionMap(root: string, binding: MutationMapBinding, plans: readonly MutantTestPlan[]) {
   const localIds = new Set<string>();
@@ -181,18 +212,18 @@ export function mutationResultMapRow(root: string, binding: MutationMapBinding, 
 /** Generation evidence has no test plans, engine dispositions or assertion evidence. */
 export function mutationGeneratedUniverse(root: string, binding: MutationMapBinding, mutants: readonly Mutant[]) {
   const value = {
-    schema: 'MutationGeneratedUniverse/v1' as const,
+    schema: 'MutationGeneratedUniverse/v1',
     binding,
-    position_basis: 'one-based-start-inclusive-end-exclusive' as const,
-    generated_universe_complete: true as const,
-    globally_qualified: false as const,
+    position_basis: 'one-based-start-inclusive-end-exclusive',
+    generated_universe_complete: true,
+    globally_qualified: false,
     mutants: mutants.map((mutant) => ({
       ...mutationMapIdentity(root, binding.partition_sources, mutant, 0),
       local_id: mutant.id,
       generated_status: mutant.status ?? 'Pending',
-      confirmed_status: 'unconfirmed' as const,
+      confirmed_status: 'unconfirmed',
     })),
-  };
+  } satisfies MutationGeneratedUniverse;
 
   validateMutationUniverse(value, root, binding, 'MutationGeneratedUniverse/v1');
 
@@ -204,7 +235,7 @@ function validateMutationUniverse(
   root: string,
   binding: MutationMapBinding,
   schema: 'MutationPartitionMap/v1' | 'MutationGeneratedUniverse/v1',
-) {
+): ValidatedMutationUniverse {
   if (
     !isRecord(value) ||
     value.schema !== schema ||
@@ -218,8 +249,10 @@ function validateMutationUniverse(
   const localIds = new Map<string, string>();
   const sourceCounts: Record<string, number> = {};
   const identities = new Set<string>();
+  const validatedMutants: ValidatedMutationUniverse['mutationRows'] = [];
+  const rows: unknown[] = value.mutants;
 
-  for (const row of value.mutants as unknown[]) {
+  for (const row of rows) {
     if (
       !isRecord(row) ||
       typeof row.local_id !== 'string' ||
@@ -253,9 +286,10 @@ function validateMutationUniverse(
     localIds.set(row.local_id, canonical.identity);
     sourceCounts[canonical.source] = (sourceCounts[canonical.source] ?? 0) + 1;
     identities.add(canonical.identity);
+    validatedMutants.push({ identity: canonical.identity, local_id: row.local_id });
   }
 
-  return { mutants: localIds.size, localIds, sourceCounts };
+  return { mutants: localIds.size, mutationRows: validatedMutants, localIds, sourceCounts };
 }
 
 /** Reconcile an observed plan with its parent and the already-parsed engine report. */
@@ -282,7 +316,7 @@ export function validateMutationPartitionMap(
     if (reportedIds.size !== localIds.size) throw new Error('Mutation partition map universe is incomplete.');
   }
 
-  return validated;
+  return { mutants: validated.mutants, localIds: validated.localIds, sourceCounts: validated.sourceCounts };
 }
 
 function mutationBatchUniverseDigest(
@@ -302,7 +336,8 @@ function mutationBatchUniverseDigest(
 /** Plan IDs from one complete generation; never regenerate a subset with different mutator semantics. */
 export function planMutationBatches(root: string, binding: MutationMapBinding, value: unknown, limit: number) {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Mutation batch limit must be a positive integer.');
-  validateMutationUniverse(
+
+  const universe = validateMutationUniverse(
     value,
     root,
     binding,
@@ -310,11 +345,10 @@ export function planMutationBatches(root: string, binding: MutationMapBinding, v
       ? 'MutationGeneratedUniverse/v1'
       : 'MutationPartitionMap/v1',
   );
-  const universe = value as ReturnType<typeof mutationPartitionMap> | ReturnType<typeof mutationGeneratedUniverse>;
 
-  if (!universe.mutants.length) throw new Error('Mutation batch universe is empty.');
+  if (!universe.mutationRows.length) throw new Error('Mutation batch universe is empty.');
 
-  const rows = [...universe.mutants].sort((left, right) =>
+  const rows = [...universe.mutationRows].sort((left, right) =>
     left.identity < right.identity ? -1 : left.identity > right.identity ? 1 : 0,
   );
 
@@ -333,8 +367,8 @@ export function planMutationBatches(root: string, binding: MutationMapBinding, v
   }
 
   return {
-    schema: 'MutationBatchPlan/v2' as const,
-    qualification: 'planning-only' as const,
+    schema: 'MutationBatchPlan/v2',
+    qualification: 'planning-only',
     binding,
     universe_sha256: mutationBatchUniverseDigest(
       binding,
@@ -342,7 +376,7 @@ export function planMutationBatches(root: string, binding: MutationMapBinding, v
     ),
     limit,
     batches,
-  };
+  } satisfies MutationBatchPlan;
 }
 
 export type NativeMutationArtifactRef = { file: string; bytes: number; sha256: string };
@@ -502,10 +536,13 @@ export function validateNativeMutationPartitionProof(
     typeof planValue.universe_sha256 !== 'string' ||
     !/^[a-f0-9]{64}$/u.test(planValue.universe_sha256) ||
     !Array.isArray(planValue.batches) ||
-    !planValue.batches.length ||
-    !Number.isSafeInteger(planValue.limit) ||
-    (planValue.limit as number) < 1
+    !planValue.batches.length
   )
+    throw new Error('Native mutation batch plan does not bind the generated universe.');
+
+  const batchLimit = Number.isSafeInteger(planValue.limit) ? Number(planValue.limit) : null;
+
+  if (batchLimit === null || batchLimit < 1)
     throw new Error('Native mutation batch plan does not bind the generated universe.');
 
   if (!Array.isArray(evidence.tests) || !tests.length || tests.some((test) => typeof test !== 'string' || !test))
@@ -516,7 +553,7 @@ export function validateNativeMutationPartitionProof(
 
   const expected = new Map(universe.localIds);
   const planned = new Map<string, string>();
-  const plannedIndexes = planValue.batches as unknown[];
+  const plannedIndexes: unknown[] = planValue.batches;
 
   for (const batch of plannedIndexes) {
     if (
@@ -525,7 +562,7 @@ export function validateNativeMutationPartitionProof(
       !Array.isArray(batch.local_ids) ||
       batch.identities.length === 0 ||
       batch.identities.length !== batch.local_ids.length ||
-      batch.identities.length > (planValue.limit as number)
+      batch.identities.length > batchLimit
     )
       throw new Error('Native mutation batch plan contains a malformed batch.');
 
@@ -677,10 +714,10 @@ export function validateNativeMutationPartitionProof(
       return {
         identity,
         local_id: localId,
-        outcome: 'assertion-confirmed-killed' as const,
+        outcome: 'assertion-confirmed-killed',
         runner_receipt: receipt.artifact,
         launcher_receipt: receipt.launcher.artifact,
-      };
+      } satisfies NativeMutationPartitionProof['mutants'][number];
     })
     .sort((left, right) =>
       left.identity < right.identity
@@ -704,11 +741,12 @@ export function validateNativeMutationPartitionProof(
       artifact: evidence.baseline.artifact,
       runner_receipt: evidence.baseline.native_receipt.artifact,
       launcher_receipt: evidence.baseline.native_receipt.launcher.artifact,
-      cases: baselineCases.map(({ test_file, name, outcome }) => ({
-        test_file,
-        name,
-        outcome: outcome as 'passed' | 'skipped',
-      })),
+      cases: baselineCases.map(({ test_file, name, outcome }) => {
+        if (outcome !== 'passed' && outcome !== 'skipped')
+          throw new Error('Native mutation baseline lacks a complete passing case census.');
+
+        return { test_file, name, outcome };
+      }),
     },
     batches: proofBatches,
     mutants,
@@ -831,7 +869,7 @@ export async function confirmPartitionMutationMap(
     ? text
         .slice(0, -1)
         .split('\n')
-        .map((line) => JSON.parse(line) as unknown)
+        .map<unknown>((line) => JSON.parse(line))
     : [];
 
   validateMutationMapEvents(
@@ -912,7 +950,9 @@ function assignmentMatrix(sources: readonly InputDigest[], partitions: unknown) 
 
   if (!Array.isArray(partitions)) throw new Error('Global mutant map has no authoritative partition matrix.');
 
-  for (const partition of partitions as unknown[]) {
+  const partitionRows: unknown[] = partitions;
+
+  for (const partition of partitionRows) {
     if (
       !isRecord(partition) ||
       typeof partition.name !== 'string' ||
@@ -923,7 +963,9 @@ function assignmentMatrix(sources: readonly InputDigest[], partitions: unknown) 
       throw new Error('Global mutant map partition matrix is malformed.');
     names.add(partition.name);
 
-    for (const file of partition.sources as unknown[]) {
+    const partitionSources: unknown[] = partition.sources;
+
+    for (const file of partitionSources) {
       const assignments = typeof file === 'string' ? matrix.get(file) : undefined;
 
       if (!assignments || assignments.has(partition.name))
@@ -954,24 +996,31 @@ export function assertGlobalMutationMap(
   const matrix = assignmentMatrix(sources, partitionInventory);
   const observed = new Set<string>();
 
-  for (const source of value.sources as unknown[]) {
+  const sourceRows: unknown[] = value.sources;
+
+  for (const source of sourceRows) {
     if (
       !isRecord(source) ||
       typeof source.path !== 'string' ||
       observed.has(source.path) ||
+      !expected.has(source.path) ||
       expected.get(source.path) !== source.sha256 ||
       !Array.isArray(source.assignments) ||
       source.assignments.length === 0
     )
       throw new Error('Global mutant map Source domain is incomplete or ambiguous.');
     observed.add(source.path);
-    const required = matrix.get(source.path)!;
+    const required = matrix.get(source.path);
+
+    if (!required) throw new Error('Global mutant map Source domain is incomplete or ambiguous.');
 
     if (source.assignments.length !== required.size)
       throw new Error('Global mutant map omits a required partition matrix assignment.');
     const partitions = new Set<string>();
 
-    for (const assignment of source.assignments as unknown[]) {
+    const assignments: unknown[] = source.assignments;
+
+    for (const assignment of assignments) {
       if (!isRecord(assignment) || typeof assignment.partition !== 'string' || partitions.has(assignment.partition))
         throw new Error('Global mutant map assignment is malformed or duplicated.');
       partitions.add(assignment.partition);
