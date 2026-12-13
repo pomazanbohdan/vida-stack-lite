@@ -11,6 +11,7 @@ import { validateRuntimeInitializationReceipt } from '../src/config/initializati
 import type { RuntimeInitializationReceipt } from '../src/config/initialization-record.ts';
 import { runBoundedSubprocess, subprocessFailure, type BoundedSubprocessResult } from './helpers/bounded-subprocess.ts';
 import { fixtureInitializationTemplates } from './helpers/runtime-initialization-fixture.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type InitializationRequest = {
   readonly projectRoot: string;
@@ -18,10 +19,6 @@ type InitializationRequest = {
   readonly projectMappings: readonly string[];
   readonly reconcileExisting?: boolean;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 const bundle = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const roots: string[] = [];

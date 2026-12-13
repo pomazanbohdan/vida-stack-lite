@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runPreCommit } from '../../tooling/knip-precommit.js';
+import { isRecord } from '../../src/contracts/forward-controller-values.ts';
 
 const packageRoot = path.resolve(import.meta.dirname, '../..');
 const repositoryRoot = path.resolve(packageRoot, '../..');
@@ -38,10 +39,6 @@ function isFixtureManifest(value: unknown): value is FixtureManifest {
     'packageManager' in value &&
     typeof value.packageManager === 'string'
   );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export function fixtureGit(root: string, args: readonly string[]): string {

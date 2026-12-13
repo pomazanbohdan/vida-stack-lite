@@ -27,6 +27,7 @@ import {
 } from '../src/config/service-operation-custody.ts';
 import { openCustodyFixture } from './helpers/service-custody-fixture.ts';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type PreparedRelease = Parameters<typeof publishReleasePreparation>[1];
 
@@ -42,10 +43,6 @@ const intentPath = '.agent/work/agent-local-release/preparation.json';
 const manifestPath = 'packages/agent/package.json';
 const pendingPath = '.agent/work/agent-local-release/pending.json';
 const byteLimit = 8 * 1024 * 1024;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function ownedRoot(): string {
   return mkdtempSync(path.join(tmpdir(), 'vida-release-preparation-v465-'));

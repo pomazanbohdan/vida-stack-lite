@@ -43,6 +43,7 @@ import type { MastraLedgerItem, MastraSessionLedgerState } from '../src/orchestr
 import { configuredTestContext } from './configured-context.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
 import { writeControlledRuntimeInitializationReceipt } from './helpers/controlled-runtime-initialization-fixture.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const bundle = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repository = path.resolve(bundle, '../..');
@@ -66,10 +67,6 @@ type ReconcileOptions = Parameters<typeof executeReconcileArtifacts>[1];
 
 let repairOutcomeUnknown = false;
 let caseName: string | undefined;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry: unknown) => typeof entry === 'string');

@@ -18,6 +18,7 @@ import { lifecyclePreparationObservationSchema } from '../src/orchestration/fina
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
 import { workflowWorkItemSchema } from '../src/orchestration/workflow-session-reservation-contract.ts';
 import { runtimeExecutableInventory } from '../tooling/maintained-source-inventory.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -111,10 +112,6 @@ const lifecycleArtifactKinds = new Set<string>([
 
 function isLifecycleArtifactKind(value: unknown): value is LifecycleArtifactReference['kind'] {
   return typeof value === 'string' && lifecycleArtifactKinds.has(value);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function requireRecord(value: unknown, description: string): Record<string, unknown> {

@@ -12,12 +12,9 @@ import {
   safeRepositoryProviderAvailable,
 } from '../src/config/safe-repository-access.js';
 import { nativeBinding, type NativeBinding, type NativePathArgs } from './helpers/fs-safe-native-binding.js';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type Identity = { readonly dev: number; readonly ino: number };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 type RenameTarget = {
   readonly source: string;

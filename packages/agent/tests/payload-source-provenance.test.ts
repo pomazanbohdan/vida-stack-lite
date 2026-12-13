@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 function findRepositoryRoot(start: string): string {
   let current = path.resolve(start);
@@ -49,10 +50,6 @@ function isManifestVerifier(value: unknown): value is VerifyStagedPayloadManifes
 
 function isGeneratedAgentsAssertion(value: unknown): value is AssertGeneratedRootAgents {
   return typeof value === 'function' && value.length === 1;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function isUnknownMap(value: unknown): value is Map<unknown, unknown> {

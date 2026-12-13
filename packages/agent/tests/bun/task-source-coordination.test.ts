@@ -7,6 +7,7 @@ import {
   requireHostState,
   trustedTaskSourcePolicyDecision as allowedPolicyDecision,
 } from '../helpers/task-source-host-fixture.ts';
+import { isRecord } from '../../src/contracts/forward-controller-values.ts';
 
 function deferred<T>() {
   let resolve: (value: T) => void = () => {
@@ -34,10 +35,6 @@ function requireActionResult(value: Readonly<Record<string, unknown>>): asserts 
   ) {
     throw new Error('task source fixture received an invalid action result');
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function isStringMatrix(value: unknown): value is readonly (readonly string[])[] {

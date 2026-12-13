@@ -12,10 +12,7 @@ import {
 } from '../src/config/runtime-config.js';
 import { safeRepositoryProviderAvailable } from '../src/config/safe-repository-access.js';
 import { runBoundedSubprocess } from './helpers/bounded-subprocess.ts';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 test('package resource bytes prefer a fresh verified observation and preserve its receiver', () => {
   const access = runtimePackageAccess();

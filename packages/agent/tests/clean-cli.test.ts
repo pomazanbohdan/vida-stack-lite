@@ -2,13 +2,10 @@ import { expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { isRecord as isRecordValue } from '../src/contracts/forward-controller-values.ts';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 const generated = ['dist', 'coverage', '.pack-inspect'] as const;
-
-function isRecordValue(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 async function withCleanFixture(action: (root: string, script: string) => Promise<void>): Promise<void> {
   const root = await mkdtemp(path.join(tmpdir(), 'vida-clean-owned-'));

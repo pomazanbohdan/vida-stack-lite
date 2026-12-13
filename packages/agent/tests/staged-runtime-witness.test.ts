@@ -20,6 +20,7 @@ import { createStagedRuntimeWitness } from '../src/orchestration/staged-runtime-
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const bundleRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -31,10 +32,6 @@ const selection: WorkItemSelection = {
   risk_flags: [],
   labels: [],
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function errorCode(error: unknown): string | undefined {
   return isRecord(error) && typeof error.code === 'string' ? error.code : undefined;

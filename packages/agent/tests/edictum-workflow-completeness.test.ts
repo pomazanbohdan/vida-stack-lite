@@ -36,6 +36,7 @@ import {
   type CanonicalJsonValue,
 } from '../src/contracts/canonical-json-core.js';
 import * as repositoryAccess from '../src/config/safe-repository-access.js';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const originalRepositoryAccess = Object.freeze({ ...repositoryAccess });
 const repositoryRoot = await createInitializedFixture();
@@ -61,10 +62,6 @@ const operation = operationFor(repositoryRoot);
 
 function configurationPath(root: string): string {
   return path.join(root, runtimeConfigurationSourceFor(loadRuntimeConfig(root)));
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function emittedWorkflowMarker(storeRoot: string, binding: WorkflowApprovalBinding) {

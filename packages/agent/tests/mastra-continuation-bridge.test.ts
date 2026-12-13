@@ -34,6 +34,7 @@ import type { DeliveredWorkContinuationRequest } from '../src/orchestration/deli
 import type { MastraSessionLedgerState } from '../src/orchestration/persistent-session-handoff.ts';
 import type { ScopedSourceSnapshot } from '../src/orchestration/scoped-source-snapshot.ts';
 import type { SessionEngineBinding } from '../src/orchestration/session-engine-snapshot.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const bundle = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const roots = new Set<string>();
@@ -664,10 +665,6 @@ function fixture({ afterBoundary = false }: { afterBoundary?: boolean } = {}) {
 }
 
 type ContinuationFixture = ReturnType<typeof fixture>;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function record(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) throw new Error('fixture snapshot member must be an object');

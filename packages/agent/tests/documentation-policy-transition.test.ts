@@ -13,13 +13,10 @@ import {
   validatePolicyMapAddition,
   parseDocumentationPolicyTransition,
 } from '../src/documentation/policy-transition.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const target = { ...policy, map_paths: [...policy.map_paths, 'bundle/TESTING.md'] };
 const bytes = JSON.stringify;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function recordValue(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) throw new Error('fixture record required');

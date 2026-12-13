@@ -23,6 +23,7 @@ import {
   runSourcePrewriterPublicActions,
   runTaskSynthesisPublicActions,
 } from './helpers/public-prewriter-fixture.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type PublicFailure = { readonly status: string; readonly message: string };
 
@@ -49,10 +50,6 @@ type WorkProjection = {
   };
   readonly lease: { readonly ticket_id: string };
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function requireRecord(value: unknown, label: string): Record<string, unknown> {
   if (!isRecord(value)) throw new Error(`${label} must be an object`);

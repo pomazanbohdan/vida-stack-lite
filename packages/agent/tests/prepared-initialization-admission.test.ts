@@ -32,12 +32,9 @@ import {
 } from '../src/config/storage-read-admission.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH } from '../src/config/project-paths.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function preparedIntentReceipt(intent: string) {
   const parsed: unknown = JSON.parse(intent);

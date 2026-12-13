@@ -38,6 +38,7 @@ import {
 import { readPin } from '../bin/bun.ts';
 import { resumeReleasePreparation } from '../bin/release-preparation.ts';
 import { releaseSourceBinding, withReleaseAdmission } from '../bin/local-release-artifacts.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type CIDeliveryRequest = Parameters<typeof normalizeLegacyReleaseDispatchIntent>[0]['request'];
 
@@ -46,10 +47,6 @@ type CIDeliveryRequestBody = Omit<CIDeliveryRequest, 'request_id'>;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const selectedBunPin = readPin();
 const historicalBunPin = '1.4.2';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 interface WorkflowStep {
   id?: string;

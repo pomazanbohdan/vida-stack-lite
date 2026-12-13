@@ -40,12 +40,9 @@ import { createHistoricalCorrectiveSuccessorVerifier } from '../../src/orchestra
 import type { RuntimeInitializationReceipt } from '../../src/config/initialization-record.js';
 import type { SessionBridgeObservation } from '../../src/orchestration/mastra-session-bridge-contract.js';
 import type { AgentRuntimeConfig } from '../../src/config/runtime-config.js';
+import { isRecord } from '../../src/contracts/forward-controller-values.ts';
 
 const bundle = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function requireRecord(value: unknown, label: string): Record<string, unknown> {
   if (!isRecord(value)) throw new Error(label + ' is malformed');

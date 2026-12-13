@@ -16,6 +16,7 @@ import { developmentControllerBinding } from '../bin/development-controller.ts';
 // The generated initializer child belongs to this fixture's captured module closure.
 import '../bin/init-core.ts';
 import { createInitializationBundle } from './helpers/init-bundle.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type ExecutionBudget = ReturnType<typeof executionBudget>;
 
@@ -49,10 +50,6 @@ export interface ContainedControllerFixture {
   run(args: readonly string[], childBudget: ExecutionBudget): ContainedRun;
   caseBudget(): ExecutionBudget;
   close(): Promise<void>;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function isPreparedController(value: unknown): value is PreparedController {

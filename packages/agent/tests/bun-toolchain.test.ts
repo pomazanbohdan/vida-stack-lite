@@ -37,6 +37,7 @@ import {
 } from '../bin/bun.ts';
 import { coverageReviewEnvironmentSha256, coverageEnvironmentSha256 } from '../tooling/bun-coverage-evidence.ts';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
+import { isRecord as isRecordValue } from '../src/contracts/forward-controller-values.ts';
 
 interface CommandResult {
   status: number | null;
@@ -62,10 +63,6 @@ interface PackageManifest {
   packageManager: string;
   engines: { bun: string; node?: string };
   scripts: Record<string, string>;
-}
-
-function isRecordValue(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isUnknownFunction<T>(value: (...args: never[]) => T): value is (...args: unknown[]) => T {

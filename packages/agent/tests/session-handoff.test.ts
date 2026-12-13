@@ -27,6 +27,7 @@ import {
 } from '../src/orchestration/workflow-plan.js';
 import type { CorrectiveExecution } from '../src/orchestration/final-assurance.js';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let root = '';
@@ -42,10 +43,6 @@ type MutableOutcome = {
 };
 
 type MutableYamlRecord = Record<string, unknown>;
-
-function isRecord(value: unknown): value is MutableYamlRecord {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function recordAt(value: MutableYamlRecord, key: string): MutableYamlRecord {
   const nested = value[key];

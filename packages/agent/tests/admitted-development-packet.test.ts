@@ -44,6 +44,7 @@ import {
   validateQualifiedRuntimeCodeContinuationRequest,
   validateQualifiedRuntimeCodeContinuationReceipt,
 } from '../src/orchestration/qualified-runtime-code-continuation.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const { repositoryRoot: root, config } = configuredTestContext();
 const selectedProject = config.projects[0];
@@ -848,10 +849,6 @@ function recordValue(value: unknown, label: string): Record<string, unknown> {
   if (!isRecord(value)) throw new Error(`packet fixture ${label} is not a record`);
 
   return value;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function withObservationSummary(state: MastraSessionLedgerState, summary: string) {

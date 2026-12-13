@@ -37,6 +37,7 @@ import {
   testInputBinding,
   writeLocalSourceSeal,
 } from '../../../tooling/agent/release-assurance.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 interface LaneLog {
   lane: string;
@@ -102,10 +103,6 @@ const write = (root: string, relative: string, value: string | Uint8Array): void
 };
 
 const save = (root: string, relative: string, value: unknown): void => write(root, relative, json(value));
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function parseRecord(value: string | Buffer): Record<string, unknown> {
   const parsed: unknown = JSON.parse(typeof value === 'string' ? value : value.toString('utf8'));

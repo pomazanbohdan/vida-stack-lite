@@ -13,6 +13,7 @@ import type {
   MastraSessionLedger,
   MastraSessionLedgerSnapshot,
 } from '../../src/orchestration/persistent-session-handoff.js';
+import { isRecord } from '../../src/contracts/forward-controller-values.ts';
 
 interface PublicPrewriterAction {
   readonly issue_id: string;
@@ -40,10 +41,6 @@ type PreparationPhaseObserver = <T>(label: string, operation: () => T | Promise<
 type PreparationRecord = ReturnType<typeof lifecyclePreparationObservationSchema.parse>;
 
 type PreparationKind = PreparationRecord['kind'];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function asRecord(value: unknown, label: string): Record<string, unknown> {
   if (!isRecord(value)) throw new Error(label + ' is malformed');

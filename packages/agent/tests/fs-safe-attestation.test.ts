@@ -24,6 +24,7 @@ import { getFsSafeNativeStatus } from '@openclaw/fs-safe/config';
 import { instrumentSource } from '../tooling/bun-coverage-evidence.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -151,10 +152,6 @@ function loadFsSafeAttestation(): typeof import('../src/config/fs-safe-attestati
   if (!isFsSafeAttestationModule(loaded)) throw new Error('The fs-safe attestation module is invalid.');
 
   return loaded;
-}
-
-function isRecord(value: unknown): value is JsonRecord {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function lockEntry(lock: unknown, name: string): BunLockEntry {

@@ -55,6 +55,7 @@ import {
   PublicationDiagnostic,
   createPublishedReleaseReadClient,
 } from '../../../tooling/agent/release-ci-publisher.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const identity: PublicationIdentity = {
   operation_id: 'release-2026-10-30',
@@ -230,10 +231,6 @@ describe('issued native pair retirement fence', () => {
     );
   });
 });
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 const contents: PublicationAsset[] = [
   { file: 'vida-agent-linux', data: Buffer.from('linux-binary') },
