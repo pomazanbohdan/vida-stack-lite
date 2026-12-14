@@ -1,6 +1,6 @@
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import type { CoordinationLedger } from '../contracts/envelopes.js';
-import type { WorkState } from '../host-state.js';
+import type { WorkState } from '../host-state-types.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { parseSessionBridgeObservation } from './mastra-session-bridge-contract.js';
 import type { ConfiguredFrontierReceipt } from './delivered-work-continuation-repair.js';
