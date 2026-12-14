@@ -868,8 +868,9 @@ export function writeCliCoverageReceipt(
     exitCode,
     cliCoverageFiles(context, launch),
     runOperationRoles.has(launch.subject_role),
-    (bytes) => {
-      writeProof(context, proofPath(launch.id, 'receipt.json'), bytes);
+    (id) => proofPath(id, 'receipt.json'),
+    (receiptPath, bytes) => {
+      writeProof(context, receiptPath, bytes);
     },
   );
 }

@@ -1265,9 +1265,9 @@ export type CliCoverageCapturedReceipt = {
  * captured-input assign and the receipt proof write, in legacy order. The
  * child export binds the child-local proof write, role flag and file-set
  * owners and keeps the legacy four-argument call for the coverage preload.
- * jsonBytes runs before the callback's legacy proof-path and byte-limit
- * asserts where the legacy argument evaluation ran it; the receipt dict is
- * JSON-total, so no observable accept/reject order changes.
+ * The proof path is evaluated through proofPathFor BEFORE jsonBytes runs,
+ * restoring the legacy writeProof argument order (proofPath throws on an
+ * invalid launch id before the receipt dict is serialized).
  */
 export function writeCliCoverageReceipt(
   context: CliCoverageReceiptContext,
@@ -1276,7 +1276,8 @@ export function writeCliCoverageReceipt(
   exitCode: number,
   coverageFiles: readonly string[],
   isRunOperationRole: boolean,
-  writeReceipt: (bytes: Buffer) => void,
+  proofPathFor: (id: string) => string,
+  writeReceipt: (path: string, bytes: Buffer) => void,
 ): void {
   assert.deepEqual(Object.keys(captured.coverage), coverageFiles, 'CLI Source was not instrumented.');
 
@@ -1308,7 +1309,9 @@ export function writeCliCoverageReceipt(
     });
 
   Object.assign(receipt, captured);
-  writeReceipt(jsonBytes(receipt));
+  const receiptPath = proofPathFor(launch.id);
+
+  writeReceipt(receiptPath, jsonBytes(receipt));
 }
 
 type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
