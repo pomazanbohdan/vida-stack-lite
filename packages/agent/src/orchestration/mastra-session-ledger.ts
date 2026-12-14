@@ -7,16 +7,17 @@
 import {
   coordinationLedgerDigest,
   coordinationLedgerJson,
+  sameCoordinationStrings,
   validateCoordinationLedgerV1,
   type CoordinationLedger,
 } from '../contracts/envelopes.js';
 import { canonicalJsonAtDepth, canonicalJsonComponents, isPlainRecord } from '../contracts/canonical-json-core.js';
 import { canonicalJson, canonicalJsonDigest, freezeJsonValue } from '../contracts/public-ingress.js';
 import { isRecord } from '../contracts/forward-controller-values.js';
-import { validateWorkState } from '../contracts/work-state-schema.js';
+import { validateWorkState, validateWorkState as validWork } from '../contracts/work-state-schema.js';
 import { Database } from 'bun:sqlite';
 import { Ajv2020 } from 'ajv/dist/2020.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { z } from 'zod';
 import {
@@ -32,7 +33,6 @@ import {
 } from '../config/runtime-config.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { closeWorkspaceDatabaseWithAdmission } from '../config/storage-read-admission.js';
-import { inspectLocalSessionSnapshot, type LocalSessionInspectionInput } from './inspect-local-session.js';
 import {
   readWorkspaceMastraSqlRow,
   readLatestWorkspaceMastraSqlRow,
@@ -87,7 +87,501 @@ import type {
   WorkflowAttemptApprovalRequest,
 } from '../host-state-types.js';
 import type { DeliveredContinuationProof, DeliveredWorkContinuationAction } from './delivered-work-continuation.js';
+import type { CorrectiveAuthorityLineage } from './historical-corrective-rebind.js';
 import type { SessionBridgeSnapshot } from './mastra-session-bridge.js';
+
+// Work-session binding validation and local session inspection clusters, moved verbatim
+// from final-assurance.ts and inspect-local-session.ts to break the ledger ->
+// inspect-local-session -> final-assurance import cycle (B-D2b edge A). Both source
+// modules import and re-export the moved names for their existing callers. The four
+// private primitives below (text, digest, requireAssurance, sha256) are ledger-local
+// copies; final-assurance.ts keeps its own identical copies for its remaining code.
+
+const text = z.string().min(1).max(512);
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+
+function requireAssurance(value: {} | null | undefined, message: string): asserts value {
+  if (!value) throw new Error('GAP-FINAL-ASSURANCE-001: ' + message);
+}
+
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+
+export const correctiveAssignmentAuthorizationSchema = z
+  .object({
+    schema: z.literal('CorrectiveAssignmentAuthorization/v1'),
+    work_id: text,
+    attempt: z.number().int().positive(),
+    run_id: text,
+    correction_generation: z.number().int().positive(),
+    source_revision: text,
+    scope_id: text,
+    config_digest: digest,
+    implementation_fingerprint: digest,
+    ac_ids: z.array(text).min(1),
+    allowed_paths: z.array(text).min(1),
+    stage_ids: z.array(text).min(1),
+    predecessor_attempt_ids: z.array(digest),
+    failed_action_ids: z.array(digest).min(1),
+    user_instruction_ref: text,
+    issued_at: z.string().datetime(),
+    work_version: z.object({ revision: z.number().int().positive(), digest }).strict(),
+    ledger_version: z.object({ revision: z.number().int().positive(), digest }).strict(),
+    journal_version: z.object({ revision: z.number().int().positive(), digest }).strict(),
+    engine_run_id: z.string().uuid(),
+    base_run_id: text,
+  })
+  .strict();
+
+type CorrectiveAuthorization = z.infer<typeof correctiveAssignmentAuthorizationSchema>;
+
+export function selectCorrectiveImplementationPaths(work: WorkState, requested: readonly string[]): readonly string[] {
+  const selection = new Set(requested);
+  const paths = work.binding.implementation_paths.filter((path) => selection.has(path));
+  requireAssurance(
+    paths.length > 0 && paths.length === requested.length,
+    'corrective implementation paths exceed admitted Source scope or contain duplicates',
+  );
+
+  return paths;
+}
+
+/** Retain the complete fingerprint scope. The authorization may restrict the writable subset. */
+export function correctiveImplementationPaths(work: WorkState, authorized: readonly string[]): readonly string[] {
+  const original = work.lifecycle.scope.allowed_paths;
+
+  return original.length === authorized.length && original.every((path, index) => path === authorized[index])
+    ? work.binding.implementation_paths
+    : selectCorrectiveImplementationPaths(work, authorized);
+}
+
+export function verifyCorrectiveScope(
+  work: WorkState,
+  root: string,
+  authorized: readonly string[],
+  capturedScope?: Buffer,
+): readonly string[] {
+  const paths = correctiveImplementationPaths(work, authorized);
+
+  if (paths === work.binding.implementation_paths) return paths;
+  const reference = work.contracts.scope;
+
+  const bytes =
+    capturedScope ?? requireSafeRepositoryAccess(root).readBytes(reference.path, 'admitted corrective scope');
+
+  requireAssurance(
+    sha256(bytes) === reference.sha256 && reference.sha256 === work.binding.scope_contract_digest,
+    'corrective authority contract differs',
+  );
+  const scope: unknown = JSON.parse(bytes.toString('utf8'));
+  requireAssurance(
+    isPlainRecord(scope) &&
+      Array.isArray(scope.allowed_paths) &&
+      canonicalJson(scope.allowed_paths) === canonicalJson(work.lifecycle.scope.allowed_paths),
+    'corrective authority contract differs',
+  );
+
+  return paths;
+}
+
+export function readCorrectiveAuthorizationArtifact(
+  root: string,
+  ref: Pick<LifecycleArtifactReference, 'path' | 'sha256'>,
+): CorrectiveAuthorization {
+  const bytes = requireSafeRepositoryAccess(root).readBytes(ref.path, 'current corrective binding');
+  requireAssurance(bytes.length <= 64 * 1024 && sha256(bytes) === ref.sha256, 'corrective authority bytes differ');
+
+  return correctiveAssignmentAuthorizationSchema.parse(JSON.parse(bytes.toString('utf8')));
+}
+
+type WorkSessionRunBinding = {
+  attempt: number;
+  run_id: string;
+  corrective_execution?: CorrectiveExecution | null;
+};
+
+/** Pure base/engine identity check; current authorization bytes are checked separately. */
+export function validateWorkSessionRunBinding(work: WorkState, state: WorkSessionRunBinding): void {
+  const execution = state.corrective_execution;
+
+  if (!execution) {
+    requireAssurance(
+      state.run_id === work.execution.run_id && work.lifecycle.assurance.correction_count === 0,
+      'base session binding differs',
+    );
+
+    return;
+  }
+
+  correctiveExecutionSchema.parse(execution);
+  requireAssurance(
+    state.run_id === execution.engine_run_id &&
+      execution.base_run_id === work.execution.run_id &&
+      execution.correction_generation === work.lifecycle.assurance.correction_count,
+    'corrective session binding differs',
+  );
+}
+
+/** One current Host binding for the base run and explicitly authorized engine subrun. */
+export function validateWorkSessionBindingAndReturnCorrectiveAuthority(
+  work: WorkState,
+  state: WorkSessionRunBinding,
+  root?: string,
+  capturedScope?: Buffer,
+  lineage?: CorrectiveAuthorityLineage,
+): CorrectiveAuthorization | null {
+  validateWorkSessionRunBinding(work, state);
+  const execution = state.corrective_execution;
+
+  if (!execution) return null;
+
+  return readValidatedCorrectiveAuthority(work, state, execution, root, capturedScope, lineage);
+}
+
+type CorrectiveAuthorityContract = Pick<
+  ReturnType<typeof correctiveAssignmentAuthorizationSchema.parse>,
+  | 'attempt'
+  | 'work_id'
+  | 'run_id'
+  | 'base_run_id'
+  | 'engine_run_id'
+  | 'correction_generation'
+  | 'source_revision'
+  | 'scope_id'
+  | 'config_digest'
+> & {
+  readonly ac_ids: readonly string[];
+  readonly stage_ids: readonly string[];
+};
+
+function readValidatedCorrectiveAuthority(
+  work: WorkState,
+  state: WorkSessionRunBinding,
+  execution: CorrectiveExecution,
+  root?: string,
+  capturedScope?: Buffer,
+  lineage?: CorrectiveAuthorityLineage,
+): CorrectiveAuthorization {
+  requireAssurance(root, 'corrective session binding differs');
+  requireAssurance(
+    work.lifecycle.references.some(
+      (ref) =>
+        ref.kind === 'correction_authorization' &&
+        ref.decision === 'approved' &&
+        ref.artifact_schema === execution.authorization.schema &&
+        ref.path === execution.authorization.path &&
+        ref.sha256 === execution.authorization.sha256,
+    ),
+    'consumed Host correction authority missing',
+  );
+  const authority = readCorrectiveAuthorizationArtifact(root, execution.authorization);
+
+  const authorityBinding: CorrectiveAuthorityContract = {
+      attempt: authority.attempt,
+      work_id: authority.work_id,
+      run_id: authority.run_id,
+      base_run_id: authority.base_run_id,
+      engine_run_id: authority.engine_run_id,
+      correction_generation: authority.correction_generation,
+      source_revision: authority.source_revision,
+      scope_id: authority.scope_id,
+      config_digest: authority.config_digest,
+      ac_ids: authority.ac_ids,
+      stage_ids: authority.stage_ids,
+    },
+    expectedBinding: CorrectiveAuthorityContract = {
+      attempt: state.attempt,
+      work_id: work.binding.lifecycle_work_id,
+      run_id: execution.base_run_id,
+      base_run_id: execution.base_run_id,
+      engine_run_id: execution.engine_run_id,
+      correction_generation: execution.correction_generation,
+      source_revision: work.binding.work_source_revision,
+      scope_id: work.binding.scope_id,
+      config_digest: work.binding.config_digest,
+      ac_ids: work.binding.ac_ids,
+      stage_ids: execution.stage_ids,
+    },
+    authorityBindingJson = canonicalJson(authorityBinding),
+    expectedBindingJson = canonicalJson(expectedBinding);
+  // Authority-lineage join (S-D2): the consumed gen-N authority names the
+  // retained A binding; it validates against the successor B binding only
+  // when A is the retained per-attempt binding joined A→B for this attempt
+  // and every other contract field is equal.
+
+  const lineageJoined =
+    lineage !== undefined &&
+    authority.config_digest === lineage.priorBinding.config_digest &&
+    canonicalJson(work.binding) === canonicalJson(lineage.successorBinding) &&
+    canonicalJson({ ...authorityBinding, config_digest: lineage.successorBinding.config_digest }) ===
+      expectedBindingJson;
+
+  requireAssurance(
+    Buffer.byteLength(authorityBindingJson, 'utf8') <= 64 * 1024 &&
+      Buffer.byteLength(expectedBindingJson, 'utf8') <= 64 * 1024 &&
+      (authorityBindingJson === expectedBindingJson || lineageJoined),
+    'corrective authority contract differs',
+  );
+  verifyCorrectiveScope(work, root, authority.allowed_paths, capturedScope);
+
+  return authority;
+}
+/** One current Host binding for the base run and explicitly authorized engine subrun. */
+
+export function validateWorkSessionBinding(
+  work: WorkState,
+  state: WorkSessionRunBinding,
+  root?: string,
+  lineage?: CorrectiveAuthorityLineage,
+): void {
+  validateWorkSessionBindingAndReturnCorrectiveAuthority(work, state, root, undefined, lineage);
+}
+
+type Row = { revision: number; payload: string; digest: string; value: unknown };
+
+type InspectionEvidence = {
+  readonly journal_version: StateVersion | null;
+  readonly work_version: StateVersion | null;
+  readonly ledger_version: StateVersion | null;
+};
+
+type LocalSessionDiagnosis = {
+  readonly reason:
+    | 'session_absent'
+    | 'preparation_incomplete'
+    | 'pending_observation'
+    | 'expired_lease'
+    | 'persisted_snapshot';
+  readonly evidence: InspectionEvidence;
+  readonly advisory_routes: readonly 'recover-unprepared-work'[];
+  readonly rights_granted: false;
+};
+
+/** Classifies validated snapshot predicates; suggested inspection supplies no recovery authority. */
+function localSessionDiagnosis(
+  evidence: InspectionEvidence,
+  hasLease: boolean,
+  expired: boolean,
+  hasPending: boolean,
+): LocalSessionDiagnosis {
+  const incomplete = evidence.work_version !== null && evidence.journal_version === null && hasLease;
+
+  const reason = incomplete
+    ? 'preparation_incomplete'
+    : hasPending
+      ? 'pending_observation'
+      : hasLease && expired
+        ? 'expired_lease'
+        : evidence.work_version === null && evidence.journal_version === null
+          ? 'session_absent'
+          : 'persisted_snapshot';
+
+  return {
+    reason,
+    evidence,
+    advisory_routes: incomplete ? ['recover-unprepared-work'] : [],
+    rights_granted: false,
+  };
+}
+
+function journalItems(value: unknown) {
+  if (!Array.isArray(value)) throw new Error('local session inspection: journal items are invalid');
+  const items: readonly unknown[] = value;
+
+  return items.map((item) => {
+    if (
+      !isPlainRecord(item) ||
+      (item.issue_id !== null && typeof item.issue_id !== 'string') ||
+      !isPlainRecord(item.request) ||
+      typeof item.request.action_id !== 'string' ||
+      typeof item.request.stage_id !== 'string' ||
+      !Object.hasOwn(item, 'observation')
+    )
+      throw new Error('local session inspection: journal item is invalid');
+
+    return {
+      issue_id: item.issue_id,
+      observation: item.observation,
+      request: { action_id: item.request.action_id, stage_id: item.request.stage_id },
+    };
+  });
+}
+
+function isCoordinationLedger(value: unknown): value is CoordinationLedger {
+  return (
+    isPlainRecord(value) &&
+    typeof value.workspace_id === 'string' &&
+    typeof value.revision === 'number' &&
+    Array.isArray(value.tickets)
+  );
+}
+
+function requireCoordinationLedger(value: unknown): CoordinationLedger {
+  if (!isCoordinationLedger(value)) throw new Error('local session inspection: coordination ledger is invalid');
+
+  return value;
+}
+
+function readRow(
+  db: Database,
+  table: string,
+  args: readonly (string | number)[],
+  digest = canonicalJsonDigest,
+): Row | null {
+  const key =
+    table === 'agent_host_mastra_session_ledger'
+      ? 'workspace_id=? AND work_id=? AND attempt=?'
+      : 'workspace_id=? AND kind=? AND id=?';
+
+  const rawRow: unknown = db.query(`SELECT revision,payload,digest FROM ${table} WHERE ${key}`).get(...args);
+
+  if (rawRow === null || rawRow === undefined) return null;
+
+  if (!isPlainRecord(rawRow)) throw new Error('local session inspection: persisted row is invalid');
+  const revision: unknown = rawRow.revision;
+  const payload: unknown = rawRow.payload;
+  const rowDigest: unknown = rawRow.digest;
+
+  if (typeof revision !== 'number' || typeof payload !== 'string' || typeof rowDigest !== 'string')
+    throw new Error('local session inspection: persisted row is invalid');
+  const value: unknown = JSON.parse(payload);
+
+  if (!Number.isSafeInteger(revision) || revision < 1 || digest(value) !== rowDigest)
+    throw new Error('local session inspection: persisted row is invalid');
+
+  return { revision, payload, digest: rowDigest, value };
+}
+
+export type LocalSessionInspectionInput = {
+  readonly repositoryRoot: string;
+  readonly config: AgentRuntimeConfig;
+  readonly projectIds: readonly string[];
+  readonly integrationsDigest: string;
+  readonly workId: string;
+  readonly attempt: number;
+};
+
+export function inspectLocalSessionSnapshot(
+  input: LocalSessionInspectionInput,
+  workspaceId: string,
+  db: Database | null,
+) {
+  const inspect = () => {
+    const workKey = JSON.stringify([
+      input.config.repository.repository_id,
+      input.projectIds,
+      input.integrationsDigest,
+      input.workId,
+    ]);
+
+    const journal = db && readRow(db, 'agent_host_mastra_session_ledger', [workspaceId, input.workId, input.attempt]);
+    const work = db && readRow(db, 'agent_host_state', [workspaceId, 'work', workKey]);
+    const ledger = db && readRow(db, 'agent_host_state', [workspaceId, 'ledger', 'shared'], coordinationLedgerDigest);
+    const journalState = journal ? journal.value : null;
+    const workState = work ? work.value : null;
+    // The selected digest codec validates the complete ledger before this projection.
+    const ledgerState = ledger ? requireCoordinationLedger(ledger.value) : null;
+
+    if (
+      journal &&
+      (!isPlainRecord(journalState) ||
+        journalState.schema !== 'MastraSessionLedger/v1' ||
+        journalState.workspace_id !== workspaceId ||
+        journalState.work_id !== input.workId ||
+        journalState.attempt !== input.attempt ||
+        !Array.isArray(journalState.items))
+    )
+      throw new Error('local session inspection: journal identity is invalid');
+    // The unchanged identity guard above admits only a plain record or an absent journal.
+    const inspectedJournal = journal && isPlainRecord(journalState) ? journalState : null;
+
+    if (
+      work &&
+      (!validWork(workState) ||
+        workState.revision !== work.revision ||
+        workState.workspace_id !== workspaceId ||
+        workState.binding.repository_id !== input.config.repository.repository_id ||
+        !sameCoordinationStrings(workState.binding.project_ids, input.projectIds) ||
+        workState.binding.integrations_digest !== input.integrationsDigest ||
+        workState.binding.lifecycle_work_id !== input.workId)
+    )
+      throw new Error('local session inspection: work identity is invalid');
+
+    if (ledgerState && (ledgerState.workspace_id !== workspaceId || ledgerState.revision !== ledger!.revision))
+      throw new Error('local session inspection: coordination ledger is invalid');
+    const inspectedWork = work && validWork(workState) ? workState : null;
+
+    if (inspectedWork && inspectedJournal) {
+      if (inspectedJournal.corrective_execution != null) {
+        if (typeof inspectedJournal.run_id !== 'string')
+          throw new Error('local session inspection: work and journal run differ');
+        validateWorkSessionBinding(
+          inspectedWork,
+          {
+            attempt: input.attempt,
+            run_id: inspectedJournal.run_id,
+            corrective_execution: correctiveExecutionSchema.parse(inspectedJournal.corrective_execution),
+          },
+          input.repositoryRoot,
+        );
+      } else if (inspectedJournal.run_id !== inspectedWork.execution.run_id)
+        throw new Error('local session inspection: work and journal run differ');
+    }
+
+    const items = inspectedJournal ? journalItems(inspectedJournal.items) : [];
+    const lease = inspectedWork?.lease ?? null;
+    const ticket = ledgerState?.tickets.find((entry) => entry.ticket_id === lease?.ticket_id);
+
+    if (
+      lease &&
+      (!ticket ||
+        ticket.status !== 'active' ||
+        ticket.thread_id !== lease.thread_id ||
+        ticket.generation !== lease.generation ||
+        ticket.work_id !== input.workId ||
+        ticket.repository_id !== input.config.repository.repository_id ||
+        !sameCoordinationStrings(ticket.project_ids, input.projectIds) ||
+        ticket.integrations_digest !== input.integrationsDigest)
+    )
+      throw new Error('local session inspection: work lease ticket is stale or foreign');
+    const expired = !ticket?.expires_at || Date.parse(ticket.expires_at) <= Date.now();
+
+    const pending = items
+      .filter((item) => item.issue_id !== null && item.observation === null)
+      .map((item) => ({
+        action_id: item.request.action_id,
+        issue_id: item.issue_id,
+        stage_id: item.request.stage_id,
+      }));
+
+    const evidence: InspectionEvidence = {
+      journal_version: journal && { revision: journal.revision, digest: journal.digest },
+      work_version: work && { revision: work.revision, digest: work.digest },
+      ledger_version: ledger && { revision: ledger.revision, digest: ledger.digest },
+    };
+
+    return {
+      schema: 'VidaLocalSessionInspection/v1',
+      status: 'inspected',
+      work_id: input.workId,
+      attempt: input.attempt,
+      ...evidence,
+      lifecycle_phase: inspectedWork?.lifecycle.phase ?? null,
+      execution_status: inspectedWork?.execution.status ?? null,
+      lease: lease && {
+        ticket_id: lease.ticket_id,
+        thread_id: lease.thread_id,
+        generation: lease.generation,
+        expires_at: ticket?.expires_at ?? null,
+        expired,
+      },
+      pending_actions: pending,
+      recovery_required: pending.length > 0 || Boolean(lease && expired),
+      diagnosis: localSessionDiagnosis(evidence, lease !== null, expired, pending.length > 0),
+    };
+  };
+
+  return db ? db.transaction(inspect).deferred() : inspect();
+}
 
 const sessionValidators = new Ajv2020({
   strict: true,
