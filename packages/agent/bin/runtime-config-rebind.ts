@@ -27,6 +27,8 @@ import { loadProjectSetContext } from '../src/config/project-context.ts';
 import {
   parseActiveRuntimeSelector,
   parseFrozenOperationBinding,
+  parseHistoricalEngineSnapshot,
+  parseIssuedNativeOutcomeSnapshot,
   parseOriginalContextActionBinding,
   parseRebindSchemaPair,
   parseRuntimeRebindReceipt,
@@ -1588,20 +1590,15 @@ export function inspectHistoricalOwnerContext(
       [state.run_id],
     );
 
-    const engineRowValue = rows[0];
-    requireRebind(
-      rows.length === 1 &&
-        isPlainRecord(engineRowValue) &&
-        typeof engineRowValue.snapshot === 'string' &&
-        typeof engineRowValue.workflow_name === 'string',
-      'historical original engine missing or ambiguous',
-    );
-    const engineRow = engineRowValue;
-    const snapshotText = engineRow.snapshot;
-    requireRebind(typeof snapshotText === 'string', 'historical engine snapshot text is malformed');
-
-    const snapshotValue = parseJsonUnknown(snapshotText),
-      historicalInput = assertHistoricalRunInput(snapshotValue, state, attempt, work, engineRow, identity),
+    const engineSnapshot = parseHistoricalEngineSnapshot(rows),
+      historicalInput = assertHistoricalRunInput(
+        engineSnapshot.snapshot,
+        state,
+        attempt,
+        work,
+        engineSnapshot.row,
+        identity,
+      ),
       input = historicalInput.input,
       snapshot = historicalInput.snapshot;
 
@@ -2217,23 +2214,11 @@ function readonlyUnknownFrozenEngine(
       [state.run_id],
     );
 
-    const recordValue = rows[0];
-    requireRebind(
-      rows.length === 1 &&
-        isPlainRecord(recordValue) &&
-        typeof recordValue.workflow_name === 'string' &&
-        typeof recordValue.run_id === 'string' &&
-        typeof recordValue.snapshot === 'string',
-      'issued native outcome is pending/unknown: original snapshot missing or ambiguous',
-    );
-    const record = recordValue;
-    const snapshotText = record.snapshot;
-    requireRebind(typeof snapshotText === 'string', 'issued engine snapshot text is malformed');
-    const snapshotValue = parseJsonUnknown(snapshotText);
-    assertReadonlyFrozenSnapshot(snapshotValue);
+    const issuedSnapshot = parseIssuedNativeOutcomeSnapshot(rows);
+    assertReadonlyFrozenSnapshot(issuedSnapshot.snapshot);
 
-    const snapshot = snapshotValue,
-      input = assertReadonlyFrozenRunAuthority(snapshot, state, request, record, config);
+    const snapshot = issuedSnapshot.snapshot,
+      input = assertReadonlyFrozenRunAuthority(snapshot, state, request, issuedSnapshot.row, config);
 
     const wave = snapshot.context[`wave-${request.wave_index}`];
     requireRebind(
@@ -2258,7 +2243,7 @@ function readonlyUnknownFrozenEngine(
       'issued native outcome is pending/unknown: capability is not cooperative readonly',
     );
 
-    return { run_id: state.run_id, snapshot: record.snapshot };
+    return { run_id: state.run_id, snapshot: issuedSnapshot.row.snapshot };
   } finally {
     closeWorkspaceDatabaseWithAdmission(original);
   }

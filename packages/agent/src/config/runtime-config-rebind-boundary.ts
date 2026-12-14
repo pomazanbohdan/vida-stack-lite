@@ -638,3 +638,110 @@ export function parseFrozenOperationBinding(
 
   return operation;
 }
+
+/**
+ * Typed boundaries for the historical engine snapshot and issued-native
+ * outcome engine snapshot readers consumed by bin/runtime-config-rebind.ts
+ * (anti-slop campaign B-E4f).
+ *
+ * Guard-semantics extraction (B-E4f): both readers queried the
+ * mastra_workflow_snapshot table for one run and gated the single row with a
+ * compound guard - row count, plain record, and the reader's field shapes -
+ * before extracting the snapshot text, re-checking its string form with the
+ * legacy second message, and JSON-parsing it. Neither the row shape nor the
+ * snapshot shape has an owner schema at these sites: the row is query-
+ * dependent SQLite data whose extra columns the legacy guards never gated,
+ * and the snapshot shape is narrowed by the downstream run-snapshot
+ * assertions, which keep their own messages - so the guards stay in code
+ * exactly as the legacy chains wrote them (B-E4c/B-E4e precedent) and the
+ * parsed value stays unknown for those assertions. The compound guards keep
+ * their single fixed rejection messages and their conjunct order, the
+ * redundant-after-guard malformed text checks stay verbatim with their
+ * distinct messages (B-E4b precedent for documented redundancy), and the
+ * JSON parse failures propagate unchanged because the legacy parseJsonUnknown
+ * had no local catch. The row stays a generic record view because the
+ * downstream assertion functions consume it as Record<string, unknown>.
+ */
+
+/** One historical engine snapshot parse: the validated engine row plus its parsed snapshot value. */
+export interface HistoricalEngineSnapshotParse {
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- row record view: the compound guard validated the record form and field shapes; the downstream run-input assertions narrow the field semantics.
+  readonly row: Record<string, unknown>;
+  readonly snapshot: unknown;
+}
+
+/**
+ * Parse the historical original engine snapshot exactly as the legacy chain
+ * did: the row-count guard, plain-record gate and field-shape checks as one
+ * compound rejection in the legacy conjunct order, then the legacy malformed
+ * text check, then the JSON parse with failures propagating unchanged.
+ */
+export function parseHistoricalEngineSnapshot(rows: readonly unknown[]): HistoricalEngineSnapshotParse {
+  const rowValue = rows[0];
+
+  if (
+    !(
+      rows.length === 1 &&
+      isPlainRecord(rowValue) &&
+      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the snapshot text form check is part of the legacy compound guard for the unparsed engine row.
+      typeof rowValue.snapshot === 'string' &&
+      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the workflow name form check is part of the legacy compound guard for the unparsed engine row.
+      typeof rowValue.workflow_name === 'string'
+    )
+  )
+    throw new Error('vida runtime-config rebind: historical original engine missing or ambiguous');
+
+  const snapshotText = rowValue.snapshot;
+
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the legacy guard chain's second malformed text message, preserved verbatim although the compound guard above already proved the string form.
+  if (typeof snapshotText !== 'string')
+    throw new Error('vida runtime-config rebind: historical engine snapshot text is malformed');
+
+  const snapshot: unknown = JSON.parse(snapshotText);
+
+  return { row: rowValue, snapshot };
+}
+
+/** One issued-native outcome engine snapshot parse: the validated engine row plus its parsed snapshot value. */
+export interface IssuedNativeOutcomeSnapshotParse {
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- row record view: the compound guard validated the record form and field shapes; the downstream run-authority assertions narrow the field semantics.
+  readonly row: Record<string, unknown>;
+  readonly snapshot: unknown;
+}
+
+/**
+ * Parse the issued-native outcome engine snapshot exactly as the legacy
+ * chain did: the row-count guard, plain-record gate and field-shape checks
+ * (this reader additionally gates the run id) as one compound rejection in
+ * the legacy conjunct order, then the legacy malformed text check, then the
+ * JSON parse with failures propagating unchanged.
+ */
+export function parseIssuedNativeOutcomeSnapshot(rows: readonly unknown[]): IssuedNativeOutcomeSnapshotParse {
+  const rowValue = rows[0];
+
+  if (
+    !(
+      rows.length === 1 &&
+      isPlainRecord(rowValue) &&
+      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the workflow name form check is part of the legacy compound guard for the unparsed engine row.
+      typeof rowValue.workflow_name === 'string' &&
+      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the run id form check is part of the legacy compound guard for the unparsed engine row.
+      typeof rowValue.run_id === 'string' &&
+      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the snapshot text form check is part of the legacy compound guard for the unparsed engine row.
+      typeof rowValue.snapshot === 'string'
+    )
+  )
+    throw new Error(
+      'vida runtime-config rebind: issued native outcome is pending/unknown: original snapshot missing or ambiguous',
+    );
+
+  const snapshotText = rowValue.snapshot;
+
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the legacy guard chain's second malformed text message, preserved verbatim although the compound guard above already proved the string form.
+  if (typeof snapshotText !== 'string')
+    throw new Error('vida runtime-config rebind: issued engine snapshot text is malformed');
+
+  const snapshot: unknown = JSON.parse(snapshotText);
+
+  return { row: rowValue, snapshot };
+}
