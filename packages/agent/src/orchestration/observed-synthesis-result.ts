@@ -6,7 +6,7 @@ import { runtimeConfigDigest, type AgentRuntimeConfig } from '../config/runtime-
 import { sessionHandoffDatabaseRelativePath } from '../config/project-paths.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
-import type { WorkState } from '../host-state.js';
+import type { WorkState } from '../host-state-types.js';
 import { qualifiedResearchSourceCatalog, resolveQualifiedResearchSource } from '../research-source-catalog.js';
 import {
   validateActivationUse,
