@@ -1279,6 +1279,34 @@ export function preparedCliOutputHasRepositorySourceWriter(
 }
 
 /**
+ * Run-operation module-set assertion migrated verbatim from
+ * tooling/coverage-cli-child.ts (B-E17l): the base operation-module list, the
+ * admission/writer escalation branch in legacy order and the legacy generated
+ * assert messages are byte-identical. Its sole dependency, the
+ * prepared-output writer predicate, is the migrated boundary owner directly
+ * above. The boolean consumer (the receipt collector's run-operation gate)
+ * keeps its legacy call position; the child module re-exports the name so
+ * its tests keep importing it from there.
+ */
+export function assertRunOperationModulesLoaded(
+  role: string,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry (B-E17l): the prepared output document arrives unparsed exactly as the legacy assertion accepted it; the writer predicate call below is its gate.
+  preparedOutput: unknown,
+  loaded: ReadonlySet<string>,
+): void {
+  const operationModules = ['bin/workspace-database-cli.ts'];
+
+  if (
+    role === 'run-admission-prepared' ||
+    (role === 'run-issue-wave' && preparedCliOutputHasRepositorySourceWriter(preparedOutput))
+  )
+    operationModules.push('src/orchestration/local-work-admission.ts');
+
+  for (const file of operationModules)
+    assert.ok(loaded.has(file), `Prepared run operation module was not loaded (${role}): ${file}`);
+}
+
+/**
  * Structural context for the migrated receipt writer (B-E17j): the legacy
  * writer read the run id, the runtime/source/test/tool fingerprints, the
  * captured module inputs and the manifest digest from its CliCoverageContext

@@ -17,6 +17,7 @@ import { runOptionDetails } from '../bin/run-cli-options.ts';
 import { validateIssueSqlConsumption } from './coverage-cli-sql-join.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import {
+  assertRunOperationModulesLoaded,
   assertWorkItemInputs,
   checkedCliChildObservationId,
   checkedCliInputPayloadPins,
@@ -170,10 +171,16 @@ export const preparedCliInputRoles = [
   'selected-source',
 ] as const;
 
-// B-E17i/B-E17j: the environment-digest and prepared-output predicate owners
-// moved to coverage-cli-child-boundary; the focused CLI child tests import
-// these names from this module.
-export { cliCoverageEnvironmentSha256, preparedCliOutputHasRepositorySourceWriter, issueCliInputRoles };
+// B-E17i/B-E17j/B-E17l: the environment-digest, prepared-output predicate and
+// run-operation module assertion owners moved to
+// coverage-cli-child-boundary; the focused CLI child tests import these names
+// from this module.
+export {
+  cliCoverageEnvironmentSha256,
+  preparedCliOutputHasRepositorySourceWriter,
+  issueCliInputRoles,
+  assertRunOperationModulesLoaded,
+};
 
 const runOperationRoles = new Set(['run-admission-prepared', 'run-issue-wave']);
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
@@ -644,23 +651,6 @@ function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = c
   const launch = checkedPrepared ? { ...checkedRow, prepared: checkedPrepared } : checkedRow;
 
   return { launch, subject };
-}
-
-export function assertRunOperationModulesLoaded(
-  role: string,
-  preparedOutput: unknown,
-  loaded: ReadonlySet<string>,
-): void {
-  const operationModules = ['bin/workspace-database-cli.ts'];
-
-  if (
-    role === 'run-admission-prepared' ||
-    (role === 'run-issue-wave' && preparedCliOutputHasRepositorySourceWriter(preparedOutput))
-  )
-    operationModules.push('src/orchestration/local-work-admission.ts');
-
-  for (const file of operationModules)
-    assert.ok(loaded.has(file), `Prepared run operation module was not loaded (${role}): ${file}`);
 }
 
 function checkedPreparedBinding(
