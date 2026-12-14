@@ -15,7 +15,7 @@ import {
   type ActivationUse,
   type ObservedActivationUseWritePlan,
 } from '../research-decision.js';
-import type { StateVersion, WorkState, HostStateSnapshot, HostWorkSessionSnapshot } from '../host-state.js';
+import type { StateVersion, WorkState, HostStateSnapshot, HostWorkSessionSnapshot } from '../host-state-types.js';
 import type { CoordinationLedger } from '../contracts/envelopes.js';
 import type { MastraSessionLedgerState, MastraLedgerItem } from './persistent-session-handoff.js';
 import type { SessionBridgeRequest } from './mastra-session-bridge.js';
