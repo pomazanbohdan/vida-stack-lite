@@ -25,11 +25,15 @@ import {
 } from '../src/config/runtime-config.ts';
 import { loadProjectSetContext } from '../src/config/project-context.ts';
 import {
+  parseActiveRuntimeSelector,
+  parseFrozenOperationBinding,
   parseOriginalContextActionBinding,
   parseRebindSchemaPair,
   parseRuntimeRebindReceipt,
+  parseSourcePackageIdentity,
   parseStoredBase64,
   parseTerminalSynthesisBodyCustody,
+  parseTerminalSynthesisDenial,
   parseTerminalSynthesisSummary,
 } from '../src/config/runtime-config-rebind-boundary.ts';
 import { repositoryReadOnlyObservation, requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
@@ -663,10 +667,6 @@ const validateDeliveryOperation = ajv.compile(
 );
 
 const operationValidator = (delivery: boolean) => (delivery ? validateDeliveryOperation : validateOperation);
-
-function isRebindOperation(value: unknown, delivery: boolean): value is RebindOperationView {
-  return operationValidator(delivery)(value) === true;
-}
 
 function isDeliveryRebindOperation(
   value: unknown,
@@ -2899,22 +2899,7 @@ function readonlyKnownTerminal(
       canonicalJsonDigest(provenance.predecessor_refs) === canonicalJsonDigest(predecessorRefs),
     'known terminal synthesis predecessor references differ from admitted Journal results',
   );
-  let denial;
-
-  try {
-    denial = parseJsonUnknown(report.stderr);
-  } catch {
-    requireRebind(false, 'known terminal synthesis denial is not JSON');
-  }
-
-  requireRebind(isPlainRecord(denial), 'known terminal synthesis denial shape is invalid');
-  requireRebind(
-    denial.schema === 'VidaAgentRunResult/v1' &&
-      denial.status === provenance.denial_status &&
-      denial.code === provenance.denial_code &&
-      denial.message === provenance.denial_message,
-    'known terminal synthesis denial provenance differs',
-  );
+  parseTerminalSynthesisDenial(report.stderr, provenance);
 
   // Reuse the existing readonly frozen-engine verifier with only the pre-capture
   // research activation fields projected away; no journal bytes are rewritten.
@@ -3139,42 +3124,13 @@ function isActivationFreeUnknownItem(entry: RebindMastraSessionLedgerState['item
 
 function selector(access: RebindSafeRepositoryAccess) {
   const bytes = access.readBytes(selectorPath, 'active selector');
-  const value = parseJsonUnknown(bytes.toString('utf8'));
-  requireRebind(isActiveRuntimeSelector(value), 'selected bundle identity invalid');
+  const value = parseActiveRuntimeSelector(bytes.toString('utf8'), configPath);
 
   return { bytes, value };
 }
 
-function isActiveRuntimeSelector(
-  value: unknown,
-): value is Record<string, unknown> & { readonly payload_manifest_sha256: string } {
-  return (
-    hasExactKeys(value, ['schema', 'generation', 'bundle_root', 'runtime', 'config_path', 'payload_manifest_sha256']) &&
-    value.schema === 'ActiveRuntimeSelector/v1' &&
-    typeof value.generation === 'string' &&
-    identifier.test(value.generation) &&
-    value.bundle_root === 'vida-agent' &&
-    value.runtime === 'vida-agent' &&
-    value.config_path === configPath &&
-    isSha256Text(value.payload_manifest_sha256)
-  );
-}
-
 function isSha256Text(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-}
-
-function assertSourcePackageIdentity(workspace: unknown, manifest: unknown, bundle: string) {
-  requireRebind(
-    isPlainRecord(workspace) &&
-      isPlainRecord(manifest) &&
-      workspace.private === true &&
-      Array.isArray(workspace.workspaces) &&
-      workspace.workspaces.includes(bundle) &&
-      typeof manifest.name === 'string' &&
-      manifest.name === 'vida-agent',
-    'Source workspace or package identity differs',
-  );
 }
 
 function assertSourceRuntimeInventory(inventory: readonly string[]) {
@@ -3212,11 +3168,7 @@ function captureSourceRuntimeBinding(access: RebindSafeRepositoryAccess, config:
   const manifestPath = bundle + '/package.json';
   const workspace = access.readBytes('package.json', 'Source workspace');
   const manifest = access.readBytes(manifestPath, 'Source package');
-  assertSourcePackageIdentity(
-    parseJsonUnknown(workspace.toString('utf8')),
-    parseJsonUnknown(manifest.toString('utf8')),
-    bundle,
-  );
+  parseSourcePackageIdentity(workspace.toString('utf8'), manifest.toString('utf8'), bundle);
   const packageRoot = path.join(access.repository_root, bundle);
   const inventory = runtimeExecutableInventory(packageRoot, 'source', requireSafeRepositoryAccess(packageRoot));
   assertSourceRuntimeInventory(inventory);
@@ -3335,29 +3287,6 @@ function frozenPlan(
   return operation;
 }
 
-function isFrozenOperationBinding(
-  value: unknown,
-  id: string,
-  root: string,
-  delivery: boolean,
-): value is RebindOperationView | SourceCorrectionOperationView {
-  if (delivery)
-    return (
-      isDeliveryRebindOperation(value) &&
-      value.plan.operation_id === id &&
-      value.plan.repository_root === root &&
-      value.plan_digest === operationDigest(value)
-    );
-
-  return (
-    isRebindOperation(value, false) &&
-    value.schema === 'ConfigRebindOperation/v1' &&
-    value.plan.operation_id === id &&
-    value.plan.repository_root === root &&
-    value.plan_digest === operationDigest(value)
-  );
-}
-
 function readOperation(
   access: RebindSafeRepositoryAccess,
   operationPath: string,
@@ -3388,9 +3317,16 @@ function readOperation(
 ) {
   const bytes = access.readBytes(operationPath, 'config rebind operation');
   requireRebind(bytes.length <= 16 * 1024 * 1024, 'operation exceeds bound');
-  /** @type {unknown} */
-  const value = parseJsonUnknown(bytes.toString('utf8'));
-  requireRebind(isFrozenOperationBinding(value, id, root, delivery), 'frozen operation invalid or foreign');
+
+  const value = parseFrozenOperationBinding(
+    bytes.toString('utf8'),
+    id,
+    root,
+    delivery,
+    isDeliveryRebindOperation,
+    validateOperation,
+    operationDigest,
+  );
 
   return { bytes, value };
 }

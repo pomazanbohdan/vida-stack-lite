@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
 import originalContextActionBindingSchema from '../../schemas/original-context-action-binding.v1.schema.json' with { type: 'json' };
+import activeRuntimeSelectorSchema from '../../schemas/active-runtime-selector.v1.schema.json' with { type: 'json' };
+import sourceWorkspaceIdentitySchema from '../../schemas/source-workspace-identity.v1.schema.json' with { type: 'json' };
+import sourcePackageIdentitySchema from '../../schemas/source-package-identity.v1.schema.json' with { type: 'json' };
 import { isPlainRecord } from '../contracts/public-ingress.js';
 import {
   parseSessionBridgeObservation,
@@ -344,4 +347,294 @@ export function parseTerminalSynthesisSummary(observation: SessionBridgeObservat
   const value: unknown = JSON.parse(observation.summary);
 
   return { value };
+}
+
+/**
+ * Typed boundaries for the remaining bin/runtime-config-rebind.ts reader
+ * cluster (anti-slop campaign B-E4e): the known-terminal-synthesis denial
+ * payload, the active runtime selector, the source workspace/package
+ * identity pair and the frozen operation binding.
+ *
+ * Guard-semantics extraction (B-E4e): the denial reader chained a JSON
+ * parse mapped to one fixed rejection, a plain-record gate and the
+ * provenance field comparison, each keeping its own byte-exact legacy
+ * message; the VidaAgentRunResult/v1 shape has no owner schema at this
+ * site and the comparison values are caller data, so the guards stay in
+ * code exactly as the legacy chain wrote them (B-E4c precedent). The
+ * selector reader gated the exact own-key set with the legacy Object.keys
+ * semantics, then the field shapes, then the caller-supplied configured
+ * path; the shape has no owner schema, so the mirror schema
+ * active-runtime-selector.v1 is authored from the legacy guards and the
+ * exact-key gate plus the parameterised config_path comparison stay in
+ * code. The source identity pair JSON-parsed both documents with failures
+ * propagating unchanged, then gated both plain records, the workspace
+ * private/workspaces fields and the package name field, then the
+ * caller-supplied bundle membership; neither package.json identity shape
+ * has an owner schema, so the two mirror schemas are authored from the
+ * legacy guards and the membership check stays in code. The frozen
+ * operation reader JSON-parsed the bytes, validated the delivery-or-normal
+ * owner shape through the caller's compiled validators, checked the schema
+ * literal and the operation identity, repository root and plan digest
+ * binding, and mapped every failure to the single legacy message; the
+ * owner schemas are reused through the injected validators and the digest
+ * stays the caller's, so the binding chain is orchestrated here with the
+ * injected dependencies and the caller-supplied binding values.
+ *
+ * Rejection messages reproduce the legacy guard messages exactly, with the
+ * same `vida runtime-config rebind:` prefix the legacy `requireRebind`
+ * helper added, so accept/reject behavior is byte-identical.
+ */
+
+/** The provenance fields the known-terminal-synthesis denial is compared against. */
+export interface TerminalSynthesisDenialProvenance {
+  readonly denial_status: unknown;
+  readonly denial_code: unknown;
+  readonly denial_message: unknown;
+}
+
+/** One parsed known-terminal-synthesis denial payload. */
+export interface TerminalSynthesisDenial {
+  readonly schema: 'VidaAgentRunResult/v1';
+  readonly status: unknown;
+  readonly code: unknown;
+  readonly message: unknown;
+}
+
+/**
+ * Parse one known-terminal-synthesis denial payload exactly as the legacy
+ * chain did: the JSON parse failure mapped to the fixed not-JSON rejection,
+ * the plain-record gate and the provenance field comparison, each keeping
+ * its byte-exact legacy message and order. The accepted payload is
+ * reconstructed with the typed schema literal the comparison established.
+ */
+export function parseTerminalSynthesisDenial(
+  stderr: string,
+  provenance: TerminalSynthesisDenialProvenance,
+): TerminalSynthesisDenial {
+  let denial: unknown;
+
+  try {
+    denial = JSON.parse(stderr);
+  } catch {
+    throw new Error('vida runtime-config rebind: known terminal synthesis denial is not JSON');
+  }
+
+  if (!isPlainRecord(denial))
+    throw new Error('vida runtime-config rebind: known terminal synthesis denial shape is invalid');
+
+  if (
+    !(
+      denial.schema === 'VidaAgentRunResult/v1' &&
+      denial.status === provenance.denial_status &&
+      denial.code === provenance.denial_code &&
+      denial.message === provenance.denial_message
+    )
+  )
+    throw new Error('vida runtime-config rebind: known terminal synthesis denial provenance differs');
+
+  return { schema: 'VidaAgentRunResult/v1', status: denial.status, code: denial.code, message: denial.message };
+}
+
+/** Field-shape mirror of `schemas/active-runtime-selector.v1.schema.json`. */
+export interface ActiveRuntimeSelectorBinding {
+  readonly schema: 'ActiveRuntimeSelector/v1';
+  readonly generation: string;
+  readonly bundle_root: 'vida-agent';
+  readonly runtime: 'vida-agent';
+  readonly config_path: string;
+  readonly payload_manifest_sha256: string;
+}
+
+const SELECTED_BUNDLE_IDENTITY_INVALID = 'vida runtime-config rebind: selected bundle identity invalid';
+
+const ACTIVE_RUNTIME_SELECTOR_KEYS = [
+  'schema',
+  'generation',
+  'bundle_root',
+  'runtime',
+  'config_path',
+  'payload_manifest_sha256',
+] as const;
+
+const ACTIVE_RUNTIME_SELECTOR_KEY_SET = [...ACTIVE_RUNTIME_SELECTOR_KEYS].sort().join('|');
+
+let validateActiveRuntimeSelector: ValidateFunction<ActiveRuntimeSelectorBinding> | undefined;
+
+function compileActiveRuntimeSelectorValidator(): ValidateFunction<ActiveRuntimeSelectorBinding> {
+  validateActiveRuntimeSelector ??= new Ajv2020({
+    strict: true,
+    allErrors: true,
+    ownProperties: true,
+  }).compile<ActiveRuntimeSelectorBinding>(
+    /** @type {import('ajv/dist/2020.js').AnySchemaObject} */ (activeRuntimeSelectorSchema),
+  );
+
+  return validateActiveRuntimeSelector;
+}
+
+/**
+ * Parse and validate one active runtime selector exactly as the legacy
+ * guard chain did: the exact own-key set with the legacy Object.keys
+ * semantics, then the mirrored field shapes, then the caller-supplied
+ * configured path comparison, throwing the single legacy message on any
+ * rejection. The compiled mirror schema is memoized after first use. The
+ * config_path comparison stays in code because the expected path is
+ * caller-supplied.
+ */
+export function parseActiveRuntimeSelector(text: string, expectedConfigPath: string): ActiveRuntimeSelectorBinding {
+  const value: unknown = JSON.parse(text);
+
+  if (!isPlainRecord(value) || Object.keys(value).sort().join('|') !== ACTIVE_RUNTIME_SELECTOR_KEY_SET)
+    throw new Error(SELECTED_BUNDLE_IDENTITY_INVALID);
+
+  if (!compileActiveRuntimeSelectorValidator()(value)) throw new Error(SELECTED_BUNDLE_IDENTITY_INVALID);
+
+  if (value.config_path !== expectedConfigPath) throw new Error(SELECTED_BUNDLE_IDENTITY_INVALID);
+
+  return {
+    schema: value.schema,
+    generation: value.generation,
+    bundle_root: value.bundle_root,
+    runtime: value.runtime,
+    config_path: value.config_path,
+    payload_manifest_sha256: value.payload_manifest_sha256,
+  };
+}
+
+const SOURCE_PACKAGE_IDENTITY_DIFFERS = 'vida runtime-config rebind: Source workspace or package identity differs';
+
+/** Field-shape mirror of `schemas/source-workspace-identity.v1.schema.json`. */
+interface SourceWorkspaceIdentity {
+  readonly private: true;
+  readonly workspaces: readonly unknown[];
+}
+
+/** Field-shape mirror of `schemas/source-package-identity.v1.schema.json`. */
+interface SourcePackageIdentity {
+  readonly name: 'vida-agent';
+}
+
+let validateSourceWorkspaceIdentity: ValidateFunction<SourceWorkspaceIdentity> | undefined;
+let validateSourcePackageIdentity: ValidateFunction<SourcePackageIdentity> | undefined;
+
+function compileSourceWorkspaceIdentityValidator(): ValidateFunction<SourceWorkspaceIdentity> {
+  validateSourceWorkspaceIdentity ??= new Ajv2020({
+    strict: true,
+    allErrors: true,
+    ownProperties: true,
+  }).compile<SourceWorkspaceIdentity>(
+    /** @type {import('ajv/dist/2020.js').AnySchemaObject} */ (sourceWorkspaceIdentitySchema),
+  );
+
+  return validateSourceWorkspaceIdentity;
+}
+
+function compileSourcePackageIdentityValidator(): ValidateFunction<SourcePackageIdentity> {
+  validateSourcePackageIdentity ??= new Ajv2020({
+    strict: true,
+    allErrors: true,
+    ownProperties: true,
+  }).compile<SourcePackageIdentity>(
+    /** @type {import('ajv/dist/2020.js').AnySchemaObject} */ (sourcePackageIdentitySchema),
+  );
+
+  return validateSourcePackageIdentity;
+}
+
+/**
+ * Parse and validate the source workspace/package identity pair exactly as
+ * the legacy chain did: both documents JSON-parse with failures propagating
+ * unchanged (the legacy site had no local catch), then both plain-record
+ * gates, then the mirrored workspace and package field shapes, then the
+ * caller-supplied bundle membership check, throwing the single legacy
+ * message on any rejection. The membership check stays in code because the
+ * bundle is caller-supplied.
+ */
+export function parseSourcePackageIdentity(workspaceText: string, manifestText: string, bundle: string): void {
+  const workspaceValue: unknown = JSON.parse(workspaceText);
+  const manifestValue: unknown = JSON.parse(manifestText);
+
+  if (!isPlainRecord(workspaceValue) || !isPlainRecord(manifestValue)) throw new Error(SOURCE_PACKAGE_IDENTITY_DIFFERS);
+
+  if (!compileSourceWorkspaceIdentityValidator()(workspaceValue)) throw new Error(SOURCE_PACKAGE_IDENTITY_DIFFERS);
+
+  if (!compileSourcePackageIdentityValidator()(manifestValue)) throw new Error(SOURCE_PACKAGE_IDENTITY_DIFFERS);
+
+  if (!workspaceValue.workspaces.includes(bundle)) throw new Error(SOURCE_PACKAGE_IDENTITY_DIFFERS);
+}
+
+/** One frozen operation binding: the owner operation shape the binding chain validated. */
+export interface FrozenRebindOperationBinding {
+  readonly schema: 'ConfigRebindOperation/v1' | 'SourceDeliveryConfigRebindOperation/v1';
+  readonly revision: number;
+  readonly phase: 'planned' | 'fenced' | 'applied' | 'abandoned_no_effect';
+  readonly maintenance_released: boolean;
+  readonly plan_digest: string;
+  readonly plan: FrozenRebindOperationPlanFields;
+}
+
+/** The plan fields of the frozen operation binding mirror. */
+interface FrozenRebindOperationPlanFields {
+  readonly operation_id: string;
+  readonly actor: string;
+  readonly instruction_ref: string;
+  readonly created_at: string;
+  readonly repository_id: string;
+  readonly project_ids: readonly string[];
+  readonly workspace_id: string;
+  readonly baseline_yaml: string;
+  readonly target_yaml: string;
+  readonly baseline_receipt: string;
+  readonly old_config_digest: string;
+  readonly target_config_digest: string;
+  readonly initialization_schema_digest: string;
+  readonly selector_digest: string;
+  readonly bundle_digest: string;
+  readonly state_digest: string;
+  readonly repository_root: string;
+  readonly token: string;
+}
+
+const FROZEN_OPERATION_INVALID_OR_FOREIGN = 'vida runtime-config rebind: frozen operation invalid or foreign';
+
+/**
+ * Parse and validate one frozen operation binding exactly as the legacy
+ * chain did: the JSON parse failure propagating unchanged (the legacy site
+ * had no local catch), then the delivery-or-normal owner shape validation
+ * through the caller's compiled validators, then the schema literal and the
+ * operation identity, repository root and plan digest binding, throwing the
+ * single legacy message on any rejection. The owner schemas are reused
+ * through the injected validators and the digest stays the caller's; the
+ * binding values are caller data and stay parameters. The mirror type is
+ * pinned by the caller's return-site assignment to its own operation views.
+ */
+export function parseFrozenOperationBinding(
+  text: string,
+  id: string,
+  root: string,
+  delivery: boolean,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary injection: the predicate receives the boundary-parsed value; the injected validator validates the owner operation shape before any field read.
+  isDeliveryOperation: (value: unknown) => boolean,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary injection: the predicate receives the boundary-parsed value; the injected validator validates the owner operation shape before any field read.
+  validateNormalOperation: (value: unknown) => boolean,
+  digestOf: (operation: { readonly schema: string; readonly plan: unknown }) => string,
+): FrozenRebindOperationBinding {
+  const value: unknown = JSON.parse(text);
+  const ownerOperationValid = delivery ? isDeliveryOperation(value) : validateNormalOperation(value);
+
+  if (!ownerOperationValid) throw new Error(FROZEN_OPERATION_INVALID_OR_FOREIGN);
+
+  // SAFETY: the injected validator established the owner operation shape; the binding fields below read from the validated value.
+  const operation = value as FrozenRebindOperationBinding;
+
+  if (!delivery && operation.schema !== 'ConfigRebindOperation/v1')
+    throw new Error(FROZEN_OPERATION_INVALID_OR_FOREIGN);
+
+  if (operation.plan.operation_id !== id) throw new Error(FROZEN_OPERATION_INVALID_OR_FOREIGN);
+
+  if (operation.plan.repository_root !== root) throw new Error(FROZEN_OPERATION_INVALID_OR_FOREIGN);
+
+  if (operation.plan_digest !== digestOf(operation)) throw new Error(FROZEN_OPERATION_INVALID_OR_FOREIGN);
+
+  return operation;
 }

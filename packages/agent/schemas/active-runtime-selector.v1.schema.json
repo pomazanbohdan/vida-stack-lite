@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-runtime.invalid/schemas/active-runtime-selector.v1.schema.json",
+  "title": "Active runtime selector v1",
+  "description": "Field-shape mirror of the active-selector guard chain in bin/runtime-config-rebind.ts (anti-slop campaign B-E4e). The owning boundary is src/config/runtime-config-rebind-boundary.ts, which enforces the exact own-key set (schema, generation, bundle_root, runtime, config_path, payload_manifest_sha256) with the legacy Object.keys semantics before this schema runs, and compares config_path against the caller-supplied configured path after schema validation; the schema therefore declares the required key set for self-description but no additionalProperties restriction, and leaves config_path unconstrained beyond its string type because the expected value is caller-supplied. The generation pattern mirrors the bin identifier regex and the payload digest pattern mirrors the legacy SHA-256 text gate. No owner schema owns this shape at this site.",
+  "type": "object",
+  "required": ["schema", "generation", "bundle_root", "runtime", "config_path", "payload_manifest_sha256"],
+  "properties": {
+    "schema": {
+      "const": "ActiveRuntimeSelector/v1"
+    },
+    "generation": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,79}$"
+    },
+    "bundle_root": {
+      "const": "vida-agent"
+    },
+    "runtime": {
+      "const": "vida-agent"
+    },
+    "config_path": {
+      "type": "string"
+    },
+    "payload_manifest_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  }
+}

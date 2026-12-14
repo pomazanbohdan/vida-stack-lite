@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-runtime.invalid/schemas/source-workspace-identity.v1.schema.json",
+  "title": "Source workspace identity v1",
+  "description": "Field-shape mirror of the source workspace identity guard in bin/runtime-config-rebind.ts (anti-slop campaign B-E4e). The owning boundary is src/config/runtime-config-rebind-boundary.ts, which checks the plain-record form, then this schema, then that workspace.workspaces includes the caller-supplied bundle (the membership check stays in code because the bundle is caller-supplied). Extra keys are allowed, matching the legacy guard chain. No owner schema owns the workspace package.json identity shape at this site.",
+  "type": "object",
+  "required": ["private", "workspaces"],
+  "properties": {
+    "private": {
+      "const": true
+    },
+    "workspaces": {
+      "type": "array"
+    }
+  }
+}
