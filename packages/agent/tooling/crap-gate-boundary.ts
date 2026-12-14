@@ -21,6 +21,8 @@ import newFunctionBudgetSchema from '../schemas/scoped-crap-new-function-budget.
 import removalDispositionSchema from '../schemas/scoped-crap-removal-disposition.v1.schema.json' with { type: 'json' };
 import sourceDispositionSchema from '../schemas/scoped-crap-source-disposition.v1.schema.json' with { type: 'json' };
 import maintainedMutationSourcesSchema from '../schemas/maintained-source-inventory-mutation-sources.v1.schema.json' with { type: 'json' };
+import retainedRowSchema from '../schemas/reviewed-crap-retained-function-row.v1.schema.json' with { type: 'json' };
+import originalSourceInventorySchema from '../schemas/reviewed-crap-original-source-inventory.v1.schema.json' with { type: 'json' };
 
 /**
  * Typed boundary for the CRAP gate artifacts consumed by tooling/crap-gate.ts:
@@ -57,12 +59,16 @@ import maintainedMutationSourcesSchema from '../schemas/maintained-source-invent
  * cross-field ceilings comparison and rationale trim, the new-function-budget
  * and removal-disposition rationale trims, the source-disposition
  * duplicate-path and rationale trim tiers, the frozen budget plan row
- * collection array tiers, and the two runtime selection predicates (identity
- * prefix membership against a runtime source selection and frozen-row
- * selected-source membership), which JSON Schema cannot express because both
- * collections arrive at runtime. Rejection messages reproduce the legacy
- * guard messages exactly, including the plan prerequisite and the current
- * Source bindings check order, so the schema migration is behavior-preserving. The mirrors are maintained by hand and pinned by the
+ * collection array tiers, the reviewed v2 retained row rationale trim and
+ * safe-integer ceiling mirrors, and the published package source inventory
+ * pattern filter (a schema rejects the whole array instead of filtering
+ * non-matching entries out of it), and the two runtime selection predicates
+ * (identity prefix membership against a runtime source selection and
+ * frozen-row selected-source membership), which JSON Schema cannot express
+ * because both collections arrive at runtime. Rejection messages reproduce
+ * the legacy guard messages exactly, including the plan prerequisite and the
+ * current Source bindings check order, so the schema migration is
+ * behavior-preserving. The mirrors are maintained by hand and pinned by the
  * compile-time contract at the bottom of this file.
  */
 
@@ -246,6 +252,21 @@ interface SourceDispositionRow {
 }
 
 /**
+ * Field-tier mirror of `reviewed-crap-retained-function-row.v1.schema.json`.
+ * The mapping and ceilings tiers own the guarded fields; baseline_complexity
+ * is read by the gate's cross-field comparison without a type check, so the
+ * mirror carries it as the payload-tier canonical JSON value it may be.
+ */
+interface ReviewedRetainedFunctionRow {
+  readonly identity: string;
+  readonly current_identity: string;
+  readonly rationale: string;
+  readonly max_complexity: number;
+  readonly max_crap: number;
+  readonly baseline_complexity?: CanonicalJsonValue;
+}
+
+/**
  * Partial-tier mirror of the mutation-source tier of the maintained source
  * inventory consumed by the gate: the guarded tier of the inventory
  * dictionary the gate reads. The inventory carries further maintained-source
@@ -289,6 +310,9 @@ interface CrapGateBoundaryValidators {
   readonly removalDispositionRecord: ValidateFunction<RemovalDispositionRow>;
   readonly sourceDispositionRecord: ValidateFunction<SourceDispositionRow>;
   readonly maintainedMutationSources: ValidateFunction<MaintainedSourceMutationTier>;
+  readonly retainedRowMapping: ValidateFunction<ReviewedRetainedFunctionRow>;
+  readonly retainedRowCeilings: ValidateFunction<ReviewedRetainedFunctionRow>;
+  readonly originalSourceInventory: ValidateFunction<string[]>;
 }
 
 let validators: CrapGateBoundaryValidators | undefined;
@@ -328,6 +352,9 @@ function compileValidators(): CrapGateBoundaryValidators {
     removalDispositionRecord: ajv.compile<RemovalDispositionRow>(removalDispositionSchema.$defs.record),
     sourceDispositionRecord: ajv.compile<SourceDispositionRow>(sourceDispositionSchema.$defs.record),
     maintainedMutationSources: ajv.compile<MaintainedSourceMutationTier>(maintainedMutationSourcesSchema),
+    retainedRowMapping: ajv.compile<ReviewedRetainedFunctionRow>(retainedRowSchema.$defs.mapping),
+    retainedRowCeilings: ajv.compile<ReviewedRetainedFunctionRow>(retainedRowSchema.$defs.ceilings),
+    originalSourceInventory: ajv.compile<string[]>(originalSourceInventorySchema),
   });
 
   return validators;
@@ -743,6 +770,47 @@ export function assertMaintainedSourceInventoryMutationSources(
 }
 
 /**
+ * Schema-owned tier of the reviewed v2 original Source inventory: an explicit
+ * array whose every entry is a string, with the legacy fixed message. The
+ * path deduplication, sorting and immutable-inventory membership tiers stay
+ * code checks in the gate with their own fixed messages.
+ */
+export function assertReviewedV2OriginalSourceInventory(value: unknown): asserts value is string[] {
+  const { originalSourceInventory } = compileValidators();
+
+  if (!originalSourceInventory(value)) throw new Error('Reviewed v2 original Source inventory is malformed.');
+}
+
+/**
+ * Staged schema-owned tiers of a reviewed v2 retained baseline row in the
+ * legacy guard order: the mapping tier (record plus identity, current_identity
+ * and rationale strings) with the fixed mapping message, then the rationale
+ * trim length (>= 8 UTF-16 code units) code mirror with the same message,
+ * then the ceilings tier (positive max_complexity and max_crap integers) with
+ * the fixed ceilings message and its safe-integer code mirror with the same
+ * message, because JSON Schema admits integers beyond 2^53-1. The
+ * original-inventory lookup and the cross-field ceilings comparisons stay
+ * code checks in the gate with the same fixed ceilings message; every
+ * ceilings-tier failure maps to that one message, so the internal order is
+ * behavior-preserving.
+ */
+export function assertReviewedRetainedFunctionRow(value: unknown): asserts value is ReviewedRetainedFunctionRow {
+  const { retainedRowMapping, retainedRowCeilings } = compileValidators();
+
+  if (!retainedRowMapping(value))
+    throw new Error('Reviewed v2 retained function mapping is malformed or lacks rationale.');
+
+  if (value.rationale.trim().length < 8)
+    throw new Error('Reviewed v2 retained function mapping is malformed or lacks rationale.');
+
+  if (!retainedRowCeilings(value))
+    throw new Error('Reviewed v2 retained caps do not preserve exact original Source CC ceilings.');
+
+  if (!Number.isSafeInteger(value.max_complexity) || !Number.isSafeInteger(value.max_crap))
+    throw new Error('Reviewed v2 retained caps do not preserve exact original Source CC ceilings.');
+}
+
+/**
  * Code mirror of the legacy identityIn selection predicate: an identity
  * belongs to a source selection when it is a string starting with one of the
  * selected file paths followed by '#'. The source selection arrives at
@@ -770,6 +838,20 @@ export function frozenRowNamesSelectedSource(row: unknown, selected: ReadonlySet
     // oxlint-disable-next-line anti-slop/no-runtime-typeof -- selection predicate: the membership semantics are the representation check itself; the boolean result carries no typed value onward.
     [row.identity, row.current_identity].some((id) => typeof id === 'string' && selected.has(id.split('#')[0]!))
   );
+}
+
+/**
+ * Code mirror of the legacy published package source inventory filter: the
+ * baseline package manifest's files tier keeps string entries matching the
+ * src/bin pattern and filters every other entry out, so JSON Schema cannot
+ * express the item tier (a schema rejects the whole array instead of
+ * filtering entries). The manifest guard tier (record plus files array) stays
+ * in the gate with its fixed message.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- selection predicate entry: the manifest entry arrives as unvalidated parsed inventory data; the boolean membership result never carries a typed value onward.
+export function publishedSourceInventoryPattern(entry: unknown): boolean {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- selection predicate: the membership semantics are the representation check itself; the boolean result carries no typed value onward.
+  return typeof entry === 'string' && /^(?:!?)(?:src|bin)\//u.test(entry);
 }
 
 type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
@@ -1309,4 +1391,63 @@ type CrapGateRejectedMaintainedMutationSourcesContract = MirrorContract<
   // @ts-expect-error -- schema-required mutationSources array tier must not admit a string in the mirror
   SchemaRejectedMaintainedSourceMutationTier,
   MaintainedSourceMutationTier
+>;
+
+interface SchemaAcceptedRetainedFunctionRow {
+  readonly identity: string;
+  readonly current_identity: string;
+  readonly rationale: string;
+  readonly max_complexity: number;
+  readonly max_crap: number;
+  readonly baseline_complexity?: CanonicalJsonValue;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateRetainedFunctionRowMirrorContract = MirrorContract<
+  SchemaAcceptedRetainedFunctionRow,
+  ReviewedRetainedFunctionRow
+>;
+
+interface SchemaRejectedRetainedRowMapping {
+  readonly identity: number;
+  readonly current_identity: string;
+  readonly rationale: string;
+  readonly max_complexity: number;
+  readonly max_crap: number;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected retained row mapping contract root; consumed by the type system only.
+type CrapGateRejectedRetainedRowMappingContract = MirrorContract<
+  // @ts-expect-error -- schema-required string identity must not admit a number in the mirror
+  SchemaRejectedRetainedRowMapping,
+  ReviewedRetainedFunctionRow
+>;
+
+interface SchemaRejectedRetainedRowCeilings {
+  readonly identity: string;
+  readonly current_identity: string;
+  readonly rationale: string;
+  readonly max_complexity: string;
+  readonly max_crap: number;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected retained row ceilings contract root; consumed by the type system only.
+type CrapGateRejectedRetainedRowCeilingsContract = MirrorContract<
+  // @ts-expect-error -- schema-required integer max_complexity must not admit a string in the mirror
+  SchemaRejectedRetainedRowCeilings,
+  ReviewedRetainedFunctionRow
+>;
+
+type SchemaAcceptedOriginalSourceInventory = string[];
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateOriginalSourceInventoryMirrorContract = MirrorContract<SchemaAcceptedOriginalSourceInventory, string[]>;
+
+type SchemaRejectedOriginalSourceInventory = readonly unknown[];
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected original Source inventory contract root; consumed by the type system only.
+type CrapGateRejectedOriginalSourceInventoryContract = MirrorContract<
+  // @ts-expect-error -- schema-required string entries must not admit unknown entries in the mirror
+  SchemaRejectedOriginalSourceInventory,
+  string[]
 >;

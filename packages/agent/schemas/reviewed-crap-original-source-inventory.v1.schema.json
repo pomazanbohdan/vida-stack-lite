@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "reviewed-crap-original-source-inventory.v1.schema.json",
+  "title": "Reviewed CRAP v2 original Source inventory",
+  "description": "Owner schema for the reviewed v2 original Source inventory tier consumed by tooling/crap-gate.ts: the lineage plan review's files collection on the correspondence route. The legacy guard required an array whose every entry is a string and threw one fixed message ('Reviewed v2 original Source inventory is malformed.'); this schema mirrors that exactly. The path deduplication, sorting and immutable-inventory membership tiers stay code checks in the gate with their own fixed messages.",
+  "type": "array",
+  "items": { "type": "string" }
+}

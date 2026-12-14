@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "reviewed-crap-retained-function-row.v1.schema.json",
+  "title": "Reviewed CRAP v2 retained function row tiers",
+  "description": "Owner schema for the retained baseline row tiers of the reviewed v2 correspondence route in tooling/crap-gate.ts: the lineage plan baseline_functions rows selected onto the route's source selections. The legacy guard checked each row in staged tiers, each with its own fixed message: the mapping tier (a record whose identity, current_identity and rationale are strings, 'Reviewed v2 retained function mapping is malformed or lacks rationale.') and the ceilings tier (a record whose max_complexity and max_crap are positive integers, 'Reviewed v2 retained caps do not preserve exact original Source CC ceilings.'). The $defs preserve those tiers exactly; additional properties stay allowed because the legacy guard never counted own keys. Finiteness relies on the JSON.parse payload tier. The rationale trim length (>= 8 UTF-16 code units) and the safe-integer ceiling upper bounds (JSON Schema admits integers beyond 2^53-1) remain code mirrors in the boundary with the same fixed messages; the original-inventory lookup and the cross-field ceilings comparisons remain code checks in the gate with the same fixed ceilings message. Every ceilings-tier failure maps to that one message, so the internal tier order is behavior-preserving. The baseline_complexity field is read by the gate's cross-field comparison without a type check; the payload tier keeps it a canonical JSON value.",
+  "$defs": {
+    "mapping": {
+      "type": "object",
+      "required": ["identity", "current_identity", "rationale"],
+      "properties": {
+        "identity": { "type": "string" },
+        "current_identity": { "type": "string" },
+        "rationale": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "ceilings": {
+      "type": "object",
+      "required": ["max_complexity", "max_crap"],
+      "properties": {
+        "max_complexity": { "type": "integer", "minimum": 1 },
+        "max_crap": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": true
+    }
+  }
+}

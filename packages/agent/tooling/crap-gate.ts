@@ -30,8 +30,10 @@ import {
   assertReviewedCurrentSourceBindings,
   assertReviewedIdentityReuseRecord,
   assertReviewedLineagePlanRecord,
+  assertReviewedRetainedFunctionRow,
   assertReviewedSourceMappingRecord,
   assertReviewedSourcePathArray,
+  assertReviewedV2OriginalSourceInventory,
   assertScopedCrapIdentityReuseBindingRecord,
   assertScopedCrapResponsibilityReview,
   assertScopedCrapSourceDispositionRow,
@@ -39,6 +41,7 @@ import {
   identityInSources,
   lineageReviewEntry,
   parseHistoricalRuntimeReference,
+  publishedSourceInventoryPattern,
   reviewedCrossRoleIdentityReuseRecords,
   type CrapBudgetPlan,
   type FsSafeApplicabilityReceipt,
@@ -50,6 +53,9 @@ export { assertCrapPlanPrerequisites, assertReviewedCurrentSourceBindings };
 export type { ScopedCrossRoleIdentityReuse };
 
 type FileCoverageData = import('istanbul-lib-instrument').FileCoverageData;
+
+/** The coverage report shape owned by the coverage report validator's return type. */
+type PublishedCoverageReport = Awaited<ReturnType<typeof validateCoverageReport>>['report'];
 
 export const fsSafeApplicabilityReview = Object.freeze({
   contour: 'bun-fs-safe-attestation',
@@ -331,6 +337,7 @@ const scopedBudgetReviews = new Map([
 ]);
 
 /** Last registered review wins. Append newer contour reviews after older ones; exact bytes/roles are still validated. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- validator entry: the plan document arrives as unvalidated parsed data; the record-tier guard validates inside before typed use.
 export function latestScopedCrapBudgetRef(contour: string, sources: readonly string[], plan: unknown): string | null {
   assertReviewedLineagePlanRecord(plan);
 
@@ -550,6 +557,28 @@ export type ScopedFunctionDisposition =
     }
   | { readonly kind: 'removed'; readonly identity: string; readonly rationale: string };
 
+/**
+ * Result row tier of the correspondence proof: the heterogeneous retained,
+ * new and removed report rows the proof builds, discriminated by kind in the
+ * emitted report. Fields beyond kind and identity are kind-dependent
+ * (retained and new rows carry the ceiling/measurement fields; removed rows
+ * carry the file), so the mirror keeps them optional instead of branching a
+ * union at every report consumer.
+ */
+interface ScopedCrapDispositionProofRow {
+  readonly kind: 'retained' | 'new' | 'removed';
+  readonly identity: string;
+  readonly current_identity?: string;
+  readonly original_source_complexity?: number;
+  readonly maximum_complexity?: number;
+  readonly maximum_crap?: number;
+  readonly complexity?: number;
+  readonly coverage?: number;
+  readonly crap?: number;
+  readonly file?: string;
+  readonly rationale?: string;
+}
+
 /** Pure reviewed correspondence; historical measurements are deliberately absent. */
 export function scopedCrapDispositionProof(
   original: readonly Pick<FunctionRow, 'identity' | 'file' | 'complexity'>[],
@@ -626,7 +655,7 @@ export function scopedCrapDispositionProof(
   const retainedCurrent = new Set<string>();
   const removed = new Set<string>();
   const added = new Set<string>();
-  const result: Record<string, unknown>[] = [];
+  const result: ScopedCrapDispositionProofRow[] = [];
 
   for (const disposition of dispositions) {
     if (disposition.rationale.trim().length < 8) throw new Error('Scoped CRAP v2 disposition rationale is missing.');
@@ -921,10 +950,6 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     return executablePath;
   }
 
-  function isPositiveSafeInteger(value: unknown): value is number {
-    return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
-  }
-
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- validator entry: the evidence row arrives as unvalidated computed collection data; the owner schema tier and safe-integer mirror validate inside before typed use.
   function checkedEvidenceFunction(value: unknown): BaselineEvidenceRow {
     assertBaselineEvidenceRow(value);
@@ -958,6 +983,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     return functions;
   }
 
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- comparison guard entry: both sides are already boundary-validated coverage data compared by canonical JSON equality; the helper is representation-agnostic by design and parses nothing.
   function requireSameCoverageInput(label: string, actual: unknown, expected: unknown) {
     if (JSON.stringify(actual) !== JSON.stringify(expected))
       throw new Error(`Published baseline ${label} differs from its bound inputs.`);
@@ -980,7 +1006,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   }
 
   function verifyPublishedTestSelection(
-    report: Record<string, unknown>,
+    report: PublishedCoverageReport,
     inputs: Awaited<ReturnType<typeof validateCoverageReport>>['inputs'],
   ) {
     const selectedTests = inputs.test_selection.tests;
@@ -1000,7 +1026,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   }
 
   async function verifyPublishedCoverageInputs(
-    report: Record<string, unknown>,
+    report: PublishedCoverageReport,
     packageRoot: string,
     inputs: Awaited<ReturnType<typeof validateCoverageReport>>['inputs'],
   ) {
@@ -1042,7 +1068,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   }
 
   async function readBaselineCoverageReport(value: CrapBudgetPlan): Promise<{
-    report: Record<string, unknown>;
+    report: PublishedCoverageReport;
     packageRoot: string;
     inputs: Awaited<ReturnType<typeof validateCoverageReport>>['inputs'];
     coverage: Awaited<ReturnType<typeof validateCoverageReport>>['coverage'];
@@ -1323,9 +1349,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     if (!isRecord(manifest) || !Array.isArray(manifest.files))
       throw new Error('Published package source inventory is invalid.');
 
-    const patterns = manifest.files.filter(
-      (file): file is string => typeof file === 'string' && /^(?:!?)(?:src|bin)\//u.test(file),
-    );
+    const patterns = manifest.files.filter((file) => publishedSourceInventoryPattern(file));
 
     const files = listCommittedPaths(baselineRef, ['packages/agent/src', 'packages/agent/bin'])
       .map((full) => full.slice('packages/agent/'.length))
@@ -1552,8 +1576,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
         return { original_path: raw.original_path, current_path: raw.current_path, rationale: raw.rationale };
       });
 
-      if (!Array.isArray(review.files) || !review.files.every((file) => typeof file === 'string'))
-        throw new Error('Reviewed v2 original Source inventory is malformed.');
+      assertReviewedV2OriginalSourceInventory(review.files);
       const originalSources = [...review.files].sort((a, b) => a.localeCompare(b));
       const currentSources = [...partition.sources].sort((a, b) => a.localeCompare(b));
 
@@ -1615,8 +1638,8 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
 
       const originalByIdentity = new Map(originalPathRows.map((row) => [row.identity, row]));
 
-      const selectedRetained: unknown[] = budget.baseline_functions.filter(
-        (raw: unknown) =>
+      const selectedRetained: CanonicalJsonValue[] = budget.baseline_functions.filter(
+        (raw: CanonicalJsonValue) =>
           isRecord(raw) &&
           (identityInSources(raw.identity, originalSources) || identityInSources(raw.current_identity, currentSources)),
       );
@@ -1625,23 +1648,14 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       const originalIdentities = new Set(originalPathRows.map((row) => row.identity));
       const retainedCeilings = new Map<string, { max_complexity: number; max_crap: number }>();
 
-      const dispositions: ScopedFunctionDisposition[] = selectedRetained.map((raw: unknown) => {
-        if (
-          !isRecord(raw) ||
-          typeof raw.identity !== 'string' ||
-          typeof raw.current_identity !== 'string' ||
-          typeof raw.rationale !== 'string' ||
-          raw.rationale.trim().length < 8
-        )
-          throw new Error('Reviewed v2 retained function mapping is malformed or lacks rationale.');
+      const dispositions: ScopedFunctionDisposition[] = selectedRetained.map((raw: CanonicalJsonValue) => {
+        assertReviewedRetainedFunctionRow(raw);
         const original = originalByIdentity.get(raw.identity);
 
         if (
           !original ||
           raw.baseline_complexity !== original.complexity ||
-          !isPositiveSafeInteger(raw.max_complexity) ||
           raw.max_complexity !== original.complexity ||
-          !isPositiveSafeInteger(raw.max_crap) ||
           raw.max_crap < original.complexity
         )
           throw new Error('Reviewed v2 retained caps do not preserve exact original Source CC ceilings.');
