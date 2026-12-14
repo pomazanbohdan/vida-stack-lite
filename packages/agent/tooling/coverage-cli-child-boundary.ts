@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import type { SpawnSyncReturns } from 'node:child_process';
 import type { ValidateFunction } from 'ajv';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { CanonicalJsonObject, CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
@@ -346,6 +347,32 @@ export function isDigest(value: unknown): value is CliProofReference {
 export function isOutputReference(value: unknown): value is CliOutputProof {
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the output reference arrives unparsed from prepared-binding records; the legacy gate composes the digest gate with the inherited-property bytes check before use.
   return isDigest(value) && 'bytes' in value && typeof value.bytes === 'number';
+}
+
+/** Spawn seam callable shape, migrated verbatim from the residual guard cluster in tooling/coverage-cli-child.ts (B-E16d). */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- legacy mirror (B-E16d): the spawn seam callable shape declares its receiver and arguments as unparsed representation; the predicate gate below establishes the callable contract before use.
+type SpawnSyncCallable = (this: unknown, ...args: unknown[]) => SpawnSyncReturns<string | Buffer>;
+
+/**
+ * Spawn-callable predicate migrated verbatim from the residual guard cluster
+ * in tooling/coverage-cli-child.ts (B-E16d): a typeof-function check over the
+ * spawn seam value. Pure predicate, no message; the foreign and native spawn
+ * consumers keep their legacy fixed messages and order around this gate.
+ */
+export function isSpawnSyncCallable(value: unknown): value is SpawnSyncCallable {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the spawn seam arrives unparsed from the observer injection and the fixture observer; the legacy gate establishes the callable contract before use.
+  return typeof value === 'function';
+}
+
+/**
+ * Spawn-result predicate migrated verbatim from the residual guard cluster
+ * in tooling/coverage-cli-child.ts (B-E16d): a record carrying the inherited
+ * status and output members with an array output. Pure predicate, no message;
+ * the foreign and native spawn consumers keep their legacy fixed messages
+ * and order around this gate.
+ */
+export function isSpawnSyncResult(value: unknown): value is SpawnSyncReturns<string | Buffer> {
+  return isRecord(value) && 'status' in value && 'output' in value && Array.isArray(value.output);
 }
 
 /**

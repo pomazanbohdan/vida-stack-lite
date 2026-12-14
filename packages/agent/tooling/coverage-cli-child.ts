@@ -20,6 +20,8 @@ import {
   checkedStringArray,
   isCliChildLaunch,
   isCliPreparedBinding,
+  isSpawnSyncCallable,
+  isSpawnSyncResult,
   parseCliChildLaunch,
   parseCliChildObservation,
   parseCliChildReceipt,
@@ -417,16 +419,6 @@ function subjectKey(subject: CliSubject): string {
 
 export function focusedCliCoverage(manifest: CliCoverageManifest): boolean {
   return cliSubject(manifest) !== undefined;
-}
-
-type SpawnSyncCallable = (this: unknown, ...args: unknown[]) => SpawnSyncReturns<string | Buffer>;
-
-function isSpawnSyncCallable(value: unknown): value is SpawnSyncCallable {
-  return typeof value === 'function';
-}
-
-function isSpawnSyncResult(value: unknown): value is SpawnSyncReturns<string | Buffer> {
-  return isRecord(value) && 'status' in value && 'output' in value && Array.isArray(value.output);
 }
 
 function checkedProcessEnvironment(value: unknown): NodeJS.ProcessEnv {
