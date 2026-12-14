@@ -19,10 +19,14 @@ import {
   assertFrozenLineageRowDraft,
   assertReviewedCrapLineagePlanBudget,
   assertReviewedCurrentSourceBindings,
+  assertReviewedIdentityReuseRecord,
   assertReviewedLineagePlanRecord,
+  assertReviewedSourceMappingRecord,
   assertReviewedSourcePathArray,
+  assertScopedCrapIdentityReuseBindingRecord,
   assertScopedCrapResponsibilityReview,
   lineageReviewEntry,
+  reviewedCrossRoleIdentityReuseRecords,
   type CrapBudgetPlan,
   type FsSafeApplicabilityReceipt,
   type ScopedCrossRoleIdentityReuse,
@@ -482,7 +486,7 @@ type ScopedCorrespondencePolicy =
 
 /** Validate collision ownership only; callers retain exact partitions, coverage and individual caps. */
 export function scopedCrossRoleIdentityReuses(
-  raw: unknown,
+  raw: readonly ScopedCrossRoleIdentityReuse[] | undefined,
   originalIds: ReadonlySet<string>,
   retainedSuccessors: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, string> {
@@ -717,12 +721,9 @@ export function scopedCrapDispositionProof(
   const allowedReuses = new Set<string>();
 
   for (const reuse of identityReuses) {
+    assertScopedCrapIdentityReuseBindingRecord(reuse);
+
     if (
-      !isRecord(reuse) ||
-      Object.keys(reuse).length !== 3 ||
-      typeof reuse.original_identity !== 'string' ||
-      typeof reuse.successor_identity !== 'string' ||
-      typeof reuse.rationale !== 'string' ||
       reuse.rationale.trim().length < 8 ||
       reuse.original_identity === reuse.successor_identity ||
       allowedReuses.has(reuse.original_identity) ||
@@ -1593,14 +1594,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
           throw new Error('Reviewed v3 correspondence requires explicit identity reuse records.');
 
         for (const row of review.identity_reuses) {
-          if (
-            !isRecord(row) ||
-            Object.keys(row).length !== 3 ||
-            typeof row.original_identity !== 'string' ||
-            typeof row.successor_identity !== 'string' ||
-            typeof row.rationale !== 'string'
-          )
-            throw new Error('Reviewed v3 identity reuse record is malformed.');
+          assertReviewedIdentityReuseRecord(row);
           identityReuses.push({
             original_identity: row.original_identity,
             successor_identity: row.successor_identity,
@@ -1611,27 +1605,14 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
         if (Object.hasOwn(review, 'cross_role_identity_reuses')) {
           if (!Array.isArray(review.cross_role_identity_reuses))
             throw new Error('Reviewed v4 correspondence requires explicit cross-role identity reuse records.');
-          crossRoleIdentityReuses = [];
-
-          for (const row of review.cross_role_identity_reuses) {
-            assertCrossRoleIdentityReuseRecord(row);
-
-            if (row.rationale.trim().length < 8)
-              throw new Error('Scoped CRAP v4 cross-role identity reuse record is malformed.');
-
-            crossRoleIdentityReuses.push(row);
-          }
+          crossRoleIdentityReuses = reviewedCrossRoleIdentityReuseRecords(review.cross_role_identity_reuses);
         }
       }
 
-      const sourceMappings: ScopedSourceMapping[] = review.source_mappings.map((raw: unknown) => {
-        if (
-          !isRecord(raw) ||
-          typeof raw.original_path !== 'string' ||
-          typeof raw.current_path !== 'string' ||
-          typeof raw.rationale !== 'string' ||
-          raw.rationale.trim().length < 8
-        )
+      const sourceMappings: ScopedSourceMapping[] = review.source_mappings.map((raw: CanonicalJsonValue) => {
+        assertReviewedSourceMappingRecord(raw);
+
+        if (raw.rationale.trim().length < 8)
           throw new Error('Reviewed v2 source mapping is malformed or lacks rationale.');
 
         return { original_path: raw.original_path, current_path: raw.current_path, rationale: raw.rationale };

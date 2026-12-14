@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "reviewed-crap-source-mapping-record.v1.schema.json",
+  "title": "Reviewed v2 source mapping record",
+  "description": "Owner schema for the reviewed v2 source mapping records consumed by tooling/crap-gate.ts. The legacy guard required a record whose original_path, current_path and rationale are strings and threw one fixed message covering every failure; unlike the identity reuse record it never counted own keys, so additional properties stay allowed and the gate reads only the three guarded fields. The rationale trim length (>= 8 UTF-16 code units) remains a code mirror in the gate with the same fixed message because JSON Schema cannot express trim semantics.",
+  "type": "object",
+  "required": ["original_path", "current_path", "rationale"],
+  "properties": {
+    "original_path": { "type": "string" },
+    "current_path": { "type": "string" },
+    "rationale": { "type": "string" }
+  }
+}

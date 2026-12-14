@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "scoped-crap-identity-reuse-record.v1.schema.json",
+  "title": "Scoped CRAP v3 identity reuse record",
+  "description": "Owner schema for the exact three-key reviewed v3 identity reuse record consumed by tooling/crap-gate.ts at both the pure correspondence proof and the reviewed correspondence route. The legacy guard required exactly these three own string keys and nothing else at both sites; the rationale trim length (>= 8 UTF-16 code units), successor distinctness, duplicate-original rejection and retained-successor binding remain code mirrors in the gate with the same fixed messages because JSON Schema cannot express them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["original_identity", "successor_identity", "rationale"],
+  "properties": {
+    "original_identity": { "type": "string" },
+    "successor_identity": { "type": "string" },
+    "rationale": { "type": "string" }
+  }
+}

@@ -16,6 +16,7 @@ import {
   assertFsSafeCrapApplicabilityReceipt,
   fsSafeApplicabilityReview,
   scopedCrossRoleIdentityReuses,
+  type ScopedCrossRoleIdentityReuse,
 } from './crap-gate.ts';
 
 type Digest = { path: string; sha256: string };
@@ -1561,7 +1562,12 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       throw new Error('Scoped CRAP v2 new function overlaps a reviewed original identity.');
 
     if (crossRoleProof)
-      scopedCrossRoleIdentityReuses(report.cross_role_identity_reuses, originalIds, retainedSuccessors);
+      // SAFETY: scopedCrossRoleIdentityReuses validates the array tier and every record tier with the legacy fixed messages before reading any member; the cast only restores the pre-migration unknown-input contract at the type level.
+      scopedCrossRoleIdentityReuses(
+        report.cross_role_identity_reuses as readonly ScopedCrossRoleIdentityReuse[] | undefined,
+        originalIds,
+        retainedSuccessors,
+      );
 
     if (!currentRows.length) throw new Error('Scoped CRAP v2 report has no current function measurements.');
 

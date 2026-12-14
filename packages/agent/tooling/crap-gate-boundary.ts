@@ -3,6 +3,7 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import path from 'node:path';
 import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import crossRoleSchema from '../schemas/scoped-crap-cross-role-identity-reuse.v1.schema.json' with { type: 'json' };
+import identityReuseRecordSchema from '../schemas/scoped-crap-identity-reuse-record.v1.schema.json' with { type: 'json' };
 import frozenRowSchema from '../schemas/scoped-crap-frozen-lineage-row.v1.schema.json' with { type: 'json' };
 import lineageSchema from '../schemas/scoped-crap-lineage-budget-plan.v1.schema.json' with { type: 'json' };
 import planSchema from '../schemas/scoped-crap-budget-plan.v1.schema.json' with { type: 'json' };
@@ -10,6 +11,7 @@ import receiptSchema from '../schemas/scoped-crap-applicability-receipt.v1.schem
 import sourcePathSchema from '../schemas/reviewed-crap-source-path-array.v1.schema.json' with { type: 'json' };
 import bindingsSchema from '../schemas/scoped-crap-current-source-bindings.v1.schema.json' with { type: 'json' };
 import responsibilitySchema from '../schemas/scoped-crap-responsibility-review.v1.schema.json' with { type: 'json' };
+import sourceMappingRecordSchema from '../schemas/reviewed-crap-source-mapping-record.v1.schema.json' with { type: 'json' };
 import planRecordSchema from '../schemas/scoped-crap-lineage-plan-record.v1.schema.json' with { type: 'json' };
 
 /**
@@ -35,8 +37,10 @@ import planRecordSchema from '../schemas/scoped-crap-lineage-plan-record.v1.sche
  * lengths, disposition-sum emptiness, evidence-reference trim length,
  * repository containment, duplicate paths across the current Source
  * selections and binding records, exact selection-and-byte correspondence,
- * responsibility owner-path equality and UTF-16 finding length, and the
- * reviewed lineage plan record guard. Rejection messages reproduce the
+ * responsibility owner-path equality and UTF-16 finding length, the reviewed
+ * lineage plan record guard, the identity-reuse trim/successor-binding and
+ * source-mapping trim code tiers, and the cross-role evidence trim and
+ * owner-binding/inventory tiers. Rejection messages reproduce the
  * legacy guard messages exactly, including the plan prerequisite and the
  * current Source bindings check order, so the schema migration is
  * behavior-preserving. The mirrors are maintained by hand and pinned by the
@@ -105,6 +109,20 @@ export type ScopedCrossRoleIdentityReuse = {
   readonly rationale: string;
 };
 
+/** Field-tier mirror of `scoped-crap-identity-reuse-record.v1.schema.json`. */
+interface ScopedCrapIdentityReuseRecord {
+  readonly original_identity: string;
+  readonly successor_identity: string;
+  readonly rationale: string;
+}
+
+/** Field-tier mirror of `reviewed-crap-source-mapping-record.v1.schema.json`. */
+interface ReviewedSourceMappingRecord {
+  readonly original_path: string;
+  readonly current_path: string;
+  readonly rationale: string;
+}
+
 /** Field-tier mirror of the binding record tier of `scoped-crap-current-source-bindings.v1.schema.json`. */
 interface ScopedCrapCurrentSourceBinding {
   readonly file: string;
@@ -164,6 +182,8 @@ interface CrapGateBoundaryValidators {
   readonly planEvidenceFields: ValidateFunction<CrapBudgetPlan>;
   readonly frozenLineageRow: ValidateFunction<FrozenLineageRowDraft>;
   readonly crossRoleIdentityReuse: ValidateFunction<ScopedCrossRoleIdentityReuse>;
+  readonly identityReuseRecord: ValidateFunction<ScopedCrapIdentityReuseRecord>;
+  readonly sourceMappingRecord: ValidateFunction<ReviewedSourceMappingRecord>;
   readonly sourcePathArray: ValidateFunction<string[]>;
   readonly lineageBudget: ValidateFunction<ReviewedCrapLineagePlanBudget>;
   readonly bindingsReview: ValidateFunction<ScopedCrapCurrentSourceBindingsReview>;
@@ -185,6 +205,8 @@ function compileValidators(): CrapGateBoundaryValidators {
     planEvidenceFields: ajv.compile<CrapBudgetPlan>(planSchema.$defs.evidence),
     frozenLineageRow: ajv.compile<FrozenLineageRowDraft>(frozenRowSchema),
     crossRoleIdentityReuse: ajv.compile<ScopedCrossRoleIdentityReuse>(crossRoleSchema),
+    identityReuseRecord: ajv.compile<ScopedCrapIdentityReuseRecord>(identityReuseRecordSchema),
+    sourceMappingRecord: ajv.compile<ReviewedSourceMappingRecord>(sourceMappingRecordSchema),
     sourcePathArray: ajv.compile<string[]>(sourcePathSchema),
     lineageBudget: ajv.compile<ReviewedCrapLineagePlanBudget>(lineageSchema),
     bindingsReview: ajv.compile<ScopedCrapCurrentSourceBindingsReview>(bindingsSchema),
@@ -270,6 +292,71 @@ export function assertCrossRoleIdentityReuseRecord(value: unknown): asserts valu
   const { crossRoleIdentityReuse } = compileValidators();
 
   if (!crossRoleIdentityReuse(value)) throw new Error('Scoped CRAP v4 cross-role identity reuse record is malformed.');
+}
+
+/**
+ * Schema-owned record tier of a scoped CRAP v3 identity reuse record at the
+ * pure correspondence proof site, keeping the legacy fixed message that also
+ * covers the semantic tiers. The gate keeps the rationale trim length (>= 8
+ * UTF-16 code units), successor distinctness, duplicate-original rejection,
+ * inventory membership and retained-successor binding as code checks with the
+ * same fixed message, because JSON Schema cannot express them.
+ */
+export function assertScopedCrapIdentityReuseBindingRecord(
+  value: unknown,
+): asserts value is ScopedCrapIdentityReuseRecord {
+  const { identityReuseRecord } = compileValidators();
+
+  if (!identityReuseRecord(value))
+    throw new Error(
+      'Scoped CRAP v3 identity reuse does not bind a retained successor and independently capped adapter.',
+    );
+}
+
+/** Schema-owned record tier of a reviewed v3 identity reuse record on the correspondence route. */
+export function assertReviewedIdentityReuseRecord(value: unknown): asserts value is ScopedCrapIdentityReuseRecord {
+  const { identityReuseRecord } = compileValidators();
+
+  if (!identityReuseRecord(value)) throw new Error('Reviewed v3 identity reuse record is malformed.');
+}
+
+/**
+ * Schema-owned record tier of a reviewed v2 source mapping. The rationale
+ * trim length (>= 8 UTF-16 code units) remains a code check in the gate with
+ * the same fixed message because JSON Schema cannot express trim semantics.
+ * Additional properties stay allowed because the legacy guard never counted
+ * own keys.
+ */
+export function assertReviewedSourceMappingRecord(value: unknown): asserts value is ReviewedSourceMappingRecord {
+  const { sourceMappingRecord } = compileValidators();
+
+  if (!sourceMappingRecord(value)) throw new Error('Reviewed v2 source mapping is malformed or lacks rationale.');
+}
+
+/**
+ * Schema-owned record tier of the reviewed v4 cross-role identity reuse
+ * evidence on the correspondence route: the explicit array tier stays at the
+ * route root with its fixed legacy message, and this boundary owns the exact
+ * three-key record tier inside the loop. The rationale trim length (>= 8
+ * UTF-16 code units) stays a code mirror with the same fixed message because
+ * JSON Schema cannot express trim semantics. The pure correspondence proof
+ * keeps its own interleaved owner-binding and inventory-completeness tiers in
+ * the gate.
+ */
+export function reviewedCrossRoleIdentityReuseRecords(value: readonly unknown[]): ScopedCrossRoleIdentityReuse[] {
+  const { crossRoleIdentityReuse } = compileValidators();
+  const rows: ScopedCrossRoleIdentityReuse[] = [];
+
+  for (const row of value) {
+    if (!crossRoleIdentityReuse(row)) throw new Error('Scoped CRAP v4 cross-role identity reuse record is malformed.');
+
+    if (row.rationale.trim().length < 8)
+      throw new Error('Scoped CRAP v4 cross-role identity reuse record is malformed.');
+
+    rows.push(row);
+  }
+
+  return rows;
 }
 
 /** Explicit reviewed path array; the legacy guard threw one fixed message. */
@@ -528,6 +615,55 @@ type CrapGateRejectedCrossRoleContract = MirrorContract<
   // @ts-expect-error -- schema-required current_owner_original_identity must not be omittable in the mirror
   SchemaRejectedCrossRoleIdentityReuse,
   ScopedCrossRoleIdentityReuse
+>;
+
+interface SchemaAcceptedScopedCrapIdentityReuseRecord {
+  readonly original_identity: string;
+  readonly successor_identity: string;
+  readonly rationale: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateIdentityReuseMirrorContract = MirrorContract<
+  SchemaAcceptedScopedCrapIdentityReuseRecord,
+  ScopedCrapIdentityReuseRecord
+>;
+
+interface SchemaRejectedScopedCrapIdentityReuseRecord {
+  readonly original_identity: string;
+  readonly successor_identity: number;
+  readonly rationale: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected identity reuse contract root; consumed by the type system only.
+type CrapGateRejectedIdentityReuseContract = MirrorContract<
+  // @ts-expect-error -- schema-required string successor_identity must not admit a number in the mirror
+  SchemaRejectedScopedCrapIdentityReuseRecord,
+  ScopedCrapIdentityReuseRecord
+>;
+
+interface SchemaAcceptedReviewedSourceMappingRecord {
+  readonly original_path: string;
+  readonly current_path: string;
+  readonly rationale: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateSourceMappingMirrorContract = MirrorContract<
+  SchemaAcceptedReviewedSourceMappingRecord,
+  ReviewedSourceMappingRecord
+>;
+
+interface SchemaRejectedReviewedSourceMappingRecord {
+  readonly original_path: string;
+  readonly rationale: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected source mapping contract root; consumed by the type system only.
+type CrapGateRejectedSourceMappingContract = MirrorContract<
+  // @ts-expect-error -- schema-required current_path must not be omittable in the mirror
+  SchemaRejectedReviewedSourceMappingRecord,
+  ReviewedSourceMappingRecord
 >;
 
 type SchemaRejectedSourcePathArray = (string | number)[];
