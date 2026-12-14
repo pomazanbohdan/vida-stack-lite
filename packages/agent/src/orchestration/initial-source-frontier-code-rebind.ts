@@ -13,7 +13,7 @@ import {
   type CoordinationLedger,
 } from '../contracts/envelopes.js';
 import { validateWorkState } from '../contracts/work-state-schema.js';
-import type { HostStateSnapshot, StateVersion, WorkIdentity, WorkState } from '../host-state.js';
+import type { HostStateSnapshot, StateVersion, WorkIdentity, WorkState } from '../host-state-types.js';
 import type { InitialSourceContinuationReceipt } from './initial-source-continuation.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { parseMastraSessionLedgerState } from './mastra-session-ledger-codec.js';
