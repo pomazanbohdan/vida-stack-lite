@@ -18,9 +18,8 @@ import { validateIssueSqlConsumption } from './coverage-cli-sql-join.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import {
   checkedStringArray,
-  isDigest,
-  isOutputReference,
-  isStringArray,
+  isCliChildLaunch,
+  isCliPreparedBinding,
   parseCliChildLaunch,
   parseCliChildObservation,
   parseCliChildReceipt,
@@ -34,8 +33,11 @@ import {
   parseCliProofRecord,
   parseCliScopeRecord,
   type CliChildCoverageCounters,
+  type CliChildLaunch,
   type CliInputStreamProof,
+  type CliPreparedBinding,
   type CliPreparedBindingProof,
+  type CliPreparedIssueTarget,
   type CliProofReference,
 } from './coverage-cli-child-boundary.ts';
 
@@ -85,55 +87,9 @@ type CliChildObservation = {
   process_group_state?: 'gone' | 'present' | 'unknown';
 };
 
-export type CliChildLaunch = {
-  schema: 'VidaBunCoverageCliLaunch/v1';
-  subject_role: string;
-  id: string;
-  run_id: string;
-  parent_pid: number;
-  executable: string;
-  runtime_executable_sha256: string;
-  entry: Digest;
-  preload: Digest;
-  original_argv: string[];
-  effective_argv: string[];
-  original_encoding: 'utf8';
-  capture_encoding: 'buffer';
-  cwd: string;
-  environment_sha256: string;
-  manifest_sha256: string;
-  native_options: Record<string, unknown>;
-  budget_ms: string | null;
-  deadline_ms: string | null;
-  prepared?: CliPreparedBinding;
-  work_item_inputs?: Digest[];
-};
-
-type CliPreparedBinding = {
-  id: string;
-  argv: string[];
-  inputs: Record<string, unknown>[];
-  issue_targets?: CliPreparedIssueTarget[];
-  launch: Reference;
-  receipt: Reference;
-  terminal: Reference;
-  stdout: Output;
-  prepared_output?: Record<string, unknown>;
-};
-
-type CliPreparedIssueTarget =
-  | {
-      role: 'intake';
-      path: string;
-      origin: {
-        path: string;
-        realpath: string;
-        identity: Record<string, unknown>;
-        bytes: number;
-        sha256: string;
-      };
-    }
-  | { role: 'runtime-config' | 'runtime-initialization' | 'selected-source'; path: string };
+// The composite typed-contract targets moved to the boundary module (B-E16c);
+// the exported launch type keeps its public surface through the re-export.
+export type { CliChildLaunch };
 
 const source = 'bin/development-controller.ts';
 const test = 'tests/development-controller.test.ts';
@@ -461,51 +417,6 @@ function subjectKey(subject: CliSubject): string {
 
 export function focusedCliCoverage(manifest: CliCoverageManifest): boolean {
   return cliSubject(manifest) !== undefined;
-}
-
-function isCliPreparedBinding(value: unknown): value is CliPreparedBinding {
-  return (
-    isRecord(value) &&
-    typeof value.id === 'string' &&
-    isStringArray(value.argv) &&
-    Array.isArray(value.inputs) &&
-    value.inputs.every((entry: unknown) => isRecord(entry)) &&
-    (value.issue_targets === undefined || Array.isArray(value.issue_targets)) &&
-    isDigest(value.launch) &&
-    isDigest(value.receipt) &&
-    isDigest(value.terminal) &&
-    isOutputReference(value.stdout) &&
-    (value.prepared_output === undefined || isRecord(value.prepared_output))
-  );
-}
-
-function isCliChildLaunch(value: unknown): value is CliChildLaunch {
-  return (
-    isRecord(value) &&
-    value.schema === 'VidaBunCoverageCliLaunch/v1' &&
-    typeof value.subject_role === 'string' &&
-    typeof value.id === 'string' &&
-    typeof value.run_id === 'string' &&
-    typeof value.parent_pid === 'number' &&
-    Number.isSafeInteger(value.parent_pid) &&
-    typeof value.executable === 'string' &&
-    typeof value.runtime_executable_sha256 === 'string' &&
-    isDigest(value.entry) &&
-    isDigest(value.preload) &&
-    isStringArray(value.original_argv) &&
-    isStringArray(value.effective_argv) &&
-    value.original_encoding === 'utf8' &&
-    value.capture_encoding === 'buffer' &&
-    typeof value.cwd === 'string' &&
-    typeof value.environment_sha256 === 'string' &&
-    typeof value.manifest_sha256 === 'string' &&
-    isRecord(value.native_options) &&
-    (typeof value.budget_ms === 'string' || value.budget_ms === null) &&
-    (typeof value.deadline_ms === 'string' || value.deadline_ms === null) &&
-    (value.prepared === undefined || isCliPreparedBinding(value.prepared)) &&
-    (value.work_item_inputs === undefined ||
-      (Array.isArray(value.work_item_inputs) && value.work_item_inputs.every((entry: unknown) => isDigest(entry))))
-  );
 }
 
 type SpawnSyncCallable = (this: unknown, ...args: unknown[]) => SpawnSyncReturns<string | Buffer>;

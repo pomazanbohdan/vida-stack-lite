@@ -296,8 +296,8 @@ export function parseCliCommandResult(value: unknown): asserts value is CliComma
 /**
  * String-array predicate migrated verbatim from the residual guard cluster
  * in tooling/coverage-cli-child.ts (B-E16): an array whose every entry is a
- * string. Pure predicate, no message; the launch and prepared-binding gates
- * keep their local composition and consume this gate.
+ * string. Pure predicate, no message; the launch and prepared-binding
+ * composition keeps its legacy order and consumes this gate (B-E16c).
  */
 export function isStringArray(value: unknown): value is string[] {
   // oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof -- the legacy string-array gate is inherently open-ended: callers pass unparsed argv arrays and this gate establishes the string contract for every entry before use.
@@ -328,8 +328,8 @@ export function checkedStringArray(value: unknown): string[] {
  * Digest-reference predicate migrated verbatim from the residual guard
  * cluster in tooling/coverage-cli-child.ts (B-E16b): a record whose path and
  * sha256 members are both strings. Pure predicate, no message; the launch,
- * prepared-binding and work-item gates keep their local composition and
- * consume this gate.
+ * prepared-binding and work-item composition keeps its legacy order and
+ * consumes this gate (B-E16c).
  */
 export function isDigest(value: unknown): value is CliProofReference {
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- the legacy digest gate is inherently open-ended: callers pass unparsed proof members and this gate establishes the path/sha256 string contract before use.
@@ -340,12 +340,166 @@ export function isDigest(value: unknown): value is CliProofReference {
  * Output-reference predicate migrated verbatim from the residual guard
  * cluster in tooling/coverage-cli-child.ts (B-E16b): a digest reference plus
  * a numeric bytes member through the legacy inherited-property check.
- * Pure predicate, no message; the prepared-binding gate keeps its local
- * composition and consumes this gate.
+ * Pure predicate, no message; the prepared-binding composition keeps its
+ * legacy order and consumes this gate (B-E16c).
  */
 export function isOutputReference(value: unknown): value is CliOutputProof {
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the output reference arrives unparsed from prepared-binding records; the legacy gate composes the digest gate with the inherited-property bytes check before use.
   return isDigest(value) && 'bytes' in value && typeof value.bytes === 'number';
+}
+
+/**
+ * Issue-target tier of the prepared-binding composite gate, migrated field
+ * for field from the residual guard cluster in tooling/coverage-cli-child.ts
+ * (B-E16c): the intake origin identity and the two target shapes exactly as
+ * the legacy CliPreparedIssueTarget declared them. The composite gate
+ * establishes record-ness for issue_targets only; the per-target semantics
+ * stay in the reader.
+ */
+export type CliPreparedIssueTarget =
+  | {
+      role: 'intake';
+      path: string;
+      origin: {
+        path: string;
+        realpath: string;
+        // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- legacy mirror (B-E16c): the readers pass the origin identity through as an unvalidated representation; the composite gate establishes record-ness only, exactly as the pre-boundary type did.
+        identity: Record<string, unknown>;
+        bytes: number;
+        sha256: string;
+      };
+    }
+  | { role: 'runtime-config' | 'runtime-initialization' | 'selected-source'; path: string };
+
+/**
+ * Prepared-binding composite contract target, migrated field for field from
+ * the residual guard cluster in tooling/coverage-cli-child.ts (B-E16c): the
+ * full field set the legacy isCliPreparedBinding gate established. The
+ * schema-backed prepared_binding tier above stays the reader's parse tier;
+ * this composite target keeps the gate's narrowing contract exactly (mutable
+ * arrays and the issue-target union included).
+ */
+export type CliPreparedBinding = {
+  id: string;
+  argv: string[];
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- legacy mirror (B-E16c): the readers pass each input row through as an unvalidated representation; the composite gate establishes record-ness only, exactly as the pre-boundary type did.
+  inputs: Record<string, unknown>[];
+  issue_targets?: CliPreparedIssueTarget[];
+  launch: { path: string; sha256: string };
+  receipt: { path: string; sha256: string };
+  terminal: { path: string; sha256: string };
+  stdout: { path: string; sha256: string; bytes: number };
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- legacy mirror (B-E16c): the prepared output document is parsed by the reader after the gate; the composite gate establishes record-ness only, exactly as the pre-boundary type did.
+  prepared_output?: Record<string, unknown>;
+};
+
+/**
+ * CLI child launch composite contract target, migrated field for field from
+ * the residual guard cluster in tooling/coverage-cli-child.ts (B-E16c): the
+ * full field set the legacy isCliChildLaunch gate established. The narrow
+ * child_launch schema tier above stays the reader's parse tier (it must not
+ * be tightened: the leading checkedLaunch parse runs before the semantic
+ * asserts); this composite target keeps the gate's narrowing contract exactly.
+ */
+export type CliChildLaunch = {
+  schema: 'VidaBunCoverageCliLaunch/v1';
+  subject_role: string;
+  id: string;
+  run_id: string;
+  parent_pid: number;
+  executable: string;
+  runtime_executable_sha256: string;
+  entry: { path: string; sha256: string };
+  preload: { path: string; sha256: string };
+  original_argv: string[];
+  effective_argv: string[];
+  original_encoding: 'utf8';
+  capture_encoding: 'buffer';
+  cwd: string;
+  environment_sha256: string;
+  manifest_sha256: string;
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- legacy mirror (B-E16c): the readers deep-compare the native options against fixed expectations; the composite gate establishes record-ness only, exactly as the pre-boundary type did.
+  native_options: Record<string, unknown>;
+  budget_ms: string | null;
+  deadline_ms: string | null;
+  prepared?: CliPreparedBinding;
+  work_item_inputs?: { path: string; sha256: string }[];
+};
+
+/**
+ * Composite prepared-binding typed-contract gate migrated verbatim from the
+ * residual guard cluster in tooling/coverage-cli-child.ts (B-E16c): the
+ * legacy isCliPreparedBinding composition, field for field and in the legacy
+ * order, consuming the migrated boundary predicates. Pure predicate, no
+ * message; the checkedPreparedBinding consumer throws its legacy fixed
+ * message on rejection.
+ */
+export function isCliPreparedBinding(value: unknown): value is CliPreparedBinding {
+  return (
+    isRecord(value) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
+    typeof value.id === 'string' &&
+    isStringArray(value.argv) &&
+    Array.isArray(value.inputs) &&
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- composite typed-contract gate (B-E16c): the per-entry record check is the element contract the legacy gate established; the boolean membership result carries no typed value onward.
+    value.inputs.every((entry: unknown) => isRecord(entry)) &&
+    (value.issue_targets === undefined || Array.isArray(value.issue_targets)) &&
+    isDigest(value.launch) &&
+    isDigest(value.receipt) &&
+    isDigest(value.terminal) &&
+    isOutputReference(value.stdout) &&
+    (value.prepared_output === undefined || isRecord(value.prepared_output))
+  );
+}
+
+/**
+ * Composite CLI child launch typed-contract gate migrated verbatim from the
+ * residual guard cluster in tooling/coverage-cli-child.ts (B-E16c): the
+ * legacy isCliChildLaunch composition, field for field and in the legacy
+ * order, consuming the migrated boundary predicates and recursing into the
+ * migrated prepared-binding gate for the optional prepared member. Pure
+ * predicate, no message; the checkedLaunch consumer throws its legacy fixed
+ * message on rejection.
+ */
+export function isCliChildLaunch(value: unknown): value is CliChildLaunch {
+  return (
+    isRecord(value) &&
+    value.schema === 'VidaBunCoverageCliLaunch/v1' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
+    typeof value.subject_role === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
+    typeof value.id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
+    typeof value.run_id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
+    typeof value.parent_pid === 'number' &&
+    Number.isSafeInteger(value.parent_pid) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
+    typeof value.executable === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
+    typeof value.runtime_executable_sha256 === 'string' &&
+    isDigest(value.entry) &&
+    isDigest(value.preload) &&
+    isStringArray(value.original_argv) &&
+    isStringArray(value.effective_argv) &&
+    value.original_encoding === 'utf8' &&
+    value.capture_encoding === 'buffer' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
+    typeof value.cwd === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
+    typeof value.environment_sha256 === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
+    typeof value.manifest_sha256 === 'string' &&
+    isRecord(value.native_options) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
+    (typeof value.budget_ms === 'string' || value.budget_ms === null) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
+    (typeof value.deadline_ms === 'string' || value.deadline_ms === null) &&
+    (value.prepared === undefined || isCliPreparedBinding(value.prepared)) &&
+    (value.work_item_inputs === undefined ||
+      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- composite typed-contract gate (B-E16c): the per-entry digest check is the element contract the legacy gate established; the boolean membership result carries no typed value onward.
+      (Array.isArray(value.work_item_inputs) && value.work_item_inputs.every((entry: unknown) => isDigest(entry))))
+  );
 }
 
 type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
