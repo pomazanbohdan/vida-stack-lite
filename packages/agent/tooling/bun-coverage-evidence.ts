@@ -139,6 +139,10 @@ export const coverageToolInputs: string[] = [
   'tooling/bun-coverage-evidence.ts',
   'tooling/coverage-instrumented-sources.ts',
   'tooling/coverage-cli-child.ts',
+  // The snapshot child loads coverage-cli-child.ts, whose typed proof boundary
+  // module and owner schema resolve only when the snapshot carries them.
+  'tooling/coverage-cli-child-boundary.ts',
+  'schemas/coverage-cli-child-proof.v1.schema.json',
   'tooling/coverage-cli-prepared-inputs.ts',
   'tooling/coverage-cli-sqlite.ts',
   'tooling/coverage-cli-sql-join.ts',

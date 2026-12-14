@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "coverage-cli-child-proof.v1.schema.json",
+  "title": "Coverage CLI child proof tiers (staged boundary guard)",
+  "description": "Owner schema for the proof JSON read by tooling/coverage-cli-child.ts through tooling/coverage-cli-child-boundary.ts. The legacy proofRecord guard accepted any record and each reader re-validated its own fields with assert messages; the $defs preserve exactly the field types those readers actually established, so acceptance is unchanged and rejection merely moves to the parse point. Each tier is standalone (no cross-$ref) so the boundary compiles each one in isolation. Deliberately unconstrained positions mirror legacy leniency and must not be tightened: equality-only fields (schema pins, role, pid, exit_code, signal, fingerprints, module inputs), semantic checks the code keeps (Number.isSafeInteger bounds, regexes, base64 round-trips, deepEqual comparisons, key-set checks), and array items the legacy readers never typed (stream payload_ids entries, parent-input row fields beyond path). Rows and streams keep index-signature carriers because the readers access them through dynamic keys or pass them to validators typed as Record<string, unknown>.",
+  "$defs": {
+    "child_observation": {
+      "type": "object",
+      "required": ["id", "launch", "receipt", "terminal", "stdout", "stderr"],
+      "properties": {
+        "id": { "type": "string" },
+        "launch": {
+          "type": "object",
+          "required": ["path", "sha256"],
+          "properties": { "path": { "type": "string" }, "sha256": { "type": "string" } }
+        },
+        "receipt": {
+          "type": "object",
+          "required": ["path", "sha256"],
+          "properties": { "path": { "type": "string" }, "sha256": { "type": "string" } }
+        },
+        "terminal": {
+          "type": "object",
+          "required": ["path", "sha256"],
+          "properties": { "path": { "type": "string" }, "sha256": { "type": "string" } }
+        },
+        "stdout": {
+          "type": "object",
+          "required": ["path", "sha256", "bytes"],
+          "properties": {
+            "path": { "type": "string" },
+            "sha256": { "type": "string" },
+            "bytes": { "type": "number" }
+          }
+        },
+        "stderr": {
+          "type": "object",
+          "required": ["path", "sha256", "bytes"],
+          "properties": {
+            "path": { "type": "string" },
+            "sha256": { "type": "string" },
+            "bytes": { "type": "number" }
+          }
+        }
+      }
+    },
+    "child_receipt": {
+      "type": "object",
+      "required": ["argv", "exec_argv", "coverage"],
+      "properties": {
+        "argv": { "type": "array", "items": { "type": "string" } },
+        "exec_argv": { "type": "array", "items": { "type": "string" } },
+        "coverage": { "type": "object" }
+      }
+    },
+    "prepared_binding": {
+      "type": "object",
+      "required": ["id", "argv", "inputs", "launch", "receipt", "terminal", "stdout"],
+      "properties": {
+        "id": { "type": "string" },
+        "argv": { "type": "array", "items": { "type": "string" } },
+        "inputs": { "type": "array", "items": { "type": "object" } },
+        "issue_targets": { "type": "array" },
+        "launch": {
+          "type": "object",
+          "required": ["path", "sha256"],
+          "properties": { "path": { "type": "string" }, "sha256": { "type": "string" } }
+        },
+        "receipt": {
+          "type": "object",
+          "required": ["path", "sha256"],
+          "properties": { "path": { "type": "string" }, "sha256": { "type": "string" } }
+        },
+        "terminal": {
+          "type": "object",
+          "required": ["path", "sha256"],
+          "properties": { "path": { "type": "string" }, "sha256": { "type": "string" } }
+        },
+        "stdout": {
+          "type": "object",
+          "required": ["path", "sha256", "bytes"],
+          "properties": {
+            "path": { "type": "string" },
+            "sha256": { "type": "string" },
+            "bytes": { "type": "number" }
+          }
+        },
+        "prepared_output": { "type": "object" }
+      }
+    },
+    "prepared_action_request": {
+      "type": "object",
+      "required": ["action_id"],
+      "properties": { "action_id": { "type": "string" } }
+    },
+    "intake_record": {
+      "type": "object",
+      "required": ["scope_path", "acceptance_path"],
+      "properties": {
+        "scope_path": { "type": "string" },
+        "acceptance_path": { "type": "string" }
+      }
+    },
+    "scope_record": {
+      "type": "object",
+      "required": ["implementation_paths"],
+      "properties": {
+        "implementation_paths": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "input_payload": {
+      "type": "object",
+      "required": ["id", "path", "sha256", "bytes"],
+      "properties": {
+        "id": { "type": "string" },
+        "path": { "type": "string" },
+        "sha256": { "type": "string" },
+        "bytes": { "type": "string" }
+      }
+    },
+    "input_stream": {
+      "type": "object",
+      "required": ["payload_ids"],
+      "properties": { "payload_ids": { "type": "array" } }
+    },
+    "parent_input_row": {
+      "type": "object",
+      "required": ["path"],
+      "properties": { "path": { "type": "string" } }
+    },
+    "command_result": {
+      "type": "object",
+      "required": ["schema", "status"],
+      "properties": {
+        "schema": { "const": "VidaAgentCommandResult/v1" },
+        "status": { "const": "help" },
+        "commands": { "type": "array", "items": { "type": "string" } },
+        "command": { "type": "string" },
+        "syntax": { "type": "string" },
+        "options": { "type": "object" }
+      }
+    }
+  }
+}

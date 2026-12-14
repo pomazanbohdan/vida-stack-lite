@@ -1,0 +1,399 @@
+import assert from 'node:assert/strict';
+import type { ValidateFunction } from 'ajv';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import type { CanonicalJsonObject, CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import proofSchema from '../schemas/coverage-cli-child-proof.v1.schema.json' with { type: 'json' };
+
+/**
+ * Typed boundary for the CLI child proof reads in tooling/coverage-cli-child.ts.
+ *
+ * Expand-contract migration of the legacy proofRecord guard: every tier below
+ * mirrors exactly the field types the legacy readers established (typeof
+ * checks, digest/output-reference gates, deepEqual comparisons against typed
+ * expectations), so acceptance and rejection decisions are unchanged; only the
+ * rejection point moves to the parse. Positions the legacy readers left
+ * unchecked stay unconstrained in the schema and index-signature in the mirror,
+ * and the semantic checks the code keeps (safe-integer bounds, regexes, base64
+ * round-trips, key-set and deepEqual comparisons) remain code checks.
+ *
+ * Field-shaped tiers are assertion functions (the crap-gate-boundary pattern):
+ * callers narrow the parsed value in place instead of rebinding it.
+ */
+
+/** Digest reference tier of a proof file, mirroring referencedBytes' record gate plus its path/sha256 equality checks. */
+export type CliProofReference = { readonly path: string; readonly sha256: string };
+
+/** Output-reference tier of a proof file: the digest reference plus the byte count readers compare against file size. */
+type CliOutputProof = { readonly path: string; readonly sha256: string; readonly bytes: number };
+
+/**
+ * Observation tier of one focused CLI child. id was typeof-checked by the
+ * reader; launch/receipt/terminal passed referencedBytes' record gate and its
+ * path/sha256 equality checks; stdout/stderr additionally had their bytes
+ * compared against the captured file length. subject_role, pids, exit_code,
+ * signal and the remaining flags were equality-only and stay unconstrained.
+ */
+interface CliChildObservationProof {
+  readonly id: string;
+  readonly launch: CliProofReference;
+  readonly receipt: CliProofReference;
+  readonly terminal: CliProofReference;
+  readonly stdout: CliOutputProof;
+  readonly stderr: CliOutputProof;
+  readonly [key: string]: CanonicalJsonValue;
+}
+
+/**
+ * Receipt tier. argv/exec_argv were deepEqual-compared against string arrays
+ * and feed assertCliProcessArguments; coverage keys were deepEqual-compared
+ * against the instrumented source set. Every other receipt field was
+ * equality-checked against fixed manifest/launch values and stays
+ * unconstrained.
+ */
+interface CliChildReceiptProof {
+  readonly argv: string[];
+  readonly exec_argv: string[];
+  readonly coverage: Record<string, CanonicalJsonValue>;
+  readonly [key: string]: CanonicalJsonValue;
+}
+
+/**
+ * Prepared-binding tier mirroring isCliPreparedBinding field for field: string
+ * id, string argv array, record inputs, optional array issue_targets, digest
+ * launch/receipt/terminal, output-reference stdout, optional record
+ * prepared_output.
+ */
+export interface CliPreparedBindingProof {
+  readonly id: string;
+  readonly argv: readonly string[];
+  readonly inputs: readonly CanonicalJsonObject[];
+  readonly issue_targets?: readonly CanonicalJsonValue[];
+  readonly launch: CliProofReference;
+  readonly receipt: CliProofReference;
+  readonly terminal: CliProofReference;
+  readonly stdout: CliOutputProof;
+  readonly prepared_output?: CanonicalJsonObject;
+}
+
+/** Ready-wave action request tier; the reader typeof-checked action_id as string. */
+interface CliPreparedActionRequestProof {
+  readonly action_id: string;
+}
+
+/** Intake record tier; scope_path and acceptance_path were string-checked by resolved/selectedPath before use. */
+interface CliIntakeProof {
+  readonly scope_path: string;
+  readonly acceptance_path: string;
+}
+
+/** Scope record tier; implementation_paths elements were string-checked by resolved/selectedPath (the reader pins length to one). */
+interface CliScopeProof {
+  readonly implementation_paths: readonly string[];
+}
+
+/** Input payload tier; the reader typeof-checked id, path, sha256 and the base64 bytes string. */
+interface CliInputPayloadProof {
+  readonly id: string;
+  readonly path: string;
+  readonly sha256: string;
+  readonly bytes: string;
+}
+
+/**
+ * Input stream tier. payload_ids was asserted to be an array; the reader
+ * iterated it and compared it with deepEqual. The stream's other fields
+ * (id, fd, role, read_method, complete, path, identity, bytes, sha256) were
+ * equality- or semantic-checked by the code and stay unconstrained.
+ */
+export interface CliInputStreamProof {
+  readonly payload_ids: CanonicalJsonValue[];
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- legacy unchecked positions: readers consume these members only through String coercion or deepEqual against fixed strings, mirroring the pre-boundary Record<string, unknown> gate exactly.
+  readonly [key: string]: unknown;
+}
+
+/**
+ * Parent-input row tier. path was typeof-checked by rolePath; role, realpath,
+ * identity, bytes and sha256 were compared by the code (String coercion,
+ * deepEqual, Number.isSafeInteger) and stay unconstrained. The index
+ * signature keeps rows assignable to the Record<string, unknown> validators
+ * that consume them.
+ */
+interface CliParentInputRowProof {
+  readonly path: string;
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- legacy unchecked positions: readers consume these members only through String coercion, deepEqual or safe-integer checks, mirroring the pre-boundary Record<string, unknown> gate exactly.
+  readonly [key: string]: unknown;
+}
+
+/**
+ * Command-result tier for the two help readers. schema/status were pinned by
+ * equality at both sites; commands was array-checked with every entry
+ * typeof-checked at the bin/vida-agent.ts site; command/syntax/options were
+ * read only at the bin/run.ts run-help site against fixed expectations. Each
+ * optional field is absent at the other site, so only schema/status are
+ * required.
+ */
+interface CliCommandResultProof {
+  readonly schema: 'VidaAgentCommandResult/v1';
+  readonly status: 'help';
+  readonly commands?: readonly string[];
+  readonly command?: string;
+  readonly syntax?: string;
+  readonly options?: CanonicalJsonObject;
+}
+
+/** Named carrier for the per-source Istanbul counter map returned by cliCoverageChildMaps. */
+export type CliChildCoverageCounters = Record<string, CanonicalJsonValue>;
+
+interface CoverageCliChildBoundaryValidators {
+  readonly observation: ValidateFunction<CliChildObservationProof>;
+  readonly receipt: ValidateFunction<CliChildReceiptProof>;
+  readonly preparedBinding: ValidateFunction<CliPreparedBindingProof>;
+  readonly preparedActionRequest: ValidateFunction<CliPreparedActionRequestProof>;
+  readonly intake: ValidateFunction<CliIntakeProof>;
+  readonly scope: ValidateFunction<CliScopeProof>;
+  readonly inputPayload: ValidateFunction<CliInputPayloadProof>;
+  readonly inputStream: ValidateFunction<CliInputStreamProof>;
+  readonly parentInputRow: ValidateFunction<CliParentInputRowProof>;
+  readonly commandResult: ValidateFunction<CliCommandResultProof>;
+}
+
+let validators: CoverageCliChildBoundaryValidators | undefined;
+
+function compileValidators(): CoverageCliChildBoundaryValidators {
+  if (validators !== undefined) return validators;
+  const ajv = new Ajv2020({ strict: true, allErrors: true, ownProperties: true });
+  validators = Object.freeze({
+    observation: ajv.compile<CliChildObservationProof>(proofSchema.$defs.child_observation),
+    receipt: ajv.compile<CliChildReceiptProof>(proofSchema.$defs.child_receipt),
+    preparedBinding: ajv.compile<CliPreparedBindingProof>(proofSchema.$defs.prepared_binding),
+    preparedActionRequest: ajv.compile<CliPreparedActionRequestProof>(proofSchema.$defs.prepared_action_request),
+    intake: ajv.compile<CliIntakeProof>(proofSchema.$defs.intake_record),
+    scope: ajv.compile<CliScopeProof>(proofSchema.$defs.scope_record),
+    inputPayload: ajv.compile<CliInputPayloadProof>(proofSchema.$defs.input_payload),
+    inputStream: ajv.compile<CliInputStreamProof>(proofSchema.$defs.input_stream),
+    parentInputRow: ajv.compile<CliParentInputRowProof>(proofSchema.$defs.parent_input_row),
+    commandResult: ajv.compile<CliCommandResultProof>(proofSchema.$defs.command_result),
+  });
+
+  return validators;
+}
+
+/**
+ * Legacy proofRecord gate verbatim: the record check with the same fixed
+ * message. Sites whose readers validated nothing beyond record-ness use this;
+ * field-shaped readers use the tiers below.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unsafe-dictionary-type -- the legacy record gate is inherently open-ended: callers read record members through the index signature, exactly as the pre-boundary proofRecord readers did; field-shaped readers use the schema tiers below.
+export function parseCliProofRecord(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) assert.fail('CLI coverage proof must be an object.');
+
+  return value;
+}
+
+/** Focused CLI child observation tier. */
+export function parseCliChildObservation(value: unknown): asserts value is CliChildObservationProof {
+  const { observation } = compileValidators();
+
+  if (!observation(value)) throw new Error('CLI child observation is malformed.');
+}
+
+/** CLI child receipt tier. */
+export function parseCliChildReceipt(value: unknown): asserts value is CliChildReceiptProof {
+  const { receipt } = compileValidators();
+
+  if (!receipt(value)) throw new Error('CLI child receipt is malformed.');
+}
+
+/** Prepared binding tier; mirrors the established isCliPreparedBinding contract. */
+export function parseCliPreparedBinding(value: unknown): asserts value is CliPreparedBindingProof {
+  const { preparedBinding } = compileValidators();
+
+  if (!preparedBinding(value)) throw new Error('Prepared CLI binding is malformed.');
+}
+
+/** Ready-wave action request tier. */
+export function parseCliPreparedActionRequest(value: unknown): asserts value is CliPreparedActionRequestProof {
+  const { preparedActionRequest } = compileValidators();
+
+  if (!preparedActionRequest(value)) throw new Error('Prepared CLI ready-wave action request is malformed.');
+}
+
+/** Prepared intake record tier. */
+export function parseCliIntakeRecord(value: unknown): asserts value is CliIntakeProof {
+  const { intake } = compileValidators();
+
+  if (!intake(value)) throw new Error('Prepared CLI intake record is malformed.');
+}
+
+/** Prepared scope record tier; the length-of-one check stays in the reader. */
+export function parseCliScopeRecord(value: unknown): asserts value is CliScopeProof {
+  const { scope } = compileValidators();
+
+  if (!scope(value)) throw new Error('Prepared CLI scope record is malformed.');
+}
+
+/** Prepared input payload tier; the regex, base64 round-trip and hash checks stay in the reader. */
+export function parseCliInputPayload(value: unknown): asserts value is CliInputPayloadProof {
+  const { inputPayload } = compileValidators();
+
+  if (!inputPayload(value)) throw new Error('Prepared CLI input payload is malformed.');
+}
+
+/** Prepared input stream tier; the remaining field checks stay in the reader. */
+export function parseCliInputStream(value: unknown): asserts value is CliInputStreamProof {
+  const { inputStream } = compileValidators();
+
+  if (!inputStream(value)) throw new Error('Prepared CLI input stream is malformed.');
+}
+
+/** Prepared parent-input row tier; the identity and byte checks stay in the reader. */
+export function parseCliParentInputRow(value: unknown): asserts value is CliParentInputRowProof {
+  const { parentInputRow } = compileValidators();
+
+  if (!parentInputRow(value)) throw new Error('Prepared CLI input row is malformed.');
+}
+
+/** Help command-result tier; the fixed-value comparisons stay in the reader. */
+export function parseCliCommandResult(value: unknown): asserts value is CliCommandResultProof {
+  const { commandResult } = compileValidators();
+
+  if (!commandResult(value)) throw new Error('CLI command result is malformed.');
+}
+
+type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
+
+type SchemaAcceptedChildObservation = {
+  readonly id: string;
+  readonly launch: { readonly path: string; readonly sha256: string };
+  readonly receipt: { readonly path: string; readonly sha256: string };
+  readonly terminal: { readonly path: string; readonly sha256: string };
+  readonly stdout: { readonly path: string; readonly sha256: string; readonly bytes: number };
+  readonly stderr: { readonly path: string; readonly sha256: string; readonly bytes: number };
+};
+
+type SchemaAcceptedChildReceipt = {
+  readonly argv: string[];
+  readonly exec_argv: string[];
+  readonly coverage: CanonicalJsonObject;
+};
+
+type SchemaAcceptedPreparedBinding = {
+  readonly id: string;
+  readonly argv: readonly string[];
+  readonly inputs: readonly CanonicalJsonObject[];
+  readonly issue_targets?: readonly CanonicalJsonValue[];
+  readonly launch: { readonly path: string; readonly sha256: string };
+  readonly receipt: { readonly path: string; readonly sha256: string };
+  readonly terminal: { readonly path: string; readonly sha256: string };
+  readonly stdout: { readonly path: string; readonly sha256: string; readonly bytes: number };
+  readonly prepared_output?: CanonicalJsonObject;
+};
+
+type SchemaAcceptedPreparedActionRequest = { readonly action_id: string };
+
+type SchemaAcceptedIntakeRecord = { readonly scope_path: string; readonly acceptance_path: string };
+
+type SchemaAcceptedScopeRecord = { readonly implementation_paths: readonly string[] };
+
+type SchemaAcceptedInputPayload = {
+  readonly id: string;
+  readonly path: string;
+  readonly sha256: string;
+  readonly bytes: string;
+};
+
+type SchemaAcceptedInputStream = { readonly payload_ids: CanonicalJsonValue[] };
+
+type SchemaAcceptedParentInputRow = { readonly path: string };
+
+type SchemaAcceptedCommandResult = {
+  readonly schema: 'VidaAgentCommandResult/v1';
+  readonly status: 'help';
+  readonly commands?: readonly string[];
+  readonly command?: string;
+  readonly syntax?: string;
+  readonly options?: CanonicalJsonObject;
+};
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CoverageCliChildMirrorContract = MirrorContract<SchemaAcceptedChildObservation, CliChildObservationProof> &
+  MirrorContract<SchemaAcceptedChildReceipt, CliChildReceiptProof> &
+  MirrorContract<SchemaAcceptedPreparedBinding, CliPreparedBindingProof> &
+  MirrorContract<SchemaAcceptedPreparedActionRequest, CliPreparedActionRequestProof> &
+  MirrorContract<SchemaAcceptedIntakeRecord, CliIntakeProof> &
+  MirrorContract<SchemaAcceptedScopeRecord, CliScopeProof> &
+  MirrorContract<SchemaAcceptedInputPayload, CliInputPayloadProof> &
+  MirrorContract<SchemaAcceptedInputStream, CliInputStreamProof> &
+  MirrorContract<SchemaAcceptedParentInputRow, CliParentInputRowProof> &
+  MirrorContract<SchemaAcceptedCommandResult, CliCommandResultProof>;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected observation contract root; consumed by the type system only.
+type RejectedObservationIdContract = MirrorContract<
+  // @ts-expect-error -- schema-required string id must not admit a number in the mirror
+  { id: number },
+  CliChildObservationProof
+>;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected receipt contract root; consumed by the type system only.
+type RejectedReceiptArgvContract = MirrorContract<
+  // @ts-expect-error -- schema-required string argv entries must not admit numbers in the mirror
+  { argv: readonly number[]; exec_argv: readonly string[] },
+  CliChildReceiptProof
+>;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected binding contract root; consumed by the type system only.
+type RejectedBindingIdContract = MirrorContract<
+  // @ts-expect-error -- schema-required string binding id must not admit a number in the mirror
+  { id: number; argv: readonly string[] },
+  CliPreparedBindingProof
+>;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected action request contract root; consumed by the type system only.
+type RejectedActionRequestContract = MirrorContract<
+  // @ts-expect-error -- schema-required string action_id must not admit a number in the mirror
+  { action_id: number },
+  CliPreparedActionRequestProof
+>;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected intake contract root; consumed by the type system only.
+type RejectedIntakeContract = MirrorContract<
+  // @ts-expect-error -- schema-required string scope_path must not admit a number in the mirror
+  { scope_path: number; acceptance_path: string },
+  CliIntakeProof
+>;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected scope contract root; consumed by the type system only.
+type RejectedScopeContract = MirrorContract<
+  // @ts-expect-error -- schema-required string implementation_paths entries must not admit numbers in the mirror
+  { implementation_paths: readonly number[] },
+  CliScopeProof
+>;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected payload contract root; consumed by the type system only.
+type RejectedPayloadContract = MirrorContract<
+  // @ts-expect-error -- schema-required string base64 bytes must not admit a number in the mirror
+  { id: string; path: string; sha256: string; bytes: number },
+  CliInputPayloadProof
+>;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected stream contract root; consumed by the type system only.
+type RejectedStreamContract = MirrorContract<
+  // @ts-expect-error -- schema-required array payload_ids must not admit a string in the mirror
+  { payload_ids: string },
+  CliInputStreamProof
+>;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected row contract root; consumed by the type system only.
+type RejectedRowContract = MirrorContract<
+  // @ts-expect-error -- schema-required string row path must not admit a number in the mirror
+  { path: number },
+  CliParentInputRowProof
+>;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected command result contract root; consumed by the type system only.
+type RejectedCommandsContract = MirrorContract<
+  // @ts-expect-error -- schema-required string command entries must not admit numbers in the mirror
+  { schema: 'VidaAgentCommandResult/v1'; status: 'help'; commands: readonly number[] },
+  CliCommandResultProof
+>;
