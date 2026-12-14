@@ -61,6 +61,7 @@ const {
   isCutoverEvidence: boundaryIsCutoverEvidence,
   requireRunRecord: boundaryRequireRunRecord,
   requireRunValue: boundaryRequireRunValue,
+  requireRunData: boundaryRequireRunData,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -2114,9 +2115,7 @@ function requireRunValue(value: unknown, message: string): asserts value {
 
 /** @template T @param {T | null | undefined} value @param {string} message @returns {T} */
 function requireRunData<T>(value: T | null | undefined, message: string): T {
-  if (value === null || value === undefined) fail('GAP-VIDA-RUN-CONTEXT-001', message);
-
-  return value;
+  return boundaryRequireRunData(value, message, fail);
 }
 
 /** @param {unknown} left @param {unknown} right @returns {boolean} */

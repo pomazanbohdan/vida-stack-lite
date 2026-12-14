@@ -655,10 +655,10 @@ export function requireForwardParentSelector(value: unknown, fail: RunFail): voi
  * authored (B-E9/B-E4g precedent).
  *
  * Deferred siblings (B-E15 STOP rule: consumer count > 25): the legacy
- * requireRunData (generic nullish gate returning T) remains in bin/run.ts
- * pending its own assignment; it shares the GAP-VIDA-RUN-CONTEXT-001 code
- * and the caller-provided message semantics extracted here. The legacy
- * requireRunValue falsy gate migrated below in B-E15b.
+ * requireRunValue falsy gate migrated below in B-E15b, and the legacy
+ * requireRunData generic nullish gate migrated below in B-E15c; both share
+ * the GAP-VIDA-RUN-CONTEXT-001 code and the caller-provided message
+ * semantics extracted here.
  */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unsafe-dictionary-type -- boundary entry: the record arrives unvalidated from caller data; the isRecord gate validates before the return, and the legacy return shape is byte-exact.
 export function requireRunRecord(value: unknown, message: string, fail: RunFail): Record<string, unknown> {
@@ -681,4 +681,20 @@ export function requireRunRecord(value: unknown, message: string, fail: RunFail)
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the value arrives unvalidated from caller data; the falsy gate rejects before the normal return.
 export function requireRunValue(value: unknown, message: string, fail: RunFail): void {
   if (!value) fail('GAP-VIDA-RUN-CONTEXT-001', message);
+}
+
+/**
+ * Legacy requireRunData gate for bin/run.ts (anti-slop campaign B-E15c):
+ * the generic nullish gate with the injected caller fail, preserving the
+ * exact error class, code GAP-VIDA-RUN-CONTEXT-001 and the caller-
+ * provided message at every migrated call site. The type parameter moves
+ * with the function so type inference is preserved at the typed consumers;
+ * the narrowing is sound because the injected fail returns never, so a
+ * normal return proves the value passed the nullish gate.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the value arrives unvalidated from caller data; the nullish gate rejects before the normal return.
+export function requireRunData<T>(value: T | null | undefined, message: string, fail: RunFail): T {
+  if (value === null || value === undefined) fail('GAP-VIDA-RUN-CONTEXT-001', message);
+
+  return value;
 }
