@@ -482,6 +482,7 @@ function writeProof(context: CliCoverageContext, relative: string, bytes: Buffer
   return { path: relative, sha256: sha256(bytes) };
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- validator entry: value is record-gated by parseCliProofRecord as the first statement inside (B-E17g STOP-held entry resolved by coordinator lint-policy decision; boundary-entry precedent).
 function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = cliSubjects(context.manifest)) {
   assert.ok(subjects.length, 'CLI counters require an exact supported focused selection.');
   const row = parseCliProofRecord(value);
@@ -556,6 +557,7 @@ function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = c
 
 function checkedPreparedBinding(
   context: CliCoverageContext,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- validator entry: value is record-gated by parseCliProofRecord as the first statement inside (B-E17g STOP-held entry resolved by coordinator lint-policy decision; boundary-entry precedent).
   value: unknown,
   issueId: string,
   subjects: CliSubject[],
@@ -1248,6 +1250,7 @@ export function createCliCoverageObserver(
 
 export function cliCoverageChildMaps(
   context: CliCoverageContext,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- public entry (test admit helpers pass unknown by pinned contract): raw is array/length-gated inside before per-row record gates (B-E17h STOP-held entry resolved by coordinator lint-policy decision; boundary-entry precedent).
   raw: unknown,
   parentPid: number,
   parentSuiteExitCode: number,
