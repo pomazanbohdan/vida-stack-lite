@@ -22,7 +22,8 @@ import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js
 import { deriveWorkspaceId } from '../workspace-identity.js';
 import { acquireStorageReadAdmission } from '../config/storage-read-admission.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
-import type { DeliveredWorkContinuationReceipt, WorkIdentity } from '../host-state.js';
+import type { WorkIdentity } from '../host-state-types.js';
+import type { DeliveredWorkContinuationReceipt } from './mastra-session-ledger.js';
 import {
   validateInitialSourceContinuationReceipt,
   type InitialSourceContinuationReceipt,
