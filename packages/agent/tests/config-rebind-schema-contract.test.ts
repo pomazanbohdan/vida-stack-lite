@@ -124,7 +124,19 @@ function ciResult(schema: 'VidaCIDeliveryResult/v1' | 'VidaCIDeliveryResult/v2',
   };
 }
 
-function dependencyCache(version: string): Record<string, unknown> {
+type DependencyCacheFixture = {
+  id: number;
+  key: string;
+  ref: string;
+  version: string;
+  size_in_bytes: number;
+  restore: string;
+  matched_key: string | null;
+  save: string;
+  save_action: string;
+};
+
+function dependencyCache(version: string): DependencyCacheFixture {
   return {
     id: 1,
     key: `vida-bun-install-v1-linux-bun-${version}-${hash}`,

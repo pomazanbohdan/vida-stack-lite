@@ -232,18 +232,20 @@ function providerFixture(
   };
 }
 
+type StubbedFetchState = {
+  calls: string[];
+  zipCalls: number;
+  storageCalls: number;
+  storageAuthorization: string | null;
+};
+
 async function withStubbedFetch<T>(
   fixture: ReturnType<typeof providerFixture>,
-  action: (state: {
-    calls: string[];
-    zipCalls: number;
-    storageCalls: number;
-    storageAuthorization: string | null;
-  }) => Promise<T>,
+  action: (state: StubbedFetchState) => Promise<T>,
 ): Promise<T> {
   const previousFetch = globalThis.fetch;
 
-  const state: { calls: string[]; zipCalls: number; storageCalls: number; storageAuthorization: string | null } = {
+  const state: StubbedFetchState = {
     calls: [],
     zipCalls: 0,
     storageCalls: 0,

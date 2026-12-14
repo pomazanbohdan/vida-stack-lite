@@ -863,7 +863,7 @@ test('run CLI main forwards parsed arguments and preserves integer and JSON resu
   const errors: string[] = [];
   const args = ['--project', 'agent', '--workflow', 'review'];
   let received: string[] | undefined;
-  const integerExit: { exitCode?: number } = {};
+  const integerExit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
   await main({
     isMain: true,
     args,
@@ -880,7 +880,7 @@ test('run CLI main forwards parsed arguments and preserves integer and JSON resu
   expect(logged).toEqual([]);
   expect(errors).toEqual([]);
 
-  const jsonExit: { exitCode?: number } = {};
+  const jsonExit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
   await main({
     isMain: true,
     args: ['--inspect'],
@@ -915,7 +915,7 @@ test('run CLI main sanitizes non-Error failures into one blocked diagnostic', as
   for (const failure of failures) {
     const logged: string[] = [];
     const errors: string[] = [];
-    const exit: { exitCode?: number } = {};
+    const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
     await main({
       isMain: true,
       args: [],
@@ -1212,7 +1212,7 @@ test('readonly release validators preserve plans, unique matches, arrays and CLI
 });
 
 test('observed readonly frontier rejects the exact finite negative matrix', () => {
-  const makeFixture = (): {
+  type ObservedFrontierFixture = {
     expected: { action_id: string; binding: string }[];
     journal: {
       item: {
@@ -1232,7 +1232,9 @@ test('observed readonly frontier rejects the exact finite negative matrix', () =
       };
     }[];
     inertCount: number;
-  } => {
+  };
+
+  const makeFixture = (): ObservedFrontierFixture => {
     const expected = [
       { action_id: 'action-a', binding: 'request-a' },
       { action_id: 'action-b', binding: 'request-b' },
@@ -1430,7 +1432,7 @@ test('lease recovery eligibility denies repeat advice while retaining expiry, CA
     });
 
     const io = new Console({ stdout: sink, stderr: sink });
-    const exit: { exitCode?: number } = {};
+    const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
     await main({
       isMain: true,
       args: [],
@@ -1714,7 +1716,7 @@ function initializeRecoveryInspectionFixture(root: string): AgentRuntimeConfig {
 }
 
 // A interrupted admission fixture: real Host CAS, no Mastra producer or installation.
-function unpreparedRecoveryFixture(deadlineAt: number): {
+type UnpreparedRecoveryFixture = {
   readonly root: string;
   readonly file: string;
   readonly engineFile: string;
@@ -1730,7 +1732,9 @@ function unpreparedRecoveryFixture(deadlineAt: number): {
   fail(error: unknown): void;
   reopen(): void;
   close(): void;
-} {
+};
+
+function unpreparedRecoveryFixture(deadlineAt: number): UnpreparedRecoveryFixture {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-unprepared-state-'));
 
   const config = initializeRecoveryInspectionFixture(root),
@@ -10220,7 +10224,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           const candidate = 'candidate' in denial ? denial.candidate(args) : args;
           const logged: string[] = [];
           const errors: string[] = [];
-          const exit: { exitCode?: number } = {};
+          const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
           await main({
             isMain: true,
             args: candidate,

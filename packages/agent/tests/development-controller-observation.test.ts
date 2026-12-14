@@ -177,6 +177,10 @@ const internalEnvironmentKeys = [
   'VIDA_CONTROLLER_OBSERVATION_RUN_ROOT',
 ] as const;
 
+interface MutableStringEnvironment {
+  [key: string]: string;
+}
+
 function installInternalEnvironment(values: Readonly<Record<string, string>>): () => void {
   const previous = new Map(internalEnvironmentKeys.map((key) => [key, process.env[key]]));
 
@@ -578,7 +582,7 @@ test('refuses nested launches without every controller-owned command-context val
   const completeContext = contextVariables(observations, runId, 'untrusted-token', runRoot);
 
   for (const missingKey of internalEnvironmentKeys) {
-    const incompleteContext: Record<string, string> = { ...completeContext };
+    const incompleteContext: MutableStringEnvironment = { ...completeContext };
     delete incompleteContext[missingKey];
     const restore = installInternalEnvironment(incompleteContext);
 

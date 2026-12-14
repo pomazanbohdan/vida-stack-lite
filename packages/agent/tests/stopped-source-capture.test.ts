@@ -4961,7 +4961,10 @@ test(
       // object carrying identical bytes. Byte equality must not authorize its
       // removal, because ownership bound to the created object no longer holds.
       const realFsync = nodeFs.fsyncSync;
-      const replacement: { bytes?: Buffer<ArrayBuffer> } = {};
+
+      type AuthorizationReplacement = { bytes?: Buffer<ArrayBuffer> };
+
+      const replacement: AuthorizationReplacement = {};
 
       const syncProbe = spyOn(nodeFs, 'fsyncSync').mockImplementation((fd: number) => {
         if (replacement.bytes === undefined && sameOpenedFile(fd, recoveryPath)) {

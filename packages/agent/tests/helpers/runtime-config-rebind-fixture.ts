@@ -517,11 +517,17 @@ export async function withRuntimeConfigFixtureCase<TResult>(
   }
 }
 
-export const sourceCorrectionNativeRuntime: {
+type SourceCorrectionNativeRuntimeState = {
   value: StandaloneRuntime | null;
   mocked: boolean;
   previousPath: string | null | undefined;
-} = { value: null, mocked: false, previousPath: undefined };
+};
+
+export const sourceCorrectionNativeRuntime: SourceCorrectionNativeRuntimeState = {
+  value: null,
+  mocked: false,
+  previousPath: undefined,
+};
 
 export type ReconcileOptions = NonNullable<Parameters<typeof reconcileEntrypoint>[1]>;
 
@@ -3110,7 +3116,7 @@ export function seedReadonlyUnknown(
       });
     }
 
-    let persistedState: unknown = state;
+    let persistedState: FixtureJournal | CliObject = state;
 
     if (mutate) {
       const replacement = mutate(state, snapshot, reservation);

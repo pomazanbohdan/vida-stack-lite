@@ -297,14 +297,18 @@ test('corrective evidence rejects unknown mixed waves, reservations, malformed a
   ).toThrow('not a focused verdict');
 });
 
-const engineFault: { rejection: Promise<never> | null; pending: Promise<unknown>[] } = {
+type EngineFault = { rejection: Promise<never> | null; pending: Promise<unknown>[] };
+
+const engineFault: EngineFault = {
   rejection: null,
   pending: [],
 };
 
 type GovernanceEvaluation = (tool: string, args: Record<string, unknown>) => Promise<EvaluationResult>;
 
-const governanceFault: { evaluate: GovernanceEvaluation | null } = { evaluate: null };
+type GovernanceFault = { evaluate: GovernanceEvaluation | null };
+
+const governanceFault: GovernanceFault = { evaluate: null };
 
 const defaultEvaluation: EvaluationResult = {
   decision: 'allow',
@@ -431,13 +435,15 @@ let config: AgentRuntimeConfig;
 let calls: TrustedWorkflowAssignment[];
 let workItem: WorkflowWorkItem;
 
-let contextState: {
+type ContextState = {
   checkpointRevision: number;
   checkpointDigest: string;
   runtimeRevision: number;
   ledgerRevision: number;
   expiresAt: string;
 };
+
+let contextState: ContextState;
 
 let resolverCalls: number;
 let fixtureProjectIntegrationsDigest: string;

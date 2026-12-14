@@ -40,7 +40,7 @@ const integrationNames = ['AGENTS.md', 'AGENT.sidecar.md', 'agent-runtime.config
 
 function cliHarness(options: Omit<InitMainOptions, 'args' | 'io' | 'exit'> = {}) {
   const messages: InitMessages = { out: [], err: [] };
-  const exit: { exitCode: number | undefined } = { exitCode: undefined };
+  const exit: Pick<NodeJS.Process, 'exitCode'> = { exitCode: undefined };
 
   return {
     messages,

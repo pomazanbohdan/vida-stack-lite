@@ -1147,13 +1147,15 @@ function persisted(
   if (!stage) throw new Error('synthesis fixture stage is missing');
   const synthesisAssignment = firstItem(stage.assignments, 'synthesis assignments');
 
-  const item: {
+  type RepairableLedgerItem = {
     request: SessionBridgeRequest;
     issue_id: string;
     observation: SessionBridgeObservation;
     research_activation?: NonNullable<MastraLedgerItem['research_activation']>;
     research_normalization?: NonNullable<MastraLedgerItem['research_normalization']>;
-  } = {
+  };
+
+  const item: RepairableLedgerItem = {
     request: requestSchema.parse({
       schema: 'VidaSessionRequest/v1',
       action_id: observation.action_id,

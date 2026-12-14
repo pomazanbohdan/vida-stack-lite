@@ -1618,7 +1618,7 @@ describe('runtime kernel boundary', () => {
   );
 
   test('trusted launcher capability snapshots context and consumes only after success', async () => {
-    const mutableAuthentication: {
+    type MutableTrustedHostAuthentication = {
       schema: 'TrustedHostAuthentication/v1';
       repositoryRoot: string;
       repositoryId: string;
@@ -1627,7 +1627,9 @@ describe('runtime kernel boundary', () => {
       principal: string;
       configRevision: number;
       permittedOperations: TrustedHostOperation[];
-    } = {
+    };
+
+    const mutableAuthentication: MutableTrustedHostAuthentication = {
       schema: 'TrustedHostAuthentication/v1',
       repositoryRoot,
       repositoryId: config.repository.repository_id,

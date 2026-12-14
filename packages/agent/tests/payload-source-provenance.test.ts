@@ -123,13 +123,7 @@ function payload(files: Array<{ path: string; bytes: Buffer; source_path?: strin
     mkdirSync(path.dirname(target), { recursive: true });
     writeFileSync(target, bytes);
 
-    const entry: {
-      path: string;
-      size: number;
-      sha256: string;
-      source_path?: string;
-      source_sha256?: string;
-    } = {
+    const entry: PreparedPayloadEntry = {
       path: relative,
       size: bytes.length,
       sha256: sha(bytes),

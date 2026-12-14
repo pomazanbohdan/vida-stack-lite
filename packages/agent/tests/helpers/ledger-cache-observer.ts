@@ -52,10 +52,13 @@ function readProperty(target: unknown, property: PropertyKey, receiver: unknown)
   return undefined;
 }
 
-export function observeMetadataReads<T>(
-  database: Database | null,
-  operation: () => T,
-): { result?: T; error?: unknown; reads: MetadataRead[] } {
+interface MetadataObservation<T> {
+  result?: T;
+  error?: unknown;
+  reads: MetadataRead[];
+}
+
+export function observeMetadataReads<T>(database: Database | null, operation: () => T): MetadataObservation<T> {
   const rawOriginalQuery: unknown = Object.getOwnPropertyDescriptor(Database.prototype, 'query')?.value;
 
   if (!isDatabaseQuery(rawOriginalQuery)) throw new Error('Database.prototype.query is unavailable');

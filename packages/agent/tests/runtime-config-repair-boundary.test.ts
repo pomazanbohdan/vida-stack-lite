@@ -148,11 +148,13 @@ function closeLegacyConfigFixture(
   if (errors.length) throw new AggregateError(errors, 'Configuration fixture cleanup failed.');
 }
 
+type ObservedCasLock = { lock?: { name: string; bytes: Buffer<ArrayBuffer> } };
+
 function observeLiveLayoutCasLock(root: string): { name: string; bytes: Buffer<ArrayBuffer> } {
   const vida = path.join(root, '.vida');
   const access = requireSafeRepositoryAccess(root);
   const originalFsync = nodeFs.fsyncSync;
-  const observation: { lock?: { name: string; bytes: Buffer<ArrayBuffer> } } = {};
+  const observation: ObservedCasLock = {};
 
   const fsync = spyOn(nodeFs, 'fsyncSync').mockImplementation((fd) => {
     originalFsync(fd);

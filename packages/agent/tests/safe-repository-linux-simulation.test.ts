@@ -650,7 +650,7 @@ if (!isolated && !underStryker) {
 
   const selectedNativeLoader = path.join(path.dirname(realRequire.resolve('@openclaw/fs-safe')), 'native.js');
 
-  function fakeRequire(specifier: string): unknown {
+  function fakeRequire(specifier: string) {
     if (specifier === selectedNativeLoader) return { getNativeBinding: () => candidateNativeBinding };
 
     if (specifier === selectedNativeEntry) return simulatedNativeBinding;

@@ -273,7 +273,10 @@ type LifecycleArtifact = WorkState['lifecycle']['references'][number];
 
 let root!: string;
 let configuredInstructionRoot!: string;
-let hostFixtureInputs!: { instructions: Buffer; sidecar: Buffer; runtimeTemplate: string };
+
+type HostFixtureInputs = { instructions: Buffer; sidecar: Buffer; runtimeTemplate: string };
+
+let hostFixtureInputs!: HostFixtureInputs;
 let databasePath!: string;
 let database!: Database;
 let store!: HostStateStore;
@@ -19284,11 +19287,11 @@ describe('host SQLite governance persistence', () => {
     store.reserveOperation('operations', operationKey, requestDigest);
     const original = requiredValue(governanceRows()[0], 'original governance row');
 
-    const corruptions: readonly { column: string; value: SQLQueryBindings }[] = [
+    const corruptions = [
       { column: 'payload', value: '{}' },
       { column: 'revision', value: 8 },
       { column: 'digest', value: '0'.repeat(64) },
-    ];
+    ] as const;
 
     for (const { column, value } of corruptions) {
       database.query<never, [SQLQueryBindings]>(`UPDATE agent_host_governance SET ${column}=?`).run(value);
@@ -19304,7 +19307,7 @@ describe('host SQLite governance persistence', () => {
         corruptStores,
       );
 
-      const originalValues: Readonly<Record<string, SQLQueryBindings>> = {
+      const originalValues = {
         payload: original.payload,
         revision: original.revision,
         digest: original.digest,
@@ -21859,8 +21862,10 @@ describe('current-v1 paired host state on real Bun SQLite', () => {
   });
 
   test('rejects a Work beyond the canonical depth budget without storing either row', () => {
+    type NestedHostFixtureValue = string | NestedHostFixtureValue[];
+
     const input = fixture();
-    let nested: unknown = 'project';
+    let nested: NestedHostFixtureValue = 'project';
 
     for (let depth = 0; depth < MAX_CANONICAL_DEPTH; depth += 1) nested = [nested];
     setFixtureField(input.nextWork.binding, 'project_ids', nested);

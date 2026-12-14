@@ -1614,14 +1614,22 @@ describe('final v1 artifact contracts', () => {
     const workflowId = overrides.workflow_id ?? 'bug_fix';
     const riskFlags = overrides.risk_flags ?? [];
 
-    const workflowKinds: Record<string, WorkItemKind> = {
+    interface WorkflowKindLookup {
+      [workflowId: string]: WorkItemKind;
+    }
+
+    interface WorkflowIntentLookup {
+      [workflowId: string]: FlowIntent;
+    }
+
+    const workflowKinds: WorkflowKindLookup = {
       bug_fix: 'bug',
       task_execution: 'task',
       implementation_change: 'story',
       implementation_new: 'feature',
     };
 
-    const workflowIntents: Record<string, FlowIntent> = {
+    const workflowIntents: WorkflowIntentLookup = {
       bug_fix: 'bug_fix',
       task_execution: 'task_execution',
       implementation_change: 'implementation_change',

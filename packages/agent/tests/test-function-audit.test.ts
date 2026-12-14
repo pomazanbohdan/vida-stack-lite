@@ -1522,6 +1522,14 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
   });
 
   test('rejects stale matrix hashes and duplicate mapping rows', () => {
+    type StaleMatrixFixture = {
+      schemaVersion: number;
+      configHash: string;
+      sourceHashes: Record<string, string>;
+      testHashes: Record<string, string>;
+      functions: unknown[];
+    };
+
     const source = 'export function target() { return 1; }';
     const testText = `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('verified behavior', () => { expect(target()).toBe(1); });`;
     const base = runFixture(source, { 'target.test.mjs': testText });
@@ -1529,7 +1537,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
 
     if (!fn) throw new Error('Target function was not inventoried.');
 
-    const matrix: Record<string, unknown> = {
+    const matrix: StaleMatrixFixture = {
       schemaVersion: 1,
       configHash: base.inputHashes.config,
       sourceHashes: { 'src/subject.ts': '0'.repeat(64) },

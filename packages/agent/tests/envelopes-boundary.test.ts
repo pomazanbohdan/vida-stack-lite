@@ -769,7 +769,9 @@ describe('runtime envelope canonicalization boundary', () => {
       );
     }
 
-    let nested: unknown = null;
+    type NestedEnvelopeValue = null | { child: NestedEnvelopeValue };
+
+    let nested: NestedEnvelopeValue = null;
 
     for (let depth = 0; depth < 66; depth++) nested = { child: nested };
     failures.push(nested);

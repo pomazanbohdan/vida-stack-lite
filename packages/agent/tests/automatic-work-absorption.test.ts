@@ -49,6 +49,7 @@ import {
   type WorkState,
   type RuntimeCodeRebindRequest,
   type RuntimeCodeRebindVerifier,
+  type RuntimeCodeRebindAuthorization,
   openHostStateDatabase,
   runConsumerMigrationState,
   inspectHostWorkspaceDatabase,
@@ -4949,15 +4950,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
             const verifier: RuntimeCodeRebindVerifier = {
               principal,
               verify: (request: RuntimeCodeRebindRequest) => {
-                const authorization: {
-                  schema: 'VidaRuntimeCodeRebindAuthorization/v1';
-                  request_digest: string;
-                  principal: string;
-                  forward_operation_id: string;
-                  parent_manifest_digest: string;
-                  successor_manifest_digest: string;
-                  owner_correction_pointer?: string;
-                } = {
+                const authorization: RuntimeCodeRebindAuthorization = {
                   schema: 'VidaRuntimeCodeRebindAuthorization/v1',
                   request_digest: canonicalJsonDigest(request),
                   principal,

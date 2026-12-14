@@ -89,6 +89,8 @@ function isDatabaseClose(value: unknown): value is Database['close'] {
   return typeof value === 'function';
 }
 
+type NestedContinuationValue = null | { v: NestedContinuationValue };
+
 function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
   return typeof value === 'function';
 }
@@ -497,14 +499,14 @@ test.each([0, 12])(
     for (const depth of [-1, -2, 0.5, Infinity, NaN])
       expect(() => serializeFailedPrewriterRecoveryReceipt(recovered, depth)).toThrow(/root depth invalid/);
     expect(() => serializeFailedPrewriterRecoveryReceipt(recovered, 64)).toThrow(/root depth invalid/);
-    let nested: unknown = null;
+    let nested: NestedContinuationValue = null;
 
     for (let index = 0; index < 64; index++) nested = { v: nested };
     const malformedReceipt = { ...recovered, created_at: nested };
     expect(() => invokeUnknownBoundary(serializeFailedPrewriterRecoveryReceipt, undefined, [malformedReceipt])).toThrow(
       /depth budget/,
     );
-    let viewNested: unknown = null;
+    let viewNested: NestedContinuationValue = null;
 
     for (let index = 0; index < 63; index++) viewNested = { v: viewNested };
 

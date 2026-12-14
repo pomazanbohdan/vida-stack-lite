@@ -2477,7 +2477,11 @@ test('CI producer ZIP extracts only the exact bounded member set', async () => {
   const request = requestForCI({ ...value.input, context: ciContext, target: 'bun-windows-x64' });
   const installer = read(root, 'packages/agent/tooling/install-windows.ps1');
 
-  const files: Record<string, Buffer> = {
+  interface CiProducerMembers {
+    [name: string]: Buffer;
+  }
+
+  const files: CiProducerMembers = {
     'candidate.json': Buffer.from('{}'),
     [`vida-agent-${request.version}.tgz`]: Buffer.from('archive'),
     'manifest.json': Buffer.from('{}'),

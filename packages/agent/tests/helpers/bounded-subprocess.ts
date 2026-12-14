@@ -44,6 +44,16 @@ interface TerminationRequest {
   error: string | null;
 }
 
+interface SubprocessTerminalState {
+  timedOut: boolean;
+  termination: Promise<TerminationRequest> | null;
+  stderrForwardingError: string | null;
+  stderrDrain: Promise<void>;
+  forwardedBytes: number;
+  settled: boolean;
+  childError: string | null;
+}
+
 const OUTPUT_LIMIT = 64 * 1024;
 
 function append(chunks: Buffer[], chunk: Uint8Array, state: OutputState, limit: number): Buffer | null {
@@ -189,15 +199,7 @@ export async function runBoundedSubprocess(
   const stdoutState = { bytes: 0, truncated: false };
   const stderrState = { bytes: 0, truncated: false };
 
-  const terminal: {
-    timedOut: boolean;
-    termination: Promise<TerminationRequest> | null;
-    stderrForwardingError: string | null;
-    stderrDrain: Promise<void>;
-    forwardedBytes: number;
-    settled: boolean;
-    childError: string | null;
-  } = {
+  const terminal: SubprocessTerminalState = {
     timedOut: false,
     termination: null,
     stderrForwardingError: null,

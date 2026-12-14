@@ -52,7 +52,7 @@ test('complete canonical product-model CLI forwards exact approved choices witho
       output: string[] = [],
       errors: unknown[] = [];
 
-    const exit: { exitCode: number | undefined } = { exitCode: undefined };
+    const exit: Pick<NodeJS.Process, 'exitCode'> = { exitCode: undefined };
     await initMain({
       isMain: true,
       bunRuntime: true,
@@ -93,7 +93,7 @@ test.each([{ args: [] }, { args: ['--project-root', path.resolve('never-observed
       errors: unknown[] = [];
 
     let calls = 0;
-    const exit: { exitCode: number | undefined } = { exitCode: undefined };
+    const exit: Pick<NodeJS.Process, 'exitCode'> = { exitCode: undefined };
     await initMain({
       isMain: true,
       bunRuntime: true,
@@ -175,7 +175,7 @@ test.each([{ parentExists: false }, { parentExists: true }])(
       const output: string[] = [],
         errors: unknown[] = [];
 
-      const exit: { exitCode: number | undefined } = { exitCode: undefined };
+      const exit: Pick<NodeJS.Process, 'exitCode'> = { exitCode: undefined };
       await initMain({
         isMain: true,
         bunRuntime: true,
@@ -211,7 +211,7 @@ test('real init persists the complete product model and receipt', async () => {
     const output: string[] = [],
       errors: unknown[] = [];
 
-    const exit: { exitCode: number | undefined } = { exitCode: undefined };
+    const exit: Pick<NodeJS.Process, 'exitCode'> = { exitCode: undefined };
     await initMain({
       isMain: true,
       args: ['--input', file],
@@ -292,7 +292,7 @@ function initHarness(args: string[], port?: NonNullable<InitMainOptions['setupPo
     err: unknown[] = [],
     requests: unknown[] = [];
 
-  const exit: { exitCode: number | undefined } = { exitCode: undefined };
+  const exit: Pick<NodeJS.Process, 'exitCode'> = { exitCode: undefined };
 
   return {
     out,
@@ -463,7 +463,7 @@ test('configure no-TTY and cancellation stop before target access and set CLI st
 
   const output: string[] = [],
     errors: unknown[] = [],
-    exit: { exitCode: number | undefined } = { exitCode: undefined };
+    exit: Pick<NodeJS.Process, 'exitCode'> = { exitCode: undefined };
 
   await configureMain(
     ['plan', '--project-root', missingRoot],

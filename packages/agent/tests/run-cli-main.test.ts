@@ -60,15 +60,9 @@ type RunExecutor = (args: string[]) => Promise<void>;
 
 async function invokeMain(args: string[] = [], execute?: RunExecutor) {
   const output = io();
-  const exit: { exitCode?: number } = {};
+  const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
 
-  const options: {
-    isMain: boolean;
-    args: string[];
-    io: typeof output.value;
-    exit: { exitCode?: number };
-    execute?: RunExecutor;
-  } = { isMain: true, args, io: output.value, exit };
+  const options: NonNullable<Parameters<typeof main>[0]> = { isMain: true, args, io: output.value, exit };
 
   if (execute) options.execute = execute;
   await main(options);
@@ -191,7 +185,7 @@ describe('vida-agent run CLI main', () => {
 
   test('writes object results as JSON', async () => {
     const output = io();
-    const exit: { exitCode?: number } = {};
+    const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
     await main({
       isMain: true,
       args: ['--value'],
@@ -206,7 +200,7 @@ describe('vida-agent run CLI main', () => {
 
   test('uses an integer result as the process exit code', async () => {
     const output = io();
-    const exit: { exitCode?: number } = {};
+    const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
     await main({ isMain: true, io: output.value, exit, execute: async () => 23 });
     expect(exit.exitCode).toBe(23);
     expect(output.logs).toEqual([]);

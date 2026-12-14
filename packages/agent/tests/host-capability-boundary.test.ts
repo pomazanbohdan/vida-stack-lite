@@ -43,10 +43,12 @@ function loadHostCapability(): typeof import('../src/config/host-capability.ts')
   return loaded;
 }
 
+type CapabilityCallObservation = { value?: NativeNoFollowCapability | null };
+
 function expectCapabilityCall(
   call: () => NativeNoFollowCapability | null,
 ): NativeNoFollowCapability | null | undefined {
-  const observed: { value?: NativeNoFollowCapability | null } = {};
+  const observed: CapabilityCallObservation = {};
   expect(() => {
     observed.value = call();
   }).not.toThrow();

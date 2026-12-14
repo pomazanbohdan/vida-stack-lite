@@ -37,7 +37,7 @@ export function sdkArtifactFixture(
   }
 
   const receipt = () => {
-    const baseReceipt: { schema: string; purpose?: string } = { schema: identity.schema };
+    const baseReceipt: SdkArtifactIdentity = { schema: identity.schema };
 
     if (identity.purpose !== undefined) Object.assign(baseReceipt, { purpose: identity.purpose });
 
