@@ -32,11 +32,14 @@ import {
   checkedCliWorkItemInputDigest,
   checkedProcessEnvironment,
   checkedStringArray,
+  cliCoverageEnvironmentSha256,
+  cliTemporaryRoot,
   isCliChildLaunch,
   isCliPreparedBinding,
   isSpawnSyncCallable,
   isSpawnSyncResult,
   issueCliInputRoles,
+  jsonBytes,
   parseCliChildLaunch,
   parseCliChildObservation,
   parseCliChildReceipt,
@@ -161,23 +164,15 @@ export const preparedCliInputRoles = [
   'selected-source',
 ] as const;
 
-export { issueCliInputRoles };
+// B-E17i: the environment-digest owner moved to coverage-cli-child-boundary;
+// the focused CLI child tests import the name from this module.
+export { cliCoverageEnvironmentSha256, issueCliInputRoles };
 
 const runOperationRoles = new Set(['run-admission-prepared', 'run-issue-wave']);
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 
 const filePattern =
   /^cli\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/(?:launch\.json|receipt\.json|terminal\.json|stdout\.log|stderr\.log)$/u;
-
-export function cliCoverageEnvironmentSha256(environment: NodeJS.ProcessEnv): string {
-  return sha256(
-    JSON.stringify(
-      Object.entries(environment)
-        .filter((entry) => typeof entry[1] === 'string')
-        .sort(([left], [right]) => left.localeCompare(right)),
-    ),
-  );
-}
 
 export function focusedControllerCliCoverage(manifest: CliCoverageManifest): boolean {
   return (
@@ -441,19 +436,6 @@ export function focusedCliCoverage(manifest: CliCoverageManifest): boolean {
   return cliSubject(manifest) !== undefined;
 }
 
-function cliTemporaryRoot(context: CliCoverageContext): string {
-  const scope = context.manifest.execution_scope;
-  const captured = isRecord(scope) ? scope.cli_fixture_temporary_root : undefined;
-
-  if (captured === undefined) return path.resolve(tmpdir());
-  assert.ok(
-    typeof captured === 'string' && path.isAbsolute(captured) && path.resolve(captured) === captured,
-    'CLI fixture temporary root is not canonical.',
-  );
-
-  return captured;
-}
-
 function workItemFixtureRoot(context: CliCoverageContext): string {
   assert.match(context.manifest.run_id, idPattern);
 
@@ -621,10 +603,6 @@ function writeProof(context: CliCoverageContext, relative: string, bytes: Buffer
   writeFileSync(path.join(context.directory, relative), bytes, { flag: 'wx', mode: 0o600 });
 
   return { path: relative, sha256: sha256(bytes) };
-}
-
-function jsonBytes(value: unknown): Buffer {
-  return Buffer.from(JSON.stringify(value) + '\n');
 }
 
 function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = cliSubjects(context.manifest)) {

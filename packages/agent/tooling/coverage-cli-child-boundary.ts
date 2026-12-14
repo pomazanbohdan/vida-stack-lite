@@ -671,13 +671,14 @@ type CliLaunchCwdGuardContext = {
  * Work-item fixture-root chain migrated verbatim from the cliTemporaryRoot +
  * workItemFixtureRoot pair in tooling/coverage-cli-child.ts (B-E17b): the
  * canonical temporary-root gate and the run-id-patterned work-item fixture
- * root the launch cwd guard compares against for work-item subjects. The
- * child file keeps its own copies for its argv and native-options consumers;
- * the two must stay in sync until a later step consolidates the owner.
+ * root the launch cwd guard compares against for work-item subjects. B-E17i
+ * consolidated the temporary-root owner onto this gate: the child file's
+ * duplicate definition was deleted and the child imports cliTemporaryRoot
+ * from here for its fixture-root, argv and native-options consumers.
  */
 const cliLaunchWorkItemIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 
-function cliLaunchFixtureTemporaryRoot(context: CliLaunchCwdGuardContext): string {
+export function cliTemporaryRoot(context: CliLaunchCwdGuardContext): string {
   const scope = context.manifest.execution_scope;
   const captured = isRecord(scope) ? scope.cli_fixture_temporary_root : undefined;
 
@@ -694,7 +695,7 @@ function cliLaunchFixtureTemporaryRoot(context: CliLaunchCwdGuardContext): strin
 function cliWorkItemLaunchFixtureRoot(context: CliLaunchCwdGuardContext): string {
   assert.match(context.manifest.run_id, cliLaunchWorkItemIdPattern);
 
-  return path.join(cliLaunchFixtureTemporaryRoot(context), 'vida-work-item-cli-' + context.manifest.run_id);
+  return path.join(cliTemporaryRoot(context), 'vida-work-item-cli-' + context.manifest.run_id);
 }
 
 /**
@@ -729,6 +730,24 @@ export function checkedCliLaunchEnvironmentSha256(row: Record<string, unknown>):
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17b): the leading pin typeof-checks environment_sha256 before the regex, exactly as the inline checkedLaunch gate did.
   assert.equal(typeof row.environment_sha256, 'string');
   assert.match(String(row.environment_sha256), /^[a-f0-9]{64}$/u);
+}
+
+/**
+ * Environment digest migrated verbatim from tooling/coverage-cli-child.ts
+ * (B-E17i): the sha256 of the JSON-stringified environment entries with
+ * non-string values filtered out and keys ordered by localeCompare. The
+ * child launch and receipt writers consume this owner, and the child module
+ * re-exports it so its tests keep importing the name from there.
+ */
+export function cliCoverageEnvironmentSha256(environment: NodeJS.ProcessEnv): string {
+  return sha256(
+    JSON.stringify(
+      Object.entries(environment)
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17i): the migrated digest filter typeof-checks each environment value before the JSON sort, exactly as the child file's cliCoverageEnvironmentSha256 did.
+        .filter((entry) => typeof entry[1] === 'string')
+        .sort(([left], [right]) => left.localeCompare(right)),
+    ),
+  );
 }
 
 /**
@@ -1127,6 +1146,19 @@ export function referencedBytes(
   assert.equal(reference.sha256, sha256(bytes), 'CLI proof bytes differ from the parent observation.');
 
   return bytes;
+}
+
+/**
+ * Proof-bytes serializer migrated verbatim from tooling/coverage-cli-child.ts
+ * (B-E17i): the compact JSON.stringify of the value plus a trailing newline,
+ * byte-identical to the legacy child helper. The child proof writers consume
+ * this owner for their launch, receipt, terminal and consumption-record bytes.
+ */
+export function jsonBytes(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry (B-E17i): the proof payload arrives unparsed; the legacy serializer accepted any value and JSON.stringify is the gate.
+  value: unknown,
+): Buffer {
+  return Buffer.from(JSON.stringify(value) + '\n');
 }
 
 type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
