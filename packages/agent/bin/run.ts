@@ -57,6 +57,8 @@ const {
   requireForwardReviewEvidence: boundaryRequireForwardReviewEvidence,
   requireForwardUpdatePlan: boundaryRequireForwardUpdatePlan,
   requireForwardUpdateAuthorization: boundaryRequireForwardUpdateAuthorization,
+  requireForwardParentSelector: boundaryRequireForwardParentSelector,
+  isCutoverEvidence: boundaryIsCutoverEvidence,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -391,19 +393,7 @@ type ForwardUpdatePlan = import('../src/config/run-boundary.ts').ForwardUpdatePl
 
 type ForwardUpdateAuthorization = import('../src/config/run-boundary.ts').ForwardUpdateAuthorization;
 
-type CutoverEvidence = { actor: string; path: string; pointer: string; sha256: string; status: string };
-
-/** @param {unknown} value @returns {value is CutoverEvidence} */
-function isCutoverEvidence(value: unknown): value is CutoverEvidence {
-  return (
-    exactKeys(value, ['actor', 'path', 'pointer', 'sha256', 'status']) &&
-    typeof value.actor === 'string' &&
-    typeof value.path === 'string' &&
-    typeof value.pointer === 'string' &&
-    typeof value.sha256 === 'string' &&
-    typeof value.status === 'string'
-  );
-}
+// Anti-slop campaign B-E14: the boundary module owns the cutover evidence shape and the forward parent selector gate.
 
 /** @param {unknown} value @returns {asserts value is ForwardUpdatePlan} */
 function requireForwardUpdatePlan(value: unknown): asserts value is ForwardUpdatePlan {
@@ -422,7 +412,7 @@ function requireForwardReviewEvidence(value: unknown): asserts value is Evidence
 
 /** @param {unknown} value @returns {asserts value is ActiveRuntimeSelectorRecord} */
 function requireForwardParentSelector(value: unknown): asserts value is ActiveRuntimeSelectorRecord {
-  if (!isActiveRuntimeSelectorRecord(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward parent selector is invalid.');
+  boundaryRequireForwardParentSelector(value, fail);
 }
 
 /** @param {string | undefined} leaf @returns {string} */
@@ -1853,7 +1843,7 @@ function activeSelector(projectRoot: string): ActiveSelectorState | null {
       const item = runRecordField(decision.evidence, kind, fail);
 
       if (
-        !isCutoverEvidence(item) ||
+        !boundaryIsCutoverEvidence(item) ||
         item.status !== 'passed' ||
         !hash.test(item.sha256) ||
         !item.actor ||

@@ -581,3 +581,61 @@ export function requireForwardUpdatePlan(value: unknown, fail: RunFail): void {
 export function requireForwardUpdateAuthorization(value: unknown, fail: RunFail): void {
   if (!isForwardUpdateAuthorization(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward update records are invalid.');
 }
+
+/**
+ * Cutover evidence and forward parent selector boundary for bin/run.ts
+ * (anti-slop campaign B-E14). The legacy cluster gated each prepared
+ * cutover decision evidence entry with isCutoverEvidence - the exact
+ * own-key set ['actor', 'path', 'pointer', 'sha256', 'status'] (the
+ * legacy bin exactKeys sorted-own-key JSON comparison, reused here as
+ * the existing isExactSelectorKeys helper), then the five string typeof
+ * checks in that order. The legacy requireForwardParentSelector gated
+ * the forward parent selector with isActiveRuntimeSelectorRecord,
+ * rejecting with the injected caller fail, code GAP-VIDA-RUN-SELECTOR-001
+ * and the legacy message 'Forward parent selector is invalid.'.
+ *
+ * Schema decision: no owner schema owns these shapes (schemas/ carries
+ * no cutover-evidence or forward parent selector schema, and no loader
+ * consumes one; the FixtureCutoverEvidence/v1 label in the entrypoint
+ * tests is fixture data), so the guards stay code-only per the
+ * B-E9/B-E4g/B-E11/B-E12/B-E13 precedent and no mirror schema is
+ * authored. The legacy helpers are kept here verbatim as the internal
+ * guard chain because src owns no byte-identical exported helper
+ * (B-E4b/B-E9/B-E10/B-E11/B-E12 precedent).
+ */
+
+/** The cutover evidence shape enforced by isCutoverEvidence. */
+export type CutoverEvidence = { actor: string; path: string; pointer: string; sha256: string; status: string };
+
+/** Legacy isCutoverEvidence verbatim: the exact-key set then the five string fields in legacy order. */
+export function isCutoverEvidence(value: unknown): value is CutoverEvidence {
+  return (
+    isRecord(value) &&
+    isExactSelectorKeys(value, ['actor', 'path', 'pointer', 'sha256', 'status']) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.actor === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.path === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.pointer === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.sha256 === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.status === 'string'
+  );
+}
+
+/**
+ * Legacy requireForwardParentSelector: the isActiveRuntimeSelectorRecord
+ * predicate gate with the injected caller fail, preserving the exact error
+ * class, code, and message. The return type is void rather than an assertion
+ * signature because the bin wrapper calls it through a dynamic-import
+ * binding, which TypeScript rejects for assertion calls without a per-name
+ * explicit annotation (TS2775); the bin wrapper re-establishes the local
+ * asserts contract. The narrowing is sound because the injected fail returns
+ * never, so a normal return proves the record passed the predicate.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the value arrives unvalidated from caller data; the predicate gate validates before use.
+export function requireForwardParentSelector(value: unknown, fail: RunFail): void {
+  if (!isActiveRuntimeSelectorRecord(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward parent selector is invalid.');
+}
