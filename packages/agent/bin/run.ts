@@ -53,6 +53,8 @@ const {
   requireActiveRuntimeSelectorRecord: boundaryRequireActiveRuntimeSelectorRecord,
   parsePreparedPayloadEntry: boundaryParsePreparedPayloadEntry,
   requireSelectorRecord: boundaryRequireSelectorRecord,
+  hasEvidenceKinds: boundaryHasEvidenceKinds,
+  requireForwardReviewEvidence: boundaryRequireForwardReviewEvidence,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -196,6 +198,8 @@ function closeRunSessionBridge(bridge: RunSessionBridge): Promise<void> {
 
 type ActiveRuntimeSelectorRecord = import('../src/config/run-boundary.ts').ActiveRuntimeSelectorRecord;
 
+type EvidenceKindEntry = import('../src/config/run-boundary.ts').EvidenceKindEntry;
+
 // Public entrypoint contract: tests/run-entrypoint.test.ts imports isActiveRuntimeSelectorRecord from this module; the boundary predicate owns the guard chain and validates before use.
 export function isActiveRuntimeSelectorRecord(value: unknown): value is ActiveRuntimeSelectorRecord {
   return boundaryIsActiveRuntimeSelectorRecord(value);
@@ -248,34 +252,6 @@ function isPreparedRelativePath(value: unknown): value is string {
 /** @param {unknown} value @returns {value is string} */
 function isPreparedDigest(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-}
-
-type EvidenceKindEntry = Record<string, unknown> & { kind: string };
-
-/** @param {unknown} value @returns {value is EvidenceKindEntry} */
-function isEvidenceKindEntry(value: unknown): value is EvidenceKindEntry {
-  return isRecord(value) && typeof value.kind === 'string';
-}
-
-/** @param {unknown} value @returns {value is EvidenceKindEntry[]} */
-function isEvidenceKindArray(value: unknown): value is EvidenceKindEntry[] {
-  if (!isUnknownArray(value)) return false;
-
-  for (const entry of value) if (!isEvidenceKindEntry(entry)) return false;
-
-  return true;
-}
-
-/** @param {unknown} value @param {readonly string[]} expected @returns {value is EvidenceKindEntry[]} */
-function hasEvidenceKinds(value: unknown, expected: readonly string[]): value is EvidenceKindEntry[] {
-  if (!isEvidenceKindArray(value) || value.length !== expected.length) return false;
-
-  return (
-    value
-      .map((entry) => entry.kind)
-      .sort()
-      .join(',') === [...expected].sort().join(',')
-  );
 }
 
 /** @param {Record<string, unknown>} parentLock @param {Record<string, unknown>} parent @returns {boolean} */
@@ -534,8 +510,7 @@ function requireForwardUpdateAuthorization(value: unknown): asserts value is For
 
 /** @param {unknown} value @returns {asserts value is EvidenceKindEntry[]} */
 function requireForwardReviewEvidence(value: unknown): asserts value is EvidenceKindEntry[] {
-  if (!hasEvidenceKinds(value, ['assurance', 'correctness', 'security']))
-    fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward review bindings are invalid.');
+  boundaryRequireForwardReviewEvidence(value, fail);
 }
 
 /** @param {unknown} value @returns {asserts value is ActiveRuntimeSelectorRecord} */
@@ -752,14 +727,7 @@ export function repairAuthority(
   )
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair authority is invalid.');
 
-  if (
-    !isEvidenceKindArray(authorization.evidence) ||
-    authorization.evidence.length !== 3 ||
-    authorization.evidence
-      .map((entry) => entry.kind)
-      .sort()
-      .join(',') !== 'assurance,correctness,security'
-  )
+  if (!boundaryHasEvidenceKinds(authorization.evidence, ['assurance', 'correctness', 'security']))
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair review bindings are invalid.');
   const evidencePaths = new Set();
 

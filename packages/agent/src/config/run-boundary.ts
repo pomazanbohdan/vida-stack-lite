@@ -320,3 +320,77 @@ export function requireSelectorRecord(value: unknown, fail: RunFail): Record<str
 
   return value;
 }
+
+/**
+ * Evidence-kind entry boundary for bin/run.ts (anti-slop campaign B-E12).
+ * The legacy cluster gated each evidence-kind entry with isEvidenceKindEntry -
+ * the isRecord gate then the string-kind check - and isEvidenceKindArray
+ * rejected any array holding an entry that failed that gate. hasEvidenceKinds
+ * required the array length to equal the expected kind count and the sorted
+ * comma-joined entry kinds to equal the sorted expected kinds: the legacy
+ * sorted-join comparison, so the kinds must match the expected multiset
+ * exactly, duplicates included. The require gate rejected the fixed
+ * forward-review kind set with the injected caller fail.
+ *
+ * Schema decision: no owner schema owns this shape (schemas/ carries no
+ * evidence-kind entry schema, and the sorted-kind multiset equality is not
+ * expressible in plain JSON Schema identically to the sorted-join
+ * comparison), so the guards stay code-only per the B-E9/B-E4g/B-E11
+ * precedent and no mirror schema is authored. The legacy bin inline repair
+ * review check - array gate, length 3, sorted-kinds join - was byte-identical
+ * to hasEvidenceKinds with the same kind set and migrated onto it. The
+ * legacy isEvidenceKindEntry and isEvidenceKindArray helpers are kept here
+ * verbatim as the internal guard chain because src owns no byte-identical
+ * exported array-entry helper (B-E4b/B-E9/B-E10/B-E11 precedent).
+ */
+
+/** The evidence-kind entry shape enforced by isEvidenceKindEntry. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts type: the Record<string, unknown> base keeps the legacy index-access surface while the named field carries the value contract; the kind-string gate is owned by isEvidenceKindEntry (the boundary predicate).
+export type EvidenceKindEntry = Record<string, unknown> & { kind: string };
+
+/** Legacy isEvidenceKindEntry: the record gate then the string-kind gate. */
+function isEvidenceKindEntry(value: unknown): value is EvidenceKindEntry {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+  return isRecord(value) && typeof value.kind === 'string';
+}
+
+/** Legacy isEvidenceKindArray: the array gate then the per-entry gate; the legacy isUnknownArray is Array.isArray. */
+function isEvidenceKindArray(value: unknown): value is EvidenceKindEntry[] {
+  if (!Array.isArray(value)) return false;
+
+  for (const entry of value) if (!isEvidenceKindEntry(entry)) return false;
+
+  return true;
+}
+
+/**
+ * Legacy hasEvidenceKinds: the array gate with the exact length, then the
+ * sorted comma-joined kinds comparison, kept inline because src owns no
+ * byte-identical exported helper (B-E4b precedent).
+ */
+export function hasEvidenceKinds(value: unknown, expected: readonly string[]): value is EvidenceKindEntry[] {
+  if (!isEvidenceKindArray(value) || value.length !== expected.length) return false;
+
+  return (
+    value
+      .map((entry) => entry.kind)
+      .sort()
+      .join(',') === [...expected].sort().join(',')
+  );
+}
+
+/**
+ * Legacy requireForwardReviewEvidence: the predicate gate with the injected
+ * caller fail, preserving the exact error class, code, and message for the
+ * forward-review kind set. The return type is void rather than an assertion
+ * signature because the bin wrapper calls it through a dynamic-import
+ * binding, which TypeScript rejects for assertion calls without a per-name
+ * explicit annotation (TS2775); the bin wrapper re-establishes the local
+ * asserts contract. The narrowing is sound because the injected fail returns
+ * never, so a normal return proves the value passed the predicate.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the value arrives unvalidated from caller data; the predicate gate validates before use.
+export function requireForwardReviewEvidence(value: unknown, fail: RunFail): void {
+  if (!hasEvidenceKinds(value, ['assurance', 'correctness', 'security']))
+    fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward review bindings are invalid.');
+}
