@@ -24,6 +24,7 @@ import {
   validateRuntimeConfigRepairTargetBytes,
 } from '../src/config/runtime-config.ts';
 import { loadProjectSetContext } from '../src/config/project-context.ts';
+import { parseRuntimeRebindReceipt } from '../src/config/runtime-config-rebind-boundary.ts';
 import { repositoryReadOnlyObservation, requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { HostStateStore } from '../src/host-state.ts';
 import { queryWorkspaceRowUnknown, queryWorkspaceRowsUnknown } from '../src/config/workspace-database.ts';
@@ -1232,36 +1233,10 @@ function originalContextEntryPair(
   return { entry, selected };
 }
 
-function captureInitializationReceiptSchema() {
-  const bytes = readRuntimePackageResourceBytes(
-    runtimePackageAccess(),
-    'schemas/runtime-initialization.v1.schema.json',
-    'initialization schema',
-  );
-
-  const schemaValue = parseJsonUnknown(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
-  requireRebind(isPlainRecord(schemaValue), 'initialization schema must be a JSON object');
-  const schema = /** @type {import('ajv/dist/2020.js').AnySchemaObject} */ (schemaValue);
-  const validate = new Ajv2020({ strict: true, allErrors: true }).compile<RebindInitializationReceipt>(schema);
-
-  return { digest: sha(bytes), validate };
-}
-
-function parseInitializationReceipt(
-  text: string,
-  capturedSchema?: ReturnType<typeof captureInitializationReceiptSchema>,
-) {
-  const value = parseJsonUnknown(text);
-  const schema = capturedSchema ?? captureInitializationReceiptSchema();
-  requireRebind(schema.validate(value), 'initialization receipt schema invalid');
-
-  return { value, schema };
-}
-
 function readReceipt(access: RebindSafeRepositoryAccess) {
   const bytes = access.readBytes(receiptPath, 'initialization receipt');
 
-  return { bytes, ...parseInitializationReceipt(bytes.toString('utf8')) };
+  return { bytes, ...parseRuntimeRebindReceipt(bytes.toString('utf8')) };
 }
 
 function sameIdentity(root: string, config: RebindAgentRuntimeConfig, receipt: RebindInitializationReceipt) {
@@ -3556,7 +3531,7 @@ export function readAppliedRuntimeConfigRebind(root: string, config: RebindAgent
       receipt.bytes.equals(
         Buffer.from(
           json({
-            ...parseInitializationReceipt(plan.baseline_receipt).value,
+            ...parseRuntimeRebindReceipt(plan.baseline_receipt).value,
             config_digest: plan.target_config_digest,
           }),
         ),
@@ -4327,7 +4302,7 @@ async function closedSourceDeliveryTransition({
     baseline = validateRuntimeConfigRepairTargetBytes(Buffer.from(plan.baseline_yaml), root),
     target = targetConfig({ readBytes: () => Buffer.from(plan.target_yaml) }, root, baseline, configPath).config,
     nextReceipt = json({
-      ...parseInitializationReceipt(plan.baseline_receipt).value,
+      ...parseRuntimeRebindReceipt(plan.baseline_receipt).value,
       config_digest: plan.target_config_digest,
     });
 
@@ -4480,7 +4455,7 @@ function exactContext(
   const old = validateRuntimeConfigRepairTargetBytes(baselineYaml, root);
   const target = targetConfig({ readBytes: () => targetYaml }, root, old, configPath, true).config;
   const receipt = readReceipt(access);
-  const baselineReceipt = parseInitializationReceipt(plan.baseline_receipt, receipt.schema).value;
+  const baselineReceipt = parseRuntimeRebindReceipt(plan.baseline_receipt, receipt.schema).value;
   sameIdentity(root, old, baselineReceipt);
   sameIdentity(root, target, receipt.value);
   const binding = runtimeBinding(access, old, true);
