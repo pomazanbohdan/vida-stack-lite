@@ -38,6 +38,7 @@ import {
   cliTemporaryRoot,
   isCliChildLaunch,
   isCliPreparedBinding,
+  isNonEmptyStringArray,
   isSpawnSyncCallable,
   isSpawnSyncResult,
   issueCliInputRoles,
@@ -1693,11 +1694,7 @@ export function cliCoverageChildMaps(
 
       assert.equal(help.schema, 'VidaAgentCommandResult/v1');
       assert.equal(help.status, 'help');
-      assert.ok(
-        Array.isArray(help.commands) &&
-          help.commands.length > 0 &&
-          help.commands.every((command) => typeof command === 'string'),
-      );
+      assert.ok(isNonEmptyStringArray(help.commands));
       parseCliCommandResult(help);
     } else if (subject.source === 'bin/run.ts' && subject.role === 'run-help') {
       assert.equal(stderr.length, 0);

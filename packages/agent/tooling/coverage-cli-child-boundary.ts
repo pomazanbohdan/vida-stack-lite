@@ -321,6 +321,20 @@ export function isStringArray(value: unknown): value is string[] {
 }
 
 /**
+ * Non-empty string-array predicate migrated verbatim from the residual
+ * help-branch assert in cliCoverageChildMaps in
+ * tooling/coverage-cli-child.ts (B-E17o): an array whose length is greater
+ * than zero and whose every entry is a string. Pure predicate, no message;
+ * the help-branch consumer keeps its messageless assert.ok position and
+ * default rejection message, and parseCliCommandResult stays after the gate
+ * per the B-E7 ordering fix.
+ */
+export function isNonEmptyStringArray(value: unknown): value is string[] {
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof -- the legacy help-commands gate is inherently open-ended: callers pass the unparsed commands member and this gate establishes the non-empty string-array contract before use.
+  return Array.isArray(value) && value.length > 0 && value.every((entry: unknown) => typeof entry === 'string');
+}
+
+/**
  * Checked string-array validator for spawn argv values, migrated verbatim
  * from the residual guard cluster in tooling/coverage-cli-child.ts (B-E16):
  * throws the legacy fixed messages in legacy order (non-array first, then
