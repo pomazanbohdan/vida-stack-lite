@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-runtime.invalid/schemas/local-release-assurance.v1.schema.json",
+  "title": "Local release assurance record",
+  "description": "Owner schema for the assurance.json record consumed by the native-delivery-evidence repair. Mirrors the legacy guard chain exactly: the exact key set first, then the record discriminator and the sealed_fingerprint/reviews field types. scope_path, clear_work_id, repository_id and project_id are presence-only in the legacy guard and stay unconstrained here; the operation_id/sealed_fingerprint equality stays with the runtime consumer.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "operation_id",
+    "sealed_fingerprint",
+    "scope_path",
+    "clear_work_id",
+    "repository_id",
+    "project_id",
+    "reviews"
+  ],
+  "properties": {
+    "schema": { "const": "VidaLocalReleaseAssurance/v1" },
+    "operation_id": { "type": "string" },
+    "sealed_fingerprint": { "type": "string" },
+    "scope_path": true,
+    "clear_work_id": true,
+    "repository_id": true,
+    "project_id": true,
+    "reviews": { "type": "array" }
+  }
+}

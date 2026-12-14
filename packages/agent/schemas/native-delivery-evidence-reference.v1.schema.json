@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-runtime.invalid/schemas/native-delivery-evidence-reference.v1.schema.json",
+  "title": "Native delivery evidence closure references",
+  "description": "Owner schemas for the reference-walker domain gates consumed by the native-delivery-evidence repair closure walk. jsonString/jsonContainer mirror the legacy string and container checks on parsed JSON values; tarballFilename mirrors the tarball name gate; documentWithOperationId, documentWithPath and packEntryWithFilename mirror the legacy record-plus-field gates used to skip non-conforming walker entries silently; standaloneInput mirrors the legacy standalone-input key gate and field gate (key errors map to the fields message, field errors to the standalone-input message), with the legacy safe-integer byte bound expressed as an integer bounded by zero and MAX_SAFE_INTEGER.",
+  "$defs": {
+    "jsonString": { "type": "string" },
+    "jsonObject": { "type": "object" },
+    "jsonContainer": {
+      "anyOf": [{ "type": "object" }, { "type": "array" }]
+    },
+    "tarballFilename": { "type": "string", "pattern": "^[\\w.-]+\\.tgz$" },
+    "documentWithOperationId": {
+      "type": "object",
+      "required": ["operation_id"],
+      "properties": {
+        "operation_id": { "type": "string" }
+      }
+    },
+    "documentWithPath": {
+      "type": "object",
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string" }
+      }
+    },
+    "packEntryWithFilename": {
+      "type": "object",
+      "required": ["filename"],
+      "properties": {
+        "filename": { "type": "string" }
+      }
+    },
+    "standaloneInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "bytes", "sha256"],
+      "properties": {
+        "path": { "type": "string" },
+        "bytes": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    }
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-runtime.invalid/schemas/native-delivery-evidence-repair-plan.v1.schema.json",
+  "title": "Native delivery evidence repair plan",
+  "description": "Owner schemas for plan.json consumed by the native-delivery-evidence repair. The unseal definition merges the legacy exact key-set gate and the seal gate: key errors map to the fields message, the schema discriminator and the digest field type map to the seal message, and the digest recomputation stays with the runtime consumer. The identity definition mirrors the legacy header gate and the beforeimage inventory gate (array length exactly three, items record-shaped with a string path); the runtime equality against the operation, the operation-id pattern check, the actor length cap and the joined-path comparison stay with the runtime consumer because they depend on runtime values. The actor definition mirrors the legacy actor field gate: a string containing at least one non-whitespace character; the length cap stays with the runtime consumer because the legacy check counts UTF-16 code units, which JSON Schema maxLength (code points) cannot mirror exactly.",
+  "$defs": {
+    "unseal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "operation_id",
+        "version",
+        "actor",
+        "release_before",
+        "source_before",
+        "closure",
+        "beforeimages",
+        "digest"
+      ],
+      "properties": {
+        "schema": { "const": "NativeDeliveryEvidenceRepairPlan/v1" },
+        "operation_id": true,
+        "version": true,
+        "actor": true,
+        "release_before": true,
+        "source_before": true,
+        "closure": true,
+        "beforeimages": true,
+        "digest": { "type": "string" }
+      }
+    },
+    "identity": {
+      "type": "object",
+      "required": ["operation_id", "version", "source_before", "actor", "beforeimages"],
+      "properties": {
+        "operation_id": { "type": "string" },
+        "version": { "type": "string" },
+        "source_before": { "type": "string" },
+        "actor": { "type": "string", "pattern": "\\S" },
+        "beforeimages": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "required": ["path"],
+            "properties": {
+              "path": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "actor": {
+      "type": "string",
+      "pattern": "\\S"
+    }
+  }
+}

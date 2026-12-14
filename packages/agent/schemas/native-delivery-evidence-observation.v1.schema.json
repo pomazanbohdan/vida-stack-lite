@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-runtime.invalid/schemas/native-delivery-evidence-observation.v1.schema.json",
+  "title": "Native delivery evidence observations and closure inventory",
+  "description": "Owner schemas for the dependency-closure inventory consumed by the native-delivery-evidence repair. The fileObservationFields definition merges the legacy record gate ('native evidence file observation invalid') and the exact key-set gate ('native evidence repair fields differ'); copy is optional exactly because the legacy key gate required it only when present on the input. The full path rule stays with the runtime releaseRelative owner, invoked by the consumer between the key gate and the kind gate, so the consumer keeps that check order. fileKind mirrors the kind/exists gate; fileAbsentImage and filePresentHash mirror the two exists-branch gates; the present branch's identity validation stays with the runtime parseReleaseFileIdentity owner, invoked before the hash gate. directoryFields merges the legacy exact key-set gate and the kind/exists/members gate. closureFields mirrors the legacy closure gates with the consumer mapping key errors first, then the source-binding gate, then the inventory gate.",
+  "$defs": {
+    "fileObservationFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "kind", "exists", "identity", "sha256"],
+      "properties": {
+        "path": true,
+        "kind": true,
+        "exists": true,
+        "identity": true,
+        "sha256": true,
+        "copy": true
+      }
+    },
+    "fileKind": {
+      "type": "object",
+      "required": ["kind", "exists"],
+      "properties": {
+        "kind": { "const": "file" },
+        "exists": { "type": "boolean" }
+      }
+    },
+    "fileAbsentImage": {
+      "if": {
+        "type": "object",
+        "properties": { "exists": { "const": false } },
+        "required": ["exists"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "identity": { "type": "null" },
+          "sha256": { "type": "null" },
+          "copy": { "type": "null" }
+        },
+        "required": ["identity", "sha256"]
+      }
+    },
+    "filePresentHash": {
+      "type": "object",
+      "required": ["sha256"],
+      "properties": {
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    },
+    "directoryObservationFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "kind", "exists", "identity", "members"],
+      "properties": {
+        "path": true,
+        "kind": { "const": "directory" },
+        "exists": { "const": true },
+        "identity": true,
+        "members": { "type": "array" }
+      }
+    },
+    "closureFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_binding", "source_observations", "files", "directories"],
+      "properties": {
+        "source_binding": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "source_observations": { "type": "array" },
+        "files": { "type": "array" },
+        "directories": { "type": "array" }
+      }
+    }
+  }
+}

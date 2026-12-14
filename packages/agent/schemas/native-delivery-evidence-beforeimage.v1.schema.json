@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-runtime.invalid/schemas/native-delivery-evidence-beforeimage.v1.schema.json",
+  "title": "Native delivery evidence repair beforeimage",
+  "description": "Owner schema for one beforeimages item in plan.json. Every legacy gate in assertBeforeimage and assertPresentBeforeimage threw the single message 'native evidence beforeimage differs', so the schema owns the whole gate set and the consumer maps every error class to that message: the exact six-key set, the file kind and boolean exists gate, the present-branch identity/tuple/hex64/copy field shapes, and the absent-branch null triple. The legacy present-branch finite-number check on identity parts is dead for parsed JSON input (JSON numbers are always finite); the identity parts' runtime custody-path equality against the expected before-image path stays with the runtime consumer.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["path", "kind", "exists", "identity", "sha256", "copy"],
+  "properties": {
+    "path": true,
+    "kind": { "const": "file" },
+    "exists": { "type": "boolean" },
+    "identity": true,
+    "sha256": true,
+    "copy": true
+  },
+  "if": {
+    "properties": { "exists": { "const": true } },
+    "required": ["exists"]
+  },
+  "then": {
+    "properties": {
+      "identity": {
+        "type": "array",
+        "items": { "type": "number" },
+        "minItems": 5,
+        "maxItems": 5
+      },
+      "copy": { "type": "string" },
+      "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+    }
+  },
+  "else": {
+    "properties": {
+      "identity": { "type": "null" },
+      "sha256": { "type": "null" },
+      "copy": { "type": "null" }
+    }
+  }
+}

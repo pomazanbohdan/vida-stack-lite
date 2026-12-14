@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-runtime.invalid/schemas/native-delivery-evidence-release-beforeimage.v1.schema.json",
+  "title": "Native delivery evidence repair release beforeimage",
+  "description": "Owner schema for plan.json's release_before record. Every legacy gate in assertReleaseBeforeimage threw the single message 'native evidence repair release beforeimage invalid', so the schema owns the whole gate set and the consumer maps every error class to that message: the pending record gate, the exact six-key set with string field types, and the pending record's exact two-key set with string field types.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["operation_id", "version", "status", "source_binding", "tarball_sha256", "pending"],
+  "properties": {
+    "operation_id": { "type": "string" },
+    "version": { "type": "string" },
+    "status": { "type": "string" },
+    "source_binding": { "type": "string" },
+    "tarball_sha256": { "type": "string" },
+    "pending": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["operation_id", "version"],
+      "properties": {
+        "operation_id": { "type": "string" },
+        "version": { "type": "string" }
+      }
+    }
+  }
+}

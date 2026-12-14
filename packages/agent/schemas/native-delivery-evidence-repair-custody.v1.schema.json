@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-runtime.invalid/schemas/native-delivery-evidence-repair-custody.v1.schema.json",
+  "title": "Native delivery evidence repair custody seal",
+  "description": "Owner schemas for the custody seal consumed by the native-delivery-evidence repair. The unseal definition merges the legacy exact key-set gate and the seal gate: key errors map to the fields message, the schema discriminator and the digest field type map to the seal message, and the digest recomputation stays with the runtime consumer. The identity definition mirrors the legacy custody gate field types and the beforeimages array gate; the equality against the runtime operation/plan digest and the serialized-beforeimage comparison stay with the runtime consumer.",
+  "$defs": {
+    "unseal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "operation_id", "plan_digest", "beforeimages", "digest"],
+      "properties": {
+        "schema": { "const": "NativeDeliveryEvidenceRepairCustody/v1" },
+        "operation_id": true,
+        "plan_digest": true,
+        "beforeimages": true,
+        "digest": { "type": "string" }
+      }
+    },
+    "identity": {
+      "type": "object",
+      "required": ["operation_id", "plan_digest", "beforeimages"],
+      "properties": {
+        "operation_id": { "type": "string" },
+        "plan_digest": { "type": "string" },
+        "beforeimages": { "type": "array" }
+      }
+    }
+  }
+}

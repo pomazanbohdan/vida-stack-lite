@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-runtime.invalid/schemas/local-release-tests.v1.schema.json",
+  "title": "Local release tests record",
+  "description": "Owner schemas for the tests.json record consumed by the native-delivery-evidence repair. The record definition mirrors the legacy guard chain exactly: exact key set first, then the record discriminator, operation/version field types and the tests array gate. The runtime consumer keeps the operation_id/version equality, the three-lane length gate and the per-entry lane checks. The entry definition mirrors the legacy two-require chain (entry field gate, then input-set gate); the lane definition mirrors the per-entry lane field gate. The consumer maps the entry schema's error classes in the legacy order: key errors first, then entry field errors, then input-set errors.",
+  "$defs": {
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "operation_id", "version", "tests"],
+      "properties": {
+        "schema": { "const": "VidaLocalReleaseTests/v1" },
+        "operation_id": { "type": "string" },
+        "version": { "type": "string" },
+        "tests": { "type": "array" }
+      }
+    },
+    "lane": {
+      "type": "object",
+      "required": ["lane"],
+      "properties": {
+        "lane": { "type": "string" }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lane", "path", "inputs", "input_binding", "sha256"],
+      "properties": {
+        "lane": { "type": "string" },
+        "path": { "type": "string" },
+        "inputs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "input_binding": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    }
+  }
+}

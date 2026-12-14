@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-runtime.invalid/schemas/native-delivery-evidence-repair-state.v1.schema.json",
+  "title": "Native delivery evidence repair state",
+  "description": "Owner schemas for state.json consumed by the native-delivery-evidence repair. The unseal definition merges the legacy exact key-set gate and the seal gate: key errors map to the fields message, the schema discriminator and the digest field type map to the seal message, and the digest recomputation stays with the runtime consumer. The phase definition mirrors the legacy identity gate field types; the equality against the runtime operation/plan digest and the phase-name membership stay with the runtime consumer.",
+  "$defs": {
+    "unseal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "operation_id", "plan_digest", "phase", "digest"],
+      "properties": {
+        "schema": { "const": "NativeDeliveryEvidenceRepairState/v1" },
+        "operation_id": true,
+        "plan_digest": true,
+        "phase": true,
+        "digest": { "type": "string" }
+      }
+    },
+    "phase": {
+      "type": "object",
+      "required": ["operation_id", "plan_digest", "phase"],
+      "properties": {
+        "operation_id": { "type": "string" },
+        "plan_digest": { "type": "string" },
+        "phase": { "type": "string" }
+      }
+    }
+  }
+}

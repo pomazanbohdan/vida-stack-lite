@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-runtime.invalid/schemas/local-release-source-seal.v1.schema.json",
+  "title": "Local release source seal",
+  "description": "Owner schema for source-seal.json consumed by the native-delivery-evidence repair. The keys definition mirrors the legacy exact key-set gate. The binding definition mirrors the legacy identity field-type gate and the entry-shape gate; both legacy gates threw the caller's single message, so the consumer maps every binding error class to that message. Entry items stay lenient about additional keys because the legacy guard only required isRecord plus the path/sha256 field types. The non-empty entry count (stale-seal path only), the identity equality against the runtime values, the digest recomputation and the current-binding check stay with the runtime consumer.",
+  "$defs": {
+    "keys": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation_id",
+        "version",
+        "source_binding",
+        "entries",
+        "tarball_sha256",
+        "sealed_fingerprint"
+      ],
+      "properties": {
+        "operation_id": true,
+        "version": true,
+        "source_binding": true,
+        "entries": true,
+        "tarball_sha256": true,
+        "sealed_fingerprint": true
+      }
+    },
+    "binding": {
+      "type": "object",
+      "required": [
+        "operation_id",
+        "version",
+        "source_binding",
+        "entries",
+        "tarball_sha256",
+        "sealed_fingerprint"
+      ],
+      "properties": {
+        "operation_id": { "type": "string" },
+        "version": { "type": "string" },
+        "source_binding": { "type": "string" },
+        "tarball_sha256": { "type": "string" },
+        "sealed_fingerprint": { "type": "string" },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "sha256"],
+            "properties": {
+              "path": { "type": "string" },
+              "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

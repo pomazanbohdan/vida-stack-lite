@@ -28,6 +28,39 @@ import {
 } from './local-release-artifacts.ts';
 import { verifyForwardReviewSet } from './forward-review-proof.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import {
+  assertLocalReleaseAssurance,
+  assertLocalReleaseTestEntry,
+  assertLocalReleaseTestLane,
+  assertLocalReleaseTestsRecord,
+  assertNativeDeliveryEvidenceBeforeimage,
+  assertNativeDeliveryEvidenceClosureFields,
+  assertNativeDeliveryEvidenceDirectoryObservationFields,
+  assertNativeDeliveryEvidenceFileObservationAbsentImage,
+  assertNativeDeliveryEvidenceFileObservationFields,
+  assertNativeDeliveryEvidenceFileObservationKind,
+  assertNativeDeliveryEvidenceFileObservationPresentHash,
+  assertNativeDeliveryEvidenceReleaseBeforeimage,
+  type ReleaseBeforeimage,
+  assertNativeDeliveryEvidenceRepairActor,
+  assertNativeDeliveryEvidenceRepairCustodyIdentity,
+  assertNativeDeliveryEvidenceRepairCustodyUnseal,
+  assertNativeDeliveryEvidenceRepairPlanIdentity,
+  assertNativeDeliveryEvidenceRepairPlanUnseal,
+  assertNativeDeliveryEvidenceRepairStatePhase,
+  assertNativeDeliveryEvidenceRepairStateUnseal,
+  assertNativeDeliveryEvidenceStandaloneInput,
+  assertPackageManifestIdentity,
+  assertReleaseBindingFields,
+  assertSourceSealBinding,
+  assertSourceSealKeys,
+  isDocumentWithPath,
+  isNativeEvidenceJsonContainer,
+  isNativeEvidenceJsonString,
+  isNativeEvidenceJsonValue,
+  isPackEntryWithFilename,
+  isTarballFilename,
+} from '../src/config/native-delivery-evidence-boundary.ts';
 
 type ReleaseState = import('./local-release-artifacts.ts').ReleaseState;
 
@@ -47,9 +80,10 @@ type DirectoryObservation = {
   members: string[];
 };
 
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- raw parsed-JSON record shape; boundary schemas gate each field at parse time.
 type JsonRecord = Record<string, unknown>;
 
-type PackEntry = { filename: string; files: Array<{ path: string; size: number }> } & Record<string, unknown>;
+type PackEntry = { filename: string; files: Array<{ path: string; size: number }> };
 
 type ReleaseRecord = ReleaseState & { pack_metadata: [PackEntry]; source_binding: string; tarball_sha256: string };
 
@@ -60,26 +94,29 @@ type DependencyClosure = {
   directories: DirectoryObservation[];
 };
 
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- repair-plan record view; boundary schema gates fields at loadPlan.
 type RepairPlan = JsonRecord & {
   operation_id: string;
   version: string;
   actor: string;
-  release_before: JsonRecord;
+  release_before: ReleaseBeforeimage;
   source_before: string;
   closure: DependencyClosure;
   beforeimages: FileObservation[];
   digest: string;
 };
 
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- source-seal record view; boundary schema gates fields at validateSeal.
 type SourceSeal = JsonRecord & {
   operation_id: string;
   version: string;
   source_binding: string;
   tarball_sha256: string;
   sealed_fingerprint: string;
-  entries: Array<{ path: string; sha256: string }>;
+  entries: ReadonlyArray<{ path: string; sha256: string }>;
 };
 
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- repair-state record view; boundary schema gates fields at phase.
 type RepairState = JsonRecord & { operation_id: string; plan_digest: string; phase: string; digest: string };
 
 const base = (op: string): string => '.agent/work/agent-local-release/' + op;
@@ -132,30 +169,12 @@ function identity(stat: import('node:fs').Stats | null | undefined): FileIdentit
 
 const sealed = <T extends object>(body: T): T & { digest: string } => ({ ...body, digest: sha(json(body)) });
 
-function keys(value: unknown, expected: readonly string[]): asserts value is JsonRecord {
-  require(value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    Object.keys(value).sort().join() === expected.slice().sort().join(), 'native evidence repair fields differ');
-}
-
 type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
-
-function isJsonValue(value: unknown): value is JsonValue {
-  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
-    return true;
-
-  if (Array.isArray(value)) return value.every((item) => isJsonValue(item));
-
-  if (isRecord(value)) return Object.values(value).every((item) => isJsonValue(item));
-
-  return false;
-}
 
 function object(root: string, relative: string): JsonValue {
   const value: unknown = JSON.parse(read(root, relative).toString('utf8'));
 
-  if (!isJsonValue(value)) throw new Error('native evidence repair JSON value invalid');
+  if (!isNativeEvidenceJsonValue(value)) throw new Error('native evidence repair JSON value invalid');
 
   return value;
 }
@@ -219,10 +238,11 @@ function hasUnsafeReferenceCharacter(value: string) {
 function addRef(
   root: string,
   enqueue: (relative: string, validatePath?: boolean) => void,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
   value: unknown,
   packageRelative: boolean = false,
 ) {
-  require(typeof value === 'string' &&
+  require(isNativeEvidenceJsonString(value) &&
     value.length > 0 &&
     value.length <= 1024 &&
     !value.includes('\\') &&
@@ -235,18 +255,13 @@ function addRef(
 function addStandaloneInputs(
   root: string,
   enqueue: (relative: string, validatePath?: boolean) => void,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
   inputs: unknown,
 ) {
   require(Array.isArray(inputs), 'native evidence standalone inputs invalid');
 
   for (const input of inputs) {
-    keys(input, ['path', 'bytes', 'sha256']);
-    require(typeof input.path === 'string' &&
-      typeof input.bytes === 'number' &&
-      Number.isSafeInteger(input.bytes) &&
-      input.bytes >= 0 &&
-      typeof input.sha256 === 'string' &&
-      /^[a-f0-9]{64}$/.test(input.sha256), 'native evidence standalone input invalid');
+    assertNativeDeliveryEvidenceStandaloneInput(input);
     addRef(root, enqueue, input.path, true);
   }
 }
@@ -255,6 +270,7 @@ function addInputReferences(
   root: string,
   enqueue: (relative: string, validatePath?: boolean) => void,
   key: string,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
   child: unknown,
   packageRelative: boolean,
   standaloneBuild: boolean,
@@ -270,12 +286,13 @@ function addFilenameReference(
   root: string,
   enqueue: (relative: string, validatePath?: boolean) => void,
   key: string,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
   child: unknown,
   value: JsonRecord,
 ) {
-  if (key !== 'filename' || typeof child !== 'string' || !/^[\w.-]+\.tgz$/.test(child)) return false;
+  if (key !== 'filename' || !isTarballFilename(child)) return false;
 
-  if (typeof value.operation_id === 'string')
+  if (isNativeEvidenceJsonString(value.operation_id))
     addRef(root, enqueue, '.tmp/releases/' + value.operation_id + '/' + child);
 
   return true;
@@ -285,13 +302,13 @@ function addEntryReferences(
   root: string,
   enqueue: (relative: string, validatePath?: boolean) => void,
   key: string,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
   child: unknown,
   packageRelative: boolean,
 ) {
   if (key !== 'entries' || !Array.isArray(child)) return false;
 
-  for (const entry of child)
-    if (isRecord(entry) && typeof entry.path === 'string') addRef(root, enqueue, entry.path, packageRelative);
+  for (const entry of child) if (isDocumentWithPath(entry)) addRef(root, enqueue, entry.path, packageRelative);
 
   return true;
 }
@@ -300,22 +317,24 @@ function addStructuredReference(
   root: string,
   enqueue: (relative: string, validatePath?: boolean) => void,
   key: string,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
   child: unknown,
   value: JsonRecord,
   packageRelative: boolean,
   standaloneBuild: boolean,
 ) {
-  if (pathFields.has(key) && typeof child === 'string') addRef(root, enqueue, child, packageRelative);
+  if (pathFields.has(key) && isNativeEvidenceJsonString(child)) addRef(root, enqueue, child, packageRelative);
   else if (addInputReferences(root, enqueue, key, child, packageRelative, standaloneBuild)) return;
   else if (addFilenameReference(root, enqueue, key, child, value)) return;
   else if (addEntryReferences(root, enqueue, key, child, packageRelative)) return;
-  else if (child && typeof child === 'object')
+  else if (isNativeEvidenceJsonContainer(child))
     references(root, enqueue, child, packageRelative || key === 'pack_metadata');
 }
 
 function references(
   root: string,
   enqueue: (relative: string, validatePath?: boolean) => void,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
   value: unknown,
   packageRelative: boolean = false,
 ) {
@@ -347,10 +366,10 @@ function seedClosureReferences(
   require(isRecord(releaseValue) && Array.isArray(releaseValue.pack_metadata), 'release metadata invalid');
 
   for (const raw of releaseValue.pack_metadata)
-    if (isRecord(raw) && typeof raw.filename === 'string') enqueue('.tmp/releases/' + operation + '/' + raw.filename);
+    if (isPackEntryWithFilename(raw)) enqueue('.tmp/releases/' + operation + '/' + raw.filename);
   require(Array.isArray(seal.entries), 'source seal entries invalid');
 
-  for (const raw of seal.entries) if (isRecord(raw) && typeof raw.path === 'string') addRef(root, enqueue, raw.path);
+  for (const raw of seal.entries) if (isDocumentWithPath(raw)) addRef(root, enqueue, raw.path);
   const current = releaseSourceBinding(root, true, sourcePass);
 
   for (const entry of current.entries) addRef(root, enqueue, entry.path);
@@ -637,17 +656,15 @@ function eligible(root: string, operation: string) {
   require(releaseIdPattern.test(operation), 'operation invalid');
   releasePath(root, 'packages/agent/package.json');
   const manifestValue = object(root, 'packages/agent/package.json');
-  require(isRecord(manifestValue) &&
-    typeof manifestValue.name === 'string' &&
-    typeof manifestValue.version === 'string', 'package manifest invalid');
+  require(isRecord(manifestValue), 'package manifest invalid');
   const manifest = manifestValue;
+  assertPackageManifestIdentity(manifest);
   const rawState = releaseState(releasePath(root, base(operation) + '/release.json'));
   const rawPending = releaseState(releasePath(root, '.agent/work/agent-local-release/pending.json'));
   const state = rawState;
   const pending = rawPending;
   assertEligibleRelease(manifest, state, pending, operation);
-  require(typeof rawState.source_binding === 'string' &&
-    typeof rawState.tarball_sha256 === 'string', 'release binding fields invalid');
+  assertReleaseBindingFields(rawState);
 
   return {
     state: {
@@ -658,56 +675,6 @@ function eligible(root: string, operation: string) {
     },
     pending,
   };
-}
-
-function assertSealEntries(
-  value: JsonRecord,
-  required: boolean,
-  message: string,
-): asserts value is JsonRecord & { entries: Array<{ path: string; sha256: string }> } {
-  require(Array.isArray(value.entries) &&
-    (!required || value.entries.length > 0) &&
-    value.entries.every(
-      (entry) =>
-        isRecord(entry) &&
-        typeof entry.path === 'string' &&
-        typeof entry.sha256 === 'string' &&
-        /^[a-f0-9]{64}$/.test(entry.sha256),
-    ), message);
-}
-
-function assertSealDigests(value: JsonRecord, message: string) {
-  require(sha(JSON.stringify(value.entries)) === value.source_binding &&
-    value.sealed_fingerprint === sha(JSON.stringify([value.source_binding, value.tarball_sha256])), message);
-}
-
-function assertSealKeys(value: unknown): asserts value is JsonRecord {
-  keys(value, ['operation_id', 'version', 'source_binding', 'entries', 'tarball_sha256', 'sealed_fingerprint']);
-}
-
-function assertSealIdentity(
-  value: JsonRecord,
-  operation: string,
-  version: string,
-  sourceBinding: string,
-  tarballSha: string,
-  message: string,
-): asserts value is JsonRecord & {
-  operation_id: string;
-  version: string;
-  source_binding: string;
-  tarball_sha256: string;
-  sealed_fingerprint: string;
-} {
-  require(typeof value.operation_id === 'string' &&
-    typeof value.version === 'string' &&
-    typeof value.source_binding === 'string' &&
-    typeof value.tarball_sha256 === 'string' &&
-    typeof value.sealed_fingerprint === 'string' &&
-    value.operation_id === operation &&
-    value.version === version &&
-    value.source_binding === sourceBinding &&
-    value.tarball_sha256 === tarballSha, message);
 }
 
 function assertArchiveDigest(root: string, operation: string, state: ReleaseRecord, digest: string) {
@@ -722,11 +689,16 @@ function assertArchiveDigest(root: string, operation: string, state: ReleaseReco
 
 function validateSeal(root: string, operation: string, state: ReleaseRecord, sourcePass: RepairSourcePass): SourceSeal {
   const value: unknown = object(root, base(operation) + '/source-seal.json');
-  assertSealKeys(value);
+  assertSourceSealKeys(value);
   const invalidSeal = 'source seal does not bind the original release';
-  assertSealIdentity(value, operation, state.version, state.source_binding, state.tarball_sha256, invalidSeal);
-  assertSealEntries(value, true, invalidSeal);
-  assertSealDigests(value, invalidSeal);
+  assertSourceSealBinding(value, invalidSeal);
+  require(value.operation_id === operation &&
+    value.version === state.version &&
+    value.source_binding === state.source_binding &&
+    value.tarball_sha256 === state.tarball_sha256, invalidSeal);
+  require(value.entries.length > 0, invalidSeal);
+  require(sha(JSON.stringify(value.entries)) === value.source_binding &&
+    value.sealed_fingerprint === sha(JSON.stringify([value.source_binding, value.tarball_sha256])), invalidSeal);
   const current = releaseSourceBinding(root, true, sourcePass);
   require(value.source_binding !==
     current.source_binding, 'source seal is current; stale qualification repair is not applicable');
@@ -743,43 +715,7 @@ function validateSeal(root: string, operation: string, state: ReleaseRecord, sou
   };
 }
 
-function requiredRepairStringField(entry: unknown, key: string, message: string): string {
-  require(isRecord(entry) && typeof entry[key] === 'string', message);
-
-  return entry[key];
-}
-
-function testLane(entry: unknown): string {
-  return requiredRepairStringField(entry, 'lane', 'current local test lane invalid');
-}
-
-function observationPath(entry: unknown): string {
-  return requiredRepairStringField(entry, 'path', 'native evidence observation path invalid');
-}
-
-type TestEntry = { lane: string; path: string; inputs: string[]; input_binding: string; sha256: string };
-
-function assertTestEntry(entry: unknown): TestEntry {
-  keys(entry, ['lane', 'path', 'inputs', 'input_binding', 'sha256']);
-  require(typeof entry.lane === 'string' &&
-    typeof entry.path === 'string' &&
-    typeof entry.input_binding === 'string' &&
-    typeof entry.sha256 === 'string' &&
-    Array.isArray(entry.inputs) &&
-    entry.inputs.length > 0 &&
-    /^[a-f0-9]{64}$/.test(entry.input_binding) &&
-    /^[a-f0-9]{64}$/.test(entry.sha256), 'current local test entry invalid');
-  require(entry.inputs.every((input) => typeof input === 'string') &&
-    new Set(entry.inputs).size === entry.inputs.length, 'current local test input set invalid');
-
-  return {
-    lane: entry.lane,
-    path: entry.path,
-    inputs: entry.inputs,
-    input_binding: entry.input_binding,
-    sha256: entry.sha256,
-  };
-}
+type TestEntry = { lane: string; path: string; inputs: readonly string[]; input_binding: string; sha256: string };
 
 function assertSuccessfulTestLog(root: string, entry: TestEntry) {
   const log = read(root, entry.path);
@@ -820,17 +756,29 @@ function validateTestsFile(
 
   if (existsSync(testsFile)) {
     const tests: unknown = JSON.parse(read(root, testsPath).toString('utf8'));
-    keys(tests, ['schema', 'operation_id', 'version', 'tests']);
-    require(tests.schema === 'VidaLocalReleaseTests/v1' &&
-      tests.operation_id === operation &&
-      tests.version === state.version &&
-      Array.isArray(tests.tests), 'current local test record invalid');
+    assertLocalReleaseTestsRecord(tests);
+    require(tests.operation_id === operation && tests.version === state.version, 'current local test record invalid');
     require(tests.tests.length === 3 &&
-      tests.tests.map(testLane).sort().join() ===
-        ['release-local', 'retained-behavior', 'static'].join(), 'current local test lanes differ');
+      tests.tests
+        .map((rawLane) => {
+          assertLocalReleaseTestLane(rawLane);
+
+          return rawLane.lane;
+        })
+        .sort()
+        .join() === ['release-local', 'retained-behavior', 'static'].join(), 'current local test lanes differ');
 
     for (const rawEntry of tests.tests) {
-      const entry = assertTestEntry(rawEntry);
+      assertLocalReleaseTestEntry(rawEntry);
+
+      const entry: TestEntry = {
+        lane: rawEntry.lane,
+        path: rawEntry.path,
+        inputs: rawEntry.inputs,
+        input_binding: rawEntry.input_binding,
+        sha256: rawEntry.sha256,
+      };
+
       assertSuccessfulTestLog(root, entry);
       assertCurrentTestBinding(root, entry, current, sourcePass);
     }
@@ -839,35 +787,22 @@ function validateTestsFile(
   return existsSync(testsFile);
 }
 
-function assertCurrentAssurance(assurance: unknown, operation: string, seal: SourceSeal) {
-  keys(assurance, [
-    'schema',
-    'operation_id',
-    'sealed_fingerprint',
-    'scope_path',
-    'clear_work_id',
-    'repository_id',
-    'project_id',
-    'reviews',
-  ]);
-  require(typeof seal.sealed_fingerprint === 'string' &&
-    typeof assurance.sealed_fingerprint === 'string' &&
-    assurance.schema === 'VidaLocalReleaseAssurance/v1' &&
-    assurance.operation_id === operation &&
-    assurance.sealed_fingerprint === seal.sealed_fingerprint &&
-    Array.isArray(assurance.reviews), 'current assurance record invalid');
-
-  return { sealed_fingerprint: assurance.sealed_fingerprint, reviews: assurance.reviews };
-}
-
 function validateAssuranceFile(root: string, operation: string, seal: SourceSeal): boolean {
   const assurancePath = base(operation) + '/assurance.json';
   const assuranceFile = releasePath(root, assurancePath, true);
 
   if (existsSync(assuranceFile)) {
     const assurance: unknown = JSON.parse(read(root, assurancePath).toString('utf8'));
-    const current = assertCurrentAssurance(assurance, operation, seal);
-    verifyForwardReviewSet(root, operation, current.sealed_fingerprint, current.reviews, '.agent/release-assurance');
+    assertLocalReleaseAssurance(assurance);
+    require(assurance.operation_id === operation &&
+      assurance.sealed_fingerprint === seal.sealed_fingerprint, 'current assurance record invalid');
+    verifyForwardReviewSet(
+      root,
+      operation,
+      assurance.sealed_fingerprint,
+      assurance.reviews,
+      '.agent/release-assurance',
+    );
   }
 
   return existsSync(assuranceFile);
@@ -880,12 +815,16 @@ function validateJoinFiles(root: string, operation: string, state: ReleaseRecord
 
 function currentSeal(root: string, operation: string, state: ReleaseRecord, sourcePass: RepairSourcePass): SourceSeal {
   const value: unknown = object(root, base(operation) + '/source-seal.json');
-  assertSealKeys(value);
+  assertSourceSealKeys(value);
   const current = releaseSourceBinding(root, true, sourcePass);
   const invalidSeal = 'current source seal binding differs';
-  assertSealIdentity(value, operation, state.version, current.source_binding, state.tarball_sha256, invalidSeal);
-  assertSealEntries(value, false, invalidSeal);
-  assertSealDigests(value, invalidSeal);
+  assertSourceSealBinding(value, invalidSeal);
+  require(value.operation_id === operation &&
+    value.version === state.version &&
+    value.source_binding === current.source_binding &&
+    value.tarball_sha256 === state.tarball_sha256, invalidSeal);
+  require(sha(JSON.stringify(value.entries)) === value.source_binding &&
+    value.sealed_fingerprint === sha(JSON.stringify([value.source_binding, value.tarball_sha256])), invalidSeal);
 
   const archive = selectedTarball(
     state.pack_metadata,
@@ -906,74 +845,33 @@ function currentSeal(root: string, operation: string, state: ReleaseRecord, sour
   };
 }
 
-function unseal(
-  value: unknown,
-  schema: string,
-  fields: readonly string[],
-): JsonRecord & { schema: string; digest: string } {
-  keys(value, [...fields, 'digest']);
-  const { digest, ...body } = value;
-  require(value.schema === schema && digest === sha(json(body)), 'native evidence repair seal differs');
-
-  return { ...value, schema, digest };
-}
-
-const planFields = [
-  'schema',
-  'operation_id',
-  'version',
-  'actor',
-  'release_before',
-  'source_before',
-  'closure',
-  'beforeimages',
-];
-
-const stateFields = ['schema', 'operation_id', 'plan_digest', 'phase'];
-
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
 function parseFileObservation(value: unknown): FileObservation {
-  require(isRecord(value), 'native evidence file observation invalid');
-  const observedPath = validateFileObservationKeys(value);
-
-  return value.exists
-    ? parsePresentFileObservation(value, observedPath)
-    : parseAbsentFileObservation(value, observedPath);
-}
-
-function validateFileObservationKeys(value: JsonRecord): string {
-  const expected = ['path', 'kind', 'exists', 'identity', 'sha256'];
-  const observed: unknown = value;
-  keys(observed, Object.hasOwn(value, 'copy') ? [...expected, 'copy'] : expected);
+  assertNativeDeliveryEvidenceFileObservationFields(value);
   const observedPath = releaseRelative(value.path);
-  require(value.kind === 'file' && typeof value.exists === 'boolean', 'native evidence file kind invalid');
+  assertNativeDeliveryEvidenceFileObservationKind(value);
 
-  return observedPath;
-}
+  if (!value.exists) {
+    assertNativeDeliveryEvidenceFileObservationAbsentImage(value);
 
-function parseAbsentFileObservation(value: JsonRecord, observedPath: string): FileObservation {
-  require(value.identity === null &&
-    value.sha256 === null &&
-    (!Object.hasOwn(value, 'copy') || value.copy === null), 'absent native evidence file has an image');
+    const absent: FileObservation = {
+      path: observedPath,
+      kind: 'file',
+      exists: false,
+      identity: null,
+      sha256: null,
+    };
 
-  const result: FileObservation = {
-    path: observedPath,
-    kind: 'file',
-    exists: false,
-    identity: null,
-    sha256: null,
-  };
+    if (Object.hasOwn(value, 'copy')) Object.assign(absent, { copy: null });
 
-  if (Object.hasOwn(value, 'copy')) Object.assign(result, { copy: null });
+    return absent;
+  }
 
-  return result;
-}
-
-function parsePresentFileObservation(value: JsonRecord, observedPath: string): FileObservation {
   const observedIdentity = parseReleaseFileIdentity(value.identity);
-  require(typeof value.sha256 === 'string' && /^[a-f0-9]{64}$/.test(value.sha256), 'native evidence file hash invalid');
+  assertNativeDeliveryEvidenceFileObservationPresentHash(value);
   const copy = Object.hasOwn(value, 'copy') ? releaseRelative(value.copy) : undefined;
 
-  const result: FileObservation = {
+  const present: FileObservation = {
     path: observedPath,
     kind: 'file',
     exists: true,
@@ -981,16 +879,14 @@ function parsePresentFileObservation(value: JsonRecord, observedPath: string): F
     sha256: value.sha256,
   };
 
-  if (copy !== undefined) Object.assign(result, { copy });
+  if (copy !== undefined) Object.assign(present, { copy });
 
-  return result;
+  return present;
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
 function parseDirectoryObservation(value: unknown): DirectoryObservation {
-  keys(value, ['path', 'kind', 'exists', 'identity', 'members']);
-  require(value.kind === 'directory' &&
-    value.exists === true &&
-    Array.isArray(value.members), 'native evidence directory observation invalid');
+  assertNativeDeliveryEvidenceDirectoryObservationFields(value);
 
   const members = value.members.map((member) => {
     const name = releaseRelative(member);
@@ -1010,13 +906,9 @@ function parseDirectoryObservation(value: unknown): DirectoryObservation {
   };
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
 function parseDependencyClosure(value: unknown): DependencyClosure {
-  keys(value, ['source_binding', 'source_observations', 'files', 'directories']);
-  require(typeof value.source_binding === 'string' &&
-    /^[a-f0-9]{64}$/.test(value.source_binding), 'native evidence closure Source binding invalid');
-  require(Array.isArray(value.source_observations) &&
-    Array.isArray(value.files) &&
-    Array.isArray(value.directories), 'native evidence closure inventory invalid');
+  assertNativeDeliveryEvidenceClosureFields(value);
 
   return {
     source_binding: value.source_binding,
@@ -1034,114 +926,55 @@ function stateFile(op: string): string {
   return repair(op) + '/state.json';
 }
 
-function assertPlanHeader(value: unknown, operation: string) {
-  require(isRecord(value) &&
-    typeof value.operation_id === 'string' &&
-    typeof value.version === 'string' &&
-    typeof value.source_before === 'string' &&
-    typeof value.digest === 'string' &&
-    value.operation_id === operation &&
-    releaseIdPattern.test(operation) &&
-    typeof value.actor === 'string' &&
-    value.actor.trim() &&
-    value.actor.length <= 256, 'native evidence repair plan identity differs');
+function loadPlan(root: string, operation: string): RepairPlan {
+  const plan: unknown = object(root, planFile(operation));
+  assertNativeDeliveryEvidenceRepairPlanUnseal(plan);
+  const { digest: planSeal, ...planSealBody } = plan;
+  require(planSeal === sha(json(planSealBody)), 'native evidence repair seal differs');
 
-  return {
-    operation_id: value.operation_id,
-    version: value.version,
-    source_before: value.source_before,
-    actor: value.actor,
-    digest: value.digest,
-  };
-}
-
-function assertPresentBeforeimage(item: JsonRecord, operation: string, index: number) {
-  require(Array.isArray(item.identity) &&
-    item.identity.length === 5 &&
-    item.identity.every((part) => typeof part === 'number' && Number.isFinite(part)) &&
-    typeof item.copy === 'string' &&
-    typeof item.sha256 === 'string' &&
-    /^[a-f0-9]{64}$/.test(item.sha256) &&
-    item.copy === repair(operation) + '/custody/before-' + index + '.bin', 'native evidence beforeimage differs');
-}
-
-function assertBeforeimage(item: unknown, operation: string, index: number) {
-  keys(item, ['path', 'kind', 'exists', 'identity', 'sha256', 'copy']);
-  require(item.kind === 'file' && typeof item.exists === 'boolean', 'native evidence beforeimage differs');
-
-  if (item.exists) {
-    assertPresentBeforeimage(item, operation, index);
-
-    return;
-  }
-
-  require(item.identity === null && item.sha256 === null && item.copy === null, 'native evidence beforeimage differs');
-}
-
-function assertPlanBeforeimages(plan: JsonRecord, operation: string): FileObservation[] {
-  const beforeimages = plan.beforeimages;
-  require(Array.isArray(beforeimages) && beforeimages.length === 3, 'native evidence repair plan identity differs');
-  require(beforeimages.every(
-    (item) => isRecord(item) && typeof item.path === 'string',
-  ), 'native evidence repair plan identity differs');
-  require(beforeimages.map(observationPath).join() ===
+  assertNativeDeliveryEvidenceRepairPlanIdentity(plan);
+  require(plan.operation_id === operation &&
+    releaseIdPattern.test(operation), 'native evidence repair plan identity differs');
+  require(plan.actor.trim() && plan.actor.length <= 256, 'native evidence repair plan identity differs');
+  require(plan.beforeimages.map((item) => item.path).join() ===
     targets(operation).join(), 'native evidence repair plan identity differs');
 
-  for (const [index, item] of beforeimages.entries()) assertBeforeimage(item, operation, index);
+  for (const [index, rawItem] of plan.beforeimages.entries()) {
+    assertNativeDeliveryEvidenceBeforeimage(rawItem);
 
-  return beforeimages.map(parseFileObservation);
-}
+    if (rawItem.exists)
+      require(rawItem.copy ===
+        repair(operation) + '/custody/before-' + index + '.bin', 'native evidence beforeimage differs');
+  }
 
-function assertReleaseBeforeimage(value: unknown): JsonRecord {
-  require(isRecord(value) && isRecord(value.pending), 'native evidence repair release beforeimage invalid');
-  require(Object.keys(value).sort().join() ===
-    ['operation_id', 'version', 'status', 'source_binding', 'tarball_sha256', 'pending'].sort().join() &&
-    typeof value.operation_id === 'string' &&
-    typeof value.version === 'string' &&
-    typeof value.status === 'string' &&
-    typeof value.source_binding === 'string' &&
-    typeof value.tarball_sha256 === 'string', 'native evidence repair release beforeimage invalid');
-  require(Object.keys(value.pending).sort().join() === ['operation_id', 'version'].sort().join() &&
-    typeof value.pending.operation_id === 'string' &&
-    typeof value.pending.version === 'string', 'native evidence repair release beforeimage invalid');
-
-  return value;
-}
-
-function loadPlan(root: string, operation: string): RepairPlan {
-  const plan = unseal(object(root, planFile(operation)), 'NativeDeliveryEvidenceRepairPlan/v1', planFields);
-  const header = assertPlanHeader(plan, operation);
-  const beforeimages = assertPlanBeforeimages(plan, operation);
-  const releaseBefore = assertReleaseBeforeimage(plan.release_before);
+  const releaseBefore: unknown = plan.release_before;
+  assertNativeDeliveryEvidenceReleaseBeforeimage(releaseBefore);
 
   return {
     ...plan,
-    ...header,
+    operation_id: plan.operation_id,
+    version: plan.version,
+    source_before: plan.source_before,
+    actor: plan.actor,
     release_before: releaseBefore,
     closure: parseDependencyClosure(plan.closure),
-    beforeimages,
+    beforeimages: plan.beforeimages.map(parseFileObservation),
   };
-}
-
-function assertPhaseIdentity(
-  state: JsonRecord,
-  operation: string,
-  plan: RepairPlan,
-): asserts state is JsonRecord & { operation_id: string; plan_digest: string; phase: string } {
-  require(typeof state.operation_id === 'string' &&
-    typeof state.plan_digest === 'string' &&
-    typeof state.phase === 'string' &&
-    state.operation_id === operation &&
-    state.plan_digest === plan.digest &&
-    phaseNames.includes(state.phase), 'native evidence repair phase differs');
 }
 
 function phase(root: string, operation: string, plan: RepairPlan): RepairState | null {
   const file = releasePath(root, stateFile(operation), true);
 
   if (!existsSync(file)) return null;
-  const state = unseal(object(root, stateFile(operation)), 'NativeDeliveryEvidenceRepairState/v1', stateFields);
-  assertPhaseIdentity(state, operation, plan);
+  const state: unknown = object(root, stateFile(operation));
+  assertNativeDeliveryEvidenceRepairStateUnseal(state);
+  const { digest: stateSeal, ...stateSealBody } = state;
+  require(stateSeal === sha(json(stateSealBody)), 'native evidence repair seal differs');
+
+  assertNativeDeliveryEvidenceRepairStatePhase(state);
+  require(state.operation_id === operation &&
+    state.plan_digest === plan.digest &&
+    phaseNames.includes(state.phase), 'native evidence repair phase differs');
 
   return {
     ...state,
@@ -1184,17 +1017,17 @@ async function savePhase(
   );
 }
 
-function custodyRows(root: string, operation: string, plan: RepairPlan): JsonRecord {
+function custodyRows(root: string, operation: string, plan: RepairPlan): void {
   const file = repair(operation) + '/custody/seal.json';
+  const custody: unknown = object(root, file);
+  assertNativeDeliveryEvidenceRepairCustodyUnseal(custody);
+  const { digest: custodySeal, ...custodySealBody } = custody;
+  require(custodySeal === sha(json(custodySealBody)), 'native evidence repair seal differs');
 
-  const custody = unseal(object(root, file), 'NativeDeliveryEvidenceRepairCustody/v1', [
-    'schema',
-    'operation_id',
-    'plan_digest',
-    'beforeimages',
-  ]);
-
-  assertCustodyIdentity(custody, operation, plan);
+  assertNativeDeliveryEvidenceRepairCustodyIdentity(custody);
+  require(custody.operation_id === operation &&
+    custody.plan_digest === plan.digest &&
+    json(custody.beforeimages) === json(plan.beforeimages), 'native evidence custody differs');
 
   for (const value of custody.beforeimages) {
     const before = parseFileObservation(value);
@@ -1202,26 +1035,10 @@ function custodyRows(root: string, operation: string, plan: RepairPlan): JsonRec
     if (!before.exists) continue;
     assertCustodyBeforeimage(root, before);
   }
-
-  return custody;
-}
-
-function assertCustodyIdentity(
-  custody: JsonRecord,
-  operation: string,
-  plan: RepairPlan,
-): asserts custody is JsonRecord & { beforeimages: unknown[] } {
-  require(typeof custody.operation_id === 'string' &&
-    typeof custody.plan_digest === 'string' &&
-    custody.operation_id === operation &&
-    typeof custody.beforeimages === 'object' &&
-    Array.isArray(custody.beforeimages) &&
-    custody.plan_digest === plan.digest &&
-    json(custody.beforeimages) === json(plan.beforeimages), 'native evidence custody differs');
 }
 
 function assertCustodyBeforeimage(root: string, before: FileObservation) {
-  require(typeof before.copy === 'string', 'native evidence custody path missing');
+  require(before.copy != null, 'native evidence custody path missing');
   const current = fileObservation(root, before.copy);
   require(current.exists && current.sha256 === before.sha256, 'native evidence beforeimage custody changed');
 }
@@ -1444,7 +1261,8 @@ export async function planNativeDeliveryEvidenceRepair(
   { root, operation, actor }: { root: string; operation: string; actor: unknown },
   options: { onPhase?: ((phase: string) => void | Promise<void>) | undefined } = {},
 ): Promise<JsonRecord> {
-  require(typeof actor === 'string' && actor.trim() && actor.length <= 256, 'repair actor missing');
+  assertNativeDeliveryEvidenceRepairActor(actor);
+  require(actor.length <= 256, 'repair actor missing');
   const existing = releasePath(root, planFile(operation), true);
 
   if (existsSync(existing)) {
@@ -1614,8 +1432,8 @@ function parseRepairArguments(args: readonly string[]) {
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index];
     const value = args[index + 1];
-    require(typeof key === 'string' &&
-      typeof value === 'string' &&
+    require(key !== undefined &&
+      value !== undefined &&
       allowedOptions.includes(key) &&
       !Object.hasOwn(values, key), 'native evidence repair arguments invalid');
     values[key] = value;
@@ -1637,9 +1455,9 @@ function nativeEvidenceCommand(values: Record<string, string>) {
   const contract = reconcileCliContracts['native-delivery-evidence'];
   require(contract, 'native evidence repair command declaration missing');
   require(values['--kind'] === 'native-delivery-evidence' &&
-    typeof root === 'string' &&
-    typeof operation === 'string' &&
-    typeof mode === 'string' &&
+    root !== undefined &&
+    operation !== undefined &&
+    mode !== undefined &&
     path.isAbsolute(root) &&
     releaseIdPattern.test(operation) &&
     contract.modes.includes(mode), 'native evidence repair operation arguments invalid');
