@@ -194,12 +194,15 @@ export function requireActiveRuntimeSelectorRecord(value: unknown, fail: RunFail
  * schema exists in schemas/, and the same-byte equality is not expressible
  * in plain JSON Schema), so the guards stay code-only per the B-E9/B-E4g
  * precedent and no mirror schema is authored. The legacy helpers
- * isPreparedRelativePath, isPreparedDigest and isPreparedSize are kept here
- * verbatim as documented redundancy (B-E4b/B-E9/B-E10 precedent) because
- * bin/run.ts retains its own isPreparedDigest for the non-migrated cutover
- * guards and src owns no byte-identical exported helper; the migrated parse
- * rejects with the injected caller fail, preserving the exact error class,
- * code, and message at the migrated call sites.
+ * isPreparedRelativePath, isPreparedDigest and isPreparedSize originated
+ * here as documented redundancy (B-E4b/B-E9/B-E10 precedent) while
+ * bin/run.ts retained its own copies for the non-migrated cutover guards;
+ * B-E17 migrated those retained consumers onto the exports below and
+ * contract-deleted the bin copies, so isPreparedRelativePath and
+ * isPreparedDigest are now the exported owners and isPreparedSize stays
+ * internal to the prepared-payload guards. The migrated parse rejects with
+ * the injected caller fail, preserving the exact error class, code, and
+ * message at the migrated call sites.
  */
 
 /** The prepared payload entry shape enforced by isPreparedPayloadEntry. */
@@ -211,8 +214,12 @@ export type PreparedPayloadEntry = {
   source_path?: string;
 };
 
-/** The legacy bin isPreparedRelativePath verbatim. */
-function isPreparedRelativePath(value: unknown): value is string {
+/**
+ * The legacy bin isPreparedRelativePath verbatim, now the exported owner:
+ * B-E17 migrated the bin/run.ts retained consumers (the terminal-owner
+ * release guards) onto this export and contract-deleted the bin copies.
+ */
+export function isPreparedRelativePath(value: unknown): value is string {
   return (
     // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed payload.
     typeof value === 'string' &&
@@ -223,8 +230,12 @@ function isPreparedRelativePath(value: unknown): value is string {
   );
 }
 
-/** The legacy bin isPreparedDigest verbatim. */
-function isPreparedDigest(value: unknown): value is string {
+/**
+ * The legacy bin isPreparedDigest verbatim, now the exported owner: B-E17
+ * migrated the bin/run.ts retained consumers (the selector cutover guards)
+ * onto this export and contract-deleted the bin copies.
+ */
+export function isPreparedDigest(value: unknown): value is string {
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed payload.
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 }

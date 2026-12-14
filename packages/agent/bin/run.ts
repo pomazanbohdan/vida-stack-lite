@@ -62,6 +62,8 @@ const {
   requireRunRecord: boundaryRequireRunRecord,
   requireRunValue: boundaryRequireRunValue,
   requireRunData: boundaryRequireRunData,
+  isPreparedRelativePath: boundaryIsPreparedRelativePath,
+  isPreparedDigest: boundaryIsPreparedDigest,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -241,24 +243,6 @@ function exactStringFields<K extends string, S extends K>(
   stringFields: readonly S[],
 ): value is Record<K, unknown> & Record<S, string> {
   return exactKeys(value, keys) && stringFields.every((key) => typeof value[key] === 'string');
-}
-
-// Retained for the non-migrated CLI and cutover guards below; the migrated
-// prepared-payload guards live in src/config/run-boundary.ts (anti-slop campaign B-E11).
-/** @param {unknown} value @returns {value is string} */
-function isPreparedRelativePath(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    value.length > 0 &&
-    !value.includes('\\') &&
-    !value.startsWith('/') &&
-    value.split('/').every((part) => part !== '' && part !== '.' && part !== '..' && !part.includes(':'))
-  );
-}
-
-/** @param {unknown} value @returns {value is string} */
-function isPreparedDigest(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 }
 
 /** @param {Record<string, unknown>} parentLock @param {Record<string, unknown>} parent @returns {boolean} */
@@ -1754,25 +1738,25 @@ function activeSelector(projectRoot: string): ActiveSelectorState | null {
 
   if (forward) {
     if (
-      !isPreparedDigest(payloadManifestSha256) ||
-      !isPreparedDigest(activationDecisionSha256) ||
+      !boundaryIsPreparedDigest(payloadManifestSha256) ||
+      !boundaryIsPreparedDigest(activationDecisionSha256) ||
       selector.state_policy !== 'forward_only_preserve_work'
     )
       fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward selector is incomplete.');
     currentMutableOutput = forwardUpdateAuthority(projectRoot, selector, selectorSha, generationRoot);
   } else if (repaired) {
     if (
-      !isPreparedDigest(payloadManifestSha256) ||
+      !boundaryIsPreparedDigest(payloadManifestSha256) ||
       selector.state_policy !== 'clean_start_no_ticket_transfer' ||
-      !isPreparedDigest(activationDecisionSha256)
+      !boundaryIsPreparedDigest(activationDecisionSha256)
     )
       fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair selector is incomplete.');
     repairAuthority(projectRoot, selector, selectorSha, generationRoot);
   } else if (payloadManifestSha256 !== undefined) {
     if (
-      !isPreparedDigest(payloadManifestSha256) ||
+      !boundaryIsPreparedDigest(payloadManifestSha256) ||
       selector.state_policy !== 'clean_start_no_ticket_transfer' ||
-      !isPreparedDigest(activationDecisionSha256)
+      !boundaryIsPreparedDigest(activationDecisionSha256)
     )
       fail('GAP-VIDA-RUN-SELECTOR-001', 'Prepared selector is incomplete.');
 
@@ -6583,7 +6567,7 @@ async function releaseTerminalOwner(args: string[]) {
   const projectRoot = values['--project-root'],
     requestPath = values['--request'];
 
-  if (!projectRoot || !path.isAbsolute(projectRoot) || !requestPath || !isPreparedRelativePath(requestPath))
+  if (!projectRoot || !path.isAbsolute(projectRoot) || !requestPath || !boundaryIsPreparedRelativePath(requestPath))
     throw Error('Terminal owner release root or request path is invalid');
 
   const root = realpathSync(projectRoot),
@@ -6609,7 +6593,7 @@ async function releaseTerminalOwner(args: string[]) {
   if (
     Object.keys(values).sort().join('|') !== expectedArguments.sort().join('|') ||
     !isString(values['--native-session-handle']) ||
-    !isPreparedRelativePath(values['--baseline-config'])
+    !boundaryIsPreparedRelativePath(values['--baseline-config'])
   )
     throw Error('Terminal owner release arguments invalid');
 
