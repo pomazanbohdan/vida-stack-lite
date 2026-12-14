@@ -17,7 +17,8 @@ import {
   validateClosedConfigTransitionProof,
   type DeliveredContinuationProof,
 } from './delivered-work-continuation.js';
-import type { HostStateSnapshot, MaintenanceFence, StateVersion, WorkIdentity, WorkState } from '../host-state.js';
+import type { HostStateSnapshot, StateVersion, WorkIdentity, WorkState } from '../host-state-types.js';
+import type { MaintenanceFence } from './mastra-session-ledger.js';
 
 /**
  * Historical corrective successor (spec "Historical corrective rebinding"):
