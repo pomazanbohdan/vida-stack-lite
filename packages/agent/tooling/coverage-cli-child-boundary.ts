@@ -5,6 +5,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { ValidateFunction } from 'ajv';
 import { Ajv2020 } from 'ajv/dist/2020.js';
+import { sha256 } from './bun-coverage-evidence.ts';
 import type { CanonicalJsonObject, CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import proofSchema from '../schemas/coverage-cli-child-proof.v1.schema.json' with { type: 'json' };
@@ -1050,6 +1051,82 @@ export function checkedCliPreparedActionRequestId(request: Record<string, unknow
 export function checkedCliWorkItemInputDigest(input: Record<string, unknown>): void {
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17g): the leading pin typeof-checks the input digest before the regex companion, exactly as the inline assertWorkItemInputs loop did.
   assert.equal(typeof input.sha256, 'string');
+}
+
+/**
+ * Focused CLI observation id pin migrated verbatim from the cliCoverageChildMaps
+ * maps loop in tooling/coverage-cli-child.ts (B-E17h): the leading
+ * typeof-string pin on the observation id before the id String coercion and
+ * the duplicate-id gate, with the legacy generated assert message. The pin
+ * runs at the legacy position before the launch referenced-bytes read, the
+ * checkedLaunch gate and the observation tier parse (which stays after the
+ * complete assert per the B-E7-fix order), all of which remain in the reader
+ * loop.
+ */
+export function checkedCliChildObservationId(
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary entry (B-E17h): the observation record arrives as the pre-tier record-gate result; the legacy pin read the id member through the index signature exactly as the inline maps loop did.
+  observation: Record<string, unknown>,
+): void {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17h): the leading pin typeof-checks the id member before the String coercion, exactly as the inline maps loop did.
+  assert.equal(typeof observation.id, 'string');
+}
+
+/**
+ * Prepared CLI role-path gate migrated verbatim from the rolePath closure in
+ * the prepared branch of cliCoverageChildMaps in tooling/coverage-cli-child.ts
+ * (B-E17h): the row-present path pin, the realpath equality, the
+ * root-relative containment checks, the resolve round-trip, the identity
+ * nlink/size gates and the safe-integer byte bound, in legacy order with the
+ * legacy generated assert messages, ending at the parent-input row tier.
+ * The closure captured the prepared-input root and the role-keyed row map;
+ * the boundary gate receives both as parameters and the prepared branch keeps
+ * its legacy call order around it.
+ */
+export function checkedCliPreparedRolePath(
+  root: string,
+  byRole: ReadonlyMap<string, CliPreparedInputSnapshotRow>,
+  role: string,
+): string {
+  const row = byRole.get(role);
+
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17h): the path pin typeof-checks row.path inside the row-present gate, exactly as the inline rolePath closure did.
+  assert.ok(row && typeof row.path === 'string');
+  assert.equal(row.realpath, row.path);
+  const relative = path.relative(root, row.path);
+  assert.ok(relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
+  assert.equal(path.resolve(root, relative), row.path);
+  const identity = parseCliProofRecord(row.identity);
+  assert.equal(identity.nlink, '1');
+  assert.equal(identity.size, String(row.bytes));
+  assert.ok(Number.isSafeInteger(row.bytes) && Number(row.bytes) > 0);
+  parseCliParentInputRow(row);
+
+  return row.path;
+}
+
+/**
+ * Proof-file referenced-bytes gate migrated verbatim from referencedBytes in
+ * tooling/coverage-cli-child.ts (B-E17h): the record gate, the path equality
+ * against the expected proof-relative path, the bounded proof-byte read and
+ * the parent-observation sha256 equality, in legacy order with the legacy
+ * generated assert messages. The legacy gate read the context directory and
+ * the child proof-byte reader directly; the boundary gate receives both as
+ * parameters and every consumer keeps its legacy call order around it.
+ */
+export function referencedBytes(
+  directory: string,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry (B-E17h): the proof-file member arrives as the pre-tier record-gate result; the legacy gate accepted the unparsed member exactly as the inline referencedBytes did.
+  value: unknown,
+  relative: string,
+  readBytes: (directory: string, relative: string) => Buffer,
+): Buffer {
+  const reference = parseCliProofRecord(value);
+
+  assert.equal(reference.path, relative);
+  const bytes = readBytes(directory, relative);
+  assert.equal(reference.sha256, sha256(bytes), 'CLI proof bytes differ from the parent observation.');
+
+  return bytes;
 }
 
 type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
