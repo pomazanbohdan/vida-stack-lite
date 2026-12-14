@@ -295,6 +295,47 @@ import {
   validateConfiguredFrontierRepairReceipt,
   type ConfiguredFrontierReceipt,
 } from './orchestration/delivered-work-continuation-repair.js';
+import type {
+  AssignmentAttempt,
+  ContractReference,
+  CoordinationTicketMigrationLineage,
+  HostStateSnapshot,
+  InitialSourceBindingCheckpoint,
+  MigrationRebindReceipt,
+  SessionProducerHandle,
+  SessionProducerInput,
+  StateVersion,
+  TaskSourceWriterReport,
+  TaskSourceWriterReportSnapshot,
+  WorkArtifactReference,
+  WorkCheckpointMigrationLineage,
+  WorkIdentity,
+  WorkMigrationLineage,
+  WorkState,
+  WorkflowAttemptApprovalRequest,
+  WorkflowAttemptReconciliationAuthorization,
+} from './host-state-types.js';
+
+export type {
+  AssignmentAttempt,
+  ContractReference,
+  CoordinationTicketMigrationLineage,
+  HostStateSnapshot,
+  InitialSourceBindingCheckpoint,
+  MigrationRebindReceipt,
+  SessionProducerHandle,
+  SessionProducerInput,
+  StateVersion,
+  TaskSourceWriterReport,
+  TaskSourceWriterReportSnapshot,
+  WorkArtifactReference,
+  WorkCheckpointMigrationLineage,
+  WorkIdentity,
+  WorkMigrationLineage,
+  WorkState,
+  WorkflowAttemptApprovalRequest,
+  WorkflowAttemptReconciliationAuthorization,
+} from './host-state-types.js';
 
 const sessionProducerStore = 'vida-session-producers';
 const recoveryReviewStore = 'vida-recovery-reviews';
@@ -387,51 +428,6 @@ export interface UnpreparedWorkRecoveryRequest {
   readonly originalClaims: CoordinationLedger['claims'];
 }
 
-export interface SessionProducerHandle {
-  readonly operation: OperationReservation;
-}
-
-type SessionProducerInput = SessionEngineBinding & {
-  readonly projectIds: readonly string[];
-  readonly phase: 'initialize' | 'start' | 'resume';
-  readonly expectedWork: StateVersion | null;
-  readonly expectedLedger: StateVersion | null;
-  readonly expectedJournal: StateVersion | null;
-  readonly maintenanceGeneration: number;
-  readonly resumeIntent?: { readonly stepId: string; readonly observations: readonly SessionBridgeObservation[] };
-  readonly sourceScope?: ScopedSourceSnapshot | null;
-};
-
-export interface ContractReference {
-  readonly schema: string;
-  readonly path: string;
-  readonly sha256: string;
-}
-
-export interface WorkArtifactReference extends ContractReference {
-  readonly artifact_id: string;
-  readonly stage_id: string;
-  readonly source_revision: string;
-  readonly scope_id: string;
-  readonly ac_ids: readonly string[];
-}
-
-export interface AssignmentAttempt {
-  readonly assignment_id: string;
-  readonly attempt_id: string;
-  readonly previous_attempt_id: string | null;
-  readonly request_digest: string;
-  readonly stage_id: string;
-  readonly assignment_index: number;
-  readonly correction_generation: number;
-  readonly correction_authorization: ContractReference | null;
-  readonly lease: { readonly ticket_id: string; readonly thread_id: string; readonly generation: number };
-  readonly status: 'started' | 'completed' | 'uncertain' | 'no_effect';
-  readonly result: unknown;
-  readonly result_digest: string | null;
-  readonly reconciliation: WorkflowAttemptReconciliationAuthorization | null;
-}
-
 type AssignmentRepairPreimage = Omit<AssignmentAttempt, 'correction_generation' | 'correction_authorization'> &
   Partial<Pick<AssignmentAttempt, 'correction_generation' | 'correction_authorization'>>;
 
@@ -522,20 +518,6 @@ export interface WorkflowAttemptReconciliationRequest {
   readonly retryLease: WorkState['lease'];
 }
 
-export interface WorkflowAttemptReconciliationAuthorization {
-  readonly schema: 'WorkflowAttemptReconciliationAuthorization/v1';
-  readonly principal: string;
-  readonly work_binding_digest: string;
-  readonly work_version: StateVersion;
-  readonly ledger_version: StateVersion;
-  readonly attempt_id: string;
-  readonly request_digest: string;
-  readonly outcome: 'completed' | 'no_effect';
-  readonly result_digest: string | null;
-  readonly provider_evidence: ContractReference;
-  readonly decision: ContractReference | null;
-  readonly retry_lease: WorkState['lease'];
-}
 /** Trusted host service: verify provider proof and current canonical decision authority.
  * A no-effect authorization additionally attests permanent quiescence of the old
  * provider operation and authorizes exactly retry_lease, never a generic retry.
@@ -868,21 +850,6 @@ function historicalTerminalSynthesisCaptureRequest(
   return { bodyBytes, bodyBase64, request, requestDigest: canonicalJsonDigest(request) };
 }
 
-export interface WorkflowAttemptApprovalRequest {
-  readonly schema: 'WorkflowAttemptApprovalRequest/v1';
-  readonly store_id: string;
-  readonly action: WorkflowApprovalAction;
-  readonly identity: WorkIdentity;
-  readonly config_digest: string;
-  readonly workflow_id: string;
-  readonly stage_id: string;
-  readonly assignment_id: string;
-  readonly assignment_index: number;
-  readonly request_digest: string;
-  readonly attempt_id: string;
-  readonly lease: NonNullable<WorkState['lease']>;
-  readonly operation_hash: string;
-}
 /** Host-local source permission bound to the exact Host-created pending request. */
 
 export interface CanonicalHostSourceWriteApproval {
@@ -1016,18 +983,6 @@ export interface MigrationRebindRequest {
   readonly decisionPointer: string;
 }
 
-export interface MigrationRebindReceipt {
-  readonly schema: 'MigrationRebind/v1';
-  readonly rebind_id: string;
-  readonly identity: WorkIdentity;
-  readonly principal: string;
-  readonly decision_pointer: string;
-  readonly source_sha256: string;
-  readonly migration_id: string;
-  readonly issued_run_id: string;
-  readonly source_work_digest: string;
-}
-
 export type MigrationRebindAuthorization = Omit<MigrationRebindReceipt, 'issued_run_id' | 'source_work_digest'>;
 
 export interface MigrationRebindVerifier {
@@ -1132,101 +1087,13 @@ export interface DeliveredWorkContinuationLookup {
   readonly action_status: 'unissued' | 'issued' | 'reported';
 }
 
-export interface WorkCheckpointMigrationLineage {
-  readonly schema: 'WorkMigrationLineage/v1';
-  readonly source_schema: 'WorkCheckpoint/v2';
-  readonly source_sha256: string;
-  readonly source_work_id: string;
-  readonly source_revision: string;
-  readonly original_run_id: string | null;
-  readonly continuation_run_id: string | null;
-  readonly migration_id: string;
-  readonly rebind_status: 'pending' | 'accepted';
-  readonly rebind_receipt: MigrationRebindReceipt | null;
-}
 /**
  * Provenance for a work state reconstructed from a live coordination ticket
  * when the historical checkpoint was never recorded.  The ticket snapshot is
  * part of the lineage instead of a synthetic WorkCheckpoint/v2.
  */
 
-export interface CoordinationTicketMigrationLineage {
-  readonly schema: 'WorkMigrationLineage/v1';
-  readonly source_schema: 'CoordinationTicket/v1';
-  readonly source_sha256: string;
-  readonly source_work_id: string;
-  readonly source_revision: string;
-  readonly original_run_id: null;
-  readonly continuation_run_id: string | null;
-  readonly migration_id: string;
-  readonly rebind_status: 'pending' | 'accepted';
-  readonly rebind_receipt: MigrationRebindReceipt | null;
-  readonly source_ticket: {
-    readonly pointer: string;
-    readonly ticket_id: string;
-    readonly thread_id: string;
-    readonly generation: number;
-    readonly contour_keys: readonly string[];
-    readonly exclusive_resources: readonly string[];
-  };
-}
-
-export type WorkMigrationLineage = WorkCheckpointMigrationLineage | CoordinationTicketMigrationLineage;
-
-export interface WorkState {
-  readonly schema: 'WorkState/v1';
-  readonly workspace_id: string;
-  readonly revision: number;
-  readonly binding: WorkExecutionContext['binding'];
-  readonly contracts: {
-    readonly scope: ContractReference;
-    readonly acceptance: ContractReference;
-    readonly decisions: readonly ContractReference[];
-  };
-  readonly lease: { readonly ticket_id: string; readonly thread_id: string; readonly generation: number } | null;
-  readonly execution: {
-    readonly run_id: string | null;
-    readonly input_digest: string;
-    readonly phase: string;
-    readonly status: 'active' | 'suspended' | 'failed' | 'complete';
-    readonly assignment_attempts: readonly AssignmentAttempt[];
-  };
-  readonly migration?: WorkMigrationLineage;
-  readonly request_transition?: {
-    readonly schema: 'WorkRequestTransition/v1';
-    readonly request_pointer: string;
-    readonly native_session_handle: string;
-    readonly predecessor_work_ids: readonly string[];
-    readonly successor_work_id: string | null;
-  } | null;
-  readonly lifecycle: LifecycleState;
-  readonly artifacts: readonly WorkArtifactReference[];
-}
-
 export type { CoordinationClaim, CoordinationLedger, CoordinationTicket } from './contracts/envelopes.js';
-
-export interface TaskSourceWriterReport {
-  readonly attempt: number;
-  readonly expectedJournal: StateVersion;
-  readonly observation: SessionBridgeObservation;
-}
-
-export interface TaskSourceWriterReportSnapshot {
-  readonly binding: TaskSourceBinding;
-  readonly source: ScopedSourceSnapshot;
-}
-
-export interface WorkIdentity {
-  readonly repository_id: string;
-  readonly project_ids: readonly string[];
-  readonly integrations_digest: string;
-  readonly work_id: string;
-}
-
-export interface StateVersion {
-  readonly revision: number;
-  readonly digest: string;
-}
 
 interface RuntimeCodeRebindHistory {
   readonly schema: 'RuntimeCodeRebindHistory/v1';
@@ -1260,27 +1127,9 @@ interface ExpiredLeaseRuntimeBindingHistory {
   readonly new_runtime_code_digest: string;
 }
 
-export interface InitialSourceBindingCheckpoint {
-  readonly schema: 'InitialSourceBindingCheckpoint/v1';
-  readonly continuation_id: string;
-  readonly request_digest: string;
-  readonly work_version: StateVersion;
-  readonly boundary_binding_digest: string;
-}
-
 interface InitialSourceBindingCheckpointCollector {
   readonly workVersion: StateVersion;
   readonly values: InitialSourceBindingCheckpoint[];
-}
-
-export interface HostStateSnapshot {
-  readonly work: WorkState | null;
-  readonly ledger: CoordinationLedger | null;
-  readonly workVersion: StateVersion | null;
-  readonly ledgerVersion: StateVersion | null;
-  readonly maintenanceGeneration: number;
-  readonly runtimeCodeContinuations?: readonly QualifiedRuntimeCodeContinuationReceipt[];
-  readonly initialSourceBindingCheckpoints?: readonly InitialSourceBindingCheckpoint[];
 }
 
 export interface WorkSessionJournalSnapshot {
