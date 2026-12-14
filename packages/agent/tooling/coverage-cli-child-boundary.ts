@@ -846,6 +846,24 @@ export function checkedCliObserverRoleBranch(
 }
 
 /**
+ * Observer launch-cwd selector migrated verbatim from the inline gate in the
+ * createCliCoverageObserver spawnSync closure in
+ * tooling/coverage-cli-child.ts (B-E17n): the typeof-string narrowing of the
+ * parsed launch-settings cwd member with the process.cwd() fallback. Pure
+ * selector with no message and no assert; the fallback is live because the
+ * default-role bounded-invocation contract carries no cwd key. The role
+ * branch and bounded-invocation asserts stay at the caller, and the selected
+ * cwd runs at the gate position exactly as the legacy inline gate did.
+ */
+export function checkedCliObserverCwd(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry (B-E17n): the launch-settings cwd member arrives unparsed through the record-gate index signature; the legacy gate typeof-checked it inline exactly as the migrated selector does.
+  cwd: unknown,
+): string {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17n): the migrated gate typeof-checks the parsed cwd member before the process.cwd() fallback, exactly as the inline observer gate did.
+  return typeof cwd === 'string' ? cwd : process.cwd();
+}
+
+/**
  * Issue-wave input roles migrated verbatim from the prepared-input helper
  * cluster in tooling/coverage-cli-child.ts (B-E17d): the role list the
  * migrated issue-target gate iterates. The child file keeps its public

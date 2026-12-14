@@ -26,6 +26,7 @@ import {
   checkedCliLaunchEnvironmentSha256,
   checkedCliLaunchNativeOptions,
   checkedCliLaunchSubjectIdentity,
+  checkedCliObserverCwd,
   checkedCliObserverRoleBranch,
   checkedCliPreparedActionRequestId,
   checkedCliPreparedBindingId,
@@ -973,7 +974,7 @@ export function createCliCoverageObserver(
         }
       }
 
-      const cwd = typeof options.cwd === 'string' ? options.cwd : process.cwd();
+      const cwd = checkedCliObserverCwd(options.cwd);
       const workItemInputs = subject.workItem && captureWorkItemInputs(cwd, subject.workItem);
       const id = randomUUID();
       mkdirSync(path.join(context.directory, 'cli', id), { recursive: true, mode: 0o700 });
