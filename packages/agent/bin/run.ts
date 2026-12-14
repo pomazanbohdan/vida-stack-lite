@@ -64,6 +64,8 @@ const {
   requireRunData: boundaryRequireRunData,
   isPreparedRelativePath: boundaryIsPreparedRelativePath,
   isPreparedDigest: boundaryIsPreparedDigest,
+  isRetiredSourceCaptureTerminal: boundaryIsRetiredSourceCaptureTerminal,
+  isRetiredSourceCommandStatus: boundaryIsRetiredSourceCommandStatus,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -4689,7 +4691,7 @@ function isRetiredSourceCaptureOperation(value: Record<string, unknown>): value 
     typeof value.actionId === 'string' &&
     typeof value.issueId === 'string' &&
     isRetiredSourceCaptureObservation(value.observation) &&
-    isRetiredSourceCaptureTerminal(value.terminalEvidence) &&
+    boundaryIsRetiredSourceCaptureTerminal(value.terminalEvidence) &&
     isRetiredSourceCaptureSnapshot(value.candidateSnapshot)
   );
 }
@@ -4699,112 +4701,6 @@ function isRetiredSourceCaptureObservation(
   value: unknown,
 ): value is Record<string, unknown> & { host_attempt_id: string } {
   return isRecord(value) && typeof value.host_attempt_id === 'string';
-}
-
-/** @param {unknown} value @returns {value is import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence} */
-function isRetiredSourceCaptureTerminal(
-  value: unknown,
-): value is import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence {
-  return (
-    isRecord(value) &&
-    value.schema === 'RetiredSourceTerminalEvidence/v1' &&
-    isRetiredSourceTerminalTurn(value) &&
-    isRetiredSourceTerminalBindings(value)
-  );
-}
-
-/** @param {Record<string, unknown>} value @returns {boolean} */
-function isRetiredSourceTerminalTurn(value: Record<string, unknown>): boolean {
-  return (
-    typeof value.source_thread_id === 'string' &&
-    typeof value.source_turn_id === 'string' &&
-    typeof value.source_thread_status === 'string' &&
-    value.source_turn_status === 'interrupted' &&
-    typeof value.operator_thread_id === 'string' &&
-    typeof value.original_actor_id === 'string' &&
-    value.final_message_id === null
-  );
-}
-
-/** @param {Record<string, unknown>} value @returns {boolean} */
-function isRetiredSourceTerminalBindings(value: Record<string, unknown>): boolean {
-  return (
-    typeof value.action_id === 'string' &&
-    typeof value.issue_id === 'string' &&
-    typeof value.host_attempt_id === 'string' &&
-    isStringArray(value.active_source_writer_ids) &&
-    isRetiredSourceTerminalCommands(value.observed_commands) &&
-    isRetiredSourceTerminalToolRecords(value.original_tool_records) &&
-    isRetiredSourceLaterGrants(value.later_grants)
-  );
-}
-
-/** @param {unknown} value @returns {value is import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence['observed_commands']} */
-function isRetiredSourceTerminalCommands(
-  value: unknown,
-): value is import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence['observed_commands'] {
-  return (
-    Array.isArray(value) &&
-    value.every(
-      (entry) =>
-        isRecord(entry) &&
-        typeof entry.ref === 'string' &&
-        isRetiredSourceCommandStatus(entry.status) &&
-        typeof entry.exit_code === 'number' &&
-        Number.isSafeInteger(entry.exit_code) &&
-        typeof entry.command_sha256 === 'string' &&
-        (typeof entry.output_sha256 === 'string' || entry.output_sha256 === null) &&
-        typeof entry.output_present === 'boolean' &&
-        typeof entry.output_truncated === 'boolean',
-    )
-  );
-}
-
-/** @param {unknown} value @returns {value is 'completed' | 'failed'} */
-function isRetiredSourceCommandStatus(value: unknown): value is 'completed' | 'failed' {
-  return value === 'completed' || value === 'failed';
-}
-
-/** @param {unknown} value @returns {value is import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence['original_tool_records']} */
-function isRetiredSourceTerminalToolRecords(
-  value: unknown,
-): value is import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence['original_tool_records'] {
-  return (
-    Array.isArray(value) &&
-    value.every(
-      (entry) =>
-        isRecord(entry) &&
-        typeof entry.call_ref === 'string' &&
-        typeof entry.actor_id === 'string' &&
-        typeof entry.action_id === 'string' &&
-        typeof entry.issue_id === 'string' &&
-        typeof entry.host_attempt_id === 'string' &&
-        entry.status === 'completed' &&
-        isStringArray(entry.changed_paths),
-    )
-  );
-}
-
-/** @param {unknown} value @returns {value is import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence['later_grants']} */
-function isRetiredSourceLaterGrants(
-  value: unknown,
-): value is import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence['later_grants'] {
-  return (
-    Array.isArray(value) &&
-    value.every(
-      (entry) =>
-        isRecord(entry) &&
-        typeof entry.work_id === 'string' &&
-        typeof entry.ticket_id === 'string' &&
-        typeof entry.claim_id === 'string' &&
-        typeof entry.actor_id === 'string' &&
-        typeof entry.action_id === 'string' &&
-        typeof entry.issue_id === 'string' &&
-        typeof entry.host_attempt_id === 'string' &&
-        isStringArray(entry.changed_paths) &&
-        typeof entry.evidence_ref === 'string',
-    )
-  );
 }
 
 /** @param {unknown} value @returns {value is import('../src/host-state.ts').RetiredSourceCaptureRequest['candidateSnapshot']} */
@@ -5319,7 +5215,7 @@ function readRetiredSourceCommand(
     typeof itemId !== 'string' ||
     commandIds.has(itemId) ||
     typeof command !== 'string' ||
-    !isRetiredSourceCommandStatus(status) ||
+    !boundaryIsRetiredSourceCommandStatus(status) ||
     typeof exitCode !== 'number' ||
     !Number.isSafeInteger(exitCode)
   )

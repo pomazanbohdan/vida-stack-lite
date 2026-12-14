@@ -16,6 +16,7 @@ import {
   type CanonicalJsonValue,
 } from '../contracts/canonical-json-core.js';
 import { isRecord } from '../contracts/forward-controller-values.js';
+import type { RetiredSourceCaptureTerminalEvidence } from '../host-state.js';
 
 /** Legacy parseJsonUnknown: JSON.parse, then structuredJsonValue; parse failures propagate unchanged. */
 export function parseRunJsonUnknown(text: string): CanonicalJsonValue {
@@ -703,9 +704,183 @@ export function requireRunValue(value: unknown, message: string, fail: RunFail):
  * the narrowing is sound because the injected fail returns never, so a
  * normal return proves the value passed the nullish gate.
  */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the value arrives unvalidated from caller data; the nullish gate rejects before the normal return.
 export function requireRunData<T>(value: T | null | undefined, message: string, fail: RunFail): T {
   if (value === null || value === undefined) fail('GAP-VIDA-RUN-CONTEXT-001', message);
 
   return value;
+}
+
+/**
+ * Retired-source terminal evidence boundary for bin/run.ts (anti-slop
+ * campaign B-E19). The legacy chain gated the retired-source capture
+ * envelope's terminalEvidence field with isRetiredSourceCaptureTerminal -
+ * the isRecord gate, the 'RetiredSourceTerminalEvidence/v1' schema check,
+ * then isRetiredSourceTerminalTurn and isRetiredSourceTerminalBindings in
+ * that order. isRetiredSourceTerminalTurn gated the seven turn-identity
+ * fields in legacy order. isRetiredSourceTerminalBindings gated the three
+ * binding strings, then the active-writer array and the observed_commands,
+ * original_tool_records and later_grants member arrays in that order; each
+ * member-array gate gated every member with the legacy record gate and its
+ * field shapes, and isRetiredSourceCommandStatus gated the
+ * completed-or-failed command status union consumed by the command-member
+ * gate. The legacy isString and isStringArray helpers originated here as
+ * documented redundancy (B-E4b precedent) while bin/run.ts retained its own
+ * copies for the non-migrated guards.
+ *
+ * Schema decision: no owner schema owns this shape (schemas/ carries no
+ * retired-source terminal evidence schema, and no loader consumes one; the
+ * runtime consumer contract is the RetiredSourceCaptureTerminalEvidence
+ * interface in src/host-state.ts, which this intake chain precedes), so the
+ * guards stay code-only per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14
+ * precedent and no mirror schema is authored. The legacy helpers are kept
+ * here verbatim as the internal guard chain because src owns no
+ * byte-identical exported helper (B-E4b/B-E9/B-E10/B-E11/B-E12/B-E13/B-E14
+ * precedent).
+ */
+
+/** The legacy bin isString verbatim. */
+function isString(value: unknown): value is string {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+  return typeof value === 'string';
+}
+
+/** The legacy bin isStringArray verbatim: the array gate then the per-member string gate. */
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(isString);
+}
+
+/** Legacy isRetiredSourceTerminalTurn verbatim: the seven turn-identity fields in legacy order. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the capture-terminal gate already validated the record shape before the turn fields are read.
+function isRetiredSourceTerminalTurn(value: Record<string, unknown>): boolean {
+  return (
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.source_thread_id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.source_turn_id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.source_thread_status === 'string' &&
+    value.source_turn_status === 'interrupted' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.operator_thread_id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.original_actor_id === 'string' &&
+    value.final_message_id === null
+  );
+}
+
+/** Legacy isRetiredSourceCommandStatus verbatim: the completed-or-failed status union. */
+export function isRetiredSourceCommandStatus(value: unknown): value is 'completed' | 'failed' {
+  return value === 'completed' || value === 'failed';
+}
+
+/** Legacy isRetiredSourceTerminalCommands verbatim: the array gate then the nine member shapes in legacy order. */
+function isRetiredSourceTerminalCommands(
+  value: unknown,
+): value is RetiredSourceCaptureTerminalEvidence['observed_commands'] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (entry) =>
+        isRecord(entry) &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.ref === 'string' &&
+        isRetiredSourceCommandStatus(entry.status) &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.exit_code === 'number' &&
+        Number.isSafeInteger(entry.exit_code) &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.command_sha256 === 'string' &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        (typeof entry.output_sha256 === 'string' || entry.output_sha256 === null) &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.output_present === 'boolean' &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.output_truncated === 'boolean',
+    )
+  );
+}
+
+/** Legacy isRetiredSourceTerminalToolRecords verbatim: the array gate then the eight member shapes in legacy order. */
+function isRetiredSourceTerminalToolRecords(
+  value: unknown,
+): value is RetiredSourceCaptureTerminalEvidence['original_tool_records'] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (entry) =>
+        isRecord(entry) &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.call_ref === 'string' &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.actor_id === 'string' &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.action_id === 'string' &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.issue_id === 'string' &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.host_attempt_id === 'string' &&
+        entry.status === 'completed' &&
+        isStringArray(entry.changed_paths),
+    )
+  );
+}
+
+/** Legacy isRetiredSourceLaterGrants verbatim: the array gate then the ten member shapes in legacy order. */
+function isRetiredSourceLaterGrants(value: unknown): value is RetiredSourceCaptureTerminalEvidence['later_grants'] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (entry) =>
+        isRecord(entry) &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.work_id === 'string' &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.ticket_id === 'string' &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.claim_id === 'string' &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.actor_id === 'string' &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.action_id === 'string' &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.issue_id === 'string' &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.host_attempt_id === 'string' &&
+        isStringArray(entry.changed_paths) &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.evidence_ref === 'string',
+    )
+  );
+}
+
+/** Legacy isRetiredSourceTerminalBindings verbatim: the three binding strings, then the writer array and the three member-array gates in legacy order. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the capture-terminal gate already validated the record shape before the binding fields are read.
+function isRetiredSourceTerminalBindings(value: Record<string, unknown>): boolean {
+  return (
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.action_id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.issue_id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.host_attempt_id === 'string' &&
+    isStringArray(value.active_source_writer_ids) &&
+    isRetiredSourceTerminalCommands(value.observed_commands) &&
+    isRetiredSourceTerminalToolRecords(value.original_tool_records) &&
+    isRetiredSourceLaterGrants(value.later_grants)
+  );
+}
+
+/**
+ * Legacy isRetiredSourceCaptureTerminal: the isRecord gate, the schema
+ * check, then the turn and binding gates in legacy order. The return type
+ * is the src/host-state.ts runtime consumer contract; the bin caller gates
+ * the envelope's terminalEvidence field through this exported predicate.
+ */
+export function isRetiredSourceCaptureTerminal(value: unknown): value is RetiredSourceCaptureTerminalEvidence {
+  return (
+    isRecord(value) &&
+    value.schema === 'RetiredSourceTerminalEvidence/v1' &&
+    isRetiredSourceTerminalTurn(value) &&
+    isRetiredSourceTerminalBindings(value)
+  );
 }
