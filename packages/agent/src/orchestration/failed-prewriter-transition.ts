@@ -13,7 +13,7 @@ import {
   coordinationComponentJson,
   type CoordinationLedger,
 } from '../contracts/envelopes.js';
-import type { WorkIdentity, WorkState, StateVersion } from '../host-state.js';
+import type { WorkIdentity, WorkState, StateVersion } from '../host-state-types.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import type { ScopedSourceSnapshot, ScopedSourceChange } from './scoped-source-snapshot.js';
 import { compareScopedSourceSnapshots } from './scoped-source-snapshot.js';
