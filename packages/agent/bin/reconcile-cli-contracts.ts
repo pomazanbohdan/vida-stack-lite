@@ -841,6 +841,39 @@ function runtimeCodeHelpDetails(
   });
 }
 
+interface RuntimeHelpSampleValues {
+  [key: string]: string | undefined;
+}
+
+type RuntimeCodeHelpResult = {
+  kind: string;
+  purpose: string;
+  mode: string;
+  basis?: string;
+  options?: string[];
+  required?: string[];
+  optional?: string[];
+  optionDetails?: ReturnType<typeof runtimeCodeHelpDetails>;
+  modes?: string[];
+  example?: string;
+};
+
+type StandardReconcileHelpResult = {
+  kind: string;
+  purpose: string;
+  mode: string;
+  basis?: string;
+  options?: string[];
+  optionDetails?: ReturnType<typeof reconcileOptionDetails>;
+  required?: string[];
+  optional?: string[];
+  conflicts?: string[];
+  conditionalGroups?: string[][];
+  note?: string;
+  modes?: string[];
+  example?: string;
+};
+
 function runtimeCodeHelpResult(
   kind: string,
   required: string[],
@@ -852,7 +885,7 @@ function runtimeCodeHelpResult(
 ) {
   const details = runtimeCodeHelpDetails(kind, required, options, modeValues, basisValues);
 
-  const samples: Record<string, string | undefined> = {
+  const samples: RuntimeHelpSampleValues = {
     ...helpSampleValues,
     '--kind': kind,
     '--basis': basis,
@@ -861,18 +894,7 @@ function runtimeCodeHelpResult(
 
   const example = `vida-agent reconcile-artifacts${required.map((name) => ` ${name} ${samples[name] ?? 'VALUE'}`).join('')}`;
 
-  const result: {
-    kind: string;
-    purpose: string;
-    mode: string;
-    basis?: string;
-    options?: string[];
-    required?: string[];
-    optional?: string[];
-    optionDetails?: ReturnType<typeof runtimeCodeHelpDetails>;
-    modes?: string[];
-    example?: string;
-  } = {
+  const result: RuntimeCodeHelpResult = {
     kind,
     purpose: `${kind} artifact reconciliation.`,
     mode,
@@ -947,21 +969,7 @@ function standardReconcileHelpDetails(
   const modeValues = Object.keys(contract.optionsByMode ?? {});
   const optionDetails = reconcileOptionDetails(options, required, optional, kind, modeValues, contract.bases);
 
-  const result: {
-    kind: string;
-    purpose: string;
-    mode: string;
-    basis?: string;
-    options?: string[];
-    optionDetails?: ReturnType<typeof reconcileOptionDetails>;
-    required?: string[];
-    optional?: string[];
-    conflicts?: string[];
-    conditionalGroups?: string[][];
-    note?: string;
-    modes?: string[];
-    example?: string;
-  } = {
+  const result: StandardReconcileHelpResult = {
     kind,
     purpose: `${kind} artifact reconciliation.`,
     mode,

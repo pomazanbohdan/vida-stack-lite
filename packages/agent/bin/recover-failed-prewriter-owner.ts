@@ -125,7 +125,9 @@ function parseRecoveryRequest(value: unknown, mode: 'inspect' | 'apply'): Recove
   };
 
   if (mode === 'inspect') return { ...base, mode: 'inspect' };
-  requireRecovery(hasRecoveryApplyVersions(value), 'expected Host and Journal versions invalid');
+
+  if (!hasRecoveryApplyVersions(value))
+    throw Error('failed prewriter owner recovery: expected Host and Journal versions invalid');
 
   return {
     ...base,
@@ -191,15 +193,16 @@ export function recoverFailedPrewriterOwner(args: readonly string[]) {
   const request = parseRecoveryRequest(parsed, mode);
   const config = loadRuntimeConfig(root);
   const project = loadProjectSetContext(root, config, request.identity.repository_id, request.identity.project_ids);
-  requireRecovery(
-    same(request.identity, {
+
+  if (
+    !same(request.identity, {
       repository_id: project.repository_id,
       project_ids: project.project_ids,
       integrations_digest: project.integrations_digest,
       work_id: request.identity.work_id,
-    }),
-    'project identity differs',
-  );
+    })
+  )
+    throw Error('failed prewriter owner recovery: project identity differs');
   const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
   const file = sessionHandoffDatabasePath(root, config);
   assertCliWorkspaceDatabaseFile(access, file);

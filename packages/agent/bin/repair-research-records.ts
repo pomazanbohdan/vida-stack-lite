@@ -272,7 +272,7 @@ function ajv2020Constructor(value: unknown): Ajv2020Constructor {
 }
 
 function readAjvSchema(file: string): AnySchema {
-  const definition = parseJsonValue(bytes(file).toString('utf8'));
+  const definition: unknown = parseJsonValue(bytes(file).toString('utf8'));
 
   if (!isAjvSchema(definition)) fail('current schema definition is invalid');
 
@@ -643,7 +643,7 @@ function isResearchRepairJournalEvent(value: unknown, repairId: string, phase: s
 /** Shared exact-byte/digest/shape parser; callers retain their file-access boundary. */
 
 export function parseResearchRepairPlan(raw: Buffer): ResearchRepairPlan {
-  const value = parseRecord(raw, 'VidaResearchSourceIdentityRepairPlan/v1');
+  const value: unknown = parseRecord(raw, 'VidaResearchSourceIdentityRepairPlan/v1');
 
   if (!isResearchRepairPlan(value)) throw new Error('vida research repair: repair plan shape invalid');
 

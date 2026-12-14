@@ -520,10 +520,12 @@ function verifySourceDiff(root: string, access: SafeRepositoryAccess, request: R
   };
 }
 
-function validateNativeManifestFields(
-  value: Record<string, unknown>,
-  label: string,
-): { inputs: unknown[]; asset: Record<string, unknown> & { file: string; sha256: string; bytes: number } } {
+type NativeManifestFields = {
+  inputs: unknown[];
+  asset: Record<string, unknown> & { file: string; sha256: string; bytes: number };
+};
+
+function validateNativeManifestFields(value: Record<string, unknown>, label: string): NativeManifestFields {
   requireRecovery(value.schema === 'VidaStandaloneBuild/v1', `${label} schema differs`);
   const inputs = requireArray(value.inputs, `${label} inputs`);
   const assetValue = value.asset;

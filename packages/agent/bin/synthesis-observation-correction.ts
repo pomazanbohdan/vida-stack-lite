@@ -354,15 +354,18 @@ const planPath = (id: string): string => `.agent/work/${id}/synthesis-observatio
 function storedPlan(access: SafeRepositoryAccess, correctionId: string): SynthesisObservationCorrectionPlan {
   const raw = access.readText(planPath(correctionId), 'synthesis observation correction plan');
   const plan: unknown = JSON.parse(raw);
-  requireCorrection(isCorrectionPlan(plan), 'stored synthesis correction plan shape invalid');
+
+  if (!isCorrectionPlan(plan))
+    throw new Error('synthesis observation correction: stored synthesis correction plan shape invalid');
   const { digest, ...body } = plan;
-  requireCorrection(
-    raw === `${JSON.stringify(plan, null, 2)}\n` &&
-      plan.schema === 'VidaSynthesisObservationCorrectionPlan/v1' &&
-      plan.correction_id === correctionId &&
-      digest === canonicalJsonDigest(body),
-    'stored synthesis correction plan differs',
-  );
+
+  if (
+    raw !== `${JSON.stringify(plan, null, 2)}\n` ||
+    plan.schema !== 'VidaSynthesisObservationCorrectionPlan/v1' ||
+    plan.correction_id !== correctionId ||
+    digest !== canonicalJsonDigest(body)
+  )
+    throw new Error('synthesis observation correction: stored synthesis correction plan differs');
 
   return plan;
 }

@@ -1946,8 +1946,13 @@ export function readPublicationQualification(
   runId: string,
   attempt: number,
 ): PublicationQualification {
+  const qualificationRunId: unknown = runId,
+    qualificationAttempt: unknown = attempt;
+
   requireRelease(
-    releaseIdPattern.test(operation) && qualificationProviderId(runId) && qualificationNumber(attempt),
+    releaseIdPattern.test(operation) &&
+      qualificationProviderId(qualificationRunId) &&
+      qualificationNumber(qualificationAttempt),
     'publication qualification selection invalid',
   );
   const base = `.agent/work/agent-local-release/${operation}/publication-qualification/${runId}-${attempt}`;

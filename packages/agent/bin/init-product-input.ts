@@ -57,10 +57,15 @@ function missingModelPointers(issue: ZodIssue): string[] {
   return first ? [...first].filter((pointer) => alternatives.every((branch) => branch.has(pointer))) : [];
 }
 
+type LegacyProjectIdMapValidation = {
+  readonly value?: LegacyProjectIdMap;
+  readonly issues: readonly SetupInputIssue[];
+};
+
 function validateLegacyProjectIdMap(
   value: unknown,
   projectIds: ReadonlySet<string> | undefined,
-): { readonly value?: LegacyProjectIdMap; readonly issues: readonly SetupInputIssue[] } {
+): LegacyProjectIdMapValidation {
   if (!isRecord(value)) return { issues: [{ pointer: '/legacyProjectIdMap', message: 'must be an object map' }] };
   const entries = Object.entries(value);
   const seenTargets = new Set<string>();

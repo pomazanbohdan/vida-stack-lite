@@ -276,7 +276,8 @@ function isPolicyEvidence(value: unknown): value is PolicyEvidence {
 
 function readScopeEvidence(bytes: Uint8Array): ScopeEvidence {
   const value: unknown = JSON.parse(Buffer.from(bytes).toString('utf8'));
-  requireTransition(isScopeEvidence(value), 'scope shape invalid');
+
+  if (!isScopeEvidence(value)) throw Error('documentation policy transition: scope shape invalid');
   requireTransition(validScope(value), 'scope schema invalid');
 
   return value;
@@ -284,7 +285,8 @@ function readScopeEvidence(bytes: Uint8Array): ScopeEvidence {
 
 function readBaselineEvidence(bytes: Uint8Array): BaselineEvidence {
   const value: unknown = JSON.parse(Buffer.from(bytes).toString('utf8'));
-  requireTransition(isBaselineEvidence(value), 'baseline shape invalid');
+
+  if (!isBaselineEvidence(value)) throw Error('documentation policy transition: baseline shape invalid');
   requireTransition(validBaseline(value), 'baseline schema invalid');
 
   return value;
@@ -292,7 +294,8 @@ function readBaselineEvidence(bytes: Uint8Array): BaselineEvidence {
 
 function readPolicyEvidence(bytes: Uint8Array): PolicyEvidence {
   const value: unknown = JSON.parse(Buffer.from(bytes).toString('utf8'));
-  requireTransition(isPolicyEvidence(value), 'policy shape invalid');
+
+  if (!isPolicyEvidence(value)) throw Error('documentation policy transition: policy shape invalid');
   requireTransition(validPolicy(value), 'policy schema invalid');
 
   return value;
@@ -309,7 +312,8 @@ function isActiveSelector(value: unknown): value is ActiveSelectorEvidence {
 
 function readActiveSelector(bytes: Uint8Array): ActiveSelectorEvidence {
   const value: unknown = JSON.parse(Buffer.from(bytes).toString('utf8'));
-  requireTransition(isActiveSelector(value), 'selected runtime invalid');
+
+  if (!isActiveSelector(value)) throw Error('documentation policy transition: selected runtime invalid');
 
   return value;
 }
@@ -482,7 +486,7 @@ function planning(
   db: SqliteDatabase,
   sourceAdmission: VerifiedForwardAdmission | null,
 ): TransitionOperation {
-  requireTransition(isPlanningCliValues(values), 'planning inputs are absent');
+  if (!isPlanningCliValues(values)) throw Error('documentation policy transition: planning inputs are absent');
 
   const workId = values['--work-id'],
     context = loadProjectContext(root, config, values['--repository'], values['--project']);
@@ -623,7 +627,9 @@ function planning(
   };
 
   const generatedFenceBinding = documentationPolicyTransitionFence(plan);
-  requireTransition(isFenceBinding(generatedFenceBinding), 'generated maintenance fence binding is malformed');
+
+  if (!isFenceBinding(generatedFenceBinding))
+    throw Error('documentation policy transition: generated maintenance fence binding is malformed');
   const completePlan = { ...plan, fence_binding: generatedFenceBinding };
 
   const operation = seal({
@@ -684,7 +690,8 @@ export async function runDocumentationPolicyTransition(
       targetPath,
     });
 
-    requireTransition(isForwardAdmission(verifiedAdmission), 'forward admission evidence is malformed');
+    if (!isForwardAdmission(verifiedAdmission))
+      throw Error('documentation policy transition: forward admission evidence is malformed');
     sourceAdmission = verifiedAdmission;
     requireTransition(
       !frozenAdmission || canonicalJsonDigest(sourceAdmission) === canonicalJsonDigest(frozenAdmission),
@@ -828,10 +835,9 @@ export async function runDocumentationPolicyTransition(
             plan.added_maps.every((entry) => sha(access.readBytes(entry.path, 'unchanged map')) === entry.sha256),
           'actual rollback forbidden; resume forward',
         );
-        requireTransition(
-          !access.fileExists(plan.baseline_path.replace('baseline', 'closeout'), 'no-effect closeout absence'),
-          'closeout exists; cleanup is not no-effect',
-        );
+
+        if (access.fileExists(plan.baseline_path.replace('baseline', 'closeout'), 'no-effect closeout absence'))
+          throw Error('documentation policy transition: closeout exists; cleanup is not no-effect');
         requireTransition(!held || held.status === 'released' || own, 'foreign fence');
         await save({ phase: 'abandoned_no_effect', maintenance_released: !own });
 

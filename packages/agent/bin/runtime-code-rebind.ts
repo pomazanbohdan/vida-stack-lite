@@ -224,7 +224,7 @@ function stringArray(value: unknown): value is string[] {
 }
 
 function requiredStringArray(value: unknown, message: string): string[] {
-  requireRebind(stringArray(value), message);
+  if (!stringArray(value)) throw new Error(`vida runtime-code rebind: ${message}`);
 
   return value;
 }
@@ -461,11 +461,9 @@ function trustedDatabase(
   return openCliWorkspaceDatabase(root, file, workspaceId, readonly);
 }
 
-function validatedJson(
-  access: SafeRepositoryAccess,
-  relative: string,
-  label: string,
-): { bytes: ReturnType<SafeRepositoryAccess['readBytes']>; value: unknown } {
+type ValidatedJson = { bytes: ReturnType<SafeRepositoryAccess['readBytes']>; value: unknown };
+
+function validatedJson(access: SafeRepositoryAccess, relative: string, label: string): ValidatedJson {
   const bytes = access.readBytes(relative, label);
   requireRebind(bytes.length <= 8 * 1024 * 1024, `${label} exceeds bound`);
 
@@ -2267,12 +2265,16 @@ const initialSourceFrontierRequestKeys = [
   'nativeSelfAttestationDigest',
 ];
 
-function initialSourceFrontierExactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+function initialSourceFrontierKeySet(value: unknown, keys: readonly string[]): boolean {
   return (
     isPlainRecord(value) &&
     Reflect.ownKeys(value).length === keys.length &&
     Reflect.ownKeys(value).every((key) => typeof key === 'string' && keys.includes(key))
   );
+}
+
+function initialSourceFrontierExactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+  return initialSourceFrontierKeySet(value, keys);
 }
 
 /**
@@ -2822,12 +2824,12 @@ function planInitialSourceFrontierCodeRebind({
     journalRow = captured.journal,
     initialReceipt = store.readInitialSourceContinuationReceipt(identity, attempt);
 
-  requireRebind(journalRow && journalRow.attempt === attempt, 'initial-source frontier Host journal is missing');
+  if (!journalRow || journalRow.attempt !== attempt)
+    throw new Error('vida runtime-code rebind: initial-source frontier Host journal is missing');
   const journalValue = journalRow.state;
-  requireRebind(
-    isInitialSourceFrontierJournal(journalValue, workspaceId, workId, attempt),
-    'initial-source frontier Host journal shape or run binding differs',
-  );
+
+  if (!isInitialSourceFrontierJournal(journalValue, workspaceId, workId, attempt))
+    throw new Error('vida runtime-code rebind: initial-source frontier Host journal shape or run binding differs');
   const journalState = journalValue;
   requireRebind(initialReceipt, 'initial-source continuation receipt is missing');
 
@@ -2905,10 +2907,8 @@ function planInitialSourceFrontierCodeRebind({
     state,
   });
 
-  requireRebind(
-    initialSourceFrontierExactKeys(request, initialSourceFrontierRequestKeys),
-    'initial-source frontier request keys differ',
-  );
+  if (!initialSourceFrontierKeySet(request, initialSourceFrontierRequestKeys))
+    throw new Error('vida runtime-code rebind: initial-source frontier request keys differ');
 
   const body = {
     schema: 'InitialSourceFrontierCodeRebindPlan/v1',
@@ -3396,7 +3396,8 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
     }
 
     let effective = currentPlan(database, root, config, workspaceId, plan);
-    requireRebind(sameRepairIntent(effective, plan), 'frozen rebind intent differs');
+
+    if (!sameRepairIntent(effective, plan)) throw new Error('vida runtime-code rebind: frozen rebind intent differs');
 
     if (plan.lease_transition === 'resume_paused') {
       if (effective.lease_transition === 'resume_paused') {

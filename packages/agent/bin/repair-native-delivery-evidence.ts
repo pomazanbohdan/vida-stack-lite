@@ -721,7 +721,7 @@ function assertArchiveDigest(root: string, operation: string, state: ReleaseReco
 }
 
 function validateSeal(root: string, operation: string, state: ReleaseRecord, sourcePass: RepairSourcePass): SourceSeal {
-  const value = object(root, base(operation) + '/source-seal.json');
+  const value: unknown = object(root, base(operation) + '/source-seal.json');
   assertSealKeys(value);
   const invalidSeal = 'source seal does not bind the original release';
   assertSealIdentity(value, operation, state.version, state.source_binding, state.tarball_sha256, invalidSeal);
@@ -879,7 +879,7 @@ function validateJoinFiles(root: string, operation: string, state: ReleaseRecord
 }
 
 function currentSeal(root: string, operation: string, state: ReleaseRecord, sourcePass: RepairSourcePass): SourceSeal {
-  const value = object(root, base(operation) + '/source-seal.json');
+  const value: unknown = object(root, base(operation) + '/source-seal.json');
   assertSealKeys(value);
   const current = releaseSourceBinding(root, true, sourcePass);
   const invalidSeal = 'current source seal binding differs';
@@ -942,7 +942,8 @@ function parseFileObservation(value: unknown): FileObservation {
 
 function validateFileObservationKeys(value: JsonRecord): string {
   const expected = ['path', 'kind', 'exists', 'identity', 'sha256'];
-  keys(value, Object.hasOwn(value, 'copy') ? [...expected, 'copy'] : expected);
+  const observed: unknown = value;
+  keys(observed, Object.hasOwn(value, 'copy') ? [...expected, 'copy'] : expected);
   const observedPath = releaseRelative(value.path);
   require(value.kind === 'file' && typeof value.exists === 'boolean', 'native evidence file kind invalid');
 

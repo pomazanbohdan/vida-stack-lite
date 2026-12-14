@@ -17,6 +17,10 @@ type ResearchPlannerInput = Parameters<typeof planResearchSourceIdentityRepair>[
 
 type RepairHandler = (argv: string[]) => Promise<Record<string, unknown>>;
 
+interface RepairHandlerTable {
+  [key: string]: RepairHandler;
+}
+
 type ReconcileOptions = { onPhase?: (phase: string) => void };
 
 type CanonicalJsonDigest = typeof import('../src/contracts/public-ingress.ts').canonicalJsonDigest;
@@ -187,7 +191,7 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
     required(contract !== undefined, 'unsupported artifact repair kind');
     const phaseOptions = onPhase === undefined ? {} : { onPhase };
 
-    const handlerTable: Record<string, RepairHandler> = {
+    const handlerTable: RepairHandlerTable = {
       native: async (argv) =>
         (await import('./repair-native-delivery-evidence.ts')).runNativeDeliveryEvidenceRepair(argv, phaseOptions),
       delivered: async (argv) =>

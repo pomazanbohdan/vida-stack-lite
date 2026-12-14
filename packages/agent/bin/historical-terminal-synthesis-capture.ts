@@ -334,7 +334,7 @@ function isBlockedSynthesisSummary(summary: string): boolean {
   );
 }
 
-function isHistoricalTerminalEvidence(value: unknown): value is HistoricalTerminalEvidence {
+function isHistoricalTerminalEvidence(value: Record<string, unknown>): value is HistoricalTerminalEvidence {
   return (
     isRecord(value) &&
     isTerminalObservation(value.body) &&
@@ -563,7 +563,7 @@ function buildOriginalContexts(
   const historyBytes = access.readBytes(historyRef, 'original caller context export');
 
   if (historyBytes.length > 1024 * 1024) fail('historical context export exceeds bound');
-  const body = parseJson(historyBytes, 'original caller context export');
+  const body: unknown = parseJson(historyBytes, 'original caller context export');
 
   if (!isHistoricalRunResultWithActions(body)) fail('historical context export must be a retained run result');
 
@@ -787,7 +787,7 @@ export async function captureHistoricalTerminalSynthesis(args: readonly string[]
     requestBytes = access.readBytes(values.request, 'terminal synthesis capture request');
 
   if (requestBytes.length > 65536) fail('request exceeds bound');
-  const requestValue = parseJson(requestBytes, 'terminal synthesis capture request');
+  const requestValue: unknown = parseJson(requestBytes, 'terminal synthesis capture request');
 
   if (!isRecord(requestValue)) fail('terminal synthesis capture request must be an object');
   const { inspection: suppliedInspection, ...base } = requestValue;
@@ -807,7 +807,7 @@ export async function captureHistoricalTerminalSynthesis(args: readonly string[]
 
   const body = parseJson(bodyBytes, 'exact terminal synthesis body'),
     observedInput = parseJson(inputBytes, 'original synthesis follow-up context'),
-    report = parseJson(reportBytes, 'original denied report output');
+    report: unknown = parseJson(reportBytes, 'original denied report output');
 
   if (!isHistoricalReport(report)) fail('original report output shape is invalid');
   validateTerminalBody(body, observedInput, report, base, base.followup_ref, body, canonicalJsonDigest);

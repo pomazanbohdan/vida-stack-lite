@@ -1400,18 +1400,14 @@ function isUnknownArray(value: unknown): value is unknown[] {
 }
 /** @param {Database} database @param {string} sql @param {(string | number)[]} bindings @returns {Record<string, unknown> | null} */
 
-function queryDatabaseRow(
-  database: Database,
-  sql: string,
-  bindings: (string | number)[],
-): Record<string, unknown> | null {
+function queryDatabaseRow(database: Database, sql: string, bindings: (string | number)[]) {
   const row: unknown = database.query(sql).get(...bindings);
 
   return isRecord(row) ? row : null;
 }
 /** @param {Database} database @param {string} sql @param {(string | number)[]} bindings @returns {Record<string, unknown>[]} */
 
-function queryDatabaseRows(database: Database, sql: string, bindings: (string | number)[]): Record<string, unknown>[] {
+function queryDatabaseRows(database: Database, sql: string, bindings: (string | number)[]) {
   const rows: unknown = database.query(sql).all(...bindings);
 
   return Array.isArray(rows) ? rows.filter(isRecord) : [];

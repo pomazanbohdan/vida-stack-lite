@@ -1951,12 +1951,7 @@ function freezeReleaseImage<T extends Pick<EligibleRelease, 'pack_metadata'>>(im
   return Object.freeze(image);
 }
 
-function retargetArgument(
-  key: unknown,
-  value: unknown,
-  values: Record<string, string>,
-  allowedOptions: string[],
-) {
+function retargetArgument(key: unknown, value: unknown, values: Record<string, string>, allowedOptions: string[]) {
   require(typeof key === 'string' &&
     typeof value === 'string' &&
     value.length > 0 &&

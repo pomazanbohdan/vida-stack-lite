@@ -61,7 +61,7 @@ function repairOperationInput(
     return { mode, operationId, actor };
   }
 
-  requireRepair(!actor, 'only plan accepts and requires attribution');
+  if (actor) throw new Error('vida work-state repair: only plan accepts and requires attribution');
 
   return { mode, operationId };
 }

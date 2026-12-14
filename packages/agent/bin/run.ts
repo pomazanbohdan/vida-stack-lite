@@ -131,7 +131,7 @@ function nodeErrorCode(error: unknown): string | undefined {
 }
 
 /** @param {string} file @param {string} schema @returns {Record<string, unknown>} */
-function readControllerRecord(file: string, schema: string): Record<string, unknown> {
+function readControllerRecord(file: string, schema: string) {
   const bytes = regularFile(file);
   /** @type {unknown} */
   let value: unknown;
@@ -228,9 +228,7 @@ export function isActiveRuntimeSelectorRecord(value: unknown): value is ActiveRu
 }
 
 /** @param {Record<string, unknown>} value @returns {asserts value is ActiveRuntimeSelectorRecord} */
-function requireActiveRuntimeSelectorRecord(
-  value: Record<string, unknown>,
-): asserts value is ActiveRuntimeSelectorRecord {
+function requireActiveRuntimeSelectorRecord(value: unknown): asserts value is ActiveRuntimeSelectorRecord {
   if (!isActiveRuntimeSelectorRecord(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Active selector fields are invalid.');
 }
 
@@ -2389,10 +2387,7 @@ function isValidatedRenewalScope(value: unknown, validate: (value: unknown) => b
 }
 
 /** @param {unknown} revision @param {unknown} digest @returns {import('../src/host-state.ts').StateVersion | undefined} */
-function readExpectedStateVersion(
-  revision: unknown,
-  digest: unknown,
-): import('../src/host-state.ts').StateVersion | undefined {
+function readExpectedStateVersion(revision: unknown, digest: unknown) {
   if (typeof revision !== 'string' || typeof digest !== 'string') return undefined;
 
   return { revision: Number(revision), digest };
@@ -2569,6 +2564,10 @@ type ReadonlyReleaseEngineWaveCandidate = { waveIndex: number | null; value: unk
 type ReadonlyReleaseEngineWave = { waveIndex: number; value: unknown };
 
 type ReadonlyReleaseEngineStepWave = ReadonlyReleaseEngineWave & { value: Record<string, unknown> };
+
+interface RunWorkflowSessionReservations {
+  [actionId: string]: import('../src/runtime-kernel.ts').WorkflowSessionReservation;
+}
 
 type HostStoppedSourceCaptureInput = Parameters<
   import('../src/host-state.ts').HostStateStore['captureStoppedSourceObservation']
@@ -3486,10 +3485,7 @@ function isCompletedReadonlyReleaseIntent(value: unknown): value is CompletedRea
 }
 
 /** @param {ReturnType<typeof openCliWorkspaceDatabase>} database @param {string} runId @returns {ReadonlyReleaseEngineSnapshotRow[]} */
-function readReadonlyReleaseSnapshotRows(
-  database: ReturnType<typeof openCliWorkspaceDatabase>,
-  runId: string,
-): ReadonlyReleaseEngineSnapshotRow[] {
+function readReadonlyReleaseSnapshotRows(database: ReturnType<typeof openCliWorkspaceDatabase>, runId: string) {
   return database
     .query<ReadonlyReleaseEngineSnapshotRow, [string]>(
       'SELECT workflow_name,json(snapshot) AS snapshot FROM mastra_workflow_snapshot WHERE run_id=?',
@@ -3604,7 +3600,7 @@ export function assertReadonlyReleaseObservedFrontier(
 }
 
 /** @param {string} text @returns {CanonicalJsonValue} */
-function parseReadonlyReleaseEngineSnapshot(text: string): CanonicalJsonValue {
+function parseReadonlyReleaseEngineSnapshot(text: string) {
   const parsed: unknown = JSON.parse(text);
 
   return structuredJsonValue(parsed);
@@ -3652,7 +3648,7 @@ function isReadonlyReleaseFrontierStep(
 }
 
 /** @param {unknown} value @param {string} flag @returns {string} */
-function requireOption(value: unknown, flag: string): string {
+function requireOption(value: unknown, flag: string) {
   if (typeof value !== 'string' || value.length === 0)
     fail('GAP-VIDA-RUN-CLI-001', `Required launcher option ${flag} is missing.`);
 
@@ -4894,6 +4890,13 @@ type RetiredSourceExpected = {
   sourcePaths: string[];
 };
 
+interface RetiredSourceTurnBinding {
+  threadId: string;
+  threadStatus: string;
+  turnId: string;
+  turnStatus: 'interrupted';
+}
+
 type RetiredSourceCaptureEnvelope = Record<string, unknown> & {
   schema: 'RetiredSourceCapture/v1';
   workspace_id: string;
@@ -5507,7 +5510,7 @@ function assertRetiredSourceTurnBinding(
   turn: Record<string, unknown>,
   items: RetiredSourceItem[],
   expected: RetiredSourceExpected,
-): { threadId: string; threadStatus: string; turnId: string; turnStatus: 'interrupted' } {
+): RetiredSourceTurnBinding {
   if (
     thread.id !== expected.sourceThreadId ||
     !isRecord(thread.status) ||
@@ -11850,8 +11853,8 @@ export async function run(args: string[] = process.argv.slice(2)) {
                   );
 
             const writers = waveActions.filter((action) => action.mutation_scope === 'repository_source');
-            /** @type {Record<string, import('../src/runtime-kernel.ts').WorkflowSessionReservation>} */
-            let reservations: Record<string, import('../src/runtime-kernel.ts').WorkflowSessionReservation> = {};
+            /** @type {RunWorkflowSessionReservations} */
+            let reservations: RunWorkflowSessionReservations = {};
 
             if (writers.length > 0) {
               if (writers.length !== 1 || !sourceSnapshot)
