@@ -12,17 +12,19 @@ export type { WorkExecutionContext } from './orchestration/workflow-session-rese
 import z from 'zod';
 import { workflowApprovalConsumptionRecordSchema } from './governance/workflow-approval-consumption-contract.js';
 import type {
-  AssignmentAttempt,
-  WorkflowAttemptReceipt,
-  WorkflowAttemptApprovalAuthorization,
   MigrationRebindRequest,
+  WorkflowAttemptApprovalAuthorization,
+  WorkflowAttemptReceipt,
+} from './orchestration/mastra-session-ledger.js';
+import type {
+  AssignmentAttempt,
   HostStateSnapshot,
-  MigrationRebindVerifier,
-  WorkIdentity,
-  HostStateStore,
   InterruptedSourceRetirementRequest,
   InterruptedSourceRetirementResult,
-} from './host-state.js';
+  MigrationRebindVerifier,
+  WorkIdentity,
+} from './host-state-types.js';
+import type { HostStateStore } from './host-state.js';
 import {
   createFileOperationReservationStore,
   createHostOperationReservationStore,

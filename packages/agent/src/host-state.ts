@@ -297,7 +297,11 @@ import type {
   HostStateSnapshot,
   HostWorkSessionSnapshot,
   InitialSourceBindingCheckpoint,
+  InterruptedSourceRetirementEvidence,
+  InterruptedSourceRetirementRequest,
+  InterruptedSourceRetirementResult,
   MigrationRebindReceipt,
+  MigrationRebindVerifier,
   RuntimeCodeRebindRequest,
   SessionProducerHandle,
   SessionProducerInput,
@@ -391,7 +395,11 @@ export type {
   HostStateSnapshot,
   HostWorkSessionSnapshot,
   InitialSourceBindingCheckpoint,
+  InterruptedSourceRetirementEvidence,
+  InterruptedSourceRetirementRequest,
+  InterruptedSourceRetirementResult,
   MigrationRebindReceipt,
+  MigrationRebindVerifier,
   RuntimeCodeRebindRequest,
   SessionProducerHandle,
   SessionProducerInput,
@@ -611,39 +619,6 @@ export interface WorkflowAttemptRequest {
   readonly assignmentIndex: number;
   readonly requestDigest: string;
   readonly lease: NonNullable<WorkState['lease']>;
-}
-
-/** Cooperative operator evidence; it records observations but does not authenticate a native tool call. */
-
-export interface InterruptedSourceRetirementEvidence {
-  readonly schema: 'InterruptedSourceRetirementEvidence/v1';
-  readonly source_thread_id: string;
-  readonly source_thread_status: 'interrupted';
-  readonly read_thread_ref: string;
-  readonly list_agents_ref: string;
-  readonly active_source_writer_ids: readonly string[];
-}
-
-export interface InterruptedSourceRetirementRequest {
-  readonly identity: WorkIdentity;
-  readonly attempt: number;
-  readonly actionId: string;
-  readonly issueId: string;
-  readonly expectedWork: StateVersion;
-  readonly expectedLedger: StateVersion;
-  readonly expectedJournal: StateVersion;
-  readonly expectedMaintenanceGeneration: number;
-  readonly authorization: WorkflowAttemptApprovalAuthorization;
-  readonly operatorHandle: string;
-  readonly decisionPointer: string;
-  readonly evidence: InterruptedSourceRetirementEvidence;
-}
-
-export interface InterruptedSourceRetirementResult {
-  readonly snapshot: HostStateSnapshot;
-  readonly attempt_receipt: WorkflowAttemptReceipt;
-  readonly operation_id: string;
-  readonly request_digest: string;
 }
 
 export interface RetiredSourceCaptureChange {
@@ -933,14 +908,6 @@ export function canonicalHostSourceWriteApproval(
     request,
     receipt,
   });
-}
-
-export interface MigrationRebindVerifier {
-  readonly principal: string;
-  readonly verify: (
-    request: MigrationRebindRequest,
-    state: HostStateSnapshot,
-  ) => MigrationRebindAuthorization | null | Promise<MigrationRebindAuthorization | null>;
 }
 
 export interface RuntimeCodeRebindAuthorization {
