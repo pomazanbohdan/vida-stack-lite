@@ -8,14 +8,17 @@ import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js
 import { canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
 import type { WorkState } from '../host-state-types.js';
 import { qualifiedResearchSourceCatalog, resolveQualifiedResearchSource } from '../research-source-catalog.js';
-import { validateActivationUse, type ActivationUse } from '../research-journal-contract.js';
+import {
+  validateActivationUse,
+  type ActivationUse,
+  type ResearchResult,
+  type ResearchSynthesis,
+} from '../research-journal-contract.js';
 import {
   validateResearchResult,
   validateResearchSynthesis,
   validateSynthesisReferencesForResults,
   validateSynthesisExternalValidationForResults,
-  type ResearchResult,
-  type ResearchSynthesis,
 } from '../research-decision.js';
 import type { LocalWorkAdmissionInput } from './local-work-admission.js';
 import type { MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';

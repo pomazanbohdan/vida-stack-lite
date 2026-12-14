@@ -579,3 +579,168 @@ export function validateObservedActivationUseWritePlan(value: unknown): Observed
     digest: digestValue,
   };
 }
+
+export const EVIDENCE_CLASSES = ['Decision', 'Code', 'Static', 'Runtime', 'GAP'] as const;
+export const COMPLETENESS_STATUSES = ['pass', 'blocked'] as const;
+export const READINESS_STATUSES = ['ready', 'blocked', 'informational'] as const;
+export const EXTERNAL_STATUSES = ['pass', 'blocked', 'not_required'] as const;
+
+export type ResearchDecisionEvidenceClass = (typeof EVIDENCE_CLASSES)[number];
+
+export type ResearchResultReadiness = (typeof READINESS_STATUSES)[number];
+
+export interface ResearchSourceRef {
+  readonly source_kind: 'internal' | 'external';
+  readonly source_id: string;
+  readonly locator: string;
+  readonly title: string;
+  readonly version_or_date?: string | null;
+  readonly claim: string;
+  readonly retrieved_at: string;
+  readonly independence_group?: string | null;
+  readonly digest?: string | null;
+}
+
+export interface ResearchFinding {
+  readonly finding_id: string;
+  readonly statement: string;
+  readonly source_ids: readonly string[];
+  readonly evidence_class: ResearchDecisionEvidenceClass;
+  readonly status: 'confirmed' | 'tentative' | 'unknown';
+}
+
+export interface ResearchSynthesisFinding {
+  readonly finding_id: string;
+  readonly statement: string;
+  readonly source_refs: readonly string[];
+  readonly evidence_class: ResearchDecisionEvidenceClass;
+  readonly status: 'confirmed' | 'tentative' | 'unknown';
+}
+
+export interface ResearchUncertainty {
+  readonly uncertainty_id: string;
+  readonly statement: string;
+  readonly material: boolean;
+}
+
+export interface ResearchConflict {
+  readonly conflict_id: string;
+  readonly statement: string;
+  readonly source_ids: readonly string[];
+  readonly status: 'open' | 'reconciled' | 'accepted_unknown';
+}
+
+export interface ResearchSynthesisConflict {
+  readonly conflict_id: string;
+  readonly statement: string;
+  readonly source_refs: readonly string[];
+  readonly status: 'open' | 'reconciled' | 'accepted_unknown';
+}
+
+export interface ResearchOption {
+  readonly option_id: string;
+  readonly label: string;
+  readonly description: string;
+  readonly evidence_refs: readonly string[];
+}
+
+export interface ResearchRecommendation {
+  readonly option_id: string;
+  readonly rationale: string;
+  readonly evidence_refs: readonly string[];
+}
+
+export interface ExternalValidation {
+  readonly required: boolean;
+  readonly source_count: number;
+  readonly minimum_sources: number;
+  readonly status: (typeof EXTERNAL_STATUSES)[number];
+
+  readonly live_check?: boolean | null;
+}
+
+export interface RecordInstructionActivation {
+  readonly use_id: string;
+  readonly risk: 'low' | 'medium' | 'high';
+  readonly phase: string;
+  readonly lane: string;
+  readonly trigger: string;
+  readonly required_instruction_ids: readonly string[];
+  readonly instruction_ids: readonly string[];
+  readonly registry_digest: string;
+  readonly source_digests: readonly { readonly instruction_id: string; readonly source_sha256: string }[];
+}
+
+export interface ResearchCompleteness {
+  readonly status: (typeof COMPLETENESS_STATUSES)[number];
+  readonly required_questions: readonly string[];
+  readonly answered_questions: readonly string[];
+  readonly missing_questions: readonly string[];
+  readonly material_gaps: readonly string[];
+  readonly external_validation: ExternalValidation;
+}
+
+export interface ResearchResult {
+  readonly $schema?: string;
+  readonly schema: 'ResearchResult/v1';
+  readonly result_id: string;
+  readonly work_item_id: string;
+  readonly source_revision: string;
+  readonly scope_id: string;
+  readonly contour: string;
+  readonly topic: string;
+  readonly objective: string;
+  readonly question: string;
+  readonly source_refs: readonly ResearchSourceRef[];
+  readonly findings: readonly ResearchFinding[];
+  readonly uncertainties: readonly ResearchUncertainty[];
+  readonly conflicts: readonly ResearchConflict[];
+  readonly evidence_classes: readonly ResearchDecisionEvidenceClass[];
+  readonly br_ids: readonly string[];
+  readonly sr_ids: readonly string[];
+  readonly ac_ids: readonly string[];
+  readonly gap_ids: readonly string[];
+  readonly options: readonly ResearchOption[];
+  readonly recommendation: ResearchRecommendation | null;
+  readonly completeness: ResearchCompleteness;
+  readonly readiness: ResearchResultReadiness;
+  readonly instruction_activation: RecordInstructionActivation;
+  readonly actor: string;
+  readonly pointer: string;
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly digest: string;
+}
+
+export interface ResearchResultRef {
+  readonly result_id: string;
+  readonly digest: string;
+}
+
+export interface ResearchSynthesis {
+  readonly $schema?: string;
+  readonly schema: 'ResearchSynthesis/v1';
+  readonly bundle_id: string;
+  readonly work_item_id: string;
+  readonly source_revision: string;
+  readonly scope_id: string;
+  readonly topic: string;
+  readonly result_refs: readonly ResearchResultRef[];
+  readonly findings: readonly ResearchSynthesisFinding[];
+  readonly uncertainties: readonly ResearchUncertainty[];
+  readonly conflicts: readonly ResearchSynthesisConflict[];
+  readonly br_ids: readonly string[];
+  readonly sr_ids: readonly string[];
+  readonly ac_ids: readonly string[];
+  readonly gap_ids: readonly string[];
+  readonly options: readonly ResearchOption[];
+  readonly recommendation: ResearchRecommendation | null;
+  readonly completeness: ResearchCompleteness;
+  readonly readiness: ResearchResultReadiness;
+  readonly instruction_activation: RecordInstructionActivation;
+  readonly actor: string;
+  readonly pointer: string;
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly digest: string;
+}
