@@ -90,15 +90,11 @@ import type { DeliveredContinuationProof, DeliveredWorkContinuationAction } from
 import type { CorrectiveAuthorityLineage } from './historical-corrective-rebind.js';
 import type { SessionBridgeSnapshot } from './mastra-session-bridge.js';
 
-const hostStateStoreRegistry = new WeakSet<object>();
-
-export function registerHostStateStoreInstance(value: object): void {
-  hostStateStoreRegistry.add(value);
-}
-
-export function isRegisteredHostStateStore(value: unknown): boolean {
-  return typeof value === 'object' && value !== null && hostStateStoreRegistry.has(value);
-}
+// Host-state brand registry: definitions moved verbatim to research-journal-contract
+// (B-D16-retry) so the moved research validator cluster can brand-check stores without a
+// ledger value edge; this module re-exports both names for their existing consumers
+// (host-state registers each constructed instance; the static brand check delegates).
+export { isRegisteredHostStateStore, registerHostStateStoreInstance } from '../research-journal-contract.js';
 
 // Work-session binding validation and local session inspection clusters, moved verbatim
 // from final-assurance.ts and inspect-local-session.ts to break the ledger ->

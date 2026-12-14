@@ -10,16 +10,14 @@ import type { WorkState } from '../host-state-types.js';
 import { qualifiedResearchSourceCatalog, resolveQualifiedResearchSource } from '../research-source-catalog.js';
 import {
   validateActivationUse,
+  validateResearchResult,
+  validateResearchSynthesis,
+  validateSynthesisExternalValidationForResults,
+  validateSynthesisReferencesForResults,
   type ActivationUse,
   type ResearchResult,
   type ResearchSynthesis,
 } from '../research-journal-contract.js';
-import {
-  validateResearchResult,
-  validateResearchSynthesis,
-  validateSynthesisReferencesForResults,
-  validateSynthesisExternalValidationForResults,
-} from '../research-decision.js';
 import type { LocalWorkAdmissionInput } from './local-work-admission.js';
 import type { MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';
 import { validateResearchJournalItem } from './mastra-session-ledger-codec.js';
