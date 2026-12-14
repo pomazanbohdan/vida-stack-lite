@@ -328,3 +328,27 @@ export interface QualifiedRuntimeCodeContinuationReceipt {
   readonly accepted_result: false;
   readonly runtime_acceptance: false;
 }
+
+export interface RuntimeCodeRebindRequest {
+  readonly identity: WorkIdentity;
+  readonly attempt: number;
+  readonly actionId: string;
+  readonly issueId: string;
+  readonly nativeSessionHandle: string;
+  readonly expectedWork: StateVersion;
+  readonly expectedLedger: StateVersion;
+  readonly expectedJournal: StateVersion;
+  readonly expectedMaintenanceGeneration?: number;
+  readonly oldRuntimeCodeDigest: string;
+  readonly newRuntimeCodeDigest: string;
+  readonly forwardOperationId: string;
+  readonly parentManifestDigest: string;
+  readonly successorManifestDigest: string;
+  readonly ownerNoCallPointer?: string;
+  readonly focusedFailureCorrection?: { readonly ownerCorrectionPointer: string };
+  readonly synthesisCorrection?: {
+    readonly correctionId: string;
+    readonly correctionDigest: string;
+    readonly ownerCorrectionPointer: string;
+  };
+}

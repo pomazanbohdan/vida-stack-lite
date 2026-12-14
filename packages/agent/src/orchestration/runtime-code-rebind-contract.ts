@@ -1,5 +1,5 @@
 import { assertCanonicalJsonValue, isPlainRecord } from '../contracts/public-ingress.js';
-import type { RuntimeCodeRebindRequest, StateVersion, WorkIdentity } from '../host-state.js';
+import type { RuntimeCodeRebindRequest, StateVersion, WorkIdentity } from '../host-state-types.js';
 
 const digestPattern = /^[a-f0-9]{64}$/;
 
