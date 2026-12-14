@@ -161,6 +161,9 @@ export function parseOriginalContextActionBinding(entry: unknown): OriginalConte
 
   if (!compileOriginalContextActionBindingValidator()(entry)) throw new Error(ORIGINAL_CONTEXT_ACTION_BINDING_INVALID);
 
+  // Legacy cap was JS string.length (UTF-16 code units); JSON Schema maxLength counts code points, so the schema omits it and the boundary enforces it here.
+  if (entry.stage_id.length > 128) throw new Error(ORIGINAL_CONTEXT_ACTION_BINDING_INVALID);
+
   return {
     action_id: entry.action_id,
     wave_index: entry.wave_index,

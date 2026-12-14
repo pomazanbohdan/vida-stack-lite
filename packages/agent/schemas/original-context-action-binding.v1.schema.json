@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent-runtime.invalid/schemas/original-context-action-binding.v1.schema.json",
   "title": "Original context action binding v1",
-  "description": "Field-shape mirror of the original-context action guard chain in bin/runtime-config-rebind.ts (anti-slop campaign B-E4b). The owning boundary is src/config/runtime-config-rebind-boundary.ts, which enforces the exact own-key set (action_id, wave_index, stage_id, work_id, attempt, context) with the legacy Object.keys semantics before this schema runs; the schema therefore declares the required key set for self-description but no additionalProperties restriction. 'context' is unconstrained by the legacy guards. The integer bounds cap at MAX_SAFE_INTEGER because Ajv's 'integer' type alone accepts unsafe integers that the legacy Number.isSafeInteger gate rejects.",
+  "description": "Field-shape mirror of the original-context action guard chain in bin/runtime-config-rebind.ts (anti-slop campaign B-E4b). The owning boundary is src/config/runtime-config-rebind-boundary.ts, which enforces the exact own-key set (action_id, wave_index, stage_id, work_id, attempt, context) with the legacy Object.keys semantics before this schema runs; the schema therefore declares the required key set for self-description but no additionalProperties restriction. 'context' is unconstrained by the legacy guards. The integer bounds cap at MAX_SAFE_INTEGER because Ajv's 'integer' type alone accepts unsafe integers that the legacy Number.isSafeInteger gate rejects. The stage_id 128 cap is enforced in boundary code on JS string.length (UTF-16 code units, legacy semantics) because JSON Schema maxLength counts Unicode code points.",
   "type": "object",
   "required": ["action_id", "wave_index", "stage_id", "work_id", "attempt", "context"],
   "properties": {
@@ -17,8 +17,7 @@
     },
     "stage_id": {
       "type": "string",
-      "minLength": 1,
-      "maxLength": 128
+      "minLength": 1
     },
     "work_id": {
       "type": "string",
