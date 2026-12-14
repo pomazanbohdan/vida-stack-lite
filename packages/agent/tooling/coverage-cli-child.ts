@@ -45,9 +45,7 @@ import {
   type CliChildLaunch,
   type CliInputStreamProof,
   type CliPreparedBinding,
-  type CliPreparedBindingProof,
   type CliPreparedIssueTarget,
-  type CliProofReference,
 } from './coverage-cli-child-boundary.ts';
 
 type Digest = { path: string; sha256: string };
