@@ -18,6 +18,8 @@ import { validateIssueSqlConsumption } from './coverage-cli-sql-join.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import {
   checkedStringArray,
+  isDigest,
+  isOutputReference,
   isStringArray,
   parseCliChildLaunch,
   parseCliChildObservation,
@@ -459,14 +461,6 @@ function subjectKey(subject: CliSubject): string {
 
 export function focusedCliCoverage(manifest: CliCoverageManifest): boolean {
   return cliSubject(manifest) !== undefined;
-}
-
-function isDigest(value: unknown): value is Digest {
-  return isRecord(value) && typeof value.path === 'string' && typeof value.sha256 === 'string';
-}
-
-function isOutputReference(value: unknown): value is Output {
-  return isDigest(value) && 'bytes' in value && typeof value.bytes === 'number';
 }
 
 function isCliPreparedBinding(value: unknown): value is CliPreparedBinding {

@@ -324,6 +324,30 @@ export function checkedStringArray(value: unknown): string[] {
   return result;
 }
 
+/**
+ * Digest-reference predicate migrated verbatim from the residual guard
+ * cluster in tooling/coverage-cli-child.ts (B-E16b): a record whose path and
+ * sha256 members are both strings. Pure predicate, no message; the launch,
+ * prepared-binding and work-item gates keep their local composition and
+ * consume this gate.
+ */
+export function isDigest(value: unknown): value is CliProofReference {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- the legacy digest gate is inherently open-ended: callers pass unparsed proof members and this gate establishes the path/sha256 string contract before use.
+  return isRecord(value) && typeof value.path === 'string' && typeof value.sha256 === 'string';
+}
+
+/**
+ * Output-reference predicate migrated verbatim from the residual guard
+ * cluster in tooling/coverage-cli-child.ts (B-E16b): a digest reference plus
+ * a numeric bytes member through the legacy inherited-property check.
+ * Pure predicate, no message; the prepared-binding gate keeps its local
+ * composition and consumes this gate.
+ */
+export function isOutputReference(value: unknown): value is CliOutputProof {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the output reference arrives unparsed from prepared-binding records; the legacy gate composes the digest gate with the inherited-property bytes check before use.
+  return isDigest(value) && 'bytes' in value && typeof value.bytes === 'number';
+}
+
 type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
 
 type SchemaAcceptedChildObservation = {
