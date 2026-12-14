@@ -27,6 +27,7 @@ import {
   isCliPreparedBinding,
   isSpawnSyncCallable,
   isSpawnSyncResult,
+  issueCliInputRoles,
   parseCliChildLaunch,
   parseCliChildObservation,
   parseCliChildReceipt,
@@ -39,8 +40,10 @@ import {
   parseCliPreparedBinding,
   parseCliProofRecord,
   parseCliScopeRecord,
+  preparedIssueTargets,
   validIssueArgv,
   validPreparedArgv,
+  valueAfterArg,
   type CliChildCoverageCounters,
   type CliChildLaunch,
   type CliInputStreamProof,
@@ -147,7 +150,8 @@ export const preparedCliInputRoles = [
   'selected-source',
 ] as const;
 
-export const issueCliInputRoles = ['runtime-config', 'runtime-initialization', 'intake', 'selected-source'] as const;
+export { issueCliInputRoles };
+
 const runOperationRoles = new Set(['run-admission-prepared', 'run-issue-wave']);
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 
@@ -1025,55 +1029,6 @@ function preparedInputSnapshot(
   parseCliScopeRecord(scope);
 
   return [...captured.values()].map(({ row }) => row);
-}
-
-function valueAfterArg(argv: readonly string[], name: string): string | undefined {
-  const index = argv.indexOf(name);
-
-  return index < 0 ? undefined : argv[index + 1];
-}
-
-function preparedIssueTargets(
-  argv: readonly string[],
-  inputs: readonly Record<string, unknown>[],
-): CliPreparedIssueTarget[] {
-  const root = valueAfterArg(argv, '--project-root');
-  const workId = valueAfterArg(argv, '--work-id');
-  assert.ok(root && path.isAbsolute(root) && path.resolve(root) === root);
-  assert.ok(workId && /^mutation-run-[a-f0-9-]{36}$/u.test(workId));
-  const intake = inputs.find((row) => row.role === 'intake');
-
-  if (!intake) assert.fail('Prepared intake input is missing.');
-  const intakePathValue: unknown = intake.path;
-  const intakeRealpathValue: unknown = intake.realpath;
-  const intakeIdentityValue: unknown = intake.identity;
-  const intakeBytesValue: unknown = intake.bytes;
-  const intakeSha256Value: unknown = intake.sha256;
-  assert.ok(typeof intakePathValue === 'string');
-  assert.ok(typeof intakeRealpathValue === 'string');
-  assert.ok(isRecord(intakeIdentityValue));
-  assert.ok(Number.isSafeInteger(intakeBytesValue) && Number(intakeBytesValue) > 0);
-  assert.ok(typeof intakeSha256Value === 'string' && /^[a-f0-9]{64}$/u.test(intakeSha256Value));
-  const canonicalIntakePath = path.join(root, '.agent', 'work', workId, 'local-session-intake.v1.json');
-
-  return issueCliInputRoles.map((role) => {
-    if (role === 'intake')
-      return {
-        role,
-        path: canonicalIntakePath,
-        origin: {
-          path: intakePathValue,
-          realpath: intakeRealpathValue,
-          identity: intakeIdentityValue,
-          bytes: Number(intakeBytesValue),
-          sha256: intakeSha256Value,
-        },
-      };
-    const input = inputs.find((row) => row.role === role);
-    assert.ok(input && typeof input.path === 'string');
-
-    return { role, path: input.path };
-  });
 }
 
 function nextWorkItemSubject(context: CliCoverageContext, args: unknown, index: number): CliSubject | undefined {

@@ -825,6 +825,85 @@ export function checkedCliObserverRoleBranch(
   }
 }
 
+/**
+ * Issue-wave input roles migrated verbatim from the prepared-input helper
+ * cluster in tooling/coverage-cli-child.ts (B-E17d): the role list the
+ * migrated issue-target gate iterates. The child file keeps its public
+ * re-export of this constant for its snapshot, child-map and preload
+ * consumers; the boundary owns the single definition.
+ */
+export const issueCliInputRoles = ['runtime-config', 'runtime-initialization', 'intake', 'selected-source'] as const;
+
+/**
+ * Argv value lookup migrated verbatim from the prepared-input helper cluster
+ * in tooling/coverage-cli-child.ts (B-E17d): the entry following a named
+ * flag, or undefined when the flag is absent. Pure lookup, no message; the
+ * migrated issue-target gate and the child file's snapshot, observer and
+ * child-map consumers keep their legacy order around it.
+ */
+export function valueAfterArg(argv: readonly string[], name: string): string | undefined {
+  const index = argv.indexOf(name);
+
+  return index < 0 ? undefined : argv[index + 1];
+}
+
+/**
+ * Prepared issue-target gate migrated verbatim from the prepared-input
+ * helper cluster in tooling/coverage-cli-child.ts (B-E17d): the project-root
+ * and work-id pins, the intake origin identity pins and the per-role target
+ * construction exactly as the legacy gate did, in the legacy order with the
+ * legacy messages; it consumes the migrated value lookup and role list
+ * above, and its output feeds the migrated composite prepared-binding
+ * contract.
+ */
+export function preparedIssueTargets(
+  argv: readonly string[],
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary entry (B-E17d): the input rows arrive as the pre-tier record-gate results; the legacy gate read the role and path members through the index signature exactly as the pre-boundary type did.
+  inputs: readonly Record<string, unknown>[],
+): CliPreparedIssueTarget[] {
+  const root = valueAfterArg(argv, '--project-root');
+  const workId = valueAfterArg(argv, '--work-id');
+  assert.ok(root && path.isAbsolute(root) && path.resolve(root) === root);
+  assert.ok(workId && /^mutation-run-[a-f0-9-]{36}$/u.test(workId));
+  const intake = inputs.find((row) => row.role === 'intake');
+
+  if (!intake) assert.fail('Prepared intake input is missing.');
+  const intakePathValue: unknown = intake.path;
+  const intakeRealpathValue: unknown = intake.realpath;
+  const intakeIdentityValue: unknown = intake.identity;
+  const intakeBytesValue: unknown = intake.bytes;
+  const intakeSha256Value: unknown = intake.sha256;
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17d): the intake origin pin typeof-checks the path before the target construction, exactly as the inline legacy gate did.
+  assert.ok(typeof intakePathValue === 'string');
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17d): the intake origin pin typeof-checks the realpath before the target construction, exactly as the inline legacy gate did.
+  assert.ok(typeof intakeRealpathValue === 'string');
+  assert.ok(isRecord(intakeIdentityValue));
+  assert.ok(Number.isSafeInteger(intakeBytesValue) && Number(intakeBytesValue) > 0);
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17d): the intake origin pin typeof-checks the sha256 before the regex and the target construction, exactly as the inline legacy gate did.
+  assert.ok(typeof intakeSha256Value === 'string' && /^[a-f0-9]{64}$/u.test(intakeSha256Value));
+  const canonicalIntakePath = path.join(root, '.agent', 'work', workId, 'local-session-intake.v1.json');
+
+  return issueCliInputRoles.map((role) => {
+    if (role === 'intake')
+      return {
+        role,
+        path: canonicalIntakePath,
+        origin: {
+          path: intakePathValue,
+          realpath: intakeRealpathValue,
+          identity: intakeIdentityValue,
+          bytes: Number(intakeBytesValue),
+          sha256: intakeSha256Value,
+        },
+      };
+    const input = inputs.find((row) => row.role === role);
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17d): the non-intake target pin typeof-checks the row path before use, exactly as the inline legacy gate did.
+    assert.ok(input && typeof input.path === 'string');
+
+    return { role, path: input.path };
+  });
+}
+
 type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
 
 type SchemaAcceptedChildObservation = {
