@@ -46,6 +46,8 @@ if (isRunMain && process.argv[2] === '--help') {
 const { canonicalJson, canonicalJsonDigest, structuredJsonValue } =
   await import('../src/contracts/canonical-json-core.ts');
 
+const { parseRunJsonUnknown, runRecordField } = await import('../src/config/run-boundary.ts');
+
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
 
 const {
@@ -185,14 +187,6 @@ function closeRunSessionBridge(bridge: RunSessionBridge): Promise<void> {
   return bridge.close();
 }
 
-/** @param {string} text @returns {CanonicalJsonValue} */
-function parseJsonUnknown(text: string): CanonicalJsonValue {
-  /** @type {unknown} */
-  const value: unknown = JSON.parse(text);
-
-  return structuredJsonValue(value);
-}
-
 type ActiveRuntimeSelectorRecord = Record<string, unknown> & {
   schema: string;
   generation: string;
@@ -232,10 +226,9 @@ function requireActiveRuntimeSelectorRecord(value: unknown): asserts value is Ac
   if (!isActiveRuntimeSelectorRecord(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Active selector fields are invalid.');
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns -- public entrypoint contract: tests/run-entrypoint.test.ts imports recordField from this module; the boundary implementation validates before the field read.
 export function recordField(value: unknown, key: string): unknown {
-  if (!isRecord(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Cutover authority is invalid.');
-
-  return value[key];
+  return runRecordField(value, key, fail);
 }
 
 /** @param {unknown} value @returns {value is unknown[]} */
@@ -1100,7 +1093,7 @@ export function repairAuthority(
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair parent authority is invalid.');
 
   for (const kind of parentEvidenceKinds) {
-    const item = recordField(parentDecision.evidence, kind);
+    const item = runRecordField(parentDecision.evidence, kind, fail);
 
     if (
       !exactStringFields(
@@ -2081,7 +2074,7 @@ function activeSelector(projectRoot: string): ActiveSelectorState | null {
       fail('GAP-VIDA-RUN-SELECTOR-001', 'Prepared cutover decision or selector commit is invalid.');
 
     for (const kind of ['parity', 'security', 'assurance', 'rollback', 'dev', 'staged_runtime']) {
-      const item = recordField(decision.evidence, kind);
+      const item = runRecordField(decision.evidence, kind, fail);
 
       if (
         !isCutoverEvidence(item) ||
@@ -5445,7 +5438,7 @@ function retiredSourceDeclaredEditPaths(event: RetiredSourceItem, command: strin
   let report;
 
   try {
-    report = parseJsonUnknown(output);
+    report = parseRunJsonUnknown(output);
   } catch {
     throw Error('Retired-source document edit result is unresolved');
   }
@@ -5546,7 +5539,7 @@ function collectRetiredSourceJsonText(value: string, depth: number, issued: unkn
   if (value.length > 256 * 1024 || !/^[\s]*[[{]/.test(value)) return;
 
   try {
-    collectRetiredSourceThreadOutput(parseJsonUnknown(value), depth + 1, issued, waves);
+    collectRetiredSourceThreadOutput(parseRunJsonUnknown(value), depth + 1, issued, waves);
   } catch {
     /* command output need not be JSON */
   }
@@ -8657,7 +8650,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
             if (digest(intakeBytes) !== intakeRef.sha256)
               fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery intake changed.');
-            const intakeValue = parseJsonUnknown(intakeBytes.toString('utf8'));
+            const intakeValue = parseRunJsonUnknown(intakeBytes.toString('utf8'));
             const intake = requireRunRecord(intakeValue, 'Persisted intake is invalid.');
             const inventory = runtimePackageCodePaths(currentConfig.runtime.bundle);
 
@@ -8924,7 +8917,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
           if (digest(intakeBytes) !== intakeRef.sha256)
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal intake changed.');
-          const intakeValue = parseJsonUnknown(intakeBytes.toString('utf8'));
+          const intakeValue = parseRunJsonUnknown(intakeBytes.toString('utf8'));
           const intake = requireRunRecord(intakeValue, 'Persisted intake is invalid.');
           const inventory = runtimePackageCodePaths(currentConfig.runtime.bundle);
 
@@ -11024,7 +11017,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             let output: unknown;
 
             try {
-              output = parseJsonUnknown(replacementReport.summary);
+              output = parseRunJsonUnknown(replacementReport.summary);
             } catch {
               fail('GAP-VIDA-RUN-REPORT-001', 'Replacement research summary must be structured JSON.');
             }
