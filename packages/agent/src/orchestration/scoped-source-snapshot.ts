@@ -3,7 +3,8 @@ import type { SafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { assertCanonicalJsonValue, canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
 import { isRecord as isObjectRecord } from '../contracts/forward-controller-values.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
-import type { HostStateSnapshot, HostStateStore, WorkIdentity } from '../host-state.js';
+import type { HostStateSnapshot, WorkIdentity } from '../host-state-types.js';
+import type { HostStateStore } from '../host-state.js';
 import { expectedJavascriptFiles } from '../../tooling/maintained-source-inventory.js';
 
 type SourceReader = Pick<SafeRepositoryAccess, 'fileExists' | 'readBytes' | 'readStableBytes'>;
