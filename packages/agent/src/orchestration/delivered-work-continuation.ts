@@ -8,7 +8,7 @@ import {
   type AgentRuntimeConfig,
   type WorkItemSelection,
 } from '../config/runtime-config.js';
-import type { HostStateSnapshot, MaintenanceFence, StateVersion, WorkIdentity, WorkState } from '../host-state.js';
+import type { HostStateSnapshot, StateVersion, WorkIdentity, WorkState } from '../host-state-types.js';
 import type { CoordinationLedger } from '../contracts/envelopes.js';
 import {
   parseSessionBridgeRequest,
@@ -30,6 +30,7 @@ import { compileDevelopmentWorkflow, type WorkflowLifecycleRisk } from './workfl
 import type {
   DeliveredWorkContinuationAuthorization,
   DeliveredWorkContinuationRequest,
+  MaintenanceFence,
 } from './mastra-session-ledger.js';
 
 export type {
