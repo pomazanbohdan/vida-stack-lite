@@ -75,7 +75,7 @@ function mainCheckoutPath(): string {
 function resolveSource(explicit: string | null): string {
   const source = path.resolve(explicit ?? mainCheckoutPath());
 
-  if (path.resolve(source) === packageRoot)
+  if (source === repositoryRoot)
     throw new Error('The source checkout is this worktree; nothing to link. Run in a delegated worktree.');
 
   if (!existsSync(path.join(source, 'packages', 'agent')))
