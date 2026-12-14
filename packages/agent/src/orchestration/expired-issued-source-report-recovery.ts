@@ -9,9 +9,11 @@ import type { HostStateSnapshot, StateVersion, WorkIdentity } from '../host-stat
 import { parseScopedSourceSnapshot, type ScopedSourceSnapshot } from './scoped-source-snapshot.js';
 import { parseSessionBridgeObservation, type SessionBridgeObservation } from './mastra-session-bridge-contract.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
+import { expiredLeaseCompletedReportReason } from './mastra-session-ledger.js';
+
+export { expiredLeaseCompletedReportReason };
 
 /** The only recovery marker a Host-issued expired-lease Source report may carry. */
-export const expiredLeaseCompletedReportReason = 'expired_lease_completed_report' as const;
 
 export interface ExpiredIssuedSourceReportRecoveryRequest {
   readonly schema: 'ExpiredIssuedSourceReportRecoveryRequest/v1';

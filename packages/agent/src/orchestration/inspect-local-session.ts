@@ -8,7 +8,7 @@ import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js
 import { validateWorkState as validWork } from '../contracts/work-state-schema.js';
 import { canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
 import { coordinationLedgerDigest, sameCoordinationStrings, type CoordinationLedger } from '../contracts/envelopes.js';
-import type { StateVersion } from '../host-state.js';
+import type { StateVersion } from '../host-state-types.js';
 import { deriveWorkspaceId } from '../workspace-identity.js';
 import type { AgentRuntimeConfig } from '../config/runtime-config.js';
 import { correctiveExecutionSchema, validateWorkSessionBinding } from './final-assurance.js';
