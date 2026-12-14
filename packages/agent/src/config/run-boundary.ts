@@ -175,3 +175,148 @@ export function isActiveRuntimeSelectorRecord(value: unknown): value is ActiveRu
 export function requireActiveRuntimeSelectorRecord(value: unknown, fail: RunFail): void {
   if (!isActiveRuntimeSelectorRecord(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Active selector fields are invalid.');
 }
+
+/**
+ * Prepared-payload entry boundary for bin/run.ts (anti-slop campaign B-E11).
+ * The legacy cluster gated each repair-payload manifest entry with
+ * isPreparedPayloadEntry - the disjunction isDirectPreparedEntry ||
+ * isSameBytePreparedEntry || isMappedPreparedEntry in that order - rejecting
+ * with `Repair payload entry is invalid.`, then reconstructed the entry in
+ * check order: source_path and source_sha256 both strings -> the full
+ * five-field mapped form; otherwise source_sha256 a string -> the four-field
+ * same-byte form; otherwise the three-field base form. The guards own the
+ * shape: exact own-key sets (the legacy sorted-JSON comparison, reused here
+ * as isExactSelectorKeys), relative-path segments, lowercase hex digests and
+ * safe-integer non-negative sizes, with the same-byte equality
+ * source_sha256 === sha256 enforced by the same-byte guard.
+ *
+ * Schema decision: no owner schema owns this shape (no prepared-payload
+ * schema exists in schemas/, and the same-byte equality is not expressible
+ * in plain JSON Schema), so the guards stay code-only per the B-E9/B-E4g
+ * precedent and no mirror schema is authored. The legacy helpers
+ * isPreparedRelativePath, isPreparedDigest and isPreparedSize are kept here
+ * verbatim as documented redundancy (B-E4b/B-E9/B-E10 precedent) because
+ * bin/run.ts retains its own isPreparedDigest for the non-migrated cutover
+ * guards and src owns no byte-identical exported helper; the migrated parse
+ * rejects with the injected caller fail, preserving the exact error class,
+ * code, and message at the migrated call sites.
+ */
+
+/** The prepared payload entry shape enforced by isPreparedPayloadEntry. */
+export type PreparedPayloadEntry = {
+  path: string;
+  sha256: string;
+  size: number;
+  source_sha256?: string;
+  source_path?: string;
+};
+
+/** The legacy bin isPreparedRelativePath verbatim. */
+function isPreparedRelativePath(value: unknown): value is string {
+  return (
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed payload.
+    typeof value === 'string' &&
+    value.length > 0 &&
+    !value.includes('\\') &&
+    !value.startsWith('/') &&
+    value.split('/').every((part) => part !== '' && part !== '.' && part !== '..' && !part.includes(':'))
+  );
+}
+
+/** The legacy bin isPreparedDigest verbatim. */
+function isPreparedDigest(value: unknown): value is string {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed payload.
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+}
+
+/** The legacy bin isPreparedSize verbatim. */
+function isPreparedSize(value: unknown): value is number {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed payload.
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** The legacy bin hasPreparedPayloadCore verbatim: relative path + digest + safe size. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the core fields arrive unvalidated from caller data; each shape guard validates before use.
+function hasPreparedPayloadCore(entryPath: unknown, digestValue: unknown, size: unknown): boolean {
+  return isPreparedRelativePath(entryPath) && isPreparedDigest(digestValue) && isPreparedSize(size);
+}
+
+/** Legacy isDirectPreparedEntry: exact base key set + payload core. */
+function isDirectPreparedEntry(
+  value: unknown,
+): value is Extract<PreparedPayloadEntry, { source_path?: never; source_sha256?: never }> {
+  return (
+    isRecord(value) &&
+    isExactSelectorKeys(value, ['path', 'sha256', 'size']) &&
+    hasPreparedPayloadCore(value.path, value.sha256, value.size)
+  );
+}
+
+/** Legacy isSameBytePreparedEntry: exact base+source key set + payload core + same-byte equality. */
+function isSameBytePreparedEntry(
+  value: unknown,
+): value is Extract<PreparedPayloadEntry, { source_sha256: string; source_path?: never }> {
+  return (
+    isRecord(value) &&
+    isExactSelectorKeys(value, ['path', 'sha256', 'size', 'source_sha256']) &&
+    hasPreparedPayloadCore(value.path, value.sha256, value.size) &&
+    isPreparedDigest(value.source_sha256) &&
+    value.source_sha256 === value.sha256
+  );
+}
+
+/** Legacy isMappedPreparedEntry: exact full key set + payload core + source path shape. */
+function isMappedPreparedEntry(value: unknown): value is Extract<PreparedPayloadEntry, { source_path: string }> {
+  return (
+    isRecord(value) &&
+    isExactSelectorKeys(value, ['path', 'sha256', 'size', 'source_path', 'source_sha256']) &&
+    hasPreparedPayloadCore(value.path, value.sha256, value.size) &&
+    isPreparedDigest(value.source_sha256) &&
+    isPreparedRelativePath(value.source_path)
+  );
+}
+
+/** Legacy isPreparedPayloadEntry: the direct || same-byte || mapped disjunction in legacy order. */
+function isPreparedPayloadEntry(value: unknown): value is PreparedPayloadEntry {
+  return isDirectPreparedEntry(value) || isSameBytePreparedEntry(value) || isMappedPreparedEntry(value);
+}
+
+/**
+ * Legacy parsePreparedPayloadEntry: the predicate gate with the injected
+ * caller fail, then the reconstruction in legacy check order (five-field
+ * mapped form, four-field same-byte form, three-field base form), with the
+ * legacy key insertion order preserved.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the entry arrives unvalidated from caller data; the predicate gate validates before the reconstruction.
+export function parsePreparedPayloadEntry(value: unknown, fail: RunFail): PreparedPayloadEntry {
+  if (!isPreparedPayloadEntry(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair payload entry is invalid.');
+
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- the reconstruction branches on the legacy source-field presence checks in legacy order.
+  if (typeof value.source_path === 'string' && typeof value.source_sha256 === 'string')
+    return {
+      path: value.path,
+      sha256: value.sha256,
+      size: value.size,
+      source_sha256: value.source_sha256,
+      source_path: value.source_path,
+    };
+
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- the reconstruction branches on the legacy source-field presence check in legacy order.
+  if (typeof value.source_sha256 === 'string')
+    return { path: value.path, sha256: value.sha256, size: value.size, source_sha256: value.source_sha256 };
+
+  return { path: value.path, sha256: value.sha256, size: value.size };
+}
+
+/**
+ * Legacy requireSelectorRecord: the isRecord gate with the injected caller
+ * fail, then the narrowed record. The return type keeps the legacy
+ * Record<string, unknown> shape; the gate proves the record shape before the
+ * return because the injected fail returns never.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unsafe-dictionary-type -- boundary entry: the record arrives unvalidated from caller data; the isRecord gate validates before the return, and the legacy return shape is byte-exact.
+export function requireSelectorRecord(value: unknown, fail: RunFail): Record<string, unknown> {
+  if (!isRecord(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Configured mutable output record is invalid.');
+
+  return value;
+}

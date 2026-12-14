@@ -51,6 +51,8 @@ const {
   runRecordField,
   isActiveRuntimeSelectorRecord: boundaryIsActiveRuntimeSelectorRecord,
   requireActiveRuntimeSelectorRecord: boundaryRequireActiveRuntimeSelectorRecord,
+  parsePreparedPayloadEntry: boundaryParsePreparedPayloadEntry,
+  requireSelectorRecord: boundaryRequireSelectorRecord,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -230,6 +232,8 @@ function exactStringFields<K extends string, S extends K>(
   return exactKeys(value, keys) && stringFields.every((key) => typeof value[key] === 'string');
 }
 
+// Retained for the non-migrated CLI and cutover guards below; the migrated
+// prepared-payload guards live in src/config/run-boundary.ts (anti-slop campaign B-E11).
 /** @param {unknown} value @returns {value is string} */
 function isPreparedRelativePath(value: unknown): value is string {
   return (
@@ -244,16 +248,6 @@ function isPreparedRelativePath(value: unknown): value is string {
 /** @param {unknown} value @returns {value is string} */
 function isPreparedDigest(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-}
-
-/** @param {unknown} value @returns {value is number} */
-function isPreparedSize(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
-/** @param {unknown} entryPath @param {unknown} digestValue @param {unknown} size @returns {boolean} */
-function hasPreparedPayloadCore(entryPath: unknown, digestValue: unknown, size: unknown): boolean {
-  return isPreparedRelativePath(entryPath) && isPreparedDigest(digestValue) && isPreparedSize(size);
 }
 
 type EvidenceKindEntry = Record<string, unknown> & { kind: string };
@@ -411,13 +405,8 @@ export function describeIssuedAction(
   return result;
 }
 
-type PreparedPayloadEntry = {
-  path: string;
-  sha256: string;
-  size: number;
-  source_sha256?: string;
-  source_path?: string;
-};
+// Anti-slop campaign B-E11: the boundary module owns the prepared payload entry shape.
+type PreparedPayloadEntry = import('../src/config/run-boundary.ts').PreparedPayloadEntry;
 
 type ForwardFileChange = {
   path: string;
@@ -561,72 +550,6 @@ function requireForwardFileLeaf(leaf: string | undefined): string {
   return leaf;
 }
 
-/** @param {unknown} value @returns {Record<string, unknown>} */
-function requireSelectorRecord(value: unknown): Record<string, unknown> {
-  if (!isRecord(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Configured mutable output record is invalid.');
-
-  return value;
-}
-
-/** @param {unknown} value @returns {PreparedPayloadEntry} */
-function parsePreparedPayloadEntry(value: unknown): PreparedPayloadEntry {
-  if (!isPreparedPayloadEntry(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair payload entry is invalid.');
-
-  if (typeof value.source_path === 'string' && typeof value.source_sha256 === 'string')
-    return {
-      path: value.path,
-      sha256: value.sha256,
-      size: value.size,
-      source_sha256: value.source_sha256,
-      source_path: value.source_path,
-    };
-
-  if (typeof value.source_sha256 === 'string')
-    return { path: value.path, sha256: value.sha256, size: value.size, source_sha256: value.source_sha256 };
-
-  return { path: value.path, sha256: value.sha256, size: value.size };
-}
-
-/** @param {unknown} value @returns {value is PreparedPayloadEntry} */
-function isPreparedPayloadEntry(value: unknown): value is PreparedPayloadEntry {
-  return isDirectPreparedEntry(value) || isSameBytePreparedEntry(value) || isMappedPreparedEntry(value);
-}
-
-/** @param {unknown} value @returns {value is Extract<PreparedPayloadEntry, {source_path?: never, source_sha256?: never}>} */
-function isDirectPreparedEntry(
-  value: unknown,
-): value is Extract<PreparedPayloadEntry, { source_path?: never; source_sha256?: never }> {
-  return (
-    isRecord(value) &&
-    exactKeys(value, ['path', 'sha256', 'size']) &&
-    hasPreparedPayloadCore(value.path, value.sha256, value.size)
-  );
-}
-
-/** @param {unknown} value @returns {value is Extract<PreparedPayloadEntry, {source_sha256: string, source_path?: never}>} */
-function isSameBytePreparedEntry(
-  value: unknown,
-): value is Extract<PreparedPayloadEntry, { source_sha256: string; source_path?: never }> {
-  return (
-    isRecord(value) &&
-    exactKeys(value, ['path', 'sha256', 'size', 'source_sha256']) &&
-    hasPreparedPayloadCore(value.path, value.sha256, value.size) &&
-    isPreparedDigest(value.source_sha256) &&
-    value.source_sha256 === value.sha256
-  );
-}
-
-/** @param {unknown} value @returns {value is Extract<PreparedPayloadEntry, {source_path: string}>} */
-function isMappedPreparedEntry(value: unknown): value is Extract<PreparedPayloadEntry, { source_path: string }> {
-  return (
-    isRecord(value) &&
-    exactKeys(value, ['path', 'sha256', 'size', 'source_path', 'source_sha256']) &&
-    hasPreparedPayloadCore(value.path, value.sha256, value.size) &&
-    isPreparedDigest(value.source_sha256) &&
-    isPreparedRelativePath(value.source_path)
-  );
-}
-
 /**
  * @param {string} file
  * @param {string} expectedSha
@@ -657,7 +580,7 @@ function readBoundManifest(file: string, expectedSha: string) {
   const files: Map<string, PreparedPayloadEntry> = new Map();
 
   for (const rawEntry of manifest.files) {
-    const entry = parsePreparedPayloadEntry(rawEntry);
+    const entry = boundaryParsePreparedPayloadEntry(rawEntry, fail);
 
     if (files.has(entry.path)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair payload entry is invalid.');
     files.set(entry.path, entry);
@@ -1846,7 +1769,7 @@ export function forwardUpdateAuthority(
 
   if (skipInstalledBundle || plan.preserved_mutable_outputs.length === 0) return null;
 
-  return requireSelectorRecord(plan.preserved_mutable_outputs[0]);
+  return boundaryRequireSelectorRecord(plan.preserved_mutable_outputs[0], fail);
 }
 
 /** @param {string} projectRoot @returns {ActiveSelectorState | null} */
