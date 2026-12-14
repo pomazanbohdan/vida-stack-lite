@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-runtime.invalid/schemas/runtime-code-rebind-intake.schema.json",
+  "title": "Protected local intake for the runtime-code rebind boundary",
+  "description": "Owner schema for the protected local intake guard chain in bin/runtime-code-rebind.ts. Deliberately lenient: the legacy guard chain preserves unknown top-level and work-item keys and constrains only the fields it checks, so no additionalProperties restriction is declared. The intake schema field is a free string; the guard chain applies no literal gate to it.",
+  "type": "object",
+  "required": ["schema", "native_session_handle", "source_authorization_path", "work_item"],
+  "properties": {
+    "schema": { "type": "string" },
+    "native_session_handle": { "type": "string" },
+    "source_authorization_path": { "type": "string" },
+    "runtime_code_paths": { "type": "array", "items": { "type": "string" } },
+    "work_item": {
+      "type": "object",
+      "required": ["canonical_kind", "intent", "project_id", "risk_flags", "labels"],
+      "properties": {
+        "canonical_kind": { "type": "string" },
+        "intent": { "type": "string" },
+        "project_id": { "type": "string" },
+        "risk_flags": { "type": "array", "items": { "type": "string" } },
+        "labels": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

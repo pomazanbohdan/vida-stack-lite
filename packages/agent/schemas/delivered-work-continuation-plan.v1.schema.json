@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-runtime.invalid/schemas/delivered-work-continuation-plan.v1.schema.json",
+  "title": "VidaDeliveredWorkContinuationPlan/v1 frozen delivered-work continuation plan",
+  "description": "Field-tier owner schema for the frozen delivered continuation plan guard set in bin/runtime-code-rebind.ts (exact keys mirror rebindExactKeys over parsed JSON objects). The nested request document is owned by validateDeliveredWorkContinuationRequest in src/orchestration/delivered-work-continuation.ts and is intentionally unconstrained here; its shapes are not re-derived.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "repair_id",
+    "actor",
+    "timestamp",
+    "source_transition_id",
+    "runtime_code_paths",
+    "request",
+    "digest"
+  ],
+  "properties": {
+    "schema": { "const": "VidaDeliveredWorkContinuationPlan/v1" },
+    "repair_id": { "type": "string" },
+    "actor": { "type": "string" },
+    "timestamp": { "type": "string" },
+    "source_transition_id": { "type": "string" },
+    "runtime_code_paths": { "type": "array", "items": { "type": "string" } },
+    "request": true,
+    "digest": { "type": "string" }
+  }
+}

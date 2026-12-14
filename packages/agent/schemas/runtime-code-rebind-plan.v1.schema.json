@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-runtime.invalid/schemas/runtime-code-rebind-plan.v1.schema.json",
+  "title": "VidaRuntimeCodeRebindPlan/v1 frozen runtime-code rebind plan",
+  "description": "Field-tier owner schema for the frozen plan guard set in bin/runtime-code-rebind.ts (exact keys mirror rebindExactKeys over parsed JSON objects). The nested request document is owned by parseRuntimeCodeRebindRequest in src/orchestration/runtime-code-rebind-contract.ts and is intentionally unconstrained here; its shapes are not re-derived.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "repair_id",
+    "actor",
+    "timestamp",
+    "runtime_code_paths",
+    "lease_transition",
+    "request",
+    "digest"
+  ],
+  "properties": {
+    "schema": { "const": "VidaRuntimeCodeRebindPlan/v1" },
+    "repair_id": { "type": "string" },
+    "actor": { "type": "string" },
+    "timestamp": { "type": "string" },
+    "runtime_code_paths": { "type": "array", "items": { "type": "string" } },
+    "lease_transition": { "enum": ["resume_paused", "already_active"] },
+    "request": true,
+    "digest": { "type": "string" }
+  }
+}

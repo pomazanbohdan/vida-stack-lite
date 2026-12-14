@@ -75,6 +75,11 @@ import {
   parseRuntimeCodeRebindRequest,
   parseRuntimeRebindStateVersion,
 } from '../src/orchestration/runtime-code-rebind-contract.ts';
+import {
+  assertDeliveredContinuationPlanFields,
+  assertRuntimeCodeRebindIntake,
+  assertRuntimeCodeRebindPlanFields,
+} from '../src/config/runtime-code-rebind-boundary.ts';
 
 type AgentRuntimeConfig = import('../src/config/runtime-config.ts').AgentRuntimeConfig;
 
@@ -107,6 +112,9 @@ type InitialSourceFrontierCodeRebindReceipt =
   import('../src/orchestration/initial-source-frontier-code-rebind.ts').InitialSourceFrontierCodeRebindReceipt;
 
 type SqliteDatabase = import('bun:sqlite').Database;
+
+type RuntimeCodeRebindIntakeWorkItem =
+  import('../src/config/runtime-code-rebind-boundary.ts').RuntimeCodeRebindIntakeWorkItem;
 
 type RuntimeCodeRebindKey = string;
 
@@ -213,6 +221,7 @@ function requireRebind(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(`vida runtime-code rebind: ${message}`);
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters anti-slop/no-unsafe-dictionary-type -- boundary gate for records without an owning schema; callers validate what they consume.
 function rebindRecord(value: unknown, message: string): Record<string, unknown> {
   requireRebind(isPlainRecord(value), message);
 
@@ -220,110 +229,73 @@ function rebindRecord(value: unknown, message: string): Record<string, unknown> 
 }
 
 function stringArray(value: unknown): value is string[] {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- string-form check for caller-supplied project lists without an owning schema.
   return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- runtime-path validation for historical intake values without an owning schema.
 function requiredStringArray(value: unknown, message: string): string[] {
   if (!stringArray(value)) throw new Error(`vida runtime-code rebind: ${message}`);
 
   return value;
 }
 
-function rebindExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  return (
-    Reflect.ownKeys(value).every((key) => typeof key === 'string' && keys.includes(key)) &&
-    keys.every((key) => Object.hasOwn(value, key))
-  );
-}
-
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- sqlite row boundary: driver values arrive unvalidated; this is the row gate.
 function sqlitePayloadRow(value: unknown, label: string): { payload: string; digest: string } | null {
   if (value === null || value === undefined) return null;
   const row = rebindRecord(value, `${label} row is invalid`);
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- string-form check on unvalidated sqlite row fields.
   requireRebind(typeof row.payload === 'string' && typeof row.digest === 'string', `${label} row fields are invalid`);
 
   return { payload: row.payload, digest: row.digest };
 }
 
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- generic record view of parsed JSON payloads; each caller validates the fields it consumes.
 function parsedRecord(payload: string, label: string): Record<string, unknown> {
   return rebindRecord(JSON.parse(payload), `${label} payload is invalid`);
 }
 
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- field gate over generic records without an owning schema.
 function requiredStringField(value: Record<string, unknown>, key: string, label: string) {
   const field = value[key];
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- string-form check on unvalidated record fields.
   requireRebind(typeof field === 'string', `${label} is invalid`);
 
   return field;
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- pure existence probe for sqlite row presence; returns boolean with no value contract.
 function sqliteRowExists(value: unknown): boolean {
   return value !== null && value !== undefined;
 }
 
-function parseRebindWorkItem(value: unknown): RebindIntake['work_item'] {
-  const item = rebindRecord(value, 'protected local intake work item missing');
-
-  return {
-    ...item,
-    canonical_kind: requiredStringField(item, 'canonical_kind', 'protected local intake kind'),
-    intent: requiredStringField(item, 'intent', 'protected local intake intent'),
-    project_id: requiredStringField(item, 'project_id', 'protected local intake project'),
-    risk_flags: requiredStringArray(item.risk_flags, 'protected local intake risk flags'),
-    labels: requiredStringArray(item.labels, 'protected local intake labels'),
-  };
+function parseRebindWorkItem(value: RuntimeCodeRebindIntakeWorkItem): RebindIntake['work_item'] {
+  // Acceptance is owned by the compiled intake validator; this only copies the validated work item.
+  return { ...value };
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary parser: intake arrives as unvalidated JSON parsed from disk.
 function parseRebindIntake(value: unknown): RebindIntake {
   const record = rebindRecord(value, 'protected local intake shape invalid');
-
-  const schema = requiredStringField(record, 'schema', 'protected local intake schema'),
-    nativeSessionHandle = requiredStringField(record, 'native_session_handle', 'protected local intake owner'),
-    sourceAuthorizationPath = requiredStringField(
-      record,
-      'source_authorization_path',
-      'protected local intake authority path',
-    ),
-    item = parseRebindWorkItem(record.work_item),
-    runtimeCodePaths =
-      record.runtime_code_paths === undefined
-        ? undefined
-        : requiredStringArray(record.runtime_code_paths, 'protected local intake runtime paths');
+  assertRuntimeCodeRebindIntake(record);
 
   const result: RebindIntake = {
     ...record,
-    schema,
-    native_session_handle: nativeSessionHandle,
-    source_authorization_path: sourceAuthorizationPath,
-    work_item: item,
+    schema: record.schema,
+    native_session_handle: record.native_session_handle,
+    source_authorization_path: record.source_authorization_path,
+    work_item: parseRebindWorkItem(record.work_item),
   };
 
-  if (runtimeCodePaths !== undefined) Object.assign(result, { runtime_code_paths: runtimeCodePaths });
+  if (record.runtime_code_paths !== undefined) Object.assign(result, { runtime_code_paths: record.runtime_code_paths });
 
   return result;
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary parser: the frozen plan arrives as unvalidated JSON parsed from disk.
 function parseRuntimeCodeRebindPlan(value: unknown): RuntimeCodeRebindPlan {
   const record = rebindRecord(value, 'frozen plan shape invalid');
-  requireRebind(
-    rebindExactKeys(record, [
-      'schema',
-      'repair_id',
-      'actor',
-      'timestamp',
-      'runtime_code_paths',
-      'lease_transition',
-      'request',
-      'digest',
-    ]) &&
-      record.schema === 'VidaRuntimeCodeRebindPlan/v1' &&
-      typeof record.repair_id === 'string' &&
-      typeof record.actor === 'string' &&
-      typeof record.timestamp === 'string' &&
-      Array.isArray(record.runtime_code_paths) &&
-      record.runtime_code_paths.every((entry) => typeof entry === 'string') &&
-      (record.lease_transition === 'resume_paused' || record.lease_transition === 'already_active') &&
-      typeof record.digest === 'string',
-    'frozen plan fields are invalid',
-  );
+  assertRuntimeCodeRebindPlanFields(record);
   const request = parseRuntimeCodeRebindRequest(record.request);
 
   const plan = {
@@ -340,29 +312,10 @@ function parseRuntimeCodeRebindPlan(value: unknown): RuntimeCodeRebindPlan {
   return plan;
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary parser: the delivered plan arrives as unvalidated JSON parsed from disk.
 function parseDeliveredContinuationPlan(value: unknown): DeliveredContinuationPlan {
   const record = rebindRecord(value, 'delivered continuation plan shape invalid');
-  requireRebind(
-    rebindExactKeys(record, [
-      'schema',
-      'repair_id',
-      'actor',
-      'timestamp',
-      'source_transition_id',
-      'runtime_code_paths',
-      'request',
-      'digest',
-    ]) &&
-      record.schema === 'VidaDeliveredWorkContinuationPlan/v1' &&
-      typeof record.repair_id === 'string' &&
-      typeof record.actor === 'string' &&
-      typeof record.timestamp === 'string' &&
-      typeof record.source_transition_id === 'string' &&
-      Array.isArray(record.runtime_code_paths) &&
-      record.runtime_code_paths.every((entry) => typeof entry === 'string') &&
-      typeof record.digest === 'string',
-    'delivered continuation plan fields are invalid',
-  );
+  assertDeliveredContinuationPlanFields(record);
 
   const plan = {
     schema: 'VidaDeliveredWorkContinuationPlan/v1',
@@ -395,7 +348,7 @@ function runtimeCodeOption(values: RuntimeCodeRebindArgs, key: string): string {
 
 function requiredRuntimeCodeOption(values: RuntimeCodeRebindArgs, key: RuntimeCodeRebindKey): string {
   const value = values[key];
-  requireRebind(typeof value === 'string' && value.length > 0, `required option ${key} is missing`);
+  requireRebind(value !== undefined && value.length > 0, `required option ${key} is missing`);
 
   return value;
 }
