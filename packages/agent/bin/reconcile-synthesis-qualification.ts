@@ -10,6 +10,7 @@ import path from 'node:path';
 import { validateWorkState } from '../src/contracts/work-state-schema.ts';
 import { loadRuntimeConfig } from '../src/config/runtime-config.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
+import { parseSynthesisQualificationJsonUnknown } from '../src/config/run-boundary.ts';
 import {
   assertCanonicalJsonValue,
   canonicalJson,
@@ -287,13 +288,6 @@ function parseJsonValue(text: string): JsonValue {
   return value;
 }
 
-function parseJsonUnknown(text: string, label: string): JsonValue {
-  const value = parseJsonValue(text);
-  assertCanonicalJsonValue(value, label);
-
-  return value;
-}
-
 function parseRepairEvent(value: unknown, repairId: string): RepairEvent {
   if (
     !exactRecord(value, ['schema', 'repair_id', 'phase']) ||
@@ -541,7 +535,7 @@ function workIdentityFromKey(value: unknown): WorkIdentity | null {
   let decoded: unknown;
 
   try {
-    decoded = parseJsonUnknown(value, '$.work_identity_key');
+    decoded = parseSynthesisQualificationJsonUnknown(value, '$.work_identity_key');
   } catch {
     return null;
   }
@@ -762,7 +756,11 @@ function planSynthesisTarget({
     sha(raw) === artifact.sha256 && prior.record_sha256 === artifact.sha256,
     'active synthesis record bytes differ from HostState and journal',
   );
-  const record = validateResearchSynthesis(parseJsonUnknown(raw.toString('utf8'), '$.research_synthesis'));
+
+  const record = validateResearchSynthesis(
+    parseSynthesisQualificationJsonUnknown(raw.toString('utf8'), '$.research_synthesis'),
+  );
+
   required(
     record.bundle_id === artifact.artifact_id &&
       record.digest === prior.result_digest &&
@@ -958,7 +956,7 @@ function synthesisQualificationChangeEvents({
 }
 
 function sourceRevisionForTarget(target: SynthesisRepairTarget): string {
-  const after = parseJsonUnknown(target.after_record, '$.research_synthesis_record');
+  const after = parseSynthesisQualificationJsonUnknown(target.after_record, '$.research_synthesis_record');
 
   if (!isPlainRecord(after) || typeof after.source_revision !== 'string')
     throw new Error('vida synthesis qualification repair: repaired record source revision invalid');
@@ -1071,7 +1069,7 @@ function advanceRepairWorkState(value: RepairWorkValue) {
 }
 
 function plannedWorkState(payload: string, target: SynthesisRepairTarget): WorkState {
-  const value = parseJsonUnknown(payload, '$.work_row.payload');
+  const value = parseSynthesisQualificationJsonUnknown(payload, '$.work_row.payload');
 
   if (!validateWorkState(value))
     throw new Error('vida synthesis qualification repair: frozen repair WorkState preimage is invalid');
@@ -1182,7 +1180,7 @@ function createRepairJournalState(
   root: string,
 ): RepairJournalValue {
   const original = parseMastraSessionLedgerState(
-    parseJsonUnknown(target.journal_row.payload, '$.mastra_session_ledger'),
+    parseSynthesisQualificationJsonUnknown(target.journal_row.payload, '$.mastra_session_ledger'),
   );
 
   required(
@@ -1305,7 +1303,9 @@ function validateRepairSqlPreimages(
   );
 
   required(
-    ledger && ledger.digest === coordinationLedgerDigest(parseJsonUnknown(ledger.payload, '$.coordination_ledger')),
+    ledger &&
+      ledger.digest ===
+        coordinationLedgerDigest(parseSynthesisQualificationJsonUnknown(ledger.payload, '$.coordination_ledger')),
     'shared coordination ledger changed',
   );
   assertRepairWorkPreimages(database, plan, work);
@@ -1410,7 +1410,7 @@ function updateRepairJournalRows(
 }
 
 function updateSharedCoordinationLedger(database: SqliteDatabase, plan: SynthesisRepairPlan, prior: StateRevisionRow) {
-  const ledgerValue = parseJsonUnknown(prior.payload, '$.coordination_ledger');
+  const ledgerValue = parseSynthesisQualificationJsonUnknown(prior.payload, '$.coordination_ledger');
   const validation = validateCoordinationLedgerV1(ledgerValue);
   required(validation.ok && validation.ledger, 'shared coordination ledger is invalid');
   const nextLedger = { ...validation.ledger, revision: validation.ledger.revision + 1 };
@@ -1864,7 +1864,7 @@ function completedReceiptReleased(database: SqliteDatabase, plan: SynthesisRepai
   );
 
   required(maintenance, 'completed synthesis maintenance state is missing');
-  const value = parseJsonUnknown(maintenance.payload, '$.maintenance_state');
+  const value = parseSynthesisQualificationJsonUnknown(maintenance.payload, '$.maintenance_state');
   required(
     isPlainRecord(value) && typeof value.status === 'string',
     'completed synthesis maintenance state is invalid',
@@ -1962,7 +1962,9 @@ function verifyCompletedFiles(access: SafeRepositoryAccess, plan: SynthesisRepai
     .readText(`.agent/work/${plan.repair_id}/repair-journal.v1.jsonl`, 'synthesis repair journal')
     .trimEnd()
     .split('\n')
-    .map((line) => parseRepairEvent(parseJsonUnknown(line, '$.synthesis_repair_event'), plan.repair_id));
+    .map((line) =>
+      parseRepairEvent(parseSynthesisQualificationJsonUnknown(line, '$.synthesis_repair_event'), plan.repair_id),
+    );
 
   required(
     events.at(-1)?.phase === 'complete' &&
@@ -2057,7 +2059,7 @@ function maintenanceBinding(
 }
 
 function activeSelectorDigest(access: SafeRepositoryAccess): string {
-  const selector = parseJsonUnknown(
+  const selector = parseSynthesisQualificationJsonUnknown(
     access.readText('.agent/active-runtime-selector.v1.json', 'active runtime selector'),
     '$.active_runtime_selector',
   );
