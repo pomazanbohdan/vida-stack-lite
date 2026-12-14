@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import type { SpawnSyncReturns } from 'node:child_process';
+import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { ValidateFunction } from 'ajv';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { CanonicalJsonObject, CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
@@ -526,6 +528,116 @@ export function isCliChildLaunch(value: unknown): value is CliChildLaunch {
     (value.work_item_inputs === undefined ||
       // oxlint-disable-next-line anti-slop/no-unknown-parameters -- composite typed-contract gate (B-E16c): the per-entry digest check is the element contract the legacy gate established; the boolean membership result carries no typed value onward.
       (Array.isArray(value.work_item_inputs) && value.work_item_inputs.every((entry: unknown) => isDigest(entry))))
+  );
+}
+
+/**
+ * Checked spawn-environment validator migrated verbatim from the residual
+ * guard cluster in tooling/coverage-cli-child.ts (B-E16e): throws the legacy
+ * fixed message on a non-record value and returns a fresh copy of the
+ * environment entries through Reflect.set. The operation-role spawn consumer
+ * keeps its legacy selection order around this gate.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry (B-E16e): the spawn environment arrives unparsed from the operation-role launch path; the legacy record gate validates before the copy.
+export function checkedProcessEnvironment(value: unknown): NodeJS.ProcessEnv {
+  if (!isRecord(value)) throw new Error('CLI spawn environment must be an object.');
+  const environment: NodeJS.ProcessEnv = {};
+
+  for (const [key, entry] of Object.entries(value)) Reflect.set(environment, key, entry);
+
+  return environment;
+}
+
+/**
+ * Minimal structural context consumed by the migrated argv guards (B-E16e):
+ * both legacy guards read only the fixture root from their CliCoverageContext
+ * parameter, so the boundary signature declares that one member instead of
+ * importing the child context type -- no module-graph edge in either
+ * direction, and callers pass their full context structurally.
+ */
+type CliArgvGuardContext = { readonly root: string };
+
+/**
+ * Prepared argv predicate migrated verbatim from the residual guard cluster
+ * in tooling/coverage-cli-child.ts (B-E16e): the 25-entry prepared launch
+ * argv with its exact flag set, absolute project-root/intake paths, work-item
+ * layout and fixed run values. Pure predicate, no message; the launch and
+ * binding consumers keep their legacy messages and order around this gate.
+ */
+export function validPreparedArgv(context: CliArgvGuardContext, value: unknown): value is string[] {
+  if (!Array.isArray(value) || value.length !== 25) return false;
+  const args: string[] = [];
+
+  for (const entry of value) {
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- the per-entry typeof check is part of the legacy prepared-argv gate: every argv entry must be a string before the copy (B-E16e).
+    if (typeof entry !== 'string') return false;
+    args.push(entry);
+  }
+
+  if (args[0] !== path.join(context.root, 'bin/run.ts')) return false;
+  const options = new Map<string, string>();
+
+  for (let index = 1; index < args.length; index += 2) {
+    const flag = args[index];
+    const argument = args[index + 1];
+
+    if (!flag?.startsWith('--') || argument === undefined || options.has(flag)) return false;
+    options.set(flag, argument);
+  }
+
+  const root = options.get('--project-root');
+  const intake = options.get('--intake');
+
+  return Boolean(
+    root &&
+    path.isAbsolute(root) &&
+    intake &&
+    path.isAbsolute(intake) &&
+    path.dirname(intake) === path.join(root, '.agent', 'work', options.get('--work-id') ?? '') &&
+    options.get('--repository') &&
+    options.get('--project') &&
+    options.get('--work-path') &&
+    /^mutation-run-[a-f0-9-]{36}$/u.test(options.get('--work-id') ?? '') &&
+    options.get('--attempt') === '1' &&
+    /^[a-f0-9]{64}$/u.test(options.get('--scope-digest') ?? '') &&
+    options.get('--team') === 'default-development' &&
+    options.get('--kind') === 'research' &&
+    options.get('--intent') === 'information_research' &&
+    options.get('--workflow') === 'information_research_light' &&
+    options.size === 12,
+  );
+}
+
+/**
+ * Issue-wave argv predicate migrated verbatim from the residual guard cluster
+ * in tooling/coverage-cli-child.ts (B-E16e): the 29-entry issue argv whose
+ * first 23 entries deep-equal the prepared argv plus the fixed expected-
+ * revision/digest/issue-wave tail. Pure predicate, no message; it recurses
+ * into the migrated prepared gate and the checkedLaunch and process-list
+ * consumers keep their legacy order around it.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry (B-E16e): the issue argv and prepared record arrive unparsed from launch and process-list records; the legacy gate establishes the argv contract before use.
+export function validIssueArgv(context: CliArgvGuardContext, value: unknown, prepared: unknown): value is string[] {
+  if (!Array.isArray(value) || value.length !== 29) return false;
+  const argv: string[] = [];
+
+  for (const entry of value) {
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- the per-entry typeof check is part of the legacy issue-argv gate: every argv entry must be a string before the copy (B-E16e).
+    if (typeof entry !== 'string') return false;
+    argv.push(entry);
+  }
+
+  if (!isRecord(prepared) || !validPreparedArgv(context, prepared.argv)) return false;
+
+  return (
+    isDeepStrictEqual(argv.slice(0, 23), prepared.argv.slice(0, 23)) &&
+    argv[23] === '--expected-revision' &&
+    /^(?:0|[1-9]\d*)$/u.test(argv[24]!) &&
+    Number.isSafeInteger(Number(argv[24])) &&
+    argv[25] === '--expected-digest' &&
+    /^[a-f0-9]{64}$/u.test(argv[26]!) &&
+    argv[27] === '--issue-wave' &&
+    argv[28] === 'true'
   );
 }
 

@@ -17,6 +17,7 @@ import { runOptionDetails } from '../bin/run-cli-options.ts';
 import { validateIssueSqlConsumption } from './coverage-cli-sql-join.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import {
+  checkedProcessEnvironment,
   checkedStringArray,
   isCliChildLaunch,
   isCliPreparedBinding,
@@ -34,6 +35,8 @@ import {
   parseCliPreparedBinding,
   parseCliProofRecord,
   parseCliScopeRecord,
+  validIssueArgv,
+  validPreparedArgv,
   type CliChildCoverageCounters,
   type CliChildLaunch,
   type CliInputStreamProof,
@@ -419,81 +422,6 @@ function subjectKey(subject: CliSubject): string {
 
 export function focusedCliCoverage(manifest: CliCoverageManifest): boolean {
   return cliSubject(manifest) !== undefined;
-}
-
-function checkedProcessEnvironment(value: unknown): NodeJS.ProcessEnv {
-  if (!isRecord(value)) throw new Error('CLI spawn environment must be an object.');
-  const environment: NodeJS.ProcessEnv = {};
-
-  for (const [key, entry] of Object.entries(value)) Reflect.set(environment, key, entry);
-
-  return environment;
-}
-
-function validPreparedArgv(context: CliCoverageContext, value: unknown): value is string[] {
-  if (!Array.isArray(value) || value.length !== 25) return false;
-  const args: string[] = [];
-
-  for (const entry of value) {
-    if (typeof entry !== 'string') return false;
-    args.push(entry);
-  }
-
-  if (args[0] !== path.join(context.root, 'bin/run.ts')) return false;
-  const options = new Map<string, string>();
-
-  for (let index = 1; index < args.length; index += 2) {
-    const flag = args[index];
-    const argument = args[index + 1];
-
-    if (!flag?.startsWith('--') || argument === undefined || options.has(flag)) return false;
-    options.set(flag, argument);
-  }
-
-  const root = options.get('--project-root');
-  const intake = options.get('--intake');
-
-  return Boolean(
-    root &&
-    path.isAbsolute(root) &&
-    intake &&
-    path.isAbsolute(intake) &&
-    path.dirname(intake) === path.join(root, '.agent', 'work', options.get('--work-id') ?? '') &&
-    options.get('--repository') &&
-    options.get('--project') &&
-    options.get('--work-path') &&
-    /^mutation-run-[a-f0-9-]{36}$/u.test(options.get('--work-id') ?? '') &&
-    options.get('--attempt') === '1' &&
-    /^[a-f0-9]{64}$/u.test(options.get('--scope-digest') ?? '') &&
-    options.get('--team') === 'default-development' &&
-    options.get('--kind') === 'research' &&
-    options.get('--intent') === 'information_research' &&
-    options.get('--workflow') === 'information_research_light' &&
-    options.size === 12,
-  );
-}
-
-function validIssueArgv(context: CliCoverageContext, value: unknown, prepared: unknown): value is string[] {
-  if (!Array.isArray(value) || value.length !== 29) return false;
-  const argv: string[] = [];
-
-  for (const entry of value) {
-    if (typeof entry !== 'string') return false;
-    argv.push(entry);
-  }
-
-  if (!isRecord(prepared) || !validPreparedArgv(context, prepared.argv)) return false;
-
-  return (
-    isDeepStrictEqual(argv.slice(0, 23), prepared.argv.slice(0, 23)) &&
-    argv[23] === '--expected-revision' &&
-    /^(?:0|[1-9]\d*)$/u.test(argv[24]!) &&
-    Number.isSafeInteger(Number(argv[24])) &&
-    argv[25] === '--expected-digest' &&
-    /^[a-f0-9]{64}$/u.test(argv[26]!) &&
-    argv[27] === '--issue-wave' &&
-    argv[28] === 'true'
-  );
 }
 
 function cliTemporaryRoot(context: CliCoverageContext): string {
