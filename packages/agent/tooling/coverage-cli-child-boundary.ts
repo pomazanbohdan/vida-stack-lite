@@ -904,6 +904,60 @@ export function preparedIssueTargets(
   });
 }
 
+/**
+ * Prepared-input snapshot row tier migrated from the preparedInputSnapshot
+ * map-row type and snapshot return contract in tooling/coverage-cli-child.ts
+ * (B-E17e): the per-input row the capture flow constructs (role, path,
+ * realpath, identity, bytes, sha256) and the snapshot array the observer
+ * consumes before dispatch, after the native call and through the terminal
+ * proof and the prepared binding. The legacy type left every position open;
+ * the downstream consumers read the row members through the index signature
+ * (role/path destructuring, deepEqual comparisons, assignment into the
+ * terminal proof and the prepared binding inputs), mirroring the
+ * pre-boundary Record<string, unknown> gate exactly. The row is constructed
+ * by the capture flow rather than parsed from an external payload, so it
+ * carries no schema tier.
+ */
+export interface CliPreparedInputSnapshotRow {
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- legacy mirror (B-E17e): the snapshot consumers read the row members through the index signature exactly as the pre-boundary Record<string, unknown> type allowed; every position stays open.
+  readonly [key: string]: unknown;
+}
+
+/**
+ * Prepared-input path resolution migrated verbatim from the preparedInputSnapshot
+ * resolved closure in tooling/coverage-cli-child.ts (B-E17e): the leading
+ * typeof-string pin, the non-absolute pin and the root-relative resolution,
+ * in the legacy order with the legacy generated assert messages. The legacy
+ * closure captured the fixture root; the boundary gate receives it as a
+ * parameter and the snapshot capture flow keeps its legacy call order around
+ * it.
+ */
+export function resolvePreparedInputPath(
+  root: string,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry (B-E17e): the intake and scope path members arrive as the pre-tier record-gate results; the legacy closure accepted the unparsed member exactly as the inline resolved closure did.
+  value: unknown,
+): string {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17e): the leading pin typeof-checks the path member before the String coercion, exactly as the inline resolved closure did.
+  assert.equal(typeof value, 'string');
+  const relative = String(value);
+
+  assert.ok(!path.isAbsolute(relative));
+
+  return path.resolve(root, relative);
+}
+
+/**
+ * Prepared issue-target path pin migrated verbatim from the preparedInputSnapshot
+ * targets loop in tooling/coverage-cli-child.ts (B-E17e): the leading
+ * typeof-string pin before the target capture, with the legacy generated
+ * assert message. The snapshot capture flow keeps its legacy loop order
+ * around this gate.
+ */
+export function checkedCliPreparedTargetPath(target: CliPreparedIssueTarget): void {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17e): the pin typeof-checks the target path before the capture, exactly as the inline targets loop did.
+  assert.equal(typeof target.path, 'string');
+}
+
 type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
 
 type SchemaAcceptedChildObservation = {

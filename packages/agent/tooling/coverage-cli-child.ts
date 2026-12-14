@@ -21,6 +21,7 @@ import {
   checkedCliLaunchEnvironmentSha256,
   checkedCliLaunchNativeOptions,
   checkedCliObserverRoleBranch,
+  checkedCliPreparedTargetPath,
   checkedProcessEnvironment,
   checkedStringArray,
   isCliChildLaunch,
@@ -41,6 +42,7 @@ import {
   parseCliProofRecord,
   parseCliScopeRecord,
   preparedIssueTargets,
+  resolvePreparedInputPath,
   validIssueArgv,
   validPreparedArgv,
   valueAfterArg,
@@ -48,6 +50,7 @@ import {
   type CliChildLaunch,
   type CliInputStreamProof,
   type CliPreparedBinding,
+  type CliPreparedInputSnapshotRow,
   type CliPreparedIssueTarget,
 } from './coverage-cli-child-boundary.ts';
 
@@ -928,9 +931,9 @@ function preparedInputSnapshot(
   argv: readonly string[],
   root: string,
   targets?: readonly CliPreparedIssueTarget[],
-): Record<string, unknown>[] {
+): CliPreparedInputSnapshotRow[] {
   assert.equal(realpathSync(root), root);
-  const captured = new Map<string, { bytes: Buffer; row: Record<string, unknown> }>();
+  const captured = new Map<string, { bytes: Buffer; row: CliPreparedInputSnapshotRow }>();
 
   const identity = (stat: import('node:fs').BigIntStats) => ({
     dev: String(stat.dev),
@@ -991,15 +994,6 @@ function preparedInputSnapshot(
     }
   };
 
-  const resolved = (value: unknown) => {
-    assert.equal(typeof value, 'string');
-    const relative = String(value);
-
-    assert.ok(!path.isAbsolute(relative));
-
-    return path.resolve(root, relative);
-  };
-
   if (targets) {
     assert.equal(targets.length, issueCliInputRoles.length);
     assert.deepEqual(
@@ -1008,7 +1002,7 @@ function preparedInputSnapshot(
     );
 
     for (const target of targets) {
-      assert.equal(typeof target.path, 'string');
+      checkedCliPreparedTargetPath(target);
       capture(String(target.role), String(target.path));
     }
 
@@ -1018,11 +1012,14 @@ function preparedInputSnapshot(
   const intakePath = valueAfterArg(argv, '--intake');
   assert.ok(intakePath && path.isAbsolute(intakePath));
   const intake = parseCliProofRecord(JSON.parse(capture('intake', intakePath).toString('utf8')));
-  const scope = parseCliProofRecord(JSON.parse(capture('scope', resolved(intake.scope_path)).toString('utf8')));
+
+  const scope = parseCliProofRecord(
+    JSON.parse(capture('scope', resolvePreparedInputPath(root, intake.scope_path)).toString('utf8')),
+  );
 
   assert.ok(Array.isArray(scope.implementation_paths) && scope.implementation_paths.length === 1);
-  capture('acceptance', resolved(intake.acceptance_path));
-  capture('selected-source', resolved(scope.implementation_paths[0]));
+  capture('acceptance', resolvePreparedInputPath(root, intake.acceptance_path));
+  capture('selected-source', resolvePreparedInputPath(root, scope.implementation_paths[0]));
   capture('runtime-config', path.join(root, 'agent-runtime.config.v1.yaml'));
   capture('runtime-initialization', path.join(root, '.agent', 'runtime-initialization.v1.json'));
   parseCliIntakeRecord(intake);
@@ -1154,8 +1151,8 @@ export function createCliCoverageObserver(
         preparedChildTimeoutMs,
       );
 
-      let preparedBefore: Record<string, unknown>[] | undefined;
-      let preparedAfter: Record<string, unknown>[] | undefined;
+      let preparedBefore: CliPreparedInputSnapshotRow[] | undefined;
+      let preparedAfter: CliPreparedInputSnapshotRow[] | undefined;
 
       const issueTargets =
         subject.role === 'run-issue-wave'
