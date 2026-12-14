@@ -125,17 +125,33 @@ function assertKnownRoutingFields(input: ValidatedRoutingInput): void {
 }
 
 function assertRoutingWorkIdentity(input: ValidatedRoutingInput): void {
-  if (input.work_id.length === 0 || !Number.isSafeInteger(input.attempt) || Number(input.attempt) < 1)
+  if (
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- runtime input reaches this boundary unparsed; restore pre-migration fail-closed checks
+    typeof input.work_id !== 'string' ||
+    input.work_id.length === 0 ||
+    !Number.isSafeInteger(input.attempt) ||
+    Number(input.attempt) < 1
+  )
     refuse('Routing work identity is invalid.');
 }
 
 function assertProjectIds(value: readonly string[]): void {
-  if (!Array.isArray(value) || value.length === 0 || new Set(value).size !== value.length)
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- runtime input reaches this boundary unparsed; restore pre-migration fail-closed checks
+    value.some((id) => typeof id !== 'string') ||
+    new Set(value).size !== value.length
+  )
     refuse('Admitted project ids must be nonempty and unique.');
 }
 
 function assertRequestedRoute(input: ValidatedRoutingInput): void {
-  if (input.requested_route_id !== undefined && input.requested_route_id.length === 0)
+  if (
+    input.requested_route_id !== undefined &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- runtime input reaches this boundary unparsed; restore pre-migration fail-closed checks
+    (typeof input.requested_route_id !== 'string' || input.requested_route_id.length === 0)
+  )
     refuse('Requested route id is invalid.');
 }
 
@@ -151,7 +167,9 @@ function assertIntent(input: ValidatedRoutingInput): void {
 function assertStringMetadata(input: ValidatedRoutingInput, key: 'risk_flags' | 'labels'): void {
   const list = input[key];
 
-  if (list !== undefined && !Array.isArray(list)) refuse('Routing work metadata is invalid.');
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- runtime input reaches this boundary unparsed; restore pre-migration fail-closed checks
+  if (list !== undefined && (!Array.isArray(list) || list.some((item) => typeof item !== 'string')))
+    refuse('Routing work metadata is invalid.');
 }
 
 function assertRoutingInput(value: ValidatedRoutingInput): asserts value is ValidatedRoutingInput {
@@ -159,13 +177,17 @@ function assertRoutingInput(value: ValidatedRoutingInput): asserts value is Vali
   assertKnownRoutingFields(value);
   assertRoutingWorkIdentity(value);
 
-  if (value.canonical_kind.length === 0) refuse('Canonical work kind is invalid.');
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- runtime input reaches this boundary unparsed; restore pre-migration fail-closed checks
+  if (typeof value.canonical_kind !== 'string' || value.canonical_kind.length === 0)
+    refuse('Canonical work kind is invalid.');
   assertProjectIds(value.project_ids);
   assertRequestedRoute(value);
   assertRequestedLevel(value);
   assertIntent(value);
   assertStringMetadata(value, 'risk_flags');
   assertStringMetadata(value, 'labels');
+
+  if (!isPlainRecord(value.catalog)) refuse('Routing catalog must be a plain object.');
 }
 
 function catalogProjectIds(catalog: ExecutionCatalog): Set<string> {
