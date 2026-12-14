@@ -46,7 +46,12 @@ if (isRunMain && process.argv[2] === '--help') {
 const { canonicalJson, canonicalJsonDigest, structuredJsonValue } =
   await import('../src/contracts/canonical-json-core.ts');
 
-const { parseRunJsonUnknown, runRecordField } = await import('../src/config/run-boundary.ts');
+const {
+  parseRunJsonUnknown,
+  runRecordField,
+  isActiveRuntimeSelectorRecord: boundaryIsActiveRuntimeSelectorRecord,
+  requireActiveRuntimeSelectorRecord: boundaryRequireActiveRuntimeSelectorRecord,
+} = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
 
@@ -187,43 +192,16 @@ function closeRunSessionBridge(bridge: RunSessionBridge): Promise<void> {
   return bridge.close();
 }
 
-type ActiveRuntimeSelectorRecord = Record<string, unknown> & {
-  schema: string;
-  generation: string;
-  runtime: string;
-  bundle_root: string;
-  config_path: string;
-  archive_manifest_sha256: string;
-  plan_sha256: string;
-  payload_manifest_sha256?: string;
-  state_policy?: string;
-  activation_decision_sha256?: string;
-};
+type ActiveRuntimeSelectorRecord = import('../src/config/run-boundary.ts').ActiveRuntimeSelectorRecord;
 
+// Public entrypoint contract: tests/run-entrypoint.test.ts imports isActiveRuntimeSelectorRecord from this module; the boundary predicate owns the guard chain and validates before use.
 export function isActiveRuntimeSelectorRecord(value: unknown): value is ActiveRuntimeSelectorRecord {
-  if (!isRecord(value)) return false;
-
-  const base = [
-    'schema',
-    'generation',
-    'runtime',
-    'bundle_root',
-    'config_path',
-    'archive_manifest_sha256',
-    'plan_sha256',
-  ];
-
-  const keys =
-    value.payload_manifest_sha256 === undefined
-      ? base
-      : [...base, 'payload_manifest_sha256', 'state_policy', 'activation_decision_sha256'];
-
-  return exactStringFields(value, keys, keys);
+  return boundaryIsActiveRuntimeSelectorRecord(value);
 }
 
-/** @param {Record<string, unknown>} value @returns {asserts value is ActiveRuntimeSelectorRecord} */
+/** @param {unknown} value @returns {asserts value is ActiveRuntimeSelectorRecord} */
 function requireActiveRuntimeSelectorRecord(value: unknown): asserts value is ActiveRuntimeSelectorRecord {
-  if (!isActiveRuntimeSelectorRecord(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Active selector fields are invalid.');
+  boundaryRequireActiveRuntimeSelectorRecord(value, fail);
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns -- public entrypoint contract: tests/run-entrypoint.test.ts imports recordField from this module; the boundary implementation validates before the field read.

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent-runtime.invalid/schemas/active-runtime-selector-record.v1.schema.json",
+  "title": "Active runtime selector record (bin guard chain)",
+  "description": "Field-shape mirror of the selector-record guard chain in bin/run.ts (anti-slop campaign B-E10), implemented by the isActiveRuntimeSelectorRecord predicate in src/config/run-boundary.ts. Schema/code split: the owning boundary is the code predicate, which enforces the exact own-key set with the legacy Object.keys semantics and a conditional required-key switch the schema does not express identically: the base required set is (schema, generation, runtime, bundle_root, config_path, archive_manifest_sha256, plan_sha256), and when payload_manifest_sha256 is present and not undefined the required set also includes payload_manifest_sha256, state_policy and activation_decision_sha256. This schema declares the base required set and the full property union for self-description only; the conditional switch and the no-extra-keys restriction stay in code, so no additionalProperties restriction is declared. No value constraints are declared: the boundary predicate requires string values without const or pattern checks, and field-value validation happens at the consumers (for example the generation pattern and digest gates in bin/run.ts). Distinct from schemas/active-runtime-selector.v1.schema.json (B-E4e), which mirrors the runtime-config-rebind guard chain with a different required key set (payload_manifest_sha256 required; archive_manifest_sha256 and plan_sha256 absent) and const/pattern value constraints; that schema does not cover this shape.",
+  "type": "object",
+  "required": ["schema", "generation", "runtime", "bundle_root", "config_path", "archive_manifest_sha256", "plan_sha256"],
+  "properties": {
+    "schema": {
+      "type": "string"
+    },
+    "generation": {
+      "type": "string"
+    },
+    "runtime": {
+      "type": "string"
+    },
+    "bundle_root": {
+      "type": "string"
+    },
+    "config_path": {
+      "type": "string"
+    },
+    "archive_manifest_sha256": {
+      "type": "string"
+    },
+    "plan_sha256": {
+      "type": "string"
+    },
+    "payload_manifest_sha256": {
+      "type": "string"
+    },
+    "state_policy": {
+      "type": "string"
+    },
+    "activation_decision_sha256": {
+      "type": "string"
+    }
+  }
+}
