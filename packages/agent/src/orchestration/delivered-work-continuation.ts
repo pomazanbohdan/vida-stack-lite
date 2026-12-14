@@ -27,6 +27,15 @@ import {
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { sessionActionsForWave, type SessionHandoffContext } from './session-handoff.js';
 import { compileDevelopmentWorkflow, type WorkflowLifecycleRisk } from './workflow-plan.js';
+import type {
+  DeliveredWorkContinuationAuthorization,
+  DeliveredWorkContinuationRequest,
+} from './mastra-session-ledger.js';
+
+export type {
+  DeliveredWorkContinuationAuthorization,
+  DeliveredWorkContinuationRequest,
+} from './mastra-session-ledger.js';
 
 interface RuntimeConfigDeliveryTransition {
   readonly schema: 'RuntimeConfigDeliveryTransition/v1';
@@ -129,42 +138,6 @@ export interface HistoricalTerminalReviewAction {
 }
 
 export type DeliveredWorkContinuationAction = ConfiguredFrontierContinuationAction | HistoricalTerminalReviewAction;
-
-/** The exact finite continuation offer accepted by HostState. */
-export interface DeliveredWorkContinuationRequest {
-  readonly schema: 'DeliveredWorkContinuationRequest/v1';
-  readonly identity: WorkIdentity;
-  readonly attempt: number;
-  readonly nativeSessionHandle: string;
-  readonly expectedWork: StateVersion;
-  readonly expectedLedger: StateVersion;
-  readonly expectedJournal: StateVersion;
-  readonly expectedMaintenanceGeneration: number;
-  readonly priorConfigDigest: string;
-  readonly targetConfigDigest: string;
-  readonly targetSchemaDigest: string;
-  readonly targetProjectContextDigest: string;
-  readonly priorRuntimeCodeDigest: string;
-  readonly targetRuntimeCodeDigest: string;
-  readonly forwardOperationId: string;
-  readonly parentManifestDigest: string;
-  readonly successorManifestDigest: string;
-  /** Explicit current snapshot of the original accepted scope; no digest-only fallback is valid. */
-  readonly currentSourceScope: ScopedSourceSnapshot;
-  /** Exact before/after entries authorized by the accepted Source transition. */
-  readonly authorizedSourceChanges: readonly ScopedSourceChange[];
-  readonly sourceTransition: DeliveredContinuationProof;
-  readonly action: DeliveredWorkContinuationAction;
-  readonly originalRequestPointer: string;
-}
-
-export interface DeliveredWorkContinuationAuthorization {
-  readonly schema: 'VidaDeliveredWorkContinuationAuthorization/v1';
-  readonly request_digest: string;
-  readonly principal: string;
-  readonly transition_digest: string;
-  readonly action_digest: string;
-}
 
 export interface DeliveredWorkContinuationVerifier {
   readonly principal: string;

@@ -5,7 +5,6 @@ import type { SessionBridgeObservation } from './orchestration/mastra-session-br
 import type { QualifiedRuntimeCodeContinuationReceipt } from './orchestration/qualified-runtime-code-continuation.js';
 import type { ScopedSourceSnapshot } from './orchestration/scoped-source-snapshot.js';
 import type { SessionEngineBinding } from './orchestration/session-engine-snapshot.js';
-import type { TaskSourceBinding } from './orchestration/task-source-binding.js';
 import type { WorkExecutionContext } from './orchestration/workflow-session-reservation-contract.js';
 import type { WorkflowApprovalAction } from './runtime-kernel.js';
 
@@ -202,4 +201,71 @@ export interface WorkflowAttemptReconciliationAuthorization {
   readonly provider_evidence: ContractReference;
   readonly decision: ContractReference | null;
   readonly retry_lease: WorkState['lease'];
+}
+
+/** Exact HostState compare-and-swap references observed before a task-source operation. */
+export interface TaskSourceExpectedHost {
+  readonly work: StateVersion;
+  readonly ledger: StateVersion;
+  readonly journal: { readonly attempt: number; readonly version: StateVersion };
+  readonly maintenance_generation: number;
+}
+
+/** Project identity is bound to the current configuration and ProjectContext digests. */
+export interface TaskSourceContextBinding {
+  readonly config_digest: string;
+  readonly project_context_digest: string;
+}
+
+/** A source checkout observation bound to its canonical host and admitted work identity. */
+export interface TaskSourceBinding {
+  readonly schema: 'TaskSourceBinding/v1';
+  readonly operation: TaskSourceBindingRequest['operation'];
+  readonly operation_id: string;
+  readonly request_id: string;
+  readonly branch_ref?: string;
+  readonly expected_host: TaskSourceExpectedHost;
+  readonly work_id: string;
+  readonly attempt: number;
+  readonly thread_id: string;
+  readonly repository_id: string;
+  readonly project_ids: readonly string[];
+  readonly canonical_host_root: string;
+  readonly source_root: string;
+  readonly config_digest: string;
+  readonly project_context_digest: string;
+  readonly source_scope: TaskSourceScope;
+  readonly branch: string | null;
+  readonly canonical_host_common_dir: string;
+  readonly common_dir: string;
+  readonly head: string;
+  readonly cwd: string;
+}
+
+export interface TaskSourceScope {
+  readonly schema: 'ScopedSourceSnapshot/v1';
+  readonly entries: readonly {
+    readonly path: string;
+    readonly exists: boolean;
+    readonly bytes: number | null;
+    readonly sha256: string | null;
+  }[];
+  readonly digest: string;
+}
+
+/** Creating this typed request is the explicit opt-in; no request means no separate source tree. */
+export interface TaskSourceBindingRequest extends TaskSourceContextBinding {
+  readonly schema: 'TaskSourceBindingRequest/v1';
+  readonly operation: 'inspect' | 'propose-create' | 'propose-adopt';
+  readonly operation_id: string;
+  readonly request_id: string;
+  readonly branch_ref?: string;
+  readonly expected_host: TaskSourceExpectedHost;
+  readonly canonical_host_root: string;
+  readonly source_root?: string;
+  readonly work_id: string;
+  readonly attempt: number;
+  readonly thread_id: string;
+  readonly repository_id: string;
+  readonly project_ids: readonly string[];
 }

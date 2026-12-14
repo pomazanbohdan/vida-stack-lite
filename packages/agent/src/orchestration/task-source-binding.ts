@@ -1,14 +1,16 @@
 import path from 'node:path';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
-import type { HostStateSnapshot, HostStateStore, StateVersion, WorkIdentity } from '../host-state.js';
+import type { HostStateStore } from '../host-state.js';
+import type { HostStateSnapshot, StateVersion, WorkIdentity } from '../host-state-types.js';
+import type {
+  TaskSourceBinding,
+  TaskSourceBindingRequest,
+  TaskSourceContextBinding,
+  TaskSourceExpectedHost,
+  TaskSourceScope,
+} from '../host-state-types.js';
 
-/** Exact HostState compare-and-swap references observed before a task-source operation. */
-interface TaskSourceExpectedHost {
-  readonly work: StateVersion;
-  readonly ledger: StateVersion;
-  readonly journal: { readonly attempt: number; readonly version: StateVersion };
-  readonly maintenance_generation: number;
-}
+export type { TaskSourceBinding, TaskSourceBindingRequest } from '../host-state-types.js';
 
 interface TaskSourceBindingInputObject {
   readonly schema?: unknown;
@@ -65,71 +67,12 @@ interface TaskSourceBindingCandidates {
   readonly git: TaskSourceBindingGitCandidate;
 }
 
-/** Project identity is bound to the current configuration and ProjectContext digests. */
-interface TaskSourceContextBinding {
-  readonly config_digest: string;
-  readonly project_context_digest: string;
-}
-
-/** A source checkout observation bound to its canonical host and admitted work identity. */
-export interface TaskSourceBinding {
-  readonly schema: 'TaskSourceBinding/v1';
-  readonly operation: TaskSourceBindingRequest['operation'];
-  readonly operation_id: string;
-  readonly request_id: string;
-  readonly branch_ref?: string;
-  readonly expected_host: TaskSourceExpectedHost;
-  readonly work_id: string;
-  readonly attempt: number;
-  readonly thread_id: string;
-  readonly repository_id: string;
-  readonly project_ids: readonly string[];
-  readonly canonical_host_root: string;
-  readonly source_root: string;
-  readonly config_digest: string;
-  readonly project_context_digest: string;
-  readonly source_scope: TaskSourceScope;
-  readonly branch: string | null;
-  readonly canonical_host_common_dir: string;
-  readonly common_dir: string;
-  readonly head: string;
-  readonly cwd: string;
-}
-
-interface TaskSourceScope {
-  readonly schema: 'ScopedSourceSnapshot/v1';
-  readonly entries: readonly {
-    readonly path: string;
-    readonly exists: boolean;
-    readonly bytes: number | null;
-    readonly sha256: string | null;
-  }[];
-  readonly digest: string;
-}
-
 export interface TaskSourceGitObservation {
   readonly source_root: string;
   readonly common_dir: string;
   readonly branch: string | null;
   readonly head: string;
   readonly cwd: string;
-}
-
-/** Creating this typed request is the explicit opt-in; no request means no separate source tree. */
-export interface TaskSourceBindingRequest extends TaskSourceContextBinding {
-  readonly schema: 'TaskSourceBindingRequest/v1';
-  readonly operation: 'inspect' | 'propose-create' | 'propose-adopt';
-  readonly operation_id: string;
-  readonly request_id: string;
-  readonly branch_ref?: string;
-  readonly expected_host: TaskSourceExpectedHost;
-  readonly canonical_host_root: string;
-  readonly source_root?: string;
-  readonly work_id: string;
-  readonly attempt: number;
-  readonly thread_id: string;
-  readonly repository_id: string;
-  readonly project_ids: readonly string[];
 }
 
 /** A report is cooperative consistency data. It does not authenticate a tool call or grant rights. */

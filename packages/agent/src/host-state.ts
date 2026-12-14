@@ -52,7 +52,6 @@ import {
   openDatabaseWithStorageAdmission,
 } from './config/storage-read-admission.js';
 import { withWorkspaceDatabaseClose } from './config/workspace-database-raw.js';
-import type { MastraSessionLedgerState, MastraLedgerItem } from './orchestration/persistent-session-handoff.js';
 import { validateWorkState as validateWork } from './contracts/work-state-schema.js';
 import {
   safeHistoricalWorkflowOwnedPath,
@@ -70,7 +69,7 @@ import {
   MAX_CANONICAL_BYTES,
   rfc3339TimestampMilliseconds,
 } from './contracts/public-ingress.js';
-import type { WorkExecutionContext, TrustedWorkflowAssignment, WorkflowApprovalAction } from './runtime-kernel.js';
+import type { TrustedWorkflowAssignment, WorkflowApprovalAction } from './runtime-kernel.js';
 import {
   computeEdictumWorkflowApprovalEvidenceDigest,
   issueHostGovernanceCapability,
@@ -151,7 +150,6 @@ import {
   type WorkItemSelection,
 } from './config/runtime-config.js';
 import { loadProjectSetContext } from './config/project-context.js';
-import { MastraSessionLedger, mastraLedgerStatus } from './orchestration/persistent-session-handoff.js';
 import {
   readSessionEngineSnapshot,
   readRetainedUnissuedSessionEngineSnapshot,
@@ -231,7 +229,6 @@ import {
   validateTaskSourceBindingExchange,
   validateTaskSourceBindingRequest,
   type TaskSourceBindingReport,
-  type TaskSourceBinding,
   type TaskSourceBindingRequest,
 } from './orchestration/task-source-binding.js';
 import {
@@ -247,7 +244,6 @@ import type {
   TaskSourceMutationPolicyRequest,
 } from './orchestration/source-preflight-operations.js';
 import type {
-  DeliveredWorkContinuationAuthorization,
   DeliveredWorkContinuationRequest,
   DeliveredWorkContinuationVerifier,
 } from './orchestration/delivered-work-continuation.js';
@@ -298,7 +294,6 @@ import {
 import type {
   AssignmentAttempt,
   ContractReference,
-  CoordinationTicketMigrationLineage,
   HostStateSnapshot,
   InitialSourceBindingCheckpoint,
   MigrationRebindReceipt,
@@ -308,13 +303,71 @@ import type {
   TaskSourceWriterReport,
   TaskSourceWriterReportSnapshot,
   WorkArtifactReference,
-  WorkCheckpointMigrationLineage,
   WorkIdentity,
   WorkMigrationLineage,
   WorkState,
   WorkflowAttemptApprovalRequest,
   WorkflowAttemptReconciliationAuthorization,
 } from './host-state-types.js';
+import {
+  HostStateError,
+  checkedMaintenanceBinding,
+  checkedMaintenanceFence,
+  hashPattern,
+  maintenanceIdPattern,
+  isStringArray,
+  MastraSessionLedger,
+  mastraLedgerStatus,
+} from './orchestration/mastra-session-ledger.js';
+import type {
+  MastraLedgerItem,
+  MastraSessionLedgerState,
+  MaintenanceFence,
+  MaintenanceFenceBinding,
+  MaintenanceFenceReceipt,
+  MaintenanceReleaseVerifier,
+  WorkflowAttemptReceipt,
+  HistoricalTerminalSynthesisProvenance,
+  HistoricalTerminalSynthesisCaptureRequest,
+  HistoricalTerminalSynthesisCaptureReadRequest,
+  HistoricalTerminalSynthesisCaptureReceipt,
+  HistoricalTerminalSynthesisCaptureResult,
+  CanonicalHostSourceWriteApproval,
+  WorkflowAttemptApprovalVerifier,
+  WorkflowAttemptApprovalAuthorization,
+  MigrationRebindRequest,
+  MigrationRebindAuthorization,
+  DeliveredWorkContinuationReceipt,
+  CodexDesktopAdapterContract,
+  ReconciliationGate,
+  ReconciliationGateBinding,
+} from './orchestration/mastra-session-ledger.js';
+import type { TaskSourceBinding } from './host-state-types.js';
+
+export { HostStateError, checkedMaintenanceFence } from './orchestration/mastra-session-ledger.js';
+
+export type {
+  MaintenanceFence,
+  MaintenanceFenceBinding,
+  MaintenanceFenceReceipt,
+  MaintenanceReleaseAuthorization,
+  MaintenanceReleaseVerifier,
+  WorkflowAttemptReceipt,
+  HistoricalTerminalSynthesisProvenance,
+  HistoricalTerminalSynthesisCaptureRequest,
+  HistoricalTerminalSynthesisCaptureReadRequest,
+  HistoricalTerminalSynthesisCaptureReceipt,
+  HistoricalTerminalSynthesisCaptureResult,
+  CanonicalHostSourceWriteApproval,
+  WorkflowAttemptApprovalVerifier,
+  WorkflowAttemptApprovalAuthorization,
+  MigrationRebindRequest,
+  MigrationRebindAuthorization,
+  DeliveredWorkContinuationReceipt,
+  CodexDesktopAdapterContract,
+  ReconciliationGate,
+  ReconciliationGateBinding,
+} from './orchestration/mastra-session-ledger.js';
 
 export type {
   AssignmentAttempt,
@@ -542,12 +595,6 @@ export interface WorkflowAttemptRequest {
   readonly lease: NonNullable<WorkState['lease']>;
 }
 
-export interface WorkflowAttemptReceipt {
-  readonly identity: WorkIdentity;
-  readonly workVersion: StateVersion;
-  readonly attempt: AssignmentAttempt;
-  readonly maintenanceGeneration: number;
-}
 /** Cooperative operator evidence; it records observations but does not authenticate a native tool call. */
 
 export interface InterruptedSourceRetirementEvidence {
@@ -721,88 +768,6 @@ export interface StoppedSourceDriftCandidate {
   }>[];
 }
 
-export interface HistoricalTerminalSynthesisProvenance {
-  readonly schema: 'HistoricalTerminalSynthesisProvenance/v1';
-  readonly body_ref: string;
-  readonly input_ref: string;
-  readonly report_ref: string;
-  readonly followup_ref: string;
-  readonly original_actor_id: string;
-  readonly denial_status: 'blocked';
-  readonly denial_code: string;
-  readonly denial_message: string;
-  readonly denial_reason_gap: 'GAP-VIDA-RUN-EXECUTION-001';
-  readonly input_bytes_base64: string;
-  readonly report_bytes_base64: string;
-  readonly predecessor_refs: readonly { readonly result_id: string; readonly digest: string }[];
-}
-
-export interface HistoricalTerminalSynthesisCaptureRequest {
-  readonly schema: 'HistoricalTerminalSynthesisCapture/v1';
-  readonly identity: WorkIdentity;
-  readonly attempt: number;
-  readonly actionId: string;
-  readonly issueId: string;
-  readonly nativeSessionHandle: string;
-  readonly userRequestPointer: string;
-  readonly requestIntent: 'next_work' | 'linked_correction';
-  readonly expectedWork: StateVersion;
-  readonly expectedLedger: StateVersion;
-  readonly expectedJournal: StateVersion;
-  readonly expectedMaintenanceGeneration: number;
-  readonly documentationContext: DocumentationVerificationContext;
-  readonly nextWork?: WorkState;
-  readonly nextLedger?: CoordinationLedger;
-  readonly bodyBytes: Uint8Array;
-  readonly provenance: HistoricalTerminalSynthesisProvenance;
-}
-
-export type HistoricalTerminalSynthesisCaptureReadRequest = Pick<
-  HistoricalTerminalSynthesisCaptureRequest,
-  | 'schema'
-  | 'identity'
-  | 'attempt'
-  | 'actionId'
-  | 'issueId'
-  | 'nativeSessionHandle'
-  | 'userRequestPointer'
-  | 'requestIntent'
-  | 'expectedWork'
-  | 'expectedLedger'
-  | 'expectedJournal'
-  | 'expectedMaintenanceGeneration'
-  | 'bodyBytes'
-  | 'provenance'
->;
-
-export interface HistoricalTerminalSynthesisCaptureReceipt {
-  readonly schema: 'HistoricalTerminalSynthesisCustodyReceipt/v1';
-  readonly request_digest: string;
-  readonly request: Readonly<Record<string, unknown>>;
-  readonly identity: WorkIdentity;
-  readonly attempt: number;
-  readonly action_id: string;
-  readonly issue_id: string;
-  readonly terminal_status: 'known_terminal_unaccepted';
-  readonly task_status: 'unfinished';
-  readonly body_base64: string;
-  readonly body_sha256: string;
-  readonly body_byte_length: number;
-  readonly provenance: HistoricalTerminalSynthesisProvenance;
-  readonly work_version: StateVersion;
-  readonly ledger_version: StateVersion;
-  readonly journal_version: StateVersion;
-  readonly rights_granted: false;
-  readonly accepted_result: false;
-  readonly runtime_acceptance: false;
-}
-
-export interface HistoricalTerminalSynthesisCaptureResult {
-  readonly snapshot: HostStateSnapshot;
-  readonly request_digest: string;
-  readonly receipt: HistoricalTerminalSynthesisCaptureReceipt;
-}
-
 function historicalTerminalSynthesisBodyBytes(bodyBytes: Uint8Array, errorMessage: string): Buffer {
   requireState(
     bodyBytes instanceof Uint8Array && bodyBytes.byteLength > 0 && bodyBytes.byteLength <= 65536,
@@ -848,15 +813,6 @@ function historicalTerminalSynthesisCaptureRequest(
     });
 
   return { bodyBytes, bodyBase64, request, requestDigest: canonicalJsonDigest(request) };
-}
-
-/** Host-local source permission bound to the exact Host-created pending request. */
-
-export interface CanonicalHostSourceWriteApproval {
-  readonly schema: 'CanonicalHostSourceWriteApproval/v1';
-  readonly principal: string;
-  readonly request: WorkflowAttemptApprovalRequest;
-  readonly receipt: EdictumWorkflowApprovalReceipt;
 }
 
 /** Keep local human permission distinct from the configured Edictum policy evaluation. */
@@ -961,30 +917,6 @@ export function canonicalHostSourceWriteApproval(
   });
 }
 
-export interface WorkflowAttemptApprovalVerifier {
-  readonly principal: string;
-  readonly verify: (
-    request: WorkflowAttemptApprovalRequest,
-  ) => EdictumWorkflowApprovalReceipt | null | Promise<EdictumWorkflowApprovalReceipt | null>;
-}
-
-export interface WorkflowAttemptApprovalAuthorization {
-  readonly receipt: WorkflowAttemptReceipt;
-  readonly approval: WorkflowApprovalConsumptionRecord | null;
-}
-
-export interface MigrationRebindRequest {
-  readonly identity: WorkIdentity;
-  readonly expectedWork: StateVersion;
-  readonly expectedLedger: StateVersion;
-  readonly expectedMaintenanceGeneration?: number;
-  readonly sourceSha256: string;
-  readonly migrationId: string;
-  readonly decisionPointer: string;
-}
-
-export type MigrationRebindAuthorization = Omit<MigrationRebindReceipt, 'issued_run_id' | 'source_work_digest'>;
-
 export interface MigrationRebindVerifier {
   readonly principal: string;
   readonly verify: (
@@ -1035,34 +967,6 @@ export interface RuntimeCodeRebindVerifier {
     request: RuntimeCodeRebindRequest,
     state: HostStateSnapshot,
   ) => RuntimeCodeRebindAuthorization | null | Promise<RuntimeCodeRebindAuthorization | null>;
-}
-
-export interface DeliveredWorkContinuationReceipt {
-  readonly schema: 'DeliveredWorkContinuationReceipt/v1';
-  readonly continuation_id: string;
-  readonly attempt: number;
-  readonly request_digest: string;
-  readonly authorization: DeliveredWorkContinuationAuthorization;
-  readonly request: DeliveredWorkContinuationRequest;
-  readonly prior_work: WorkState;
-  readonly prior_ledger: CoordinationLedger;
-  readonly prior_journal: MastraSessionLedgerState;
-  readonly prior_work_version: StateVersion;
-  readonly prior_ledger_version: StateVersion;
-  readonly prior_journal_version: StateVersion;
-  readonly historical_capture: HistoricalTerminalSynthesisCaptureReceipt | null;
-  readonly frontier_snapshot?: { readonly snapshot_bytes_base64: string; readonly snapshot_sha256: string };
-  readonly successor_work: WorkState;
-  readonly successor_ledger: CoordinationLedger;
-  readonly successor_binding: WorkState['binding'];
-  readonly successor_journal: MastraSessionLedgerState;
-  readonly work_version: StateVersion;
-  readonly ledger_version: StateVersion;
-  readonly journal_version: StateVersion;
-  readonly rights_granted: false;
-  readonly accepted_result: false;
-  readonly runtime_acceptance: false;
-  readonly status: 'action_ready';
 }
 
 export interface DeliveredWorkContinuationResult {
@@ -1458,106 +1362,6 @@ function buildCompletedSourceReportExecutionOnlyHandoff(
   return { nextLedger, executionTicket, executionClaim, releasedTickets: releaseTickets };
 }
 
-/**
- * The repository-side boundary for the Codex Desktop adapter.  The Desktop
- * issuer is deliberately not implemented here: it must provide the opaque
- * host capability and an authenticated session/thread binding.  Keeping this
- * contract beside the durable host state lets every state mutation fail
- * closed until that external attestation exists.
- */
-export interface CodexDesktopAdapterContract {
-  readonly schema: 'CodexDesktopAdapterContract/v1';
-  readonly issuer: 'codex-desktop';
-  readonly session_id: string;
-  readonly thread_id: string;
-  readonly repository_id: string;
-  readonly project_ids: readonly string[];
-  readonly integrations_digest: string;
-  readonly principal: string;
-  readonly repository_root: string;
-  readonly config_digest: string;
-  readonly schema_digest: string;
-  readonly source_digest: string;
-  readonly bundle_digest: string;
-  readonly issuer_attestation_digest: string;
-  readonly host_capability: HostGovernanceCapability;
-  readonly services: {
-    readonly runtime_revision: (...args: never[]) => unknown;
-    readonly resolve_identity: (...args: never[]) => unknown;
-    readonly verify_approval: (...args: never[]) => unknown;
-    readonly cas_writer: (...args: never[]) => unknown;
-    readonly workflow_attempts: {
-      readonly claimWorkflowAssignment: (...args: never[]) => unknown;
-      readonly completeWorkflowAttempt: (...args: never[]) => unknown;
-      readonly markWorkflowAttemptUncertain: (...args: never[]) => unknown;
-    };
-  };
-}
-
-export interface ReconciliationGateBinding {
-  readonly schema: 'ReconciliationGateBinding/v1';
-  readonly operation_id: string;
-  readonly manifest_digest: string;
-  readonly request_digest: string;
-  readonly bindings_digest: string;
-  readonly closure_digest: string;
-  readonly work: readonly { readonly identity: WorkIdentity; readonly version: StateVersion }[];
-}
-
-export interface ReconciliationGate {
-  readonly schema: 'ReconciliationGate/v1';
-  readonly revision: number;
-  readonly status: 'open' | 'restoring' | 'restored' | 'closed';
-  readonly binding: ReconciliationGateBinding;
-  readonly fencing_token: string;
-  readonly closed_work_version: StateVersion | null;
-  readonly closed_ledger_version: StateVersion | null;
-}
-
-export interface MaintenanceFenceBinding {
-  readonly schema: 'MaintenanceFenceBinding/v1';
-  readonly project_ids: readonly string[];
-  readonly operation_id: string;
-  readonly manifest_digest: string;
-  readonly request_digest: string;
-  readonly bindings_digest: string;
-  readonly closure_digest: string;
-  readonly bundle_digest: string;
-}
-
-export interface MaintenanceFence {
-  readonly schema: 'MaintenanceFence/v1';
-  readonly workspace_id: string;
-  readonly revision: number;
-  readonly generation: number;
-  readonly status: 'held' | 'released';
-  readonly binding: MaintenanceFenceBinding;
-  readonly token_digest: string;
-}
-
-export interface MaintenanceFenceReceipt {
-  readonly fence: MaintenanceFence;
-  readonly token: string;
-}
-
-export interface MaintenanceReleaseAuthorization {
-  readonly schema: 'MaintenanceReleaseAuthorization/v1';
-  readonly principal: string;
-  readonly fence_digest: string;
-  readonly closure_digest: string;
-  readonly bundle_digest: string;
-}
-
-export interface MaintenanceReleaseVerifier {
-  readonly principal: string;
-  readonly projectIds: readonly string[];
-  readonly verify: (
-    fence: MaintenanceFence,
-  ) => MaintenanceReleaseAuthorization | null | Promise<MaintenanceReleaseAuthorization | null>;
-  /** Trusted operation owner; called synchronously on this connection inside acquisition's immediate transaction. */
-  readonly verifyAcquisition?: (binding: MaintenanceFenceBinding, prior: MaintenanceFence | null) => void;
-}
-
 function isKeyedObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
 }
@@ -1573,10 +1377,6 @@ function isHostGovernanceCapability(value: unknown): value is HostGovernanceCapa
 
 function isStringEncode(value: unknown): value is (input: unknown) => string {
   return typeof value === 'function';
-}
-
-function isStringArray(value: unknown): value is readonly string[] {
-  return Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
 }
 
 function isUnknownArray(value: unknown): value is readonly unknown[] {
@@ -1745,10 +1545,6 @@ function checkedReconciliationGate(value: unknown): ReconciliationGate {
   assertReconciliationGate(value);
 
   return value;
-}
-
-export class HostStateError extends Error {
-  readonly code = 'GAP-HOST-STATE-001';
 }
 
 function requireState(condition: boolean, message: string): asserts condition {
@@ -2003,71 +1799,9 @@ function repositoryRootIdentity(root: string): string {
   return resolved;
 }
 
-const hashPattern = /^[a-f0-9]{64}$/;
 const maxTaskSourceProjectionRows = 2048;
 const maxTaskSourceProjectionPayloadBytes = 64 * 1024 * 1024;
-const maintenanceIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-function assertMaintenanceBinding(value: unknown): asserts value is MaintenanceFenceBinding {
-  requireState(isObjectRecord(value), 'maintenance binding invalid');
-  const candidate = value;
-  const projectIds: unknown = candidate.project_ids;
-
-  requireState(
-    Object.keys(candidate).length === 8 &&
-      candidate.schema === 'MaintenanceFenceBinding/v1' &&
-      isStringArray(projectIds) &&
-      projectIds.length > 0 &&
-      projectIds.every((id) => maintenanceIdPattern.test(id)) &&
-      projectIds.every((id, index) => index === 0 || projectIds[index - 1]! < id) &&
-      typeof candidate.operation_id === 'string' &&
-      maintenanceIdPattern.test(candidate.operation_id) &&
-      [
-        candidate.manifest_digest,
-        candidate.request_digest,
-        candidate.bindings_digest,
-        candidate.closure_digest,
-        candidate.bundle_digest,
-      ].every((digest) => typeof digest === 'string' && hashPattern.test(digest)),
-    'maintenance binding invalid',
-  );
-}
-
-function checkedMaintenanceBinding(value: unknown): MaintenanceFenceBinding {
-  assertMaintenanceBinding(value);
-
-  return value;
-}
-
-function assertMaintenanceFence(value: unknown): asserts value is MaintenanceFence {
-  requireState(isObjectRecord(value), 'maintenance fence invalid');
-  const fence = value;
-
-  checkedMaintenanceBinding(fence.binding);
-  requireState(
-    Object.keys(fence).length === 7 &&
-      fence.schema === 'MaintenanceFence/v1' &&
-      typeof fence.workspace_id === 'string' &&
-      hashPattern.test(fence.workspace_id) &&
-      typeof fence.revision === 'number' &&
-      Number.isSafeInteger(fence.revision) &&
-      fence.revision > 0 &&
-      typeof fence.generation === 'number' &&
-      Number.isSafeInteger(fence.generation) &&
-      fence.generation > 0 &&
-      (fence.status === 'held' || fence.status === 'released') &&
-      typeof fence.token_digest === 'string' &&
-      hashPattern.test(fence.token_digest),
-    'maintenance fence invalid',
-  );
-}
-
-export function checkedMaintenanceFence(value: unknown): MaintenanceFence {
-  assertMaintenanceFence(value);
-
-  return value;
-}
 
 function maintenanceTokenDigest(fence: MaintenanceFence, token: string): string {
   return canonicalJsonDigest({
