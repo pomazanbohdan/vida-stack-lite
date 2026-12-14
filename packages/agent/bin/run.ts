@@ -59,6 +59,7 @@ const {
   requireForwardUpdateAuthorization: boundaryRequireForwardUpdateAuthorization,
   requireForwardParentSelector: boundaryRequireForwardParentSelector,
   isCutoverEvidence: boundaryIsCutoverEvidence,
+  requireRunRecord: boundaryRequireRunRecord,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -2113,13 +2114,6 @@ function requireRunValue(value: unknown, message: string): asserts value {
 /** @template T @param {T | null | undefined} value @param {string} message @returns {T} */
 function requireRunData<T>(value: T | null | undefined, message: string): T {
   if (value === null || value === undefined) fail('GAP-VIDA-RUN-CONTEXT-001', message);
-
-  return value;
-}
-
-/** @param {unknown} value @param {string} message @returns {Record<string, unknown>} */
-function requireRunRecord(value: unknown, message: string): Record<string, unknown> {
-  if (!isRecord(value)) fail('GAP-VIDA-RUN-CONTEXT-001', message);
 
   return value;
 }
@@ -8417,7 +8411,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             if (digest(intakeBytes) !== intakeRef.sha256)
               fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery intake changed.');
             const intakeValue = parseRunJsonUnknown(intakeBytes.toString('utf8'));
-            const intake = requireRunRecord(intakeValue, 'Persisted intake is invalid.');
+            const intake = boundaryRequireRunRecord(intakeValue, 'Persisted intake is invalid.', fail);
             const inventory = runtimePackageCodePaths(currentConfig.runtime.bundle);
 
             if (
@@ -8684,7 +8678,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           if (digest(intakeBytes) !== intakeRef.sha256)
             fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal intake changed.');
           const intakeValue = parseRunJsonUnknown(intakeBytes.toString('utf8'));
-          const intake = requireRunRecord(intakeValue, 'Persisted intake is invalid.');
+          const intake = boundaryRequireRunRecord(intakeValue, 'Persisted intake is invalid.', fail);
           const inventory = runtimePackageCodePaths(currentConfig.runtime.bundle);
 
           if (canonicalJsonDigest(intake.runtime_code_paths) !== canonicalJsonDigest(inventory))

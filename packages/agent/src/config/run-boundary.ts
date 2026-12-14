@@ -639,3 +639,30 @@ export function isCutoverEvidence(value: unknown): value is CutoverEvidence {
 export function requireForwardParentSelector(value: unknown, fail: RunFail): void {
   if (!isActiveRuntimeSelectorRecord(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward parent selector is invalid.');
 }
+
+/**
+ * Run-context record gate for bin/run.ts (anti-slop campaign B-E15). The
+ * legacy requireRunRecord gated a record with isRecord, rejecting with the
+ * injected caller fail, code GAP-VIDA-RUN-CONTEXT-001 and the caller-
+ * provided message, then returned the narrowed record. Both migrated call
+ * sites gate the local-session intake parsed by parseRunJsonUnknown
+ * ('Persisted intake is invalid.') and validate their own intake fields
+ * after the gate.
+ *
+ * Schema decision: the helper is generic record-gate plumbing and no
+ * site-specific shape emerges (the consumers validate their own fields
+ * after the gate), so no owner schema covers it and no mirror schema is
+ * authored (B-E9/B-E4g precedent).
+ *
+ * Deferred siblings (B-E15 STOP rule: consumer count > 25): the legacy
+ * requireRunValue (falsy gate with asserts signature) and requireRunData
+ * (generic nullish gate returning T) remain in bin/run.ts pending their
+ * own assignments; they share the GAP-VIDA-RUN-CONTEXT-001 code and the
+ * caller-provided message semantics extracted here.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unsafe-dictionary-type -- boundary entry: the record arrives unvalidated from caller data; the isRecord gate validates before the return, and the legacy return shape is byte-exact.
+export function requireRunRecord(value: unknown, message: string, fail: RunFail): Record<string, unknown> {
+  if (!isRecord(value)) fail('GAP-VIDA-RUN-CONTEXT-001', message);
+
+  return value;
+}
