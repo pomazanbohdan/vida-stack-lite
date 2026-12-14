@@ -59,6 +59,23 @@ interface CliChildReceiptProof {
 }
 
 /**
+ * Launch gate tier of one focused CLI child. schema was pinned by equality at
+ * the reader, subject_role and id were typeof-checked by the reader, and entry
+ * passed the record gate and a deepEqual against the captured entry digest.
+ * The remaining launch fields (run_id, executable, fingerprints, argv, encodings,
+ * cwd, native_options, budget/deadline) were equality/semantic-checked by the
+ * code against manifest and context values and stay unconstrained here.
+ */
+interface CliChildLaunchProof {
+  readonly schema: 'VidaBunCoverageCliLaunch/v1';
+  readonly subject_role: string;
+  readonly id: string;
+  readonly entry: CliProofReference;
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- legacy unchecked positions: readers consume these members only through String coercion, deepEqual, typeof or safe-integer checks, mirroring the pre-boundary Record<string, unknown> gate exactly.
+  readonly [key: string]: unknown;
+}
+
+/**
  * Prepared-binding tier mirroring isCliPreparedBinding field for field: string
  * id, string argv array, record inputs, optional array issue_targets, digest
  * launch/receipt/terminal, output-reference stdout, optional record
@@ -148,6 +165,7 @@ export type CliChildCoverageCounters = Record<string, CanonicalJsonValue>;
 interface CoverageCliChildBoundaryValidators {
   readonly observation: ValidateFunction<CliChildObservationProof>;
   readonly receipt: ValidateFunction<CliChildReceiptProof>;
+  readonly launch: ValidateFunction<CliChildLaunchProof>;
   readonly preparedBinding: ValidateFunction<CliPreparedBindingProof>;
   readonly preparedActionRequest: ValidateFunction<CliPreparedActionRequestProof>;
   readonly intake: ValidateFunction<CliIntakeProof>;
@@ -166,6 +184,7 @@ function compileValidators(): CoverageCliChildBoundaryValidators {
   validators = Object.freeze({
     observation: ajv.compile<CliChildObservationProof>(proofSchema.$defs.child_observation),
     receipt: ajv.compile<CliChildReceiptProof>(proofSchema.$defs.child_receipt),
+    launch: ajv.compile<CliChildLaunchProof>(proofSchema.$defs.child_launch),
     preparedBinding: ajv.compile<CliPreparedBindingProof>(proofSchema.$defs.prepared_binding),
     preparedActionRequest: ajv.compile<CliPreparedActionRequestProof>(proofSchema.$defs.prepared_action_request),
     intake: ajv.compile<CliIntakeProof>(proofSchema.$defs.intake_record),
@@ -203,6 +222,19 @@ export function parseCliChildReceipt(value: unknown): asserts value is CliChildR
   const { receipt } = compileValidators();
 
   if (!receipt(value)) throw new Error('CLI child receipt is malformed.');
+}
+
+/**
+ * CLI child launch gate tier. Establishes the launch schema pin, subject_role
+ * and id string types and the entry digest shape the leading checkedLaunch gate
+ * asserted; the reader's semantic/context checks (id pattern, safe-integer pid,
+ * manifest equalities, subject binding, entry deepEqual) run after this parse in
+ * legacy order.
+ */
+export function parseCliChildLaunch(value: unknown): asserts value is CliChildLaunchProof {
+  const { launch } = compileValidators();
+
+  if (!launch(value)) throw new Error('CLI child launch is malformed.');
 }
 
 /** Prepared binding tier; mirrors the established isCliPreparedBinding contract. */
@@ -278,6 +310,13 @@ type SchemaAcceptedChildReceipt = {
   readonly coverage: CanonicalJsonObject;
 };
 
+type SchemaAcceptedChildLaunch = {
+  readonly schema: 'VidaBunCoverageCliLaunch/v1';
+  readonly subject_role: string;
+  readonly id: string;
+  readonly entry: { readonly path: string; readonly sha256: string };
+};
+
 type SchemaAcceptedPreparedBinding = {
   readonly id: string;
   readonly argv: readonly string[];
@@ -319,6 +358,7 @@ type SchemaAcceptedCommandResult = {
 // oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
 type CoverageCliChildMirrorContract = MirrorContract<SchemaAcceptedChildObservation, CliChildObservationProof> &
   MirrorContract<SchemaAcceptedChildReceipt, CliChildReceiptProof> &
+  MirrorContract<SchemaAcceptedChildLaunch, CliChildLaunchProof> &
   MirrorContract<SchemaAcceptedPreparedBinding, CliPreparedBindingProof> &
   MirrorContract<SchemaAcceptedPreparedActionRequest, CliPreparedActionRequestProof> &
   MirrorContract<SchemaAcceptedIntakeRecord, CliIntakeProof> &
@@ -340,6 +380,20 @@ type RejectedReceiptArgvContract = MirrorContract<
   // @ts-expect-error -- schema-required string argv entries must not admit numbers in the mirror
   { argv: readonly number[]; exec_argv: readonly string[] },
   CliChildReceiptProof
+>;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected launch contract root; consumed by the type system only.
+type RejectedChildLaunchContract = MirrorContract<
+  // @ts-expect-error -- schema-required string subject_role must not admit a number in the mirror
+  { schema: 'VidaBunCoverageCliLaunch/v1'; subject_role: number; id: string },
+  CliChildLaunchProof
+>;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected launch entry contract root; consumed by the type system only.
+type RejectedChildLaunchEntryContract = MirrorContract<
+  // @ts-expect-error -- schema-required string entry path must not admit a number in the mirror
+  { schema: 'VidaBunCoverageCliLaunch/v1'; subject_role: string; id: string; entry: { path: number; sha256: string } },
+  CliChildLaunchProof
 >;
 
 // oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected binding contract root; consumed by the type system only.

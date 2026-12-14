@@ -17,6 +17,7 @@ import { runOptionDetails } from '../bin/run-cli-options.ts';
 import { validateIssueSqlConsumption } from './coverage-cli-sql-join.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import {
+  parseCliChildLaunch,
   parseCliChildObservation,
   parseCliChildReceipt,
   parseCliCommandResult,
@@ -698,8 +699,8 @@ function nativeArgv(
 function assertCliProcessArguments(
   context: CliCoverageContext,
   launch: CliChildLaunch,
-  argv: unknown,
-  execArgv: unknown,
+  argv: readonly string[],
+  execArgv: readonly string[],
 ) {
   const entry = launch.original_argv.indexOf(path.join(context.root, launch.entry.path));
   assert.ok(entry >= 0, 'CLI launch argv is missing the bound entry.');
@@ -804,6 +805,7 @@ function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = c
   assert.equal(row.schema, 'VidaBunCoverageCliLaunch/v1');
   assert.equal(typeof row.subject_role, 'string');
   assert.equal(typeof row.id, 'string');
+  parseCliChildLaunch(row);
   assert.match(String(row.id), idPattern);
   assert.ok(Number.isSafeInteger(row.parent_pid) && Number(row.parent_pid) > 0);
   assert.equal(row.run_id, context.manifest.run_id);
@@ -2143,7 +2145,13 @@ export function cliCoverageChildMaps(
     assert.equal(receipt.tool_fingerprint, context.manifest.tool_fingerprint);
     assert.deepEqual(receipt.module_inputs, context.manifest.module_inputs);
     assert.equal(receipt.environment_sha256, launch.environment_sha256);
-    assertCliProcessArguments(context, launch, receipt.argv, receipt.exec_argv);
+    // SAFETY: assertCliProcessArguments only deep-compares argv values (type-agnostic at runtime); receipt.argv/exec_argv are tier-validated by parseCliChildReceipt at the end of this block before any other typed use.
+    assertCliProcessArguments(
+      context,
+      launch,
+      receipt.argv as readonly string[],
+      receipt.exec_argv as readonly string[],
+    );
     assert.deepEqual(receipt.work_item_inputs, launch.work_item_inputs, 'WorkItem CLI input evidence differs.');
     const stdout = referencedBytes(context, observation.stdout, proofPath(id, 'stdout.log'));
     const stderr = referencedBytes(context, observation.stderr, proofPath(id, 'stderr.log'));

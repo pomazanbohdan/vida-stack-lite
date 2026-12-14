@@ -44,6 +44,20 @@
         }
       }
     },
+    "child_launch": {
+      "type": "object",
+      "required": ["schema", "subject_role", "id", "entry"],
+      "properties": {
+        "schema": { "const": "VidaBunCoverageCliLaunch/v1" },
+        "subject_role": { "type": "string" },
+        "id": { "type": "string" },
+        "entry": {
+          "type": "object",
+          "required": ["path", "sha256"],
+          "properties": { "path": { "type": "string" }, "sha256": { "type": "string" } }
+        }
+      }
+    },
     "child_receipt": {
       "type": "object",
       "required": ["argv", "exec_argv", "coverage"],
