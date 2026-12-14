@@ -13,6 +13,8 @@ import bindingsSchema from '../schemas/scoped-crap-current-source-bindings.v1.sc
 import responsibilitySchema from '../schemas/scoped-crap-responsibility-review.v1.schema.json' with { type: 'json' };
 import sourceMappingRecordSchema from '../schemas/reviewed-crap-source-mapping-record.v1.schema.json' with { type: 'json' };
 import planRecordSchema from '../schemas/scoped-crap-lineage-plan-record.v1.schema.json' with { type: 'json' };
+import baselineEvidenceSchema from '../schemas/baseline-function-evidence.v1.schema.json' with { type: 'json' };
+import runtimeReferenceSchema from '../schemas/scoped-crap-runtime-reference.v1.schema.json' with { type: 'json' };
 
 /**
  * Typed boundary for the CRAP gate artifacts consumed by tooling/crap-gate.ts:
@@ -40,7 +42,9 @@ import planRecordSchema from '../schemas/scoped-crap-lineage-plan-record.v1.sche
  * responsibility owner-path equality and UTF-16 finding length, the reviewed
  * lineage plan record guard, the identity-reuse trim/successor-binding and
  * source-mapping trim code tiers, and the cross-role evidence trim and
- * owner-binding/inventory tiers. Rejection messages reproduce the
+ * owner-binding/inventory tiers, the baseline evidence safe-integer bound, the
+ * CRAP formula check and the historical runtime reference trim/absolute/
+ * containment tiers. Rejection messages reproduce the
  * legacy guard messages exactly, including the plan prerequisite and the
  * current Source bindings check order, so the schema migration is
  * behavior-preserving. The mirrors are maintained by hand and pinned by the
@@ -157,6 +161,21 @@ type ReviewedLineagePlanRecord = {
 };
 
 /**
+ * Field-tier mirror of the row tier of `baseline-function-evidence.v1.schema.json`:
+ * the guarded fields of a baseline coverage evidence row. The legacy guard
+ * never counted own keys and preserved additional properties by spread, so the
+ * mirror enumerates only the guarded fields. The safe-integer upper bound on
+ * complexity stays a code mirror in the boundary because JSON Schema admits
+ * integers beyond 2^53-1.
+ */
+interface BaselineEvidenceRowMirror {
+  readonly identity: string;
+  readonly complexity: number;
+  readonly coverage: number;
+  readonly crap: number;
+}
+
+/**
  * Document-tier mirror of `scoped-crap-lineage-budget-plan.v1.schema.json`.
  * The document is JSON.parse output, so its review-tier entries and row items
  * are structural JSON values; the schema leaves the row tier unconstrained
@@ -190,6 +209,9 @@ interface CrapGateBoundaryValidators {
   readonly bindingRecord: ValidateFunction<ScopedCrapCurrentSourceBinding>;
   readonly responsibilityReview: ValidateFunction<ScopedCrapResponsibilityReview>;
   readonly lineagePlanRecord: ValidateFunction<ReviewedLineagePlanRecord>;
+  readonly evidenceFunctions: ValidateFunction<readonly unknown[]>;
+  readonly evidenceRow: ValidateFunction<BaselineEvidenceRowMirror>;
+  readonly runtimeReference: ValidateFunction<string>;
 }
 
 let validators: CrapGateBoundaryValidators | undefined;
@@ -213,6 +235,9 @@ function compileValidators(): CrapGateBoundaryValidators {
     bindingRecord: ajv.compile<ScopedCrapCurrentSourceBinding>(bindingsSchema.$defs.binding),
     responsibilityReview: ajv.compile<ScopedCrapResponsibilityReview>(responsibilitySchema),
     lineagePlanRecord: ajv.compile<ReviewedLineagePlanRecord>(planRecordSchema),
+    evidenceFunctions: ajv.compile<readonly unknown[]>(baselineEvidenceSchema.$defs.functions),
+    evidenceRow: ajv.compile<BaselineEvidenceRowMirror>(baselineEvidenceSchema.$defs.row),
+    runtimeReference: ajv.compile<string>(runtimeReferenceSchema),
   });
 
   return validators;
@@ -460,6 +485,46 @@ export function assertReviewedLineagePlanRecord(value: unknown): asserts value i
  */
 export function lineageReviewEntry(budget: ReviewedCrapLineagePlanBudget, key: string): CanonicalJsonValue | undefined {
   return budget[key];
+}
+
+/** Explicit baseline evidence functions array tier; the legacy guard threw one fixed message. */
+export function assertBaselineEvidenceFunctions(value: unknown): asserts value is readonly unknown[] {
+  const { evidenceFunctions } = compileValidators();
+
+  if (!evidenceFunctions(value)) throw new Error('Baseline coverage evidence functions are missing.');
+}
+
+/**
+ * Schema-owned field tier of a baseline function evidence row: record-ness plus
+ * the identity string, positive complexity integer, coverage fraction and finite
+ * CRAP metric, with the legacy fixed message. The safe-integer upper bound on
+ * complexity stays a code mirror here with the same fixed message because JSON
+ * Schema admits integers beyond 2^53-1; the CRAP formula check stays in the
+ * gate with its own fixed message.
+ */
+export function assertBaselineEvidenceRow(value: unknown): asserts value is BaselineEvidenceRowMirror {
+  const { evidenceRow } = compileValidators();
+
+  if (!evidenceRow(value)) throw new Error('Baseline function evidence is malformed.');
+
+  if (!Number.isSafeInteger(value.complexity)) throw new Error('Baseline function evidence is malformed.');
+}
+
+/**
+ * String tier of the budget plan's optional historical runtime reference. An
+ * absent reference returns undefined before validation, matching the legacy
+ * early return; a present non-string throws the legacy fixed message. The UTF-16
+ * trim length (>= 8), absolute-path, repository containment and symlink
+ * checks remain code mirrors in the gate with the same fixed messages.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the reference arrives from the parsed budget plan mirror as unvalidated data; the owner schema tier validates inside this parser before the typed value leaves it.
+export function parseHistoricalRuntimeReference(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  const { runtimeReference } = compileValidators();
+
+  if (!runtimeReference(value)) throw new Error('Historical baseline runtime reference is invalid.');
+
+  return value;
 }
 
 type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
@@ -757,4 +822,57 @@ type CrapGateRejectedPlanRecordContract = MirrorContract<
   // @ts-expect-error -- schema-required object tier must not admit a string in the mirror
   SchemaRejectedLineagePlanRecord,
   ReviewedLineagePlanRecord
+>;
+
+type SchemaAcceptedBaselineEvidenceFunctions = readonly unknown[];
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateEvidenceFunctionsMirrorContract = MirrorContract<
+  SchemaAcceptedBaselineEvidenceFunctions,
+  readonly unknown[]
+>;
+
+type SchemaRejectedBaselineEvidenceFunctions = string;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected evidence functions contract root; consumed by the type system only.
+type CrapGateRejectedEvidenceFunctionsContract = MirrorContract<
+  // @ts-expect-error -- schema-required array tier must not admit a string in the mirror
+  SchemaRejectedBaselineEvidenceFunctions,
+  readonly unknown[]
+>;
+
+interface SchemaAcceptedBaselineEvidenceRow {
+  readonly identity: string;
+  readonly complexity: number;
+  readonly coverage: number;
+  readonly crap: number;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateEvidenceRowMirrorContract = MirrorContract<SchemaAcceptedBaselineEvidenceRow, BaselineEvidenceRowMirror>;
+
+interface SchemaRejectedBaselineEvidenceRow {
+  readonly identity: string;
+  readonly complexity: number;
+  readonly coverage: string;
+  readonly crap: number;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected evidence row contract root; consumed by the type system only.
+type CrapGateRejectedEvidenceRowContract = MirrorContract<
+  // @ts-expect-error -- schema-required number coverage tier must not admit a string in the mirror
+  SchemaRejectedBaselineEvidenceRow,
+  BaselineEvidenceRowMirror
+>;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateRuntimeReferenceMirrorContract = MirrorContract<string, string>;
+
+type SchemaRejectedRuntimeReference = number;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected runtime reference contract root; consumed by the type system only.
+type CrapGateRejectedRuntimeReferenceContract = MirrorContract<
+  // @ts-expect-error -- schema-required string tier must not admit a number in the mirror
+  SchemaRejectedRuntimeReference,
+  string
 >;

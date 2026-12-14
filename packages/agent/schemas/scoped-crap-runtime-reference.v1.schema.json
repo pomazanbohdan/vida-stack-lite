@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "scoped-crap-runtime-reference.v1.schema.json",
+  "title": "Scoped CRAP budget plan runtime reference string tier",
+  "description": "Owner schema for the string tier of the optional baseline_runtime_executable_ref field of the CRAP budget plan consumed by historicalRuntimePathForPlan in tooling/crap-gate.ts. The legacy guard rejected a non-string reference together with a too-short trimmed reference and an absolute path with one fixed message; the string tier is schema-owned, while the UTF-16 trim length (>= 8), absolute-path, repository containment and symlink-resolution checks remain code mirrors in the gate with the same fixed messages because JSON Schema cannot express them. An absent reference is not validated here: the boundary keeps the legacy early return for undefined before validation.",
+  "type": "string"
+}

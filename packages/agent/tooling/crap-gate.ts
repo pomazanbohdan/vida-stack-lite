@@ -13,6 +13,8 @@ import { QUALITY_BUDGET_FILE, QUALITY_BASELINE_COMMIT, readQualityGitSnapshot } 
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import {
+  assertBaselineEvidenceFunctions,
+  assertBaselineEvidenceRow,
   assertCrossRoleIdentityReuseRecord,
   assertCrapPlanPrerequisites,
   assertFsSafeScopedCrapApplicabilityReceipt,
@@ -26,6 +28,7 @@ import {
   assertScopedCrapIdentityReuseBindingRecord,
   assertScopedCrapResponsibilityReview,
   lineageReviewEntry,
+  parseHistoricalRuntimeReference,
   reviewedCrossRoleIdentityReuseRecords,
   type CrapBudgetPlan,
   type FsSafeApplicabilityReceipt,
@@ -865,11 +868,11 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   }
 
   async function historicalRuntimePathForPlan(value: CrapBudgetPlan): Promise<string | undefined> {
-    const reference = value.baseline_runtime_executable_ref;
+    const reference = parseHistoricalRuntimeReference(value.baseline_runtime_executable_ref);
 
     if (reference === undefined) return undefined;
 
-    if (typeof reference !== 'string' || reference.trim().length < 8 || path.isAbsolute(reference))
+    if (reference.trim().length < 8 || path.isAbsolute(reference))
       throw new Error('Historical baseline runtime reference is invalid.');
     const executablePath = path.resolve(repoRoot, reference);
     const relativePath = path.relative(repoRoot, executablePath).replaceAll('\\', '/');
@@ -920,15 +923,9 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     return typeof value === 'number' && Number.isFinite(value);
   }
 
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- validator entry: the evidence row arrives as unvalidated computed collection data; the owner schema tier and safe-integer mirror validate inside before typed use.
   function checkedEvidenceFunction(value: unknown): BaselineEvidenceRow {
-    if (
-      !isRecord(value) ||
-      typeof value.identity !== 'string' ||
-      !isPositiveSafeInteger(value.complexity) ||
-      !isCoverageFraction(value.coverage) ||
-      !isFiniteMetric(value.crap)
-    )
-      throw new Error('Baseline function evidence is malformed.');
+    assertBaselineEvidenceRow(value);
     const formula = value.complexity ** 2 * (1 - value.coverage) ** 3 + value.complexity;
 
     if (Math.abs(value.crap - formula) > 1e-9)
@@ -943,8 +940,9 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     };
   }
 
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- validator entry: the evidence function collection arrives as unvalidated data; the array and row tiers validate inside before typed use.
   function checkedEvidenceFunctions(value: unknown): Map<string, BaselineEvidenceRow> {
-    if (!Array.isArray(value)) throw new Error('Baseline coverage evidence functions are missing.');
+    assertBaselineEvidenceFunctions(value);
 
     const functions: Map<string, BaselineEvidenceRow> = new Map();
 

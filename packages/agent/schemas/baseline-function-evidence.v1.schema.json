@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "baseline-function-evidence.v1.schema.json",
+  "title": "Baseline function evidence tiers",
+  "description": "Owner schema for the baseline coverage evidence functions consumed by checkedEvidenceFunctions and checkedEvidenceFunction in tooling/crap-gate.ts. The legacy guards threw one fixed message per tier: the array guard ('Baseline coverage evidence functions are missing.') on Array.isArray, and the row guard ('Baseline function evidence is malformed.') on record-ness plus an identity string, a positive safe-integer complexity, a coverage fraction and a finite CRAP metric. The $defs preserve those tiers exactly; additional properties stay allowed on the row tier because the legacy guard never counted own keys and preserved them by spread. The safe-integer upper bound (JSON Schema admits integers beyond 2^53-1) remains a code mirror in the boundary with the same fixed message, and the CRAP formula check remains a code mirror in the gate with its own fixed message.",
+  "$defs": {
+    "functions": { "type": "array" },
+    "row": {
+      "type": "object",
+      "required": ["identity", "complexity", "coverage", "crap"],
+      "properties": {
+        "identity": { "type": "string" },
+        "complexity": { "type": "integer", "minimum": 1 },
+        "coverage": { "type": "number", "minimum": 0, "maximum": 1 },
+        "crap": { "type": "number" }
+      },
+      "additionalProperties": true
+    }
+  }
+}
