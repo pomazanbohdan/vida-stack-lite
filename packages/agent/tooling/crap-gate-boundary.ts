@@ -2,6 +2,7 @@ import type { ValidateFunction } from 'ajv';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import path from 'node:path';
 import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import crossRoleSchema from '../schemas/scoped-crap-cross-role-identity-reuse.v1.schema.json' with { type: 'json' };
 import identityReuseRecordSchema from '../schemas/scoped-crap-identity-reuse-record.v1.schema.json' with { type: 'json' };
 import frozenRowSchema from '../schemas/scoped-crap-frozen-lineage-row.v1.schema.json' with { type: 'json' };
@@ -19,17 +20,19 @@ import baselineBudgetSchema from '../schemas/scoped-crap-baseline-function-budge
 import newFunctionBudgetSchema from '../schemas/scoped-crap-new-function-budget.v1.schema.json' with { type: 'json' };
 import removalDispositionSchema from '../schemas/scoped-crap-removal-disposition.v1.schema.json' with { type: 'json' };
 import sourceDispositionSchema from '../schemas/scoped-crap-source-disposition.v1.schema.json' with { type: 'json' };
+import maintainedMutationSourcesSchema from '../schemas/maintained-source-inventory-mutation-sources.v1.schema.json' with { type: 'json' };
 
 /**
  * Typed boundary for the CRAP gate artifacts consumed by tooling/crap-gate.ts:
  * the pinned local-only non-applicability receipt, the frozen CRAP budget plan
  * including its row tiers (frozen baseline function budgets, new function
  * budgets, removal dispositions and reviewed source dispositions), the
- * reviewed function lineage budget document, and the reviewed row shapes
- * validated inside the scoped proof routes. The owning JSON Schemas keep
- * single ownership of acceptance: each parsed payload is validated here by
- * the compiled validators below, and the gate works with the typed mirrors
- * instead of dictionaries.
+ * reviewed function lineage budget document, the reviewed row shapes
+ * validated inside the scoped proof routes, and the maintained source
+ * inventory mutation-source tier consumed by the main gate route. The owning
+ * JSON Schemas keep single ownership of acceptance: each parsed payload is
+ * validated here by the compiled validators below, and the gate works with
+ * the typed mirrors instead of dictionaries.
  *
  * The mirrors intentionally mirror the legacy hand-rolled guard sets field
  * for field, including their leniencies: the frozen-row and lineage schemas
@@ -53,11 +56,13 @@ import sourceDispositionSchema from '../schemas/scoped-crap-source-disposition.v
  * containment tiers, the frozen baseline budget safe-integer ceilings and
  * cross-field ceilings comparison and rationale trim, the new-function-budget
  * and removal-disposition rationale trims, the source-disposition
- * duplicate-path and rationale trim tiers, and the frozen budget plan row
- * collection array tiers. Rejection messages reproduce the
- * legacy guard messages exactly, including the plan prerequisite and the
- * current Source bindings check order, so the schema migration is
- * behavior-preserving. The mirrors are maintained by hand and pinned by the
+ * duplicate-path and rationale trim tiers, the frozen budget plan row
+ * collection array tiers, and the two runtime selection predicates (identity
+ * prefix membership against a runtime source selection and frozen-row
+ * selected-source membership), which JSON Schema cannot express because both
+ * collections arrive at runtime. Rejection messages reproduce the legacy
+ * guard messages exactly, including the plan prerequisite and the current
+ * Source bindings check order, so the schema migration is behavior-preserving. The mirrors are maintained by hand and pinned by the
  * compile-time contract at the bottom of this file.
  */
 
@@ -240,6 +245,18 @@ interface SourceDispositionRow {
   readonly rationale: string;
 }
 
+/**
+ * Partial-tier mirror of the mutation-source tier of the maintained source
+ * inventory consumed by the gate: the guarded tier of the inventory
+ * dictionary the gate reads. The inventory carries further maintained-source
+ * collections the guard never reads, so the mirror enumerates only the
+ * guarded tier; additional properties stay allowed because the legacy guard
+ * never counted own keys.
+ */
+interface MaintainedSourceMutationTier {
+  readonly mutationSources: readonly string[];
+}
+
 interface CrapGateBoundaryValidators {
   readonly receipt: ValidateFunction<FsSafeApplicabilityReceipt>;
   readonly planIdentity: ValidateFunction<CrapBudgetPlan>;
@@ -271,6 +288,7 @@ interface CrapGateBoundaryValidators {
   readonly removalDispositionRows: ValidateFunction<readonly unknown[]>;
   readonly removalDispositionRecord: ValidateFunction<RemovalDispositionRow>;
   readonly sourceDispositionRecord: ValidateFunction<SourceDispositionRow>;
+  readonly maintainedMutationSources: ValidateFunction<MaintainedSourceMutationTier>;
 }
 
 let validators: CrapGateBoundaryValidators | undefined;
@@ -309,6 +327,7 @@ function compileValidators(): CrapGateBoundaryValidators {
     removalDispositionRows: ajv.compile<readonly unknown[]>(removalDispositionSchema.$defs.rows),
     removalDispositionRecord: ajv.compile<RemovalDispositionRow>(removalDispositionSchema.$defs.record),
     sourceDispositionRecord: ajv.compile<SourceDispositionRow>(sourceDispositionSchema.$defs.record),
+    maintainedMutationSources: ajv.compile<MaintainedSourceMutationTier>(maintainedMutationSourcesSchema),
   });
 
   return validators;
@@ -705,6 +724,52 @@ export function assertScopedCrapSourceDispositionRow(
   const { sourceDispositionRecord } = compileValidators();
 
   if (!sourceDispositionRecord(value)) throw new Error(`Invalid ${label} source disposition.`);
+}
+
+/**
+ * Schema-owned mutation-source tier of the maintained source inventory the
+ * main gate route consumes: record-ness plus the mutationSources
+ * string-array tier, with the legacy fixed message. The inventory is
+ * produced by maintainedSourceInventory in tooling/maintained-source-
+ * inventory.ts; the boundary keeps the runtime acceptance the legacy inline
+ * guard performed at the consumption point.
+ */
+export function assertMaintainedSourceInventoryMutationSources(
+  value: unknown,
+): asserts value is MaintainedSourceMutationTier {
+  const { maintainedMutationSources } = compileValidators();
+
+  if (!maintainedMutationSources(value)) throw new Error('Maintained source inventory is invalid.');
+}
+
+/**
+ * Code mirror of the legacy identityIn selection predicate: an identity
+ * belongs to a source selection when it is a string starting with one of the
+ * selected file paths followed by '#'. The source selection arrives at
+ * runtime, so JSON Schema cannot express the prefix membership; the gate's
+ * retained/new/removed row filters keep this exact boolean semantics.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- selection predicate entry: the identity arrives as unvalidated budget-plan row data; the boolean membership result never carries a typed value onward.
+export function identityInSources(identity: unknown, sources: readonly string[]): boolean {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- selection predicate: the membership semantics are the representation check itself; the boolean result carries no typed value onward.
+  return typeof identity === 'string' && sources.some((file) => identity.startsWith(file + '#'));
+}
+
+/**
+ * Code mirror of the legacy frozen-row selection predicate: a frozen budget
+ * row selects onto the partition's source selection when it is a record
+ * whose identity or current_identity is a string whose file part (before the
+ * first '#') is in the selected set. The selected set arrives at runtime, so
+ * JSON Schema cannot express the membership; the gate keeps this exact
+ * boolean semantics when selecting frozen baseline rows.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- selection predicate entry: the row arrives as unvalidated budget-plan row data; the boolean membership result never carries a typed value onward.
+export function frozenRowNamesSelectedSource(row: unknown, selected: ReadonlySet<string>): boolean {
+  return (
+    isRecord(row) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- selection predicate: the membership semantics are the representation check itself; the boolean result carries no typed value onward.
+    [row.identity, row.current_identity].some((id) => typeof id === 'string' && selected.has(id.split('#')[0]!))
+  );
 }
 
 type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
@@ -1223,4 +1288,25 @@ type CrapGateRejectedRemovedFunctionDispositionsContract = MirrorContract<
   // @ts-expect-error -- schema-required array tier must not admit a string in the mirror
   SchemaRejectedRemovedFunctionDispositions,
   readonly unknown[]
+>;
+
+interface SchemaAcceptedMaintainedSourceMutationTier {
+  readonly mutationSources: readonly string[];
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateMaintainedMutationSourcesMirrorContract = MirrorContract<
+  SchemaAcceptedMaintainedSourceMutationTier,
+  MaintainedSourceMutationTier
+>;
+
+interface SchemaRejectedMaintainedSourceMutationTier {
+  readonly mutationSources: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected mutation tier contract root; consumed by the type system only.
+type CrapGateRejectedMaintainedMutationSourcesContract = MirrorContract<
+  // @ts-expect-error -- schema-required mutationSources array tier must not admit a string in the mirror
+  SchemaRejectedMaintainedSourceMutationTier,
+  MaintainedSourceMutationTier
 >;

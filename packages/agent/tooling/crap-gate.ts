@@ -21,6 +21,7 @@ import {
   assertFrozenBaselineFunctions,
   assertFsSafeScopedCrapApplicabilityReceipt,
   assertFrozenLineageRowDraft,
+  assertMaintainedSourceInventoryMutationSources,
   assertNewFunctionBudgetRow,
   assertNewFunctionBudgets,
   assertRemovalDispositionRow,
@@ -34,6 +35,8 @@ import {
   assertScopedCrapIdentityReuseBindingRecord,
   assertScopedCrapResponsibilityReview,
   assertScopedCrapSourceDispositionRow,
+  frozenRowNamesSelectedSource,
+  identityInSources,
   lineageReviewEntry,
   parseHistoricalRuntimeReference,
   reviewedCrossRoleIdentityReuseRecords,
@@ -1610,15 +1613,12 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
         for (const [index, row] of rows.entries()) currentRows.push({ ...row, ...measured[index]! });
       }
 
-      const identityIn = (identity: unknown, files: readonly string[]) =>
-        typeof identity === 'string' && files.some((file) => identity.startsWith(file + '#'));
-
       const originalByIdentity = new Map(originalPathRows.map((row) => [row.identity, row]));
 
       const selectedRetained: unknown[] = budget.baseline_functions.filter(
         (raw: unknown) =>
           isRecord(raw) &&
-          (identityIn(raw.identity, originalSources) || identityIn(raw.current_identity, currentSources)),
+          (identityInSources(raw.identity, originalSources) || identityInSources(raw.current_identity, currentSources)),
       );
 
       const currentIdentities = new Set(currentRows.map((row) => row.identity));
@@ -1662,7 +1662,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
 
       const reviewedNewFunctions = checkedNewFunctions(
         budget.new_functions.filter(
-          (raw: CanonicalJsonValue) => isRecord(raw) && identityIn(raw.identity, currentSources),
+          (raw: CanonicalJsonValue) => isRecord(raw) && identityInSources(raw.identity, currentSources),
         ),
       );
 
@@ -1670,7 +1670,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
 
       const reviewedRemovedFunctions = checkedRemovals(
         budget.removed_functions.filter(
-          (raw: CanonicalJsonValue) => isRecord(raw) && identityIn(raw.identity, originalSources),
+          (raw: CanonicalJsonValue) => isRecord(raw) && identityInSources(raw.identity, originalSources),
         ),
       );
 
@@ -1783,10 +1783,8 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
 
     const selected = new Set(partition.sources);
 
-    const frozen = budget.baseline_functions.filter(
-      (row: CanonicalJsonValue) =>
-        isRecord(row) &&
-        [row.identity, row.current_identity].some((id) => typeof id === 'string' && selected.has(id.split('#')[0]!)),
+    const frozen = budget.baseline_functions.filter((row: CanonicalJsonValue) =>
+      frozenRowNamesSelectedSource(row, selected),
     );
 
     const functions = scopedCrapFunctionProof(published, measured, frozen);
@@ -1865,12 +1863,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   const coverage = createCoverageMap(currentCoverage.coverage);
   const inventory = maintainedSourceInventory(root);
 
-  if (
-    !isRecord(inventory) ||
-    !Array.isArray(inventory.mutationSources) ||
-    !inventory.mutationSources.every((file) => typeof file === 'string')
-  )
-    throw new Error('Maintained source inventory is invalid.');
+  assertMaintainedSourceInventoryMutationSources(inventory);
   const sources = inventory.mutationSources;
   const baseSources = baselineSources();
   const currentSourceSet = new Set(sources);

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "maintained-source-inventory-mutation-sources.v1.schema.json",
+  "title": "Maintained source inventory mutation-source tier",
+  "description": "Owner schema for the mutation-source tier of the maintained source inventory consumed by the CRAP gate in tooling/crap-gate.ts. The legacy inline guard threw one fixed message ('Maintained source inventory is invalid.') for record-ness plus a mutationSources array tier whose every entry is a string; this schema mirrors that tier exactly. Additional properties stay allowed because the inventory carries further maintained-source collections the guard never reads and the legacy guard never counted own keys. The inventory is produced by maintainedSourceInventory in tooling/maintained-source-inventory.ts; the schema keeps the runtime acceptance the boundary performs at the consumption point.",
+  "type": "object",
+  "required": ["mutationSources"],
+  "properties": {
+    "mutationSources": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}
