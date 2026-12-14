@@ -41,6 +41,8 @@ import {
   isSpawnSyncResult,
   issueCliInputRoles,
   jsonBytes,
+  nativeArgv,
+  nextWorkItemSubject,
   parseCliChildLaunch,
   parseCliChildObservation,
   parseCliChildReceipt,
@@ -59,8 +61,10 @@ import {
   validIssueArgv,
   validPreparedArgv,
   valueAfterArg,
+  workItemEntrypoint,
   workItemInputPaths,
   workItemNativeOptions,
+  workItemSubjects,
   writeCliCoverageReceipt as writeCliCoverageReceiptBoundary,
   type CliChildCoverageCounters,
   type CliChildLaunch,
@@ -69,6 +73,7 @@ import {
   type CliPreparedBinding,
   type CliPreparedInputSnapshotRow,
   type CliPreparedIssueTarget,
+  type CliSubject,
   type WorkItemScenario,
 } from './coverage-cli-child-boundary.ts';
 
@@ -136,7 +141,6 @@ const publicTests = [
 
 const toolchainSources = ['bin/bun.ts'];
 const toolchainTests = ['tests/bun-toolchain.test.ts', 'tests/bun-cache-routing.test.ts'];
-const workItemEntrypoint = 'bin/vida-agent.ts';
 const declaredWorkItemContour = 'bun-work-items';
 const workItemSources = [workItemEntrypoint, 'bin/work-item.ts'];
 const workItemTests = ['tests/work-item-cli.test.ts'];
@@ -223,51 +227,6 @@ const documentationClearTests = [
   'tests/documentation-clear.test.ts',
   'tests/documentation-transition-proof.test.ts',
   'tests/documentation-clear-boundary.test.ts',
-];
-
-type CliSubject = {
-  role: string;
-  source: string;
-  argument?: string;
-  exit_code: number;
-  expired_clock?: true;
-  workItem?: WorkItemScenario;
-};
-
-function workItemSubject(name: string, workItem: WorkItemScenario): CliSubject {
-  return {
-    role: 'work-item-' + name,
-    source: workItemEntrypoint,
-    exit_code: ['rejected', 'not_found', 'blocked'].includes(workItem.status) ? 1 : 0,
-    workItem,
-  };
-}
-
-const workItemSubjects = [
-  workItemSubject('inspect-absent', { mode: 'inspect', status: 'absent' }),
-  workItemSubject('create-disabled', { mode: 'create', status: 'rejected' }),
-  workItemSubject('create-parent', { mode: 'create', status: 'applied' }),
-  workItemSubject('create-child', { mode: 'create', status: 'applied' }),
-  workItemSubject('reparent', { mode: 'reparent', status: 'applied' }),
-  workItemSubject('reclassify', { mode: 'reclassify', status: 'applied' }),
-  workItemSubject('resolve-alias', { mode: 'resolve', status: 'found' }),
-  workItemSubject('resume', { mode: 'resume', status: 'already_applied' }),
-  workItemSubject('reclassify-stale', { mode: 'reclassify', status: 'rejected', message: 'stale work item revision' }),
-  workItemSubject('resolve-other-product', { mode: 'resolve', status: 'not_found', project: 'codex' }),
-  workItemSubject('duplicate-project', {
-    mode: 'inspect',
-    status: 'blocked',
-    duplicateProject: true,
-    message: 'Duplicate work item option.',
-  }),
-  workItemSubject('escaped-request', { mode: 'resolve', status: 'blocked', escapedRequest: true }),
-  workItemSubject('inspect-ready', { mode: 'inspect', status: 'ready' }),
-  workItemSubject('pending-clean-init', {
-    mode: 'create',
-    status: 'blocked',
-    pendingCleanInit: true,
-    message: 'Clean initialization is pending',
-  }),
 ];
 
 const installerSubjects: CliSubject[] = [
@@ -444,66 +403,6 @@ function workItemFixtureRoot(context: CliCoverageContext): string {
   assert.match(context.manifest.run_id, idPattern);
 
   return path.join(cliTemporaryRoot(context), 'vida-work-item-cli-' + context.manifest.run_id);
-}
-
-function workItemArgv(context: CliCoverageContext, scenario: WorkItemScenario): string[] {
-  const args = [
-    'work-item',
-    scenario.mode,
-    '--project-root',
-    workItemFixtureRoot(context),
-    '--repository',
-    'vida-agent',
-    '--project',
-    scenario.project ?? 'agent',
-  ];
-
-  if (scenario.duplicateProject) args.push('--project', 'codex');
-
-  if (scenario.mode !== 'inspect') args.push('--request', scenario.escapedRequest ? '../request.json' : 'request.json');
-
-  return args;
-}
-
-function nativeArgv(
-  context: CliCoverageContext,
-  subject: CliSubject | undefined = cliSubject(context.manifest),
-): string[] {
-  assert.ok(subject, 'CLI coverage requires an exact supported selection.');
-
-  if (subject.source === 'bin/documentation-clear.ts') {
-    assert.match(context.manifest.run_id, idPattern);
-
-    if (subject.role === 'documentation-help') return [path.join(context.root, subject.source), '--help'];
-
-    return [
-      path.join(context.root, subject.source),
-      '--mode',
-      subject.role === 'documentation-baseline' ? 'baseline' : 'invalid',
-      '--project-root',
-      path.join(cliTemporaryRoot(context), 'vida-clear-coverage-' + context.manifest.run_id),
-      '--repository',
-      'creatio-sample-repository',
-      '--project',
-      'refactoring',
-      '--work-id',
-      'doc-clear-test',
-      '--source-revision',
-      'revision-one',
-    ];
-  }
-
-  return [
-    '--no-env-file',
-    '--no-install',
-    '--config=' + path.join(context.root, 'bunfig.toml'),
-    path.join(context.root, subject.source),
-    ...(subject.workItem
-      ? workItemArgv(context, subject.workItem)
-      : subject.argument === undefined
-        ? []
-        : [subject.argument]),
-  ];
 }
 
 function assertCliProcessArguments(
@@ -932,19 +831,6 @@ function preparedInputSnapshot(
   parseCliScopeRecord(scope);
 
   return [...captured.values()].map(({ row }) => row);
-}
-
-function nextWorkItemSubject(context: CliCoverageContext, args: unknown, index: number): CliSubject | undefined {
-  if (!Array.isArray(args)) return undefined;
-  const entry = args.indexOf(path.join(context.root, 'bin/vida-agent.ts'));
-
-  if (entry < 0 || args[entry + 1] !== 'work-item') return undefined;
-
-  if (args.length === entry + 3 && args[entry + 2] === '--help') return undefined;
-  const subject = workItemSubjects[index];
-  assert.ok(subject && isDeepStrictEqual(args, nativeArgv(context, subject)), 'Unexpected WorkItem CLI scenario.');
-
-  return subject;
 }
 
 export function createCliCoverageObserver(

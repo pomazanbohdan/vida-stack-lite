@@ -1134,6 +1134,180 @@ export function assertWorkItemInputs(
 }
 
 /**
+ * Focused CLI subject shape migrated verbatim from the local type in
+ * tooling/coverage-cli-child.ts (B-E17m): the role, source, optional
+ * argument, exit code, expired-clock flag and optional work-item scenario
+ * the subject inventory, argv verifier and observer spawn gate consume. The
+ * child file imports this type for its retained subject consumers.
+ */
+export type CliSubject = {
+  role: string;
+  source: string;
+  argument?: string;
+  exit_code: number;
+  expired_clock?: true;
+  workItem?: WorkItemScenario;
+};
+
+/**
+ * Work-item CLI entry-point path migrated verbatim from the local const in
+ * tooling/coverage-cli-child.ts (B-E17m): the bin/vida-agent.ts source the
+ * work-item subject factory stamps and the retained child contour,
+ * source-filter and subject-identity consumers compare against.
+ */
+export const workItemEntrypoint = 'bin/vida-agent.ts';
+
+/**
+ * Work-item subject factory migrated verbatim from the local factory in
+ * tooling/coverage-cli-child.ts (B-E17m): it derives the work-item role
+ * name and the rejection exit code from the scenario status exactly as the
+ * legacy factory did, stamping the migrated workItemEntrypoint source.
+ */
+function workItemSubject(name: string, workItem: WorkItemScenario): CliSubject {
+  return {
+    role: 'work-item-' + name,
+    source: workItemEntrypoint,
+    exit_code: ['rejected', 'not_found', 'blocked'].includes(workItem.status) ? 1 : 0,
+    workItem,
+  };
+}
+
+/**
+ * Work-item subject inventory migrated verbatim from the local const in
+ * tooling/coverage-cli-child.ts (B-E17m): the fixed scenario list the
+ * next-work-item selector indexes by observation count, and the retained
+ * child subject-list and profile consumers import from here.
+ */
+export const workItemSubjects = [
+  workItemSubject('inspect-absent', { mode: 'inspect', status: 'absent' }),
+  workItemSubject('create-disabled', { mode: 'create', status: 'rejected' }),
+  workItemSubject('create-parent', { mode: 'create', status: 'applied' }),
+  workItemSubject('create-child', { mode: 'create', status: 'applied' }),
+  workItemSubject('reparent', { mode: 'reparent', status: 'applied' }),
+  workItemSubject('reclassify', { mode: 'reclassify', status: 'applied' }),
+  workItemSubject('resolve-alias', { mode: 'resolve', status: 'found' }),
+  workItemSubject('resume', { mode: 'resume', status: 'already_applied' }),
+  workItemSubject('reclassify-stale', { mode: 'reclassify', status: 'rejected', message: 'stale work item revision' }),
+  workItemSubject('resolve-other-product', { mode: 'resolve', status: 'not_found', project: 'codex' }),
+  workItemSubject('duplicate-project', {
+    mode: 'inspect',
+    status: 'blocked',
+    duplicateProject: true,
+    message: 'Duplicate work item option.',
+  }),
+  workItemSubject('escaped-request', { mode: 'resolve', status: 'blocked', escapedRequest: true }),
+  workItemSubject('inspect-ready', { mode: 'inspect', status: 'ready' }),
+  workItemSubject('pending-clean-init', {
+    mode: 'create',
+    status: 'blocked',
+    pendingCleanInit: true,
+    message: 'Clean initialization is pending',
+  }),
+];
+
+/**
+ * Work-item CLI argv builder migrated verbatim from the local helper in
+ * tooling/coverage-cli-child.ts (B-E17m): the scenario-driven argument list
+ * the native-argv verifier appends for work-item subjects. Its fixture-root
+ * member calls the B-E17b cliWorkItemLaunchFixtureRoot owner, which is
+ * field-for-field identical to the legacy local workItemFixtureRoot helper
+ * the child retains for its observer consumer.
+ */
+function workItemArgv(context: CliLaunchCwdGuardContext, scenario: WorkItemScenario): string[] {
+  const args = [
+    'work-item',
+    scenario.mode,
+    '--project-root',
+    cliWorkItemLaunchFixtureRoot(context),
+    '--repository',
+    'vida-agent',
+    '--project',
+    scenario.project ?? 'agent',
+  ];
+
+  if (scenario.duplicateProject) args.push('--project', 'codex');
+
+  if (scenario.mode !== 'inspect') args.push('--request', scenario.escapedRequest ? '../request.json' : 'request.json');
+
+  return args;
+}
+
+/**
+ * Native CLI argv verifier migrated verbatim from the local function in
+ * tooling/coverage-cli-child.ts (B-E17m) with one recorded adjustment: the
+ * legacy default subject parameter is dropped because every legacy consumer
+ * passed the subject explicitly and keeping it would drag the child
+ * subject-selection machinery into this module; the subject-presence gate
+ * below still rejects a missing subject with its legacy message. The
+ * documentation-clear branch reuses this module's cliLaunchWorkItemIdPattern
+ * and cliTemporaryRoot owners, which are identical to the legacy local
+ * pattern and the B-E17i consolidated root gate the legacy body called.
+ */
+export function nativeArgv(context: CliLaunchCwdGuardContext, subject: CliSubject | undefined): string[] {
+  assert.ok(subject, 'CLI coverage requires an exact supported selection.');
+
+  if (subject.source === 'bin/documentation-clear.ts') {
+    assert.match(context.manifest.run_id, cliLaunchWorkItemIdPattern);
+
+    if (subject.role === 'documentation-help') return [path.join(context.root, subject.source), '--help'];
+
+    return [
+      path.join(context.root, subject.source),
+      '--mode',
+      subject.role === 'documentation-baseline' ? 'baseline' : 'invalid',
+      '--project-root',
+      path.join(cliTemporaryRoot(context), 'vida-clear-coverage-' + context.manifest.run_id),
+      '--repository',
+      'creatio-sample-repository',
+      '--project',
+      'refactoring',
+      '--work-id',
+      'doc-clear-test',
+      '--source-revision',
+      'revision-one',
+    ];
+  }
+
+  return [
+    '--no-env-file',
+    '--no-install',
+    '--config=' + path.join(context.root, 'bunfig.toml'),
+    path.join(context.root, subject.source),
+    ...(subject.workItem
+      ? workItemArgv(context, subject.workItem)
+      : subject.argument === undefined
+        ? []
+        : [subject.argument]),
+  ];
+}
+
+/**
+ * Next work-item subject selector migrated verbatim from the local function
+ * in tooling/coverage-cli-child.ts (B-E17m): the args array gate, the
+ * entry-position and 'work-item' token gates, the --help short-circuit, the
+ * inventory index and the deepEqual verification against the constructed
+ * native argv, with the legacy generated assert message. The observer spawn
+ * gate keeps its legacy call position.
+ */
+export function nextWorkItemSubject(
+  context: CliLaunchCwdGuardContext,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry (B-E17m): the spawn argv arrives unparsed from the observer's native spawn intercept; the legacy selector consumed it through the Array.isArray gate and index reads exactly as here.
+  args: unknown,
+  index: number,
+): CliSubject | undefined {
+  if (!Array.isArray(args)) return undefined;
+  const entry = args.indexOf(path.join(context.root, 'bin/vida-agent.ts'));
+
+  if (entry < 0 || args[entry + 1] !== 'work-item') return undefined;
+
+  if (args.length === entry + 3 && args[entry + 2] === '--help') return undefined;
+  const subject = workItemSubjects[index];
+  assert.ok(subject && isDeepStrictEqual(args, nativeArgv(context, subject)), 'Unexpected WorkItem CLI scenario.');
+
+  return subject;
+}
+
+/**
  * Focused CLI observation id pin migrated verbatim from the cliCoverageChildMaps
  * maps loop in tooling/coverage-cli-child.ts (B-E17h): the leading
  * typeof-string pin on the observation id before the id String coercion and
