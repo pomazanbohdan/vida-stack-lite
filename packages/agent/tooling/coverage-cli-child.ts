@@ -17,6 +17,8 @@ import { runOptionDetails } from '../bin/run-cli-options.ts';
 import { validateIssueSqlConsumption } from './coverage-cli-sql-join.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import {
+  checkedCliInputPayloadPins,
+  checkedCliInputStreamPayloadIds,
   checkedCliLaunchCwd,
   checkedCliLaunchEnvironmentSha256,
   checkedCliLaunchNativeOptions,
@@ -1575,10 +1577,7 @@ export function cliCoverageChildMaps(
       for (const value of inputEvidence.payloads) {
         const payload = parseCliProofRecord(value);
 
-        assert.equal(typeof payload.id, 'string');
-        assert.equal(typeof payload.path, 'string');
-        assert.equal(typeof payload.sha256, 'string');
-        assert.equal(typeof payload.bytes, 'string');
+        checkedCliInputPayloadPins(payload);
         assert.match(String(payload.id), /^p(?:0|[1-9]\d*)$/u);
         const bytes = Buffer.from(String(payload.bytes), 'base64');
         assert.equal(bytes.toString('base64'), payload.bytes);
@@ -1632,7 +1631,7 @@ export function cliCoverageChildMaps(
         assert.equal(stream.path, parent.path);
         assert.equal(stream.identity && isDeepStrictEqual(stream.identity, parent.identity), true);
         assert.equal(stream.bytes, parent.bytes);
-        assert.equal(typeof stream.payload_ids === 'object' && Array.isArray(stream.payload_ids), true);
+        checkedCliInputStreamPayloadIds(stream);
 
         const payloadIds: unknown[] = [];
 

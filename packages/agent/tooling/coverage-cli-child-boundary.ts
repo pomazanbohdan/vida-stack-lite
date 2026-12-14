@@ -958,6 +958,43 @@ export function checkedCliPreparedTargetPath(target: CliPreparedIssueTarget): vo
   assert.equal(typeof target.path, 'string');
 }
 
+/**
+ * Prepared-input payload pins migrated verbatim from the cliCoverageChildMaps
+ * payload loop in tooling/coverage-cli-child.ts (B-E17f): the four leading
+ * typeof-string pins on the id, path, sha256 and bytes members, in legacy
+ * order with the legacy generated assert messages. The pins run at the legacy
+ * position before the id regex, the base64 round-trip, the input-payload tier
+ * parse and the hash/dedup code checks, which stay in the reader loop.
+ */
+export function checkedCliInputPayloadPins(
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary entry (B-E17f): the payload record arrives as the pre-tier record-gate result; the legacy pins read the four members through the index signature exactly as the inline gate did.
+  payload: Record<string, unknown>,
+): void {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17f): the payload id pin typeof-checks the member before the id regex, exactly as the inline payload loop did.
+  assert.equal(typeof payload.id, 'string');
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17f): the payload path pin typeof-checks the member before the following code checks, exactly as the inline payload loop did.
+  assert.equal(typeof payload.path, 'string');
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17f): the payload sha256 pin typeof-checks the member before the hash comparison, exactly as the inline payload loop did.
+  assert.equal(typeof payload.sha256, 'string');
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17f): the payload bytes pin typeof-checks the member before the base64 round-trip, exactly as the inline payload loop did.
+  assert.equal(typeof payload.bytes, 'string');
+}
+
+/**
+ * Prepared-input stream payload_ids pin migrated verbatim from the
+ * cliCoverageChildMaps stream loop in tooling/coverage-cli-child.ts (B-E17f):
+ * the object-and-array record-ness pin on the payload_ids member, at the
+ * legacy position with the legacy generated assert message, before the
+ * collector loop reads it and the input-stream tier parse runs.
+ */
+export function checkedCliInputStreamPayloadIds(
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary entry (B-E17f): the stream record arrives as the pre-tier record-gate result; the legacy pin read the payload_ids member through the index signature exactly as the inline gate did.
+  stream: Record<string, unknown>,
+): void {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17f): the stream pin typeof-checks payload_ids record-ness before the collector loop reads it, exactly as the inline stream loop did.
+  assert.equal(typeof stream.payload_ids === 'object' && Array.isArray(stream.payload_ids), true);
+}
+
 type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
 
 type SchemaAcceptedChildObservation = {
