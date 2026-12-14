@@ -63,17 +63,25 @@ interface CliChildReceiptProof {
 
 /**
  * Launch gate tier of one focused CLI child. schema was pinned by equality at
- * the reader, subject_role and id were typeof-checked by the reader, and entry
- * passed the record gate and a deepEqual against the captured entry digest.
- * The remaining launch fields (run_id, executable, fingerprints, argv, encodings,
- * cwd, native_options, budget/deadline) were equality/semantic-checked by the
- * code against manifest and context values and stay unconstrained here.
+ * the reader, subject_role and id were typeof-checked by the reader, entry
+ * passed the record gate and a deepEqual against the captured entry digest,
+ * original_encoding/capture_encoding were pinned to their fixed literals, and
+ * environment_sha256/native_options were established as string/record by the
+ * reader (B-E16f extended the tier in place with those four gates). The
+ * remaining launch fields (run_id, executable, fingerprints, argv, cwd,
+ * budget/deadline) were equality/semantic-checked by the code against manifest
+ * and context values and stay unconstrained here.
  */
 interface CliChildLaunchProof {
   readonly schema: 'VidaBunCoverageCliLaunch/v1';
   readonly subject_role: string;
   readonly id: string;
   readonly entry: CliProofReference;
+  readonly original_encoding: 'utf8';
+  readonly capture_encoding: 'buffer';
+  readonly environment_sha256: string;
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- legacy mirror (B-E16f): the readers deep-compare the native options against fixed expectations; the tier establishes record-ness only, exactly as the pre-boundary type did.
+  readonly native_options: Record<string, unknown>;
   // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- legacy unchecked positions: readers consume these members only through String coercion, deepEqual, typeof or safe-integer checks, mirroring the pre-boundary Record<string, unknown> gate exactly.
   readonly [key: string]: unknown;
 }
@@ -229,10 +237,13 @@ export function parseCliChildReceipt(value: unknown): asserts value is CliChildR
 
 /**
  * CLI child launch gate tier. Establishes the launch schema pin, subject_role
- * and id string types and the entry digest shape the leading checkedLaunch gate
- * asserted; the reader's semantic/context checks (id pattern, safe-integer pid,
- * manifest equalities, subject binding, entry deepEqual) run after this parse in
- * legacy order.
+ * and id string types, the entry digest shape, the original_encoding and
+ * capture_encoding literal pins and the environment_sha256 string and
+ * native_options record shapes the leading checkedLaunch gate asserted (B-E16f
+ * extended this tier in place); the reader's semantic/context checks (id
+ * pattern, safe-integer pid, manifest equalities, subject binding, entry
+ * deepEqual, argv validation) run after this parse in legacy order, and the
+ * legacy field asserts stay verbatim in place behind the tier.
  */
 export function parseCliChildLaunch(value: unknown): asserts value is CliChildLaunchProof {
   const { launch } = compileValidators();
@@ -663,6 +674,10 @@ type SchemaAcceptedChildLaunch = {
   readonly subject_role: string;
   readonly id: string;
   readonly entry: { readonly path: string; readonly sha256: string };
+  readonly original_encoding: 'utf8';
+  readonly capture_encoding: 'buffer';
+  readonly environment_sha256: string;
+  readonly native_options: CanonicalJsonObject;
 };
 
 type SchemaAcceptedPreparedBinding = {
@@ -733,14 +748,48 @@ type RejectedReceiptArgvContract = MirrorContract<
 // oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected launch contract root; consumed by the type system only.
 type RejectedChildLaunchContract = MirrorContract<
   // @ts-expect-error -- schema-required string subject_role must not admit a number in the mirror
-  { schema: 'VidaBunCoverageCliLaunch/v1'; subject_role: number; id: string },
+  {
+    schema: 'VidaBunCoverageCliLaunch/v1';
+    subject_role: number;
+    id: string;
+    entry: { path: string; sha256: string };
+    original_encoding: 'utf8';
+    capture_encoding: 'buffer';
+    environment_sha256: string;
+    native_options: CanonicalJsonObject;
+  },
   CliChildLaunchProof
 >;
 
 // oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected launch entry contract root; consumed by the type system only.
 type RejectedChildLaunchEntryContract = MirrorContract<
   // @ts-expect-error -- schema-required string entry path must not admit a number in the mirror
-  { schema: 'VidaBunCoverageCliLaunch/v1'; subject_role: string; id: string; entry: { path: number; sha256: string } },
+  {
+    schema: 'VidaBunCoverageCliLaunch/v1';
+    subject_role: string;
+    id: string;
+    entry: { path: number; sha256: string };
+    original_encoding: 'utf8';
+    capture_encoding: 'buffer';
+    environment_sha256: string;
+    native_options: CanonicalJsonObject;
+  },
+  CliChildLaunchProof
+>;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected launch cluster contract root (B-E16f); consumed by the type system only.
+type RejectedChildLaunchClusterContract = MirrorContract<
+  // @ts-expect-error -- schema-required cluster fields must not admit foreign representations in the mirror
+  {
+    schema: 'VidaBunCoverageCliLaunch/v1';
+    subject_role: string;
+    id: string;
+    entry: { path: string; sha256: string };
+    original_encoding: 'latin1';
+    capture_encoding: 'utf8';
+    environment_sha256: number;
+    native_options: string;
+  },
   CliChildLaunchProof
 >;
 

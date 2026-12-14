@@ -46,7 +46,16 @@
     },
     "child_launch": {
       "type": "object",
-      "required": ["schema", "subject_role", "id", "entry"],
+      "required": [
+        "schema",
+        "subject_role",
+        "id",
+        "entry",
+        "original_encoding",
+        "capture_encoding",
+        "environment_sha256",
+        "native_options"
+      ],
       "properties": {
         "schema": { "const": "VidaBunCoverageCliLaunch/v1" },
         "subject_role": { "type": "string" },
@@ -55,7 +64,11 @@
           "type": "object",
           "required": ["path", "sha256"],
           "properties": { "path": { "type": "string" }, "sha256": { "type": "string" } }
-        }
+        },
+        "original_encoding": { "const": "utf8" },
+        "capture_encoding": { "const": "buffer" },
+        "environment_sha256": { "type": "string" },
+        "native_options": { "type": "object" }
       }
     },
     "child_receipt": {

@@ -616,7 +616,6 @@ function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = c
   assert.equal(row.schema, 'VidaBunCoverageCliLaunch/v1');
   assert.equal(typeof row.subject_role, 'string');
   assert.equal(typeof row.id, 'string');
-  parseCliChildLaunch(row);
   assert.match(String(row.id), idPattern);
   assert.ok(Number.isSafeInteger(row.parent_pid) && Number(row.parent_pid) > 0);
   assert.equal(row.run_id, context.manifest.run_id);
@@ -655,6 +654,7 @@ function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = c
   assert.equal(typeof row.environment_sha256, 'string');
   assert.match(String(row.environment_sha256), /^[a-f0-9]{64}$/u);
   assert.ok(isRecord(row.native_options));
+  parseCliChildLaunch(row);
 
   if (subject.workItem) {
     assert.deepEqual(row.native_options, workItemNativeOptions(String(row.cwd)));
