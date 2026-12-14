@@ -41,10 +41,8 @@ import { WORK_ITEM_TYPES } from '../work-items/catalog.js';
 import { projectConfiguredPrewriterContinuationRequests } from './delivered-work-continuation.js';
 import type { ConfiguredFrontierReceipt } from './delivered-work-continuation-repair.js';
 import { effectiveConfiguredFrontier, type FailedPrewriterRecoveryReceipt } from './failed-prewriter-transition.js';
-import {
-  validateInitialSourceContinuationReceipt,
-  type InitialSourceContinuationReceipt,
-} from './initial-source-continuation.js';
+import { validateInitialSourceContinuationReceipt } from './initial-source-continuation.js';
+import type { InitialSourceContinuationReceipt } from './mastra-session-ledger.js';
 import type { InitialSourceFrontierCodeRebindReceipt } from './initial-source-frontier-code-rebind.js';
 import { validateInitialSourceContinuationLineage } from './admitted-development-packet.js';
 import {
