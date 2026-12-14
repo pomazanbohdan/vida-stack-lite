@@ -13,9 +13,10 @@ import {
   sameCoordinationStrings,
   type CoordinationLedger,
 } from '../contracts/envelopes.js';
-import type { DeliveredWorkContinuationReceipt, WorkState, StateVersion } from '../host-state.js';
+import type { WorkState, StateVersion } from '../host-state-types.js';
 import { parseSessionBridgeObservation, parseSessionBridgeRequest } from './mastra-session-bridge-contract.js';
 import { type SessionBridgeSnapshot } from './mastra-session-bridge.js';
+import type { DeliveredWorkContinuationReceipt } from './mastra-session-ledger.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import {
   projectConfiguredFrontierContinuationAction,
