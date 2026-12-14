@@ -5,9 +5,12 @@ import enablementSchema from '../../schemas/execution-catalog-enablement.schema.
 import projectSchema from '../../schemas/project-configuration.schema.json' with { type: 'json' };
 import routingSchema from '../../schemas/execution-routing.schema.json' with { type: 'json' };
 import runtimeSchema from '../../schemas/agent-runtime-config.v1.schema.json' with { type: 'json' };
+import type { CanonicalJsonObject, CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-core.js';
 import { freezeJsonValue } from '../contracts/public-ingress.js';
+import type { AgentRuntimeConfig, WorkflowStageKind } from './runtime-config.js';
 import { RuntimeConfigError, parseRuntimeConfigDocument, snapshotRuntimeConfig } from './runtime-config.js';
+import type { ExecutionRoutingDocument } from './execution-routing.js';
 
 const CATALOG_KINDS = ['roles', 'profiles', 'tasks', 'teams', 'workflows'] as const;
 
@@ -23,27 +26,281 @@ export type CompletionProfile = 'source_only' | 'artifact' | 'deployment';
 
 export type QualifiedComponentRef = `${CatalogOrigin}:${'role' | 'profile' | 'task' | 'team' | 'workflow'}/${string}`;
 
-type ExecutionCatalogComponent = Readonly<Record<string, unknown>>;
+/**
+ * Typed mirrors of the owning JSON Schemas. The schemas remain the single
+ * owner of acceptance: every document is validated at the parse boundary by
+ * the compiled validators below; these mirrors exist so internal code works
+ * with domain types instead of dictionaries. They intentionally mirror the
+ * schema shapes only — ajv's static inference collapses the schema's
+ * kind-discriminated unions, so the mirrors are maintained by hand and pinned
+ * by the compile-time contract at the bottom of this file.
+ */
+
+/** File identity block shared by component, enablement, and routing metadata. */
+export interface DocumentFileIdentity {
+  readonly file_id: string;
+  readonly revision: number;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+interface CatalogComponentSource {
+  readonly package_id: string;
+  readonly package_version: string;
+  readonly source_id: string;
+}
+
+/** Component document metadata; `source` is schema-required for package origin and forbidden for custom. */
+interface ComponentDocumentMeta extends DocumentFileIdentity {
+  readonly source?: CatalogComponentSource;
+}
+
+type ComponentScope = Readonly<{ readonly repository: true }> | Readonly<{ readonly product_ids: readonly string[] }>;
+
+interface RoleComponentEntry {
+  readonly scope: ComponentScope;
+  readonly actor_class:
+    | 'analyst'
+    | 'source_writer'
+    | 'independent_validator'
+    | 'test_executor'
+    | 'delivery_planner'
+    | 'delivery_operator';
+  readonly capabilities: readonly string[];
+  readonly allowed_effects: readonly EffectClass[];
+  readonly responsibility?: string;
+  readonly instructions?: string;
+  readonly prohibited_capabilities?: readonly string[];
+  readonly prohibited_effects?: readonly EffectClass[];
+}
+
+interface ProfileComponentEntry {
+  readonly scope: ComponentScope;
+  readonly model: string;
+  readonly reasoning: string;
+  readonly execution_mode: 'fast' | 'standard';
+  readonly mutation_scope: 'none' | 'repository_source';
+  readonly tools_policy: string;
+  readonly egress_policy: string;
+  readonly description?: string;
+}
+
+interface TaskComponentEntry {
+  readonly scope: ComponentScope;
+  readonly version: number;
+  readonly purpose: string;
+  readonly inputs: readonly string[];
+  readonly outputs: readonly string[];
+  readonly instructions: string;
+  readonly acceptance: readonly string[];
+  readonly required_effects: readonly EffectClass[];
+  readonly terminal_outcomes: readonly string[];
+  readonly failure?: string;
+  readonly recovery?: string;
+  readonly source_refs?: readonly string[];
+  readonly checks?: readonly string[];
+}
+
+interface TeamAssignmentEntry {
+  readonly role: QualifiedComponentRef;
+  readonly profile: QualifiedComponentRef;
+}
+
+interface TeamComponentEntry {
+  readonly scope: ComponentScope;
+  readonly level: ExecutionLevel;
+  readonly members: readonly QualifiedComponentRef[];
+  readonly task_assignments: Readonly<Record<string, TeamAssignmentEntry>>;
+  readonly assurance_roles: Readonly<Record<string, TeamAssignmentEntry>>;
+  readonly independent_of: readonly Readonly<{ readonly members: readonly QualifiedComponentRef[] }>[];
+  readonly allowed_work_kinds: readonly string[];
+  readonly allowed_projects: readonly string[];
+  readonly description?: string;
+}
+
+interface WorkflowStageAssignment {
+  readonly task: QualifiedComponentRef;
+  readonly role: QualifiedComponentRef;
+  readonly profile: QualifiedComponentRef;
+  readonly contour?: string;
+  readonly risk_flags?: readonly string[];
+}
+
+interface WorkflowStage {
+  readonly id: string;
+  readonly kind: WorkflowStageKind;
+  readonly mode: 'single' | 'parallel';
+  readonly assignments: readonly WorkflowStageAssignment[];
+  readonly consumes: readonly string[];
+  readonly produces: readonly string[];
+  readonly required_after: readonly string[];
+  readonly context_source_ids: readonly string[];
+  readonly context_skill_refs: readonly string[];
+  readonly risk_flags: readonly string[];
+}
+
+interface WorkflowComponentEntry {
+  readonly scope: ComponentScope;
+  readonly assurance_profile: 'research_light' | 'code_full' | 'bug_focused' | 'task_focused';
+  readonly max_attempts: number;
+  readonly entry_stage: string;
+  readonly terminal_stages: readonly string[];
+  readonly stages: readonly WorkflowStage[];
+  readonly edges: readonly (readonly [string, string])[];
+}
+
+/** Kind-discriminated component document mirror of `execution-catalog-component.schema.json`. */
+type ExecutionCatalogComponent =
+  | Readonly<{
+      readonly schema: 'ExecutionCatalogComponent';
+      readonly kind: 'roles';
+      readonly origin: CatalogOrigin;
+      readonly meta: ComponentDocumentMeta;
+      readonly entries: Readonly<Record<string, RoleComponentEntry>>;
+    }>
+  | Readonly<{
+      readonly schema: 'ExecutionCatalogComponent';
+      readonly kind: 'profiles';
+      readonly origin: CatalogOrigin;
+      readonly meta: ComponentDocumentMeta;
+      readonly entries: Readonly<Record<string, ProfileComponentEntry>>;
+    }>
+  | Readonly<{
+      readonly schema: 'ExecutionCatalogComponent';
+      readonly kind: 'tasks';
+      readonly origin: CatalogOrigin;
+      readonly meta: ComponentDocumentMeta;
+      readonly entries: Readonly<Record<string, TaskComponentEntry>>;
+    }>
+  | Readonly<{
+      readonly schema: 'ExecutionCatalogComponent';
+      readonly kind: 'teams';
+      readonly origin: CatalogOrigin;
+      readonly meta: ComponentDocumentMeta;
+      readonly entries: Readonly<Record<string, TeamComponentEntry>>;
+    }>
+  | Readonly<{
+      readonly schema: 'ExecutionCatalogComponent';
+      readonly kind: 'workflows';
+      readonly origin: CatalogOrigin;
+      readonly meta: ComponentDocumentMeta;
+      readonly entries: Readonly<Record<string, WorkflowComponentEntry>>;
+    }>;
+
+/** Entry mirror selected by singular kind, for typed component lookup. */
+export type CatalogEntryBySingularKind = Readonly<{
+  role: RoleComponentEntry;
+  profile: ProfileComponentEntry;
+  task: TaskComponentEntry;
+  team: TeamComponentEntry;
+  workflow: WorkflowComponentEntry;
+}>;
+
+/** Union of all component entry mirrors, for typed iteration over document entries. */
+type CatalogEntry = CatalogEntryBySingularKind[keyof CatalogEntryBySingularKind];
+
+type CatalogDocuments = Readonly<Record<CatalogOrigin, Readonly<Record<CatalogKind, ExecutionCatalogComponent>>>>;
+
+/** The five declared keys of the catalog parse envelope; presence is proved by `assertExactKeys`. */
+interface CatalogEnvelope {
+  readonly project: CanonicalJsonValue;
+  readonly routing: CanonicalJsonValue;
+  readonly enabled: CanonicalJsonValue;
+  readonly components: CanonicalJsonValue;
+  readonly file_digests: CanonicalJsonValue;
+}
+
+interface CatalogComponentPin {
+  readonly path: string;
+  readonly file_id: string;
+  readonly sha256: string;
+}
+
+interface CatalogPackageSource {
+  readonly source_id: string;
+  readonly package_id: string;
+  readonly package_version: string;
+  readonly artifact_ref: string;
+  readonly artifact_sha256: string;
+}
+
+type CatalogComponentPinSet = Readonly<Record<CatalogKind, CatalogComponentPin>>;
+
+interface CatalogComponentPins {
+  readonly package: CatalogComponentPinSet;
+  readonly custom: CatalogComponentPinSet;
+  readonly enablement: CatalogComponentPin;
+  readonly routing: CatalogComponentPin;
+}
+
+interface CatalogProvenanceDerivation {
+  readonly ref: string;
+  readonly base_body_digest: string;
+}
+
+interface CatalogProvenanceRecord {
+  readonly file_id: string;
+  readonly body_digest: string;
+  readonly derived_from?: CatalogProvenanceDerivation;
+}
+
+type CatalogProvenanceKind = Readonly<Record<string, CatalogProvenanceRecord>>;
+
+interface CatalogProvenanceOrigin {
+  readonly roles: CatalogProvenanceKind;
+  readonly profiles: CatalogProvenanceKind;
+  readonly tasks: CatalogProvenanceKind;
+  readonly teams: CatalogProvenanceKind;
+  readonly workflows: CatalogProvenanceKind;
+}
+
+interface CatalogProvenance {
+  readonly package: CatalogProvenanceOrigin;
+  readonly custom: CatalogProvenanceOrigin;
+}
+
+/**
+ * Typed mirror of the manifest fields the boundary consumes, from
+ * `project-configuration.schema.json` (catalog_* fields) and the referenced
+ * `agent-runtime-config.v1.schema.json` definitions (config_id). The remaining
+ * manifest fields stay schema-owned: the compiled project validator enforces
+ * them and internal code does not access them. `projects` rows stay loose
+ * because the unmodified contract test compares them against loosely typed
+ * fixture rows; the product shape is enforced by the runtime validator and
+ * consumers guard at access.
+ */
+type VidaProjectManifest = Readonly<{
+  readonly schema: 'VidaProjectConfig';
+  readonly revision: number;
+  readonly config_id: AgentRuntimeConfig['config_id'];
+  readonly catalog_components: CatalogComponentPins;
+  readonly catalog_source: CatalogPackageSource;
+  readonly catalog_provenance: CatalogProvenance;
+  readonly projects: readonly unknown[];
+  readonly work_items: AgentRuntimeConfig['work_items'];
+}>;
+
+/** Mirror of `execution-catalog-enablement.schema.json`. */
+interface CatalogEnablement {
+  readonly schema: 'ExecutionCatalogEnablement';
+  readonly meta: DocumentFileIdentity;
+  readonly enabled: Readonly<Record<string, boolean>>;
+}
 
 export type ExecutionCatalog = Readonly<{
   input_digest: string;
-  project: Readonly<Record<string, unknown>>;
-  routing: Readonly<Record<string, unknown>>;
+  project: VidaProjectManifest;
+  routing: ExecutionRoutingDocument;
   enabled: Readonly<Record<string, boolean>>;
-  components: Readonly<Record<CatalogOrigin, Readonly<Record<CatalogKind, ExecutionCatalogComponent>>>>;
+  components: CatalogDocuments;
   file_digests: Readonly<Record<string, string>>;
 }>;
 
-type CatalogEnablement = {
-  meta: Record<string, unknown>;
-  enabled: Record<string, boolean>;
-};
-
 type CatalogValidators = Readonly<{
-  project: ValidateFunction;
-  component: ValidateFunction;
+  project: ValidateFunction<VidaProjectManifest>;
+  component: ValidateFunction<ExecutionCatalogComponent>;
   enablement: ValidateFunction<CatalogEnablement>;
-  routing: ValidateFunction;
+  routing: ValidateFunction<ExecutionRoutingDocument>;
 }>;
 
 const KINDS_BY_ORIGIN: readonly CatalogKind[] = CATALOG_KINDS;
@@ -89,10 +346,10 @@ function compileValidators(): CatalogValidators {
   const ajv = new Ajv2020({ strict: true, allErrors: true, ownProperties: true });
   ajv.addSchema(runtimeSchema);
   validators = Object.freeze({
-    project: ajv.compile(projectSchema),
-    component: ajv.compile(componentSchema),
+    project: ajv.compile<VidaProjectManifest>(projectSchema),
+    component: ajv.compile<ExecutionCatalogComponent>(componentSchema),
     enablement: ajv.compile<CatalogEnablement>(enablementSchema),
-    routing: ajv.compile(routingSchema),
+    routing: ajv.compile<ExecutionRoutingDocument>(routingSchema),
   });
 
   return validators;
@@ -111,13 +368,12 @@ function assertSchema<Input, Validated>(
     );
 }
 
-function asRecord(value: unknown, label: string): Record<string, unknown> {
+/** Boundary predicate on unvalidated snapshot values; typed documents skip this check. */
+function asRecord<T>(value: T, label: string): asserts value is T & CanonicalJsonObject {
   if (!isPlainRecord(value)) fail(label + ' must be a plain object.');
-
-  return value;
 }
 
-function assertExactKeys(value: Record<string, unknown>, keys: readonly string[], label: string): void {
+function assertExactKeys(value: CanonicalJsonObject, keys: readonly string[], label: string): void {
   const actual = Object.keys(value).sort();
   const expected = [...keys].sort();
 
@@ -143,23 +399,26 @@ function fileSet(): string[] {
 }
 
 function validFileDigest(digest: unknown): digest is string {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- string form check on unvalidated digest envelope values.
   return typeof digest === 'string' && HEX_DIGEST.test(digest);
 }
 
-function assertFileDigest(digests: Record<string, unknown>, path: string, value: unknown): void {
+function assertFileDigest(
+  digests: CanonicalJsonObject,
+  path: string,
+  value: VidaProjectManifest | ExecutionCatalogComponent | CanonicalJsonValue,
+): void {
   if (digests[path] !== canonicalJsonDigest(value)) fail('Catalog file digest does not bind exact document: ' + path);
 }
 
-function productIds(project: Record<string, unknown>): Set<string> {
-  const rows = project.projects;
-
-  if (!Array.isArray(rows)) fail('Project manifest must declare its validated product set.');
+function productIds(project: VidaProjectManifest): Set<string> {
   const ids = new Set<string>();
 
-  for (const row of rows) {
+  for (const row of project.projects) {
     if (!isPlainRecord(row)) fail('Project manifest contains an invalid product.');
-    const id = typeof row.project_id === 'string' ? row.project_id : row.id;
+    const id = row.project_id;
 
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- schema-validated snapshot rows are mirrored loosely for contract-test comparison; the guard preserves the fail-closed throw policy against runtime violations
     if (typeof id !== 'string' || ids.has(id)) fail('Project manifest product identities must be unique.');
     ids.add(id);
   }
@@ -167,72 +426,76 @@ function productIds(project: Record<string, unknown>): Set<string> {
   return ids;
 }
 
-function assertScope(scope: unknown, knownProducts: Set<string>): void {
-  const value = asRecord(scope, 'Component scope');
+function assertScope(scope: ComponentScope, knownProducts: Set<string>): void {
+  if ('repository' in scope) {
+    if (scope.repository === true && Object.keys(scope).length === 1) return;
+    fail('Component scope must be repository-wide or contain unique product ids.');
+  }
 
-  if (value.repository === true && Object.keys(value).length === 1) return;
-  const selected = value.product_ids;
+  const selected = scope.product_ids;
 
-  if (!Array.isArray(selected) || selected.length === 0 || new Set(selected).size !== selected.length)
+  if (selected.length === 0 || new Set(selected).size !== selected.length)
     fail('Component scope must be repository-wide or contain unique product ids.');
 
-  for (const id of selected)
-    if (typeof id !== 'string' || !knownProducts.has(id)) fail('Component scope names an unknown product.');
+  for (const id of selected) if (!knownProducts.has(id)) fail('Component scope names an unknown product.');
 }
 
-function assertTimestamps(meta: Record<string, unknown>, label: string): void {
+function assertTimestamps(meta: DocumentFileIdentity, label: string): void {
   const created = meta.created_at;
   const updated = meta.updated_at;
-  const createdTime = typeof created === 'string' ? Date.parse(created) : Number.NaN;
-  const updatedTime = typeof updated === 'string' ? Date.parse(updated) : Number.NaN;
+  const createdTime = Date.parse(created);
+  const updatedTime = Date.parse(updated);
 
   if (!Number.isFinite(createdTime) || !Number.isFinite(updatedTime) || createdTime > updatedTime)
     fail(label + ' timestamps are invalid or out of order.');
 }
 
 function assertComponentMeta(
-  component: Record<string, unknown>,
-  project: Record<string, unknown>,
+  component: ExecutionCatalogComponent,
+  project: VidaProjectManifest,
   origin: CatalogOrigin,
 ): void {
-  const meta = asRecord(component.meta, 'Component metadata');
+  const meta = component.meta;
   assertTimestamps(meta, 'Component metadata');
 
   if (origin !== 'package') return;
-  const source = asRecord(meta.source, 'Package source metadata');
-  const expected = asRecord(project.catalog_source, 'Catalog package source');
+  const source = meta.source;
 
-  for (const field of ['package_id', 'package_version', 'source_id'])
+  if (source === undefined) fail('Package source metadata must be a plain object.');
+  const expected = project.catalog_source;
+
+  for (const field of ['package_id', 'package_version', 'source_id'] as const)
     if (source[field] !== expected[field]) fail('Package component provenance source is inconsistent.');
 }
 
-function componentDocuments(
-  input: Record<string, unknown>,
-): Record<CatalogOrigin, Record<CatalogKind, Record<string, unknown>>> {
-  const groups = asRecord(input.components, 'Catalog components');
+function componentDocuments(componentsValue: CanonicalJsonValue): CatalogDocuments {
+  asRecord(componentsValue, 'Catalog components');
+  const groups = componentsValue;
   assertExactKeys(groups, ['package', 'custom'], 'Catalog components');
 
-  function readOrigin(origin: CatalogOrigin): Record<CatalogKind, Record<string, unknown>> {
-    const group = asRecord(groups[origin], origin + ' components');
-    assertExactKeys(group, CATALOG_KINDS, origin + ' components');
+  function readOrigin(origin: CatalogOrigin): Record<CatalogKind, ExecutionCatalogComponent> {
+    const groupValue = groups[origin];
+    asRecord(groupValue, origin + ' components');
+    assertExactKeys(groupValue, CATALOG_KINDS, origin + ' components');
 
-    function readDocument(kind: CatalogKind): Record<string, unknown> {
+    function readDocument(group: CanonicalJsonObject, kind: CatalogKind): ExecutionCatalogComponent {
       const label = origin + ' ' + kind + ' component';
-      const document = asRecord(group[kind], label);
-      assertSchema(document, compileValidators().component, label);
+      const documentValue = group[kind];
+      asRecord(documentValue, label);
+      assertSchema(documentValue, compileValidators().component, label);
 
-      if (document.kind !== kind || document.origin !== origin)
+      if (documentValue.kind !== kind || documentValue.origin !== origin)
         fail('Component document identity does not match its manifest slot.');
 
-      return document;
+      return documentValue;
     }
 
     return {
-      roles: readDocument('roles'),
-      profiles: readDocument('profiles'),
-      tasks: readDocument('tasks'),
-      teams: readDocument('teams'),
-      workflows: readDocument('workflows'),
+      roles: readDocument(groupValue, 'roles'),
+      profiles: readDocument(groupValue, 'profiles'),
+      tasks: readDocument(groupValue, 'tasks'),
+      teams: readDocument(groupValue, 'teams'),
+      workflows: readDocument(groupValue, 'workflows'),
     };
   }
 
@@ -241,27 +504,26 @@ function componentDocuments(
 
 function registerPinnedIdentity(
   path: string,
-  pin: Record<string, unknown>,
+  pin: CatalogComponentPin,
   seenPaths: Set<string>,
   seenFileIds: Set<string>,
 ): void {
-  if (seenPaths.has(path) || seenFileIds.has(String(pin.file_id))) fail('Catalog file aliases are forbidden.');
+  if (seenPaths.has(path) || seenFileIds.has(pin.file_id)) fail('Catalog file aliases are forbidden.');
   seenPaths.add(path);
-  seenFileIds.add(String(pin.file_id));
+  seenFileIds.add(pin.file_id);
 }
 
 function assertComponentPin(
   origin: CatalogOrigin,
   kind: CatalogKind,
-  pinValue: unknown,
-  document: Record<string, unknown>,
-  digests: Record<string, unknown>,
+  pin: CatalogComponentPin,
+  document: ExecutionCatalogComponent,
+  digests: CanonicalJsonObject,
   seenPaths: Set<string>,
   seenFileIds: Set<string>,
 ): void {
-  const pin = asRecord(pinValue, 'Catalog component pin');
   const path = componentPath(origin, kind);
-  const meta = asRecord(document.meta, 'Catalog component metadata');
+  const meta = document.meta;
 
   if (pin.path !== path || pin.file_id !== meta.file_id || pin.sha256 !== digests[path])
     fail('Catalog component pin does not bind its canonical file identity and bytes.');
@@ -272,50 +534,45 @@ function assertComponentPin(
 
 function assertOriginPins(
   origin: CatalogOrigin,
-  pinValue: unknown,
-  documents: Record<CatalogKind, Record<string, unknown>>,
-  digests: Record<string, unknown>,
+  pins: CatalogComponentPinSet,
+  documents: Record<CatalogKind, ExecutionCatalogComponent>,
+  digests: CanonicalJsonObject,
   seenPaths: Set<string>,
   seenFileIds: Set<string>,
 ): void {
-  const pins = asRecord(pinValue, 'Catalog origin pins');
-  assertExactKeys(pins, CATALOG_KINDS, 'Catalog origin pins');
-
   for (const kind of KINDS_BY_ORIGIN)
     assertComponentPin(origin, kind, pins[kind], documents[kind], digests, seenPaths, seenFileIds);
 }
 
 function assertAuxiliaryPin(
-  pinValue: unknown,
+  pin: CatalogComponentPin,
   path: string,
-  documentValue: unknown,
-  digests: Record<string, unknown>,
+  documentValue: CanonicalJsonValue,
+  digests: CanonicalJsonObject,
   seenPaths: Set<string>,
   seenFileIds: Set<string>,
 ): void {
-  const pin = asRecord(pinValue, 'Catalog auxiliary file pin');
-  const document = asRecord(documentValue, 'Catalog auxiliary document');
-  const meta = asRecord(document.meta, 'Catalog auxiliary metadata');
+  asRecord(documentValue, 'Catalog auxiliary document');
+  asRecord(documentValue.meta, 'Catalog auxiliary metadata');
 
   if (
     pin.path !== path ||
-    pin.file_id !== meta.file_id ||
+    pin.file_id !== documentValue.meta.file_id ||
     pin.sha256 !== digests[path] ||
-    pin.sha256 !== canonicalJsonDigest(document)
+    pin.sha256 !== canonicalJsonDigest(documentValue)
   )
     fail('Catalog auxiliary file pin does not bind its canonical identity and bytes.');
   registerPinnedIdentity(path, pin, seenPaths, seenFileIds);
 }
 
 function assertManifestPins(
-  project: Record<string, unknown>,
-  documents: Record<CatalogOrigin, Record<CatalogKind, Record<string, unknown>>>,
-  digests: Record<string, unknown>,
-  enablement: unknown,
-  routing: unknown,
+  project: VidaProjectManifest,
+  documents: CatalogDocuments,
+  digests: CanonicalJsonObject,
+  enablement: CanonicalJsonValue,
+  routing: CanonicalJsonValue,
 ): void {
-  const pins = asRecord(project.catalog_components, 'Catalog component pins');
-  assertExactKeys(pins, ['package', 'custom', 'enablement', 'routing'], 'Catalog component pins');
+  const pins = project.catalog_components;
   const seenPaths = new Set<string>();
   const seenFileIds = new Set<string>();
 
@@ -325,20 +582,16 @@ function assertManifestPins(
   assertAuxiliaryPin(pins.routing, ROUTING_PATH, routing, digests, seenPaths, seenFileIds);
 }
 
-function assertQualifiedEntries(
-  documents: Record<CatalogOrigin, Record<CatalogKind, Record<string, unknown>>>,
-  knownProducts: Set<string>,
-): Set<string> {
+function assertQualifiedEntries(documents: CatalogDocuments, knownProducts: Set<string>): Set<string> {
   const refs = new Set<string>();
   const names = new Set<string>();
 
   for (const origin of ['package', 'custom'] as const) {
     for (const kind of KINDS_BY_ORIGIN) {
       const document = documents[origin][kind];
-      const entries = asRecord(document.entries, 'Catalog entries');
+      const entries: Readonly<Record<string, CatalogEntry>> = document.entries;
 
-      for (const [id, entryValue] of Object.entries(entries)) {
-        const entry = asRecord(entryValue, 'Catalog entry');
+      for (const [id, entry] of Object.entries(entries)) {
         const ref = componentRef(origin, kind, id);
         const namespace = KIND_SINGULAR[kind] + ':' + id;
 
@@ -353,7 +606,7 @@ function assertQualifiedEntries(
   return refs;
 }
 
-function assertEnablement(enabledValue: unknown, refs: Set<string>): Readonly<Record<string, boolean>> {
+function assertEnablement(enabledValue: CanonicalJsonValue, refs: Set<string>): Readonly<Record<string, boolean>> {
   assertSchema(enabledValue, compileValidators().enablement, 'Catalog enablement');
   assertTimestamps(enabledValue.meta, 'Enablement metadata');
   const enabled = enabledValue.enabled;
@@ -366,18 +619,13 @@ function assertEnablement(enabledValue: unknown, refs: Set<string>): Readonly<Re
   return enabled;
 }
 
-function provenanceRecords(project: Record<string, unknown>): Record<string, unknown> {
-  return asRecord(project.catalog_provenance, 'Catalog provenance');
-}
-
 function assertDerivedProvenance(
-  sourceValue: unknown,
+  source: CatalogProvenanceDerivation,
   currentRef: string,
   refs: Set<string>,
-  documents: Record<CatalogOrigin, Record<CatalogKind, Record<string, unknown>>>,
+  documents: CatalogDocuments,
 ): string {
-  const source = asRecord(sourceValue, 'Derived provenance');
-  const ref = String(source.ref);
+  const ref = source.ref;
   const match = REF_PATTERN.exec(ref);
 
   if (!match || !refs.has(ref)) fail('Derived catalog provenance references a foreign identity.');
@@ -390,7 +638,7 @@ function assertDerivedProvenance(
   const kind = CATALOG_KINDS.find((candidate) => KIND_SINGULAR[candidate] === singularKind);
 
   if (kind === undefined) fail('Derived catalog provenance references a foreign identity.');
-  const catalog = asRecord(documents[origin][kind].entries, 'Catalog entries');
+  const catalog = documents[origin][kind].entries;
   const base = catalog[id];
 
   if (base === undefined || source.base_body_digest !== canonicalJsonDigest(base))
@@ -402,14 +650,16 @@ function assertDerivedProvenance(
 function assertProvenanceRecord(
   id: string,
   currentRef: string,
-  body: unknown,
-  entries: Record<string, unknown>,
-  fileId: unknown,
+  body: CatalogEntry,
+  entries: CatalogProvenanceKind,
+  fileId: string,
   refs: Set<string>,
-  documents: Record<CatalogOrigin, Record<CatalogKind, Record<string, unknown>>>,
+  documents: CatalogDocuments,
   derivations: Map<string, string>,
 ): void {
-  const proof = asRecord(entries[id], 'Catalog entry provenance');
+  const proof = entries[id];
+
+  if (proof === undefined) fail('Catalog entry provenance must be a plain object.');
 
   if (proof.file_id !== fileId || proof.body_digest !== canonicalJsonDigest(body))
     fail('Catalog entry provenance does not bind its component and body.');
@@ -421,14 +671,14 @@ function assertProvenanceRecord(
 function assertProvenanceComponent(
   origin: CatalogOrigin,
   kind: CatalogKind,
-  component: Record<string, unknown>,
-  entries: Record<string, unknown>,
+  component: ExecutionCatalogComponent,
+  entries: CatalogProvenanceKind,
   refs: Set<string>,
-  documents: Record<CatalogOrigin, Record<CatalogKind, Record<string, unknown>>>,
+  documents: CatalogDocuments,
   derivations: Map<string, string>,
 ): number {
-  const meta = asRecord(component.meta, 'Catalog metadata');
-  const bodies = asRecord(component.entries, 'Catalog entries');
+  const meta = component.meta;
+  const bodies: Readonly<Record<string, CatalogEntry>> = component.entries;
 
   for (const [id, body] of Object.entries(bodies))
     assertProvenanceRecord(
@@ -465,20 +715,16 @@ function assertNoProvenanceCycles(derivations: Map<string, string>): void {
   }
 }
 
-function assertProvenance(
-  project: Record<string, unknown>,
-  documents: Record<CatalogOrigin, Record<CatalogKind, Record<string, unknown>>>,
-  refs: Set<string>,
-): void {
-  const root = provenanceRecords(project);
+function assertProvenance(project: VidaProjectManifest, documents: CatalogDocuments, refs: Set<string>): void {
+  const root = project.catalog_provenance;
   const derivations = new Map<string, string>();
   let count = 0;
 
   for (const origin of ['package', 'custom'] as const) {
-    const originMap = asRecord(root[origin], 'Catalog provenance origin');
+    const originMap = root[origin];
 
     for (const kind of KINDS_BY_ORIGIN) {
-      const entries = asRecord(originMap[kind], 'Catalog provenance kind');
+      const entries = originMap[kind];
       count += assertProvenanceComponent(origin, kind, documents[origin][kind], entries, refs, documents, derivations);
     }
   }
@@ -487,7 +733,9 @@ function assertProvenance(
   assertNoProvenanceCycles(derivations);
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- structural walk over validated documents; the walk itself has no owner schema.
 function assertReferences(value: unknown, refs: Set<string>): void {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- structural string discrimination inside the generic reference walk.
   if (typeof value === 'string') {
     if (value.startsWith('package:') || value.startsWith('custom:')) {
       if (!REF_PATTERN.test(value) || !refs.has(value))
@@ -506,14 +754,15 @@ function assertReferences(value: unknown, refs: Set<string>): void {
   if (isPlainRecord(value)) for (const child of Object.values(value)) assertReferences(child, refs);
 }
 
-function assertRouteTargetExists(target: unknown, routes: Record<string, unknown>): void {
-  if (typeof target !== 'string' || !Object.hasOwn(routes, target))
-    fail('Execution routing references a route target that does not exist.');
+function assertRouteTargetExists(target: string, routes: ExecutionRoutingDocument['routes']): void {
+  if (!Object.hasOwn(routes, target)) fail('Execution routing references a route target that does not exist.');
 }
 
-function assertRouteRules(rulesValue: unknown, routes: Record<string, unknown>, knownKinds: Set<string>): void {
-  const rules = asRecord(rulesValue, 'Execution route rules');
-
+function assertRouteRules(
+  rules: NonNullable<ExecutionRoutingDocument['global']['by_kind']>,
+  routes: ExecutionRoutingDocument['routes'],
+  knownKinds: Set<string>,
+): void {
   for (const [kind, target] of Object.entries(rules)) {
     if (!knownKinds.has(kind)) fail('Execution routing references an unknown work kind.');
     assertRouteTargetExists(target, routes);
@@ -521,32 +770,29 @@ function assertRouteRules(rulesValue: unknown, routes: Record<string, unknown>, 
 }
 
 function assertRoutingClosure(
-  value: unknown,
+  routing: ExecutionRoutingDocument,
   refs: Set<string>,
   knownProducts: Set<string>,
   knownKinds: Set<string>,
 ): void {
-  const routing = asRecord(value, 'Execution routing document');
-  assertTimestamps(asRecord(routing.meta, 'Routing metadata'), 'Routing metadata');
-  const routes = asRecord(routing.routes, 'Execution routes');
+  assertTimestamps(routing.meta, 'Routing metadata');
+  const routes = routing.routes;
 
-  for (const routeValue of Object.values(routes)) {
-    const route = asRecord(routeValue, 'Execution route');
-    const teams = asRecord(route.teams_by_level, 'Execution route teams');
+  for (const route of Object.values(routes)) {
+    const teams = route.teams_by_level;
 
-    if (!Object.hasOwn(teams, String(route.default_level))) fail('Execution route default level has no team mapping.');
+    if (!Object.hasOwn(teams, route.default_level)) fail('Execution route default level has no team mapping.');
     assertReferences(route, refs);
   }
 
-  const global = asRecord(routing.global, 'Global execution routes');
+  const global = routing.global;
   assertRouteTargetExists(global.default_route, routes);
 
   if (global.by_kind !== undefined) assertRouteRules(global.by_kind, routes, knownKinds);
-  const products = routing.products === undefined ? {} : asRecord(routing.products, 'Product execution routes');
+  const products = routing.products ?? {};
 
-  for (const [productId, productValue] of Object.entries(products)) {
+  for (const [productId, product] of Object.entries(products)) {
     if (!knownProducts.has(productId)) fail('Execution routing references an unknown product.');
-    const product = asRecord(productValue, 'Product execution route rules');
 
     if (product.default_route !== undefined) assertRouteTargetExists(product.default_route, routes);
 
@@ -554,19 +800,19 @@ function assertRoutingClosure(
   }
 }
 
-function assertValidFileDigests(digests: Record<string, unknown>): asserts digests is Record<string, string> {
+function assertValidFileDigests(digests: CanonicalJsonObject): asserts digests is Record<string, string> {
   for (const [path, digest] of Object.entries(digests))
     if (!validFileDigest(digest)) fail('Catalog file digest is malformed: ' + path);
 }
 
 function assertCatalogFileClosure(
-  digestsValue: unknown,
-  project: unknown,
-  components: Record<CatalogOrigin, Record<CatalogKind, Record<string, unknown>>>,
-  enablement: unknown,
-  routing: unknown,
+  digestsValue: CanonicalJsonObject,
+  project: VidaProjectManifest,
+  components: CatalogDocuments,
+  enablement: CanonicalJsonValue,
+  routing: CanonicalJsonValue,
 ): Record<string, string> {
-  const digests = asRecord(digestsValue, 'Catalog file digests');
+  const digests = digestsValue;
   assertExactKeys(digests, fileSet(), 'Catalog file digests');
 
   assertValidFileDigests(digests);
@@ -582,47 +828,220 @@ function assertCatalogFileClosure(
 }
 
 /** Strictly validate the complete final-value catalog. This function performs no I/O. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the catalog envelope arrives from callers as unvalidated JSON.
 export function parseExecutionCatalog(input: unknown): ExecutionCatalog {
-  const captured = asRecord(snapshotRuntimeConfig(input), 'Execution catalog input');
+  const captured: CanonicalJsonValue = snapshotRuntimeConfig(input);
+  asRecord(captured, 'Execution catalog input');
   assertExactKeys(captured, ['project', 'routing', 'enabled', 'components', 'file_digests'], 'Execution catalog input');
-  const project = snapshotRuntimeConfig(captured.project);
-  assertSchema(project, compileValidators().project, 'Project manifest');
-  const manifest = asRecord(project, 'Project manifest');
+  // SAFETY: assertExactKeys proved the five declared envelope keys are present with JSON values.
+  const envelope = captured as CanonicalJsonObject & CatalogEnvelope;
+  const projectValue: CanonicalJsonValue = snapshotRuntimeConfig(envelope.project);
+  assertSchema(projectValue, compileValidators().project, 'Project manifest');
 
-  const routing =
-    typeof captured.routing === 'string'
-      ? parseRuntimeConfigDocument(captured.routing)
-      : snapshotRuntimeConfig(captured.routing);
+  const routingValue: CanonicalJsonValue =
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- string form selects the YAML document path for the routing envelope.
+    typeof envelope.routing === 'string'
+      ? parseRuntimeConfigDocument(envelope.routing)
+      : snapshotRuntimeConfig(envelope.routing);
 
-  assertSchema(routing, compileValidators().routing, 'Execution routing');
-  const enabledValue = snapshotRuntimeConfig(captured.enabled);
-  const documents = componentDocuments(captured);
-  assertManifestPins(
-    manifest,
-    documents,
-    asRecord(captured.file_digests, 'Catalog file digests'),
-    enabledValue,
-    routing,
-  );
+  assertSchema(routingValue, compileValidators().routing, 'Execution routing');
+  const enabledValue: CanonicalJsonValue = snapshotRuntimeConfig(envelope.enabled);
+  const documents = componentDocuments(envelope.components);
+  const digestsValue: CanonicalJsonValue = envelope.file_digests;
+
+  asRecord(digestsValue, 'Catalog file digests');
+  assertManifestPins(projectValue, documents, digestsValue, enabledValue, routingValue);
 
   for (const origin of ['package', 'custom'] as const)
-    for (const kind of KINDS_BY_ORIGIN) assertComponentMeta(documents[origin][kind], manifest, origin);
-  const knownProducts = productIds(manifest);
+    for (const kind of KINDS_BY_ORIGIN) assertComponentMeta(documents[origin][kind], projectValue, origin);
+  const knownProducts = productIds(projectValue);
   const refs = assertQualifiedEntries(documents, knownProducts);
   const enabled = assertEnablement(enabledValue, refs);
-  const workItems = asRecord(manifest.work_items, 'Project work item catalog');
-  const knownKinds = new Set(Object.keys(asRecord(workItems.types, 'Project work item types')));
-  assertRoutingClosure(routing, refs, knownProducts, knownKinds);
-  assertProvenance(manifest, documents, refs);
+  const knownKinds = new Set(Object.keys(projectValue.work_items.types));
+  assertRoutingClosure(routingValue, refs, knownProducts, knownKinds);
+  assertProvenance(projectValue, documents, refs);
   assertReferences(documents, refs);
-  const digests = assertCatalogFileClosure(captured.file_digests, project, documents, enabledValue, routing);
+  const digests = assertCatalogFileClosure(digestsValue, projectValue, documents, enabledValue, routingValue);
 
   return freezeJsonValue({
     input_digest: canonicalJsonDigest(Object.entries(digests).sort(([left], [right]) => left.localeCompare(right))),
-    project: manifest,
-    routing: asRecord(routing, 'Execution routing document'),
+    project: projectValue,
+    routing: routingValue,
     enabled,
     components: documents,
     file_digests: digests,
   });
 }
+
+/**
+ * Compile-time mirror contract. Each fixture is a representative shape the
+ * owning schema accepts, written independently of the mirrors above; it must
+ * satisfy the corresponding mirror. A mirror that diverges from its schema
+ * fails to compile here. Runtime acceptance stays with the compiled
+ * validators above.
+ */
+type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
+
+interface SchemaAcceptedMetaSource {
+  readonly package_id: string;
+  readonly package_version: string;
+  readonly source_id: string;
+}
+
+interface SchemaAcceptedMeta {
+  readonly file_id: string;
+  readonly revision: number;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+interface SchemaAcceptedPackageMeta extends SchemaAcceptedMeta {
+  readonly source: SchemaAcceptedMetaSource;
+}
+
+type SchemaRolesEntry = Readonly<{
+  readonly scope: Readonly<{ readonly repository: true }> | Readonly<{ readonly product_ids: readonly string[] }>;
+  readonly actor_class:
+    | 'analyst'
+    | 'source_writer'
+    | 'independent_validator'
+    | 'test_executor'
+    | 'delivery_planner'
+    | 'delivery_operator';
+  readonly capabilities: readonly string[];
+  readonly allowed_effects: readonly EffectClass[];
+}>;
+
+type SchemaAcceptedPackageRoles = Readonly<{
+  readonly schema: 'ExecutionCatalogComponent';
+  readonly kind: 'roles';
+  readonly origin: 'package';
+  readonly meta: SchemaAcceptedPackageMeta;
+  readonly entries: Readonly<Record<string, SchemaRolesEntry>>;
+}>;
+
+type SchemaAcceptedCustomTasks = Readonly<{
+  readonly schema: 'ExecutionCatalogComponent';
+  readonly kind: 'tasks';
+  readonly origin: 'custom';
+  readonly meta: SchemaAcceptedMeta;
+  readonly entries: Readonly<
+    Record<
+      string,
+      Readonly<{
+        readonly scope: Readonly<{ readonly product_ids: readonly string[] }>;
+        readonly version: number;
+        readonly purpose: string;
+        readonly inputs: readonly string[];
+        readonly outputs: readonly string[];
+        readonly instructions: string;
+        readonly acceptance: readonly string[];
+        readonly required_effects: readonly EffectClass[];
+        readonly terminal_outcomes: readonly string[];
+      }>
+    >
+  >;
+}>;
+
+type SchemaAcceptedCustomTeams = Readonly<{
+  readonly schema: 'ExecutionCatalogComponent';
+  readonly kind: 'teams';
+  readonly origin: 'custom';
+  readonly meta: SchemaAcceptedMeta;
+  readonly entries: Readonly<
+    Record<
+      string,
+      Readonly<{
+        readonly scope: Readonly<{ readonly repository: true }>;
+        readonly level: 'compact' | 'standard' | 'extended';
+        readonly members: readonly QualifiedComponentRef[];
+        readonly task_assignments: Readonly<Record<string, Readonly<TeamAssignmentEntry>>>;
+        readonly assurance_roles: Readonly<Record<string, Readonly<TeamAssignmentEntry>>>;
+        readonly independent_of: readonly Readonly<{ readonly members: readonly QualifiedComponentRef[] }>[];
+        readonly allowed_work_kinds: readonly string[];
+        readonly allowed_projects: readonly string[];
+      }>
+    >
+  >;
+}>;
+
+type SchemaAcceptedPackageWorkflows = Readonly<{
+  readonly schema: 'ExecutionCatalogComponent';
+  readonly kind: 'workflows';
+  readonly origin: 'package';
+  readonly meta: SchemaAcceptedPackageMeta;
+  readonly entries: Readonly<
+    Record<
+      string,
+      Readonly<{
+        readonly scope: Readonly<{ readonly repository: true }>;
+        readonly assurance_profile: 'research_light' | 'code_full' | 'bug_focused' | 'task_focused';
+        readonly max_attempts: number;
+        readonly entry_stage: string;
+        readonly terminal_stages: readonly string[];
+        readonly stages: readonly Readonly<{
+          readonly id: string;
+          readonly kind: 'research' | 'synthesize' | 'develop' | 'validate' | 'test' | 'deliver';
+          readonly mode: 'single' | 'parallel';
+          readonly assignments: readonly Readonly<{
+            readonly task: QualifiedComponentRef;
+            readonly role: QualifiedComponentRef;
+            readonly profile: QualifiedComponentRef;
+          }>[];
+          readonly consumes: readonly string[];
+          readonly produces: readonly string[];
+          readonly required_after: readonly string[];
+          readonly context_source_ids: readonly string[];
+          readonly context_skill_refs: readonly string[];
+          readonly risk_flags: readonly string[];
+        }>[];
+        readonly edges: readonly (readonly [string, string])[];
+      }>
+    >
+  >;
+}>;
+
+type SchemaAcceptedCustomProfiles = Readonly<{
+  readonly schema: 'ExecutionCatalogComponent';
+  readonly kind: 'profiles';
+  readonly origin: 'custom';
+  readonly meta: SchemaAcceptedMeta;
+  readonly entries: Readonly<
+    Record<
+      string,
+      Readonly<{
+        readonly scope: Readonly<{ readonly repository: true }>;
+        readonly model: string;
+        readonly reasoning: string;
+        readonly execution_mode: 'fast' | 'standard';
+        readonly mutation_scope: 'none' | 'repository_source';
+        readonly tools_policy: string;
+        readonly egress_policy: string;
+      }>
+    >
+  >;
+}>;
+
+// Negative probe: the schema rejects unknown actor classes, so this otherwise
+// valid roles shape must NOT satisfy the mirror; the unused-directive error
+// fires if a mirror divergence ever makes it acceptable.
+type SchemaRejectedUnknownActorClass = Readonly<{
+  readonly schema: 'ExecutionCatalogComponent';
+  readonly kind: 'roles';
+  readonly origin: 'package';
+  readonly meta: SchemaAcceptedPackageMeta;
+  readonly entries: Readonly<
+    Record<string, Readonly<Omit<SchemaRolesEntry, 'actor_class'> & { readonly actor_class: 'wizard' }>>
+  >;
+}>;
+
+// @ts-expect-error -- schema-rejected roles shape must not satisfy the mirror union
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected roles contract root; consumed by the type system only.
+type SchemaRejectedRolesContract = MirrorContract<SchemaRejectedUnknownActorClass, ExecutionCatalogComponent>;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type ExecutionCatalogMirrorContract = MirrorContract<SchemaAcceptedPackageRoles, ExecutionCatalogComponent> &
+  MirrorContract<SchemaAcceptedCustomTasks, ExecutionCatalogComponent> &
+  MirrorContract<SchemaAcceptedCustomTeams, ExecutionCatalogComponent> &
+  MirrorContract<SchemaAcceptedPackageWorkflows, ExecutionCatalogComponent> &
+  MirrorContract<SchemaAcceptedCustomProfiles, ExecutionCatalogComponent>;
