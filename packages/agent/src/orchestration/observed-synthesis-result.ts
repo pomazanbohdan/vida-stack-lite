@@ -8,13 +8,12 @@ import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js
 import { canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
 import type { WorkState } from '../host-state-types.js';
 import { qualifiedResearchSourceCatalog, resolveQualifiedResearchSource } from '../research-source-catalog.js';
+import { validateActivationUse, type ActivationUse } from '../research-journal-contract.js';
 import {
-  validateActivationUse,
   validateResearchResult,
   validateResearchSynthesis,
   validateSynthesisReferencesForResults,
   validateSynthesisExternalValidationForResults,
-  type ActivationUse,
   type ResearchResult,
   type ResearchSynthesis,
 } from '../research-decision.js';
