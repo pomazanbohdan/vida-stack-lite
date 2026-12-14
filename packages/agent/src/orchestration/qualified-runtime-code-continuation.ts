@@ -8,13 +8,16 @@ import {
   isPlainRecord,
 } from '../contracts/public-ingress.js';
 import { canonicalJsonComponents } from '../contracts/canonical-json-core.js';
-import type { HostStateSnapshot, HostStateStore, StateVersion, WorkState } from '../host-state.js';
+import type { HostStateStore } from '../host-state.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { validateWorkState } from '../contracts/work-state-schema.js';
 import type {
+  HostStateSnapshot,
   QualifiedRuntimeCodeContinuationReceipt,
   QualifiedRuntimeCodeContinuationRequest,
   QualifiedRuntimeCodeEndpoints,
+  StateVersion,
+  WorkState,
 } from '../host-state-types.js';
 
 export type {
