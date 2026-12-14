@@ -745,3 +745,239 @@ export function parseIssuedNativeOutcomeSnapshot(rows: readonly unknown[]): Issu
 
   return { row: rowValue, snapshot };
 }
+
+/**
+ * Typed boundaries for the final parseJsonUnknown consumers in
+ * bin/runtime-config-rebind.ts: the native self-attestation package manifest
+ * and the three source-correction artifact readers (anti-slop campaign
+ * B-E4g).
+ *
+ * Guard-semantics extraction (B-E4g): the native manifest reader JSON-parsed
+ * the installed runtime's package.json with failures propagating unchanged
+ * (the legacy site had no local catch), then gated the plain-record form and
+ * the name/version string fields as one compound rejection; the shape has no
+ * owner schema at this site - the installed package manifest is not
+ * schema-owned and the adjacent source-package identity schema owns a
+ * different shape and message - so the guards stay in code exactly as the
+ * legacy chain wrote them (B-E4c/B-E4f precedent) and the binding narrows to
+ * the two string fields the caller reads. The source-correction repair
+ * reader JSON-parsed the repair bytes with every failure mapped to the single
+ * fixed rejection; the owner schema validation stays in the caller's artifact
+ * chain (schema, digest, identity, snapshot and manifest identity), which
+ * keeps its own byte-exact messages and is not part of the parseJsonUnknown
+ * consumption, so the boundary parser owns only the parse and the mapped
+ * rejection and the parsed value stays unknown for that chain (B-E4d/B-E4f
+ * precedent). The retained source custody beforeimage reader chained a fatal
+ * UTF-8 decode and a JSON parse into the single rejection `retained source
+ * custody is not bounded UTF-8 JSON`, then gated the exact own-key set with
+ * the legacy Object.keys semantics plus the base64 string field as the
+ * single rejection `retained source custody omitted original delivery
+ * bytes`; the custody record shape has no owner schema at this site - the
+ * writer lives outside the schema inventory and the downstream
+ * source-beforeimage snapshot assertions re-gate the record with their own
+ * messages - so the guards stay in code and the binding narrows to the
+ * base64 field the caller reads. The retained original delivery operation
+ * reader JSON-parsed the operation bytes with failures mapped to `retained
+ * original delivery operation is not JSON`, then validated the delivery
+ * shape through the caller's injected predicate (its compiled delivery
+ * validator plus the plain-record and schema-literal checks) as `delivery
+ * operation schema invalid`; the owner schema is reused through the injected
+ * validator (B-E4e precedent) and the close-operation binding comparison
+ * stays in the caller because it binds caller data (request identity,
+ * digests and phases) with its own byte-exact message.
+ *
+ * Rejection messages reproduce the legacy guard messages exactly, with the
+ * same `vida runtime-config rebind:` prefix the legacy `requireRebind`
+ * helper added, so accept/reject behavior is byte-identical. After these
+ * migrations no parseJsonUnknown consumer remains in bin/runtime-config-
+ * rebind.ts and the local parseJsonUnknown, isPackageManifest and
+ * assertDeliveryRebindOperation guards are contract-deleted.
+ */
+
+/** The fixed rejection for the native package manifest guard. */
+const NATIVE_PACKAGE_MANIFEST_MALFORMED = 'vida runtime-config rebind: native package manifest is malformed';
+
+/** The native package manifest binding: the two string fields the caller reads. */
+export interface NativePackageManifestBinding {
+  readonly name: string;
+  readonly version: string;
+}
+
+/**
+ * Parse the installed runtime's package manifest exactly as the legacy chain
+ * did: the JSON parse failure propagating unchanged (the legacy site had no
+ * local catch), then the plain-record gate and the name/version string field
+ * checks as one compound rejection through the shape predicate. The caller
+ * reads only the two string fields, so the binding narrows to them; the
+ * record-form check is redundant after isPlainRecord for parsed JSON, which
+ * proves all three (B-E4b precedent).
+ */
+function isNativePackageManifest(value: unknown): value is NativePackageManifestBinding {
+  return (
+    isPlainRecord(value) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the name form check is part of the legacy guard for the unparsed package manifest.
+    typeof value.name === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the version form check is part of the legacy guard for the unparsed package manifest.
+    typeof value.version === 'string'
+  );
+}
+
+export function parseNativePackageManifest(text: string): NativePackageManifestBinding {
+  const value: unknown = JSON.parse(text);
+
+  if (!isNativePackageManifest(value)) throw new Error(NATIVE_PACKAGE_MANIFEST_MALFORMED);
+
+  return value;
+}
+
+/** One parsed source correction repair JSON value. */
+export interface SourceCorrectionRepairJsonParse {
+  readonly value: unknown;
+}
+
+/**
+ * Parse one source correction repair payload exactly as the legacy chain
+ * did: the JSON parse mapped to the single fixed rejection. The owner schema
+ * validation stays in the caller's artifact chain (schema, digest, identity,
+ * snapshot and manifest identity), which keeps its own byte-exact messages
+ * and is not part of the parseJsonUnknown consumption, so the parsed value
+ * stays unknown for that chain.
+ */
+export function parseSourceCorrectionRepairJson(bytes: Buffer): SourceCorrectionRepairJsonParse {
+  let value: unknown;
+
+  try {
+    value = JSON.parse(bytes.toString('utf8'));
+  } catch {
+    throw new Error('vida runtime-config rebind: source correction repair is not valid JSON');
+  }
+
+  return { value };
+}
+
+/** The fixed rejections for the retained source custody beforeimage guards. */
+const RETAINED_SOURCE_CUSTODY_NOT_BOUNDED_UTF8_JSON =
+  'vida runtime-config rebind: retained source custody is not bounded UTF-8 JSON';
+
+const RETAINED_SOURCE_CUSTODY_OMITTED_ORIGINAL_DELIVERY_BYTES =
+  'vida runtime-config rebind: retained source custody omitted original delivery bytes';
+
+const RETAINED_SOURCE_CUSTODY_BEFOREIMAGE_KEYS = [
+  'purpose',
+  'operation_id',
+  'operation_ref',
+  'operation_bytes_base64',
+  'source',
+  'beforeimages',
+  'recorded_at',
+  'effects_issued',
+] as const;
+
+const RETAINED_SOURCE_CUSTODY_BEFOREIMAGE_KEY_SET = [...RETAINED_SOURCE_CUSTODY_BEFOREIMAGE_KEYS].sort().join('|');
+
+/**
+ * The retained source custody beforeimage binding: the base64 operation
+ * bytes field the caller reads. The record keeps the remaining own keys of
+ * the guarded exact-key set; the downstream source-beforeimage snapshot
+ * assertions re-gate the full record in the caller.
+ */
+export interface RetainedSourceCustodyBeforeimageBinding {
+  readonly operation_bytes_base64: string;
+}
+
+/**
+ * Parse one retained source custody beforeimage exactly as the legacy chain
+ * did: the fatal UTF-8 decode and the JSON parse mapped to the single fixed
+ * rejection, then the exact own-key gate with the legacy Object.keys
+ * semantics and the base64 string field as the single fixed rejection through
+ * the shape predicate. The exact-key gate stays in code because the legacy
+ * gate compared the sorted own-key set, and the custody record shape has no
+ * owner schema at this site; the record-form checks are redundant after
+ * isPlainRecord for parsed JSON, which proves all three (B-E4b precedent).
+ */
+function isRetainedCustodyBeforeimage(value: unknown): value is RetainedSourceCustodyBeforeimageBinding {
+  return (
+    isPlainRecord(value) &&
+    Object.keys(value).sort().join('|') === RETAINED_SOURCE_CUSTODY_BEFOREIMAGE_KEY_SET &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the base64 field form check is part of the legacy guard for the unparsed custody record.
+    typeof value.operation_bytes_base64 === 'string'
+  );
+}
+
+export function parseRetainedSourceCustodyBeforeimage(
+  beforeimageBytes: Buffer,
+): RetainedSourceCustodyBeforeimageBinding {
+  let value: unknown;
+
+  try {
+    value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(beforeimageBytes));
+  } catch {
+    throw new Error(RETAINED_SOURCE_CUSTODY_NOT_BOUNDED_UTF8_JSON);
+  }
+
+  if (!isRetainedCustodyBeforeimage(value)) throw new Error(RETAINED_SOURCE_CUSTODY_OMITTED_ORIGINAL_DELIVERY_BYTES);
+
+  return value;
+}
+
+/** The retained original delivery operation binding: the owner delivery operation shape the caller compares. */
+export interface RetainedOriginalDeliveryOperationBinding {
+  readonly schema: 'SourceDeliveryConfigRebindOperation/v1';
+  readonly revision: number;
+  readonly phase: 'planned' | 'fenced' | 'applied' | 'abandoned_no_effect';
+  readonly maintenance_released: boolean;
+  readonly plan_digest: string;
+  readonly plan: RetainedOriginalDeliveryOperationPlanBinding;
+}
+
+/** The plan fields of the retained original delivery operation binding mirror. */
+interface RetainedOriginalDeliveryOperationPlanBinding {
+  readonly operation_id: string;
+  readonly actor: string;
+  readonly instruction_ref: string;
+  readonly created_at: string;
+  readonly repository_id: string;
+  readonly project_ids: readonly string[];
+  readonly workspace_id: string;
+  readonly baseline_yaml: string;
+  readonly target_yaml: string;
+  readonly baseline_receipt: string;
+  readonly old_config_digest: string;
+  readonly target_config_digest: string;
+  readonly initialization_schema_digest: string;
+  readonly selector_digest: string;
+  readonly bundle_digest: string;
+  readonly state_digest: string;
+  readonly repository_root: string;
+  readonly token: string;
+}
+
+/**
+ * Parse one retained original delivery operation exactly as the legacy chain
+ * did: the JSON parse failure mapped to the fixed not-JSON rejection, then
+ * the delivery-shape validation through the caller's injected predicate and
+ * the schema literal as the fixed schema-invalid rejection. The owner schema
+ * is reused through the injected validator - the caller's compiled delivery
+ * validator plus its plain-record and schema-literal checks - and the close-
+ * operation binding comparison stays in the caller because it binds caller
+ * data with its own byte-exact message. The mirror type is pinned by the
+ * caller's return-site assignment to its own operation view.
+ */
+export function parseRetainedOriginalDeliveryOperation(
+  operationBytes: Buffer,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary injection: the predicate receives the boundary-parsed value; the injected validator validates the owner operation shape before any field read.
+  isDeliveryOperation: (value: unknown) => boolean,
+): RetainedOriginalDeliveryOperationBinding {
+  let value: unknown;
+
+  try {
+    value = JSON.parse(operationBytes.toString('utf8'));
+  } catch {
+    throw new Error('vida runtime-config rebind: retained original delivery operation is not JSON');
+  }
+
+  if (!isDeliveryOperation(value)) throw new Error('vida runtime-config rebind: delivery operation schema invalid');
+
+  // SAFETY: the injected validator established the owner delivery operation shape; the binding fields below read from the validated value.
+  return value as RetainedOriginalDeliveryOperationBinding;
+}

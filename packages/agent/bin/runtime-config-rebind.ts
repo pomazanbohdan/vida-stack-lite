@@ -29,9 +29,13 @@ import {
   parseFrozenOperationBinding,
   parseHistoricalEngineSnapshot,
   parseIssuedNativeOutcomeSnapshot,
+  parseNativePackageManifest,
   parseOriginalContextActionBinding,
   parseRebindSchemaPair,
+  parseRetainedOriginalDeliveryOperation,
+  parseRetainedSourceCustodyBeforeimage,
   parseRuntimeRebindReceipt,
+  parseSourceCorrectionRepairJson,
   parseSourcePackageIdentity,
   parseStoredBase64,
   parseTerminalSynthesisBodyCustody,
@@ -613,12 +617,6 @@ const requireRebind: (valid: unknown, message: string) => asserts valid = (valid
   if (!valid) throw new Error(`vida runtime-config rebind: ${message}`);
 };
 
-function parseJsonUnknown(text: string): unknown {
-  const value: unknown = JSON.parse(text);
-
-  return value;
-}
-
 function assertFencePresent(
   fence: import('../src/host-state.ts').MaintenanceFence | null,
 ): asserts fence is import('../src/host-state.ts').MaintenanceFence {
@@ -678,10 +676,6 @@ function isDeliveryRebindOperation(
     isPlainRecord(value) &&
     value.schema === 'SourceDeliveryConfigRebindOperation/v1'
   );
-}
-
-function assertDeliveryRebindOperation(value: unknown): asserts value is SourceCorrectionOperationView {
-  requireRebind(isDeliveryRebindOperation(value), 'delivery operation schema invalid');
 }
 
 function validateSourceCorrection<Value>(value: Value): value is Value & SourceCorrectionArtifactView {
@@ -799,12 +793,6 @@ function isMastraRunSnapshot(value: unknown): value is RebindMastraRunSnapshot {
     typeof value.status === 'string' &&
     isPlainRecord(value.context)
   );
-}
-
-function isPackageManifest(
-  value: unknown,
-): value is Record<string, unknown> & { readonly name: string; readonly version: string } {
-  return isPlainRecord(value) && typeof value.name === 'string' && typeof value.version === 'string';
 }
 
 type OriginalContextAction = import('../src/config/runtime-config-rebind-boundary.ts').OriginalContextActionBinding;
@@ -3619,10 +3607,8 @@ export function currentNativeSelfAttestation() {
     'native executable is not a bounded regular file',
   );
   const packageBytes = readFileSync(path.join(runtime.root, 'package.json'));
-  const packageManifestValue = parseJsonUnknown(packageBytes.toString('utf8'));
-  requireRebind(isPackageManifest(packageManifestValue), 'native package manifest is malformed');
 
-  const packageManifest = packageManifestValue,
+  const packageManifest = parseNativePackageManifest(packageBytes.toString('utf8')),
     pin = readFileSync(path.join(runtime.root, '.bun-version'), 'utf8').trim(),
     executableBytes = readFileSync(runtime.executable),
     payloadPrefix = packageManifest.version + '-',
@@ -3998,13 +3984,7 @@ function readSourceCorrectionArtifact(
 ): SourceCorrectionArtifactView {
   const bytes = access.readBytes(relative, 'source correction repair');
   requireRebind(bytes.length <= 16 * 1024 * 1024, 'source correction repair exceeds bound');
-  let value;
-
-  try {
-    value = parseJsonUnknown(bytes.toString('utf8'));
-  } catch {
-    requireRebind(false, 'source correction repair is not valid JSON');
-  }
+  const { value } = parseSourceCorrectionRepairJson(bytes);
 
   return validateSourceCorrectionArtifact(value);
 }
@@ -4026,27 +4006,7 @@ async function originalSourceDeliveryOperation({
       sha(beforeimageBytes) === request.source_beforeimages.sha256,
     'retained source custody bytes changed after source repair',
   );
-  let beforeimage;
-
-  try {
-    beforeimage = parseJsonUnknown(new TextDecoder('utf-8', { fatal: true }).decode(beforeimageBytes));
-  } catch {
-    requireRebind(false, 'retained source custody is not bounded UTF-8 JSON');
-  }
-
-  requireRebind(
-    hasExactKeys(beforeimage, [
-      'purpose',
-      'operation_id',
-      'operation_ref',
-      'operation_bytes_base64',
-      'source',
-      'beforeimages',
-      'recorded_at',
-      'effects_issued',
-    ]) && typeof beforeimage.operation_bytes_base64 === 'string',
-    'retained source custody omitted original delivery bytes',
-  );
+  const beforeimage = parseRetainedSourceCustodyBeforeimage(beforeimageBytes);
   const operationBytes = Buffer.from(beforeimage.operation_bytes_base64, 'base64');
   requireRebind(
     operationBytes.toString('base64') === beforeimage.operation_bytes_base64 &&
@@ -4055,16 +4015,8 @@ async function originalSourceDeliveryOperation({
     'retained source custody original delivery bytes are invalid',
   );
   const originalSnapshot = sourceBeforeimageSnapshot(beforeimage, request.operation_id, operationPath, operationBytes);
-  /** @type {unknown} */
-  let original;
+  const original = parseRetainedOriginalDeliveryOperation(operationBytes, isDeliveryRebindOperation);
 
-  try {
-    original = parseJsonUnknown(operationBytes.toString('utf8'));
-  } catch {
-    requireRebind(false, 'retained original delivery operation is not JSON');
-  }
-
-  assertDeliveryRebindOperation(original);
   requireRebind(
     original.schema === 'SourceDeliveryConfigRebindOperation/v1' &&
       original.revision === 2 &&
