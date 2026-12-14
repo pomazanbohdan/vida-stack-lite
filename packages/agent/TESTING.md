@@ -4549,3 +4549,103 @@ ceiling and 2/3/2/1 M/R/W/F maxima. One native counter interruption retains the
 reservation. Moving the earlier creation journal makes resume refuse before
 advancing the counter. Restoring that journal lets the same reservation
 complete with its original identity and number.
+
+## Fast lane for delegated worktrees
+
+Delegated implementation lanes run in their own linked worktree and owe fast,
+targeted feedback; the coordinator owns broad validation centrally before commit.
+The fast lane replaces the two improvised costs measured in the anti-slop
+campaign: cold dependency setup per lane and full-suite runs per pilot. Detect
+the existing isolation first and never create a second workspace; the recorded
+commands below are re-runnable claims, not established proof.
+
+### One-time worktree setup
+
+A delegate worktree starts without `packages/agent/node_modules` and `dist`.
+The sanctioned owner is `tooling/setup-delegate-worktree.ts`:
+
+```text
+bun tooling/setup-delegate-worktree.ts [--source <main-checkout>] [--with-dist]
+```
+
+The script verifies and halts; it never repairs. It reports each step and the
+exact manual alternative for every refusal, and a failed gate leaves the
+caller to decide recovery. Its contracts:
+
+- `node_modules` links to the source checkout only when `packages/agent/bun.lock`
+  is byte-identical between the two checkouts; otherwise run
+  `bun install --frozen-lockfile` in the worktree instead. A lockfile change is
+  a dependency change: qualify owners per the dependency policy, do not link.
+- `dist` links only when both checkouts resolve to the same HEAD commit, because
+  `dist` is built from Source and a differing commit makes the shared tree
+  stale. When commits differ, run `bun run build:pinned` locally or run only
+  suites that do not read `dist`.
+- An existing `node_modules`/`dist` (real directory or link, including a
+  dangling junction) is reported and skipped, never replaced.
+
+Manual equivalents (Windows PowerShell; the host is Windows):
+
+```powershell
+New-Item -ItemType Junction -Path packages\agent\node_modules -Target C:\project\vida-agent\packages\agent\node_modules
+New-Item -ItemType Junction -Path packages\agent\dist -Target C:\project\vida-agent\packages\agent\dist
+```
+
+Remove a junction without touching its target with `cmd /c rmdir <link>`;
+never remove a link recursively when its target must survive. Measured on the
+2026-12-14 campaign host: junction creation 41-68ms per tree, `bun install
+--frozen-lockfile` 11.0s cold and 4.3s warm cache for 389 packages, `dist`
+copy (robocopy /E, 1.9MB, 146 files) 201ms. A copy is the fallback when a live
+junction is undesirable; it snapshots the source tree at copy time and does not
+track later source changes.
+
+### Targeted-only testing in a delegate worktree
+
+Run named suites and per-project type checks only:
+
+```text
+bun run test:targeted tests/<FILE>.test.ts
+bun run check:fast
+```
+
+`test:targeted` forwards file arguments through the pinned launcher
+(`bun bin/bun.ts test`); the direct form
+`bun test --timeout 5000 tests/<FILE>.test.ts` is equivalent once the pinned
+runtime is active. `check:fast` runs `bun check` over the tsconfig, bin,
+tooling and tests projects in one serial lane; measured 1.8s for 1152 files,
+0.4-0.5s per project, without the `quality:current` gate. Never run `bun test`
+with no file argument, `test`, `test:pinned`, `typecheck:pinned` or `verify` in
+a delegate worktree: `test:pinned` is the quality gate plus 144 suites at
+`--timeout 5000`, and the coordinator runs broad validation centrally before
+commit. Choose the smallest suite that proves the changed behavior. A suite
+that reads `dist` first - for example `tests/execution-catalog-contract.test.ts`,
+whose SDK/standalone inventory cases throw `Runtime package public exports are
+incomplete; build the package before production execution.` - needs the dist
+step above before it can pass.
+
+### Timeouts, flakes and regression claims
+
+Suite deadlines are 5000ms. A suite that passes standalone but times out inside
+a parallel or batched run hit the boundary under load, not a regression: run
+the named suites sequentially and retry the single failing case standalone
+before declaring a regression. Only a failure that reproduces standalone on the
+same commit is a candidate regression.
+
+### Environmental failure signatures
+
+These signatures are environmental or baseline conditions, not regressions;
+confirm with an A/B run of the same suite in the central checkout - an
+identical failure set means the condition, not the change:
+
+- `Runtime package public exports are incomplete; build the package before
+  production execution.` - missing or stale `dist` in this worktree.
+- `EBUSY: resource busy or locked, rm '<temp>\agent-runtime-new-libsql-*'` in
+  LibSQL smoke cleanup - host-wide on the current Windows host; both checkouts
+  fail the LibSQL smoke cases identically as of 2026-12-14.
+- `EPERM` or symlink errors when creating a junction or symlink - a link already
+  exists at the path or the target is unreadable; remove the link with `rmdir`,
+  never the target.
+
+A true failure fails standalone on the same commit in both checkouts, or fails
+only here with a changed-input explanation. Record actual outcomes including
+failures and unknown results; never retry a possibly completed side effect
+until an observed terminal result permits it.
