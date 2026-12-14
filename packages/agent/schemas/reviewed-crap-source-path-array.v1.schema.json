@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "reviewed-crap-source-path-array.v1.schema.json",
+  "title": "Reviewed CRAP source path array",
+  "description": "Owner schema for the explicit string path arrays (reviewed v3 new/removed source paths) consumed by tooling/crap-gate.ts. The legacy guard required an array whose every entry is a string and threw one fixed message; this schema mirrors that exactly.",
+  "type": "array",
+  "items": { "type": "string" }
+}

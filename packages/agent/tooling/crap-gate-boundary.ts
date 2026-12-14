@@ -1,0 +1,427 @@
+import type { ValidateFunction } from 'ajv';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import path from 'node:path';
+import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
+import crossRoleSchema from '../schemas/scoped-crap-cross-role-identity-reuse.v1.schema.json' with { type: 'json' };
+import frozenRowSchema from '../schemas/scoped-crap-frozen-lineage-row.v1.schema.json' with { type: 'json' };
+import lineageSchema from '../schemas/scoped-crap-lineage-budget-plan.v1.schema.json' with { type: 'json' };
+import planSchema from '../schemas/scoped-crap-budget-plan.v1.schema.json' with { type: 'json' };
+import receiptSchema from '../schemas/scoped-crap-applicability-receipt.v1.schema.json' with { type: 'json' };
+import sourcePathSchema from '../schemas/reviewed-crap-source-path-array.v1.schema.json' with { type: 'json' };
+
+/**
+ * Typed boundary for the CRAP gate artifacts consumed by tooling/crap-gate.ts:
+ * the pinned local-only non-applicability receipt, the frozen CRAP budget plan,
+ * the reviewed function lineage budget document, and the reviewed row shapes
+ * validated inside the scoped proof routes. The owning JSON Schemas keep
+ * single ownership of acceptance: each parsed payload is validated here by
+ * the compiled validators below, and the gate works with the typed mirrors
+ * instead of dictionaries.
+ *
+ * The mirrors intentionally mirror the legacy hand-rolled guard sets field
+ * for field, including their leniencies: the frozen-row and lineage schemas
+ * leave their row/ceiling tiers unconstrained because the legacy gate
+ * validated those downstream with their own fixed messages, and the receipt
+ * schema duplicates the frozen fsSafeApplicabilityReview pins that live in
+ * tooling/crap-gate.ts (those pins change only through explicit review
+ * updates, which must update the schema in the same change).
+ *
+ * Checks JSON Schema cannot express remain code checks in the gate with the
+ * same fixed messages: order-sensitive equality of receipt sources and
+ * original aliases, run-id equality, absolute coverage paths, code-unit
+ * lengths, disposition-sum emptiness, evidence-reference trim length, and
+ * repository containment. Rejection messages reproduce the legacy guard
+ * messages exactly, including the plan prerequisite check order, so the
+ * schema migration is behavior-preserving. The mirrors are maintained by
+ * hand and pinned by the compile-time contract at the bottom of this file.
+ */
+
+/** Field-tier mirror of `scoped-crap-applicability-receipt.v1.schema.json`. */
+export interface FsSafeApplicabilityReceipt {
+  readonly schema: 'VidaScopedCrapApplicabilityNA/v1';
+  readonly status: 'reviewed-not-applicable';
+  readonly contour: 'bun-fs-safe-attestation';
+  readonly qualification_scope: 'reviewed-data-only-crap-applicability';
+  readonly full_qualification: false;
+  readonly baseline_ref: 'b549951';
+  readonly baseline_commit: 'b5499511e64b2165a8c97ae3d2b455b25b1ac5b6';
+  readonly budget_commit: '93628e28772dbffcbb503fbb27e5a4977a86f814';
+  readonly budget_review_key: 'scope_review_fs_safe_attestation_na_20261018';
+  readonly budget_file: '.agent/work/core-runtime-reactivation/crap-budgets.reviewed-partial.v1.json';
+  readonly budget_sha256: '45eab77d8dc4908ea0df08f7470c149c387e20fe751536600f7c8e05e4c90e4b';
+  readonly run_id: string;
+  readonly coverage_run_id: string;
+  readonly coverage_report: string;
+  readonly coverage_report_sha256: string;
+  readonly manifest_sha256: string;
+  readonly sources: readonly { readonly path: string; readonly sha256: string }[];
+  readonly test_inputs: unknown;
+  readonly tool_inputs: unknown;
+  readonly module_inputs: unknown;
+  readonly test_selection: unknown;
+  readonly current_callable_count: 0;
+  readonly original_callable_count: 0;
+  readonly original_aliases: readonly { readonly path: string; readonly status: 'absent' }[];
+  readonly maximum_complexity: null;
+  readonly maximum_crap: null;
+  readonly limits: string;
+}
+
+/** Field-tier mirror of the staged `VidaCrapBudgetPlan/v1` guard tiers. */
+export interface CrapBudgetPlan {
+  readonly schema: 'VidaCrapBudgetPlan/v1';
+  readonly baseline_ref: 'b549951';
+  readonly baseline_functions: readonly unknown[];
+  readonly new_functions: readonly unknown[];
+  readonly removed_functions: readonly unknown[];
+  readonly new_sources: readonly unknown[];
+  readonly removed_sources: readonly unknown[];
+  readonly baseline_coverage_report_ref: string;
+  readonly baseline_coverage_report_sha256: string;
+  readonly baseline_runtime_executable_ref?: unknown;
+}
+
+/** Draft-tier mirror of `scoped-crap-frozen-lineage-row.v1.schema.json`. */
+type FrozenLineageRowDraft = {
+  readonly identity: string;
+  readonly current_identity: string;
+  readonly rationale: string;
+  readonly baseline_complexity?: unknown;
+  readonly max_complexity?: unknown;
+  readonly max_crap?: unknown;
+};
+
+/** Field-tier mirror of `scoped-crap-cross-role-identity-reuse.v1.schema.json`. */
+export type ScopedCrossRoleIdentityReuse = {
+  readonly identity: string;
+  readonly current_owner_original_identity: string;
+  readonly rationale: string;
+};
+
+/**
+ * Document-tier mirror of `scoped-crap-lineage-budget-plan.v1.schema.json`.
+ * The document is JSON.parse output, so its review-tier entries and row items
+ * are structural JSON values; the schema leaves the row tier unconstrained
+ * because rows are validated downstream (scopedCrapFunctionProof) with their
+ * own messages. The index signature exposes the review keys the typed fields
+ * do not enumerate; the scopedBudgetReviews pins select which one the route
+ * reads.
+ */
+type ReviewedCrapLineagePlanBudget = {
+  readonly schema: 'VidaReviewedFunctionLineagePartial/v1';
+  readonly baseline_ref: 'b549951';
+  readonly baseline_functions: CanonicalJsonValue[];
+  readonly new_functions?: CanonicalJsonValue;
+  readonly removed_functions?: CanonicalJsonValue;
+  readonly [key: string]: CanonicalJsonValue | undefined;
+};
+
+interface CrapGateBoundaryValidators {
+  readonly receipt: ValidateFunction<FsSafeApplicabilityReceipt>;
+  readonly planIdentity: ValidateFunction<CrapBudgetPlan>;
+  readonly planStatus: ValidateFunction<CrapBudgetPlan>;
+  readonly planDispositionArrays: ValidateFunction<CrapBudgetPlan>;
+  readonly planEvidenceFields: ValidateFunction<CrapBudgetPlan>;
+  readonly frozenLineageRow: ValidateFunction<FrozenLineageRowDraft>;
+  readonly crossRoleIdentityReuse: ValidateFunction<ScopedCrossRoleIdentityReuse>;
+  readonly sourcePathArray: ValidateFunction<string[]>;
+  readonly lineageBudget: ValidateFunction<ReviewedCrapLineagePlanBudget>;
+}
+
+let validators: CrapGateBoundaryValidators | undefined;
+
+function compileValidators(): CrapGateBoundaryValidators {
+  if (validators !== undefined) return validators;
+  const ajv = new Ajv2020({ strict: true, allErrors: true, ownProperties: true });
+  validators = Object.freeze({
+    receipt: ajv.compile<FsSafeApplicabilityReceipt>(receiptSchema),
+    planIdentity: ajv.compile<CrapBudgetPlan>(planSchema.$defs.identity),
+    planStatus: ajv.compile<CrapBudgetPlan>(planSchema.$defs.status),
+    planDispositionArrays: ajv.compile<CrapBudgetPlan>(planSchema.$defs.dispositions),
+    planEvidenceFields: ajv.compile<CrapBudgetPlan>(planSchema.$defs.evidence),
+    frozenLineageRow: ajv.compile<FrozenLineageRowDraft>(frozenRowSchema),
+    crossRoleIdentityReuse: ajv.compile<ScopedCrossRoleIdentityReuse>(crossRoleSchema),
+    sourcePathArray: ajv.compile<string[]>(sourcePathSchema),
+    lineageBudget: ajv.compile<ReviewedCrapLineagePlanBudget>(lineageSchema),
+  });
+
+  return validators;
+}
+
+/** Schema-only receipt field tier; the gate adds its non-expressible code mirrors after this call. */
+export function assertFsSafeScopedCrapApplicabilityReceipt(
+  value: unknown,
+): asserts value is FsSafeApplicabilityReceipt {
+  const { receipt } = compileValidators();
+
+  if (!receipt(value)) throw new Error('Invalid pinned local-only CRAP non-applicability receipt.');
+}
+
+function assertCrapPlanIdentityFields(value: unknown): asserts value is CrapBudgetPlan {
+  const { planIdentity } = compileValidators();
+
+  if (!planIdentity(value)) throw new Error('CRAP budget plan schema or published baseline ref is invalid.');
+}
+
+function assertCrapPlanPlanStatus(value: unknown): asserts value is CrapBudgetPlan {
+  const { planStatus } = compileValidators();
+
+  if (!planStatus(value)) throw new Error('CRAP budget plan is explicitly non-executable or non-exhaustive.');
+}
+
+function assertCrapPlanDispositionArrays(value: unknown): asserts value is CrapBudgetPlan {
+  const { planDispositionArrays } = compileValidators();
+
+  if (!planDispositionArrays(value))
+    throw new Error('CRAP budget plan requires reviewed baseline and exact source/function addition/removal arrays.');
+}
+
+function assertCrapPlanEvidenceFields(value: unknown): asserts value is CrapBudgetPlan {
+  const { planEvidenceFields } = compileValidators();
+
+  if (!planEvidenceFields(value)) throw new Error('CRAP budget plan has no bound baseline coverage evidence.');
+}
+
+/**
+ * Checks only frozen-plan prerequisites in the legacy guard order: identity,
+ * status, disposition arrays, disposition-sum emptiness, evidence fields,
+ * evidence-reference trim, then repository containment. Each stage keeps the
+ * legacy fixed message; the semantic stages (emptiness, trim, containment)
+ * are code checks the schema cannot express. Exact baseline/current
+ * correspondence remains checkedPlan's job.
+ */
+export function assertCrapPlanPrerequisites(value: unknown, repoRoot: string): asserts value is CrapBudgetPlan {
+  assertCrapPlanIdentityFields(value);
+  assertCrapPlanPlanStatus(value);
+  assertCrapPlanDispositionArrays(value);
+
+  if (value.baseline_functions.length + value.removed_functions.length === 0)
+    throw new Error('CRAP budget plan must include published baseline function dispositions.');
+
+  assertCrapPlanEvidenceFields(value);
+
+  if (value.baseline_coverage_report_ref.trim().length < 8)
+    throw new Error('CRAP budget plan has no bound baseline coverage evidence.');
+
+  const evidencePath = path.resolve(repoRoot, value.baseline_coverage_report_ref);
+  const relativePath = path.relative(repoRoot, evidencePath).replaceAll('\\', '/');
+
+  if (!relativePath || relativePath === '..' || relativePath.startsWith('../') || path.isAbsolute(relativePath))
+    throw new Error('Baseline coverage evidence must remain inside the Source repository.');
+}
+
+/** Draft string tier of a frozen lineage row; the gate keeps its trim and ceiling checks. */
+export function assertFrozenLineageRowDraft(value: unknown): asserts value is FrozenLineageRowDraft {
+  const { frozenLineageRow } = compileValidators();
+
+  if (!frozenLineageRow(value)) throw new Error('Scoped CRAP frozen correspondence is malformed.');
+}
+
+/** Exact three-key reviewed v4 record; the gate keeps its rationale trim check. */
+export function assertCrossRoleIdentityReuseRecord(value: unknown): asserts value is ScopedCrossRoleIdentityReuse {
+  const { crossRoleIdentityReuse } = compileValidators();
+
+  if (!crossRoleIdentityReuse(value)) throw new Error('Scoped CRAP v4 cross-role identity reuse record is malformed.');
+}
+
+/** Explicit reviewed path array; the legacy guard threw one fixed message. */
+export function assertReviewedSourcePathArray(value: unknown): asserts value is string[] {
+  const { sourcePathArray } = compileValidators();
+
+  if (!sourcePathArray(value))
+    throw new Error('Reviewed v3 Source additions and removals must be explicit path arrays.');
+}
+
+/** Reviewed lineage budget document tier read by the scoped CRAP route. */
+export function assertReviewedCrapLineagePlanBudget(value: unknown): asserts value is ReviewedCrapLineagePlanBudget {
+  const { lineageBudget } = compileValidators();
+
+  if (!lineageBudget(value)) throw new Error('Scoped CRAP proof has no immutable reviewed function lineage.');
+}
+
+/**
+ * Reads one review-tier entry from a validated lineage budget. The document
+ * tier allows review keys beyond the typed fields (the legacy guard accepted
+ * them and the scopedBudgetReviews pins select the key), so the typed mirror
+ * carries an index signature and this accessor is the only review entry point.
+ */
+export function lineageReviewEntry(budget: ReviewedCrapLineagePlanBudget, key: string): CanonicalJsonValue | undefined {
+  return budget[key];
+}
+
+type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
+
+interface SchemaAcceptedFsSafeApplicabilityReceipt {
+  readonly schema: 'VidaScopedCrapApplicabilityNA/v1';
+  readonly status: 'reviewed-not-applicable';
+  readonly contour: 'bun-fs-safe-attestation';
+  readonly qualification_scope: 'reviewed-data-only-crap-applicability';
+  readonly full_qualification: false;
+  readonly baseline_ref: 'b549951';
+  readonly baseline_commit: 'b5499511e64b2165a8c97ae3d2b455b25b1ac5b6';
+  readonly budget_commit: '93628e28772dbffcbb503fbb27e5a4977a86f814';
+  readonly budget_review_key: 'scope_review_fs_safe_attestation_na_20261018';
+  readonly budget_file: '.agent/work/core-runtime-reactivation/crap-budgets.reviewed-partial.v1.json';
+  readonly budget_sha256: '45eab77d8dc4908ea0df08f7470c149c387e20fe751536600f7c8e05e4c90e4b';
+  readonly run_id: string;
+  readonly coverage_run_id: string;
+  readonly coverage_report: string;
+  readonly coverage_report_sha256: string;
+  readonly manifest_sha256: string;
+  readonly sources: readonly { readonly path: string; readonly sha256: string }[];
+  readonly test_inputs: unknown;
+  readonly tool_inputs: unknown;
+  readonly module_inputs: unknown;
+  readonly test_selection: unknown;
+  readonly current_callable_count: 0;
+  readonly original_callable_count: 0;
+  readonly original_aliases: readonly { readonly path: string; readonly status: 'absent' }[];
+  readonly maximum_complexity: null;
+  readonly maximum_crap: null;
+  readonly limits: string;
+}
+
+interface SchemaAcceptedCrapBudgetPlan {
+  readonly schema: 'VidaCrapBudgetPlan/v1';
+  readonly baseline_ref: 'b549951';
+  readonly baseline_functions: readonly unknown[];
+  readonly new_functions: readonly unknown[];
+  readonly removed_functions: readonly unknown[];
+  readonly new_sources: readonly unknown[];
+  readonly removed_sources: readonly unknown[];
+  readonly baseline_coverage_report_ref: string;
+  readonly baseline_coverage_report_sha256: string;
+}
+
+interface SchemaAcceptedFrozenLineageRow {
+  readonly identity: string;
+  readonly current_identity: string;
+  readonly rationale: string;
+}
+
+interface SchemaAcceptedCrossRoleIdentityReuse {
+  readonly identity: string;
+  readonly current_owner_original_identity: string;
+  readonly rationale: string;
+}
+
+type SchemaAcceptedSourcePathArray = string[];
+
+type SchemaAcceptedLineageBudget = {
+  readonly schema: 'VidaReviewedFunctionLineagePartial/v1';
+  readonly baseline_ref: 'b549951';
+  readonly baseline_functions: CanonicalJsonValue[];
+  readonly new_functions?: CanonicalJsonValue;
+  readonly removed_functions?: CanonicalJsonValue;
+};
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateMirrorContract = MirrorContract<SchemaAcceptedFsSafeApplicabilityReceipt, FsSafeApplicabilityReceipt> &
+  MirrorContract<SchemaAcceptedCrapBudgetPlan, CrapBudgetPlan> &
+  MirrorContract<SchemaAcceptedFrozenLineageRow, FrozenLineageRowDraft> &
+  MirrorContract<SchemaAcceptedCrossRoleIdentityReuse, ScopedCrossRoleIdentityReuse> &
+  MirrorContract<SchemaAcceptedSourcePathArray, string[]> &
+  MirrorContract<SchemaAcceptedLineageBudget, ReviewedCrapLineagePlanBudget>;
+
+interface SchemaRejectedReceipt {
+  readonly schema: 'VidaScopedCrapApplicabilityNA/v1';
+  readonly status: 'reviewed-not-applicable';
+  readonly contour: 'bun-fs-safe-attestation';
+  readonly qualification_scope: 'reviewed-data-only-crap-applicability';
+  readonly full_qualification: true;
+  readonly baseline_ref: 'b549951';
+  readonly baseline_commit: 'b5499511e64b2165a8c97ae3d2b455b25b1ac5b6';
+  readonly budget_commit: '93628e28772dbffcbb503fbb27e5a4977a86f814';
+  readonly budget_review_key: 'scope_review_fs_safe_attestation_na_20261018';
+  readonly budget_file: '.agent/work/core-runtime-reactivation/crap-budgets.reviewed-partial.v1.json';
+  readonly budget_sha256: '45eab77d8dc4908ea0df08f7470c149c387e20fe751536600f7c8e05e4c90e4b';
+  readonly run_id: string;
+  readonly coverage_run_id: string;
+  readonly coverage_report: string;
+  readonly coverage_report_sha256: string;
+  readonly manifest_sha256: string;
+  readonly sources: readonly { readonly path: string; readonly sha256: string }[];
+  readonly test_inputs: unknown;
+  readonly tool_inputs: unknown;
+  readonly module_inputs: unknown;
+  readonly test_selection: unknown;
+  readonly current_callable_count: 0;
+  readonly original_callable_count: 0;
+  readonly original_aliases: readonly { readonly path: string; readonly status: 'absent' }[];
+  readonly maximum_complexity: null;
+  readonly maximum_crap: null;
+  readonly limits: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected receipt contract root; consumed by the type system only.
+type CrapGateRejectedReceiptContract = MirrorContract<
+  // @ts-expect-error -- schema-pinned full_qualification false must not admit true in the mirror
+  SchemaRejectedReceipt,
+  FsSafeApplicabilityReceipt
+>;
+
+interface SchemaRejectedCrapBudgetPlan {
+  readonly schema: 'VidaCrapBudgetPlan/v1';
+  readonly baseline_ref: 'other';
+  readonly baseline_functions: readonly unknown[];
+  readonly new_functions: readonly unknown[];
+  readonly removed_functions: readonly unknown[];
+  readonly new_sources: readonly unknown[];
+  readonly removed_sources: readonly unknown[];
+  readonly baseline_coverage_report_ref: string;
+  readonly baseline_coverage_report_sha256: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected plan contract root; consumed by the type system only.
+type CrapGateRejectedPlanContract = MirrorContract<
+  // @ts-expect-error -- schema-pinned baseline_ref b549951 must not admit another ref in the mirror
+  SchemaRejectedCrapBudgetPlan,
+  CrapBudgetPlan
+>;
+
+interface SchemaRejectedFrozenLineageRow {
+  readonly identity: string;
+  readonly current_identity: string;
+  readonly rationale: number;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected frozen row contract root; consumed by the type system only.
+type CrapGateRejectedFrozenRowContract = MirrorContract<
+  // @ts-expect-error -- schema-required string rationale must not admit a number in the mirror
+  SchemaRejectedFrozenLineageRow,
+  FrozenLineageRowDraft
+>;
+
+interface SchemaRejectedCrossRoleIdentityReuse {
+  readonly identity: string;
+  readonly rationale: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected cross-role contract root; consumed by the type system only.
+type CrapGateRejectedCrossRoleContract = MirrorContract<
+  // @ts-expect-error -- schema-required current_owner_original_identity must not be omittable in the mirror
+  SchemaRejectedCrossRoleIdentityReuse,
+  ScopedCrossRoleIdentityReuse
+>;
+
+type SchemaRejectedSourcePathArray = (string | number)[];
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected source path contract root; consumed by the type system only.
+type CrapGateRejectedSourcePathContract = MirrorContract<
+  // @ts-expect-error -- schema-required string entries must not admit numbers in the mirror
+  SchemaRejectedSourcePathArray,
+  string[]
+>;
+
+interface SchemaRejectedLineageBudget {
+  readonly schema: 'VidaReviewedFunctionLineagePartial/v1';
+  readonly baseline_ref: 'b549951';
+  readonly baseline_functions: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected lineage contract root; consumed by the type system only.
+type CrapGateRejectedLineageContract = MirrorContract<
+  // @ts-expect-error -- schema-required array baseline_functions must not admit a string in the mirror
+  SchemaRejectedLineageBudget,
+  ReviewedCrapLineagePlanBudget
+>;

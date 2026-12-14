@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "scoped-crap-lineage-budget-plan.v1.schema.json",
+  "title": "VidaReviewedFunctionLineagePartial/v1 document tier",
+  "description": "Owner schema for the reviewed function lineage budget document read by the scoped CRAP route in tooling/crap-gate.ts. The legacy guard required this exact schema literal, the pinned baseline_ref 'b549951', and an array baseline_functions, with one fixed message. Review-tier entries beyond these fields are unconstrained because the legacy guard accepted them and the scopedBudgetReviews pins select which review key is read. Row items are deliberately unconstrained: rows are validated downstream (scopedCrapFunctionProof) with their own messages, so tightening here would change rejection order or acceptance.",
+  "type": "object",
+  "required": ["schema", "baseline_ref", "baseline_functions"],
+  "properties": {
+    "schema": { "const": "VidaReviewedFunctionLineagePartial/v1" },
+    "baseline_ref": { "const": "b549951" },
+    "baseline_functions": { "type": "array" }
+  },
+  "additionalProperties": true
+}

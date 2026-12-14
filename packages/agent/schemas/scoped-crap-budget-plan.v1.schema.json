@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "scoped-crap-budget-plan.v1.schema.json",
+  "title": "VidaCrapBudgetPlan/v1 field tier (staged guard tiers)",
+  "description": "Owner schema for the frozen CRAP budget plan read by tooling/crap-gate.ts. The legacy prerequisite gate checked the document in staged tiers, each with its own fixed message (identity, status, disposition arrays, evidence); the $defs preserve those tiers exactly so the gate validates stage-by-stage in the same order. The status pattern spells out the legacy case-insensitive /non[-_ ]?(?:executable|exhaustive)|partial/iu match character by character because JSON Schema patterns carry no flags. Semantic checks JSON Schema cannot express remain code checks in the gate with the same messages: disposition-sum emptiness, evidence reference trim length (>= 8), and repository containment of the evidence path. Row tiers (baseline_functions items and the other arrays) are deliberately unconstrained: the legacy gate validated rows downstream with their own messages, so tightening here would change rejection order or acceptance.",
+  "$defs": {
+    "identity": {
+      "type": "object",
+      "required": ["schema", "baseline_ref"],
+      "properties": {
+        "schema": { "const": "VidaCrapBudgetPlan/v1" },
+        "baseline_ref": { "const": "b549951" }
+      }
+    },
+    "status": {
+      "not": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": { "exhaustive": { "const": false } },
+            "required": ["exhaustive"]
+          },
+          {
+            "type": "object",
+            "properties": { "executable": { "const": false } },
+            "required": ["executable"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": { "type": "string", "pattern": "[nN][oO][nN][-_ ]?(?:[eE][xX][eE][cC][uU][tT][aA][bB][lL][eE]|[eE][xX][hH][aA][uU][sS][tT][iI][vV][eE])|[pP][aA][rR][tT][iI][aA][lL]" }
+            },
+            "required": ["status"]
+          }
+        ]
+      }
+    },
+    "dispositions": {
+      "type": "object",
+      "required": [
+        "baseline_functions",
+        "new_functions",
+        "removed_functions",
+        "new_sources",
+        "removed_sources"
+      ],
+      "properties": {
+        "baseline_functions": { "type": "array" },
+        "new_functions": { "type": "array" },
+        "removed_functions": { "type": "array" },
+        "new_sources": { "type": "array" },
+        "removed_sources": { "type": "array" }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "required": ["baseline_coverage_report_ref", "baseline_coverage_report_sha256"],
+      "properties": {
+        "baseline_coverage_report_ref": { "type": "string" },
+        "baseline_coverage_report_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    }
+  }
+}

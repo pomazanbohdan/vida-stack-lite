@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "scoped-crap-frozen-lineage-row.v1.schema.json",
+  "title": "Scoped CRAP frozen lineage row draft tier",
+  "description": "Owner schema for the identity/current_identity/rationale string tier of a frozen budget lineage row consumed by scopedCrapFunctionProof in tooling/crap-gate.ts. The legacy guard checked only these three strings at this stage and validated ceilings downstream with their own fixed message, so the ceiling fields (baseline_complexity, max_complexity, max_crap) are deliberately unconstrained; tightening here would change rejection order or messages. The rationale non-whitespace check remains a code mirror in the gate with the same message.",
+  "type": "object",
+  "required": ["identity", "current_identity", "rationale"],
+  "properties": {
+    "identity": { "type": "string" },
+    "current_identity": { "type": "string" },
+    "rationale": { "type": "string" }
+  },
+  "additionalProperties": true
+}

@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "scoped-crap-applicability-receipt.v1.schema.json",
+  "title": "VidaScopedCrapApplicabilityNA/v1 receipt field tier",
+  "description": "Owner schema for the pinned local-only CRAP non-applicability receipt written by tooling/crap-gate.ts. It mirrors the legacy guard field tier exactly: the 27-key exact key set, every pinned literal, and the string/digest tiers. The pins duplicate the frozen fsSafeApplicabilityReview constants in tooling/crap-gate.ts; those constants change only through explicit review updates, which must update this schema in the same change. Checks JSON Schema cannot express remain code mirrors in the gate with the same fixed message: order-sensitive equality of sources and original_aliases, coverage_run_id/run_id equality, absolute coverage_report, and the 16-code-unit limits length.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "status",
+    "contour",
+    "qualification_scope",
+    "full_qualification",
+    "baseline_ref",
+    "baseline_commit",
+    "budget_commit",
+    "budget_review_key",
+    "budget_file",
+    "budget_sha256",
+    "run_id",
+    "coverage_run_id",
+    "coverage_report",
+    "coverage_report_sha256",
+    "manifest_sha256",
+    "sources",
+    "test_inputs",
+    "tool_inputs",
+    "module_inputs",
+    "test_selection",
+    "current_callable_count",
+    "original_callable_count",
+    "original_aliases",
+    "maximum_complexity",
+    "maximum_crap",
+    "limits"
+  ],
+  "properties": {
+    "schema": { "const": "VidaScopedCrapApplicabilityNA/v1" },
+    "status": { "const": "reviewed-not-applicable" },
+    "contour": { "const": "bun-fs-safe-attestation" },
+    "qualification_scope": { "const": "reviewed-data-only-crap-applicability" },
+    "full_qualification": { "const": false },
+    "baseline_ref": { "const": "b549951" },
+    "baseline_commit": { "const": "b5499511e64b2165a8c97ae3d2b455b25b1ac5b6" },
+    "budget_commit": { "const": "93628e28772dbffcbb503fbb27e5a4977a86f814" },
+    "budget_review_key": { "const": "scope_review_fs_safe_attestation_na_20261018" },
+    "budget_file": { "const": ".agent/work/core-runtime-reactivation/crap-budgets.reviewed-partial.v1.json" },
+    "budget_sha256": {
+      "const": "45eab77d8dc4908ea0df08f7470c149c387e20fe751536600f7c8e05e4c90e4b"
+    },
+    "run_id": { "type": "string", "minLength": 1 },
+    "coverage_run_id": { "type": "string" },
+    "coverage_report": { "type": "string" },
+    "coverage_report_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "manifest_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "sha256"],
+        "properties": {
+          "path": { "type": "string" },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+        }
+      }
+    },
+    "test_inputs": true,
+    "tool_inputs": true,
+    "module_inputs": true,
+    "test_selection": true,
+    "current_callable_count": { "const": 0 },
+    "original_callable_count": { "const": 0 },
+    "original_aliases": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "status"],
+        "properties": {
+          "path": { "type": "string" },
+          "status": { "const": "absent" }
+        }
+      }
+    },
+    "maximum_complexity": { "type": "null" },
+    "maximum_crap": { "type": "null" },
+    "limits": { "type": "string" }
+  }
+}

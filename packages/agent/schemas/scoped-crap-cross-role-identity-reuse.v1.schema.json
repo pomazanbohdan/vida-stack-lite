@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "scoped-crap-cross-role-identity-reuse.v1.schema.json",
+  "title": "Scoped CRAP v4 cross-role identity reuse record",
+  "description": "Owner schema for the exact three-key reviewed v4 cross-role identity reuse record consumed by tooling/crap-gate.ts. The legacy guard required exactly these three own string keys and nothing else; the rationale trim length (>= 8 code units) remains a code mirror in the gate with the same fixed message because JSON Schema cannot express trim semantics.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["identity", "current_owner_original_identity", "rationale"],
+  "properties": {
+    "identity": { "type": "string" },
+    "current_owner_original_identity": { "type": "string" },
+    "rationale": { "type": "string" }
+  }
+}
