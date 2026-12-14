@@ -8,9 +8,20 @@ import {
   isPlainRecord,
 } from '../contracts/public-ingress.js';
 import { canonicalJsonComponents } from '../contracts/canonical-json-core.js';
-import type { HostStateSnapshot, HostStateStore, StateVersion, WorkIdentity, WorkState } from '../host-state.js';
+import type { HostStateSnapshot, HostStateStore, StateVersion, WorkState } from '../host-state.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { validateWorkState } from '../contracts/work-state-schema.js';
+import type {
+  QualifiedRuntimeCodeContinuationReceipt,
+  QualifiedRuntimeCodeContinuationRequest,
+  QualifiedRuntimeCodeEndpoints,
+} from '../host-state-types.js';
+
+export type {
+  QualifiedRuntimeCodeContinuationReceipt,
+  QualifiedRuntimeCodeContinuationRequest,
+  QualifiedRuntimeCodeEndpoints,
+};
 
 export function qualifiedRuntimeCodeHistoryJson(value: unknown, depth = 0): string {
   if (!Array.isArray(value)) throw new Error('qualified runtime code history must be an array');
@@ -21,66 +32,6 @@ export function qualifiedRuntimeCodeHistoryJson(value: unknown, depth = 0): stri
 
     return payload;
   });
-}
-
-export interface QualifiedRuntimeCodeContinuationRequest {
-  readonly schema: 'QualifiedRuntimeCodeContinuationRequest/v1';
-  readonly identity: WorkIdentity;
-  readonly attempt: number;
-  readonly nativeSessionHandle: string;
-  readonly leaseGeneration: number;
-  readonly expectedWork: StateVersion;
-  readonly expectedLedger: StateVersion;
-  readonly expectedJournal: StateVersion;
-  readonly expectedMaintenanceGeneration: number;
-  readonly originalSourceScopeDigest: string;
-  readonly journalSourceScopeDigest: string;
-  readonly oldRuntimeCodeDigest: string;
-  readonly currentRuntimeCodeDigest: string;
-  readonly oldRuntimeCodePaths: readonly string[];
-  readonly currentRuntimeCodePaths: readonly string[];
-  readonly oldManifestRef: string;
-  readonly oldManifestDigest: string;
-  readonly oldInstallRef: string;
-  readonly currentManifestRef: string;
-  readonly currentManifestDigest: string;
-  readonly currentInstallRef: string;
-  readonly systemUpdateRef: string;
-  readonly systemUpdateOperationId: string;
-  readonly nativeSelfAttestationDigest: string;
-}
-
-export interface QualifiedRuntimeCodeEndpoints {
-  readonly oldRuntime: {
-    readonly codeDigest: string;
-    readonly codePaths: readonly string[];
-    readonly manifestRef: string;
-    readonly manifestDigest: string;
-    readonly installRef: string;
-  };
-  readonly currentRuntime: {
-    readonly codeDigest: string;
-    readonly codePaths: readonly string[];
-    readonly manifestRef: string;
-    readonly manifestDigest: string;
-    readonly installRef: string;
-  };
-  readonly systemUpdate: { readonly ref: string; readonly operationId: string };
-  readonly nativeSelfAttestationDigest: string;
-}
-
-export interface QualifiedRuntimeCodeContinuationReceipt {
-  readonly schema: 'QualifiedRuntimeCodeContinuationReceipt/v1';
-  readonly request: QualifiedRuntimeCodeContinuationRequest;
-  readonly request_digest: string;
-  readonly endpoint_proof: QualifiedRuntimeCodeEndpoints;
-  readonly protected_work_digest: string;
-  readonly prior_work?: WorkState;
-  readonly work_version: StateVersion;
-  readonly status: 'adopted';
-  readonly rights_granted: false;
-  readonly accepted_result: false;
-  readonly runtime_acceptance: false;
 }
 
 const requestKeys = [

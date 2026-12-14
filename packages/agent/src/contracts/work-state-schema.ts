@@ -1,6 +1,6 @@
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
-import type { WorkState } from '../host-state.js';
+import type { WorkState } from '../host-state-types.js';
 import workSchema from '../../schemas/work-state.v1.schema.json' with { type: 'json' };
 
 const capturedSchema = structuredClone(workSchema);

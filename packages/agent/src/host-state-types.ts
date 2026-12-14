@@ -2,7 +2,6 @@ import type { CoordinationLedger } from './contracts/envelopes.js';
 import type { OperationReservation } from './governance/edictum-boundary.js';
 import type { LifecycleState } from './lifecycle/lifecycle-state.js';
 import type { SessionBridgeObservation } from './orchestration/mastra-session-bridge-contract.js';
-import type { QualifiedRuntimeCodeContinuationReceipt } from './orchestration/qualified-runtime-code-continuation.js';
 import type { ScopedSourceSnapshot } from './orchestration/scoped-source-snapshot.js';
 import type { SessionEngineBinding } from './orchestration/session-engine-snapshot.js';
 import type { WorkExecutionContext } from './orchestration/workflow-session-reservation-contract.js';
@@ -268,4 +267,64 @@ export interface TaskSourceBindingRequest extends TaskSourceContextBinding {
   readonly thread_id: string;
   readonly repository_id: string;
   readonly project_ids: readonly string[];
+}
+
+export interface QualifiedRuntimeCodeContinuationRequest {
+  readonly schema: 'QualifiedRuntimeCodeContinuationRequest/v1';
+  readonly identity: WorkIdentity;
+  readonly attempt: number;
+  readonly nativeSessionHandle: string;
+  readonly leaseGeneration: number;
+  readonly expectedWork: StateVersion;
+  readonly expectedLedger: StateVersion;
+  readonly expectedJournal: StateVersion;
+  readonly expectedMaintenanceGeneration: number;
+  readonly originalSourceScopeDigest: string;
+  readonly journalSourceScopeDigest: string;
+  readonly oldRuntimeCodeDigest: string;
+  readonly currentRuntimeCodeDigest: string;
+  readonly oldRuntimeCodePaths: readonly string[];
+  readonly currentRuntimeCodePaths: readonly string[];
+  readonly oldManifestRef: string;
+  readonly oldManifestDigest: string;
+  readonly oldInstallRef: string;
+  readonly currentManifestRef: string;
+  readonly currentManifestDigest: string;
+  readonly currentInstallRef: string;
+  readonly systemUpdateRef: string;
+  readonly systemUpdateOperationId: string;
+  readonly nativeSelfAttestationDigest: string;
+}
+
+export interface QualifiedRuntimeCodeEndpoints {
+  readonly oldRuntime: {
+    readonly codeDigest: string;
+    readonly codePaths: readonly string[];
+    readonly manifestRef: string;
+    readonly manifestDigest: string;
+    readonly installRef: string;
+  };
+  readonly currentRuntime: {
+    readonly codeDigest: string;
+    readonly codePaths: readonly string[];
+    readonly manifestRef: string;
+    readonly manifestDigest: string;
+    readonly installRef: string;
+  };
+  readonly systemUpdate: { readonly ref: string; readonly operationId: string };
+  readonly nativeSelfAttestationDigest: string;
+}
+
+export interface QualifiedRuntimeCodeContinuationReceipt {
+  readonly schema: 'QualifiedRuntimeCodeContinuationReceipt/v1';
+  readonly request: QualifiedRuntimeCodeContinuationRequest;
+  readonly request_digest: string;
+  readonly endpoint_proof: QualifiedRuntimeCodeEndpoints;
+  readonly protected_work_digest: string;
+  readonly prior_work?: WorkState;
+  readonly work_version: StateVersion;
+  readonly status: 'adopted';
+  readonly rights_granted: false;
+  readonly accepted_result: false;
+  readonly runtime_acceptance: false;
 }
