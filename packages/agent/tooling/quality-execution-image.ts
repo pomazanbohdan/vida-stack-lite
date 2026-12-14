@@ -67,7 +67,7 @@ const sdkReceiptPath = 'dist/sdk-formation.json';
 const sdkOutputs = new Set(expectedJavascriptFiles.map((file) => `dist/src/${file}`));
 const sdkAllowed = new Set([sdkReceiptPath, ...sdkOutputs]);
 
-function assert(condition: unknown, message: string): asserts condition {
+function assert(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
@@ -90,7 +90,7 @@ function inputDigestRows(value: unknown, label: string): InputDigest[] {
       `Quality image ${label} row is invalid.`,
     );
     safeLogicalPath(row.path);
-    const rowPathUnique: unknown = !seen.has(row.path);
+    const rowPathUnique = !seen.has(row.path);
     assert(rowPathUnique, `Quality image ${label} path is duplicated: ${row.path}`);
     seen.add(row.path);
 
@@ -198,7 +198,7 @@ function gitPathForCapturedInput(packageRoot: string, repository: string, logica
   const absolute = capturedModuleAbsolutePath(packageRoot, logical);
   const relative = path.relative(repository, absolute).split(path.sep).join('/');
   safeLogicalPath(relative);
-  const staysInRepository: unknown = !relative.startsWith('../');
+  const staysInRepository = !relative.startsWith('../');
   assert(staysInRepository, `Captured input escapes the source repository: ${logical}`);
 
   return relative;
@@ -218,7 +218,8 @@ async function pathExists(file: string): Promise<boolean> {
 function dependencyPin(inputs: CoverageInputs) {
   const lock = inputs.input_bytes['bun.lock'];
   const pin = inputs.input_bytes['.bun-version'];
-  assert(lock && pin, 'Captured dependency lock or Bun pin is missing.');
+
+  if (!(lock && pin)) throw new Error('Captured dependency lock or Bun pin is missing.');
   const bunPin = pin.toString('utf8').trim();
   assert(bunPin.length > 0 && bunPin.length <= 128 && !/[\r\n]/u.test(bunPin), 'Captured Bun pin is invalid.');
 
@@ -298,7 +299,8 @@ function parseImageFile(value: unknown): ImageFile {
 
   if (value.origin === 'sdk-receipt') {
     const sdkOutputAllowed: unknown = isSdkGenerated(value.path);
-    assert(sdkOutputAllowed, 'Quality image SDK output is not allowed.');
+
+    if (!sdkOutputAllowed) throw new Error('Quality image SDK output is not allowed.');
   }
 
   return {
@@ -319,7 +321,7 @@ function parseImageFiles(value: unknown): ImageFile[] {
   for (const value of rows) {
     const row = parseImageFile(value);
     safeLogicalPath(row.path);
-    const filePathUnique: unknown = !seen.has(row.path);
+    const filePathUnique = !seen.has(row.path);
     assert(filePathUnique, `Quality image file is duplicated: ${row.path}`);
     seen.add(row.path);
     files.push({ path: row.path, sha256: row.sha256, git_blob: row.git_blob, mode: row.mode, origin: row.origin });
@@ -580,7 +582,8 @@ async function verifyMaterialized(
 
   for (const row of manifest.files) {
     const bytes = inputs.get(row.path);
-    assert(bytes && sha256(bytes) === row.sha256, `Quality image bytes changed: ${row.path}`);
+
+    if (!(bytes && sha256(bytes) === row.sha256)) throw new Error(`Quality image bytes changed: ${row.path}`);
     const absolute = capturedModuleAbsolutePath(packageRoot, row.path);
     const stat = await lstat(absolute);
     assert(
@@ -611,7 +614,7 @@ function publishedGitTree(repository: string) {
     git(repository, ['status', '--porcelain=v1', '--untracked-files=all']),
   );
 
-  assert(sourceStatusAdmitted, 'Quality images require a clean published Git source.');
+  if (!sourceStatusAdmitted) throw new Error('Quality images require a clean published Git source.');
   const commit = git(repository, ['rev-parse', 'HEAD']).trim();
   const tree = git(repository, ['rev-parse', 'HEAD^{tree}']).trim();
   assert(
@@ -635,7 +638,7 @@ async function captureImageFiles(
     ),
   ].sort();
 
-  const excludesMutableNamespaces: unknown = !paths.some(
+  const excludesMutableNamespaces = !paths.some(
     (file) =>
       file === 'node_modules' ||
       file.startsWith('node_modules/') ||
@@ -734,7 +737,7 @@ async function reuseExistingImage(
   expected: ImageManifest,
 ): Promise<QualityExecutionImage | null> {
   if (!(await pathExists(imageRepository))) {
-    const imageDirectoryAbsent: unknown = !(await pathExists(imageDirectory));
+    const imageDirectoryAbsent = !(await pathExists(imageDirectory));
     assert(imageDirectoryAbsent, 'Existing quality image directory is partial and cannot be rebuilt in place.');
 
     return null;
@@ -815,10 +818,9 @@ export async function prepareQualityExecutionImage(args: {
 
   const inputFingerprint = qualityFingerprint(inputs);
   const { lockSha, bunPin } = dependencyPin(inputs);
-  assert(
-    inputs.input_bytes['bun.lock'] && inputs.input_bytes['.bun-version'],
-    'Captured dependency bindings are absent.',
-  );
+
+  if (!(inputs.input_bytes['bun.lock'] && inputs.input_bytes['.bun-version']))
+    throw new Error('Captured dependency bindings are absent.');
   const sdkRows = sdkFormationInputDigestsFromQualityCapture(inputs);
   expectedSdkRows(sdkRows);
 

@@ -1782,7 +1782,7 @@ function readSessionEngineSnapshotInternal(binding: SessionEngineBinding, initia
     };
 
     const parseInitialInput = (value: unknown) => {
-      requireEngine(initial, 'initial-source input lacks its Host receipt');
+      if (!initial) throw new Error('Session engine: initial-source input lacks its Host receipt');
 
       const state = parseSessionBridgeRunState(value),
         receipt = initial.receipt,

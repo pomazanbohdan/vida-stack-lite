@@ -44,7 +44,7 @@ type Manifest = {
 
 type Input = { files: FileInput[]; data?: DataInput[]; dependency_root: string };
 
-function assert(ok: unknown, message: string): asserts ok {
+function assert(ok: boolean, message: string): asserts ok {
   if (!ok) throw new Error(message);
 }
 
@@ -97,7 +97,7 @@ function logicalTarget(value: string): string {
   );
   assert(path.posix.normalize(value) === value && value !== '/', 'Target path is not canonical.');
 
-  const avoidsPrivateInterface: unknown = !['/proc', '/dev', '/tmp', '/sys'].some(
+  const avoidsPrivateInterface = !['/proc', '/dev', '/tmp', '/sys'].some(
     (root) => value === root || value.startsWith(`${root}/`),
   );
 
@@ -159,7 +159,7 @@ function validateInput(value: unknown): Input {
 
   for (let i = 1; i < targets.length; i++) {
     assert(targets[i] !== targets[i - 1], 'Destination is duplicated.');
-    const noParentPrefixCollision: unknown = !targets[i]!.startsWith(`${targets[i - 1]}/`);
+    const noParentPrefixCollision = !targets[i]!.startsWith(`${targets[i - 1]}/`);
     assert(noParentPrefixCollision, 'Destinations collide by parent prefix.');
   }
 
@@ -182,7 +182,8 @@ async function captureDependencyBoundary(root: string): Promise<DependencyBounda
 
     const after = await lstat(directory, { bigint: true });
     const directoryIdentityStable: unknown = sameIdentity(identity(before), identity(after));
-    assert(directoryIdentityStable, 'Dependency directory changed during inspection.');
+
+    if (!directoryIdentityStable) throw new Error('Dependency directory changed during inspection.');
     directories.push({ path: relative, identity: identity(after) });
   };
 
@@ -411,7 +412,7 @@ function parseManifest(value: unknown): Manifest {
           relative.split('/').every((part) => part !== '' && part !== '.' && part !== '..')),
       'Dependency directory path is invalid.',
     );
-    const directoryBindingUnique: unknown = !seenDirectories.has(relative);
+    const directoryBindingUnique = !seenDirectories.has(relative);
     assert(directoryBindingUnique, 'Dependency directory binding is duplicated.');
     seenDirectories.add(relative);
 
