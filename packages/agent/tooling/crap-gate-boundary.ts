@@ -15,11 +15,17 @@ import sourceMappingRecordSchema from '../schemas/reviewed-crap-source-mapping-r
 import planRecordSchema from '../schemas/scoped-crap-lineage-plan-record.v1.schema.json' with { type: 'json' };
 import baselineEvidenceSchema from '../schemas/baseline-function-evidence.v1.schema.json' with { type: 'json' };
 import runtimeReferenceSchema from '../schemas/scoped-crap-runtime-reference.v1.schema.json' with { type: 'json' };
+import baselineBudgetSchema from '../schemas/scoped-crap-baseline-function-budget.v1.schema.json' with { type: 'json' };
+import newFunctionBudgetSchema from '../schemas/scoped-crap-new-function-budget.v1.schema.json' with { type: 'json' };
+import removalDispositionSchema from '../schemas/scoped-crap-removal-disposition.v1.schema.json' with { type: 'json' };
+import sourceDispositionSchema from '../schemas/scoped-crap-source-disposition.v1.schema.json' with { type: 'json' };
 
 /**
  * Typed boundary for the CRAP gate artifacts consumed by tooling/crap-gate.ts:
- * the pinned local-only non-applicability receipt, the frozen CRAP budget plan,
- * the reviewed function lineage budget document, and the reviewed row shapes
+ * the pinned local-only non-applicability receipt, the frozen CRAP budget plan
+ * including its row tiers (frozen baseline function budgets, new function
+ * budgets, removal dispositions and reviewed source dispositions), the
+ * reviewed function lineage budget document, and the reviewed row shapes
  * validated inside the scoped proof routes. The owning JSON Schemas keep
  * single ownership of acceptance: each parsed payload is validated here by
  * the compiled validators below, and the gate works with the typed mirrors
@@ -44,7 +50,11 @@ import runtimeReferenceSchema from '../schemas/scoped-crap-runtime-reference.v1.
  * source-mapping trim code tiers, and the cross-role evidence trim and
  * owner-binding/inventory tiers, the baseline evidence safe-integer bound, the
  * CRAP formula check and the historical runtime reference trim/absolute/
- * containment tiers. Rejection messages reproduce the
+ * containment tiers, the frozen baseline budget safe-integer ceilings and
+ * cross-field ceilings comparison and rationale trim, the new-function-budget
+ * and removal-disposition rationale trims, the source-disposition
+ * duplicate-path and rationale trim tiers, and the frozen budget plan row
+ * collection array tiers. Rejection messages reproduce the
  * legacy guard messages exactly, including the plan prerequisite and the
  * current Source bindings check order, so the schema migration is
  * behavior-preserving. The mirrors are maintained by hand and pinned by the
@@ -193,6 +203,43 @@ type ReviewedCrapLineagePlanBudget = {
   readonly [key: string]: CanonicalJsonValue | undefined;
 };
 
+/**
+ * Field-tier mirror of the staged frozen baseline function budget guard
+ * tiers: the guarded fields of a baseline_functions row. Additional
+ * properties stay allowed because the legacy guard never counted own keys and
+ * preserved them by spread.
+ */
+interface BaselineFunctionBudgetRow {
+  readonly identity: string;
+  readonly current_identity: string;
+  readonly baseline_complexity: number;
+  readonly baseline_coverage: number;
+  readonly baseline_crap: number;
+  readonly max_complexity: number;
+  readonly max_crap: number;
+  readonly rationale: string;
+}
+
+/** Field-tier mirror of the staged new function budget guard tiers. */
+interface NewFunctionBudgetRow {
+  readonly identity: string;
+  readonly max_complexity: number;
+  readonly max_crap: number;
+  readonly rationale: string;
+}
+
+/** Field-tier mirror of the removed function disposition guard tier. */
+interface RemovalDispositionRow {
+  readonly identity: string;
+  readonly rationale: string;
+}
+
+/** Field-tier mirror of the reviewed source disposition guard tier. */
+interface SourceDispositionRow {
+  readonly path: string;
+  readonly rationale: string;
+}
+
 interface CrapGateBoundaryValidators {
   readonly receipt: ValidateFunction<FsSafeApplicabilityReceipt>;
   readonly planIdentity: ValidateFunction<CrapBudgetPlan>;
@@ -212,6 +259,18 @@ interface CrapGateBoundaryValidators {
   readonly evidenceFunctions: ValidateFunction<readonly unknown[]>;
   readonly evidenceRow: ValidateFunction<BaselineEvidenceRowMirror>;
   readonly runtimeReference: ValidateFunction<string>;
+  readonly baselineBudgetRows: ValidateFunction<readonly unknown[]>;
+  readonly baselineBudgetCorrespondence: ValidateFunction<BaselineFunctionBudgetRow>;
+  readonly baselineBudgetMeasurements: ValidateFunction<BaselineFunctionBudgetRow>;
+  readonly baselineBudgetCeilings: ValidateFunction<BaselineFunctionBudgetRow>;
+  readonly baselineBudgetRationale: ValidateFunction<BaselineFunctionBudgetRow>;
+  readonly newBudgetRows: ValidateFunction<readonly unknown[]>;
+  readonly newBudgetIdentity: ValidateFunction<NewFunctionBudgetRow>;
+  readonly newBudgetCeilings: ValidateFunction<NewFunctionBudgetRow>;
+  readonly newBudgetRationale: ValidateFunction<NewFunctionBudgetRow>;
+  readonly removalDispositionRows: ValidateFunction<readonly unknown[]>;
+  readonly removalDispositionRecord: ValidateFunction<RemovalDispositionRow>;
+  readonly sourceDispositionRecord: ValidateFunction<SourceDispositionRow>;
 }
 
 let validators: CrapGateBoundaryValidators | undefined;
@@ -238,6 +297,18 @@ function compileValidators(): CrapGateBoundaryValidators {
     evidenceFunctions: ajv.compile<readonly unknown[]>(baselineEvidenceSchema.$defs.functions),
     evidenceRow: ajv.compile<BaselineEvidenceRowMirror>(baselineEvidenceSchema.$defs.row),
     runtimeReference: ajv.compile<string>(runtimeReferenceSchema),
+    baselineBudgetRows: ajv.compile<readonly unknown[]>(baselineBudgetSchema.$defs.rows),
+    baselineBudgetCorrespondence: ajv.compile<BaselineFunctionBudgetRow>(baselineBudgetSchema.$defs.correspondence),
+    baselineBudgetMeasurements: ajv.compile<BaselineFunctionBudgetRow>(baselineBudgetSchema.$defs.measurements),
+    baselineBudgetCeilings: ajv.compile<BaselineFunctionBudgetRow>(baselineBudgetSchema.$defs.ceilings),
+    baselineBudgetRationale: ajv.compile<BaselineFunctionBudgetRow>(baselineBudgetSchema.$defs.rationale),
+    newBudgetRows: ajv.compile<readonly unknown[]>(newFunctionBudgetSchema.$defs.rows),
+    newBudgetIdentity: ajv.compile<NewFunctionBudgetRow>(newFunctionBudgetSchema.$defs.identity),
+    newBudgetCeilings: ajv.compile<NewFunctionBudgetRow>(newFunctionBudgetSchema.$defs.ceilings),
+    newBudgetRationale: ajv.compile<NewFunctionBudgetRow>(newFunctionBudgetSchema.$defs.rationale),
+    removalDispositionRows: ajv.compile<readonly unknown[]>(removalDispositionSchema.$defs.rows),
+    removalDispositionRecord: ajv.compile<RemovalDispositionRow>(removalDispositionSchema.$defs.record),
+    sourceDispositionRecord: ajv.compile<SourceDispositionRow>(sourceDispositionSchema.$defs.record),
   });
 
   return validators;
@@ -525,6 +596,115 @@ export function parseHistoricalRuntimeReference(value: unknown): string | undefi
   if (!runtimeReference(value)) throw new Error('Historical baseline runtime reference is invalid.');
 
   return value;
+}
+
+/** Frozen baseline functions collection tier; the legacy guard threw one fixed message. */
+export function assertFrozenBaselineFunctions(value: unknown): asserts value is readonly unknown[] {
+  const { baselineBudgetRows } = compileValidators();
+
+  if (!baselineBudgetRows(value)) throw new Error('Frozen baseline functions are missing.');
+}
+
+/**
+ * Staged schema-owned tiers of a frozen baseline function budget row in the
+ * legacy guard order: correspondence, measurements, ceilings, rationale.
+ * Each stage keeps the legacy fixed message. Code mirrors with the same
+ * messages: the safe-integer ceiling on baseline_complexity (measurements
+ * stage), the safe-integer ceilings on max_complexity/max_crap and the
+ * cross-field ceilings <= measurements comparison (ceilings stage), and the
+ * rationale trim length (>= 8 UTF-16 code units, rationale stage). Finiteness
+ * relies on the JSON.parse payload tier as documented in the schema. The CRAP
+ * formula check remains a code mirror in the gate with its own fixed message.
+ */
+export function assertBaselineFunctionBudgetRow(value: unknown): asserts value is BaselineFunctionBudgetRow {
+  const { baselineBudgetCorrespondence, baselineBudgetMeasurements, baselineBudgetCeilings, baselineBudgetRationale } =
+    compileValidators();
+
+  if (!baselineBudgetCorrespondence(value)) throw new Error('Baseline-to-current function correspondence is missing.');
+
+  if (!baselineBudgetMeasurements(value)) throw new Error('Baseline function evidence is malformed.');
+
+  if (!Number.isSafeInteger(value.baseline_complexity)) throw new Error('Baseline function evidence is malformed.');
+
+  if (!baselineBudgetCeilings(value)) throw new Error('Baseline function ceilings exceed frozen evidence.');
+
+  if (!Number.isSafeInteger(value.max_complexity) || !Number.isSafeInteger(value.max_crap))
+    throw new Error('Baseline function ceilings exceed frozen evidence.');
+
+  if (value.max_complexity > value.baseline_complexity || value.max_crap > value.baseline_crap)
+    throw new Error('Baseline function ceilings exceed frozen evidence.');
+
+  if (!baselineBudgetRationale(value)) throw new Error('Baseline function rationale is missing.');
+
+  if (value.rationale.trim().length < 8) throw new Error('Baseline function rationale is missing.');
+}
+
+/** New function budgets collection tier; the legacy guard threw one fixed message. */
+export function assertNewFunctionBudgets(value: unknown): asserts value is readonly unknown[] {
+  const { newBudgetRows } = compileValidators();
+
+  if (!newBudgetRows(value)) throw new Error('New function budgets are missing.');
+}
+
+/**
+ * Staged schema-owned tiers of a new function budget row in the legacy guard
+ * order: identity, ceilings, rationale. Each stage keeps the legacy fixed
+ * message. The ceilings tier is fully schema-expressible (an integer within
+ * [1, 10] is always a positive safe integer), so no code mirror is needed
+ * there; the rationale trim length (>= 8 UTF-16 code units) remains a code
+ * mirror with the same fixed message.
+ */
+export function assertNewFunctionBudgetRow(value: unknown): asserts value is NewFunctionBudgetRow {
+  const { newBudgetIdentity, newBudgetCeilings, newBudgetRationale } = compileValidators();
+
+  if (!newBudgetIdentity(value)) throw new Error('New function budget identity is malformed.');
+
+  if (!newBudgetCeilings(value))
+    throw new Error('New function budget is missing or exceeds the authorized ceiling of 10.');
+
+  if (!newBudgetRationale(value)) throw new Error('New function budget rationale is missing.');
+
+  if (value.rationale.trim().length < 8) throw new Error('New function budget rationale is missing.');
+}
+
+/** Removed function dispositions collection tier; the legacy guard threw one fixed message. */
+export function assertRemovedFunctionDispositions(value: unknown): asserts value is readonly unknown[] {
+  const { removalDispositionRows } = compileValidators();
+
+  if (!removalDispositionRows(value)) throw new Error('Removed function dispositions are missing.');
+}
+
+/**
+ * Schema-owned record tier of a removed function disposition: record-ness
+ * plus identity and rationale strings, with the legacy fixed message. The
+ * rationale trim length (>= 8 UTF-16 code units) remains a code mirror with
+ * the same fixed message because JSON Schema counts code points, not UTF-16
+ * code units.
+ */
+export function assertRemovalDispositionRow(value: unknown): asserts value is RemovalDispositionRow {
+  const { removalDispositionRecord } = compileValidators();
+
+  if (!removalDispositionRecord(value)) throw new Error('Removed function disposition is missing or lacks rationale.');
+
+  if (value.rationale.trim().length < 8) throw new Error('Removed function disposition is missing or lacks rationale.');
+}
+
+/**
+ * Schema-owned record tier of a reviewed source disposition row. The legacy
+ * guard threw one label-interpolated fixed message
+ * ('Invalid <label> source disposition.') for record-ness plus path and
+ * rationale strings, so the boundary builds the label into the rejection. The
+ * duplicate-path check, the rationale trim length (>= 8 UTF-16 code units) and
+ * the array tier message stay code checks in the gate with the same label
+ * message.
+ */
+export function assertScopedCrapSourceDispositionRow(
+  value: unknown,
+  label: string,
+): asserts value is SourceDispositionRow {
+  const { sourceDispositionRecord } = compileValidators();
+
+  if (!sourceDispositionRecord(value)) throw new Error(`Invalid ${label} source disposition.`);
 }
 
 type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
@@ -875,4 +1055,172 @@ type CrapGateRejectedRuntimeReferenceContract = MirrorContract<
   // @ts-expect-error -- schema-required string tier must not admit a number in the mirror
   SchemaRejectedRuntimeReference,
   string
+>;
+
+interface SchemaAcceptedBaselineFunctionBudgetRow {
+  readonly identity: string;
+  readonly current_identity: string;
+  readonly baseline_complexity: number;
+  readonly baseline_coverage: number;
+  readonly baseline_crap: number;
+  readonly max_complexity: number;
+  readonly max_crap: number;
+  readonly rationale: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateBaselineBudgetMirrorContract = MirrorContract<
+  SchemaAcceptedBaselineFunctionBudgetRow,
+  BaselineFunctionBudgetRow
+>;
+
+interface SchemaRejectedBaselineBudgetCorrespondence {
+  readonly identity: number;
+  readonly current_identity: string;
+  readonly baseline_complexity: number;
+  readonly baseline_coverage: number;
+  readonly baseline_crap: number;
+  readonly max_complexity: number;
+  readonly max_crap: number;
+  readonly rationale: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected baseline budget correspondence contract root; consumed by the type system only.
+type CrapGateRejectedBaselineBudgetCorrespondenceContract = MirrorContract<
+  // @ts-expect-error -- schema-required string identity must not admit a number in the mirror
+  SchemaRejectedBaselineBudgetCorrespondence,
+  BaselineFunctionBudgetRow
+>;
+
+interface SchemaRejectedBaselineBudgetMeasurements {
+  readonly identity: string;
+  readonly current_identity: string;
+  readonly baseline_complexity: number;
+  readonly baseline_coverage: string;
+  readonly baseline_crap: number;
+  readonly max_complexity: number;
+  readonly max_crap: number;
+  readonly rationale: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected baseline budget measurements contract root; consumed by the type system only.
+type CrapGateRejectedBaselineBudgetMeasurementsContract = MirrorContract<
+  // @ts-expect-error -- schema-required number coverage fraction must not admit a string in the mirror
+  SchemaRejectedBaselineBudgetMeasurements,
+  BaselineFunctionBudgetRow
+>;
+
+interface SchemaAcceptedNewFunctionBudgetRow {
+  readonly identity: string;
+  readonly max_complexity: number;
+  readonly max_crap: number;
+  readonly rationale: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateNewBudgetMirrorContract = MirrorContract<SchemaAcceptedNewFunctionBudgetRow, NewFunctionBudgetRow>;
+
+interface SchemaRejectedNewBudgetCeilings {
+  readonly identity: string;
+  readonly max_complexity: number;
+  readonly max_crap: string;
+  readonly rationale: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected new budget ceilings contract root; consumed by the type system only.
+type CrapGateRejectedNewBudgetCeilingsContract = MirrorContract<
+  // @ts-expect-error -- schema-required string max_crap tier must not admit a number-string swap in the mirror
+  SchemaRejectedNewBudgetCeilings,
+  NewFunctionBudgetRow
+>;
+
+interface SchemaAcceptedRemovalDispositionRow {
+  readonly identity: string;
+  readonly rationale: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateRemovalDispositionMirrorContract = MirrorContract<
+  SchemaAcceptedRemovalDispositionRow,
+  RemovalDispositionRow
+>;
+
+interface SchemaRejectedRemovalDispositionRecord {
+  readonly identity: string;
+  readonly rationale: number;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected removal disposition contract root; consumed by the type system only.
+type CrapGateRejectedRemovalDispositionContract = MirrorContract<
+  // @ts-expect-error -- schema-required string rationale must not admit a number in the mirror
+  SchemaRejectedRemovalDispositionRecord,
+  RemovalDispositionRow
+>;
+
+interface SchemaAcceptedSourceDispositionRow {
+  readonly path: string;
+  readonly rationale: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateSourceDispositionMirrorContract = MirrorContract<SchemaAcceptedSourceDispositionRow, SourceDispositionRow>;
+
+interface SchemaRejectedSourceDispositionRecord {
+  readonly path: number;
+  readonly rationale: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected source disposition contract root; consumed by the type system only.
+type CrapGateRejectedSourceDispositionContract = MirrorContract<
+  // @ts-expect-error -- schema-required string path must not admit a number in the mirror
+  SchemaRejectedSourceDispositionRecord,
+  SourceDispositionRow
+>;
+
+type SchemaAcceptedFrozenBaselineFunctions = readonly unknown[];
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateFrozenBaselineFunctionsMirrorContract = MirrorContract<
+  SchemaAcceptedFrozenBaselineFunctions,
+  readonly unknown[]
+>;
+
+type SchemaRejectedFrozenBaselineFunctions = string;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected frozen baseline functions contract root; consumed by the type system only.
+type CrapGateRejectedFrozenBaselineFunctionsContract = MirrorContract<
+  // @ts-expect-error -- schema-required array tier must not admit a string in the mirror
+  SchemaRejectedFrozenBaselineFunctions,
+  readonly unknown[]
+>;
+
+type SchemaAcceptedNewFunctionBudgets = readonly unknown[];
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateNewFunctionBudgetsMirrorContract = MirrorContract<SchemaAcceptedNewFunctionBudgets, readonly unknown[]>;
+
+type SchemaRejectedNewFunctionBudgets = string;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected new function budgets contract root; consumed by the type system only.
+type CrapGateRejectedNewFunctionBudgetsContract = MirrorContract<
+  // @ts-expect-error -- schema-required array tier must not admit a string in the mirror
+  SchemaRejectedNewFunctionBudgets,
+  readonly unknown[]
+>;
+
+type SchemaAcceptedRemovedFunctionDispositions = readonly unknown[];
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateRemovedFunctionDispositionsMirrorContract = MirrorContract<
+  SchemaAcceptedRemovedFunctionDispositions,
+  readonly unknown[]
+>;
+
+type SchemaRejectedRemovedFunctionDispositions = string;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected removed function dispositions contract root; consumed by the type system only.
+type CrapGateRejectedRemovedFunctionDispositionsContract = MirrorContract<
+  // @ts-expect-error -- schema-required array tier must not admit a string in the mirror
+  SchemaRejectedRemovedFunctionDispositions,
+  readonly unknown[]
 >;

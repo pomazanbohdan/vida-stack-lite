@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "scoped-crap-removal-disposition.v1.schema.json",
+  "title": "Removed function disposition tiers",
+  "description": "Owner schema for the removed function disposition rows (removed_functions items) validated by checkedRemoval in tooling/crap-gate.ts. The legacy guard threw one fixed message ('Removed function disposition is missing or lacks rationale.') for record-ness plus an identity string and a rationale string; the record $def preserves that tier exactly and the rows $def preserves the collection guard ('Removed function dispositions are missing.'). Additional properties stay allowed because the legacy guard never counted own keys and preserved them by spread. The rationale trim length (>= 8 UTF-16 code units) remains a code mirror in the boundary with the same fixed message because JSON Schema counts code points, not UTF-16 code units.",
+  "$defs": {
+    "rows": { "type": "array" },
+    "record": {
+      "type": "object",
+      "required": ["identity", "rationale"],
+      "properties": {
+        "identity": { "type": "string" },
+        "rationale": { "type": "string" }
+      },
+      "additionalProperties": true
+    }
+  }
+}

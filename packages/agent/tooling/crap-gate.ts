@@ -15,10 +15,16 @@ import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts
 import {
   assertBaselineEvidenceFunctions,
   assertBaselineEvidenceRow,
+  assertBaselineFunctionBudgetRow,
   assertCrossRoleIdentityReuseRecord,
   assertCrapPlanPrerequisites,
+  assertFrozenBaselineFunctions,
   assertFsSafeScopedCrapApplicabilityReceipt,
   assertFrozenLineageRowDraft,
+  assertNewFunctionBudgetRow,
+  assertNewFunctionBudgets,
+  assertRemovalDispositionRow,
+  assertRemovedFunctionDispositions,
   assertReviewedCrapLineagePlanBudget,
   assertReviewedCurrentSourceBindings,
   assertReviewedIdentityReuseRecord,
@@ -27,6 +33,7 @@ import {
   assertReviewedSourcePathArray,
   assertScopedCrapIdentityReuseBindingRecord,
   assertScopedCrapResponsibilityReview,
+  assertScopedCrapSourceDispositionRow,
   lineageReviewEntry,
   parseHistoricalRuntimeReference,
   reviewedCrossRoleIdentityReuseRecords,
@@ -915,14 +922,6 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
   }
 
-  function isCoverageFraction(value: unknown): value is number {
-    return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
-  }
-
-  function isFiniteMetric(value: unknown): value is number {
-    return typeof value === 'number' && Number.isFinite(value);
-  }
-
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- validator entry: the evidence row arrives as unvalidated computed collection data; the owner schema tier and safe-integer mirror validate inside before typed use.
   function checkedEvidenceFunction(value: unknown): BaselineEvidenceRow {
     assertBaselineEvidenceRow(value);
@@ -1109,82 +1108,30 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     return { evidence: checkedEvidenceFunctions(snapshot.functions), publishedFunctions: snapshot.publishedFunctions };
   }
 
-  type BaselineFunctionMeasurements = Pick<
-    BaselineFunctionBudget,
-    'baseline_complexity' | 'baseline_coverage' | 'baseline_crap'
-  >;
-
-  type BaselineFunctionCeilings = Pick<BaselineFunctionBudget, 'max_complexity' | 'max_crap'>;
-
-  function baselineMeasurements(raw: Record<string, unknown>): BaselineFunctionMeasurements | undefined {
-    if (
-      !isPositiveSafeInteger(raw.baseline_complexity) ||
-      !isCoverageFraction(raw.baseline_coverage) ||
-      !isFiniteMetric(raw.baseline_crap) ||
-      raw.baseline_crap < 1
-    )
-      return undefined;
-
-    return {
-      baseline_complexity: raw.baseline_complexity,
-      baseline_coverage: raw.baseline_coverage,
-      baseline_crap: raw.baseline_crap,
-    };
-  }
-
-  function baselineCeilings(
-    raw: Record<string, unknown>,
-    measurements: BaselineFunctionMeasurements,
-  ): BaselineFunctionCeilings | undefined {
-    if (
-      !isPositiveSafeInteger(raw.max_complexity) ||
-      !isPositiveSafeInteger(raw.max_crap) ||
-      raw.max_complexity > measurements.baseline_complexity ||
-      raw.max_crap > measurements.baseline_crap
-    )
-      return undefined;
-
-    return { max_complexity: raw.max_complexity, max_crap: raw.max_crap };
-  }
-
-  function hasFunctionCorrespondence(
-    raw: unknown,
-  ): raw is Record<string, unknown> & { identity: string; current_identity: string } {
-    return isRecord(raw) && typeof raw.identity === 'string' && typeof raw.current_identity === 'string';
-  }
-
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- validator entry: the baseline budget row arrives as unvalidated plan data; the owner schema tiers and code mirrors validate inside before typed use.
   function checkedBaselineBudget(raw: unknown): BaselineFunctionBudget {
-    if (!hasFunctionCorrespondence(raw)) throw new Error('Baseline-to-current function correspondence is missing.');
+    assertBaselineFunctionBudgetRow(raw);
+    const formula = raw.baseline_complexity ** 2 * (1 - raw.baseline_coverage) ** 3 + raw.baseline_complexity;
 
-    const measurements = baselineMeasurements(raw);
-
-    if (!measurements) throw new Error('Baseline function evidence is malformed.');
-    const ceilings = baselineCeilings(raw, measurements);
-
-    if (!ceilings) throw new Error('Baseline function ceilings exceed frozen evidence.');
-
-    if (typeof raw.rationale !== 'string' || raw.rationale.trim().length < 8)
-      throw new Error('Baseline function rationale is missing.');
-
-    const formula =
-      measurements.baseline_complexity ** 2 * (1 - measurements.baseline_coverage) ** 3 +
-      measurements.baseline_complexity;
-
-    if (Math.abs(measurements.baseline_crap - formula) > 1e-9)
+    if (Math.abs(raw.baseline_crap - formula) > 1e-9)
       throw new Error('Baseline CRAP does not match its frozen complexity and coverage evidence.');
 
     return {
       ...raw,
       identity: raw.identity,
       current_identity: raw.current_identity,
-      ...measurements,
-      ...ceilings,
+      baseline_complexity: raw.baseline_complexity,
+      baseline_coverage: raw.baseline_coverage,
+      baseline_crap: raw.baseline_crap,
+      max_complexity: raw.max_complexity,
+      max_crap: raw.max_crap,
       rationale: raw.rationale,
     };
   }
 
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- validator entry: the frozen baseline collection arrives as unvalidated plan data; the array tier validates inside before typed use.
   function checkedBaselineFunctions(values: unknown): Map<string, BaselineFunctionBudget> {
-    if (!Array.isArray(values)) throw new Error('Frozen baseline functions are missing.');
+    assertFrozenBaselineFunctions(values);
 
     const functions: Map<string, BaselineFunctionBudget> = new Map();
 
@@ -1225,20 +1172,9 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     }
   }
 
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- validator entry: the new function budget row arrives as unvalidated plan data; the owner schema tiers and code mirror validate inside before typed use.
   function checkedNewFunction(raw: unknown): NewFunctionBudget {
-    if (!isRecord(raw) || typeof raw.identity !== 'string')
-      throw new Error('New function budget identity is malformed.');
-
-    if (
-      !isPositiveSafeInteger(raw.max_complexity) ||
-      !isPositiveSafeInteger(raw.max_crap) ||
-      raw.max_complexity > 10 ||
-      raw.max_crap > 10
-    )
-      throw new Error('New function budget is missing or exceeds the authorized ceiling of 10.');
-
-    if (typeof raw.rationale !== 'string' || raw.rationale.trim().length < 8)
-      throw new Error('New function budget rationale is missing.');
+    assertNewFunctionBudgetRow(raw);
 
     return {
       ...raw,
@@ -1249,8 +1185,9 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     };
   }
 
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- validator entry: the new function budget collection arrives as unvalidated plan data; the array tier validates inside before typed use.
   function checkedNewFunctions(values: unknown): Map<string, NewFunctionBudget> {
-    if (!Array.isArray(values)) throw new Error('New function budgets are missing.');
+    assertNewFunctionBudgets(values);
 
     const functions: Map<string, NewFunctionBudget> = new Map();
 
@@ -1264,20 +1201,16 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     return functions;
   }
 
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- validator entry: the removal disposition row arrives as unvalidated plan data; the owner schema tier and code mirror validate inside before typed use.
   function checkedRemoval(raw: unknown): RemovalDisposition {
-    if (
-      !isRecord(raw) ||
-      typeof raw.identity !== 'string' ||
-      typeof raw.rationale !== 'string' ||
-      raw.rationale.trim().length < 8
-    )
-      throw new Error('Removed function disposition is missing or lacks rationale.');
+    assertRemovalDispositionRow(raw);
 
     return { ...raw, identity: raw.identity, rationale: raw.rationale };
   }
 
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- validator entry: the removal disposition collection arrives as unvalidated plan data; the array tier validates inside before typed use.
   function checkedRemovals(values: unknown): Map<string, RemovalDisposition> {
-    if (!Array.isArray(values)) throw new Error('Removed function dispositions are missing.');
+    assertRemovedFunctionDispositions(values);
 
     const removals: Map<string, RemovalDisposition> = new Map();
 
@@ -1291,14 +1224,14 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     return removals;
   }
 
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- validator entry: the source disposition collection arrives as unvalidated plan data; the owner schema tier and label code mirrors validate inside before typed use.
   function checkedSourceEntries(values: unknown, label: string): Map<string, string> {
     if (!Array.isArray(values)) throw new Error(`Invalid ${label} source dispositions.`);
 
     const entries: Map<string, string> = new Map();
 
     for (const raw of values) {
-      if (!isRecord(raw) || typeof raw.path !== 'string' || typeof raw.rationale !== 'string')
-        throw new Error(`Invalid ${label} source disposition.`);
+      assertScopedCrapSourceDispositionRow(raw, label);
 
       if (entries.has(raw.path) || raw.rationale.trim().length < 8)
         throw new Error(`Invalid ${label} source disposition.`);

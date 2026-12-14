@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "scoped-crap-source-disposition.v1.schema.json",
+  "title": "Source disposition row tier",
+  "description": "Owner schema for the reviewed source disposition rows (new_sources and removed_sources items) validated by checkedSourceEntries in tooling/crap-gate.ts. The legacy guard threw one label-interpolated fixed message ('Invalid <label> source disposition.') for record-ness plus a path string and a rationale string, then reused the same message for duplicate paths and a rationale trim below 8; the record $def preserves the row tier and the boundary builds the label into the rejection message. Additional properties stay allowed because the legacy guard never counted own keys. The duplicate-path check, the rationale trim length (>= 8 UTF-16 code units) and the array tier message ('Invalid <label> source dispositions.') remain code checks in the gate with the same label message because the entries map, trim semantics and label interpolation are not schema-expressible.",
+  "$defs": {
+    "record": {
+      "type": "object",
+      "required": ["path", "rationale"],
+      "properties": {
+        "path": { "type": "string" },
+        "rationale": { "type": "string" }
+      },
+      "additionalProperties": true
+    }
+  }
+}

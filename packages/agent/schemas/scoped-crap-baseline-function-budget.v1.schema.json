@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "scoped-crap-baseline-function-budget.v1.schema.json",
+  "title": "Frozen baseline function budget tiers",
+  "description": "Owner schema for the frozen baseline function budget rows (baseline_functions items) validated by checkedBaselineBudget in tooling/crap-gate.ts. The legacy guard checked each row in staged tiers, each with its own fixed message: correspondence (record plus identity and current_identity strings, 'Baseline-to-current function correspondence is missing.'), measurements (a positive baseline complexity integer, a coverage fraction within [0, 1] and a CRAP metric >= 1, 'Baseline function evidence is malformed.'), ceilings (positive max_complexity and max_crap integers, 'Baseline function ceilings exceed frozen evidence.') and rationale (a rationale string, 'Baseline function rationale is missing.'). The array tier preserves the collection guard ('Frozen baseline functions are missing.'). The $defs preserve those tiers exactly; additional properties stay allowed because the legacy guard never counted own keys and preserved them by spread. Finiteness relies on the JSON.parse payload tier (JSON admits no Infinity or NaN), matching the baseline evidence row schema precedent. The safe-integer upper bounds (JSON Schema admits integers beyond 2^53-1), the cross-field ceilings <= measurements comparison and the rationale trim length (>= 8 UTF-16 code units) remain code mirrors in the boundary with the same fixed messages, and the CRAP formula check remains a code mirror in the gate with its own fixed message.",
+  "$defs": {
+    "rows": { "type": "array" },
+    "correspondence": {
+      "type": "object",
+      "required": ["identity", "current_identity"],
+      "properties": {
+        "identity": { "type": "string" },
+        "current_identity": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "measurements": {
+      "type": "object",
+      "required": ["baseline_complexity", "baseline_coverage", "baseline_crap"],
+      "properties": {
+        "baseline_complexity": { "type": "integer", "minimum": 1 },
+        "baseline_coverage": { "type": "number", "minimum": 0, "maximum": 1 },
+        "baseline_crap": { "type": "number", "minimum": 1 }
+      },
+      "additionalProperties": true
+    },
+    "ceilings": {
+      "type": "object",
+      "required": ["max_complexity", "max_crap"],
+      "properties": {
+        "max_complexity": { "type": "integer", "minimum": 1 },
+        "max_crap": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": true
+    },
+    "rationale": {
+      "type": "object",
+      "required": ["rationale"],
+      "properties": {
+        "rationale": { "type": "string" }
+      },
+      "additionalProperties": true
+    }
+  }
+}

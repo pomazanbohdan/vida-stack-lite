@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "scoped-crap-new-function-budget.v1.schema.json",
+  "title": "New function budget tiers",
+  "description": "Owner schema for the new function budget rows (new_functions items) validated by checkedNewFunction in tooling/crap-gate.ts. The legacy guard checked each row in staged tiers, each with its own fixed message: identity (record plus an identity string, 'New function budget identity is malformed.'), ceilings (positive max_complexity and max_crap integers within the authorized ceiling of 10, 'New function budget is missing or exceeds the authorized ceiling of 10.') and rationale (a rationale string, 'New function budget rationale is missing.'). The array tier preserves the collection guard ('New function budgets are missing.'). The ceilings tier is fully schema-expressible: an integer within [1, 10] is always a positive safe integer, so no code mirror is needed there. The rationale trim length (>= 8 UTF-16 code units) remains a code mirror in the boundary with the same fixed message because JSON Schema counts code points, not UTF-16 code units. Additional properties stay allowed because the legacy guard never counted own keys and preserved them by spread.",
+  "$defs": {
+    "rows": { "type": "array" },
+    "identity": {
+      "type": "object",
+      "required": ["identity"],
+      "properties": {
+        "identity": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "ceilings": {
+      "type": "object",
+      "required": ["max_complexity", "max_crap"],
+      "properties": {
+        "max_complexity": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "max_crap": { "type": "integer", "minimum": 1, "maximum": 10 }
+      },
+      "additionalProperties": true
+    },
+    "rationale": {
+      "type": "object",
+      "required": ["rationale"],
+      "properties": {
+        "rationale": { "type": "string" }
+      },
+      "additionalProperties": true
+    }
+  }
+}
