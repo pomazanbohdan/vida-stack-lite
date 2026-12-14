@@ -12,15 +12,17 @@ import {
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import { coordinationLedgerDigest } from '../contracts/envelopes.js';
+import type { HostStateStore } from '../host-state.js';
 import type {
-  DeliveredWorkContinuationReceipt,
   HostStateSnapshot,
-  HostStateStore,
   WorkIdentity,
   WorkState,
   InitialSourceBindingCheckpoint,
-} from '../host-state.js';
-import { completedSourceJournalObservationMatches } from '../host-state.js';
+} from '../host-state-types.js';
+import {
+  completedSourceJournalObservationMatches,
+  type DeliveredWorkContinuationReceipt,
+} from './mastra-session-ledger.js';
 import {
   projectQualifiedRuntimeCodeAncestor,
   type QualifiedRuntimeCodeContinuationReceipt,
