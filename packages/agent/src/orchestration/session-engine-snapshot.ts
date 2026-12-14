@@ -4,7 +4,7 @@ import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { AgentRuntimeConfig, WorkItemSelection } from '../config/runtime-config.js';
-import type { HostStateSnapshot, WorkState } from '../host-state.js';
+import type { HostStateSnapshot, WorkState } from '../host-state-types.js';
 import { runtimeConfigDigest } from '../config/runtime-config.js';
 import {
   finishWorkspaceDatabaseClose,
