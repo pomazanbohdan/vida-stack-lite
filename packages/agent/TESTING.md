@@ -4649,3 +4649,31 @@ A true failure fails standalone on the same commit in both checkouts, or fails
 only here with a changed-input explanation. Record actual outcomes including
 failures and unknown results; never retry a possibly completed side effect
 until an observed terminal result permits it.
+
+### Standard delegate task template
+
+Coordinator dispatches use this shape (adopted from the 2026-12-14 efficiency
+audit of the anti-slop campaign; small file-bounded pilots, probe budgets,
+first-edit deadlines, baseline gates):
+
+```text
+Repo/worktree/revision: <...>
+Owned files/scope: <...>; read-only boundaries: <...>
+Goal + acceptance: <observable result>
+Existence check first: if the assigned scope is already satisfied/minimal,
+  STOP with symbol/path evidence instead of editing (zero-edit done)
+Baseline: run <named focused suite> via test:targeted; STOP/report if red
+Setup once: bun run setup:delegate [--source <checkout>] [--with-dist only if required]
+Probe budget: <=<N> cases / <minutes>; report method and result
+First edit by <minutes>; otherwise STOP with blocker/evidence
+Implement only owned scope; preserve messages, order, and behavior
+Run bun run check:fast + named targeted suite(s) only
+No full suite / typecheck:pinned / verify in delegate worktree
+Report changed files, diff summary, deviations, STOPs
+Report each command, exit, duration, and test counts
+Coordinator owns broad validation and commit
+```
+
+Keep the correctness gates this template protects: baseline comparison,
+legacy behavior/message order, fail-closed gates, coordinator broad
+validation. Speed must not trade them away.
