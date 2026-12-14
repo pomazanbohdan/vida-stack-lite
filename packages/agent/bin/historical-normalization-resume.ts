@@ -9,6 +9,7 @@ import type { AgentRuntimeConfig } from '../src/config/runtime-config.ts';
 import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import type { HostStateSnapshot, WorkIdentity, WorkState } from '../src/host-state.ts';
 import type { ObservedResearchRecordPlan } from '../src/research-decision.ts';
+import { isRecord } from './run-request-fields.ts';
 
 const OPERATION = 'historical-normalization-resume';
 
@@ -78,7 +79,7 @@ function repositoryRelative(value: string): value is string {
 
 /** @param {unknown} value */
 function isInspectionRecord(value: unknown): value is ResumeInspection {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return isRecord(value);
 }
 
 /** @param {Record<string, unknown>} value */

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type RecordValue = Record<string, unknown>;
 
@@ -21,8 +22,7 @@ const methods = new Set([
 
 const sha256 = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
 
-const record = (value: unknown): value is RecordValue =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
+const record = (value: unknown): value is RecordValue => isRecord(value);
 
 const text = (value: unknown): value is string => typeof value === 'string';
 const digest = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);

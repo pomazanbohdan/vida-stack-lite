@@ -9400,7 +9400,7 @@ test('target-indexed staging rejects a different version or Source before reserv
     try {
       const selected = await targetCandidateFixture(value.root, 'bun-linux-x64');
       const record: unknown = JSON.parse(read(value.root, selected.candidatePath).toString('utf8'));
-      assert.ok(typeof record === 'object' && record !== null && !Array.isArray(record));
+      assert.ok(isFixtureRecord(record));
       const changed = { ...record, [mismatch]: mismatch === 'version' ? '0.1.3' : 'f'.repeat(64) };
       write(value.root, selected.candidatePath, changed);
       const original = read(value.root, folder + '/release.json');
@@ -9992,7 +9992,7 @@ async function formationPairCase(
   try {
     if (caseName === 'integration') rmSync(path.join(value.root, '.agent'), { recursive: true });
     const originalManifest: unknown = JSON.parse(read(value.root, 'packages/agent/package.json').toString('utf8'));
-    assert.ok(typeof originalManifest === 'object' && originalManifest !== null && !Array.isArray(originalManifest));
+    assert.ok(isFixtureRecord(originalManifest));
     const sourceRoot = path.resolve(import.meta.dir, '../../..');
     const maintainedManifest: unknown = JSON.parse(read(sourceRoot, 'packages/agent/package.json').toString('utf8'));
     assert.ok(
@@ -10194,7 +10194,7 @@ async function formationPairCase(
       const deniedJournal = read(value.root, releaseFolder + '/release.json');
       assert.deepEqual(deniedJournal, beforeDeniedInstall);
       const denied: unknown = JSON.parse(deniedJournal.toString('utf8'));
-      assert.ok(typeof denied === 'object' && denied !== null && !Array.isArray(denied));
+      assert.ok(isFixtureRecord(denied));
 
       if (!isFixtureRecord(denied)) throw new Error('denied release journal must be an object');
       assert.notEqual(denied.install_started, true);
@@ -10401,7 +10401,7 @@ async function formationPairCase(
           observe: async (input) => {
             const observed = await failed.observe(input);
             const parsed: unknown = JSON.parse(observed.result_bytes.toString('utf8'));
-            assert.ok(typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed));
+            assert.ok(isFixtureRecord(parsed));
 
             return {
               ...observed,

@@ -82,7 +82,7 @@ function record(root: string, file: string) {
 }
 
 function isCanonicalRecord(value: unknown, bytes: Buffer): value is JsonRecord {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) && bytes.equals(encoded(value));
+  return isRecord(value) && bytes.equals(encoded(value));
 }
 
 function isBabelNode(value: unknown): value is BabelNode {

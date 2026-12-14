@@ -16,6 +16,7 @@ import { pathToFileURL } from 'node:url';
 import { test } from 'bun:test';
 import { expectReturned } from './helpers/expect-rejection.ts';
 import { isUnknownSynchronousChild } from './helpers/synchronous-child-outcome.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 // TEST SETUP ONLY: preserve fixture/cache outputs. No install, Runtime acceptance,
 // native action or measured speed improvement is asserted by these regressions.
@@ -45,7 +46,7 @@ const invocationRoot = mkdtempSync(path.join(scratch, 'invocations-'));
 type BunCacheApi = Pick<typeof import('../bin/bun.ts'), 'pinnedEnvironment' | 'readPin' | 'runPinnedBun'>;
 
 function isUnknownObject(value: unknown): value is object {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return isRecord(value);
 }
 
 function ownStringProperty(value: unknown, key: string): string | undefined {
@@ -528,7 +529,7 @@ test('actual Bun wrapper routes embedded markers to the selected root and cache 
   assert.ok(typeof result.stdout === 'string');
   assert.ok(result.stdout.endsWith('\n'), 'embedded child must complete its JSON output line');
   const child: unknown = JSON.parse(result.stdout.slice(0, -1));
-  assert.ok(typeof child === 'object' && child !== null && !Array.isArray(child));
+  assert.ok(isRecord(child));
 
   if (!isUnknownObject(child)) throw new Error('embedded child output must be an object');
   assert.equal(ownStringProperty(child, 'runtime'), pin);

@@ -22,6 +22,7 @@ import {
   lifecyclePreparationObservationSchema,
 } from '../src/orchestration/final-assurance.ts';
 import { configuredTestContext } from './configured-context.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type MutablePreflightInput = { -readonly [K in keyof SourceWritePreflightInput]: SourceWritePreflightInput[K] };
 
@@ -58,7 +59,7 @@ function setProperty<Target extends object>(target: Target, key: string, value: 
 type FixtureJsonRecord = Record<string, unknown>;
 
 function isFixtureJsonRecord(value: unknown): value is FixtureJsonRecord {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return isRecord(value);
 }
 
 function record(value: unknown, label: string): FixtureJsonRecord {
@@ -652,7 +653,7 @@ function replacePreparationRecord(
 
   if (!entry) throw new Error(`preparation record ${kind} is missing`);
   const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(entry.bytes));
-  assert.ok(parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed));
+  assert.ok(isRecord(parsed));
   const preparation = record(parsed, `preparation record ${kind}`);
   change(preparation);
   const serialized = JSON.stringify(preparation);

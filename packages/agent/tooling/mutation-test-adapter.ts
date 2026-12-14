@@ -17,6 +17,7 @@ import {
   it as bunIt,
   test as bunTest,
 } from 'bun:test';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type AssertionSource = 'bun-expect' | 'node-assert';
 
@@ -658,7 +659,7 @@ function findLastCallable(args: unknown[]): CallableBinding | undefined {
 }
 
 function isObjectRow(value: unknown): value is object {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return isRecord(value);
 }
 
 function isUnknownArray(value: unknown): value is unknown[] {

@@ -14,6 +14,7 @@ import {
 } from './runtime-config.js';
 import type { ProductDefinition, ProductModelDefinition } from './product-model.js';
 import { canonicalJsonDigest, freezeJsonValue } from '../contracts/public-ingress.js';
+import { isRecord } from '../contracts/forward-controller-values.js';
 
 export const pathProfileGap = 'GAP-RTNEW-PATH-PROFILE-001' as const;
 
@@ -477,7 +478,7 @@ export function issueTestTrustedPathProfileOverride(input: unknown): TestTrusted
 }
 
 function objectLike(value: unknown): value is PathProfileOverridePayload {
-  return all(typeof value === 'object', value !== null, !Array.isArray(value));
+  return isRecord(value);
 }
 
 function isPathProfileKey(value: string): value is PathProfileKey {

@@ -296,9 +296,7 @@ type RecoveryJournalState = {
 };
 
 function isUnknownRecordArray(value: unknown): value is Record<string, unknown>[] {
-  return (
-    Array.isArray(value) && value.every((item) => typeof item === 'object' && item !== null && !Array.isArray(item))
-  );
+  return Array.isArray(value) && value.every((item) => isJournalRecord(item));
 }
 
 function isRecoveryJournalState(value: unknown): value is RecoveryJournalState {
@@ -308,7 +306,7 @@ function isRecoveryJournalState(value: unknown): value is RecoveryJournalState {
     !Array.isArray(value) &&
     'items' in value &&
     Array.isArray(value.items) &&
-    value.items.every((item) => typeof item === 'object' && item !== null && !Array.isArray(item)) &&
+    value.items.every((item) => isJournalRecord(item)) &&
     'completed' in value &&
     Array.isArray(value.completed) &&
     value.completed.every(

@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.js';
+import { isRecord } from '../src/contracts/forward-controller-values.js';
 
 export const installerProtectedFiles = Object.freeze<readonly ['package.json', ...string[]]>([
   'package.json',
@@ -267,7 +268,7 @@ function isInventoryManifest(value: unknown): value is InventoryManifest {
     value !== null &&
     'files' in value &&
     Array.isArray(value.files) &&
-    (!('bin' in value) || (value.bin !== null && typeof value.bin === 'object' && !Array.isArray(value.bin)))
+    (!('bin' in value) || isRecord(value.bin))
   );
 }
 

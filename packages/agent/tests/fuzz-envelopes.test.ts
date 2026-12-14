@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { assertProperty } from './helpers/assert-property.js';
 import { outcome, parameters, unknownValue } from './helpers/fuzz-boundary.ts';
 import type { RuntimeEnvelopeRevisionBinding } from '../src/contracts/envelopes.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 const requireEnvelopes = createRequire(import.meta.url);
 
@@ -50,7 +51,7 @@ describe('deterministic envelope fuzz boundaries', () => {
         const result = outcome(() => validateRuntimeEnvelope(value));
 
         if (result.returned) {
-          assert.ok(result.value !== null && typeof result.value === 'object' && !Array.isArray(result.value));
+          assert.ok(isRecord(result.value));
           const returned = result.value;
           assert.equal(returned.schema, 'RuntimeEnvelope/v1');
           assert.equal(typeof returned.kind, 'string');
@@ -76,7 +77,7 @@ describe('deterministic envelope fuzz boundaries', () => {
         const result = outcome(() => consumeRuntimeEnvelope(value, effectiveBinding));
 
         if (result.returned) {
-          assert.ok(result.value !== null && typeof result.value === 'object' && !Array.isArray(result.value));
+          assert.ok(isRecord(result.value));
           assert.ok(isRevisionBinding(binding));
           const returned = result.value;
           assert.equal(returned.schema, 'RuntimeEnvelope/v1');

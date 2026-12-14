@@ -184,7 +184,7 @@ export interface ConsumerProjectMoveInventory {
 type FrozenMove = NonNullable<ConsumerConfigurationOperation['relocation']>['inventory'][number];
 
 function isIdentityRecord(value: unknown): value is { dev?: unknown; ino?: unknown; birthtime_ns?: unknown } {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return isPolicyRecord(value);
 }
 
 function inventoryDevice(identity: string): string {

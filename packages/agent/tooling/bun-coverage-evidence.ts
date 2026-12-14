@@ -20,6 +20,7 @@ import {
   parsePublishedGitBatch,
   publishedFixtureIdentity,
 } from './published-coverage-inputs.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 export type InputDigest = { path: string; sha256: string };
 
@@ -584,10 +585,7 @@ function publishedManifest(bytes: Buffer): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error('Published baseline package manifest is malformed.');
 
-  const scripts =
-    'scripts' in value && typeof value.scripts === 'object' && value.scripts !== null && !Array.isArray(value.scripts)
-      ? value.scripts
-      : undefined;
+  const scripts = 'scripts' in value && isRecord(value.scripts) ? value.scripts : undefined;
 
   const command = scripts && 'test:coverage:pinned' in scripts ? scripts['test:coverage:pinned'] : undefined;
 
@@ -866,7 +864,7 @@ type FileCoverageData = InstrumentedSourceResult['fileCoverage'];
 type CoverageRecord = Record<string, unknown>;
 
 function isCoverageRecord(value: unknown): value is CoverageRecord {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return isRecord(value);
 }
 
 function ownValue(value: CoverageRecord, key: string): unknown {
