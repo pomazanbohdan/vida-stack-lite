@@ -26,7 +26,9 @@ import {
 import { loadProjectSetContext } from '../src/config/project-context.ts';
 import {
   parseOriginalContextActionBinding,
+  parseRebindSchemaPair,
   parseRuntimeRebindReceipt,
+  parseStoredBase64,
 } from '../src/config/runtime-config-rebind-boundary.ts';
 import { repositoryReadOnlyObservation, requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { HostStateStore } from '../src/host-state.ts';
@@ -636,21 +638,7 @@ const profileYamlByteLimit = 1024 * 1024;
 const stableVersion = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const ajv = new Ajv2020({ strict: true, allErrors: true });
 
-const operationSchemaValue = parseJsonUnknown(
-  readFileSync(new URL('../schemas/config-rebind-operation.v1.schema.json', import.meta.url), 'utf8'),
-);
-
-const sourceCorrectionSchemaValue = parseJsonUnknown(
-  readFileSync(new URL('../schemas/runtime-config-source-correction-repair.v1.schema.json', import.meta.url), 'utf8'),
-);
-
-requireRebind(
-  isPlainRecord(operationSchemaValue) && isPlainRecord(sourceCorrectionSchemaValue),
-  'rebind schemas must be JSON objects',
-);
-
-const operationSchema = operationSchemaValue;
-const sourceCorrectionSchema = sourceCorrectionSchemaValue;
+const { operationSchema, sourceCorrectionSchema } = parseRebindSchemaPair();
 const validateOperation = ajv.compile(/** @type {import('ajv/dist/2020.js').AnySchemaObject} */ (operationSchema));
 
 const deliveryOperationSchema = {
@@ -2608,30 +2596,6 @@ function isReadonlyBookkeepingClaim(
   );
 }
 
-function storedBase64(value: unknown, label: string, maximumBytes: number) {
-  requireRebind(
-    typeof value === 'string' && value.length > 0 && value.length <= Math.ceil((maximumBytes * 4) / 3) + 4,
-    `${label} base64 invalid`,
-  );
-  const bytes = Buffer.from(value, 'base64');
-  requireRebind(bytes.length <= maximumBytes && bytes.toString('base64') === value, `${label} base64 invalid`);
-  let text;
-
-  try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch {
-    requireRebind(false, `${label} is not valid UTF-8`);
-  }
-
-  requireRebind(Buffer.from(text, 'utf8').equals(bytes), `${label} UTF-8 bytes are not canonical`);
-
-  try {
-    return { bytes, value: parseJsonUnknown(text) };
-  } catch {
-    requireRebind(false, `${label} is not JSON`);
-  }
-}
-
 /** Read an immutable terminal synthesis custody receipt without accepting its result. */
 
 function readonlyKnownTerminal(
@@ -2871,8 +2835,8 @@ function readonlyKnownTerminal(
   }
 
   const provenance = receipt.provenance,
-    input = storedBase64(provenance.input_bytes_base64, 'synthesis input', 65536).value,
-    report = storedBase64(provenance.report_bytes_base64, 'synthesis report', 262144).value,
+    input = parseStoredBase64(provenance.input_bytes_base64, 'synthesis input', 65536).value,
+    report = parseStoredBase64(provenance.report_bytes_base64, 'synthesis report', 262144).value,
     summary = typeof body.summary === 'string' ? parseJsonUnknown(body.summary) : null;
 
   requireRebind(isSynthesisInputEvidence(input), 'known terminal synthesis input evidence is invalid');

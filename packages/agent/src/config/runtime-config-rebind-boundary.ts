@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
 import originalContextActionBindingSchema from '../../schemas/original-context-action-binding.v1.schema.json' with { type: 'json' };
@@ -172,4 +173,106 @@ export function parseOriginalContextActionBinding(entry: unknown): OriginalConte
     attempt: entry.attempt,
     context: entry.context,
   };
+}
+
+/**
+ * Typed boundary for the two module-level rebind schema captures and the
+ * stored base64 custody payload consumed by bin/runtime-config-rebind.ts
+ * (anti-slop campaign B-E4c).
+ *
+ * Guard-semantics extraction (B-E4c): the schema pair parses the two existing
+ * owner schemas (`config-rebind-operation.v1` and `runtime-config-source-
+ * correction-repair.v1`) themselves, so no new schema is authored and the
+ * legacy combined plain-record guard stays unsplit with its single byte-exact
+ * message; the resource reads and JSON parse interleaving are preserved in
+ * order. The stored base64 reader parses a shape that has no owner schema at
+ * this site: its two downstream evidence predicates narrow the parsed value
+ * only after both parses, so their guard order and messages stay in the
+ * caller, and the base64 length bound, exact round-trip, byte cap, canonical
+ * UTF-8 decode and JSON-parse guards are not JSON-Schema-expressible, so the
+ * mirror stays in code exactly as the legacy chain wrote it.
+ */
+
+/**
+ * A parsed owner schema document: the arbitrary JSON object Ajv consumes as a
+ * schema. Generic record view without a narrower owner value type; each
+ * consumer casts to `AnySchemaObject` at compile time.
+ */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- generic record view of the parsed owner schema document; Ajv consumes it as a schema at compile time.
+type RebindSchemaDocument = Record<string, unknown>;
+
+/** The two module-level rebind owner schemas, captured as typed records. */
+export interface RebindSchemaPair {
+  readonly operationSchema: RebindSchemaDocument;
+  readonly sourceCorrectionSchema: RebindSchemaDocument;
+}
+
+const REBIND_SCHEMAS_MUST_BE_JSON_OBJECTS = 'vida runtime-config rebind: rebind schemas must be JSON objects';
+
+/**
+ * Capture the two module-level rebind owner schemas exactly as the legacy
+ * boundary did: same resource reads, same JSON parse interleaving, and the
+ * combined plain-record guard as one unsplit byte-exact rejection.
+ */
+export function parseRebindSchemaPair(): RebindSchemaPair {
+  const operationSchemaValue: unknown = JSON.parse(
+    readFileSync(new URL('../../schemas/config-rebind-operation.v1.schema.json', import.meta.url), 'utf8'),
+  );
+
+  const sourceCorrectionSchemaValue: unknown = JSON.parse(
+    readFileSync(
+      new URL('../../schemas/runtime-config-source-correction-repair.v1.schema.json', import.meta.url),
+      'utf8',
+    ),
+  );
+
+  if (!(isPlainRecord(operationSchemaValue) && isPlainRecord(sourceCorrectionSchemaValue)))
+    throw new Error(REBIND_SCHEMAS_MUST_BE_JSON_OBJECTS);
+
+  return { operationSchema: operationSchemaValue, sourceCorrectionSchema: sourceCorrectionSchemaValue };
+}
+
+/** One stored base64 custody payload: the decoded bytes plus their parsed JSON value. */
+export interface StoredBase64Parse {
+  readonly bytes: Buffer;
+  readonly value: unknown;
+}
+
+/**
+ * Parse one stored base64 custody payload exactly as the legacy chain did:
+ * non-empty string within the base64 length bound, exact base64 round-trip
+ * within the byte cap, fatal canonical UTF-8 decode, and JSON parse, throwing
+ * the same label-parameterised message on each rejection. The parsed value
+ * stays unknown because no owner schema owns the shape at this site; the
+ * caller's evidence predicates narrow it after both parses.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the stored payload arrives from custody receipts as unvalidated data; the guard chain below validates it before the parsed value leaves this parser.
+export function parseStoredBase64(value: unknown, label: string, maximumBytes: number): StoredBase64Parse {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the string form check is part of the legacy guard chain for the unparsed stored payload.
+  if (!(typeof value === 'string' && value.length > 0 && value.length <= Math.ceil((maximumBytes * 4) / 3) + 4))
+    throw new Error(`vida runtime-config rebind: ${label} base64 invalid`);
+
+  const bytes = Buffer.from(value, 'base64');
+
+  if (!(bytes.length <= maximumBytes && bytes.toString('base64') === value))
+    throw new Error(`vida runtime-config rebind: ${label} base64 invalid`);
+
+  let text: string;
+
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error(`vida runtime-config rebind: ${label} is not valid UTF-8`);
+  }
+
+  if (!Buffer.from(text, 'utf8').equals(bytes))
+    throw new Error(`vida runtime-config rebind: ${label} UTF-8 bytes are not canonical`);
+
+  try {
+    const parsed: unknown = JSON.parse(text);
+
+    return { bytes, value: parsed };
+  } catch {
+    throw new Error(`vida runtime-config rebind: ${label} is not JSON`);
+  }
 }
