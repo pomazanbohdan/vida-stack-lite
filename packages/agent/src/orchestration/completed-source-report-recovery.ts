@@ -6,8 +6,14 @@ import { coordinationComponentJson } from '../contracts/envelopes.js';
 import { projectQualifiedRuntimeCodeAncestor } from './qualified-runtime-code-continuation.js';
 import { validateLifecycleReferencePreservation } from '../lifecycle/lifecycle-state.js';
 import type { CoordinationClaim, CoordinationTicket } from '../contracts/envelopes.js';
-import type { AssignmentAttempt, HostStateSnapshot, StateVersion, WorkIdentity, WorkState } from '../host-state.js';
-import { completedSourceJournalObservationMatches } from '../host-state.js';
+import type {
+  AssignmentAttempt,
+  HostStateSnapshot,
+  StateVersion,
+  WorkIdentity,
+  WorkState,
+} from '../host-state-types.js';
+import { completedSourceJournalObservationMatches } from './mastra-session-ledger.js';
 import type { WorkflowSessionReservation } from '../runtime-kernel.js';
 import type { InitialSourceContinuationReceipt } from './initial-source-continuation.js';
 import { validateInitialSourceContinuationReceipt } from './initial-source-continuation.js';
