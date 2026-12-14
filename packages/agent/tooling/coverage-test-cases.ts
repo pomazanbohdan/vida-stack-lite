@@ -23,16 +23,16 @@ export type CoverageTestCases = {
 
 type CoverageTestCaseReport = { path: string; bytes: Uint8Array; tests: string[] };
 
-const xmlTitleEntities: Readonly<Record<string, string>> = {
-  '&amp;': '&',
-  '&apos;': "'",
-  '&gt;': '>',
-  '&lt;': '<',
-  '&quot;': '"',
-};
+const xmlTitleEntities = new Map([
+  ['&amp;', '&'],
+  ['&apos;', "'"],
+  ['&gt;', '>'],
+  ['&lt;', '<'],
+  ['&quot;', '"'],
+]);
 
 function junitTitle(value: string): string {
-  return value.replace(/&(?:amp|apos|gt|lt|quot);/gu, (entity) => xmlTitleEntities[entity] ?? entity);
+  return value.replace(/&(?:amp|apos|gt|lt|quot);/gu, (entity) => xmlTitleEntities.get(entity) ?? entity);
 }
 
 export async function prepareCoverageTestCases(inputs: CoverageInputs): Promise<CoverageTestCasePlan> {

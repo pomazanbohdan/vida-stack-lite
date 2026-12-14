@@ -391,8 +391,10 @@ function checkJournalCas(
       nextRevision === revision + 1 && priorRevision === revision && priorDigest === expectedDigest,
       'Journal CAS chain is discontinuous',
     );
+    const digestCandidate: unknown = nextDigest;
+
     assert(
-      typeof payload === 'string' && digest(nextDigest) && sha256(payload) === nextDigest,
+      typeof payload === 'string' && digest(digestCandidate) && sha256(payload) === nextDigest,
       'Journal CAS payload or digest invalid',
     );
     assert(

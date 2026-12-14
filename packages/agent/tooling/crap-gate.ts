@@ -1040,9 +1040,10 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   }
 
   function evidencePathForPlan(value: Record<string, unknown>): string {
-    assertCrapPlanPrerequisites(value, repoRoot);
+    const candidate: unknown = value;
+    assertCrapPlanPrerequisites(candidate, repoRoot);
 
-    return path.resolve(repoRoot, value.baseline_coverage_report_ref);
+    return path.resolve(repoRoot, candidate.baseline_coverage_report_ref);
   }
 
   async function historicalRuntimePathForPlan(value: Record<string, unknown>): Promise<string | undefined> {
@@ -1090,7 +1091,8 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   }
 
   function requirePlanArrays(value: Record<string, unknown>) {
-    assertCrapPlanPrerequisites(value, repoRoot);
+    const candidate: unknown = value;
+    assertCrapPlanPrerequisites(candidate, repoRoot);
   }
 
   function isPositiveSafeInteger(value: unknown): value is number {
@@ -1739,7 +1741,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
 
       const report = validation.report;
 
-      const result = {
+      let result = {
         schema: 'VidaScopedCrapApplicabilityNA/v1',
         status: 'reviewed-not-applicable',
         contour: partition.name,

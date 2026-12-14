@@ -28,6 +28,21 @@ import {
 
 type Lane = 'coverage' | 'frozen-crap' | 'mutation';
 
+type CampaignOptions = {
+  mode: 'all' | 'unclosed';
+  plan: boolean;
+  coverageOnly: boolean;
+};
+
+type IsolatedCommandResult = {
+  temporary: string;
+  native_status_file?: string;
+  runtime_root?: Pick<QualityRuntimeRoot, 'root' | 'manifest_file' | 'manifest_sha256' | 'dependency_root'>;
+  environment: NodeJS.ProcessEnv;
+  scratch_storage: { filesystem_type: string; available_bytes: string; minimum_free_bytes: string };
+  command: string[];
+};
+
 export function campaignReportArguments(reports: readonly { file: string; lane: Lane }[]): string[] {
   return reports.flatMap(({ file, lane }) => [lane === 'coverage' ? '--coverage-run' : '--report', file]);
 }
@@ -191,11 +206,7 @@ async function recordCampaignFailure(directory: string, commit: string, boot: st
   throw error;
 }
 
-export function campaignOptions(args: readonly string[]): {
-  mode: 'all' | 'unclosed';
-  plan: boolean;
-  coverageOnly: boolean;
-} {
+export function campaignOptions(args: readonly string[]): CampaignOptions {
   const selection = args.filter((arg) => arg === '--all' || arg === '--unclosed');
 
   if (
@@ -370,14 +381,7 @@ export function isolatedCommand(
   image?: QualityExecutionImage,
   runtimeRoot?: QualityRuntimeRoot,
   mode: 'isolated' | 'trusted-coverage' = 'isolated',
-): {
-  temporary: string;
-  native_status_file?: string;
-  runtime_root?: Pick<QualityRuntimeRoot, 'root' | 'manifest_file' | 'manifest_sha256' | 'dependency_root'>;
-  environment: NodeJS.ProcessEnv;
-  scratch_storage: { filesystem_type: string; available_bytes: string; minimum_free_bytes: string };
-  command: string[];
-} {
+): IsolatedCommandResult {
   if (
     mode === 'trusted-coverage' &&
     (!image ||

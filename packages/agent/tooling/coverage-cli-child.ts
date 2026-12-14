@@ -808,12 +808,13 @@ function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = c
   const originalArgv = row.original_argv;
   assert.ok(Array.isArray(originalArgv), 'Foreign focused CLI subject.');
   const args: readonly unknown[] = originalArgv;
+  const argvValue: unknown = args;
 
   const validArgv =
     subject.role === 'run-issue-wave'
-      ? validIssueArgv(context, args, row.prepared)
+      ? validIssueArgv(context, argvValue, row.prepared)
       : subject.role === 'run-admission-prepared'
-        ? validPreparedArgv(context, args)
+        ? validPreparedArgv(context, argvValue)
         : isDeepStrictEqual(args, nativeArgv(context, subject));
 
   assert.ok(validArgv, 'Foreign focused CLI subject.');
@@ -872,8 +873,10 @@ function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = c
     assert.equal(row.deadline_ms, null);
   }
 
-  if (!isCliChildLaunch(row)) throw new Error('Checked CLI launch does not satisfy its typed contract.');
-  const checkedRow = row;
+  const launchCandidate: unknown = row;
+
+  if (!isCliChildLaunch(launchCandidate)) throw new Error('Checked CLI launch does not satisfy its typed contract.');
+  const checkedRow = launchCandidate;
   const launch = checkedPrepared ? { ...checkedRow, prepared: checkedPrepared } : checkedRow;
 
   return { launch, subject };
@@ -997,10 +1000,13 @@ function checkedPreparedBinding(
   assert.ok(Array.isArray(binding.issue_targets));
   assert.deepEqual(binding.issue_targets, issueTargets, 'Prepared issue targets differ from the checked work binding.');
 
-  if (!isCliPreparedBinding(binding)) throw new Error('Prepared CLI binding does not satisfy its typed contract.');
+  const bindingCandidate: unknown = binding;
+
+  if (!isCliPreparedBinding(bindingCandidate))
+    throw new Error('Prepared CLI binding does not satisfy its typed contract.');
 
   return {
-    ...binding,
+    ...bindingCandidate,
     issue_targets: issueTargets,
     prepared_output: preparedOutput,
   };
@@ -1299,6 +1305,7 @@ export function createCliCoverageObserver(
   function spawnSync(...call: unknown[]): SpawnSyncReturns<string | Buffer> {
     const [command, args, settings] = call;
     const prepared = preparedArmed;
+    const callArgv: unknown = args;
 
     if (prepared) {
       assert.ok(!preparedActive, 'Nested prepared CLI launch.');
@@ -1320,8 +1327,8 @@ export function createCliCoverageObserver(
               (runOperationRoles.has(candidate.role)
                 ? prepared === candidate.role &&
                   (candidate.role === 'run-admission-prepared'
-                    ? validPreparedArgv(context, args)
-                    : validIssueArgv(context, args, preparedBinding))
+                    ? validPreparedArgv(context, callArgv)
+                    : validIssueArgv(context, callArgv, preparedBinding))
                 : candidate.source === source
                   ? args.includes(path.join(context.root, source))
                   : JSON.stringify(args) === JSON.stringify(nativeArgv(context, candidate))),

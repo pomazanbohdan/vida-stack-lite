@@ -242,20 +242,20 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
   }
 
   function errorFacts(error: unknown): CliSqlJson {
-    const result: { [key: string]: CliSqlJson } = { thrown_type: error === null ? 'null' : typeof error };
+    const result = new Map<string, CliSqlJson>([['thrown_type', error === null ? 'null' : typeof error]]);
 
     if (error !== null && typeof error === 'object') {
       for (const key of ['name', 'message', 'code']) {
         const descriptor = Object.getOwnPropertyDescriptor(error, key);
 
         if (descriptor && 'value' in descriptor && ['string', 'number'].includes(typeof descriptor.value))
-          result[key] = snapshot(descriptor.value);
+          result.set(key, snapshot(descriptor.value));
       }
     } else if (typeof error === 'string' || typeof error === 'number' || typeof error === 'boolean') {
-      result.value = snapshot(error);
+      result.set('value', snapshot(error));
     }
 
-    return result;
+    return Object.fromEntries(result);
   }
 
   function recordOperation(

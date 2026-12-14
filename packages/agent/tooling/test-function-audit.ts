@@ -2482,9 +2482,9 @@ function loadMatrix(
   diagnostics: Diagnostic[],
 ): ResolvedMatrixFunction[] | null {
   const parsed = parseMatrix(matrixText, matrixPath, diagnostics);
-  const normalized = normalizeMatrix(parsed, matrixPath, diagnostics);
+  const boundMatrix: unknown = normalizeMatrix(parsed, matrixPath, diagnostics);
 
-  if (!isBoundMatrix(normalized, inputHashes))
+  if (!isBoundMatrix(boundMatrix, inputHashes))
     return matrixFailure(
       matrixPath,
       diagnostics,
@@ -2495,7 +2495,7 @@ function loadMatrix(
   const seenFunctions = new Set<string>();
   const seenCases = new Set<string>();
 
-  for (const entry of normalized.functions) {
+  for (const entry of boundMatrix.functions) {
     if (!validateMatrixFunction(entry, functionsById, seenFunctions, seenCases, caseSet, grouped))
       return matrixFailure(
         matrixPath,
@@ -2511,7 +2511,7 @@ function loadMatrix(
       );
   }
 
-  return normalized.functions.map((entry) => resolvedMatrixFunction(entry, grouped.get(entry.identity) ?? []));
+  return boundMatrix.functions.map((entry) => resolvedMatrixFunction(entry, grouped.get(entry.identity) ?? []));
 }
 
 function hasCompleteDirectCaseMapping(entry: MatrixFunction, assertedCases: Map<string, ReportCase>): boolean {

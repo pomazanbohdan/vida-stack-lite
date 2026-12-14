@@ -17,6 +17,8 @@ export type PatternName = (typeof patternNames)[number];
 
 type PatternMap = Partial<Record<PatternName, PatternState>>;
 
+type PatternProfileResult = { patterns: PatternMap; justification?: string };
+
 type ProfileFunction = {
   identity: string;
   risk?: { reviewed: true; priority: 'P0' | 'P1'; rationale: string };
@@ -159,7 +161,7 @@ function profilePatterns(
   profile: ProfileDocument['profiles'][number],
   scenario: ProfileDocument['scenarios'][number],
   local: ProfileFunction['cases'][number],
-): { patterns: PatternMap; justification?: string } {
+): PatternProfileResult {
   const patterns = mergePatterns(profile.patterns, scenario.patterns, local.overrides);
   const justification = local.justification ?? scenario.justification ?? profile.justification;
 

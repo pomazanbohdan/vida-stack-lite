@@ -86,12 +86,7 @@ function packageManifest(root: string): PackageManifest {
 
   if (!isRecord(parsed)) throw new Error('Staged package manifest is not a JSON object.');
 
-  const manifest: {
-    dependencies?: Record<string, string>;
-    devDependencies?: Record<string, string>;
-    engines?: { bun?: string; node?: string };
-    packageManager?: string;
-  } = {};
+  const manifest: PackageManifestDraft = {};
 
   const dependencies = stringRecordFrom('dependencies' in parsed ? parsed.dependencies : undefined);
 
@@ -102,7 +97,7 @@ function packageManifest(root: string): PackageManifest {
   const enginesValue: unknown = 'engines' in parsed ? parsed.engines : undefined;
 
   if (isRecord(enginesValue)) {
-    const engines: { bun?: string; node?: string } = {};
+    const engines: PackageEnginesDraft = {};
 
     if ('bun' in enginesValue && typeof enginesValue.bun === 'string') engines.bun = enginesValue.bun;
 
@@ -119,10 +114,7 @@ function packageManifest(root: string): PackageManifest {
 function lockfileFromParsed(parsed: unknown): Lockfile {
   if (!isRecord(parsed)) throw new Error('Staged Bun lockfile is not a JSON object.');
 
-  const lockfile: {
-    workspaces?: Record<string, { devDependencies?: Record<string, string>; dependencies?: Record<string, string> }>;
-    packages?: Record<string, readonly unknown[]>;
-  } = {};
+  const lockfile: LockfileDraft = {};
 
   const workspacesValue: unknown = 'workspaces' in parsed ? parsed.workspaces : undefined;
 
@@ -134,7 +126,7 @@ function lockfileFromParsed(parsed: unknown): Lockfile {
 
     for (const [name, workspace] of Object.entries(workspacesValue)) {
       if (!isRecord(workspace)) continue;
-      const entry: { devDependencies?: Record<string, string>; dependencies?: Record<string, string> } = {};
+      const entry: LockfileWorkspaceDraft = {};
       const devDependencies = stringRecordFrom('devDependencies' in workspace ? workspace.devDependencies : undefined);
 
       if (devDependencies !== undefined) entry.devDependencies = devDependencies;
@@ -173,6 +165,38 @@ function verifyHost(bunExecutable: string, root: string, env: NodeJS.ProcessEnv,
 
   if (process.versions.bun !== bunPin || output(bunExecutable, ['--version'], root, env) !== bunPin)
     throw new Error(`Pre-commit must run under Bun ${bunPin}.`);
+}
+
+interface PackageEnginesDraft {
+  bun?: string;
+  node?: string;
+}
+
+interface PackageManifestDraft {
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+  engines?: PackageEnginesDraft;
+  packageManager?: string;
+}
+
+interface LockfileWorkspaceDraft {
+  devDependencies?: Record<string, string>;
+  dependencies?: Record<string, string>;
+}
+
+interface LockfileDraft {
+  workspaces?: Record<string, LockfileWorkspaceDraft>;
+  packages?: Record<string, readonly unknown[]>;
+}
+
+interface InstalledPackageDraft {
+  version?: string;
+  bin?: string | Record<string, string>;
+}
+
+interface InstalledWrapperDraft {
+  name?: string;
+  version?: string;
 }
 
 interface Lockfile {
@@ -223,7 +247,7 @@ function installedPackage(root: string, name: string, manifest: PackageManifest,
 
   if (!isRecord(parsedInstalled)) throw new Error(`Installed ${name} metadata is not a JSON object.`);
 
-  const installed: { version?: string; bin?: string | Record<string, string> } = {};
+  const installed: InstalledPackageDraft = {};
 
   if ('version' in parsedInstalled && typeof parsedInstalled.version === 'string')
     installed.version = parsedInstalled.version;
@@ -270,7 +294,7 @@ function installedTsgolintNative(root: string, manifest: PackageManifest, lock: 
 
   if (!isRecord(parsedWrapper)) throw new Error('Installed oxlint-tsgolint wrapper differs from its locked owner.');
 
-  const wrapper: { name?: string; version?: string } = {};
+  const wrapper: InstalledWrapperDraft = {};
 
   if ('name' in parsedWrapper && typeof parsedWrapper.name === 'string') wrapper.name = parsedWrapper.name;
 

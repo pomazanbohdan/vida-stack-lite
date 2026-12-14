@@ -38,6 +38,8 @@ type BoundEachInput =
 
 type EachFactory = { method: Callable; receiver: unknown; args: unknown[] };
 
+type InstrumentEachTableResult = { args: unknown[]; input: EachInput };
+
 const receiptFile = process.env.AGENT_MUTATION_BODY_RECEIPTS;
 const nativeCliDirectory: string | undefined = undefined;
 let bodyId = 0;
@@ -508,7 +510,7 @@ function tableArgumentCount(args: unknown[]): number | null {
   return Array.isArray(first) ? first.length : 1;
 }
 
-function instrumentEachTable(args: unknown[]): { args: unknown[]; input: EachInput } {
+function instrumentEachTable(args: unknown[]): InstrumentEachTableResult {
   const table = args[0];
 
   if (!Array.isArray(table)) throw new Error('Mutation body adapter requires a Bun test.each table.');

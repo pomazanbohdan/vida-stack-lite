@@ -5,6 +5,8 @@ import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type ReceiptEntry = { path: string; bytes: number; sha256: string };
 
+type SelectedSdkManifest = { manifestValue: unknown; selectedPin: string };
+
 const receiptKeys = [
   'bun_version',
   'declared_node_engine',
@@ -77,10 +79,7 @@ function selectedInputRows(selectedInputs: ReadonlyMap<string, Buffer>): Receipt
   return rows.sort((left, right) => left.path.localeCompare(right.path));
 }
 
-function validateSelectedManifest(selectedInputs: ReadonlyMap<string, Buffer>): {
-  manifestValue: unknown;
-  selectedPin: string;
-} {
+function validateSelectedManifest(selectedInputs: ReadonlyMap<string, Buffer>): SelectedSdkManifest {
   const selectedManifestBytes = selectedInputs.get('package.json');
   const selectedPinBytes = selectedInputs.get('.bun-version');
 

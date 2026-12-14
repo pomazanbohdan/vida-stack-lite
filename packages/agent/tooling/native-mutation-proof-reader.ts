@@ -662,12 +662,13 @@ export async function readNativeMutationPartitionProof(input: {
   };
 
   const readRef = async (ref: NativeMutationArtifactRef) => {
-    assertArtifactRef(ref);
-    reserveBytes(ref.bytes);
-    const bytes = await readBoundedMutationArtifact(input.artifactDirectory, ref.file, mutationArtifactByteLimit);
+    const candidate: unknown = ref;
+    assertArtifactRef(candidate);
+    reserveBytes(candidate.bytes);
+    const bytes = await readBoundedMutationArtifact(input.artifactDirectory, candidate.file, mutationArtifactByteLimit);
 
-    if (bytes.length !== ref.bytes || sha256(bytes) !== ref.sha256)
-      throw new Error(`Native mutation artifact ${ref.file} differs from its recorded size or digest.`);
+    if (bytes.length !== candidate.bytes || sha256(bytes) !== candidate.sha256)
+      throw new Error(`Native mutation artifact ${candidate.file} differs from its recorded size or digest.`);
 
     return bytes;
   };
@@ -677,8 +678,9 @@ export async function readNativeMutationPartitionProof(input: {
 
   if (proofValue.schema === 'NativeMutationPartitionProof/v1')
     throw new Error('Historical NativeMutationPartitionProof/v1 is not accepted by the v2 reader.');
-  assertNativeMutationProof(proofValue);
-  const proof = proofValue;
+  const proofCandidate: unknown = proofValue;
+  assertNativeMutationProof(proofCandidate);
+  const proof = proofCandidate;
   const contextRef = proof.validation_context;
   const refs = assertRefClosure(proof, contextRef, report.native_partition_proof);
   const blobs = new Map<string, Buffer>();

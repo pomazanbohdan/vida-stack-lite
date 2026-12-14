@@ -43,6 +43,8 @@ export function createPreparedReadCapture(
   const maxOperations = 4096;
   const targets = new Map<string, string>();
 
+  type ReadFileOptionsResult = { supported: boolean; encoding?: 'utf8' };
+
   type Stream = {
     id: string;
     fd: number;
@@ -393,7 +395,7 @@ export function createPreparedReadCapture(
     streams.delete(Number(call[0]));
   };
 
-  const readFileOptions = (value: unknown): { supported: boolean; encoding?: 'utf8' } => {
+  const readFileOptions = (value: unknown): ReadFileOptionsResult => {
     if (value === undefined) return { supported: true };
 
     if (typeof value === 'string')

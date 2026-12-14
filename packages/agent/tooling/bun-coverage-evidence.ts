@@ -1365,14 +1365,14 @@ function importCandidates(packageRoot: string, importer: string, specifier: stri
   const extension = path.posix.extname(resolved);
   const candidates = new Set<string>(extension ? [resolved] : []);
 
-  const sourceAliases: Record<string, string[]> = {
-    '.js': ['.ts', '.tsx', '.mts', '.cts'],
-    '.jsx': ['.tsx', '.ts'],
-    '.mjs': ['.mts', '.ts'],
-    '.cjs': ['.cts', '.ts'],
-  };
+  const sourceAliases = new Map([
+    ['.js', ['.ts', '.tsx', '.mts', '.cts']],
+    ['.jsx', ['.tsx', '.ts']],
+    ['.mjs', ['.mts', '.ts']],
+    ['.cjs', ['.cts', '.ts']],
+  ]);
 
-  for (const replacement of sourceAliases[extension] ?? [])
+  for (const replacement of sourceAliases.get(extension) ?? [])
     candidates.add(resolved.slice(0, -extension.length) + replacement);
 
   if (!extension) {

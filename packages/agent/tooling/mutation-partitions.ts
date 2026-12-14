@@ -17,6 +17,18 @@ export function mutationPartitionSources(partition: MutationPartition): string[]
   return [...(partition.sources ?? (partition.requiredReportedSource ? [partition.requiredReportedSource] : []))];
 }
 
+type MutationBatchPilotSelection = {
+  partition: MutationPartition;
+  batchSize: number;
+  maxBatches: number;
+  admitComplete: boolean;
+  diagnosticMutantId: string | undefined;
+  diagnosticMutantIds: string[] | undefined;
+  perTestCapture: 'diagnostic-v2' | undefined;
+  isolatedWorkers: boolean;
+  maximumWorkers?: number;
+};
+
 export function requireRunnableMutationPartition(
   name: string | undefined,
   partitions: readonly MutationPartition[],
@@ -123,17 +135,7 @@ export function selectMutationBatchPilot(args: readonly string[], partitions: re
 
   if (diagnosticMutantIds !== undefined) nativeDiagnosticIdSet(diagnosticMutantIds);
 
-  const selection: {
-    partition: MutationPartition;
-    batchSize: number;
-    maxBatches: number;
-    admitComplete: boolean;
-    diagnosticMutantId: string | undefined;
-    diagnosticMutantIds: string[] | undefined;
-    perTestCapture: 'diagnostic-v2' | undefined;
-    isolatedWorkers: boolean;
-    maximumWorkers?: number;
-  } = {
+  const selection: MutationBatchPilotSelection = {
     partition,
     batchSize,
     maxBatches,

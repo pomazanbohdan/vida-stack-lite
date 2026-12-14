@@ -90,7 +90,8 @@ function inputDigestRows(value: unknown, label: string): InputDigest[] {
       `Quality image ${label} row is invalid.`,
     );
     safeLogicalPath(row.path);
-    assert(!seen.has(row.path), `Quality image ${label} path is duplicated: ${row.path}`);
+    const rowPathUnique: unknown = !seen.has(row.path);
+    assert(rowPathUnique, `Quality image ${label} path is duplicated: ${row.path}`);
     seen.add(row.path);
 
     return { path: row.path, sha256: row.sha256 };
@@ -197,7 +198,8 @@ function gitPathForCapturedInput(packageRoot: string, repository: string, logica
   const absolute = capturedModuleAbsolutePath(packageRoot, logical);
   const relative = path.relative(repository, absolute).split(path.sep).join('/');
   safeLogicalPath(relative);
-  assert(!relative.startsWith('../'), `Captured input escapes the source repository: ${logical}`);
+  const staysInRepository: unknown = !relative.startsWith('../');
+  assert(staysInRepository, `Captured input escapes the source repository: ${logical}`);
 
   return relative;
 }
@@ -294,7 +296,10 @@ function parseImageFile(value: unknown): ImageFile {
 
   assert((value.origin === 'git') === (gitBlob !== null), 'Quality image origin and Git blob differ.');
 
-  if (value.origin === 'sdk-receipt') assert(isSdkGenerated(value.path), 'Quality image SDK output is not allowed.');
+  if (value.origin === 'sdk-receipt') {
+    const sdkOutputAllowed: unknown = isSdkGenerated(value.path);
+    assert(sdkOutputAllowed, 'Quality image SDK output is not allowed.');
+  }
 
   return {
     path: value.path,
@@ -314,7 +319,8 @@ function parseImageFiles(value: unknown): ImageFile[] {
   for (const value of rows) {
     const row = parseImageFile(value);
     safeLogicalPath(row.path);
-    assert(!seen.has(row.path), `Quality image file is duplicated: ${row.path}`);
+    const filePathUnique: unknown = !seen.has(row.path);
+    assert(filePathUnique, `Quality image file is duplicated: ${row.path}`);
     seen.add(row.path);
     files.push({ path: row.path, sha256: row.sha256, git_blob: row.git_blob, mode: row.mode, origin: row.origin });
   }
@@ -601,10 +607,11 @@ export function qualitySourceStatusAdmitted(status: string): boolean {
 }
 
 function publishedGitTree(repository: string) {
-  assert(
-    qualitySourceStatusAdmitted(git(repository, ['status', '--porcelain=v1', '--untracked-files=all'])),
-    'Quality images require a clean published Git source.',
+  const sourceStatusAdmitted: unknown = qualitySourceStatusAdmitted(
+    git(repository, ['status', '--porcelain=v1', '--untracked-files=all']),
   );
+
+  assert(sourceStatusAdmitted, 'Quality images require a clean published Git source.');
   const commit = git(repository, ['rev-parse', 'HEAD']).trim();
   const tree = git(repository, ['rev-parse', 'HEAD^{tree}']).trim();
   assert(
@@ -628,18 +635,17 @@ async function captureImageFiles(
     ),
   ].sort();
 
-  assert(
-    !paths.some(
-      (file) =>
-        file === 'node_modules' ||
-        file.startsWith('node_modules/') ||
-        file === 'coverage' ||
-        file.startsWith('coverage/') ||
-        file === '.tmp' ||
-        file.startsWith('.tmp/'),
-    ),
-    'Quality image capture includes a mutable execution namespace.',
+  const excludesMutableNamespaces: unknown = !paths.some(
+    (file) =>
+      file === 'node_modules' ||
+      file.startsWith('node_modules/') ||
+      file === 'coverage' ||
+      file.startsWith('coverage/') ||
+      file === '.tmp' ||
+      file.startsWith('.tmp/'),
   );
+
+  assert(excludesMutableNamespaces, 'Quality image capture includes a mutable execution namespace.');
   const files: ImageFile[] = [];
   const bytesByPath = new Map<string, Buffer>();
 
@@ -728,10 +734,8 @@ async function reuseExistingImage(
   expected: ImageManifest,
 ): Promise<QualityExecutionImage | null> {
   if (!(await pathExists(imageRepository))) {
-    assert(
-      !(await pathExists(imageDirectory)),
-      'Existing quality image directory is partial and cannot be rebuilt in place.',
-    );
+    const imageDirectoryAbsent: unknown = !(await pathExists(imageDirectory));
+    assert(imageDirectoryAbsent, 'Existing quality image directory is partial and cannot be rebuilt in place.');
 
     return null;
   }

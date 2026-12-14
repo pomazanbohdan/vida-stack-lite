@@ -804,6 +804,13 @@ export function prepareCoverageShardLaunches(input: {
 const coverageShardEligibilityPath = 'coverage/bun-unified/shard-eligibility.v1.json';
 const maxCoverageShardEligibilityBytes = 8 * 1024 * 1024;
 
+type CoverageShardFallbackResult = {
+  status: 'serial-fallback';
+  reason: string;
+  artifact_sha256?: string;
+  review_scope_sha256?: string;
+};
+
 /** Read the fixed current review artifact through the package's verified reader before planning outputs. */
 export function prepareCurrentCoverageShardLaunches(input: {
   root: string;
@@ -824,12 +831,7 @@ export function prepareCurrentCoverageShardLaunches(input: {
     throw new Error('Coverage shard temporary root is not canonical and absolute.');
 
   const fallback = (reason: string, artifactSha256?: string, reviewScopeSha256?: string) => {
-    const fallbackResult: {
-      status: 'serial-fallback';
-      reason: string;
-      artifact_sha256?: string;
-      review_scope_sha256?: string;
-    } = {
+    const fallbackResult: CoverageShardFallbackResult = {
       status: 'serial-fallback' as const,
       reason,
     };
@@ -1236,7 +1238,7 @@ function ownErrorString(error: unknown, key: 'name' | 'code' | 'message'): strin
   }
 }
 
-export function coveragePhaseProducerObservation(
+function coveragePhaseProducerObservation(
   phase: CoveragePhaseProducerObservation['phase'],
   result: SpawnSyncReturns<unknown>,
 ): CoveragePhaseProducerObservation {
