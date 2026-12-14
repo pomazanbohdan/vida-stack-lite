@@ -293,6 +293,37 @@ export function parseCliCommandResult(value: unknown): asserts value is CliComma
   if (!commandResult(value)) throw new Error('CLI command result is malformed.');
 }
 
+/**
+ * String-array predicate migrated verbatim from the residual guard cluster
+ * in tooling/coverage-cli-child.ts (B-E16): an array whose every entry is a
+ * string. Pure predicate, no message; the launch and prepared-binding gates
+ * keep their local composition and consume this gate.
+ */
+export function isStringArray(value: unknown): value is string[] {
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof -- the legacy string-array gate is inherently open-ended: callers pass unparsed argv arrays and this gate establishes the string contract for every entry before use.
+  return Array.isArray(value) && value.every((entry: unknown) => typeof entry === 'string');
+}
+
+/**
+ * Checked string-array validator for spawn argv values, migrated verbatim
+ * from the residual guard cluster in tooling/coverage-cli-child.ts (B-E16):
+ * throws the legacy fixed messages in legacy order (non-array first, then
+ * non-string entries) and returns a fresh copy of the entries.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the spawn argv arrives unparsed from launch and prepared-binding records; the legacy fixed-message gate validates before the copy.
+export function checkedStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) throw new Error('CLI spawn argv must be an array.');
+  const result: string[] = [];
+
+  for (const entry of value) {
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- the per-entry typeof check is part of the legacy string-array gate: every argv entry must be a string before the copy.
+    if (typeof entry !== 'string') throw new Error('CLI spawn argv entries must be strings.');
+    result.push(entry);
+  }
+
+  return result;
+}
+
 type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
 
 type SchemaAcceptedChildObservation = {

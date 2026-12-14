@@ -17,6 +17,8 @@ import { runOptionDetails } from '../bin/run-cli-options.ts';
 import { validateIssueSqlConsumption } from './coverage-cli-sql-join.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import {
+  checkedStringArray,
+  isStringArray,
   parseCliChildLaunch,
   parseCliChildObservation,
   parseCliChildReceipt,
@@ -457,22 +459,6 @@ function subjectKey(subject: CliSubject): string {
 
 export function focusedCliCoverage(manifest: CliCoverageManifest): boolean {
   return cliSubject(manifest) !== undefined;
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((entry: unknown) => typeof entry === 'string');
-}
-
-function checkedStringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) throw new Error('CLI spawn argv must be an array.');
-  const result: string[] = [];
-
-  for (const entry of value) {
-    if (typeof entry !== 'string') throw new Error('CLI spawn argv entries must be strings.');
-    result.push(entry);
-  }
-
-  return result;
 }
 
 function isDigest(value: unknown): value is Digest {
