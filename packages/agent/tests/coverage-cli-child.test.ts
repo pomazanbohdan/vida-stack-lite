@@ -1827,6 +1827,13 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
 
         const inputs = new Map(capturedTools);
 
+        // bun-coverage-preload.ts imports isRecord from src/contracts/forward-controller-values.ts (since 6ab67d100);
+        // the static coverageToolInputs list does not include it, so the snapshot child cannot resolve it
+        inputs.set(
+          'src/contracts/forward-controller-values.ts',
+          readFileSync(path.join(packageRoot, 'src/contracts/forward-controller-values.ts')),
+        );
+
         for (const file of ['bin/cli-metadata.ts', 'bin/reconcile-cli-contracts.ts'])
           inputs.set(file, readFileSync(path.join(packageRoot, file)));
 
@@ -1959,6 +1966,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
 
         const toolInputs = digests([
           ...coverageToolInputs,
+          'src/contracts/forward-controller-values.ts',
           'bin/cli-metadata.ts',
           'bin/reconcile-cli-contracts.ts',
           ...(variant === 'run'
