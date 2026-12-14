@@ -2,6 +2,7 @@ import type { CoordinationLedger } from './contracts/envelopes.js';
 import type { OperationReservation } from './governance/edictum-boundary.js';
 import type { LifecycleState } from './lifecycle/lifecycle-state.js';
 import type { SessionBridgeObservation } from './orchestration/mastra-session-bridge-contract.js';
+import type { MastraSessionLedgerState } from './orchestration/mastra-session-ledger.js';
 import type { ScopedSourceSnapshot } from './orchestration/scoped-source-snapshot.js';
 import type { SessionEngineBinding } from './orchestration/session-engine-snapshot.js';
 import type { WorkExecutionContext } from './orchestration/workflow-session-reservation-contract.js';
@@ -351,4 +352,15 @@ export interface RuntimeCodeRebindRequest {
     readonly correctionDigest: string;
     readonly ownerCorrectionPointer: string;
   };
+}
+
+export interface WorkSessionJournalSnapshot {
+  readonly attempt: number;
+  readonly version: StateVersion;
+  readonly state: MastraSessionLedgerState;
+}
+
+export interface HostWorkSessionSnapshot {
+  readonly host: HostStateSnapshot;
+  readonly journal: WorkSessionJournalSnapshot | null;
 }

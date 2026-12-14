@@ -10,13 +10,10 @@ import {
 } from '../config/runtime-config.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { canonicalJson, canonicalJsonDigest } from '../contracts/public-ingress.js';
-import {
-  completedSourceJournalObservationMatches,
-  type HostWorkSessionSnapshot,
-  type WorkIdentity,
-} from '../host-state.js';
+import type { HostWorkSessionSnapshot, WorkIdentity } from '../host-state-types.js';
 import { readAdmittedSessionIntakeForWork } from './admitted-session-execution.js';
 import { finalAssurancePreparationSchema, settledSessionItems } from './final-assurance.js';
+import { completedSourceJournalObservationMatches } from './mastra-session-ledger.js';
 import { parseObservedTesterVerdict, parseObservedValidatorVerdict } from './observed-verdicts.js';
 import {
   projectQualifiedRuntimeCodeAncestor,

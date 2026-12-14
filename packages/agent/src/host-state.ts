@@ -295,6 +295,7 @@ import type {
   AssignmentAttempt,
   ContractReference,
   HostStateSnapshot,
+  HostWorkSessionSnapshot,
   InitialSourceBindingCheckpoint,
   MigrationRebindReceipt,
   RuntimeCodeRebindRequest,
@@ -306,6 +307,7 @@ import type {
   WorkArtifactReference,
   WorkIdentity,
   WorkMigrationLineage,
+  WorkSessionJournalSnapshot,
   WorkState,
   WorkflowAttemptApprovalRequest,
   WorkflowAttemptReconciliationAuthorization,
@@ -385,6 +387,7 @@ export type {
   ContractReference,
   CoordinationTicketMigrationLineage,
   HostStateSnapshot,
+  HostWorkSessionSnapshot,
   InitialSourceBindingCheckpoint,
   MigrationRebindReceipt,
   RuntimeCodeRebindRequest,
@@ -397,6 +400,7 @@ export type {
   WorkCheckpointMigrationLineage,
   WorkIdentity,
   WorkMigrationLineage,
+  WorkSessionJournalSnapshot,
   WorkState,
   WorkflowAttemptApprovalRequest,
   WorkflowAttemptReconciliationAuthorization,
@@ -1022,17 +1026,6 @@ interface ExpiredLeaseRuntimeBindingHistory {
 interface InitialSourceBindingCheckpointCollector {
   readonly workVersion: StateVersion;
   readonly values: InitialSourceBindingCheckpoint[];
-}
-
-export interface WorkSessionJournalSnapshot {
-  readonly attempt: number;
-  readonly version: StateVersion;
-  readonly state: MastraSessionLedgerState;
-}
-
-export interface HostWorkSessionSnapshot {
-  readonly host: HostStateSnapshot;
-  readonly journal: WorkSessionJournalSnapshot | null;
 }
 
 export interface ExpiredTerminalAssuranceOwnerRequest {
