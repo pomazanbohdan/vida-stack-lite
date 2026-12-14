@@ -1161,6 +1161,156 @@ export function jsonBytes(
   return Buffer.from(JSON.stringify(value) + '\n');
 }
 
+/**
+ * Work-item subject native-invocation options contract, named from the
+ * legacy open dictionary return type in tooling/coverage-cli-child.ts
+ * (B-E17j, the B-E17d F4 inventory candidate): the exact bounded dict the
+ * work-item fixture launch and observer spawn contracts pin for the
+ * work-item child. The constructed value is unchanged field for field.
+ */
+type CliWorkItemNativeOptions = {
+  readonly cwd: string;
+  readonly encoding: 'utf8';
+  readonly stdio: readonly ('ignore' | 'pipe')[];
+  readonly windowsHide: true;
+  readonly timeout: 25_000;
+};
+
+/**
+ * Work-item subject native-invocation options migrated verbatim from
+ * tooling/coverage-cli-child.ts (B-E17j): the launch record comparison and
+ * the observer spawn comparison keep their legacy call positions and the
+ * returned dict is byte-identical to the legacy constructor.
+ */
+export function workItemNativeOptions(cwd: string): CliWorkItemNativeOptions {
+  return { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: 25_000 };
+}
+
+/**
+ * Prepared-output repository-source-writer predicate migrated verbatim from
+ * tooling/coverage-cli-child.ts (B-E17j): the record gate, the ready-actions
+ * array pin, the per-action mutation-scope pin and the accumulated writer
+ * flag, in legacy order with the legacy generated assert messages. The
+ * boolean consumers (assertRunOperationModulesLoaded) and the assertion-only
+ * consumer (checkedPreparedBinding) keep their legacy call positions; the
+ * child module re-exports the name so its tests keep importing it from there.
+ */
+export function preparedCliOutputHasRepositorySourceWriter(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry (B-E17j): the prepared output document arrives unparsed exactly as the legacy predicate accepted it; the record gate below is its parse.
+  value: unknown,
+): boolean {
+  const preparedOutput = parseCliProofRecord(value);
+  const nextActions = preparedOutput.next_actions;
+  assert.ok(Array.isArray(nextActions), 'Prepared CLI ready actions are invalid.');
+  let hasRepositorySourceWriter = false;
+
+  for (const value of nextActions) {
+    const nextAction = parseCliProofRecord(value);
+    const action = parseCliProofRecord(nextAction.action);
+    assert.ok(
+      action.mutation_scope === 'none' || action.mutation_scope === 'repository_source',
+      'Prepared CLI action mutation scope is invalid.',
+    );
+    hasRepositorySourceWriter ||= action.mutation_scope === 'repository_source';
+  }
+
+  return hasRepositorySourceWriter;
+}
+
+/**
+ * Structural context for the migrated receipt writer (B-E17j): the legacy
+ * writer read the run id, the runtime/source/test/tool fingerprints, the
+ * captured module inputs and the manifest digest from its CliCoverageContext
+ * parameter; the boundary signature declares exactly those members instead
+ * of importing the child context type -- no module-graph edge in either
+ * direction, and callers pass their full context structurally. The receipt
+ * proof write stays with the caller (the referencedBytes precedent, B-E17h):
+ * the child-local writeProof, proofPath, role flag and file-set owners
+ * arrive as parameters.
+ */
+type CliCoverageReceiptContext = {
+  readonly manifest: {
+    readonly run_id: string;
+    readonly runtime_executable_sha256: string;
+    readonly source_fingerprint: string;
+    readonly test_fingerprint: string;
+    readonly tool_fingerprint: string;
+    readonly module_inputs: readonly CliProofReference[];
+  };
+  readonly manifest_sha256: string;
+};
+
+/**
+ * Captured-input receipt members migrated verbatim from the legacy
+ * writeCliCoverageReceipt parameter in tooling/coverage-cli-child.ts
+ * (B-E17j): the loaded and external input digests, the coverage map and the
+ * optional prepared-read, SQL-consumption and consumption-limit payloads the
+ * receipt assigns through unchanged.
+ */
+export type CliCoverageCapturedReceipt = {
+  readonly loaded_inputs: readonly CliProofReference[];
+  readonly external_module_inputs: readonly unknown[];
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- legacy mirror (B-E17j): the writer assigns the coverage map through to the receipt and reads only its key set; the caller establishes the value contract, exactly as the legacy inline writer did.
+  readonly coverage: Record<string, unknown>;
+  readonly consumed_inputs?: unknown;
+  readonly consumed_sql?: unknown;
+  readonly consumption_limits?: unknown;
+};
+
+/**
+ * CLI coverage receipt writer migrated verbatim from
+ * tooling/coverage-cli-child.ts (B-E17j): the instrumented-source key-set
+ * assert with its legacy message, the exact receipt dict with its legacy
+ * field order, the conditional work-item and pinned-budget assigns, the
+ * captured-input assign and the receipt proof write, in legacy order. The
+ * child export binds the child-local proof write, role flag and file-set
+ * owners and keeps the legacy four-argument call for the coverage preload.
+ * jsonBytes runs before the callback's legacy proof-path and byte-limit
+ * asserts where the legacy argument evaluation ran it; the receipt dict is
+ * JSON-total, so no observable accept/reject order changes.
+ */
+export function writeCliCoverageReceipt(
+  context: CliCoverageReceiptContext,
+  launch: CliChildLaunch,
+  captured: CliCoverageCapturedReceipt,
+  exitCode: number,
+  coverageFiles: readonly string[],
+  isRunOperationRole: boolean,
+  writeReceipt: (bytes: Buffer) => void,
+): void {
+  assert.deepEqual(Object.keys(captured.coverage), coverageFiles, 'CLI Source was not instrumented.');
+
+  const receipt = {
+    schema: 'VidaBunCoverageCliChild/v1',
+    subject_role: launch.subject_role,
+    id: launch.id,
+    run_id: context.manifest.run_id,
+    pid: process.pid,
+    parent_pid: process.ppid,
+    exit_code: exitCode,
+    argv: process.argv,
+    exec_argv: process.execArgv,
+    runtime_executable_sha256: context.manifest.runtime_executable_sha256,
+    source_fingerprint: context.manifest.source_fingerprint,
+    test_fingerprint: context.manifest.test_fingerprint,
+    tool_fingerprint: context.manifest.tool_fingerprint,
+    module_inputs: context.manifest.module_inputs,
+    manifest_sha256: context.manifest_sha256,
+    environment_sha256: launch.environment_sha256,
+  };
+
+  if (launch.work_item_inputs) Object.assign(receipt, { work_item_inputs: launch.work_item_inputs });
+
+  if (isRunOperationRole)
+    Object.assign(receipt, {
+      pinned_budget_ms: process.env.VIDA_PINNED_COMMAND_BUDGET_MS,
+      pinned_deadline_ms: process.env.VIDA_PINNED_COMMAND_DEADLINE_MS,
+    });
+
+  Object.assign(receipt, captured);
+  writeReceipt(jsonBytes(receipt));
+}
+
 type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
 
 type SchemaAcceptedChildObservation = {

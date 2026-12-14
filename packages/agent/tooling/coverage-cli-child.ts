@@ -51,14 +51,18 @@ import {
   parseCliPreparedBinding,
   parseCliProofRecord,
   parseCliScopeRecord,
+  preparedCliOutputHasRepositorySourceWriter,
   preparedIssueTargets,
   referencedBytes,
   resolvePreparedInputPath,
   validIssueArgv,
   validPreparedArgv,
   valueAfterArg,
+  workItemNativeOptions,
+  writeCliCoverageReceipt as writeCliCoverageReceiptBoundary,
   type CliChildCoverageCounters,
   type CliChildLaunch,
+  type CliCoverageCapturedReceipt,
   type CliInputStreamProof,
   type CliPreparedBinding,
   type CliPreparedInputSnapshotRow,
@@ -164,9 +168,10 @@ export const preparedCliInputRoles = [
   'selected-source',
 ] as const;
 
-// B-E17i: the environment-digest owner moved to coverage-cli-child-boundary;
-// the focused CLI child tests import the name from this module.
-export { cliCoverageEnvironmentSha256, issueCliInputRoles };
+// B-E17i/B-E17j: the environment-digest and prepared-output predicate owners
+// moved to coverage-cli-child-boundary; the focused CLI child tests import
+// these names from this module.
+export { cliCoverageEnvironmentSha256, preparedCliOutputHasRepositorySourceWriter, issueCliInputRoles };
 
 const runOperationRoles = new Set(['run-admission-prepared', 'run-issue-wave']);
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
@@ -461,10 +466,6 @@ function workItemArgv(context: CliCoverageContext, scenario: WorkItemScenario): 
   return args;
 }
 
-function workItemNativeOptions(cwd: string): Record<string, unknown> {
-  return { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: 25_000 };
-}
-
 function nativeArgv(
   context: CliCoverageContext,
   subject: CliSubject | undefined = cliSubject(context.manifest),
@@ -677,25 +678,6 @@ function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = c
   return { launch, subject };
 }
 
-export function preparedCliOutputHasRepositorySourceWriter(value: unknown): boolean {
-  const preparedOutput = parseCliProofRecord(value);
-  const nextActions = preparedOutput.next_actions;
-  assert.ok(Array.isArray(nextActions), 'Prepared CLI ready actions are invalid.');
-  let hasRepositorySourceWriter = false;
-
-  for (const value of nextActions) {
-    const nextAction = parseCliProofRecord(value);
-    const action = parseCliProofRecord(nextAction.action);
-    assert.ok(
-      action.mutation_scope === 'none' || action.mutation_scope === 'repository_source',
-      'Prepared CLI action mutation scope is invalid.',
-    );
-    hasRepositorySourceWriter ||= action.mutation_scope === 'repository_source';
-  }
-
-  return hasRepositorySourceWriter;
-}
-
 export function assertRunOperationModulesLoaded(
   role: string,
   preparedOutput: unknown,
@@ -868,54 +850,28 @@ export function cliCoverageFiles(context: CliCoverageContext, launch: CliChildLa
   return cliCoverageSources(context, launch).map((file) => path.join(context.root, file));
 }
 
+// B-E17j: the receipt writer's semantics (instrumented-source key-set assert,
+// receipt dict construction, conditional assigns and proof-write order) moved
+// to coverage-cli-child-boundary; this export binds the child-local proof
+// write, role flag and file-set owners and keeps the legacy four-argument
+// call for the coverage preload.
 export function writeCliCoverageReceipt(
   context: CliCoverageContext,
   launch: CliChildLaunch,
-  captured: {
-    loaded_inputs: Digest[];
-    external_module_inputs: unknown[];
-    coverage: Record<string, unknown>;
-    consumed_inputs?: unknown;
-    consumed_sql?: unknown;
-    consumption_limits?: unknown;
-  },
+  captured: CliCoverageCapturedReceipt,
   exitCode: number,
 ): void {
-  assert.deepEqual(
-    Object.keys(captured.coverage),
+  writeCliCoverageReceiptBoundary(
+    context,
+    launch,
+    captured,
+    exitCode,
     cliCoverageFiles(context, launch),
-    'CLI Source was not instrumented.',
+    runOperationRoles.has(launch.subject_role),
+    (bytes) => {
+      writeProof(context, proofPath(launch.id, 'receipt.json'), bytes);
+    },
   );
-
-  const receipt = {
-    schema: 'VidaBunCoverageCliChild/v1',
-    subject_role: launch.subject_role,
-    id: launch.id,
-    run_id: context.manifest.run_id,
-    pid: process.pid,
-    parent_pid: process.ppid,
-    exit_code: exitCode,
-    argv: process.argv,
-    exec_argv: process.execArgv,
-    runtime_executable_sha256: context.manifest.runtime_executable_sha256,
-    source_fingerprint: context.manifest.source_fingerprint,
-    test_fingerprint: context.manifest.test_fingerprint,
-    tool_fingerprint: context.manifest.tool_fingerprint,
-    module_inputs: context.manifest.module_inputs,
-    manifest_sha256: context.manifest_sha256,
-    environment_sha256: launch.environment_sha256,
-  };
-
-  if (launch.work_item_inputs) Object.assign(receipt, { work_item_inputs: launch.work_item_inputs });
-
-  if (runOperationRoles.has(launch.subject_role))
-    Object.assign(receipt, {
-      pinned_budget_ms: process.env.VIDA_PINNED_COMMAND_BUDGET_MS,
-      pinned_deadline_ms: process.env.VIDA_PINNED_COMMAND_DEADLINE_MS,
-    });
-
-  Object.assign(receipt, captured);
-  writeProof(context, proofPath(launch.id, 'receipt.json'), jsonBytes(receipt));
 }
 
 function preparedInputSnapshot(
@@ -1280,7 +1236,11 @@ export function createCliCoverageObserver(
 
       const processGroupState =
         runOperationRoles.has(subject.role) &&
-        nativeOptions.detached === true &&
+        // B-E17j: detached reads from the pre-assert spawn record because the
+        // deepEqual above narrowed nativeOptions to the migrated native-options
+        // union; env is the only destructured member and nothing mutates either
+        // record in between, so the value is identical to the legacy read.
+        options.detached === true &&
         Number.isSafeInteger(result.pid) &&
         Number(result.pid) > 1
           ? observeOwnedProcessGroup(Number(result.pid))
