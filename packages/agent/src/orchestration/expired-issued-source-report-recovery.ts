@@ -5,7 +5,7 @@ import {
   type CanonicalJsonValue,
 } from '../contracts/canonical-json-core.js';
 import { isPlainRecord } from '../contracts/public-ingress.js';
-import type { HostStateSnapshot, StateVersion, WorkIdentity } from '../host-state.js';
+import type { HostStateSnapshot, StateVersion, WorkIdentity } from '../host-state-types.js';
 import { parseScopedSourceSnapshot, type ScopedSourceSnapshot } from './scoped-source-snapshot.js';
 import { parseSessionBridgeObservation, type SessionBridgeObservation } from './mastra-session-bridge-contract.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
