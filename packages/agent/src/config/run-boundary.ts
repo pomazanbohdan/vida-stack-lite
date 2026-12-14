@@ -394,3 +394,190 @@ export function requireForwardReviewEvidence(value: unknown, fail: RunFail): voi
   if (!hasEvidenceKinds(value, ['assurance', 'correctness', 'security']))
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward review bindings are invalid.');
 }
+
+/**
+ * Forward update plan/authorization boundary for bin/run.ts (anti-slop
+ * campaign B-E13). The legacy cluster gated the forward-update maintenance
+ * plan with isForwardUpdatePlan - the header gate isForwardPlanHeader (the
+ * isRecord gate, then hasForwardPlanIdentity over the strings
+ * schema/operation_id/operator, then hasForwardPlanDigests over the strings
+ * parent_generation/parent_selector_sha256/parent_cutoff_sha256/
+ * old_payload_manifest_sha256/new_payload_manifest_sha256, then
+ * first_admitted_work_attempt a string or null) conjoined with
+ * hasForwardPlanCollections (the changed array whose every member passes
+ * isForwardFileChange, then the preserved_mutable_outputs array). That is
+ * the legacy evaluation order: header first, collections second, member
+ * entries only after the changed array gate. isForwardFileChange gated each
+ * changed member: the isRecord gate, then path and new_sha256 strings,
+ * old_sha256 a string or null, new_size a number, old_size a number or
+ * null, in that order. isForwardUpdateAuthorization gated the
+ * forward-authorization record: the isRecord gate, then the strings
+ * schema/operation_id/operator/outcome/pointer/plan_sha256, then the
+ * evidence own-property gate. The require gates rejected with the injected
+ * caller fail, code GAP-VIDA-RUN-SELECTOR-001 and the legacy message
+ * 'Forward update records are invalid.'
+ *
+ * Schema decision: no owner schema owns these shapes (schemas/ carries no
+ * forward-update plan, authorization or file-change schema, and no loader
+ * consumes one), so the guards stay code-only per the B-E9/B-E4g/B-E11/
+ * B-E12 precedent and no mirror schema is authored. The legacy helpers are
+ * kept here verbatim as the internal guard chain because src owns no
+ * byte-identical exported helper (B-E4b/B-E9/B-E10/B-E11/B-E12 precedent).
+ */
+
+/** The forward file-change shape enforced by isForwardFileChange. */
+export type ForwardFileChange = {
+  path: string;
+  old_sha256: string | null;
+  new_sha256: string;
+  old_size: number | null;
+  new_size: number;
+};
+
+/** The forward update plan shape enforced by isForwardUpdatePlan. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts type: the Record<string, unknown> base keeps the legacy index-access surface while the named fields carry the value contract; the shape gates are owned by isForwardUpdatePlan (the boundary predicate).
+export type ForwardUpdatePlan = Record<string, unknown> & {
+  schema: string;
+  operation_id: string;
+  operator: string;
+  parent_generation: string;
+  parent_selector_sha256: string;
+  parent_cutoff_sha256: string;
+  first_admitted_work_attempt: string | null;
+  old_payload_manifest_sha256: string;
+  new_payload_manifest_sha256: string;
+  changed: ForwardFileChange[];
+  preserved_mutable_outputs: unknown[];
+};
+
+/** The forward update authorization shape enforced by isForwardUpdateAuthorization. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts type: the Record<string, unknown> base keeps the legacy index-access surface while the named fields carry the value contract; the shape gates are owned by isForwardUpdateAuthorization (the boundary predicate).
+export type ForwardUpdateAuthorization = Record<string, unknown> & {
+  schema: string;
+  operation_id: string;
+  operator: string;
+  outcome: string;
+  pointer: string;
+  plan_sha256: string;
+  evidence: unknown;
+};
+
+/** Legacy isForwardFileChange verbatim: the record gate then the five member shapes in legacy order. */
+function isForwardFileChange(value: unknown): value is ForwardFileChange {
+  return (
+    isRecord(value) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.path === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    (typeof value.old_sha256 === 'string' || value.old_sha256 === null) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.new_sha256 === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    (typeof value.old_size === 'number' || value.old_size === null) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.new_size === 'number'
+  );
+}
+
+/** Legacy isForwardUpdatePlan verbatim: the header gate conjoined with the collection gate in legacy order. */
+function isForwardUpdatePlan(value: unknown): value is ForwardUpdatePlan {
+  return isForwardPlanHeader(value) && hasForwardPlanCollections(value);
+}
+
+/** Legacy isForwardPlanHeader verbatim: the record gate, the identity gate, the digest gate, then the optional attempt gate. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts type: the legacy header gate narrows to Record<string, unknown>; the named-field contracts are owned by the consuming predicates.
+function isForwardPlanHeader(value: unknown): value is Record<string, unknown> {
+  return (
+    isRecord(value) &&
+    hasForwardPlanIdentity(value) &&
+    hasForwardPlanDigests(value) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    (typeof value.first_admitted_work_attempt === 'string' || value.first_admitted_work_attempt === null)
+  );
+}
+
+/** Legacy hasForwardPlanIdentity verbatim: the three identity strings in legacy order. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the header gate already validated the record shape before the identity fields are read.
+function hasForwardPlanIdentity(value: Record<string, unknown>): boolean {
+  return (
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the per-field typeof checks are part of the legacy shape gate for the unparsed boundary record.
+    typeof value.schema === 'string' && typeof value.operation_id === 'string' && typeof value.operator === 'string'
+  );
+}
+
+/** Legacy hasForwardPlanDigests verbatim: the five digest strings in legacy order. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the header gate already validated the record shape before the digest fields are read.
+function hasForwardPlanDigests(value: Record<string, unknown>): boolean {
+  return (
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.parent_generation === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.parent_selector_sha256 === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.parent_cutoff_sha256 === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.old_payload_manifest_sha256 === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.new_payload_manifest_sha256 === 'string'
+  );
+}
+
+/** Legacy hasForwardPlanCollections verbatim: the changed member gate then the preserved array gate. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the header gate already validated the record shape before the collection fields are read.
+function hasForwardPlanCollections(value: Record<string, unknown>): boolean {
+  return (
+    Array.isArray(value.changed) &&
+    value.changed.every(isForwardFileChange) &&
+    Array.isArray(value.preserved_mutable_outputs)
+  );
+}
+
+/** Legacy isForwardUpdateAuthorization verbatim: the record gate, the six string fields in legacy order, then the evidence own-property gate. */
+function isForwardUpdateAuthorization(value: unknown): value is ForwardUpdateAuthorization {
+  return (
+    isRecord(value) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.schema === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.operation_id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.operator === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.outcome === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.pointer === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.plan_sha256 === 'string' &&
+    Object.hasOwn(value, 'evidence')
+  );
+}
+
+/**
+ * Legacy requireForwardUpdatePlan: the predicate gate with the injected
+ * caller fail, preserving the exact error class, code, and message. The
+ * return type is void rather than an assertion signature because the bin
+ * wrapper calls it through a dynamic-import binding, which TypeScript
+ * rejects for assertion calls without a per-name explicit annotation
+ * (TS2775); the bin wrapper re-establishes the local asserts contract. The
+ * narrowing is sound because the injected fail returns never, so a normal
+ * return proves the value passed the predicate.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the value arrives unvalidated from caller data; the predicate gate validates before use.
+export function requireForwardUpdatePlan(value: unknown, fail: RunFail): void {
+  if (!isForwardUpdatePlan(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward update records are invalid.');
+}
+
+/**
+ * Legacy requireForwardUpdateAuthorization: the predicate gate with the
+ * injected caller fail, preserving the exact error class, code, and message.
+ * The return type is void rather than an assertion signature because the
+ * bin wrapper calls it through a dynamic-import binding, which TypeScript
+ * rejects for assertion calls without a per-name explicit annotation
+ * (TS2775); the bin wrapper re-establishes the local asserts contract. The
+ * narrowing is sound because the injected fail returns never, so a normal
+ * return proves the value passed the predicate.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the value arrives unvalidated from caller data; the predicate gate validates before use.
+export function requireForwardUpdateAuthorization(value: unknown, fail: RunFail): void {
+  if (!isForwardUpdateAuthorization(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward update records are invalid.');
+}

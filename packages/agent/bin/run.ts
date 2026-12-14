@@ -55,6 +55,8 @@ const {
   requireSelectorRecord: boundaryRequireSelectorRecord,
   hasEvidenceKinds: boundaryHasEvidenceKinds,
   requireForwardReviewEvidence: boundaryRequireForwardReviewEvidence,
+  requireForwardUpdatePlan: boundaryRequireForwardUpdatePlan,
+  requireForwardUpdateAuthorization: boundaryRequireForwardUpdateAuthorization,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -384,37 +386,10 @@ export function describeIssuedAction(
 // Anti-slop campaign B-E11: the boundary module owns the prepared payload entry shape.
 type PreparedPayloadEntry = import('../src/config/run-boundary.ts').PreparedPayloadEntry;
 
-type ForwardFileChange = {
-  path: string;
-  old_sha256: string | null;
-  new_sha256: string;
-  old_size: number | null;
-  new_size: number;
-};
+// Anti-slop campaign B-E13: the boundary module owns the forward update record shapes.
+type ForwardUpdatePlan = import('../src/config/run-boundary.ts').ForwardUpdatePlan;
 
-type ForwardUpdatePlan = Record<string, unknown> & {
-  schema: string;
-  operation_id: string;
-  operator: string;
-  parent_generation: string;
-  parent_selector_sha256: string;
-  parent_cutoff_sha256: string;
-  first_admitted_work_attempt: string | null;
-  old_payload_manifest_sha256: string;
-  new_payload_manifest_sha256: string;
-  changed: ForwardFileChange[];
-  preserved_mutable_outputs: unknown[];
-};
-
-type ForwardUpdateAuthorization = Record<string, unknown> & {
-  schema: string;
-  operation_id: string;
-  operator: string;
-  outcome: string;
-  pointer: string;
-  plan_sha256: string;
-  evidence: unknown;
-};
+type ForwardUpdateAuthorization = import('../src/config/run-boundary.ts').ForwardUpdateAuthorization;
 
 type CutoverEvidence = { actor: string; path: string; pointer: string; sha256: string; status: string };
 
@@ -430,82 +405,14 @@ function isCutoverEvidence(value: unknown): value is CutoverEvidence {
   );
 }
 
-/** @param {unknown} value @returns {value is ForwardFileChange} */
-function isForwardFileChange(value: unknown): value is ForwardFileChange {
-  return (
-    isRecord(value) &&
-    typeof value.path === 'string' &&
-    (typeof value.old_sha256 === 'string' || value.old_sha256 === null) &&
-    typeof value.new_sha256 === 'string' &&
-    (typeof value.old_size === 'number' || value.old_size === null) &&
-    typeof value.new_size === 'number'
-  );
-}
-
-/** @param {unknown} value @returns {value is ForwardUpdatePlan} */
-function isForwardUpdatePlan(value: unknown): value is ForwardUpdatePlan {
-  return isForwardPlanHeader(value) && hasForwardPlanCollections(value);
-}
-
-/** @param {unknown} value @returns {value is Record<string, unknown>} */
-function isForwardPlanHeader(value: unknown): value is Record<string, unknown> {
-  return (
-    isRecord(value) &&
-    hasForwardPlanIdentity(value) &&
-    hasForwardPlanDigests(value) &&
-    (typeof value.first_admitted_work_attempt === 'string' || value.first_admitted_work_attempt === null)
-  );
-}
-
-/** @param {Record<string, unknown>} value @returns {boolean} */
-function hasForwardPlanIdentity(value: Record<string, unknown>): boolean {
-  return (
-    typeof value.schema === 'string' && typeof value.operation_id === 'string' && typeof value.operator === 'string'
-  );
-}
-
-/** @param {Record<string, unknown>} value @returns {boolean} */
-function hasForwardPlanDigests(value: Record<string, unknown>): boolean {
-  return (
-    typeof value.parent_generation === 'string' &&
-    typeof value.parent_selector_sha256 === 'string' &&
-    typeof value.parent_cutoff_sha256 === 'string' &&
-    typeof value.old_payload_manifest_sha256 === 'string' &&
-    typeof value.new_payload_manifest_sha256 === 'string'
-  );
-}
-
-/** @param {Record<string, unknown>} value @returns {boolean} */
-function hasForwardPlanCollections(value: Record<string, unknown>): boolean {
-  return (
-    Array.isArray(value.changed) &&
-    value.changed.every(isForwardFileChange) &&
-    Array.isArray(value.preserved_mutable_outputs)
-  );
-}
-
-/** @param {unknown} value @returns {value is ForwardUpdateAuthorization} */
-function isForwardUpdateAuthorization(value: unknown): value is ForwardUpdateAuthorization {
-  return (
-    isRecord(value) &&
-    typeof value.schema === 'string' &&
-    typeof value.operation_id === 'string' &&
-    typeof value.operator === 'string' &&
-    typeof value.outcome === 'string' &&
-    typeof value.pointer === 'string' &&
-    typeof value.plan_sha256 === 'string' &&
-    Object.hasOwn(value, 'evidence')
-  );
-}
-
 /** @param {unknown} value @returns {asserts value is ForwardUpdatePlan} */
 function requireForwardUpdatePlan(value: unknown): asserts value is ForwardUpdatePlan {
-  if (!isForwardUpdatePlan(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward update records are invalid.');
+  boundaryRequireForwardUpdatePlan(value, fail);
 }
 
 /** @param {unknown} value @returns {asserts value is ForwardUpdateAuthorization} */
 function requireForwardUpdateAuthorization(value: unknown): asserts value is ForwardUpdateAuthorization {
-  if (!isForwardUpdateAuthorization(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward update records are invalid.');
+  boundaryRequireForwardUpdateAuthorization(value, fail);
 }
 
 /** @param {unknown} value @returns {asserts value is EvidenceKindEntry[]} */
