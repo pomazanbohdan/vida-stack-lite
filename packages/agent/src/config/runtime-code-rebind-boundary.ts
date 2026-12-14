@@ -116,14 +116,22 @@ interface IntakeRejectionCheck {
  * over the compiled validator's error list, so rejection is observable-identical.
  */
 const INTAKE_REJECTION_CHECKS: readonly IntakeRejectionCheck[] = Object.freeze([
-  { message: 'protected local intake schema is invalid', matches: (error) => error.instancePath === '/schema' },
+  {
+    message: 'protected local intake schema is invalid',
+    matches: (error) =>
+      error.instancePath === '/schema' || (error.instancePath === '' && matchesMissingProperty(error, 'schema')),
+  },
   {
     message: 'protected local intake owner is invalid',
-    matches: (error) => error.instancePath === '/native_session_handle',
+    matches: (error) =>
+      error.instancePath === '/native_session_handle' ||
+      (error.instancePath === '' && matchesMissingProperty(error, 'native_session_handle')),
   },
   {
     message: 'protected local intake authority path is invalid',
-    matches: (error) => error.instancePath === '/source_authorization_path',
+    matches: (error) =>
+      error.instancePath === '/source_authorization_path' ||
+      (error.instancePath === '' && matchesMissingProperty(error, 'source_authorization_path')),
   },
   {
     message: 'protected local intake work item missing',
