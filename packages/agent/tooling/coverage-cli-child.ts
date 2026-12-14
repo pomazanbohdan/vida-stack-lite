@@ -698,8 +698,8 @@ function nativeArgv(
 function assertCliProcessArguments(
   context: CliCoverageContext,
   launch: CliChildLaunch,
-  argv: readonly string[],
-  execArgv: readonly string[],
+  argv: unknown,
+  execArgv: unknown,
 ) {
   const entry = launch.original_argv.indexOf(path.join(context.root, launch.entry.path));
   assert.ok(entry >= 0, 'CLI launch argv is missing the bound entry.');
@@ -832,11 +832,7 @@ function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = c
 
   const checkedPrepared =
     subject.role === 'run-issue-wave'
-      ? (() => {
-          parseCliPreparedBinding(row.prepared);
-
-          return checkedPreparedBinding(context, row.prepared, String(row.id), subjects);
-        })()
+      ? checkedPreparedBinding(context, row.prepared, String(row.id), subjects)
       : undefined;
 
   assert.deepEqual(row.effective_argv, ['--preload', path.join(context.snapshot, preload), ...args]);
@@ -935,10 +931,13 @@ export function assertRunOperationModulesLoaded(
 
 function checkedPreparedBinding(
   context: CliCoverageContext,
-  binding: CliPreparedBindingProof,
+  value: unknown,
   issueId: string,
   subjects: CliSubject[],
 ): CliPreparedBinding {
+  const binding = parseCliProofRecord(value);
+
+  assert.equal(typeof binding.id, 'string');
   const id = String(binding.id);
   assert.match(id, idPattern);
   assert.notEqual(id, issueId, 'An issue cannot use itself as preparation.');
@@ -969,7 +968,7 @@ function checkedPreparedBinding(
   assert.equal(terminal.process_group_state, 'gone');
   assert.deepEqual(binding.stdout, terminal.stdout, 'Prepared CLI output reference differs from its terminal receipt.');
   const stdoutBytes = referencedBytes(context, binding.stdout, proofPath(id, 'stdout.log'));
-  assert.equal(binding.stdout.bytes, stdoutBytes.length);
+  assert.equal(parseCliProofRecord(binding.stdout).bytes, stdoutBytes.length);
   const preparedOutput = parseCliProofRecord(JSON.parse(stdoutBytes.toString('utf8')));
   assert.equal(preparedOutput.schema, 'VidaAgentRunResult/v1');
   assert.equal(preparedOutput.status, 'prepared');
@@ -979,8 +978,10 @@ function checkedPreparedBinding(
 
   for (const value of preparedOutput.next_actions) {
     const action = parseCliProofRecord(value);
-    parseCliPreparedActionRequest(action.request);
-    readyActionIds.push(String(action.request.action_id));
+    const request = parseCliProofRecord(action.request);
+
+    assert.equal(typeof request.action_id, 'string');
+    readyActionIds.push(String(request.action_id));
   }
 
   assert.equal(new Set(readyActionIds).size, readyActionIds.length, 'Prepared CLI ready-wave action IDs repeat.');
@@ -1016,6 +1017,10 @@ function checkedPreparedBinding(
 
   if (!isCliPreparedBinding(bindingCandidate))
     throw new Error('Prepared CLI binding does not satisfy its typed contract.');
+
+  parseCliPreparedBinding(binding);
+
+  for (const value of preparedOutput.next_actions) parseCliPreparedActionRequest(parseCliProofRecord(value).request);
 
   return {
     ...bindingCandidate,
@@ -1190,10 +1195,13 @@ function preparedInputSnapshot(
     }
   };
 
-  const resolved = (value: string) => {
-    assert.ok(!path.isAbsolute(value));
+  const resolved = (value: unknown) => {
+    assert.equal(typeof value, 'string');
+    const relative = String(value);
 
-    return path.resolve(root, value);
+    assert.ok(!path.isAbsolute(relative));
+
+    return path.resolve(root, relative);
   };
 
   if (targets) {
@@ -1204,6 +1212,7 @@ function preparedInputSnapshot(
     );
 
     for (const target of targets) {
+      assert.equal(typeof target.path, 'string');
       capture(String(target.role), String(target.path));
     }
 
@@ -1212,17 +1221,16 @@ function preparedInputSnapshot(
 
   const intakePath = valueAfterArg(argv, '--intake');
   assert.ok(intakePath && path.isAbsolute(intakePath));
-  const intake: unknown = JSON.parse(capture('intake', intakePath).toString('utf8'));
-  parseCliIntakeRecord(intake);
-  const scope: unknown = JSON.parse(capture('scope', resolved(intake.scope_path)).toString('utf8'));
-  parseCliScopeRecord(scope);
-  assert.ok(scope.implementation_paths.length === 1);
+  const intake = parseCliProofRecord(JSON.parse(capture('intake', intakePath).toString('utf8')));
+  const scope = parseCliProofRecord(JSON.parse(capture('scope', resolved(intake.scope_path)).toString('utf8')));
+
+  assert.ok(Array.isArray(scope.implementation_paths) && scope.implementation_paths.length === 1);
   capture('acceptance', resolved(intake.acceptance_path));
-  const [selectedSource] = scope.implementation_paths;
-  assert.ok(selectedSource !== undefined);
-  capture('selected-source', resolved(selectedSource));
+  capture('selected-source', resolved(scope.implementation_paths[0]));
   capture('runtime-config', path.join(root, 'agent-runtime.config.v1.yaml'));
   capture('runtime-initialization', path.join(root, '.agent', 'runtime-initialization.v1.json'));
+  parseCliIntakeRecord(intake);
+  parseCliScopeRecord(scope);
 
   return [...captured.values()].map(({ row }) => row);
 }
@@ -1708,10 +1716,12 @@ export function createCliCoverageObserver(
   };
 }
 
-function referencedBytes(context: CliCoverageContext, value: CliProofReference, relative: string): Buffer {
-  assert.equal(value.path, relative);
+function referencedBytes(context: CliCoverageContext, value: unknown, relative: string): Buffer {
+  const reference = parseCliProofRecord(value);
+
+  assert.equal(reference.path, relative);
   const bytes = proofBytes(context.directory, relative);
-  assert.equal(value.sha256, sha256(bytes), 'CLI proof bytes differ from the parent observation.');
+  assert.equal(reference.sha256, sha256(bytes), 'CLI proof bytes differ from the parent observation.');
 
   return bytes;
 }
@@ -1737,8 +1747,9 @@ export function cliCoverageChildMaps(
   const admittedIds = new Set<string>();
 
   return raw.map((value) => {
-    parseCliChildObservation(value);
-    const observation = value;
+    const observation = parseCliProofRecord(value);
+
+    assert.equal(typeof observation.id, 'string');
     const id = String(observation.id);
     assert.ok(!admittedIds.has(id), 'Duplicate focused CLI proof.');
     admittedIds.add(id);
@@ -1759,6 +1770,7 @@ export function cliCoverageChildMaps(
     assert.equal(observation.signal, null);
     assert.equal(observation.error_observed, false);
     assert.equal(observation.complete, true);
+    parseCliChildObservation(observation);
 
     const terminal = parseCliProofRecord(
       JSON.parse(referencedBytes(context, observation.terminal, proofPath(id, 'terminal.json')).toString('utf8')),
@@ -1783,11 +1795,9 @@ export function cliCoverageChildMaps(
     assert.equal(terminal.error, null);
     assert.equal(terminal.capture_available, true);
 
-    const receipt: unknown = JSON.parse(
-      referencedBytes(context, observation.receipt, proofPath(id, 'receipt.json')).toString('utf8'),
+    const receipt = parseCliProofRecord(
+      JSON.parse(referencedBytes(context, observation.receipt, proofPath(id, 'receipt.json')).toString('utf8')),
     );
-
-    parseCliChildReceipt(receipt);
 
     if (runOperationRoles.has(subject.role)) {
       assert.equal(
@@ -1831,11 +1841,16 @@ export function cliCoverageChildMaps(
       let uniqueBytes = 0;
 
       for (const value of inputEvidence.payloads) {
-        parseCliInputPayload(value);
-        const payload = value;
+        const payload = parseCliProofRecord(value);
+
+        assert.equal(typeof payload.id, 'string');
+        assert.equal(typeof payload.path, 'string');
+        assert.equal(typeof payload.sha256, 'string');
+        assert.equal(typeof payload.bytes, 'string');
         assert.match(String(payload.id), /^p(?:0|[1-9]\d*)$/u);
         const bytes = Buffer.from(String(payload.bytes), 'base64');
         assert.equal(bytes.toString('base64'), payload.bytes);
+        parseCliInputPayload(payload);
         assert.equal(sha256(bytes), payload.sha256);
         assert.ok(!payloads.has(String(payload.id)));
         const key = String(payload.path) + '\0' + String(payload.sha256);
@@ -1851,11 +1866,7 @@ export function cliCoverageChildMaps(
       const requiredRoles: readonly string[] =
         subject.role === 'run-issue-wave' ? issueCliInputRoles : preparedCliInputRoles;
 
-      const rows = parentInputs.map((value) => {
-        parseCliParentInputRow(value);
-
-        return value;
-      });
+      const rows = parentInputs.map((value) => parseCliProofRecord(value));
 
       const byRole = new Map(rows.map((row) => [String(row.role), row]));
       assert.deepEqual([...byRole.keys()].sort(), [...requiredRoles].sort());
@@ -1873,8 +1884,7 @@ export function cliCoverageChildMaps(
       const streams = new Map<string, { row: CliInputStreamProof; bytes: Buffer }>();
 
       for (const streamValue of inputEvidence.streams) {
-        parseCliInputStream(streamValue);
-        const stream = streamValue;
+        const stream = parseCliProofRecord(streamValue);
         const id = String(stream.id);
         assert.match(id, /^s(?:0|[1-9]\d*)$/u);
         assert.ok(Number.isSafeInteger(stream.fd) && Number(stream.fd) >= 0);
@@ -1890,6 +1900,7 @@ export function cliCoverageChildMaps(
         assert.equal(stream.path, parent.path);
         assert.equal(stream.identity && isDeepStrictEqual(stream.identity, parent.identity), true);
         assert.equal(stream.bytes, parent.bytes);
+        assert.equal(typeof stream.payload_ids === 'object' && Array.isArray(stream.payload_ids), true);
 
         const payloadIds: unknown[] = [];
 
@@ -1913,6 +1924,7 @@ export function cliCoverageChildMaps(
 
         assert.equal(hash, stream.sha256);
         assert.equal(stream.sha256, parent.sha256);
+        parseCliInputStream(stream);
         streams.set(id, { row: stream, bytes });
       }
 
@@ -2032,7 +2044,8 @@ export function cliCoverageChildMaps(
 
       const rolePath = (role: string) => {
         const row = byRole.get(role);
-        assert.ok(row);
+
+        assert.ok(row && typeof row.path === 'string');
         assert.equal(row.realpath, row.path);
         const relative = path.relative(root, row.path);
         assert.ok(relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
@@ -2041,14 +2054,18 @@ export function cliCoverageChildMaps(
         assert.equal(identity.nlink, '1');
         assert.equal(identity.size, String(row.bytes));
         assert.ok(Number.isSafeInteger(row.bytes) && Number(row.bytes) > 0);
+        parseCliParentInputRow(row);
 
         return row.path;
       };
 
-      const selectedPath = (value: string) => {
-        assert.ok(!path.isAbsolute(value));
+      const selectedPath = (value: unknown) => {
+        assert.equal(typeof value, 'string');
+        const relative = String(value);
 
-        return path.resolve(root, value);
+        assert.ok(!path.isAbsolute(relative));
+
+        return path.resolve(root, relative);
       };
 
       assert.equal(
@@ -2079,18 +2096,16 @@ export function cliCoverageChildMaps(
         );
       }
 
-      const intake: unknown = JSON.parse(consumed.get('intake')!.toString('utf8'));
-      parseCliIntakeRecord(intake);
+      const intake = parseCliProofRecord(JSON.parse(consumed.get('intake')!.toString('utf8')));
 
       if (subject.role === 'run-admission-prepared') {
-        const scope: unknown = JSON.parse(consumed.get('scope')!.toString('utf8'));
-        parseCliScopeRecord(scope);
+        const scope = parseCliProofRecord(JSON.parse(consumed.get('scope')!.toString('utf8')));
+
         assert.equal(rolePath('scope'), selectedPath(intake.scope_path));
         assert.equal(rolePath('acceptance'), selectedPath(intake.acceptance_path));
-        assert.ok(scope.implementation_paths.length === 1);
-        const [selectedSource] = scope.implementation_paths;
-        assert.ok(selectedSource !== undefined);
-        assert.equal(rolePath('selected-source'), selectedPath(selectedSource));
+        assert.ok(Array.isArray(scope.implementation_paths) && scope.implementation_paths.length === 1);
+        assert.equal(rolePath('selected-source'), selectedPath(scope.implementation_paths[0]));
+        parseCliScopeRecord(scope);
       } else {
         for (const [role, field] of [
           ['scope', 'scope_path'],
@@ -2106,6 +2121,7 @@ export function cliCoverageChildMaps(
         );
       }
 
+      parseCliIntakeRecord(intake);
       assert.equal(observation.process_group_state, 'gone', 'Prepared CLI owned process group is not gone.');
       assert.equal(terminal.process_group_state, 'gone');
       assert.equal(launch.native_options.detached, true);
@@ -2131,8 +2147,8 @@ export function cliCoverageChildMaps(
     assert.deepEqual(receipt.work_item_inputs, launch.work_item_inputs, 'WorkItem CLI input evidence differs.');
     const stdout = referencedBytes(context, observation.stdout, proofPath(id, 'stdout.log'));
     const stderr = referencedBytes(context, observation.stderr, proofPath(id, 'stderr.log'));
-    assert.equal(observation.stdout.bytes, stdout.length);
-    assert.equal(observation.stderr.bytes, stderr.length);
+    assert.equal(parseCliProofRecord(observation.stdout).bytes, stdout.length);
+    assert.equal(parseCliProofRecord(observation.stderr).bytes, stderr.length);
 
     if (subject.workItem) {
       const blocked = subject.workItem.status === 'blocked';
@@ -2153,20 +2169,26 @@ export function cliCoverageChildMaps(
       });
     } else if (subject.source === 'bin/vida-agent.ts') {
       assert.equal(stderr.length, 0);
-      const help: unknown = JSON.parse(stdout.toString('utf8'));
-      parseCliCommandResult(help);
+      const help = parseCliProofRecord(JSON.parse(stdout.toString('utf8')));
+
       assert.equal(help.schema, 'VidaAgentCommandResult/v1');
       assert.equal(help.status, 'help');
-      assert.ok(Array.isArray(help.commands) && help.commands.length > 0);
+      assert.ok(
+        Array.isArray(help.commands) &&
+          help.commands.length > 0 &&
+          help.commands.every((command) => typeof command === 'string'),
+      );
+      parseCliCommandResult(help);
     } else if (subject.source === 'bin/run.ts' && subject.role === 'run-help') {
       assert.equal(stderr.length, 0);
-      const help: unknown = JSON.parse(stdout.toString('utf8'));
-      parseCliCommandResult(help);
+      const help = parseCliProofRecord(JSON.parse(stdout.toString('utf8')));
+
       assert.equal(help.schema, 'VidaAgentCommandResult/v1');
       assert.equal(help.status, 'help');
       assert.equal(help.command, 'run');
       assert.equal(help.syntax, cliCommandContracts.run.syntax);
       assert.deepEqual(help.options, runOptionDetails());
+      parseCliCommandResult(help);
     } else if (subject.role === 'clean-init-help') {
       assert.equal(stderr.length, 0);
       assert.deepEqual(stdout, Buffer.from(JSON.stringify(cliMetadataResult(['clean-init', '--help'], {})) + '\n'));
@@ -2324,7 +2346,10 @@ export function cliCoverageChildMaps(
     if (subject.role === 'run-issue-wave')
       for (const file of ['src/host-state.ts', 'src/config/workspace-database-raw.ts'])
         assert.ok(loaded.has(file), 'Issue SQL observation module was not captured: ' + file);
+    parseCliProofRecord(receipt.coverage);
+    parseCliChildReceipt(receipt);
     const coverage = receipt.coverage;
+
     assert.deepEqual(
       Object.keys(coverage),
       sources.map((file) => path.join(context.root, file)),
