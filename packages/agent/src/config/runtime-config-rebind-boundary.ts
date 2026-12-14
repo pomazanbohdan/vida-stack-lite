@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
+import originalContextActionBindingSchema from '../../schemas/original-context-action-binding.v1.schema.json' with { type: 'json' };
 import { isPlainRecord } from '../contracts/public-ingress.js';
 import type { RuntimeInitializationReceipt } from './initialization-record.js';
 import { readRuntimePackageResourceBytes, runtimePackageAccess } from './runtime-config.js';
@@ -83,4 +84,89 @@ export function parseRuntimeRebindReceipt(
   if (!schema.validate(value)) throw new Error('vida runtime-config rebind: initialization receipt schema invalid');
 
   return { value, schema };
+}
+
+/**
+ * Typed boundary for the original-context action intake consumed by
+ * bin/runtime-config-rebind.ts (anti-slop campaign B-E4b, the deferred
+ * remainder of B-E4).
+ *
+ * Guard-semantics extraction (B-E4b): the adjacent owner schema
+ * `config-rebind-operation.v1` owns rebind operation shapes and does not
+ * cover this entry shape (its typed validator is not exported for bin use
+ * and its shape does not match), so the mirror schema
+ * `original-context-action-binding.v1` is authored from the legacy guards
+ * field for field. The legacy chain rejected anything outside the exact
+ * own-key set `action_id`, `wave_index`, `stage_id`, `work_id`, `attempt`,
+ * `context` with `Object.keys` semantics, then checked each field shape in
+ * order, always throwing the single message `original context action
+ * binding invalid`; the schema mirrors the field shapes exactly, the exact
+ * own-key set stays in code below so prototype enumeration cannot diverge
+ * from the legacy `Object.keys` gate, and the single message is preserved
+ * byte-exactly (the collapsed per-field check order is unobservable because
+ * every branch threw the same message).
+ *
+ * Mirror divergences deliberately avoided: Ajv's `integer` type alone
+ * accepts unsafe integers, so the mirror schema caps both integer fields at
+ * `MAX_SAFE_INTEGER` to reproduce the legacy `Number.isSafeInteger` gate;
+ * Ajv's `additionalProperties` enumerates with `for...in` (inherited
+ * included), so it is not declared and the exact-key check below reproduces
+ * the legacy gate exactly. `context` remains unconstrained, as in the legacy
+ * guards.
+ */
+
+/** Field-shape mirror of `schemas/original-context-action-binding.v1.schema.json`. */
+export interface OriginalContextActionBinding {
+  readonly action_id: string;
+  readonly wave_index: number;
+  readonly stage_id: string;
+  readonly work_id: string;
+  readonly attempt: number;
+  readonly context: unknown;
+}
+
+const ORIGINAL_CONTEXT_ACTION_KEYS = ['action_id', 'wave_index', 'stage_id', 'work_id', 'attempt', 'context'] as const;
+
+const ORIGINAL_CONTEXT_ACTION_KEY_SET = [...ORIGINAL_CONTEXT_ACTION_KEYS].sort().join('|');
+
+const ORIGINAL_CONTEXT_ACTION_BINDING_INVALID = 'vida runtime-config rebind: original context action binding invalid';
+
+let validateOriginalContextActionBinding: ValidateFunction<OriginalContextActionBinding> | undefined;
+
+function compileOriginalContextActionBindingValidator(): ValidateFunction<OriginalContextActionBinding> {
+  validateOriginalContextActionBinding ??= new Ajv2020({
+    strict: true,
+    allErrors: true,
+    ownProperties: true,
+  }).compile<OriginalContextActionBinding>(
+    /** @type {import('ajv/dist/2020.js').AnySchemaObject} */ (originalContextActionBindingSchema),
+  );
+
+  return validateOriginalContextActionBinding;
+}
+
+/**
+ * Parse and validate one original-context action entry exactly as the legacy
+ * guard chain did: plain record with the exact own-key set, then the mirrored
+ * field shapes, throwing the single legacy message on any rejection and
+ * reconstructing the typed entry on acceptance. The compiled mirror schema is
+ * memoized after first use. The legacy record checks (non-null, object, non-
+ * array) ran inside hasExactKeys and are redundant after isPlainRecord, which
+ * proves all three before the own-key gate compares the sorted key set.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the action entry arrives from callers as unvalidated collection data; the exact-key gate and mirror schema validate inside this helper before typed use.
+export function parseOriginalContextActionBinding(entry: unknown): OriginalContextActionBinding {
+  if (!isPlainRecord(entry) || Object.keys(entry).sort().join('|') !== ORIGINAL_CONTEXT_ACTION_KEY_SET)
+    throw new Error(ORIGINAL_CONTEXT_ACTION_BINDING_INVALID);
+
+  if (!compileOriginalContextActionBindingValidator()(entry)) throw new Error(ORIGINAL_CONTEXT_ACTION_BINDING_INVALID);
+
+  return {
+    action_id: entry.action_id,
+    wave_index: entry.wave_index,
+    stage_id: entry.stage_id,
+    work_id: entry.work_id,
+    attempt: entry.attempt,
+    context: entry.context,
+  };
 }

@@ -24,7 +24,10 @@ import {
   validateRuntimeConfigRepairTargetBytes,
 } from '../src/config/runtime-config.ts';
 import { loadProjectSetContext } from '../src/config/project-context.ts';
-import { parseRuntimeRebindReceipt } from '../src/config/runtime-config-rebind-boundary.ts';
+import {
+  parseOriginalContextActionBinding,
+  parseRuntimeRebindReceipt,
+} from '../src/config/runtime-config-rebind-boundary.ts';
 import { repositoryReadOnlyObservation, requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { HostStateStore } from '../src/host-state.ts';
 import { queryWorkspaceRowUnknown, queryWorkspaceRowsUnknown } from '../src/config/workspace-database.ts';
@@ -812,14 +815,7 @@ function isPackageManifest(
   return isPlainRecord(value) && typeof value.name === 'string' && typeof value.version === 'string';
 }
 
-type OriginalContextAction = {
-  readonly action_id: string;
-  readonly wave_index: number;
-  readonly stage_id: string;
-  readonly work_id: string;
-  readonly attempt: number;
-  readonly context: unknown;
-};
+type OriginalContextAction = import('../src/config/runtime-config-rebind-boundary.ts').OriginalContextActionBinding;
 
 type OriginalContextEntry = {
   readonly id: string;
@@ -851,64 +847,6 @@ function isCurrentOrLaterStableVersion(candidate: unknown, baseline: unknown) {
   return true;
 }
 
-function assertOriginalContextActionRecord(entry: unknown): asserts entry is Record<string, unknown> {
-  requireRebind(
-    isPlainRecord(entry) &&
-      hasExactKeys(entry, ['action_id', 'wave_index', 'stage_id', 'work_id', 'attempt', 'context']),
-    'original context action binding invalid',
-  );
-}
-
-function assertOriginalContextActionId(value: unknown): asserts value is string {
-  requireRebind(typeof value === 'string' && /^[a-f0-9]{64}$/.test(value), 'original context action binding invalid');
-}
-
-function assertOriginalContextWave(value: unknown): asserts value is number {
-  requireRebind(
-    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0,
-    'original context action binding invalid',
-  );
-}
-
-function assertOriginalContextStage(value: unknown): asserts value is string {
-  requireRebind(
-    typeof value === 'string' && value.length > 0 && value.length <= 128,
-    'original context action binding invalid',
-  );
-}
-
-function assertOriginalContextWork(value: unknown): asserts value is string {
-  requireRebind(
-    typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value),
-    'original context action binding invalid',
-  );
-}
-
-function assertOriginalContextAttempt(value: unknown): asserts value is number {
-  requireRebind(
-    typeof value === 'number' && Number.isSafeInteger(value) && value >= 1,
-    'original context action binding invalid',
-  );
-}
-
-function parseOriginalContextAction(entry: unknown): OriginalContextAction {
-  assertOriginalContextActionRecord(entry);
-  assertOriginalContextActionId(entry.action_id);
-  assertOriginalContextWave(entry.wave_index);
-  assertOriginalContextStage(entry.stage_id);
-  assertOriginalContextWork(entry.work_id);
-  assertOriginalContextAttempt(entry.attempt);
-
-  return {
-    action_id: entry.action_id,
-    wave_index: entry.wave_index,
-    stage_id: entry.stage_id,
-    work_id: entry.work_id,
-    attempt: entry.attempt,
-    context: entry.context,
-  };
-}
-
 function validateOriginalContextCollection(value: unknown): Map<string, OriginalContextAction> {
   if (value === undefined) return new Map();
   requireRebind(isUnknownArray(value) && value.length > 0, 'original context collection must be a nonempty array');
@@ -928,7 +866,7 @@ function validateOriginalContextCollection(value: unknown): Map<string, Original
   const byAction = new Map<string, OriginalContextAction>();
 
   for (const entry of value) {
-    const action = parseOriginalContextAction(entry);
+    const action = parseOriginalContextActionBinding(entry);
     requireRebind(!byAction.has(action.action_id), 'original context action is duplicated');
     byAction.set(action.action_id, action);
   }
