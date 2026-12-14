@@ -1064,12 +1064,73 @@ export function checkedCliPreparedActionRequestId(request: Record<string, unknow
  * pin on the input digest, with the legacy generated assert message. The pin
  * stays ahead of the caller's launch tier parse exactly as the inline gate
  * position did; the 64-hex regex companion keeps its inline position behind
- * the pin.
+ * the pin. The migrated assertWorkItemInputs loop (B-E17k) is the sole
+ * consumer, so the pin is boundary-internal.
  */
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary entry (B-E17g): the work-item input arrives as the pre-tier record-gate result; the legacy assert read the digest member through the index signature exactly as the inline gate did.
-export function checkedCliWorkItemInputDigest(input: Record<string, unknown>): void {
+function checkedCliWorkItemInputDigest(input: Record<string, unknown>): void {
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17g): the leading pin typeof-checks the input digest before the regex companion, exactly as the inline assertWorkItemInputs loop did.
   assert.equal(typeof input.sha256, 'string');
+}
+
+/**
+ * Work-item CLI fixture scenario contract migrated verbatim from
+ * tooling/coverage-cli-child.ts (B-E17k): the named scenario the work-item
+ * fixture subjects and the input-evidence owners consume. The child keeps
+ * its CliSubject members, fixture constructors and capture consumer through
+ * this type; the constructed values are unchanged field for field.
+ */
+export type WorkItemScenario = {
+  mode: 'inspect' | 'create' | 'reclassify' | 'reparent' | 'resolve' | 'resume';
+  status: 'absent' | 'ready' | 'applied' | 'rejected' | 'found' | 'not_found' | 'already_applied' | 'blocked';
+  project?: 'codex';
+  duplicateProject?: true;
+  escapedRequest?: true;
+  pendingCleanInit?: true;
+  message?: string;
+};
+
+/**
+ * Canonical work-item CLI input file list migrated verbatim from
+ * tooling/coverage-cli-child.ts (B-E17k): the scenario-driven file set the
+ * fixture capture hashes and the input-evidence assert compares against, in
+ * legacy order. The child capture consumer imports this owner; the assert
+ * consumer keeps its legacy call position behind it.
+ */
+export function workItemInputPaths(scenario: WorkItemScenario): string[] {
+  const files = ['agent-runtime.config.v1.yaml', '.agent/runtime-initialization.v1.json'];
+
+  if (scenario.mode !== 'inspect' && !scenario.escapedRequest) files.push('request.json');
+
+  if (scenario.pendingCleanInit) files.push('.agent/consumer-clean-initialization.pending.v1.json');
+
+  return files;
+}
+
+/**
+ * Work-item CLI input evidence assert migrated verbatim from
+ * tooling/coverage-cli-child.ts (B-E17k): the evidence-present gate, the
+ * per-entry record gate, the canonical file-list deepEqual, the migrated
+ * B-E17g digest pin and the 64-hex regex companion, in legacy order with the
+ * legacy generated assert messages. The launch consumer (checkedLaunch) keeps
+ * its legacy call position.
+ */
+export function assertWorkItemInputs(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry (B-E17k): the work-item input evidence arrives unparsed from the launch record's work_item_inputs member, exactly as the legacy assert accepted it; the Array.isArray gate and the per-entry record gate below are its parse.
+  value: unknown,
+  scenario: WorkItemScenario,
+): void {
+  assert.ok(Array.isArray(value), 'WorkItem CLI input evidence is missing.');
+  const inputs = value.map(parseCliProofRecord);
+  assert.deepEqual(
+    inputs.map((row) => row.path),
+    workItemInputPaths(scenario),
+  );
+
+  for (const input of inputs) {
+    checkedCliWorkItemInputDigest(input);
+    assert.match(String(input.sha256), /^[a-f0-9]{64}$/u);
+  }
 }
 
 /**

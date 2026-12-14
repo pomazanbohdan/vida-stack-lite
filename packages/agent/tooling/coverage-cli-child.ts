@@ -17,6 +17,7 @@ import { runOptionDetails } from '../bin/run-cli-options.ts';
 import { validateIssueSqlConsumption } from './coverage-cli-sql-join.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import {
+  assertWorkItemInputs,
   checkedCliChildObservationId,
   checkedCliInputPayloadPins,
   checkedCliInputStreamPayloadIds,
@@ -29,7 +30,6 @@ import {
   checkedCliPreparedBindingId,
   checkedCliPreparedRolePath,
   checkedCliPreparedTargetPath,
-  checkedCliWorkItemInputDigest,
   checkedProcessEnvironment,
   checkedStringArray,
   cliCoverageEnvironmentSha256,
@@ -58,6 +58,7 @@ import {
   validIssueArgv,
   validPreparedArgv,
   valueAfterArg,
+  workItemInputPaths,
   workItemNativeOptions,
   writeCliCoverageReceipt as writeCliCoverageReceiptBoundary,
   type CliChildCoverageCounters,
@@ -67,6 +68,7 @@ import {
   type CliPreparedBinding,
   type CliPreparedInputSnapshotRow,
   type CliPreparedIssueTarget,
+  type WorkItemScenario,
 } from './coverage-cli-child-boundary.ts';
 
 type Digest = { path: string; sha256: string };
@@ -215,16 +217,6 @@ const documentationClearTests = [
   'tests/documentation-transition-proof.test.ts',
   'tests/documentation-clear-boundary.test.ts',
 ];
-
-type WorkItemScenario = {
-  mode: 'inspect' | 'create' | 'reclassify' | 'reparent' | 'resolve' | 'resume';
-  status: 'absent' | 'ready' | 'applied' | 'rejected' | 'found' | 'not_found' | 'already_applied' | 'blocked';
-  project?: 'codex';
-  duplicateProject?: true;
-  escapedRequest?: true;
-  pendingCleanInit?: true;
-  message?: string;
-};
 
 type CliSubject = {
   role: string;
@@ -565,16 +557,6 @@ function boundedCliFile(directory: string, relative: string, maximum: number, la
   }
 }
 
-function workItemInputPaths(scenario: WorkItemScenario): string[] {
-  const files = ['agent-runtime.config.v1.yaml', '.agent/runtime-initialization.v1.json'];
-
-  if (scenario.mode !== 'inspect' && !scenario.escapedRequest) files.push('request.json');
-
-  if (scenario.pendingCleanInit) files.push('.agent/consumer-clean-initialization.pending.v1.json');
-
-  return files;
-}
-
 function captureWorkItemInputs(cwd: string, scenario: WorkItemScenario): Digest[] {
   assert.equal(realpathSync(cwd), cwd, 'WorkItem CLI fixture root is not canonical.');
 
@@ -582,20 +564,6 @@ function captureWorkItemInputs(cwd: string, scenario: WorkItemScenario): Digest[
     path: file,
     sha256: sha256(boundedCliFile(cwd, file, file === 'request.json' ? 32_768 : maxProofBytes, 'WorkItem CLI input')),
   }));
-}
-
-function assertWorkItemInputs(value: unknown, scenario: WorkItemScenario): void {
-  assert.ok(Array.isArray(value), 'WorkItem CLI input evidence is missing.');
-  const inputs = value.map(parseCliProofRecord);
-  assert.deepEqual(
-    inputs.map((row) => row.path),
-    workItemInputPaths(scenario),
-  );
-
-  for (const input of inputs) {
-    checkedCliWorkItemInputDigest(input);
-    assert.match(String(input.sha256), /^[a-f0-9]{64}$/u);
-  }
 }
 
 function writeProof(context: CliCoverageContext, relative: string, bytes: Buffer): Reference {
