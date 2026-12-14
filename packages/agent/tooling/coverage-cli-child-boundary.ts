@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import type { SpawnSyncReturns } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { ValidateFunction } from 'ajv';
@@ -650,6 +651,134 @@ export function validIssueArgv(context: CliArgvGuardContext, value: unknown, pre
     argv[27] === '--issue-wave' &&
     argv[28] === 'true'
   );
+}
+
+/**
+ * Minimal structural context consumed by the migrated launch cwd guard
+ * (B-E17b): the legacy gate reads the fixture root and, through the work-item
+ * fixture-root computation, the manifest run id and execution scope from its
+ * CliCoverageContext parameter, so the boundary signature declares those
+ * members instead of importing the child context type -- no module-graph edge
+ * in either direction, and callers pass their full context structurally.
+ */
+type CliLaunchCwdGuardContext = {
+  readonly root: string;
+  readonly manifest: { readonly run_id: string; readonly execution_scope?: unknown };
+};
+
+/**
+ * Work-item fixture-root chain migrated verbatim from the cliTemporaryRoot +
+ * workItemFixtureRoot pair in tooling/coverage-cli-child.ts (B-E17b): the
+ * canonical temporary-root gate and the run-id-patterned work-item fixture
+ * root the launch cwd guard compares against for work-item subjects. The
+ * child file keeps its own copies for its argv and native-options consumers;
+ * the two must stay in sync until a later step consolidates the owner.
+ */
+const cliLaunchWorkItemIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
+
+function cliLaunchFixtureTemporaryRoot(context: CliLaunchCwdGuardContext): string {
+  const scope = context.manifest.execution_scope;
+  const captured = isRecord(scope) ? scope.cli_fixture_temporary_root : undefined;
+
+  if (captured === undefined) return path.resolve(tmpdir());
+  assert.ok(
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17b): the canonical temporary-root gate typeof-checks the captured value before the absolute/resolve checks, exactly as the child file's cliTemporaryRoot did.
+    typeof captured === 'string' && path.isAbsolute(captured) && path.resolve(captured) === captured,
+    'CLI fixture temporary root is not canonical.',
+  );
+
+  return captured;
+}
+
+function cliWorkItemLaunchFixtureRoot(context: CliLaunchCwdGuardContext): string {
+  assert.match(context.manifest.run_id, cliLaunchWorkItemIdPattern);
+
+  return path.join(cliLaunchFixtureTemporaryRoot(context), 'vida-work-item-cli-' + context.manifest.run_id);
+}
+
+/**
+ * Launch cwd equality gate migrated verbatim from checkedLaunch in
+ * tooling/coverage-cli-child.ts (B-E17b): the work-item fixture root for
+ * work-item subjects, otherwise the fixture root, compared against row.cwd
+ * with the legacy generated assert message. The work-item flag is the legacy
+ * subject.workItem truthiness the gate selected on, and the expected-root
+ * computation runs at the gate position exactly as the legacy inline gate
+ * did.
+ */
+export function checkedCliLaunchCwd(
+  context: CliLaunchCwdGuardContext,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry (B-E17b): the work-item flag arrives unparsed as the legacy subject.workItem truthiness; the legacy gate consumed it as the inline gate did.
+  workItem: unknown,
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary entry (B-E17b): the launch row arrives as the pre-tier record-gate result; the legacy assert read the cwd member through the index signature exactly as the inline gate did.
+  row: Record<string, unknown>,
+): void {
+  assert.equal(row.cwd, workItem ? cliWorkItemLaunchFixtureRoot(context) : context.root);
+}
+
+/**
+ * Launch environment-digest gate migrated verbatim from checkedLaunch in
+ * tooling/coverage-cli-child.ts (B-E17b): the leading typeof-string pin and
+ * the 64-hex regex, in legacy order with the legacy generated assert
+ * messages. The regex is a value-dependent code check (boundary header
+ * convention): it must not move into the launch tier, whose parse runs after
+ * this gate at the B-E16f backstop position.
+ */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary entry (B-E17b): the launch row arrives as the pre-tier record-gate result; the legacy asserts read the environment_sha256 member through the index signature exactly as the inline gate did.
+export function checkedCliLaunchEnvironmentSha256(row: Record<string, unknown>): void {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17b): the leading pin typeof-checks environment_sha256 before the regex, exactly as the inline checkedLaunch gate did.
+  assert.equal(typeof row.environment_sha256, 'string');
+  assert.match(String(row.environment_sha256), /^[a-f0-9]{64}$/u);
+}
+
+/**
+ * Minimal structural context consumed by the migrated role-conditional
+ * native-options and clock guards (B-E17b): the legacy branch reads only the
+ * fixture root from its CliCoverageContext parameter, so the boundary
+ * signature declares that one member instead of importing the child context
+ * type -- no module-graph edge in either direction, and callers pass their
+ * full context structurally.
+ */
+type CliLaunchNativeOptionsGuardContext = { readonly root: string };
+
+/**
+ * Role-conditional launch native-options and clock contract migrated verbatim
+ * from checkedLaunch in tooling/coverage-cli-child.ts (B-E17b): for run
+ * operation roles the detached boolean pin, the exact native-options shape,
+ * the bounded timeout with its legacy fixed message, and the budget/deadline
+ * pins derived from the native timeout; for the other roles the null
+ * budget/deadline pins. The role selection stays at the caller; the branch
+ * body runs in legacy order with the legacy messages.
+ */
+export function checkedCliLaunchNativeOptions(
+  context: CliLaunchNativeOptionsGuardContext,
+  row: CliChildLaunchProof,
+  isRunOperationRole: boolean,
+  preparedChildTimeoutMs: number,
+): void {
+  if (isRunOperationRole) {
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17b): the detached pin typeof-checks the native-options member, exactly as the inline checkedLaunch branch did.
+    assert.ok(typeof row.native_options.detached === 'boolean');
+    assert.deepEqual(row.native_options, {
+      cwd: context.root,
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: row.native_options.timeout,
+      killSignal: 'SIGKILL',
+      detached: row.native_options.detached,
+    });
+    assert.ok(
+      Number.isSafeInteger(row.native_options.timeout) &&
+        Number(row.native_options.timeout) > 0 &&
+        Number(row.native_options.timeout) <= preparedChildTimeoutMs,
+      'Prepared CLI timeout exceeds its bounded native contract.',
+    );
+    assert.equal(row.budget_ms, String(row.native_options.timeout));
+    assert.match(String(row.deadline_ms), /^[1-9]\d*$/u);
+    assert.ok(Number.isSafeInteger(Number(row.deadline_ms)));
+  } else {
+    assert.equal(row.budget_ms, null);
+    assert.equal(row.deadline_ms, null);
+  }
 }
 
 type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;

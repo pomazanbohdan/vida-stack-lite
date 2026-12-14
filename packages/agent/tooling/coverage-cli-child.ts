@@ -17,6 +17,9 @@ import { runOptionDetails } from '../bin/run-cli-options.ts';
 import { validateIssueSqlConsumption } from './coverage-cli-sql-join.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import {
+  checkedCliLaunchCwd,
+  checkedCliLaunchEnvironmentSha256,
+  checkedCliLaunchNativeOptions,
   checkedProcessEnvironment,
   checkedStringArray,
   isCliChildLaunch,
@@ -650,9 +653,8 @@ function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = c
   assert.deepEqual(row.effective_argv, ['--preload', path.join(context.snapshot, preload), ...args]);
   assert.equal(row.original_encoding, 'utf8');
   assert.equal(row.capture_encoding, 'buffer');
-  assert.equal(row.cwd, subject.workItem ? workItemFixtureRoot(context) : context.root);
-  assert.equal(typeof row.environment_sha256, 'string');
-  assert.match(String(row.environment_sha256), /^[a-f0-9]{64}$/u);
+  checkedCliLaunchCwd(context, subject.workItem, row);
+  checkedCliLaunchEnvironmentSha256(row);
   assert.ok(isRecord(row.native_options));
   parseCliChildLaunch(row);
 
@@ -673,29 +675,7 @@ function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = c
       'CLEAR CLI native options differ.',
     );
 
-  if (runOperationRoles.has(subject.role)) {
-    assert.ok(typeof row.native_options.detached === 'boolean');
-    assert.deepEqual(row.native_options, {
-      cwd: context.root,
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: row.native_options.timeout,
-      killSignal: 'SIGKILL',
-      detached: row.native_options.detached,
-    });
-    assert.ok(
-      Number.isSafeInteger(row.native_options.timeout) &&
-        Number(row.native_options.timeout) > 0 &&
-        Number(row.native_options.timeout) <= preparedChildTimeoutMs,
-      'Prepared CLI timeout exceeds its bounded native contract.',
-    );
-    assert.equal(row.budget_ms, String(row.native_options.timeout));
-    assert.match(String(row.deadline_ms), /^[1-9]\d*$/u);
-    assert.ok(Number.isSafeInteger(Number(row.deadline_ms)));
-  } else {
-    assert.equal(row.budget_ms, null);
-    assert.equal(row.deadline_ms, null);
-  }
+  checkedCliLaunchNativeOptions(context, row, runOperationRoles.has(subject.role), preparedChildTimeoutMs);
 
   const launchCandidate: unknown = row;
 
