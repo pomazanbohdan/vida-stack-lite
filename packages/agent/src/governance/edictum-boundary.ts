@@ -5,6 +5,13 @@ import {
   WORKFLOW_STORE_ID_PATTERN,
   RESERVATION_FENCING_TOKEN,
 } from './workflow-approval-consumption-contract.js';
+import {
+  parseHostOperationReservation,
+  parseOperationReservationBase,
+  parseOperationReservationRecovery,
+  parseOperationReservationTerminal,
+  parseWorkflowStoreIdentityRecord,
+} from './operation-reservation-contract.js';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { GovernanceDenied, OperationPolicyGuard, PolicySession, type EvaluationResult } from './operation-policy.js';
@@ -63,7 +70,6 @@ const deferPick = <T>(condition: boolean, whenTrue: () => T, whenFalse: () => T)
   condition ? whenTrue() : whenFalse();
 
 const stringValue = (value: unknown): string => (typeof value === 'string' ? value : '');
-const numberValue = (value: unknown): number => (typeof value === 'number' ? value : Number.NaN);
 
 function parseJsonValue(raw: string): CanonicalJsonValue {
   const parsed: unknown = JSON.parse(raw);
@@ -76,12 +82,6 @@ function plainRecordOrEmpty(value: unknown): Record<string, unknown> {
 }
 
 const reservationTerminalStatusSet = new Set<string>(['commit_unknown', 'applied', 'aborted']);
-
-function reservationTerminalStatus(value: unknown): OperationReservationStatus {
-  const status = stringValue(value);
-
-  return status === 'applied' || status === 'aborted' || status === 'commit_unknown' ? status : 'commit_unknown';
-}
 
 function hasDescriptorValue(descriptor: PropertyDescriptor | undefined): descriptor is PropertyDescriptor {
   return descriptor !== undefined && 'value' in descriptor;
@@ -784,7 +784,7 @@ export function validateHostWorkflowApprovalRecord(value: unknown): WorkflowAppr
   return parseWorkflowApprovalConsumptionRecord(value);
 }
 
-interface WorkflowApprovalStoreIdentity {
+export interface WorkflowApprovalStoreIdentity {
   readonly schema: typeof WORKFLOW_STORE_IDENTITY_SCHEMA;
   readonly repository_root: string;
   readonly store_id: string;
@@ -812,46 +812,7 @@ function parseWorkflowStoreIdentity(raw: string): WorkflowApprovalStoreIdentity 
     },
   );
 
-  const record = plainRecordOrEmpty(value);
-  const repositoryRoot = stringValue(record.repository_root);
-  const storeId = stringValue(record.store_id);
-  const repositoryIdentity = stringValue(record.repository_root_identity);
-  const storeIdentity = stringValue(record.store_root_identity);
-  const generation = stringValue(record.generation);
-  requireCondition(
-    all(
-      isPlainRecord(value),
-      hasExactOwnKeys(record, [
-        'schema',
-        'repository_root',
-        'store_id',
-        'repository_root_identity',
-        'store_root_identity',
-        'generation',
-      ]),
-      record.schema === WORKFLOW_STORE_IDENTITY_SCHEMA,
-      typeof record.repository_root === 'string',
-      typeof record.store_id === 'string',
-      typeof record.repository_root_identity === 'string',
-      typeof record.store_root_identity === 'string',
-      typeof record.generation === 'string',
-      path.isAbsolute(repositoryRoot),
-      WORKFLOW_STORE_ID_PATTERN.test(storeId),
-      repositoryIdentity.length > 0,
-      storeIdentity.length > 0,
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(generation),
-    ),
-    'Edictum workflow approval store identity is invalid',
-  );
-
-  return {
-    schema: WORKFLOW_STORE_IDENTITY_SCHEMA,
-    repository_root: repositoryRoot,
-    store_id: storeId,
-    repository_root_identity: repositoryIdentity,
-    store_root_identity: storeIdentity,
-    generation,
-  };
+  return parseWorkflowStoreIdentityRecord(value);
 }
 
 function readWorkflowStoreIdentity(
@@ -1741,7 +1702,7 @@ async function ensureReservationRoot(root: string): Promise<string> {
   return resolved;
 }
 
-async function writeExclusiveJson(root: string, file: string, value: unknown): Promise<void> {
+async function writeExclusiveJson(root: string, file: string, value: OperationReservation): Promise<void> {
   await requireSafeRepositoryAccess(root).writeExclusiveAsync(
     file,
     `${JSON.stringify(value)}\n`,
@@ -1755,9 +1716,11 @@ interface ErrorCodeCarrier {
 }
 
 function isErrorCodeCarrier(value: unknown): value is ErrorCodeCarrier {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- error classification: thrown values are heterogeneous (fs, zod, JSON); they are discriminated structurally, no owner schema exists for error objects.
   return value !== null && (typeof value === 'object' || typeof value === 'function');
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- errors arrive as unknown from catch blocks; classification is structural, not parseable input.
 function hasErrorCode(error: unknown, code: string): boolean {
   if (!isErrorCodeCarrier(error)) return false;
   const causeCode = isErrorCodeCarrier(error.cause) ? error.cause.code : undefined;
@@ -1765,218 +1728,33 @@ function hasErrorCode(error: unknown, code: string): boolean {
   return [error.code, causeCode].includes(code);
 }
 
-function readJson(root: string, file: string): Record<string, unknown> | null {
-  const access = requireSafeRepositoryAccess(root);
-
-  const read = (): Record<string, unknown> =>
-    plainRecordOrEmpty(JSON.parse(access.readText(file, 'durable reservation record')));
-
-  return deferPick(access.fileExists(file, 'durable reservation record'), read, () => null);
-}
-
-const RESERVATION_BASE_KEYS = [
-  'schema',
-  'operation_key',
-  'store_id',
-  'revision',
-  'fencing_token',
-  'status',
-  'created_at',
-  'request_digest',
-] as const;
-
-const RESERVATION_TERMINAL_KEYS = [...RESERVATION_BASE_KEYS, 'terminal_revision'] as const;
-const RESERVATION_APPLIED_KEYS = [...RESERVATION_TERMINAL_KEYS, 'result_digest'] as const;
-
-function validateReservationBase(value: Record<string, unknown>): void {
-  const operationKey = stringValue(value.operation_key);
-  const storeId = stringValue(value.store_id);
-  const fencingToken = stringValue(value.fencing_token);
-  const revision = numberValue(value.revision);
-  const createdAt = value.created_at;
-  const digest = stringValue(value.request_digest);
-  requireCondition(
-    all(
-      isPlainRecord(value),
-      hasExactOwnKeys(value, RESERVATION_BASE_KEYS),
-      value.schema === 'OperationReservation/v1',
-      /^[a-f0-9]{64}$/.test(operationKey),
-      WORKFLOW_STORE_ID_PATTERN.test(storeId),
-      Number.isSafeInteger(revision),
-      revision > 0,
-      RESERVATION_FENCING_TOKEN.test(fencingToken),
-      value.status === 'reserved',
-      isStrictRfc3339Timestamp(createdAt),
-      /^[a-f0-9]{64}$/.test(digest),
-    ),
-    'durable reservation record is invalid',
-  );
-}
-
-function validateReservationTerminal(base: OperationReservation, terminal: Record<string, unknown>): void {
-  const status = isPlainRecord(terminal) ? terminal.status : undefined;
-  const terminalKeys = status === 'applied' ? RESERVATION_APPLIED_KEYS : RESERVATION_TERMINAL_KEYS;
-  requireCondition(
-    all(
-      isPlainRecord(terminal),
-      hasExactOwnKeys(terminal, terminalKeys),
-      terminal.schema === base.schema,
-      terminal.operation_key === base.operation_key,
-      terminal.store_id === base.store_id,
-      terminal.revision === base.revision,
-      terminal.fencing_token === base.fencing_token,
-      terminal.created_at === base.created_at,
-      terminal.request_digest === base.request_digest,
-      reservationTerminalStatusSet.has(stringValue(terminal.status)),
-      typeof terminal.terminal_revision === 'number',
-      Number.isSafeInteger(terminal.terminal_revision),
-      terminal.terminal_revision === base.revision + 1,
-      any(
-        terminal.status !== 'applied',
-        typeof terminal.result_digest === 'string' && /^[a-f0-9]{64}$/.test(terminal.result_digest),
-      ),
-      any(terminal.status === 'applied', terminal.result_digest === undefined),
-    ),
-    'durable reservation terminal record is invalid',
-  );
-}
-
-function validateReservationRecovery(base: OperationReservation, final: Record<string, unknown>): void {
-  const resultDigest = stringValue(final.result_digest);
-  requireCondition(
-    all(
-      isPlainRecord(final),
-      hasExactOwnKeys(final, RESERVATION_APPLIED_KEYS),
-      final.schema === base.schema,
-      final.operation_key === base.operation_key,
-      final.store_id === base.store_id,
-      final.fencing_token === base.fencing_token,
-      final.revision === base.revision,
-      final.created_at === base.created_at,
-      final.request_digest === base.request_digest,
-      final.status === 'applied',
-      final.terminal_revision === base.revision + 2,
-      typeof final.result_digest === 'string',
-      /^[a-f0-9]{64}$/.test(resultDigest),
-    ),
-    'durable reservation recovery record is invalid',
-  );
-}
-
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: reservation records arrive from callers as unvalidated JSON or SQLite payloads; the owner contract schema validates before typed use.
 export function validateHostOperationReservation(value: unknown): OperationReservation {
-  if (!isPlainRecord(value)) throw new Error('host reservation record is invalid');
-  const record = value;
-  const base: Record<string, unknown> = { ...record, status: 'reserved' };
-  delete base.terminal_revision;
-  delete base.result_digest;
-  validateReservationBase(base);
-
-  const baseReservation: OperationReservation = {
-    schema: 'OperationReservation/v1',
-    operation_key: stringValue(record.operation_key),
-    store_id: stringValue(record.store_id),
-    revision: numberValue(record.revision),
-    fencing_token: stringValue(record.fencing_token),
-    status: 'reserved',
-    created_at: stringValue(record.created_at),
-    request_digest: stringValue(record.request_digest),
-  };
-
-  if (record.status === 'reserved') {
-    validateReservationBase(record);
-
-    return baseReservation;
-  }
-
-  if (record.status === 'applied' && record.terminal_revision === numberValue(record.revision) + 2) {
-    validateReservationRecovery(baseReservation, record);
-
-    return {
-      ...baseReservation,
-      status: 'applied',
-      terminal_revision: numberValue(record.terminal_revision),
-      result_digest: stringValue(record.result_digest),
-    };
-  }
-
-  validateReservationTerminal(baseReservation, record);
-
-  const terminal: OperationReservation = {
-    ...baseReservation,
-    status: reservationTerminalStatus(record.status),
-    terminal_revision: numberValue(record.terminal_revision),
-  };
-
-  return typeof record.result_digest === 'string' ? { ...terminal, result_digest: record.result_digest } : terminal;
-}
-
-function readReservationTerminal(
-  base: OperationReservation,
-  terminal: Record<string, unknown>,
-  final: Record<string, unknown> | null,
-): OperationReservation {
-  const reservation: OperationReservation = {
-    ...base,
-    status: reservationTerminalStatus(terminal.status),
-    terminal_revision: numberValue(terminal.terminal_revision),
-  };
-
-  if (terminal.status === 'commit_unknown') {
-    if (final === null) return reservation;
-    validateReservationRecovery(base, final);
-
-    return {
-      ...base,
-      status: 'applied',
-      terminal_revision: numberValue(final.terminal_revision),
-      result_digest: stringValue(final.result_digest),
-    };
-  }
-
-  return typeof terminal.result_digest === 'string'
-    ? { ...reservation, result_digest: terminal.result_digest }
-    : reservation;
+  return parseHostOperationReservation(value);
 }
 
 function readReservation(root: string, file: string): OperationReservation | null {
-  const value = readJson(root, file);
+  const access = requireSafeRepositoryAccess(root);
 
-  return deferPick(
-    Boolean(value),
-    () => {
-      validateReservationBase(value!);
+  const read = (target: string): CanonicalJsonValue =>
+    parseJsonValue(access.readText(target, 'durable reservation record'));
 
-      const base: OperationReservation = {
-        schema: 'OperationReservation/v1',
-        operation_key: stringValue(value!.operation_key),
-        store_id: stringValue(value!.store_id),
-        revision: numberValue(value!.revision),
-        fencing_token: stringValue(value!.fencing_token),
-        status: 'reserved',
-        created_at: stringValue(value!.created_at),
-        request_digest: stringValue(value!.request_digest),
-      };
+  const exists = (target: string): boolean => access.fileExists(target, 'durable reservation record');
 
-      const terminal = readJson(root, `${file}.terminal`);
+  if (!exists(file)) return null;
 
-      return deferPick(
-        Boolean(terminal),
-        () => {
-          validateReservationTerminal(base, terminal!);
+  const base = parseOperationReservationBase(read(file));
+  const terminalFile = `${file}.terminal`;
 
-          const final = deferPick(
-            all(Boolean(terminal), terminal!.status === 'commit_unknown'),
-            () => readJson(root, `${file}.final`),
-            () => null,
-          );
+  if (!exists(terminalFile)) return base;
 
-          return readReservationTerminal(base, terminal!, final);
-        },
-        () => base,
-      );
-    },
-    () => null,
-  );
+  const terminal = parseOperationReservationTerminal(base, read(terminalFile));
+
+  if (terminal.status !== 'commit_unknown') return terminal;
+
+  const finalFile = `${file}.final`;
+
+  return exists(finalFile) ? parseOperationReservationRecovery(base, read(finalFile)) : terminal;
 }
 
 /**
