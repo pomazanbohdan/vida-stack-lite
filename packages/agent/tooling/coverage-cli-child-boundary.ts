@@ -781,6 +781,50 @@ export function checkedCliLaunchNativeOptions(
   }
 }
 
+/**
+ * Observer-side role branch migrated verbatim from the fixture CLI observer
+ * spawn gate in tooling/coverage-cli-child.ts (B-E17c): for run operation
+ * roles the bounded timeout pin against the prepared-child bound, then the
+ * pinned-command environment checks in legacy order with the legacy messages
+ * (none on the run-role checks, the exact-scenario-environment message on the
+ * other roles). This does not mirror checkedCliLaunchNativeOptions: the
+ * observer reads the live spawn request rather than the launch proof row,
+ * its timeout pin carries no message, its deadline pin compares against the
+ * current clock instead of the safe-integer pin, and its other-role branch
+ * compares the whole scenario environment. The expected scenario environment
+ * is passed in because the caller also consumes it for its effective
+ * environment construction; the role selection stays at the caller.
+ */
+export function checkedCliObserverRoleBranch(
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary entry (B-E17c): the spawn-request settings arrive as the pre-tier record-gate result; the legacy asserts read the timeout member through the index signature exactly as the inline gate did.
+  options: Record<string, unknown>,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry (B-E17c): the requested environment arrives unparsed as the legacy observer destructured it from the settings record; the legacy gate asserted its record-ness inline.
+  requestedEnvironment: unknown,
+  expectedEnvironment: NodeJS.ProcessEnv | undefined,
+  isRunOperationRole: boolean,
+  preparedChildTimeoutMs: number,
+): void {
+  if (isRunOperationRole) {
+    assert.ok(
+      Number.isSafeInteger(options.timeout) &&
+        Number(options.timeout) > 0 &&
+        Number(options.timeout) <= preparedChildTimeoutMs,
+    );
+  }
+
+  if (isRunOperationRole) {
+    assert.ok(isRecord(requestedEnvironment));
+    assert.equal(requestedEnvironment.VIDA_PINNED_COMMAND_BUDGET_MS, String(options.timeout));
+    assert.match(String(requestedEnvironment.VIDA_PINNED_COMMAND_DEADLINE_MS), /^[1-9]\d*$/u);
+    assert.ok(Number(requestedEnvironment.VIDA_PINNED_COMMAND_DEADLINE_MS) > Date.now());
+  } else {
+    assert.ok(
+      isDeepStrictEqual(requestedEnvironment, expectedEnvironment),
+      'CLI observation requires the exact scenario environment.',
+    );
+  }
+}
+
 type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
 
 type SchemaAcceptedChildObservation = {

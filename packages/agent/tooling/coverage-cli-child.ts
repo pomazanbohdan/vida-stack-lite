@@ -20,6 +20,7 @@ import {
   checkedCliLaunchCwd,
   checkedCliLaunchEnvironmentSha256,
   checkedCliLaunchNativeOptions,
+  checkedCliObserverRoleBranch,
   checkedProcessEnvironment,
   checkedStringArray,
   isCliChildLaunch,
@@ -1188,29 +1189,17 @@ export function createCliCoverageObserver(
         'CLI observation requires the unchanged bounded native invocation.',
       );
 
-      if (runOperationRoles.has(subject.role)) {
-        assert.ok(
-          Number.isSafeInteger(options.timeout) &&
-            Number(options.timeout) > 0 &&
-            Number(options.timeout) <= preparedChildTimeoutMs,
-        );
-      }
-
       const expectedEnvironment = subject.expired_clock
         ? { ...process.env, VIDA_PINNED_COMMAND_BUDGET_MS: '4000', VIDA_PINNED_COMMAND_DEADLINE_MS: '1' }
         : undefined;
 
-      if (runOperationRoles.has(subject.role)) {
-        assert.ok(isRecord(requestedEnvironment));
-        assert.equal(requestedEnvironment.VIDA_PINNED_COMMAND_BUDGET_MS, String(options.timeout));
-        assert.match(String(requestedEnvironment.VIDA_PINNED_COMMAND_DEADLINE_MS), /^[1-9]\d*$/u);
-        assert.ok(Number(requestedEnvironment.VIDA_PINNED_COMMAND_DEADLINE_MS) > Date.now());
-      } else {
-        assert.ok(
-          isDeepStrictEqual(requestedEnvironment, expectedEnvironment),
-          'CLI observation requires the exact scenario environment.',
-        );
-      }
+      checkedCliObserverRoleBranch(
+        options,
+        requestedEnvironment,
+        expectedEnvironment,
+        runOperationRoles.has(subject.role),
+        preparedChildTimeoutMs,
+      );
 
       let preparedBefore: Record<string, unknown>[] | undefined;
       let preparedAfter: Record<string, unknown>[] | undefined;
