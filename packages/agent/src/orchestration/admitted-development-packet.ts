@@ -151,7 +151,7 @@ export function developmentPacketPaths(
   };
 }
 
-function requirePacket(condition: unknown, message: string): asserts condition {
+function requirePacket(condition: {} | null | undefined, message: string): asserts condition {
   if (!condition) throw new Error(`admitted development packet: ${message}`);
 }
 
@@ -203,7 +203,7 @@ function samePacket(left: unknown, right: unknown, digest = canonicalJsonDigest)
 }
 
 function initialContinuationBindingCore(binding: WorkState['binding']) {
-  const result: Record<string, unknown> = { ...binding };
+  const result: Partial<WorkState['binding']> = { ...binding };
   delete result.work_source_revision;
   delete result.runtime_source_revision;
   delete result.runtime_code_digest;

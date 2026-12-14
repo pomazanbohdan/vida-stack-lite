@@ -38,7 +38,7 @@ const label = 'Workspace database inspection';
 const indexPrefixLength = 96;
 const nativeLittleEndian = endianness() === 'LE';
 
-function requireSnapshot(condition: unknown, message: string): asserts condition {
+function requireSnapshot(condition: {} | null | undefined, message: string): asserts condition {
   if (!condition) throw new Error(label + ': ' + message);
 }
 

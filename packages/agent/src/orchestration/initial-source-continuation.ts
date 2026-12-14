@@ -180,7 +180,7 @@ function sameInitialContinuationValue(
   return canonicalJsonDigest(left) === canonicalJsonDigest(right);
 }
 
-function requireInitial(condition: unknown, message: string): asserts condition {
+function requireInitial(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error('initial source continuation: ' + message);
 }
 

@@ -146,6 +146,11 @@ function emit(sink: RuntimeTimingSink, event: RuntimeTimingEvent): void {
     });
 }
 
+interface RuntimeTimingDetails {
+  optimization_reason?: string;
+  clock_error?: 'CLOCK_READ_FAILED' | 'CLOCK_REGRESSION';
+}
+
 async function finish(
   operation: RuntimeTimingOperation,
   callId: string,
@@ -165,7 +170,7 @@ async function finish(
   const elapsedMs = elapsedMilliseconds(elapsedNs);
   const optimizationRequired = [!regressed, elapsedMs >= thresholdMs].every(Boolean);
   const errorClock = clockError ?? 'CLOCK_REGRESSION';
-  const details: { optimization_reason?: string; clock_error?: typeof errorClock } = {};
+  const details: RuntimeTimingDetails = {};
 
   if (optimizationRequired) details.optimization_reason = optimizationReason;
 

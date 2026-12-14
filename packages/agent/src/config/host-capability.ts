@@ -92,10 +92,14 @@ function windowsCapability(access: SafeRepositoryAccess): NativeNoFollowCapabili
   });
 }
 
+interface NativeNoFollowCapabilityMap {
+  readonly [provider: string]: NativeNoFollowCapability;
+}
+
 export function detectNativeNoFollowCapability(repositoryRoot: string): NativeNoFollowCapability | null {
   const access = detectSafeRepositoryAccess(canonicalRepositoryRoot(repositoryRoot));
 
-  const capabilities: Readonly<Record<string, NativeNoFollowCapability>> = {
+  const capabilities: NativeNoFollowCapabilityMap = {
     'linux-proc-fd': linuxCapability,
     'fs-safe-windows': windowsCapability(access),
   };

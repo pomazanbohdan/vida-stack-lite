@@ -55,7 +55,7 @@ export const synthesisObservationOutputContract = Object.freeze({
     'The host binds every completed admitted predecessor ResearchResult; the agent must not supply result_refs.',
 });
 
-function requireSynthesis(condition: unknown, message: string): asserts condition {
+function requireSynthesis(condition: {} | null | undefined, message: string): asserts condition {
   if (!condition) throw new Error(`observed synthesis result: ${message}`);
 }
 

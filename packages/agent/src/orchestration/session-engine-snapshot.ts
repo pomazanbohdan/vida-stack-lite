@@ -136,11 +136,11 @@ function decodeMastraSnapshot(text: string): UntrustedMastraSnapshot {
   };
 }
 
-function decodeMastraStep(value: unknown): UntrustedMastraStep | undefined {
+function decodeMastraStep(value: unknown) {
   if (value === undefined) return undefined;
   requireEngine(unknownRecord(value), 'persisted step is not an object');
 
-  requireEngine(validUntrustedMastraStep(value), 'persisted step report or request container is invalid');
+  requireEngine(validUntrustedMastraStep(value) === true, 'persisted step report or request container is invalid');
 
   return value;
 }
@@ -273,7 +273,7 @@ export function assertUnpreparedSessionEngineAbsent(input: {
       .query('SELECT workflow_name,run_id,json(snapshot) AS snapshot FROM mastra_workflow_snapshot')
       .all();
 
-    requireEngine(isSessionEngineSnapshotRows(rows), 'preparation engine row identity differs');
+    requireEngine(isSessionEngineSnapshotRows(rows) === true, 'preparation engine row identity differs');
 
     let bytes = 0;
 
@@ -681,7 +681,10 @@ export function readRetainedUnissuedSessionEngineSnapshot(
             (!developer || parsed.role === 'developer-orchestrator'),
           'retained unissued request binding or hash differs',
         );
-        requireEngine(!expectedActionIds.has(parsed.action_id), 'retained unissued action identity is duplicated');
+        requireEngine(
+          expectedActionIds.has(parsed.action_id) === false,
+          'retained unissued action identity is duplicated',
+        );
         expectedActionIds.add(parsed.action_id);
 
         return parsed;
@@ -1145,7 +1148,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     completed = false,
   ) => {
     if (completed && values === undefined) return;
-    requireEngine(unknownArray(values), message);
+    requireEngine(unknownArray(values) === true, message);
 
     const parsed = values.map((entry) => {
       const value = parseSessionBridgeRequest(entry);
@@ -1726,10 +1729,7 @@ export function readSessionEngineSnapshot(binding: SessionEngineBinding): Sessio
   return readSessionEngineSnapshotInternal(binding);
 }
 
-function readSessionEngineSnapshotInternal(
-  binding: SessionEngineBinding,
-  initial?: InitialSourceEngineContinuation,
-): SessionBridgeSnapshot | null {
+function readSessionEngineSnapshotInternal(binding: SessionEngineBinding, initial?: InitialSourceEngineContinuation) {
   const { repositoryRoot, config, selection, context, workflowId, runId } = binding;
   const relative = sessionBridgeDatabaseRelativePath(config);
   const access = requireSafeRepositoryAccess(repositoryRoot);

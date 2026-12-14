@@ -450,7 +450,7 @@ export function snapshotAdmittedTaskSources(input: {
   }
 }
 
-function requireSnapshot(condition: unknown, message: string): asserts condition {
+function requireSnapshot(condition: {} | null | undefined, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 

@@ -42,6 +42,11 @@ export interface WorkflowEvaluation {
   readonly events: readonly Record<string, unknown>[];
 }
 
+interface WorkflowGateEvaluation {
+  evaluation: WorkflowEvaluation;
+  blocked: boolean;
+}
+
 const actionSchema = z.object({ tool: z.string(), summary: z.string(), timestamp: z.string() });
 
 const stateSchema = z
@@ -442,7 +447,7 @@ export class PolicyWorkflowRuntime {
       events: [],
     };
   }
-  #gates(stage: WorkflowStage, state: WorkflowState): { evaluation: WorkflowEvaluation; blocked: boolean } {
+  #gates(stage: WorkflowStage, state: WorkflowState): WorkflowGateEvaluation {
     const passed = acceptedResult(stage, state);
 
     const records = stage.exit.map((gate) =>

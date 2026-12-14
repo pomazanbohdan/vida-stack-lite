@@ -154,7 +154,7 @@ let originalConfiguration: { bytes: string; config: ReturnType<typeof validateRu
 
 let verifiedArtifactPlanDigest: string | null = null;
 
-function requireUpgrade(condition: unknown, message: string): asserts condition {
+function requireUpgrade(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(label + ': ' + message);
 }
 

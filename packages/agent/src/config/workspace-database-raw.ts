@@ -216,7 +216,7 @@ function checkSidecars(file: string): void {
   }
 }
 
-export function assertWorkspaceDatabaseRelativePath(relative: unknown): asserts relative is string {
+export function assertWorkspaceDatabaseRelativePath(relative: string): asserts relative is string {
   requireDatabase(
     typeof relative === 'string' &&
       relative.length > 0 &&

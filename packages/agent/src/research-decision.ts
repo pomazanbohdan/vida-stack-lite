@@ -3688,14 +3688,16 @@ export async function applyInstructionActivationUseWriteAsync(
   });
 }
 
-function observedResearchContext(input: ObservedResearchRecordInput): {
+interface ObservedResearchContext {
   readonly root: string;
   readonly feature: ResearchDecisionConfig;
   readonly value: JsonRecord;
   readonly kind: 'research' | 'synthesis';
   readonly relative: string;
   readonly access: SafeRepositoryAccess;
-} {
+}
+
+function observedResearchContext(input: ObservedResearchRecordInput): ObservedResearchContext {
   const root = requiredResearchRoot({ root: input.root });
 
   const gate = requireResearchWriteGate(

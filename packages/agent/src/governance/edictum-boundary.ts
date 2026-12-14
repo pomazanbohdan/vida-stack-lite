@@ -757,7 +757,7 @@ const hostGovernanceBindings = new WeakMap<object, Readonly<HostGovernancePersis
 /** @internal Issued by HostStateStore; not part of the published package API. */
 export function issueHostGovernanceCapability(storage: HostGovernancePersistence): HostGovernanceCapability {
   requireCondition(/^[a-f0-9]{64}$/.test(storage.workspaceId), 'host governance workspace is invalid');
-  const brandCarrier: { readonly [hostGovernanceBrand]: true } = { [hostGovernanceBrand]: true };
+  const brandCarrier: HostGovernanceCapability = { [hostGovernanceBrand]: true };
   const capability: HostGovernanceCapability = Object.freeze(brandCarrier);
   hostGovernanceBindings.set(
     capability,
@@ -1024,6 +1024,10 @@ function workflowApprovalRecord(
   return Object.freeze({ ...record, terminal_at: new Date().toISOString() });
 }
 
+interface PendingWorkflowApprovalConsumption {
+  value: WorkflowApprovalConsumptionRecord | undefined;
+}
+
 async function consumeWorkflowLocked(
   access: ReturnType<typeof requireSafeRepositoryAccess>,
   marker: string,
@@ -1037,7 +1041,7 @@ async function consumeWorkflowLocked(
 ): Promise<void> {
   assertIdentity();
   const current = readWorkflowApprovalMarker(access, marker);
-  const reserved: { value: WorkflowApprovalConsumptionRecord | undefined } = { value: undefined };
+  const reserved: PendingWorkflowApprovalConsumption = { value: undefined };
 
   const reserve = (value: WorkflowApprovalConsumptionRecord): void => {
     reserved.value = value;
@@ -1339,7 +1343,7 @@ function issueWorkflowHostProof(
     'Edictum workflow host store id is invalid',
   );
 
-  const proofCarrier: { readonly [workflowHostAuthenticationProofBrand]: true } = {
+  const proofCarrier: WorkflowHostAuthenticationProof = {
     [workflowHostAuthenticationProofBrand]: true,
   };
 
@@ -2201,7 +2205,7 @@ function validateGovernanceBindings(bindings: GovernanceBindings): void {
 function issueControlKernel(bindings: GovernanceBindings): GovernanceControlKernel {
   validateGovernanceBindings(bindings);
 
-  const kernelCarrier: { readonly [controlKernelBrand]: true } = { [controlKernelBrand]: true };
+  const kernelCarrier: GovernanceControlKernel = { [controlKernelBrand]: true };
   const kernel: GovernanceControlKernel = Object.freeze(kernelCarrier);
 
   trustedControlKernels.add(kernel);

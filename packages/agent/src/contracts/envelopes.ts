@@ -321,7 +321,12 @@ function ledgerFail(code: string, path: string, message: string): never {
   throw new CoordinationValidationFailure({ code, path, message });
 }
 
-function ledgerRequire(condition: unknown, code: string, path: string, message: string): asserts condition {
+function ledgerRequire(
+  condition: {} | null | undefined,
+  code: string,
+  path: string,
+  message: string,
+): asserts condition {
   if (!condition) ledgerFail(code, path, message);
 }
 

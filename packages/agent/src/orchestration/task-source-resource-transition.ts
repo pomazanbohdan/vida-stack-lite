@@ -247,7 +247,7 @@ function isTaskSourceResourceTransitionReceipt(value: unknown): value is TaskSou
   return receiptValidator(value);
 }
 
-function reject(condition: unknown, message: string): asserts condition {
+function reject(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 

@@ -34,6 +34,11 @@ export function structuredJsonValue(value: unknown): CanonicalJsonValue {
 
 type CapturedCanonicalArray = CanonicalJsonValue[] & { toJSON?: undefined };
 
+/** Mutable member map used while canonicalizing; becomes `CanonicalJsonObject` on return. */
+interface CanonicalJsonObjectDraft {
+  [key: string]: CanonicalJsonValue;
+}
+
 type CanonicalContainer = Record<string, unknown> | readonly unknown[];
 
 interface CanonicalBudget {
@@ -109,11 +114,7 @@ export function canonicalJsonWithNodeLimit(value: unknown, depth: number, maxNod
 }
 /** Capture one descriptor-derived image for serialization and downstream validation. */
 
-export function canonicalJsonImageWithNodeLimit(
-  value: unknown,
-  depth: number,
-  maxNodes: number,
-): { readonly image: unknown; readonly json: string } {
+export function canonicalJsonImageWithNodeLimit(value: unknown, depth: number, maxNodes: number) {
   reject(
     [!Number.isSafeInteger(depth), depth < 0, depth > MAX_CANONICAL_DEPTH].some(Boolean),
     'canonical JSON root depth invalid',
@@ -276,7 +277,7 @@ function canonicalObject(
   reject(hasUnsafeSerializationHook(value), `serialization hook at ${pointer}`);
   reject(seen.has(value), `cyclic JSON value at ${pointer}`);
   seen.add(value);
-  const image: Record<string, CanonicalJsonValue> = { __proto__: null };
+  const image: CanonicalJsonObjectDraft = { __proto__: null };
 
   for (const key of Reflect.ownKeys(value)) {
     if (typeof key !== 'string') throw new Error(`symbol property at ${pointer}`);

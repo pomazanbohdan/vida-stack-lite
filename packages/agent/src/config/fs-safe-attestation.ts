@@ -338,7 +338,11 @@ export const fsSafePackageManifest = [
   'package.json',
 ] as const;
 
-export const fsSafePackageTreeSha256ByNativeTarget: Readonly<Record<string, string>> = {
+export interface FsSafePackageTreeSha256ByNativeTargetMap {
+  readonly [nativeTarget: string]: string;
+}
+
+export const fsSafePackageTreeSha256ByNativeTarget: FsSafePackageTreeSha256ByNativeTargetMap = {
   'win32-x64-msvc': '5efc821144a295d1213f183caa29949b6a8488d621cfb95f56d713217c88da75',
   'linux-x64-gnu': '6f2a5b0616d51cec39ea353ddb81e7bc66774fee6517b639f9ef5b7e7644ac0f',
   'linux-x64-musl': 'ed6c5247fb8ef7a46d4f6040b4e5426277db48d12ef5a5fd7c61cee0de9e6f38',

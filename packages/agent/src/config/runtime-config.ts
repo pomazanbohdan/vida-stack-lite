@@ -1375,8 +1375,12 @@ function assertWorkflowAssignments(config: AgentRuntimeConfig, workflowId: strin
   );
 }
 
+interface ImplementedArtifactFieldMap {
+  readonly [artifactId: string]: readonly string[];
+}
+
 function assertWorkflowReferences(config: AgentRuntimeConfig): void {
-  const implementedArtifactFields: Readonly<Record<string, readonly string[]>> = {
+  const implementedArtifactFields: ImplementedArtifactFieldMap = {
     'ResearchResult/v1': researchResultSchema.required,
     'ResearchSynthesis/v1': researchSynthesisSchema.required,
     'DevelopmentTaskPacket/v1': [

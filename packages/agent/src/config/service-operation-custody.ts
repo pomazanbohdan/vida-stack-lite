@@ -91,7 +91,7 @@ const serviceDatabases = new WeakMap<
   { readonly root: string; readonly relative: string; readonly workspaceId: string }
 >();
 
-function requireCustody(value: unknown, message: string): asserts value {
+function requireCustody(value: boolean, message: string): asserts value {
   if (!value) throw new Error('Service operation custody: ' + message);
 }
 

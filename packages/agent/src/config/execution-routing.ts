@@ -407,6 +407,10 @@ function assertTeamAssignments(
   }
 }
 
+interface StageActorClassMap {
+  readonly [stageKind: string]: readonly string[];
+}
+
 function assertClassEffect(
   taskRef: string,
   roleRef: unknown,
@@ -423,7 +427,7 @@ function assertClassEffect(
   assertScoped(profile, productId);
   const roleClass = role.actor_class;
 
-  const classForStage: Record<string, readonly string[]> = {
+  const classForStage: StageActorClassMap = {
     research: ['analyst'],
     synthesize: ['analyst'],
     develop: ['source_writer'],

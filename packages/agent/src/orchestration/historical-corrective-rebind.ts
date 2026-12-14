@@ -136,7 +136,7 @@ function isSuccessorConfig(value: unknown): value is AgentRuntimeConfig {
   return isPlainRecord(workflows) && isPlainRecord(repository) && typeof repository.repository_id === 'string';
 }
 
-function isHistoricalCorrectiveSuccessorRequestFields(value: unknown): value is HistoricalCorrectiveSuccessorRequest {
+function isHistoricalCorrectiveSuccessorRequestFields(value: {}): value is HistoricalCorrectiveSuccessorRequest {
   if (!isPlainRecord(value)) return false;
   const identity: unknown = value.identity;
   const attempt: unknown = value.attempt;

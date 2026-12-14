@@ -39,7 +39,7 @@ export interface PreparedProjectUpgradeArtifact {
   readonly after: string;
 }
 
-function requireArtifact(condition: unknown, message: string): asserts condition {
+function requireArtifact(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(label + ': ' + message);
 }
 

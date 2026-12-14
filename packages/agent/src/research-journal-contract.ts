@@ -331,6 +331,10 @@ export interface ObservedActivationUseWritePlan {
   readonly digest: string;
 }
 
+interface ActivationUseSchemaReference {
+  $schema?: string;
+}
+
 export function validateActivationUse(input: unknown): ActivationUse {
   const value = asRecord(input, 'InstructionActivationUse');
 
@@ -398,7 +402,7 @@ export function validateActivationUse(input: unknown): ActivationUse {
 
   assertDigest(value, 'InstructionActivationUse');
 
-  const schemaReference: { $schema?: string } = {};
+  const schemaReference: ActivationUseSchemaReference = {};
 
   if (typeof value.$schema === 'string') schemaReference.$schema = value.$schema;
 

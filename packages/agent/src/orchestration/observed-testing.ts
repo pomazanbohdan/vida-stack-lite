@@ -38,7 +38,7 @@ export function buildObservedTesterInstruction(
   );
 }
 
-export interface ObservedTestEvidenceClassification {
+interface ObservedTestEvidenceClassification {
   readonly classification: 'caller_report_consistency';
   readonly test_execution_verified: false;
 }

@@ -3,7 +3,7 @@ import type { HostStateStore, StateVersion, WorkIdentity, WorkState } from '../h
 import type { MastraSessionLedger } from './persistent-session-handoff.js';
 import { sameCoordinationStrings, type CoordinationLedger } from '../contracts/envelopes.js';
 
-function requireResume(condition: unknown, message: string): asserts condition {
+function requireResume(condition: {} | null | undefined, message: string): asserts condition {
   if (!condition) throw new Error(`paused local work resume: ${message}`);
 }
 

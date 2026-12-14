@@ -1215,7 +1215,7 @@ export interface FinalAssuranceSnapshot {
   readonly state: FinalAssuranceState;
 }
 
-function requireAssurance(value: unknown, message: string): asserts value {
+function requireAssurance(value: {} | null | undefined, message: string): asserts value {
   if (!value) throw new Error('GAP-FINAL-ASSURANCE-001: ' + message);
 }
 

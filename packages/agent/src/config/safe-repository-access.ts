@@ -218,6 +218,10 @@ function resolveFsSafePackageRoot(): string {
   return root;
 }
 
+interface FsSafeNativeTargetMap {
+  readonly [platformArch: string]: string;
+}
+
 function fsSafeNativeTarget(): string {
   const reportValue: unknown = process.platform === 'linux' ? process.report?.getReport?.() : undefined;
 
@@ -228,7 +232,7 @@ function fsSafeNativeTarget(): string {
 
   const libc = ['musl', 'gnu'][Number(Boolean(glibcVersionRuntime))]!;
 
-  const targets: Readonly<Record<string, string>> = {
+  const targets: FsSafeNativeTargetMap = {
     'win32-x64': 'win32-x64-msvc',
     'linux-x64': 'linux-x64-' + libc,
     'linux-arm64': 'linux-arm64-' + libc,

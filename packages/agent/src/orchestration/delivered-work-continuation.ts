@@ -330,7 +330,7 @@ function canonicalContinuationJson(value: unknown): CanonicalContinuationJson {
   throw new Error('continuation data is not a canonical JSON image');
 }
 
-function captureContinuationData(value: unknown): CanonicalContinuationJson {
+function captureContinuationData(value: unknown) {
   return canonicalContinuationJson(canonicalJsonImageWithNodeLimit(value, 0, MAX_CANONICAL_NODES).image);
 }
 
@@ -402,7 +402,7 @@ function parseContinuationScope(value: unknown): ScopedSourceSnapshot | null {
   }
 }
 
-function validScope(value: unknown): value is ScopedSourceSnapshot {
+function validScope(value: ScopedSourceSnapshot | null | undefined): value is ScopedSourceSnapshot {
   return parseContinuationScope(value) !== null;
 }
 

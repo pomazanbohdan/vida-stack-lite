@@ -1870,7 +1870,12 @@ function selectConfiguredWorkflow(
 const externalToolNames = new Set(['web.search']);
 const egressDestinationKeys = new Set(['url', 'uri', 'href', 'destination', 'target']);
 
-const deniedToolCall = (): { readonly proceed: false; readonly output: string } => ({
+interface DeniedToolCallResult {
+  readonly proceed: false;
+  readonly output: string;
+}
+
+const deniedToolCall = (): DeniedToolCallResult => ({
   proceed: false,
   output: 'Mastra tool denied by configured role policy',
 });
