@@ -4,6 +4,10 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
 import originalContextActionBindingSchema from '../../schemas/original-context-action-binding.v1.schema.json' with { type: 'json' };
 import { isPlainRecord } from '../contracts/public-ingress.js';
+import {
+  parseSessionBridgeObservation,
+  type SessionBridgeObservation,
+} from '../orchestration/mastra-session-bridge-contract.js';
 import type { RuntimeInitializationReceipt } from './initialization-record.js';
 import { readRuntimePackageResourceBytes, runtimePackageAccess } from './runtime-config.js';
 
@@ -275,4 +279,69 @@ export function parseStoredBase64(value: unknown, label: string, maximumBytes: n
   } catch {
     throw new Error(`vida runtime-config rebind: ${label} is not JSON`);
   }
+}
+
+/**
+ * Typed boundary for the known-terminal-synthesis session-bridge readers
+ * consumed by bin/runtime-config-rebind.ts (anti-slop campaign B-E4d).
+ *
+ * Guard-semantics extraction (B-E4d): the body custody reader chained a
+ * fatal UTF-8 decode, a JSON parse and the owned session-bridge observation
+ * parser, collapsing every failure into the single rejection
+ * `known terminal synthesis body custody is not valid JSON`; the observation
+ * shape is owned by the session-bridge contract schema, so the owner parser
+ * is reused and no new schema is authored. The summary reader JSON-parsed
+ * the observation summary when it had string form and otherwise applied the
+ * legacy null default, leaving parse failures uncaught for the pending/
+ * unknown caller to format; no owner schema owns the summary shape at this
+ * site - the caller's evidence predicate and combined guard narrow it after
+ * the parse - so the guards stay in code exactly as the legacy chain wrote
+ * them. Both readers keep their acceptance sets and rejection messages
+ * byte-exact, including the evaluation order body -> stored input -> stored
+ * report -> summary at the migrated call site.
+ */
+
+/** The fixed rejection for any known-terminal-synthesis body custody failure. */
+const TERMINAL_SYNTHESIS_BODY_CUSTODY_INVALID =
+  'vida runtime-config rebind: known terminal synthesis body custody is not valid JSON';
+
+/**
+ * Parse one known-terminal-synthesis body custody payload exactly as the
+ * legacy chain did: fatal UTF-8 decode, JSON parse and the owned session-
+ * bridge observation parser, mapping every failure to the single fixed
+ * rejection. The typed owner observation mirrors the owner schema; the
+ * session-bridge contract keeps single ownership of the shape.
+ */
+export function parseTerminalSynthesisBodyCustody(bodyBytes: Buffer): SessionBridgeObservation {
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bodyBytes);
+    const value: unknown = JSON.parse(text);
+
+    return parseSessionBridgeObservation(value);
+  } catch {
+    throw new Error(TERMINAL_SYNTHESIS_BODY_CUSTODY_INVALID);
+  }
+}
+
+/** One parsed terminal synthesis summary payload: the observation summary JSON value. */
+export interface TerminalSynthesisSummaryParse {
+  readonly value: unknown;
+}
+
+/**
+ * Parse the known-terminal-synthesis observation summary exactly as the
+ * legacy chain did: the summary is JSON-parsed when it has string form and
+ * the legacy null default applies otherwise. Parse failures propagate
+ * unchanged - the legacy site had no local catch and the pending/unknown
+ * caller formats them. The parsed value stays unknown because no owner
+ * schema owns the summary shape at this site; the caller's evidence
+ * predicate and combined guard narrow it after the parse.
+ */
+export function parseTerminalSynthesisSummary(observation: SessionBridgeObservation): TerminalSynthesisSummaryParse {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the string form check is part of the legacy guard chain for the observation summary.
+  if (typeof observation.summary !== 'string') return { value: null };
+
+  const value: unknown = JSON.parse(observation.summary);
+
+  return { value };
 }

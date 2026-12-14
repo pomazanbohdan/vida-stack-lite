@@ -29,6 +29,8 @@ import {
   parseRebindSchemaPair,
   parseRuntimeRebindReceipt,
   parseStoredBase64,
+  parseTerminalSynthesisBodyCustody,
+  parseTerminalSynthesisSummary,
 } from '../src/config/runtime-config-rebind-boundary.ts';
 import { repositoryReadOnlyObservation, requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { HostStateStore } from '../src/host-state.ts';
@@ -2826,18 +2828,12 @@ function readonlyKnownTerminal(
       sha(bodyBytes) === receipt.body_sha256,
     'known terminal synthesis body custody digest differs',
   );
-  let body;
 
-  try {
-    body = parseSessionBridgeObservation(parseJsonUnknown(new TextDecoder('utf-8', { fatal: true }).decode(bodyBytes)));
-  } catch {
-    requireRebind(false, 'known terminal synthesis body custody is not valid JSON');
-  }
-
-  const provenance = receipt.provenance,
+  const body = parseTerminalSynthesisBodyCustody(bodyBytes),
+    provenance = receipt.provenance,
     input = parseStoredBase64(provenance.input_bytes_base64, 'synthesis input', 65536).value,
     report = parseStoredBase64(provenance.report_bytes_base64, 'synthesis report', 262144).value,
-    summary = typeof body.summary === 'string' ? parseJsonUnknown(body.summary) : null;
+    summary = parseTerminalSynthesisSummary(body).value;
 
   requireRebind(isSynthesisInputEvidence(input), 'known terminal synthesis input evidence is invalid');
   requireRebind(isSynthesisReportEvidence(report), 'known terminal synthesis report evidence is invalid');
