@@ -60,6 +60,7 @@ const {
   requireForwardParentSelector: boundaryRequireForwardParentSelector,
   isCutoverEvidence: boundaryIsCutoverEvidence,
   requireRunRecord: boundaryRequireRunRecord,
+  requireRunValue: boundaryRequireRunValue,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -2108,7 +2109,7 @@ function fail(code: string, message: string, details: RunErrorDetails = {}): nev
 
 /** @param {unknown} value @param {string} message @returns {asserts value} */
 function requireRunValue(value: unknown, message: string): asserts value {
-  if (!value) fail('GAP-VIDA-RUN-CONTEXT-001', message);
+  boundaryRequireRunValue(value, message, fail);
 }
 
 /** @template T @param {T | null | undefined} value @param {string} message @returns {T} */
