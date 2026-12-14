@@ -325,6 +325,8 @@ import {
   expiredLeaseCompletedReportReason,
   sessionJournalRetainedObservation,
   workIdentity,
+  isRegisteredHostStateStore,
+  registerHostStateStoreInstance,
 } from './orchestration/mastra-session-ledger.js';
 import type {
   MastraLedgerItem,
@@ -6599,7 +6601,7 @@ export class HostStateStore {
     return this.#workspaceId;
   }
   static isHostStateStore(value: unknown): value is HostStateStore {
-    return value !== null && typeof value === 'object' && #database in value;
+    return isRegisteredHostStateStore(value);
   }
   constructor(
     database: Database,
@@ -6615,6 +6617,7 @@ export class HostStateStore {
     readOnlyInspection = false,
     verifyHistoricalCorrectiveSuccessor?: HistoricalCorrectiveSuccessorVerifier,
   ) {
+    registerHostStateStoreInstance(this);
     requireState(
       database instanceof Database && hashPattern.test(workspaceId),
       'trusted database handle and workspace digest required',

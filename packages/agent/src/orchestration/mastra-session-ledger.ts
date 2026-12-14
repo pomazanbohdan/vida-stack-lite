@@ -90,6 +90,16 @@ import type { DeliveredContinuationProof, DeliveredWorkContinuationAction } from
 import type { CorrectiveAuthorityLineage } from './historical-corrective-rebind.js';
 import type { SessionBridgeSnapshot } from './mastra-session-bridge.js';
 
+const hostStateStoreRegistry = new WeakSet<object>();
+
+export function registerHostStateStoreInstance(value: object): void {
+  hostStateStoreRegistry.add(value);
+}
+
+export function isRegisteredHostStateStore(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && hostStateStoreRegistry.has(value);
+}
+
 // Work-session binding validation and local session inspection clusters, moved verbatim
 // from final-assurance.ts and inspect-local-session.ts to break the ledger ->
 // inspect-local-session -> final-assurance import cycle (B-D2b edge A). Both source
