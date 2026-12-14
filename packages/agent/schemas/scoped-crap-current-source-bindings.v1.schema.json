@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "scoped-crap-current-source-bindings.v1.schema.json",
+  "title": "Scoped CRAP current Source bindings guard tiers",
+  "description": "Owner schema for the scoped CRAP current Source bindings guard consumed by tooling/crap-gate.ts. The top-level review tier mirrors the legacy requirement that the review be a record carrying an explicit current_source_bindings array; the binding tier mirrors the legacy exact two-key record whose sha256 is a lowercase 64-digit hex digest. The boundary module compiles both tiers separately so the legacy guard order is preserved: the review tier runs before the duplicate-path code mirrors, and the binding tier runs inside the binding loop before the duplicate-path and exact-selection code mirrors. Checks the schema cannot express remain code mirrors in the boundary with the same fixed messages: duplicate paths across the selected/current selections and the binding records, and exact selection-and-byte correspondence.",
+  "type": "object",
+  "required": ["current_source_bindings"],
+  "properties": {
+    "current_source_bindings": { "type": "array" }
+  },
+  "$defs": {
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "sha256"],
+      "properties": {
+        "file": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    }
+  }
+}

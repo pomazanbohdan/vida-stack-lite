@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "scoped-crap-responsibility-review.v1.schema.json",
+  "title": "Scoped CRAP responsibility review record",
+  "description": "Owner schema for the responsibility_review record of the reviewed scoped CRAP applicability consumed by tooling/crap-gate.ts. The legacy guard rejected any record whose original_owner_path differs from the pinned safe-repository-access path, whose current_owner_path differs from that original path, or whose finding is not a string of at least 16 characters, with one fixed message covering every failure. The boundary module keeps two code mirrors after this schema with the same fixed message because JSON Schema cannot express them: the cross-field owner-path equality, and the finding length measured in UTF-16 code units (JSON Schema counts code points; B-E4b precedent).",
+  "type": "object",
+  "required": ["original_owner_path", "current_owner_path", "finding"],
+  "properties": {
+    "original_owner_path": { "const": "packages/agent/src/config/safe-repository-access.ts" },
+    "current_owner_path": { "type": "string" },
+    "finding": { "type": "string" }
+  }
+}

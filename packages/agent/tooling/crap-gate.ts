@@ -18,14 +18,17 @@ import {
   assertFsSafeScopedCrapApplicabilityReceipt,
   assertFrozenLineageRowDraft,
   assertReviewedCrapLineagePlanBudget,
+  assertReviewedCurrentSourceBindings,
+  assertReviewedLineagePlanRecord,
   assertReviewedSourcePathArray,
+  assertScopedCrapResponsibilityReview,
   lineageReviewEntry,
   type CrapBudgetPlan,
   type FsSafeApplicabilityReceipt,
   type ScopedCrossRoleIdentityReuse,
 } from './crap-gate-boundary.ts';
 
-export { assertCrapPlanPrerequisites };
+export { assertCrapPlanPrerequisites, assertReviewedCurrentSourceBindings };
 
 export type { ScopedCrossRoleIdentityReuse };
 
@@ -46,53 +49,6 @@ export const fsSafeBaselineAliases = Object.freeze([
   'src/config/fs-safe-attestation.mjs',
   'src/config/fs-safe-attestation.js',
 ]);
-
-/** Bind a frozen review to exactly the Source bytes already validated by coverage. */
-export function assertReviewedCurrentSourceBindings(
-  review: unknown,
-  selectedSources: readonly string[],
-  currentSources: readonly { path: string; sha256: string }[],
-): void {
-  if (!isRecord(review) || !Array.isArray(review.current_source_bindings))
-    throw new Error('Scoped CRAP review requires explicit current Source bindings.');
-
-  if (
-    new Set(selectedSources).size !== selectedSources.length ||
-    new Set(currentSources.map(({ path }) => path)).size !== currentSources.length
-  )
-    throw new Error('Scoped CRAP current Source bindings contain duplicate paths.');
-  const byPath = new Map<string, string>();
-
-  for (const raw of review.current_source_bindings) {
-    if (
-      !isRecord(raw) ||
-      Object.keys(raw).length !== 2 ||
-      typeof raw.file !== 'string' ||
-      typeof raw.sha256 !== 'string' ||
-      !/^[0-9a-f]{64}$/u.test(raw.sha256)
-    )
-      throw new Error('Scoped CRAP current Source binding is malformed.');
-
-    if (byPath.has(raw.file)) throw new Error('Scoped CRAP current Source bindings contain duplicate paths.');
-    byPath.set(raw.file, raw.sha256);
-  }
-
-  const actual = new Map(currentSources.map(({ path, sha256 }) => [path, sha256]));
-
-  if (
-    byPath.size !== selectedSources.length ||
-    actual.size !== selectedSources.length ||
-    selectedSources.some((file) => {
-      const reviewed = byPath.get(file);
-      const current = actual.get(file);
-
-      return (
-        reviewed === undefined || current === undefined || !/^[0-9a-f]{64}$/u.test(current) || reviewed !== current
-      );
-    })
-  )
-    throw new Error('Scoped CRAP review is not bound to the exact current Source selection and bytes.');
-}
 
 /** A file-specific applicability proof, never a numeric ceiling or mutation proof. */
 export function proveFsSafeCrapApplicability(input: {
@@ -140,16 +96,8 @@ export function proveFsSafeCrapApplicability(input: {
     input.baselineAliases.some(({ source }) => source !== null)
   )
     throw new Error('CRAP applicability requires complete exact baseline alias absence.');
-  const responsibility = review.responsibility_review;
 
-  if (
-    !isRecord(responsibility) ||
-    responsibility.original_owner_path !== 'packages/agent/src/config/safe-repository-access.ts' ||
-    responsibility.current_owner_path !== responsibility.original_owner_path ||
-    typeof responsibility.finding !== 'string' ||
-    responsibility.finding.length < 16
-  )
-    throw new Error('CRAP applicability cannot transfer executable responsibility.');
+  assertScopedCrapResponsibilityReview(review.responsibility_review);
 
   if (
     Object.keys(sourceMap.fnMap).length !== 0 ||
@@ -367,7 +315,7 @@ const scopedBudgetReviews = new Map([
 
 /** Last registered review wins. Append newer contour reviews after older ones; exact bytes/roles are still validated. */
 export function latestScopedCrapBudgetRef(contour: string, sources: readonly string[], plan: unknown): string | null {
-  if (!isRecord(plan)) throw new Error('Expected reviewed lineage plan.');
+  assertReviewedLineagePlanRecord(plan);
 
   for (const [key, reviewKey] of [...scopedBudgetReviews].reverse()) {
     const [commit, selectedContour] = key.split(':');

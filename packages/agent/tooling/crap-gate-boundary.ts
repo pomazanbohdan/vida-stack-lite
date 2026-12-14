@@ -8,6 +8,9 @@ import lineageSchema from '../schemas/scoped-crap-lineage-budget-plan.v1.schema.
 import planSchema from '../schemas/scoped-crap-budget-plan.v1.schema.json' with { type: 'json' };
 import receiptSchema from '../schemas/scoped-crap-applicability-receipt.v1.schema.json' with { type: 'json' };
 import sourcePathSchema from '../schemas/reviewed-crap-source-path-array.v1.schema.json' with { type: 'json' };
+import bindingsSchema from '../schemas/scoped-crap-current-source-bindings.v1.schema.json' with { type: 'json' };
+import responsibilitySchema from '../schemas/scoped-crap-responsibility-review.v1.schema.json' with { type: 'json' };
+import planRecordSchema from '../schemas/scoped-crap-lineage-plan-record.v1.schema.json' with { type: 'json' };
 
 /**
  * Typed boundary for the CRAP gate artifacts consumed by tooling/crap-gate.ts:
@@ -29,11 +32,15 @@ import sourcePathSchema from '../schemas/reviewed-crap-source-path-array.v1.sche
  * Checks JSON Schema cannot express remain code checks in the gate with the
  * same fixed messages: order-sensitive equality of receipt sources and
  * original aliases, run-id equality, absolute coverage paths, code-unit
- * lengths, disposition-sum emptiness, evidence-reference trim length, and
- * repository containment. Rejection messages reproduce the legacy guard
- * messages exactly, including the plan prerequisite check order, so the
- * schema migration is behavior-preserving. The mirrors are maintained by
- * hand and pinned by the compile-time contract at the bottom of this file.
+ * lengths, disposition-sum emptiness, evidence-reference trim length,
+ * repository containment, duplicate paths across the current Source
+ * selections and binding records, exact selection-and-byte correspondence,
+ * responsibility owner-path equality and UTF-16 finding length, and the
+ * reviewed lineage plan record guard. Rejection messages reproduce the
+ * legacy guard messages exactly, including the plan prerequisite and the
+ * current Source bindings check order, so the schema migration is
+ * behavior-preserving. The mirrors are maintained by hand and pinned by the
+ * compile-time contract at the bottom of this file.
  */
 
 /** Field-tier mirror of `scoped-crap-applicability-receipt.v1.schema.json`. */
@@ -98,6 +105,39 @@ export type ScopedCrossRoleIdentityReuse = {
   readonly rationale: string;
 };
 
+/** Field-tier mirror of the binding record tier of `scoped-crap-current-source-bindings.v1.schema.json`. */
+interface ScopedCrapCurrentSourceBinding {
+  readonly file: string;
+  readonly sha256: string;
+}
+
+/**
+ * Partial-tier mirror of the review tier of
+ * `scoped-crap-current-source-bindings.v1.schema.json`. The review payload
+ * carries further keys the guard never reads, so the mirror enumerates only
+ * the guarded binding array.
+ */
+interface ScopedCrapCurrentSourceBindingsReview {
+  readonly current_source_bindings: readonly ScopedCrapCurrentSourceBinding[];
+}
+
+/** Field-tier mirror of `scoped-crap-responsibility-review.v1.schema.json`. */
+interface ScopedCrapResponsibilityReview {
+  readonly original_owner_path: 'packages/agent/src/config/safe-repository-access.ts';
+  readonly current_owner_path: string;
+  readonly finding: string;
+}
+
+/**
+ * Record-tier mirror of the reviewed lineage plan document read by
+ * latestScopedCrapBudgetRef: its guard is record-ness only, and the index
+ * signature exposes the review keys the selection loop reads. The document
+ * tier stays owned by the separate lineage budget schema.
+ */
+type ReviewedLineagePlanRecord = {
+  readonly [key: string]: CanonicalJsonValue | undefined;
+};
+
 /**
  * Document-tier mirror of `scoped-crap-lineage-budget-plan.v1.schema.json`.
  * The document is JSON.parse output, so its review-tier entries and row items
@@ -126,6 +166,10 @@ interface CrapGateBoundaryValidators {
   readonly crossRoleIdentityReuse: ValidateFunction<ScopedCrossRoleIdentityReuse>;
   readonly sourcePathArray: ValidateFunction<string[]>;
   readonly lineageBudget: ValidateFunction<ReviewedCrapLineagePlanBudget>;
+  readonly bindingsReview: ValidateFunction<ScopedCrapCurrentSourceBindingsReview>;
+  readonly bindingRecord: ValidateFunction<ScopedCrapCurrentSourceBinding>;
+  readonly responsibilityReview: ValidateFunction<ScopedCrapResponsibilityReview>;
+  readonly lineagePlanRecord: ValidateFunction<ReviewedLineagePlanRecord>;
 }
 
 let validators: CrapGateBoundaryValidators | undefined;
@@ -143,6 +187,10 @@ function compileValidators(): CrapGateBoundaryValidators {
     crossRoleIdentityReuse: ajv.compile<ScopedCrossRoleIdentityReuse>(crossRoleSchema),
     sourcePathArray: ajv.compile<string[]>(sourcePathSchema),
     lineageBudget: ajv.compile<ReviewedCrapLineagePlanBudget>(lineageSchema),
+    bindingsReview: ajv.compile<ScopedCrapCurrentSourceBindingsReview>(bindingsSchema),
+    bindingRecord: ajv.compile<ScopedCrapCurrentSourceBinding>(bindingsSchema.$defs.binding),
+    responsibilityReview: ajv.compile<ScopedCrapResponsibilityReview>(responsibilitySchema),
+    lineagePlanRecord: ajv.compile<ReviewedLineagePlanRecord>(planRecordSchema),
   });
 
   return validators;
@@ -237,6 +285,84 @@ export function assertReviewedCrapLineagePlanBudget(value: unknown): asserts val
   const { lineageBudget } = compileValidators();
 
   if (!lineageBudget(value)) throw new Error('Scoped CRAP proof has no immutable reviewed function lineage.');
+}
+
+/**
+ * Schema-owned tiers of the scoped CRAP current Source bindings guard, in
+ * the legacy guard order: the review tier (a record carrying an explicit
+ * bindings array) first, then the duplicate-path code mirrors, then the
+ * binding-record tier inside the loop, then the exact-selection code mirror.
+ * Each stage keeps the legacy fixed message. The selection arguments are
+ * trusted internal inputs; the review payload is the boundary input, and the
+ * review tier mirrors the legacy isRecord/Array.isArray pair for plain
+ * parsed records. On normal return the review satisfies the guarded binding
+ * tier, so the signature asserts it.
+ */
+export function assertReviewedCurrentSourceBindings(
+  review: unknown,
+  selectedSources: readonly string[],
+  currentSources: readonly { path: string; sha256: string }[],
+): asserts review is ScopedCrapCurrentSourceBindingsReview {
+  const { bindingsReview, bindingRecord } = compileValidators();
+
+  if (!bindingsReview(review)) throw new Error('Scoped CRAP review requires explicit current Source bindings.');
+
+  if (
+    new Set(selectedSources).size !== selectedSources.length ||
+    new Set(currentSources.map(({ path }) => path)).size !== currentSources.length
+  )
+    throw new Error('Scoped CRAP current Source bindings contain duplicate paths.');
+  const byPath = new Map<string, string>();
+
+  for (const raw of review.current_source_bindings) {
+    if (!bindingRecord(raw)) throw new Error('Scoped CRAP current Source binding is malformed.');
+
+    if (byPath.has(raw.file)) throw new Error('Scoped CRAP current Source bindings contain duplicate paths.');
+    byPath.set(raw.file, raw.sha256);
+  }
+
+  const actual = new Map(currentSources.map(({ path, sha256 }) => [path, sha256]));
+
+  if (
+    byPath.size !== selectedSources.length ||
+    actual.size !== selectedSources.length ||
+    selectedSources.some((file) => {
+      const reviewed = byPath.get(file);
+      const current = actual.get(file);
+
+      return (
+        reviewed === undefined || current === undefined || !/^[0-9a-f]{64}$/u.test(current) || reviewed !== current
+      );
+    })
+  )
+    throw new Error('Scoped CRAP review is not bound to the exact current Source selection and bytes.');
+}
+
+/**
+ * Schema-owned field tier of the scoped CRAP responsibility review. The
+ * boundary keeps the cross-field owner equality and the finding-length
+ * checks in code with the same fixed message, because JSON Schema cannot
+ * express cross-field equality and counts code points rather than UTF-16
+ * code units for length (B-E4b precedent).
+ */
+export function assertScopedCrapResponsibilityReview(value: unknown): asserts value is ScopedCrapResponsibilityReview {
+  const { responsibilityReview } = compileValidators();
+
+  if (!responsibilityReview(value)) throw new Error('CRAP applicability cannot transfer executable responsibility.');
+
+  if (value.current_owner_path !== value.original_owner_path || value.finding.length < 16)
+    throw new Error('CRAP applicability cannot transfer executable responsibility.');
+}
+
+/**
+ * Record-tier guard of the reviewed lineage plan document read by
+ * latestScopedCrapBudgetRef; the review-key selection itself stays in the
+ * gate because it reads the pins the gate owns.
+ */
+export function assertReviewedLineagePlanRecord(value: unknown): asserts value is ReviewedLineagePlanRecord {
+  const { lineagePlanRecord } = compileValidators();
+
+  if (!lineagePlanRecord(value)) throw new Error('Expected reviewed lineage plan.');
 }
 
 /**
@@ -424,4 +550,75 @@ type CrapGateRejectedLineageContract = MirrorContract<
   // @ts-expect-error -- schema-required array baseline_functions must not admit a string in the mirror
   SchemaRejectedLineageBudget,
   ReviewedCrapLineagePlanBudget
+>;
+
+interface SchemaAcceptedScopedCrapCurrentSourceBinding {
+  readonly file: string;
+  readonly sha256: string;
+}
+
+interface SchemaAcceptedScopedCrapCurrentSourceBindingsReview {
+  readonly current_source_bindings: readonly SchemaAcceptedScopedCrapCurrentSourceBinding[];
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateBindingsMirrorContract = MirrorContract<
+  SchemaAcceptedScopedCrapCurrentSourceBindingsReview,
+  ScopedCrapCurrentSourceBindingsReview
+>;
+
+interface SchemaRejectedScopedCrapCurrentSourceBinding {
+  readonly file: string;
+  readonly sha256: number;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected binding contract root; consumed by the type system only.
+type CrapGateRejectedBindingContract = MirrorContract<
+  // @ts-expect-error -- schema-required string sha256 must not admit a number in the mirror
+  SchemaRejectedScopedCrapCurrentSourceBinding,
+  ScopedCrapCurrentSourceBinding
+>;
+
+interface SchemaAcceptedScopedCrapResponsibilityReview {
+  readonly original_owner_path: 'packages/agent/src/config/safe-repository-access.ts';
+  readonly current_owner_path: string;
+  readonly finding: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateResponsibilityMirrorContract = MirrorContract<
+  SchemaAcceptedScopedCrapResponsibilityReview,
+  ScopedCrapResponsibilityReview
+>;
+
+interface SchemaRejectedScopedCrapResponsibilityReview {
+  readonly original_owner_path: 'other';
+  readonly current_owner_path: string;
+  readonly finding: string;
+}
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected responsibility contract root; consumed by the type system only.
+type CrapGateRejectedResponsibilityContract = MirrorContract<
+  // @ts-expect-error -- schema-pinned original owner path literal must not admit another path in the mirror
+  SchemaRejectedScopedCrapResponsibilityReview,
+  ScopedCrapResponsibilityReview
+>;
+
+type SchemaAcceptedLineagePlanRecord = {
+  readonly [key: string]: CanonicalJsonValue | undefined;
+};
+
+// oxlint-disable-next-line eslint/no-unused-vars -- mirror contract root; consumed by the type system only.
+type CrapGateLineagePlanRecordMirrorContract = MirrorContract<
+  SchemaAcceptedLineagePlanRecord,
+  ReviewedLineagePlanRecord
+>;
+
+type SchemaRejectedLineagePlanRecord = string;
+
+// oxlint-disable-next-line eslint/no-unused-vars -- schema-rejected plan record contract root; consumed by the type system only.
+type CrapGateRejectedPlanRecordContract = MirrorContract<
+  // @ts-expect-error -- schema-required object tier must not admit a string in the mirror
+  SchemaRejectedLineagePlanRecord,
+  ReviewedLineagePlanRecord
 >;

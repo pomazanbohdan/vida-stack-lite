@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "scoped-crap-lineage-plan-record.v1.schema.json",
+  "title": "Scoped CRAP reviewed lineage plan record guard",
+  "description": "Owner schema for the record-tier guard of the reviewed lineage plan document read by latestScopedCrapBudgetRef in tooling/crap-gate.ts. The legacy guard rejected any non-record plan with one fixed message before the review-key selection loop; this record-tier mirror preserves that guard exactly. The document-tier lineage schema (scoped-crap-lineage-budget-plan.v1) is a separate owner and is intentionally not reused here: this guard admits any record because the selection loop only reads the review key it selects, and the correspondence tests exercise it with an empty record.",
+  "type": "object"
+}
