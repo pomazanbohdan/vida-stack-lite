@@ -995,6 +995,63 @@ export function checkedCliInputStreamPayloadIds(
   assert.equal(typeof stream.payload_ids === 'object' && Array.isArray(stream.payload_ids), true);
 }
 
+/**
+ * Launch-row subject identity pins migrated verbatim from the leading
+ * checkedLaunch gate in tooling/coverage-cli-child.ts (B-E17g): the leading
+ * typeof-string pins on subject_role and id, in legacy order with the legacy
+ * generated assert messages. The pins stay ahead of the launch tier parse and
+ * every downstream record gate exactly as the inline gate positions did; the
+ * schema pin and the id-pattern match keep their inline positions.
+ */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary entry (B-E17g): the launch row arrives as the pre-tier record-gate result; the legacy asserts read the identity members through the index signature exactly as the inline gate did.
+export function checkedCliLaunchSubjectIdentity(row: Record<string, unknown>): void {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17g): the leading pin typeof-checks subject_role before id, exactly as the inline checkedLaunch gate did.
+  assert.equal(typeof row.subject_role, 'string');
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17g): the leading pin typeof-checks id before the id-pattern match, exactly as the inline checkedLaunch gate did.
+  assert.equal(typeof row.id, 'string');
+}
+
+/**
+ * Prepared-binding id pin migrated verbatim from the leading
+ * checkedPreparedBinding gate in tooling/coverage-cli-child.ts (B-E17g): the
+ * leading typeof-string pin on the binding id, with the legacy generated
+ * assert message. The pin stays ahead of the prepared-binding tier parse
+ * exactly as the inline gate position did; the id coercion and pattern match
+ * keep their inline positions.
+ */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary entry (B-E17g): the binding arrives as the pre-tier record-gate result; the legacy assert read the id member through the index signature exactly as the inline gate did.
+export function checkedCliPreparedBindingId(binding: Record<string, unknown>): void {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17g): the leading pin typeof-checks the binding id before its coercion and pattern match, exactly as the inline checkedPreparedBinding gate did.
+  assert.equal(typeof binding.id, 'string');
+}
+
+/**
+ * Ready-wave action-request id pin migrated verbatim from the prepared-output
+ * actions loop in tooling/coverage-cli-child.ts (B-E17g): the leading
+ * typeof-string pin on action_id, with the legacy generated assert message.
+ * The pin stays ahead of the ready-wave action-request tier parse exactly as
+ * the inline gate position did; the id capture keeps its inline position.
+ */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary entry (B-E17g): the action request arrives as the pre-tier record-gate result; the legacy assert read the action_id member through the index signature exactly as the inline gate did.
+export function checkedCliPreparedActionRequestId(request: Record<string, unknown>): void {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17g): the leading pin typeof-checks action_id before its capture, exactly as the inline prepared-output actions loop did.
+  assert.equal(typeof request.action_id, 'string');
+}
+
+/**
+ * Work-item input digest pin migrated verbatim from the assertWorkItemInputs
+ * loop in tooling/coverage-cli-child.ts (B-E17g): the leading typeof-string
+ * pin on the input digest, with the legacy generated assert message. The pin
+ * stays ahead of the caller's launch tier parse exactly as the inline gate
+ * position did; the 64-hex regex companion keeps its inline position behind
+ * the pin.
+ */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary entry (B-E17g): the work-item input arrives as the pre-tier record-gate result; the legacy assert read the digest member through the index signature exactly as the inline gate did.
+export function checkedCliWorkItemInputDigest(input: Record<string, unknown>): void {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17g): the leading pin typeof-checks the input digest before the regex companion, exactly as the inline assertWorkItemInputs loop did.
+  assert.equal(typeof input.sha256, 'string');
+}
+
 type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;
 
 type SchemaAcceptedChildObservation = {

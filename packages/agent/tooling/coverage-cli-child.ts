@@ -22,8 +22,12 @@ import {
   checkedCliLaunchCwd,
   checkedCliLaunchEnvironmentSha256,
   checkedCliLaunchNativeOptions,
+  checkedCliLaunchSubjectIdentity,
   checkedCliObserverRoleBranch,
+  checkedCliPreparedActionRequestId,
+  checkedCliPreparedBindingId,
   checkedCliPreparedTargetPath,
+  checkedCliWorkItemInputDigest,
   checkedProcessEnvironment,
   checkedStringArray,
   isCliChildLaunch,
@@ -604,7 +608,7 @@ function assertWorkItemInputs(value: unknown, scenario: WorkItemScenario): void 
   );
 
   for (const input of inputs) {
-    assert.equal(typeof input.sha256, 'string');
+    checkedCliWorkItemInputDigest(input);
     assert.match(String(input.sha256), /^[a-f0-9]{64}$/u);
   }
 }
@@ -625,8 +629,7 @@ function checkedLaunch(context: CliCoverageContext, value: unknown, subjects = c
   assert.ok(subjects.length, 'CLI counters require an exact supported focused selection.');
   const row = parseCliProofRecord(value);
   assert.equal(row.schema, 'VidaBunCoverageCliLaunch/v1');
-  assert.equal(typeof row.subject_role, 'string');
-  assert.equal(typeof row.id, 'string');
+  checkedCliLaunchSubjectIdentity(row);
   assert.match(String(row.id), idPattern);
   assert.ok(Number.isSafeInteger(row.parent_pid) && Number(row.parent_pid) > 0);
   assert.equal(row.run_id, context.manifest.run_id);
@@ -738,7 +741,7 @@ function checkedPreparedBinding(
 ): CliPreparedBinding {
   const binding = parseCliProofRecord(value);
 
-  assert.equal(typeof binding.id, 'string');
+  checkedCliPreparedBindingId(binding);
   const id = String(binding.id);
   assert.match(id, idPattern);
   assert.notEqual(id, issueId, 'An issue cannot use itself as preparation.');
@@ -781,7 +784,7 @@ function checkedPreparedBinding(
     const action = parseCliProofRecord(value);
     const request = parseCliProofRecord(action.request);
 
-    assert.equal(typeof request.action_id, 'string');
+    checkedCliPreparedActionRequestId(request);
     readyActionIds.push(String(request.action_id));
   }
 
