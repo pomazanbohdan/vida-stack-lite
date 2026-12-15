@@ -1,5 +1,3 @@
-// oxlint-disable-next-line import/no-cycle -- HostStateError is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
-import { HostStateError } from '../orchestration/mastra-session-ledger.js';
 import type { ErrorObject, ValidateFunction } from 'ajv';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import operationPayloadSchema from '../../schemas/task-source-operation-payload.v1.schema.json' with { type: 'json' };
@@ -13,8 +11,9 @@ import operationPayloadSchema from '../../schemas/task-source-operation-payload.
  *
  * - Legacy assert #1 `assertTaskSourceActionRow` and assert #2
  *   `assertTaskSourceOperationRow` are raw typeof column guards over the
- *   decoded row, each throwing the single HostStateError message recorded
- *   below. They run after `decodeHostOwnedSqlPayloadRow` (projection plus
+ *   decoded row, each throwing the single message recorded below (plain
+ *   Error, matching the legacy ledger requireState the guards called). They
+ *   run after `decodeHostOwnedSqlPayloadRow` (projection plus
  *   payload decode) and before any payload read: columns-before-payload is
  *   the invariant this boundary preserves.
  * - The operation payload shape is owned by
@@ -99,7 +98,7 @@ interface TaskSourceOperationPayload {
 /**
  * Verbatim column guard for one decoded action row (legacy assert #1):
  * the same conditions in the same order, the same single message, thrown as
- * the same HostStateError. Payload shape is deliberately not enforced here;
+ * the same plain Error the legacy ledger requireState threw. Payload shape is deliberately not enforced here;
  * see the module order analysis above.
  */
 export function assertTaskSourceActionRow(
@@ -123,7 +122,7 @@ export function assertTaskSourceActionRow(
 /**
  * Verbatim column guard for one decoded operation row (legacy assert #2):
  * the same conditions in the same order, the same single message, thrown as
- * the same HostStateError.
+ * the same plain Error the legacy ledger requireState threw.
  */
 export function assertTaskSourceOperationRow(
   // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- decoded row arrives unparsed at this boundary; the guard mirrors the verbatim host-state column checks (B-E18b byte-exact scope).
@@ -163,11 +162,11 @@ export function assertTaskSourceOperationPayloadForPair(
   const validate = compileOperationPayloadValidator();
 
   if (!validate(value.value))
-    throw new HostStateError(operationPayloadRejectionMessage(validate.errors ?? [], preparationMessage));
+    throw new Error(operationPayloadRejectionMessage(validate.errors ?? [], preparationMessage));
 }
 
 function requireTaskSourceRowIntegrity(condition: boolean, message: string): void {
-  if (!condition) throw new HostStateError(message);
+  if (!condition) throw new Error(message);
 }
 
 const capturedOperationPayloadSchema = structuredClone(operationPayloadSchema);
