@@ -16,7 +16,8 @@ import {
   type ResearchDecisionConfig,
 } from './config/runtime-config.js';
 import type { SafeRepositoryAccess } from './config/safe-repository-access.js';
-import { HostStateStore, type StateVersion, type WorkIdentity } from './host-state.js';
+import type { HostStateStore } from './host-state.js';
+import type { StateVersion, WorkIdentity } from './host-state-types.js';
 import {
   COMPLETENESS_STATUSES,
   DECISION_ACTIVATION_TRIGGERS,
@@ -58,6 +59,7 @@ import {
   digest,
   ensureDirectory,
   hasErrorCode,
+  isRegisteredHostStateStore,
   mandatoryInstructionIds,
   optionIds,
   optionalText,
@@ -2203,7 +2205,7 @@ export async function resumeHistoricalObservedResearchResult(input: {
   const root = requiredResearchRoot({ root: input.root });
   const plan = validateObservedResearchRecordPlan(input.plan);
 
-  if (!HostStateStore.isHostStateStore(input.host_state))
+  if (!isRegisteredHostStateStore(input.host_state))
     fail('trusted HostStateStore required for historical publication', 'GAP-RESEARCH-DECISION-HOST-001');
 
   try {
