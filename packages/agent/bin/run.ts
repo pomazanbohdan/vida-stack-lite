@@ -105,6 +105,9 @@ const {
   buildStoppedSourceCapturePlan,
   projectStoppedSourceCaptureInspectPlanResult,
   requireStoppedSourceCaptureFrozenPlan,
+  requireStoppedSourceCaptureManifestAuthorization,
+  requireStoppedSourceCaptureReviewReferences,
+  requireStoppedSourceCaptureReviewReceipt,
   projectInterruptedSourceOwnerReleasedResult,
   projectUnpreparedWorkReleaseResult,
   projectInterruptedSourceRetirementExpectedProjection,
@@ -4368,32 +4371,16 @@ async function captureStoppedSource(args: string[]) {
 
     const checkedCurrentTerminal = requireStoppedSourceTerminalRecord(currentTerminal);
 
-    if (
-      authorization.schema !== 'StoppedSourceCaptureAuthorization/v1' ||
-      authorization.action !== 'source.capture-failed-and-release' ||
-      authorization.owner_thread_id !== operation.nativeSessionHandle ||
-      authorization.request_digest !== canonicalJsonDigest(operation) ||
-      authorization.candidate_binding !== candidateBinding ||
-      authorization.source_turn_id !== checkedCurrentTerminal.source_turn_id ||
-      authorization.status !== 'approved_exact_manifest'
-    )
-      throw Error('Capture exact manifest/owner authorization differs');
+    requireStoppedSourceCaptureManifestAuthorization(
+      authorization,
+      candidateBinding,
+      operation.nativeSessionHandle,
+      canonicalJsonDigest(operation),
+      checkedCurrentTerminal.source_turn_id,
+    );
     const reviews = authorization.reviews;
 
-    if (
-      reviews.length !== 3 ||
-      new Set(reviews.map((r) => r.actor_id)).size !== 3 ||
-      new Set(reviews.map((r) => r.history_ref)).size !== 3 ||
-      new Set(reviews.map((r) => r.tool_call_ref)).size !== 3 ||
-      reviews.some(
-        (r) =>
-          r.verdict !== 'pass' ||
-          r.candidate_binding !== candidateBinding ||
-          r.actor_id === operation.terminalEvidence.native_actor ||
-          !r.receipt_ref,
-      )
-    )
-      throw Error('Three fresh candidate review references required');
+    requireStoppedSourceCaptureReviewReferences(reviews, candidateBinding, operation.terminalEvidence.native_actor);
     approvedFiles = [[authorizationPath, bytes]];
 
     for (const review of reviews) {
@@ -4415,17 +4402,7 @@ async function captureStoppedSource(args: string[]) {
       /** @type {unknown} */
       const receipt: unknown = JSON.parse(receiptBytes.toString('utf8'));
 
-      if (
-        !isRecord(receipt) ||
-        receipt.schema !== 'StoppedSourceCandidateReview/v1' ||
-        receipt.verdict !== 'pass' ||
-        receipt.candidate_binding !== candidateBinding ||
-        receipt.actor_id !== review.actor_id ||
-        receipt.history_ref !== review.history_ref ||
-        receipt.tool_call_ref !== review.tool_call_ref ||
-        receipt.request_digest !== authorization.request_digest
-      )
-        throw Error('Capture frozen review receipt differs');
+      requireStoppedSourceCaptureReviewReceipt(receipt, review, candidateBinding, authorization.request_digest);
       approvedFiles.push([receiptPath, receiptBytes]);
     }
 

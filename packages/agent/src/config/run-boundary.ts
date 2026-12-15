@@ -3006,6 +3006,167 @@ export function requireStoppedSourceCaptureFrozenPlan(plan: unknown, expectedReq
     throw Error('frozen capture plan differs');
 }
 
+/** Legacy bin stopped-source candidate review reference verbatim: the six string fields of one candidate review entry the review-reference gate and the frozen receipt gate consume. */
+export type StoppedSourceCaptureReviewReference = {
+  readonly actor_id: string;
+  readonly history_ref: string;
+  readonly tool_call_ref: string;
+  readonly verdict: string;
+  readonly candidate_binding: string;
+  readonly receipt_ref: string;
+};
+
+/**
+ * Legacy bin inline stopped-source capture authorization manifest validation
+ * verbatim, extracted from the captureStoppedSource verifyAuthorization closure
+ * in anti-slop campaign B-E20at (the B-E20as residual inventory item
+ * 'verifyAuthorization closure manifest + review receipts validation'): the
+ * exact manifest/owner authorization gate - the fixed
+ * StoppedSourceCaptureAuthorization/v1 schema label check, the fixed action
+ * label check, the owner thread binding, the canonical request digest
+ * comparison, the candidate binding comparison, the source turn binding and
+ * the fixed approved_exact_manifest status check - which throws 'Capture exact
+ * manifest/owner authorization differs' on any mismatch. The gate is pure
+ * validation: it introduces no message beyond the fixed one and no ordering
+ * risk. The owner thread handle, the canonical digest of the workspace-id-
+ * stripped frozen request (the same canonicalJsonDigest call the legacy gate
+ * made inline in the condition chain, passed as an argument because the digest
+ * is pure and side-effect free) and the checked terminal record's source turn
+ * id are parameters. The bin consumer captureStoppedSource passes the shape-
+ * guarded authorization record, the development-controller candidate binding,
+ * the owner handle, the request digest and the terminal record source turn id
+ * after the unchanged terminal record validation; the authorization file path
+ * containment, size bounds and read, the terminal record read and validation,
+ * the review reference and receipt gates' callers, the verifyCurrent closure
+ * and the database open/close wiring stay in bin/run.ts (the B-E20as residual
+ * inventory).
+ *
+ * Schema decision: schemas/ carries no stopped-source capture authorization
+ * record schema and the gate stamps no schema label, so the gate stays code-
+ * only per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and
+ * no mirror schema is authored.
+ */
+
+/** The legacy bin apply/resume exact manifest/owner authorization gate verbatim: the schema, action, owner thread, request digest, candidate binding, source turn and status checks throw 'Capture exact manifest/owner authorization differs' on any mismatch. */
+export function requireStoppedSourceCaptureManifestAuthorization(
+  authorization: {
+    readonly schema: string;
+    readonly action: string;
+    readonly owner_thread_id: string;
+    readonly request_digest: string;
+    readonly candidate_binding: string;
+    readonly source_turn_id: string;
+    readonly status: string;
+  },
+  candidateBinding: string,
+  ownerThreadId: string,
+  requestDigest: string,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- comparison value: the checked terminal record's source turn id is compared as-is without narrowing.
+  sourceTurnId: unknown,
+): void {
+  if (
+    authorization.schema !== 'StoppedSourceCaptureAuthorization/v1' ||
+    authorization.action !== 'source.capture-failed-and-release' ||
+    authorization.owner_thread_id !== ownerThreadId ||
+    authorization.request_digest !== requestDigest ||
+    authorization.candidate_binding !== candidateBinding ||
+    authorization.source_turn_id !== sourceTurnId ||
+    authorization.status !== 'approved_exact_manifest'
+  )
+    throw Error('Capture exact manifest/owner authorization differs');
+}
+
+/**
+ * Legacy bin inline stopped-source capture review reference validation verbatim,
+ * extracted from the captureStoppedSource verifyAuthorization closure in
+ * anti-slop campaign B-E20at (the B-E20as residual inventory item 'verifyAuthorization
+ * closure manifest + review receipts validation'): the three fresh candidate
+ * review reference gate - the review count check, the distinct actor id, history
+ * reference and tool call reference set counts and the per-review verdict,
+ * candidate binding, native actor exclusion and receipt reference checks -
+ * which throws 'Three fresh candidate review references required' on any
+ * mismatch. The gate is pure validation: it introduces no message beyond the
+ * fixed one and no ordering risk, and the native actor (the operation's
+ * terminal evidence native_actor) is a parameter. The bin consumer
+ * captureStoppedSource passes the manifest authorization's review array, the
+ * development-controller candidate binding and the native actor after the
+ * unchanged manifest gate call; the review receipt reads, path containment and
+ * size bounds stay in bin/run.ts (the B-E20as residual inventory).
+ *
+ * Schema decision: schemas/ carries no stopped-source capture review record
+ * schema and the gate stamps no schema label, so the gate stays code-only per
+ * the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror
+ * schema is authored.
+ */
+
+/** The legacy bin apply/resume review reference gate verbatim: the count, distinct-reference set and per-review checks throw 'Three fresh candidate review references required' on any mismatch. */
+export function requireStoppedSourceCaptureReviewReferences(
+  reviews: readonly StoppedSourceCaptureReviewReference[],
+  candidateBinding: string,
+  nativeActor: string,
+): void {
+  if (
+    reviews.length !== 3 ||
+    new Set(reviews.map((r) => r.actor_id)).size !== 3 ||
+    new Set(reviews.map((r) => r.history_ref)).size !== 3 ||
+    new Set(reviews.map((r) => r.tool_call_ref)).size !== 3 ||
+    reviews.some(
+      (r) =>
+        r.verdict !== 'pass' ||
+        r.candidate_binding !== candidateBinding ||
+        r.actor_id === nativeActor ||
+        !r.receipt_ref,
+    )
+  )
+    throw Error('Three fresh candidate review references required');
+}
+
+/**
+ * Legacy bin inline stopped-source capture review receipt validation verbatim,
+ * extracted from the captureStoppedSource verifyAuthorization closure in
+ * anti-slop campaign B-E20at (the B-E20as residual inventory item
+ * 'verifyAuthorization closure manifest + review receipts validation'): the
+ * frozen review receipt gate - the record shape guard, the fixed
+ * StoppedSourceCandidateReview/v1 schema label check and the verdict, candidate
+ * binding, actor id, history reference, tool call reference and request digest
+ * comparisons - which throws 'Capture frozen review receipt differs' on any
+ * mismatch. The gate is pure validation: it introduces no message beyond the
+ * fixed one and no ordering risk, and the receipt arrives unvalidated from the
+ * caller's parse (the guard validates before the field reads, matching the
+ * frozen-plan gate precedent). The bin consumer captureStoppedSource passes
+ * the parsed receipt value, the matching manifest review reference, the
+ * development-controller candidate binding and the manifest request digest at
+ * the unchanged position after the receipt read and parse and before the
+ * approved-file push; the receipt path containment, size bounds and read stay
+ * in bin/run.ts (the B-E20as residual inventory).
+ *
+ * Schema decision: schemas/ carries no stopped-source capture review receipt
+ * schema and the gate stamps no schema label, so the gate stays code-only per
+ * the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror
+ * schema is authored.
+ */
+
+/** The legacy bin apply/resume frozen review receipt gate verbatim: the shape guard, schema label and receipt field comparisons throw 'Capture frozen review receipt differs' on any mismatch. */
+export function requireStoppedSourceCaptureReviewReceipt(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the receipt arrives unvalidated from caller data; the guard validates before the field reads.
+  receipt: unknown,
+  review: StoppedSourceCaptureReviewReference,
+  candidateBinding: string,
+  requestDigest: string,
+): void {
+  if (
+    !isRecord(receipt) ||
+    receipt.schema !== 'StoppedSourceCandidateReview/v1' ||
+    receipt.verdict !== 'pass' ||
+    receipt.candidate_binding !== candidateBinding ||
+    receipt.actor_id !== review.actor_id ||
+    receipt.history_ref !== review.history_ref ||
+    receipt.tool_call_ref !== review.tool_call_ref ||
+    receipt.request_digest !== requestDigest
+  )
+    throw Error('Capture frozen review receipt differs');
+}
+
 /**
  * Legacy bin inline interrupted Source owner retirement result projection verbatim,
  * extracted from the retireInterruptedSourceOwner assembly in anti-slop
