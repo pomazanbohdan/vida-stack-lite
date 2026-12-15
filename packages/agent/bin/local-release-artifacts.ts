@@ -20,6 +20,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import type { BigIntStats, Stats } from 'node:fs';
+import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { ownedTempWorkspace, type OwnedTempWorkspace } from '../tooling/owned-staging.ts';
 import {
   finishWorkspaceDatabaseClose,
@@ -1453,7 +1454,7 @@ export type PublicationQualification = {
   digest: string;
 };
 
-function qualificationKeys(value: unknown, fields: readonly string[]): value is Record<string, unknown> {
+function qualificationKeys(value: unknown, fields: readonly string[]): value is Record<string, CanonicalJsonValue> {
   return isRecord(value) && releaseJSON(Object.keys(value).sort()) === releaseJSON([...fields].sort());
 }
 
@@ -1469,7 +1470,10 @@ function qualificationProviderId(value: unknown): value is string {
   return isStringValue(value) && /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value));
 }
 
-function qualificationFields(value: unknown, expected: Record<string, unknown>): value is Record<string, unknown> {
+function qualificationFields(
+  value: unknown,
+  expected: Record<string, unknown>,
+): value is Record<string, CanonicalJsonValue> {
   return isRecord(value) && Object.entries(expected).every(([key, expectedValue]) => value[key] === expectedValue);
 }
 
@@ -1479,7 +1483,7 @@ function qualificationRun(
   attempt: number,
   commit: string,
   conclusions: readonly unknown[],
-): value is Record<string, unknown> {
+): value is Record<string, CanonicalJsonValue> {
   return (
     qualificationFields(value, {
       id: Number(runId),
@@ -1502,7 +1506,7 @@ function qualificationJob(
   name: string,
   runId: string,
   attempt: number,
-): value is Record<string, unknown> {
+): value is Record<string, CanonicalJsonValue> {
   return qualificationFields(value, {
     id,
     name,
@@ -1520,7 +1524,7 @@ function qualificationArtifact(
   runId: string,
   commit: string,
   digest: string,
-): value is Record<string, unknown> {
+): value is Record<string, CanonicalJsonValue> {
   return (
     qualificationFields(value, { id, name, digest: `sha256:${digest}`, expired: false }) &&
     qualificationFields(value.workflow_run, {
@@ -1598,7 +1602,7 @@ function qualificationClaimAsset(assets: unknown[], file: string, bytes: number,
   return matches.length === 1 && isRecord(matches[0]) && matches[0].bytes === bytes && matches[0].sha256 === sha256;
 }
 
-function qualificationJobStep(job: Record<string, unknown>, name: string): boolean {
+function qualificationJobStep(job: Record<string, CanonicalJsonValue>, name: string): boolean {
   if (!isUnknownArray(job.steps) || !isStringValue(job.started_at) || !isStringValue(job.completed_at)) return false;
   const matches = job.steps.filter((step: unknown) => isRecord(step) && step.name === name);
 
@@ -1627,7 +1631,10 @@ function qualificationJobStep(job: Record<string, unknown>, name: string): boole
   );
 }
 
-function qualificationArtifactInterval(job: Record<string, unknown>, artifact: Record<string, unknown>): boolean {
+function qualificationArtifactInterval(
+  job: Record<string, CanonicalJsonValue>,
+  artifact: Record<string, CanonicalJsonValue>,
+): boolean {
   if (!isStringValue(job.started_at) || !isStringValue(job.completed_at) || !isStringValue(artifact.created_at))
     return false;
 
@@ -1638,7 +1645,10 @@ function qualificationArtifactInterval(job: Record<string, unknown>, artifact: R
   return [start, end, created].every(Number.isFinite) && start <= created && created <= end;
 }
 
-function qualificationPublisherOrder(job: Record<string, unknown>, artifact: Record<string, unknown>): boolean {
+function qualificationPublisherOrder(
+  job: Record<string, CanonicalJsonValue>,
+  artifact: Record<string, CanonicalJsonValue>,
+): boolean {
   if (!isUnknownArray(job.steps) || !isStringValue(artifact.created_at)) return false;
   const publish = job.steps.find((step: unknown) => isRecord(step) && step.name === 'publish-release');
   const upload = job.steps.find((step: unknown) => isRecord(step) && step.name === 'upload-publication-receipt');

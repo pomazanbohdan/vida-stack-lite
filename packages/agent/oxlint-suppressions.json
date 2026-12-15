@@ -207,7 +207,7 @@
       "count": 12
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 14
+      "count": 4
     }
   },
   "bin/project-mapping-contract.ts": {
