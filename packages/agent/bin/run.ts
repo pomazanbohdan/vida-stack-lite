@@ -109,6 +109,11 @@ const {
   isCaptureStoppedSourceIdentity,
   isCaptureStoppedSourceVersion,
   isCaptureStoppedSourceObservation,
+  isStoppedSourceCaptureTerminalEvidence,
+  isStoppedSourceCaptureEntry,
+  isStoppedSourceCapturePresenceEntry,
+  isStoppedSourceDriftCandidateInventory,
+  isStoppedSourceDriftExternalChange,
   requireStoppedSourceCapturePlanCas,
   verifyStoppedSourceCaptureCurrent,
   readStoppedSourceCaptureBoundedFile,
@@ -2362,11 +2367,7 @@ type StoppedSourceCaptureRequest = Omit<HostStoppedSourceCaptureInput, 'verifyCu
 
 type StoppedSourceCaptureObservation = NonNullable<HostStoppedSourceCaptureInput['observation']>;
 
-type StoppedSourceCaptureTerminalEvidence = HostStoppedSourceCaptureInput['terminalEvidence'];
-
 type StoppedSourceCaptureSnapshot = HostStoppedSourceCaptureInput['candidateSnapshot'];
-
-type StoppedSourceCaptureEntry = StoppedSourceCaptureSnapshot['entries'][number];
 
 interface RunOptionValues {
   projects: string[];
@@ -3820,42 +3821,6 @@ function readBoundedReport(file: string): CanonicalJsonValue {
   }
 }
 
-/** @param {unknown} value @returns {value is StoppedSourceCaptureTerminalEvidence} */
-function isStoppedSourceCaptureTerminalEvidence(value: unknown): value is StoppedSourceCaptureTerminalEvidence {
-  return (
-    isRecord(value) &&
-    value.schema === 'StoppedSourceTerminalEvidence/v1' &&
-    isString(value.native_actor) &&
-    isString(value.observation_ref) &&
-    isString(value.owner_decision_ref) &&
-    value.terminal === 'partial_stopped'
-  );
-}
-
-/** @param {unknown} value @returns {value is StoppedSourceCaptureEntry} */
-function isStoppedSourceCaptureEntry(value: unknown): value is StoppedSourceCaptureEntry {
-  return isRecord(value) && isString(value.path) && isString(value.sha256) && typeof value.size === 'number';
-}
-
-/** @param {unknown} value @returns {value is StoppedSourceCaptureEntry} */
-function isStoppedSourceCapturePresenceEntry(value: unknown): value is StoppedSourceCaptureEntry {
-  if (!isRecord(value) || !isString(value.path)) return false;
-  const keys = Object.keys(value).sort();
-
-  if (keys.join('\0') !== ['path', 'presence', 'sha256', 'size'].sort().join('\0')) return false;
-
-  if (value.presence === 'absent') return value.sha256 === null && value.size === null;
-
-  return (
-    value.presence === 'present' &&
-    typeof value.sha256 === 'string' &&
-    /^[0-9a-f]{64}$/.test(value.sha256) &&
-    typeof value.size === 'number' &&
-    Number.isSafeInteger(value.size) &&
-    value.size >= 0
-  );
-}
-
 /** @param {unknown} value @returns {value is StoppedSourceCaptureSnapshot} */
 function isStoppedSourceCaptureSnapshot(value: unknown): value is StoppedSourceCaptureSnapshot {
   if (!isRecord(value) || !Array.isArray(value.entries)) return false;
@@ -3878,45 +3843,6 @@ function isStoppedSourceCaptureSnapshot(value: unknown): value is StoppedSourceC
     Number.isFinite(Date.parse(value.source_io_ended_at)) &&
     Array.isArray(value.external_changes) &&
     value.external_changes.every(isStoppedSourceDriftExternalChange)
-  );
-}
-
-/** @param {unknown} value */
-function isStoppedSourceDriftCandidateInventory(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    value.schema === 'StoppedSourceTerminalActorInventory/v1' &&
-    Object.keys(value).sort().join('\0') === ['actors', 'entries', 'schema'].join('\0') &&
-    Array.isArray(value.entries) &&
-    value.entries.every(isStoppedSourceCapturePresenceEntry) &&
-    Array.isArray(value.actors) &&
-    value.actors.length > 0 &&
-    value.actors.every(
-      (actor) =>
-        isRecord(actor) &&
-        Object.keys(actor).sort().join('\0') === ['actor_id', 'changed_paths', 'in_scope_paths'].join('\0') &&
-        isString(actor.actor_id) &&
-        isStringArray(actor.changed_paths) &&
-        isStringArray(actor.in_scope_paths),
-    ) &&
-    new Set(
-      value.actors.flatMap((actor: unknown) => (isRecord(actor) && isString(actor.actor_id) ? [actor.actor_id] : [])),
-    ).size === value.actors.length
-  );
-}
-
-/** @param {unknown} value */
-function isStoppedSourceDriftExternalChange(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    Object.keys(value).sort().join('\0') ===
-      ['actor_id', 'before', 'current', 'event_ref', 'observed_at', 'path', 'terminal'].join('\0') &&
-    isString(value.path) &&
-    isString(value.actor_id) &&
-    isString(value.event_ref) &&
-    isString(value.observed_at) &&
-    Number.isFinite(Date.parse(value.observed_at)) &&
-    [value.before, value.terminal, value.current].every(isStoppedSourceCapturePresenceEntry)
   );
 }
 

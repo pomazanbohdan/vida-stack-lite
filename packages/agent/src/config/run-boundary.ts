@@ -3760,9 +3760,10 @@ export function isStoppedSourceReviewArray(value: unknown): value is StoppedSour
  * legacy bin run-request-fields guards). The bin evidence predicate chain
  * (isStoppedSourceCaptureRequestContext and
  * isStoppedSourceCaptureRequestEvidence) consumes the migrated predicates
- * through the boundary import; the outer request guards, the context,
- * terminal, snapshot and drift predicates and the capture flow stay in
- * bin/run.ts (B-E20bk parts 2-3).
+ * through the boundary import; the terminal evidence and drift
+ * predicates migrated in B-E20bk2, and the outer request guards, the
+ * context, the snapshot combinator (the B-E20bk2 reported remainder) and
+ * the capture flow stay in bin/run.ts (B-E20bk part 3).
  *
  * Schema decision: the observation identity predicate checks the legacy
  * 'VidaSessionObservation/v1' schema label and the guards stamp no schema
@@ -3823,6 +3824,135 @@ export function isCaptureStoppedSourceObservationIdentity(value: unknown): value
 /** @param {unknown} value @returns {value is StoppedSourceCaptureObservation} */
 export function isCaptureStoppedSourceObservationEvidence(value: unknown): value is StoppedSourceCaptureObservation {
   return isRecord(value) && isStringArray(value.changed_paths) && isStringArray(value.evidence_refs);
+}
+
+/**
+ * Legacy bin inline stopped-source capture terminal-evidence, entry,
+ * presence-entry and drift predicates verbatim, extracted from the
+ * bin/run.ts guard cluster in anti-slop campaign B-E20bk2 (the B-E20bk
+ * inventory part 2 'the snapshot and drift predicates', narrowed to the
+ * conforming subset the <=8-symbol batch cap allows): the terminal
+ * evidence shape predicate, the capture entry shape predicate, the
+ * presence entry predicate, the drift candidate inventory predicate and
+ * the external change predicate, plus the two named shape derivations
+ * their type predicates need, in legacy declaration order minus the
+ * snapshot combinator. The snapshot combinator
+ * (isStoppedSourceCaptureSnapshot) and its snapshot type derivation stay
+ * in bin/run.ts as the reported remainder: including the combinator
+ * would take the batch past the symbol cap, and the combinator is the
+ * only predicate whose body calls all four migrated entry, presence,
+ * inventory and external-change predicates. The bin combinator keeps its
+ * byte-identical body and calls the migrated predicates through the
+ * boundary import beside the B-E20bk1 evidence predicates (the
+ * established import pattern), and the outer request guards (the
+ * context, evidence, request and require guards) stay in bin for
+ * B-E20bk part 3. The predicates are pure validation: they introduce no
+ * message and no ordering risk, they keep the loose legacy
+ * field-presence checks and do NOT reuse the boundary exact-key narrowing
+ * variants (the bin variants lack the exactKeys gates of the migrated
+ * isWorkIdentity/isStateVersion guards), and the isRecord/isString/
+ * isStringArray gates reuse the module single owners (byte-identical to
+ * the legacy bin run-request-fields guards). The bin evidence predicate
+ * chain (isStoppedSourceCaptureRequestEvidence) consumes the migrated
+ * terminal evidence predicate through the boundary import.
+ *
+ * Schema decision: the terminal evidence predicate checks the legacy
+ * 'StoppedSourceTerminalEvidence/v1' schema label and the inventory
+ * predicate checks the 'StoppedSourceTerminalActorInventory/v1' label;
+ * the snapshot combinator's 'UnverifiedSourceSnapshot/v1',
+ * 'StoppedSourceCandidatePresence/v1' and 'StoppedSourceDriftCandidate/v1'
+ * labels stay with the bin combinator; the migrated guards stamp no
+ * schema label of their own; schemas/ carries no stopped-source capture
+ * schema, so the predicates stay code-only per the
+ * B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror
+ * schema is authored.
+ */
+
+/** Legacy bin StoppedSourceCaptureTerminalEvidence derivation verbatim: the capture input terminal evidence shape the migrated terminal evidence predicate validates. */
+export type StoppedSourceCaptureTerminalEvidence = StoppedSourceCaptureHostInput['terminalEvidence'];
+
+/** Legacy bin StoppedSourceCaptureEntry derivation verbatim: the snapshot entries element shape the migrated entry and presence-entry predicates validate; the snapshot alias itself stays in bin (the reported remainder), so the derivation chains the two indexed accesses directly. */
+export type StoppedSourceCaptureEntry = StoppedSourceCaptureHostInput['candidateSnapshot']['entries'][number];
+
+/** @param {unknown} value @returns {value is StoppedSourceCaptureTerminalEvidence} */
+export function isStoppedSourceCaptureTerminalEvidence(value: unknown): value is StoppedSourceCaptureTerminalEvidence {
+  return (
+    isRecord(value) &&
+    value.schema === 'StoppedSourceTerminalEvidence/v1' &&
+    isString(value.native_actor) &&
+    isString(value.observation_ref) &&
+    isString(value.owner_decision_ref) &&
+    value.terminal === 'partial_stopped'
+  );
+}
+
+/** @param {unknown} value @returns {value is StoppedSourceCaptureEntry} */
+export function isStoppedSourceCaptureEntry(value: unknown): value is StoppedSourceCaptureEntry {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy bin shape gate verbatim: the loose bin entry gate checks the numeric size representation without a schema owner; the byte-exact migration preserves the legacy check.
+  return isRecord(value) && isString(value.path) && isString(value.sha256) && typeof value.size === 'number';
+}
+
+/** @param {unknown} value @returns {value is StoppedSourceCaptureEntry} */
+export function isStoppedSourceCapturePresenceEntry(value: unknown): value is StoppedSourceCaptureEntry {
+  if (!isRecord(value) || !isString(value.path)) return false;
+  const keys = Object.keys(value).sort();
+
+  if (keys.join('\0') !== ['path', 'presence', 'sha256', 'size'].sort().join('\0')) return false;
+
+  if (value.presence === 'absent') return value.sha256 === null && value.size === null;
+
+  return (
+    value.presence === 'present' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy bin shape gate verbatim: the loose bin presence gate checks the digest string representation without a schema owner; the byte-exact migration preserves the legacy check.
+    typeof value.sha256 === 'string' &&
+    /^[0-9a-f]{64}$/.test(value.sha256) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy bin shape gate verbatim: the loose bin presence gate checks the numeric size representation without a schema owner; the byte-exact migration preserves the legacy check.
+    typeof value.size === 'number' &&
+    Number.isSafeInteger(value.size) &&
+    value.size >= 0
+  );
+}
+
+/** @param {unknown} value */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the drift inventory arrives unvalidated from caller data; the predicate gates every field before returning.
+export function isStoppedSourceDriftCandidateInventory(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    value.schema === 'StoppedSourceTerminalActorInventory/v1' &&
+    Object.keys(value).sort().join('\0') === ['actors', 'entries', 'schema'].join('\0') &&
+    Array.isArray(value.entries) &&
+    value.entries.every(isStoppedSourceCapturePresenceEntry) &&
+    Array.isArray(value.actors) &&
+    value.actors.length > 0 &&
+    value.actors.every(
+      (actor) =>
+        isRecord(actor) &&
+        Object.keys(actor).sort().join('\0') === ['actor_id', 'changed_paths', 'in_scope_paths'].join('\0') &&
+        isString(actor.actor_id) &&
+        isStringArray(actor.changed_paths) &&
+        isStringArray(actor.in_scope_paths),
+    ) &&
+    new Set(
+      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- legacy bin drift actor gate verbatim: the loose bin dedup gate reads the unknown actor id without a schema owner; the byte-exact migration preserves the legacy check.
+      value.actors.flatMap((actor: unknown) => (isRecord(actor) && isString(actor.actor_id) ? [actor.actor_id] : [])),
+    ).size === value.actors.length
+  );
+}
+
+/** @param {unknown} value */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the external change arrives unvalidated from caller data; the predicate gates every field before returning.
+export function isStoppedSourceDriftExternalChange(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Object.keys(value).sort().join('\0') ===
+      ['actor_id', 'before', 'current', 'event_ref', 'observed_at', 'path', 'terminal'].join('\0') &&
+    isString(value.path) &&
+    isString(value.actor_id) &&
+    isString(value.event_ref) &&
+    isString(value.observed_at) &&
+    Number.isFinite(Date.parse(value.observed_at)) &&
+    [value.before, value.terminal, value.current].every(isStoppedSourceCapturePresenceEntry)
+  );
 }
 
 /**
