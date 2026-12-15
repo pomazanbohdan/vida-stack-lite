@@ -50,6 +50,7 @@ const {
   parseRunJsonUnknown,
   runRecordField,
   collectRetiredSourceThreadOutput,
+  matchesRetiredSourceIssueWave,
   isActiveRuntimeSelectorRecord: boundaryIsActiveRuntimeSelectorRecord,
   requireActiveRuntimeSelectorRecord: boundaryRequireActiveRuntimeSelectorRecord,
   parsePreparedPayloadEntry: boundaryParsePreparedPayloadEntry,
@@ -4837,11 +4838,6 @@ function retiredSourceDeclaredEditPaths(event: RetiredSourceItem, command: strin
     throw Error('Retired-source document edit paths differ from the recorded command');
 
   return report.updated;
-}
-
-/** @param {unknown} value @param {RetiredSourceExpected} expected @returns {boolean} */
-function matchesRetiredSourceIssueWave(value: unknown, expected: RetiredSourceExpected): boolean {
-  return isRecord(value) && value.issue_id === expected.issueId && value.host_attempt_id === expected.hostAttemptId;
 }
 
 /** @param {string} root @param {RetiredSourceItem} item @returns {{ref: string, paths: string[]}} */

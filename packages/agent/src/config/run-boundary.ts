@@ -1607,6 +1607,15 @@ function isCompleteRetiredSourceCommandOutput(present: boolean, output: Record<s
   return !present || (output !== undefined && typeof output.text === 'string' && typeof output.truncated === 'boolean');
 }
 
+/** Legacy matchesRetiredSourceIssueWave verbatim: the issue/host-attempt identity gate on the collected wave record. */
+export function matchesRetiredSourceIssueWave(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the wave record arrives unvalidated from the collector walk; the isRecord gate validates before the field reads.
+  value: unknown,
+  expected: RetiredSourceExpected,
+): boolean {
+  return isRecord(value) && value.issue_id === expected.issueId && value.host_attempt_id === expected.hostAttemptId;
+}
+
 /** Legacy assertRetiredSourceCommandOutputIsSafe verbatim: the truncated read-only acceptance then the effect-hiding guard. */
 function assertRetiredSourceCommandOutputIsSafe(truncated: boolean, command: string): void {
   if (
