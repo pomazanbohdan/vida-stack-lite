@@ -337,6 +337,8 @@ import {
   decodeRepairOperationSnapshot,
   decodeRepairWorkRow,
 } from './config/repair-payload-boundary.js';
+// oxlint-disable-next-line import/no-cycle -- boundary import mirrors the receipt/task-source boundary edges: the boundary re-throws the identical HostStateError class from mastra-session-ledger, which must keep its class identity for byte-exact error behavior.
+import { assertGovernanceInspectionRow } from './config/governance-payload-boundary.js';
 import type {
   MastraLedgerItem,
   MastraSessionLedgerState,
@@ -6032,8 +6034,7 @@ export function inspectHostWorkspaceDatabase(
     ).map((value) => {
       const row = decodeWorkspaceSqlRow('agent_host_governance', value, workspaceId, database);
       const state = row.value;
-      requireState(isPlainRecord(state), 'workspace inspection governance must be an object');
-      requireState(['operation', 'approval'].includes(row.kind), 'workspace inspection governance integrity differs');
+      assertGovernanceInspectionRow(state, row.kind);
 
       return {
         store_id: row.store_id,
