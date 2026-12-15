@@ -75,6 +75,7 @@ const {
   readRetiredSourceCommand: boundaryReadRetiredSourceCommand,
   readRetiredSourceFileChange: boundaryReadRetiredSourceFileChange,
   retiredSourceEffects,
+  readRetiredSourceNativeEvidenceBytes,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -4617,35 +4618,8 @@ function readRetiredSourceNativeTurn(root: string, reference: unknown, expected:
   if (typeof reference !== 'string' || !reference.startsWith('.tmp/') || path.isAbsolute(reference))
     throw Error('Retired-source native evidence must reference a retained .tmp read');
 
-  const file = path.resolve(root, reference),
-    relative = path.relative(root, file),
-    before = lstatSync(file);
+  const bytes = readRetiredSourceNativeEvidenceBytes(root, reference);
 
-  if (
-    relative.startsWith('..') ||
-    path.isAbsolute(relative) ||
-    realpathSync(file) !== file ||
-    !before.isFile() ||
-    before.isSymbolicLink() ||
-    before.nlink !== 1
-  )
-    throw Error('Retired-source native evidence path differs');
-
-  if (before.size > 5 * 1024 * 1024) throw Error('Retired-source native evidence changed or exceeds its bound');
-
-  const bytes = readFileSync(file),
-    after = lstatSync(file);
-
-  if (
-    bytes.length > 5 * 1024 * 1024 ||
-    !after.isFile() ||
-    after.isSymbolicLink() ||
-    after.nlink !== 1 ||
-    before.dev !== after.dev ||
-    before.ino !== after.ino ||
-    before.size !== after.size
-  )
-    throw Error('Retired-source native evidence changed or exceeds its bound');
   /** @type {unknown} */
   const parsedArtifact: unknown = JSON.parse(bytes.toString('utf8'));
 

@@ -1917,9 +1917,10 @@ function retiredSourcePatchPaths(body: string): string[] {
  * (byte-identical to the legacy bin digest); the file-change and
  * patch/command adders are module-local single owners here and are called
  * directly. The bin consumer readRetiredSourceNativeTurn stays in
- * bin/run.ts for this campaign: it still drags the evidence-file read
- * guards, the issued-packet binding check and the issue builder, so it does
- * not reduce to pure delegation (B-E20n residual inventory).
+ * bin/run.ts for this campaign: it still drags the issued-packet binding
+ * check and the issue builder, so it does not reduce to pure delegation
+ * (B-E20n residual inventory; the evidence-file identity guards migrated
+ * separately in B-E20o).
  *
  * Schema decision: the assembly dispatches item types to the migrated
  * adders rather than parsing structured records, so no owner schema covers
@@ -1984,4 +1985,61 @@ export function retiredSourceEffects(root: string, items: RetiredSourceItem[], s
   }
 
   return { effects, retained };
+}
+
+/**
+ * Legacy bin inline evidence-file identity guards, extracted from the
+ * readRetiredSourceNativeTurn assembly in anti-slop campaign B-E20o (the
+ * B-E20n residual inventory): the evidence-reference path resolution with
+ * the escape/realpath/isFile/symlink/nlink pre-read guards and the pre-read
+ * size bound, the evidence-byte read and the post-read re-stat
+ * dev/ino/size comparison, in legacy stat-call order. The helper keeps its
+ * byte-exact accept/reject behavior: the path gate rejects with 'Retired-
+ * source native evidence path differs' and both bound gates with 'Retired-
+ * source native evidence changed or exceeds its bound'; the fs and path
+ * dependencies reuse the module single owners (byte-identical to the legacy
+ * bin module imports) and the stat-guard shape follows the migrated
+ * patch-bytes reader readRetiredSourcePatchBytes (B-E20n). The reference-
+ * shape guard stays in the assembly, which also still drags the issued-
+ * packet binding check and the issue builder, so it does not reduce to pure
+ * delegation (B-E20o residual inventory).
+ *
+ * Schema decision: schemas/ carries no retired-source evidence-file shape
+ * schema, so the guards stay code-only per the B-E9/B-E4g/B-E11/B-E12/
+ * B-E13/B-E14/B-E19/B-E20d precedent and no mirror schema is authored.
+ */
+
+/** Legacy bin inline evidence-file identity guards and read, extracted verbatim in anti-slop campaign B-E20o: the reference path resolution, the escape/realpath/isFile/symlink/nlink pre-read guards, the pre-read size bound, the evidence-byte read and the post-read re-stat dev/ino/size comparison, in legacy stat-call order; returns the verified evidence bytes. */
+export function readRetiredSourceNativeEvidenceBytes(root: string, reference: string): Buffer {
+  const file = path.resolve(root, reference),
+    relative = path.relative(root, file),
+    before = lstatSync(file);
+
+  if (
+    relative.startsWith('..') ||
+    path.isAbsolute(relative) ||
+    realpathSync(file) !== file ||
+    !before.isFile() ||
+    before.isSymbolicLink() ||
+    before.nlink !== 1
+  )
+    throw Error('Retired-source native evidence path differs');
+
+  if (before.size > 5 * 1024 * 1024) throw Error('Retired-source native evidence changed or exceeds its bound');
+
+  const bytes = readFileSync(file),
+    after = lstatSync(file);
+
+  if (
+    bytes.length > 5 * 1024 * 1024 ||
+    !after.isFile() ||
+    after.isSymbolicLink() ||
+    after.nlink !== 1 ||
+    before.dev !== after.dev ||
+    before.ino !== after.ino ||
+    before.size !== after.size
+  )
+    throw Error('Retired-source native evidence changed or exceeds its bound');
+
+  return bytes;
 }
