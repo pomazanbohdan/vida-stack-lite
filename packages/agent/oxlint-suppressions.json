@@ -702,7 +702,7 @@
       "count": 42
     },
     "import/no-cycle": {
-      "count": 8
+      "count": 7
     },
     "no-unused-vars": {
       "count": 1
@@ -727,7 +727,7 @@
       "count": 10
     },
     "import/no-cycle": {
-      "count": 4
+      "count": 3
     }
   },
   "src/orchestration/admitted-session-execution.ts": {
@@ -802,9 +802,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2
-    },
-    "import/no-cycle": {
-      "count": 1
     }
   },
   "src/orchestration/historical-corrective-rebind.ts": {
@@ -949,7 +946,7 @@
       "count": 1
     },
     "import/no-cycle": {
-      "count": 5
+      "count": 4
     }
   },
   "src/orchestration/source-preflight.ts": {
@@ -957,7 +954,7 @@
       "count": 2
     },
     "import/no-cycle": {
-      "count": 2
+      "count": 1
     }
   },
   "src/orchestration/task-source-binding-operations.ts": {
@@ -986,7 +983,7 @@
   },
   "src/orchestration/terminal-assurance-evidence.ts": {
     "import/no-cycle": {
-      "count": 3
+      "count": 2
     }
   },
   "src/orchestration/test-plan.ts": {

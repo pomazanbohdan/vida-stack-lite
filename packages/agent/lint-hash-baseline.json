@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-15 errors=2926",
+  "generatedFrom": "oxlint json 2026-12-15 errors=2920",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -641,9 +641,6 @@
     "src/host-state.ts|import(no-cycle)|12c070be132a": {
       "count": 1
     },
-    "src/host-state.ts|import(no-cycle)|28349cc5cb1f": {
-      "count": 1
-    },
     "src/host-state.ts|import(no-cycle)|37db738913a5": {
       "count": 1
     },
@@ -678,9 +675,6 @@
       "count": 10
     },
     "src/orchestration/admitted-development-packet.ts|import(no-cycle)|50608ccdcd46": {
-      "count": 1
-    },
-    "src/orchestration/admitted-development-packet.ts|import(no-cycle)|5bd514c43f29": {
       "count": 1
     },
     "src/orchestration/admitted-development-packet.ts|import(no-cycle)|e5ae14349a35": {
@@ -761,9 +755,6 @@
     "src/orchestration/final-assurance.ts|anti-slop(no-unsafe-dictionary-type)|a9008cb23b3b": {
       "count": 1
     },
-    "src/orchestration/final-assurance.ts|import(no-cycle)|a3df3a2be13f": {
-      "count": 1
-    },
     "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unknown-parameters)|209246e5bffc": {
       "count": 1
     },
@@ -818,22 +809,16 @@
     "src/orchestration/mastra-session-ledger-codec.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 3
     },
-    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
-      "count": 2
+    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 10
     },
-    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unknown-parameters)|4a64cd0c6505": {
-      "count": 5
-    },
-    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
-      "count": 3
-    },
-    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unknown-returns)|19114fc4510b": {
+    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
       "count": 7
     },
-    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unsafe-dictionary-type)|440004acdd8c": {
+    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
       "count": 2
     },
-    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unsafe-dictionary-type)|52f0b90538e4": {
+    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 2
     },
     "src/orchestration/mastra-session-ledger.ts|import(no-cycle)|8cb9794411e9": {
@@ -908,9 +893,6 @@
     "src/orchestration/source-preflight-operations.ts|import(no-cycle)|42d39a94f282": {
       "count": 1
     },
-    "src/orchestration/source-preflight-operations.ts|import(no-cycle)|5bd514c43f29": {
-      "count": 1
-    },
     "src/orchestration/source-preflight-operations.ts|import(no-cycle)|a6c3737a77ec": {
       "count": 1
     },
@@ -921,9 +903,6 @@
       "count": 2
     },
     "src/orchestration/source-preflight.ts|import(no-cycle)|42d39a94f282": {
-      "count": 1
-    },
-    "src/orchestration/source-preflight.ts|import(no-cycle)|5bd514c43f29": {
       "count": 1
     },
     "src/orchestration/task-source-binding-operations.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
@@ -948,9 +927,6 @@
       "count": 1
     },
     "src/orchestration/task-source-resource-transition.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 1
-    },
-    "src/orchestration/terminal-assurance-evidence.ts|import(no-cycle)|5bd514c43f29": {
       "count": 1
     },
     "src/orchestration/terminal-assurance-evidence.ts|import(no-cycle)|b43c43c9d4e7": {
