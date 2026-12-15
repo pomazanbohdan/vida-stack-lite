@@ -25,6 +25,7 @@ import type {
   DeliveredWorkContinuationRequest as ContinuationRequest,
 } from '../../src/orchestration/delivered-work-continuation.ts';
 import type { ScopedSourceSnapshot } from '../../src/orchestration/scoped-source-snapshot.ts';
+import { isNumberValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 type DigestOptions = {
   priorConfigDigest?: string;
@@ -67,10 +68,10 @@ type ContinuationFixtureOptions = {
 function journalVersion(value: unknown) {
   if (
     !isPlainRecord(value) ||
-    typeof value.revision !== 'number' ||
+    !isNumberValue(value.revision) ||
     !Number.isSafeInteger(value.revision) ||
     value.revision < 1 ||
-    typeof value.digest !== 'string'
+    !isStringValue(value.digest)
   )
     throw Error('Fixture journal version is missing or malformed');
 
@@ -894,7 +895,7 @@ export function continuationRequestFor(
     throw Error('Current continuation Host state missing');
   const pointer = f.capture.request.user_request_pointer;
 
-  if (typeof pointer !== 'string') throw Error('Original request pointer missing');
+  if (!isStringValue(pointer)) throw Error('Original request pointer missing');
 
   const journalRow = journalVersion(
       f.db

@@ -6,6 +6,7 @@ import { cleanupTrackedFixtureRoots } from './tracked-fixture-root-cleanup.js';
 import { requireSafeRepositoryAccess, type SafeRepositoryAccess } from '../../src/config/safe-repository-access.js';
 import type { ProductDefinition } from '../../src/config/product-model.js';
 import type { LocalWorkItemBinding } from '../../src/work-items/store.js';
+import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 interface BoundaryEvent {
   readonly method: string;
@@ -119,7 +120,7 @@ function toBoundaryErrorRecord(error: unknown): NonNullable<BoundaryEvent['error
     name: error.name,
   };
 
-  if (typeof code === 'string' && code) Object.assign(errorRecord, { code });
+  if (isStringValue(code) && code) Object.assign(errorRecord, { code });
 
   const withMessage = Object.assign(errorRecord, { message: error.message });
 
@@ -129,8 +130,8 @@ function toBoundaryErrorRecord(error: unknown): NonNullable<BoundaryEvent['error
 }
 
 function beginBoundary(root: string, method: string, args: readonly unknown[]) {
-  const target = typeof args[0] === 'string' ? args[0] : '(no-target)';
-  const label = typeof args[1] === 'string' ? args[1] : '(no-label)';
+  const target = isStringValue(args[0]) ? args[0] : '(no-target)';
+  const label = isStringValue(args[1]) ? args[1] : '(no-label)';
   const resolvedTarget = target === '(no-target)' ? target : path.resolve(root, ...target.split('/'));
   const sequence = (activeCase?.sequence ?? 0) + 1;
 

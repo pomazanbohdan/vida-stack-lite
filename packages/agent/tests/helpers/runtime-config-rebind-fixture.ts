@@ -84,6 +84,12 @@ import {
   parseWorkflowSessionReservationData,
   workflowWorkItemSchema,
 } from '../../src/orchestration/workflow-session-reservation-contract.ts';
+import {
+  isBooleanValue,
+  isNumberValue,
+  isObjectValue,
+  isStringValue,
+} from '../../src/contracts/predicate-primitives.ts';
 
 export function registerRuntimeConfigFixtureCleanup(): void {
   beforeEach(() => {
@@ -256,7 +262,7 @@ type SourceCorrectionRebindRunner = Pick<
 
 function isSourceCorrectionRebindRunner(value: unknown): value is SourceCorrectionRebindRunner {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'readClosedSourceConfigTransition' in value &&
     typeof value.readClosedSourceConfigTransition === 'function' &&
@@ -849,7 +855,7 @@ export function requiredResearchOperationReference(scopeBytes: Uint8Array): stri
 }
 
 export function checkedSqliteInteger(value: unknown, label: string): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw Error(`${label} is not a safe integer`);
+  if (!isNumberValue(value) || !Number.isSafeInteger(value)) throw Error(`${label} is not a safe integer`);
 
   return value;
 }
@@ -861,7 +867,7 @@ export function requiredStateVersion(value: StateVersion | null, label: string):
 }
 
 export function checkedString(value: unknown, label: string): string {
-  if (typeof value !== 'string') throw Error(`${label} must be a string`);
+  if (!isStringValue(value)) throw Error(`${label} must be a string`);
 
   return value;
 }
@@ -889,7 +895,7 @@ export function requiredCliObject(value: CliObject, key: string, label: string):
 }
 
 export function checkedBoolean(value: unknown, label: string): boolean {
-  if (typeof value !== 'boolean') throw Error(`${label} must be a boolean`);
+  if (!isBooleanValue(value)) throw Error(`${label} must be a boolean`);
 
   return value;
 }
@@ -1020,16 +1026,16 @@ function checkedSyntheticWorkflowSnapshot(value: unknown): SyntheticWorkflowSnap
 function checkedWorkIdentity(value: unknown): WorkIdentity {
   if (
     !isPlainRecord(value) ||
-    typeof value.repository_id !== 'string' ||
+    !isStringValue(value.repository_id) ||
     !Array.isArray(value.project_ids) ||
-    !value.project_ids.every((projectId: unknown) => typeof projectId === 'string') ||
-    typeof value.integrations_digest !== 'string' ||
-    typeof value.work_id !== 'string'
+    !value.project_ids.every((projectId: unknown) => isStringValue(projectId)) ||
+    !isStringValue(value.integrations_digest) ||
+    !isStringValue(value.work_id)
   )
     throw Error('Recovery review returned an invalid work identity');
 
   const projectIds = value.project_ids.map((projectId: unknown) => {
-    if (typeof projectId !== 'string') throw Error('Recovery review returned an invalid project identity');
+    if (!isStringValue(projectId)) throw Error('Recovery review returned an invalid project identity');
 
     return projectId;
   });
@@ -1045,9 +1051,9 @@ function checkedWorkIdentity(value: unknown): WorkIdentity {
 function checkedStateVersion(value: unknown): StateVersion {
   if (
     !isPlainRecord(value) ||
-    typeof value.revision !== 'number' ||
+    !isNumberValue(value.revision) ||
     !Number.isSafeInteger(value.revision) ||
-    typeof value.digest !== 'string' ||
+    !isStringValue(value.digest) ||
     !/^[a-f0-9]{64}$/.test(value.digest)
   )
     throw Error('Recovery review returned an invalid state version');
@@ -1059,7 +1065,7 @@ function checkedSourceSnapshot(value: unknown): ScopedSourceSnapshot {
   if (
     !isPlainRecord(value) ||
     value.schema !== 'ScopedSourceSnapshot/v1' ||
-    typeof value.digest !== 'string' ||
+    !isStringValue(value.digest) ||
     !/^[a-f0-9]{64}$/.test(value.digest) ||
     !Array.isArray(value.entries)
   )
@@ -1068,10 +1074,10 @@ function checkedSourceSnapshot(value: unknown): ScopedSourceSnapshot {
   const entries = value.entries.map((entry: unknown) => {
     if (
       !isPlainRecord(entry) ||
-      typeof entry.path !== 'string' ||
-      typeof entry.exists !== 'boolean' ||
-      (entry.bytes !== null && (typeof entry.bytes !== 'number' || !Number.isSafeInteger(entry.bytes))) ||
-      (entry.sha256 !== null && (typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.sha256)))
+      !isStringValue(entry.path) ||
+      !isBooleanValue(entry.exists) ||
+      (entry.bytes !== null && (!isNumberValue(entry.bytes) || !Number.isSafeInteger(entry.bytes))) ||
+      (entry.sha256 !== null && (!isStringValue(entry.sha256) || !/^[a-f0-9]{64}$/.test(entry.sha256)))
     )
       throw Error('Recovery review returned an invalid source entry');
 
@@ -1091,13 +1097,13 @@ function checkedRecoveryBinding(value: unknown): RecoveryReviewBinding {
   const context = checkedRecord(value.context, 'recovery context');
 
   if (
-    typeof value.attempt !== 'number' ||
+    !isNumberValue(value.attempt) ||
     !Number.isSafeInteger(value.attempt) ||
-    typeof value.callerSession !== 'string' ||
-    typeof value.controllerId !== 'string' ||
-    typeof value.userInstructionRef !== 'string' ||
-    typeof value.historicalOwner !== 'string' ||
-    typeof value.maintenanceGeneration !== 'number' ||
+    !isStringValue(value.callerSession) ||
+    !isStringValue(value.controllerId) ||
+    !isStringValue(value.userInstructionRef) ||
+    !isStringValue(value.historicalOwner) ||
+    !isNumberValue(value.maintenanceGeneration) ||
     !Number.isSafeInteger(value.maintenanceGeneration)
   )
     throw Error('Recovery review returned a malformed binding');
@@ -2387,7 +2393,7 @@ export function databaseState(f: RuntimeFixture): FixtureDatabaseState {
           .map((value) => {
             const { name } = checkedSqliteRow(value, 'sqlite_master table listing');
 
-            if (typeof name !== 'string') throw Error('sqlite_master table name is malformed');
+            if (!isStringValue(name)) throw Error('sqlite_master table name is malformed');
 
             const rows = db
               .query<Record<string, unknown>, []>(`SELECT * FROM ${name} ORDER BY rowid`)
@@ -3749,11 +3755,11 @@ export function seedKnownTerminalSynthesisCustody<TResult>(
 
     if (
       !isPlainRecord(selected) ||
-      typeof selected.payload !== 'string' ||
-      typeof selected.revision !== 'number' ||
+      !isStringValue(selected.payload) ||
+      !isNumberValue(selected.revision) ||
       !Number.isSafeInteger(selected.revision) ||
       selected.revision < 1 ||
-      typeof selected.digest !== 'string'
+      !isStringValue(selected.digest)
     )
       throw Error('Seeded terminal journal row missing or malformed');
     const journalRow = { revision: selected.revision, digest: selected.digest };

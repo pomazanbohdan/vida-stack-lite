@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runPreCommit } from '../../tooling/knip-precommit.js';
 import { isRecord } from '../../src/contracts/forward-controller-values.ts';
+import { isObjectValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(import.meta.dirname, '../..');
 const repositoryRoot = path.resolve(packageRoot, '../..');
@@ -18,16 +19,16 @@ interface FixtureManifest {
 
 function isStringRecord(value: unknown): value is Record<string, string> {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     !Array.isArray(value) &&
-    Object.values(value).every((entry) => typeof entry === 'string')
+    Object.values(value).every((entry) => isStringValue(entry))
   );
 }
 
 function isFixtureManifest(value: unknown): value is FixtureManifest {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     !Array.isArray(value) &&
     'dependencies' in value &&
@@ -37,7 +38,7 @@ function isFixtureManifest(value: unknown): value is FixtureManifest {
     'engines' in value &&
     isStringRecord(value.engines) &&
     'packageManager' in value &&
-    typeof value.packageManager === 'string'
+    isStringValue(value.packageManager)
   );
 }
 

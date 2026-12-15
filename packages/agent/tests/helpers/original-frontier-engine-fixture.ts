@@ -12,6 +12,7 @@ import type { AgentRuntimeConfig } from '../../src/config/runtime-config.ts';
 import type { ConfiguredFrontierReceipt } from '../../src/orchestration/delivered-work-continuation-repair.ts';
 import type * as continuationProjection from '../../src/orchestration/delivered-work-continuation.ts';
 import { runtimeRoot, retainContinuationFixtureRoot } from './delivered-work-continuation-fixture.ts';
+import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 function requireFixtureValue<T>(value: T | null | undefined, label: string): T {
   if (value === null || value === undefined) throw new Error(`Fixture is missing ${label}`);
@@ -149,5 +150,5 @@ await createOriginalFrontierEngine(data.root,{control:{work_root:data.workRoot}}
     process.stderr.write('Fixture child output: ' + result.stdout + result.stderr + '\n');
   expect(result.error).toBeUndefined();
   expect(result.signal).toBeNull();
-  expect(result.status, typeof result.stderr === 'string' ? result.stderr : 'Fixture original frontier failed').toBe(0);
+  expect(result.status, isStringValue(result.stderr) ? result.stderr : 'Fixture original frontier failed').toBe(0);
 }

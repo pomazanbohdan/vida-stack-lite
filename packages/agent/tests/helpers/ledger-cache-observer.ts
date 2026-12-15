@@ -1,6 +1,7 @@
 import { expect } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import type { HostStateStore, WorkState } from '../../src/host-state.js';
+import { isObjectValue } from '../../src/contracts/predicate-primitives.ts';
 
 export const historyTables = [
   'agent_host_qualified_runtime_code_continuation',
@@ -31,7 +32,7 @@ function isStatementCallable(value: unknown): value is StatementCallable {
 
 function readProperty(target: unknown, property: PropertyKey, receiver: unknown): unknown {
   let current: object | null =
-    (typeof target === 'object' && target !== null) || typeof target === 'function' ? target : null;
+    (isObjectValue(target) && target !== null) || typeof target === 'function' ? target : null;
 
   while (current !== null) {
     const descriptor = Object.getOwnPropertyDescriptor(current, property);
@@ -45,8 +46,7 @@ function readProperty(target: unknown, property: PropertyKey, receiver: unknown)
 
     const prototype: unknown = Object.getPrototypeOf(current);
 
-    current =
-      prototype !== null && (typeof prototype === 'object' || typeof prototype === 'function') ? prototype : null;
+    current = prototype !== null && (isObjectValue(prototype) || typeof prototype === 'function') ? prototype : null;
   }
 
   return undefined;

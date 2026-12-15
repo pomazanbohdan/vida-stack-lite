@@ -14,6 +14,7 @@ import type {
   MastraSessionLedgerSnapshot,
 } from '../../src/orchestration/persistent-session-handoff.js';
 import { isRecord } from '../../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 interface PublicPrewriterAction {
   readonly issue_id: string;
@@ -63,7 +64,7 @@ function parseIssueEnvelope(value: unknown): readonly unknown[] {
 function parsePrewriterAction(value: unknown): PublicPrewriterAction {
   const action = asRecord(value, 'Public prewriter action');
 
-  if (typeof action.issue_id !== 'string') throw new Error('Public prewriter issue ID is malformed');
+  if (!isStringValue(action.issue_id)) throw new Error('Public prewriter issue ID is malformed');
 
   return { issue_id: action.issue_id, request: parseSessionBridgeRequest(action.request) };
 }

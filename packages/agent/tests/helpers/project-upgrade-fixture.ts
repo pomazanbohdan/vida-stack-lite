@@ -38,12 +38,13 @@ import {
   type ProjectUpgradeOperation,
   type ProjectUpgradePlan,
 } from '../../src/config/project-upgrade.js';
+import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const UPGRADE_LABEL = 'VIDA project upgrade';
 
 const sha256hex = (value: string | Uint8Array): string =>
-  typeof value === 'string'
+  isStringValue(value)
     ? createHash('sha256').update(value, 'utf8').digest('hex')
     : createHash('sha256').update(value).digest('hex');
 
@@ -150,7 +151,7 @@ export async function completeProjectUpgradeFixture(
 
   const originalPolicy = dependencies.find((entry) => entry.path === 'AGENTS.md')?.bytes;
 
-  if (typeof originalPolicy !== 'string') throw new Error('Upgrade fixture requires the legacy policy source.');
+  if (!isStringValue(originalPolicy)) throw new Error('Upgrade fixture requires the legacy policy source.');
 
   const plan: ProjectUpgradePlan = {
     schema: 'VidaProjectUpgradePlan/v1',

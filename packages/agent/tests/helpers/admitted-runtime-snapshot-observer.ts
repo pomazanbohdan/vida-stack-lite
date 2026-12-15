@@ -1,6 +1,7 @@
 import { expect } from 'bun:test';
 import type { HostStateStore, WorkIdentity } from '../../src/host-state.js';
 import { assertAdmittedRuntimeCodeCurrent } from '../../src/orchestration/admitted-session-execution.js';
+import { isObjectValue } from '../../src/contracts/predicate-primitives.ts';
 
 type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
 
@@ -10,7 +11,7 @@ function isUnknownCallable(value: unknown): value is UnknownCallable {
 
 function proxyForwardedValue(target: unknown, key: PropertyKey, receiver: unknown): unknown {
   let current: object | null =
-    (typeof target === 'object' && target !== null) || typeof target === 'function' ? target : null;
+    (isObjectValue(target) && target !== null) || typeof target === 'function' ? target : null;
 
   while (current !== null) {
     const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(current, key);
@@ -29,8 +30,7 @@ function proxyForwardedValue(target: unknown, key: PropertyKey, receiver: unknow
 
     const prototype: unknown = Object.getPrototypeOf(current);
 
-    current =
-      prototype !== null && (typeof prototype === 'object' || typeof prototype === 'function') ? prototype : null;
+    current = prototype !== null && (isObjectValue(prototype) || typeof prototype === 'function') ? prototype : null;
   }
 
   return undefined;

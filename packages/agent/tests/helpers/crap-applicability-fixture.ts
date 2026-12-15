@@ -8,9 +8,10 @@ import {
   type proveFsSafeCrapApplicability,
 } from '../../tooling/crap-gate.ts';
 import { instrumentSource } from '../../tooling/bun-coverage-evidence.ts';
+import { isObjectValue } from '../../src/contracts/predicate-primitives.ts';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+  return isObjectValue(value) && value !== null;
 }
 
 const scope = fsSafeApplicabilityReview;

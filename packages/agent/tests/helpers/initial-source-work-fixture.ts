@@ -75,6 +75,7 @@ import {
   type InitialSourceContinuationState,
   type InitialSourceContinuationVerifiedCurrent,
 } from '../../src/orchestration/initial-source-continuation.ts';
+import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 type MastraSessionBridgeType = MastraSessionBridge;
 
@@ -853,8 +854,7 @@ export function expiredOwnerTime(
 ): number {
   const owner = before.ledger.tickets.find((ticket) => ticket.ticket_id === workLease(before.work).ticket_id);
 
-  if (!owner || typeof owner.expires_at !== 'string')
-    throw new Error('Initial Source fixture owner lease is unavailable');
+  if (!owner || !isStringValue(owner.expires_at)) throw new Error('Initial Source fixture owner lease is unavailable');
   const expiredAt = Date.parse(owner.expires_at) + 1;
 
   if (!Number.isFinite(expiredAt)) throw new Error('Initial Source fixture owner expiry is invalid');

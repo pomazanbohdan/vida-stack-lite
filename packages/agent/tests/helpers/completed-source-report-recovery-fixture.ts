@@ -23,6 +23,7 @@ import {
   type ScopedSourceSnapshot,
 } from '../../src/orchestration/scoped-source-snapshot.js';
 import { runtimePackageAccess, runtimePackageCodePaths } from '../../src/config/runtime-config.js';
+import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 export interface RecoveryReportFixtureContext {
   readonly root: string;
@@ -71,7 +72,7 @@ function requireArray(value: unknown, label: string): readonly unknown[] {
 }
 
 function requireString(value: unknown, label: string): string {
-  if (typeof value !== 'string') throw new Error(label + ' must be a string');
+  if (!isStringValue(value)) throw new Error(label + ' must be a string');
 
   return value;
 }

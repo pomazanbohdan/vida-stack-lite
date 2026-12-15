@@ -8,6 +8,7 @@ import { isPromise } from 'node:util/types';
 import type { SafeRepositoryAccess } from '../../src/config/safe-repository-access.js';
 import type { ProjectUpgradeOperation } from '../../src/config/project-upgrade.js';
 import { PROJECT_ACTIVATION_PATH, PROJECT_UPGRADE_OPERATION_PATH } from '../../src/config/project-paths.js';
+import { isObjectValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 const root = process.env.VIDA_UPGRADE_PRE_EFFECT_ROOT;
 const operationId = process.env.VIDA_UPGRADE_PRE_EFFECT_OPERATION;
@@ -62,7 +63,7 @@ function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unk
 function readProperty(target: unknown, key: PropertyKey, receiver: unknown): unknown {
   let current: unknown = target;
 
-  while (current !== null && (typeof current === 'object' || typeof current === 'function')) {
+  while (current !== null && (isObjectValue(current) || typeof current === 'function')) {
     const descriptor = Object.getOwnPropertyDescriptor(current, key);
 
     if (descriptor !== undefined) {
@@ -418,7 +419,7 @@ function observedAccess(access: SafeRepositoryAccess): SafeRepositoryAccess {
             sequence,
             root: access.repository_root === root ? 'consumer' : 'package-or-other',
             method: String(key),
-            target: typeof args[0] === 'string' ? args[0].slice(0, 120) : null,
+            target: isStringValue(args[0]) ? args[0].slice(0, 120) : null,
             process_elapsed_ms: started,
           };
 
@@ -436,7 +437,7 @@ function observedAccess(access: SafeRepositoryAccess): SafeRepositoryAccess {
               stats.max_ms = Math.max(stats.max_ms, elapsed);
 
               if (Buffer.isBuffer(result)) stats.bytes += result.byteLength;
-              else if (typeof result === 'string') stats.bytes += Buffer.byteLength(result);
+              else if (isStringValue(result)) stats.bytes += Buffer.byteLength(result);
               recordChildTiming();
             }
 

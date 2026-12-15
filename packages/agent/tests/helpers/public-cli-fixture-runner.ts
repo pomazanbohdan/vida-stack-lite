@@ -4,6 +4,7 @@ import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { pinnedEnvironment, readPin } from '../../bin/bun.ts';
 import { runBoundedSubprocess, subprocessFailure } from './bounded-subprocess.ts';
 import { isUnknownSynchronousChild } from './synchronous-child-outcome.ts';
+import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 interface PublicCliFixtureRunnerOptions {
   readonly bundleRoot: string;
@@ -136,7 +137,7 @@ function makeTimingRecord(
   fixtureRoot: string,
 ) {
   const error = result.error;
-  const spawnErrorCode = error !== undefined && 'code' in error && typeof error.code === 'string' ? error.code : null;
+  const spawnErrorCode = error !== undefined && 'code' in error && isStringValue(error.code) ? error.code : null;
   const unknown = isUnknownSynchronousChild(result);
 
   const timingRecord = {

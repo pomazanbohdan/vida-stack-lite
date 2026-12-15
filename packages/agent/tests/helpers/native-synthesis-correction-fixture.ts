@@ -21,6 +21,7 @@ import {
   hostBridge,
   type InitialWorkFixture,
 } from './initial-source-work-fixture.ts';
+import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 function observed(
   request: SessionBridgeRequest,
@@ -82,9 +83,9 @@ export async function prepareNativeUnnormalizedSynthesis(
 
   if (
     !isPlainRecord(contract) ||
-    typeof contract.id !== 'string' ||
-    typeof contract.sr !== 'string' ||
-    typeof contract.definition !== 'string'
+    !isStringValue(contract.id) ||
+    !isStringValue(contract.sr) ||
+    !isStringValue(contract.definition)
   )
     throw new Error('Native synthesis fixture requires its source-backed accepted criterion');
   const question = 'What criterion does the accepted manifest require?';

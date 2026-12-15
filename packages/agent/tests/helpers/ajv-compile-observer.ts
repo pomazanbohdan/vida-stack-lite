@@ -1,6 +1,7 @@
 import { spyOn } from 'bun:test';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
+import { isObjectValue } from '../../src/contracts/predicate-primitives.ts';
 
 function isAjvCompileFunction(value: unknown): value is (...args: unknown[]) => ValidateFunction {
   return typeof value === 'function';
@@ -39,12 +40,12 @@ export function observeAjvCompiles(select: (schema: unknown) => boolean) {
 
 export function observeWorkStateSchemaCompiles() {
   return observeAjvCompiles((schema) => {
-    if (typeof schema !== 'object' || schema === null || !('properties' in schema)) return false;
+    if (!isObjectValue(schema) || schema === null || !('properties' in schema)) return false;
     const properties = schema.properties;
 
-    if (typeof properties !== 'object' || properties === null || !('schema' in properties)) return false;
+    if (!isObjectValue(properties) || properties === null || !('schema' in properties)) return false;
     const tag = properties.schema;
 
-    return typeof tag === 'object' && tag !== null && 'const' in tag && tag.const === 'WorkState/v1';
+    return isObjectValue(tag) && tag !== null && 'const' in tag && tag.const === 'WorkState/v1';
   });
 }

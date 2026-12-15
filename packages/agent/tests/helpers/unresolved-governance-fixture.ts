@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import { isPlainRecord } from '../../src/contracts/public-ingress.ts';
 import { validateHostOperationReservation } from '../../src/governance/edictum-boundary.ts';
+import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 /** Case completion does not authorize disposal of unresolved or unreadable operation evidence. */
 export function hasUnresolvedFixtureOperations(database: Database): boolean {
@@ -10,7 +11,7 @@ export function hasUnresolvedFixtureOperations(database: Database): boolean {
       .all();
 
     return rows.some((row) => {
-      if (!isPlainRecord(row) || typeof row.payload !== 'string') return true;
+      if (!isPlainRecord(row) || !isStringValue(row.payload)) return true;
 
       try {
         const operation = validateHostOperationReservation(JSON.parse(row.payload));

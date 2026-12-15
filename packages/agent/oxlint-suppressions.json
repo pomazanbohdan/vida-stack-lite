@@ -1946,7 +1946,7 @@
   },
   "tests/helpers/admitted-runtime-snapshot-observer.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 5
+      "count": 3
     },
     "anti-slop/no-unknown-parameters": {
       "count": 3
@@ -1957,7 +1957,7 @@
   },
   "tests/helpers/ajv-compile-observer.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 5
+      "count": 2
     },
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -1974,9 +1974,6 @@
     }
   },
   "tests/helpers/completed-source-report-recovery-fixture.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 4
     },
@@ -1998,17 +1995,11 @@
     }
   },
   "tests/helpers/crap-applicability-fixture.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 3
     }
   },
   "tests/helpers/delivered-work-continuation-fixture.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }
@@ -2039,28 +2030,22 @@
   },
   "tests/helpers/fs-safe-native-binding.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 4
+      "count": 2
     }
   },
   "tests/helpers/initial-source-engine-diagnostic.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 6
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },
   "tests/helpers/initial-source-work-fixture.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },
   "tests/helpers/ledger-cache-observer.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 6
+      "count": 4
     },
     "anti-slop/no-unknown-parameters": {
       "count": 3
@@ -2071,14 +2056,9 @@
   },
   "tests/helpers/local-work-item-fixture.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 4
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
-      "count": 2
-    }
-  },
-  "tests/helpers/lock-fifo-fixture.ts": {
-    "anti-slop/no-runtime-typeof": {
       "count": 2
     }
   },
@@ -2088,31 +2068,13 @@
     }
   },
   "tests/helpers/native-synthesis-correction-fixture.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },
-  "tests/helpers/original-frontier-engine-fixture.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    }
-  },
-  "tests/helpers/precommit-repository-fixture.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    }
-  },
-  "tests/helpers/project-upgrade-fixture.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    }
-  },
   "tests/helpers/project-upgrade-stop-preload.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 5
+      "count": 2
     },
     "anti-slop/no-unknown-parameters": {
       "count": 6
@@ -2124,15 +2086,7 @@
       "count": 2
     }
   },
-  "tests/helpers/public-cli-fixture-runner.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    }
-  },
   "tests/helpers/public-prewriter-fixture.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 4
     },
@@ -2153,7 +2107,7 @@
   },
   "tests/helpers/runtime-config-rebind-fixture.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 28
+      "count": 2
     },
     "anti-slop/no-unknown-parameters": {
       "count": 29
@@ -2166,19 +2120,11 @@
     }
   },
   "tests/helpers/session-authorization-rebind-child.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 3
     }
   },
   "tests/helpers/task-source-host-fixture.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    }
-  },
-  "tests/helpers/unresolved-governance-fixture.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 1
     }
@@ -2193,7 +2139,7 @@
   },
   "tests/helpers/verified-package-capture-child.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 2
+      "count": 1
     }
   },
   "tests/historical-normalization-resume.test.ts": {

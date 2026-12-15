@@ -2,6 +2,7 @@ import { mock } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import path from 'node:path';
+import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 const actualFs = Object.freeze({ ...fs });
 const root = process.argv[2];
@@ -18,7 +19,7 @@ let replaced = false;
 let ownerBytes: Buffer | undefined;
 
 function replaceWithFifo(target: fs.PathLike): void {
-  if (typeof target !== 'string') throw new Error('FIFO replacement requires its owned pathname');
+  if (!isStringValue(target)) throw new Error('FIFO replacement requires its owned pathname');
   const resolvedTarget = actualFs.realpathSync(target);
 
   if (
@@ -65,7 +66,7 @@ if (scenario === 'stale' || scenario === 'guard') {
 
       if (
         !replaced &&
-        typeof args[0] === 'string' &&
+        isStringValue(args[0]) &&
         (scenario === 'guard'
           ? /[.]guard-resource[.]lock[.]reclaim[.][0-9a-f-]{36}[.]reclaimed\/owner[.]json$/.test(args[0])
           : args[0].endsWith('/' + name + '.lock'))

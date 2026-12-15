@@ -14,6 +14,7 @@ import { deriveWorkspaceId } from '../../src/workspace-identity.ts';
 import { isCurrentLocalSourceAuthorizationReference } from '../../src/orchestration/local-source-authorization-reference.ts';
 import { snapshotRuntimePackageSources } from '../../src/orchestration/scoped-source-snapshot.ts';
 import { parseRuntimeCodeRebindRequest } from '../../src/orchestration/runtime-code-rebind-contract.ts';
+import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 interface ChildInput {
   readonly repositoryRoot: string;
@@ -24,7 +25,7 @@ function parseChildInput(value: unknown): ChildInput {
   if (
     !isPlainRecord(value) ||
     Object.keys(value).length !== 2 ||
-    typeof value.repositoryRoot !== 'string' ||
+    !isStringValue(value.repositoryRoot) ||
     value.repositoryRoot.length === 0
   )
     throw new Error('session authorization rebind child input is not a repository/request record');
@@ -36,7 +37,7 @@ function requireRecordVersion(value: unknown, label: string): void {
   if (
     !isPlainRecord(value) ||
     !Number.isSafeInteger(value.revision) ||
-    typeof value.digest !== 'string' ||
+    !isStringValue(value.digest) ||
     !/^[a-f0-9]{64}$/u.test(value.digest)
   )
     throw new Error(`session authorization rebind child ${label} is malformed`);
@@ -138,7 +139,7 @@ export async function runSessionAuthorizationRebindChild(inputPath: string): Pro
 
     if (
       !Array.isArray(retiredExecutionApprovalIds) ||
-      !retiredExecutionApprovalIds.every((id: unknown) => typeof id === 'string')
+      !retiredExecutionApprovalIds.every((id: unknown) => isStringValue(id))
     )
       throw new Error('session authorization rebind child retired approval IDs are malformed');
 

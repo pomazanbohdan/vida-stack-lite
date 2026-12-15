@@ -2,6 +2,7 @@
 import { mock } from 'bun:test';
 import * as fs from 'node:fs';
 import path from 'node:path';
+import { isNumberValue } from '../../src/contracts/predicate-primitives.ts';
 
 const root = process.argv[2];
 const race = process.argv[3];
@@ -20,7 +21,7 @@ await mock.module('node:fs', () => ({
     const fd = args[0];
     const rawCount: unknown = actualFs.readSync(...args);
 
-    if (typeof rawCount !== 'number') throw new TypeError('readSync did not return a byte count');
+    if (!isNumberValue(rawCount)) throw new TypeError('readSync did not return a byte count');
     const count = rawCount;
 
     if (count > 0 && !mutationApplied && actualFs.realpathSync('/proc/self/fd/' + fd) === source) {

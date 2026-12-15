@@ -3,6 +3,12 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { sessionBridgeDatabasePath } from '../../src/config/project-paths.js';
 import type { AgentRuntimeConfig } from '../../src/config/runtime-config.js';
+import {
+  isBooleanValue,
+  isNumberValue,
+  isObjectValue,
+  isStringValue,
+} from '../../src/contracts/predicate-primitives.ts';
 
 const byteLimit = 24 * 1024;
 const textLimit = 800;
@@ -22,7 +28,7 @@ function collect(
   at = '$',
   depth = 0,
 ): void {
-  if (depth > 16 || value === null || typeof value !== 'object') return;
+  if (depth > 16 || value === null || !isObjectValue(value)) return;
 
   if (Array.isArray(value)) {
     value.slice(0, 100).forEach((child, index) => collect(child, output, `${at}[${index}]`, depth + 1));
@@ -35,12 +41,12 @@ function collect(
     const childPath = `${at}.${key}`;
 
     if (keyPattern.test(key)) {
-      if (typeof child === 'string') output.push({ path: childPath, value: safeText(child) });
-      else if (typeof child === 'number' || typeof child === 'boolean' || child === null)
+      if (isStringValue(child)) output.push({ path: childPath, value: safeText(child) });
+      else if (isNumberValue(child) || isBooleanValue(child) || child === null)
         output.push({ path: childPath, value: child });
     }
 
-    if (child !== null && typeof child === 'object') collect(child, output, childPath, depth + 1);
+    if (child !== null && isObjectValue(child)) collect(child, output, childPath, depth + 1);
   }
 }
 
@@ -66,7 +72,7 @@ export function captureInitialSourceEngineDiagnostic(input: {
       )
       .get(runId);
 
-    if (!row || typeof row.parsed !== 'string') throw new Error('fixture Mastra snapshot row is unavailable');
+    if (!row || !isStringValue(row.parsed)) throw new Error('fixture Mastra snapshot row is unavailable');
     const snapshot: unknown = JSON.parse(row.parsed);
     const entries: { path: string; value: string | number | boolean | null }[] = [];
     collect(snapshot, entries);
