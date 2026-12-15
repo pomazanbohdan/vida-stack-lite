@@ -66,11 +66,11 @@ const {
   isPreparedDigest: boundaryIsPreparedDigest,
   isRetiredSourceCaptureEnvelope: boundaryIsRetiredSourceCaptureEnvelope,
   isRetiredSourceCommandStatus: boundaryIsRetiredSourceCommandStatus,
-  isRetiredSourceItem: boundaryIsRetiredSourceItem,
   isRetiredSourceChange: boundaryIsRetiredSourceChange,
   isRetiredSourceIssuedAction: boundaryIsRetiredSourceIssuedAction,
   isInterruptedSourceRetirementModeInput: boundaryIsInterruptedSourceRetirementModeInput,
   assertInterruptedSourceRetirementInput: boundaryAssertInterruptedSourceRetirementInput,
+  parseRetiredSourceNativeTurnPayload: boundaryParseRetiredSourceNativeTurnPayload,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -393,7 +393,8 @@ type InterruptedSourceRetirementInput = import('../src/config/run-boundary.ts').
 // Anti-slop campaign B-E20d: the boundary module owns the retired-source capture-result item shapes.
 type RetiredSourceItem = import('../src/config/run-boundary.ts').RetiredSourceItem;
 
-type RetiredSourceTurnBinding = import('../src/config/run-boundary.ts').RetiredSourceTurnBinding;
+// Anti-slop campaign B-E20e: the boundary module owns the retired-source expected-value record.
+type RetiredSourceExpected = import('../src/config/run-boundary.ts').RetiredSourceExpected;
 
 // Anti-slop campaign B-E14: the boundary module owns the cutover evidence shape and the forward parent selector gate.
 
@@ -4613,17 +4614,6 @@ type RetiredSourceEffect = {
   patch_ref?: string;
 };
 
-type RetiredSourceExpected = {
-  sourceThreadId: string;
-  sourceTurnId: string;
-  actionId: string;
-  issueId: string;
-  hostAttemptId: string;
-  workId: string;
-  attempt: number;
-  sourcePaths: string[];
-};
-
 /** @param {string} root @param {RetiredSourceItem[]} items @param {string[]} sourcePaths @returns {{effects: RetiredSourceEffect[], retained: {path: string, sha256: string}[]}} */
 function retiredSourceEffects(root: string, items: RetiredSourceItem[], sourcePaths: string[]) {
   const scope: Set<string> = new Set(sourcePaths),
@@ -4848,76 +4838,6 @@ function retiredSourceDeclaredEditPaths(event: RetiredSourceItem, command: strin
   return report.updated;
 }
 
-/** @param {Record<string, unknown>} artifact @returns {boolean} */
-function isRetiredSourceReadArtifact(artifact: Record<string, unknown>): boolean {
-  return (
-    (exactKeys(artifact, ['schema', 'data']) && artifact.schema === 'RetiredSourceTurnRead/v1') ||
-    (exactKeys(artifact, ['schema', 'host', 'tool', 'max_output_chars_per_item', 'data']) &&
-      artifact.schema === 'CoreNativeIssuedTurnRead/v1' &&
-      typeof artifact.host === 'string' &&
-      artifact.tool === 'mcp__codex_app__read_thread')
-  );
-}
-
-/** @param {unknown} value @returns {value is Record<string, unknown> & {thread: Record<string, unknown>, turns: unknown[]}} */
-function hasRetiredSourceReadData(
-  value: unknown,
-): value is Record<string, unknown> & { thread: Record<string, unknown>; turns: unknown[] } {
-  return isRecord(value) && isRecord(value.thread) && isUnknownArray(value.turns) && value.turns.length === 1;
-}
-
-/** @param {unknown} value @returns {value is Record<string, unknown> & {items: unknown[]}} */
-function hasRetiredSourceTurnItems(value: unknown): value is Record<string, unknown> & { items: unknown[] } {
-  return isRecord(value) && isUnknownArray(value.items);
-}
-
-/** @param {unknown} artifactValue @param {RetiredSourceExpected} expected @returns {{threadId: string, threadStatus: string, turnId: string, turnStatus: 'interrupted', items: RetiredSourceItem[]}} */
-function parseRetiredSourceNativeTurnPayload(artifactValue: unknown, expected: RetiredSourceExpected) {
-  if (
-    !isRecord(artifactValue) ||
-    !isRetiredSourceReadArtifact(artifactValue) ||
-    !hasRetiredSourceReadData(artifactValue.data)
-  )
-    throw Error('Retired-source native evidence contract differs');
-
-  const thread = artifactValue.data.thread,
-    turn = artifactValue.data.turns[0];
-
-  if (!hasRetiredSourceTurnItems(turn)) throw Error('Retired-source turn is invalid');
-
-  const items = turn.items.map((value) => {
-    if (!boundaryIsRetiredSourceItem(value)) throw Error('Retired-source thread item is invalid');
-
-    return value;
-  });
-
-  const binding = assertRetiredSourceTurnBinding(thread, turn, items, expected);
-
-  return { ...binding, items };
-}
-
-/** @param {Record<string, unknown>} thread @param {Record<string, unknown>} turn @param {RetiredSourceItem[]} items @param {RetiredSourceExpected} expected @returns {{threadId: string, threadStatus: string, turnId: string, turnStatus: 'interrupted'}} */
-function assertRetiredSourceTurnBinding(
-  thread: Record<string, unknown>,
-  turn: Record<string, unknown>,
-  items: RetiredSourceItem[],
-  expected: RetiredSourceExpected,
-): RetiredSourceTurnBinding {
-  if (
-    thread.id !== expected.sourceThreadId ||
-    !isRecord(thread.status) ||
-    typeof thread.status.type !== 'string' ||
-    !thread.status.type ||
-    turn.id !== expected.sourceTurnId ||
-    turn.status !== 'interrupted' ||
-    items.length > 4096 ||
-    items.some((item) => item.type === 'agentMessage' && item.phase === 'final')
-  )
-    throw Error('Retired-source original thread or interrupted turn differs');
-
-  return { threadId: thread.id, threadStatus: thread.status.type, turnId: turn.id, turnStatus: 'interrupted' };
-}
-
 /** @param {unknown} value @param {number} depth @param {unknown[]} issued @param {unknown[]} waves @returns {void} */
 function collectRetiredSourceThreadOutput(value: unknown, depth: number, issued: unknown[], waves: unknown[]): void {
   if (depth > 5 || value === null || value === undefined) return;
@@ -5093,7 +5013,7 @@ function readRetiredSourceNativeTurn(root: string, reference: unknown, expected:
 
   if (!isRecord(parsedArtifact)) throw Error('Retired-source native evidence must be an object');
 
-  const { threadId, threadStatus, turnId, turnStatus, items } = parseRetiredSourceNativeTurnPayload(
+  const { threadId, threadStatus, turnId, turnStatus, items } = boundaryParseRetiredSourceNativeTurnPayload(
     parsedArtifact,
     expected,
   );

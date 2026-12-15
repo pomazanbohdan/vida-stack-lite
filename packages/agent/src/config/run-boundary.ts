@@ -1223,7 +1223,10 @@ export function isRetiredSourceCaptureEnvelope(value: unknown): value is Retired
  * parser, the turn-binding assertion, the thread-output collector, the
  * command, wave and file-change readers and the read-artifact guards), so
  * the cohesive migrated sub-family is the types and guards alone (B-E20d
- * residual inventory).
+ * residual inventory). B-E20e subsequently migrated the expected-value
+ * record, the payload parser, the turn-binding assertion and the three
+ * parser-private read guards (the B-E20e residual inventory); the remaining
+ * assembly closure stays in bin/run.ts.
  *
  * Schema decision: schemas/ carries no retired-source item, change,
  * issued-action or development-packet shape schema (the
@@ -1338,4 +1341,125 @@ function isRetiredSourcePacketBinding(value: unknown): value is RetiredSourceIss
     // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
     typeof value.digest === 'string'
   );
+}
+
+/**
+ * Legacy retired-source native-turn payload sub-family, migrated from
+ * bin/run.ts in anti-slop campaign B-E20e (the B-E20d residual inventory):
+ * the turn-payload parser, the turn-binding assertion and the three
+ * parser-private read guards, reached by the assembly readRetiredSourceNativeTurn
+ * consumer through the dynamic-import binding. The pair keeps its legacy
+ * check order and byte-exact accept/reject behavior: the read-artifact shape
+ * gate rejects with 'Retired-source native evidence contract differs', the
+ * turn item collection with 'Retired-source turn is invalid', each turn item
+ * through the B-E20d isRetiredSourceItem boundary predicate with 'Retired-
+ * source thread item is invalid', and the thread/turn binding with 'Retired-
+ * source original thread or interrupted turn differs'. The exact own-key
+ * sets reuse isExactSelectorKeys (byte-identical to the legacy bin exactKeys)
+ * and the array gates are the inline Array.isArray checks of the legacy
+ * isUnknownArray helper; the binding result reuses the B-E20d
+ * RetiredSourceTurnBinding shape. The assembly readRetiredSourceNativeTurn
+ * and its collect/read helpers stay in bin/run.ts for this campaign: the
+ * assembly drags further symbols (the thread-output collector, the command
+ * and wave readers, the effects builder and the file-change reader), so the
+ * cohesive migrated sub-family is the payload pair and its private guards
+ * (B-E20e residual inventory).
+ *
+ * Schema decision: schemas/ carries no retired-source turn-read or
+ * issued-turn-read shape schema, so the guards stay code-only per the
+ * B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror
+ * schema is authored.
+ */
+
+/** The legacy bin RetiredSourceExpected type verbatim: the expected source-identity record. */
+export type RetiredSourceExpected = {
+  sourceThreadId: string;
+  sourceTurnId: string;
+  actionId: string;
+  issueId: string;
+  hostAttemptId: string;
+  workId: string;
+  attempt: number;
+  sourcePaths: string[];
+};
+
+/** Legacy isRetiredSourceReadArtifact verbatim: the exact-key read-artifact gates in legacy order. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the caller gates the artifact record before the guard reads its fields.
+function isRetiredSourceReadArtifact(artifact: Record<string, unknown>): boolean {
+  return (
+    (isExactSelectorKeys(artifact, ['schema', 'data']) && artifact.schema === 'RetiredSourceTurnRead/v1') ||
+    (isExactSelectorKeys(artifact, ['schema', 'host', 'tool', 'max_output_chars_per_item', 'data']) &&
+      artifact.schema === 'CoreNativeIssuedTurnRead/v1' &&
+      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+      typeof artifact.host === 'string' &&
+      artifact.tool === 'mcp__codex_app__read_thread')
+  );
+}
+
+/** Legacy hasRetiredSourceReadData verbatim: the read-data record gates and the single-turn cardinality. */
+function hasRetiredSourceReadData(
+  value: unknown,
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts predicate return: the record gate types are verbatim from the migrated guard.
+): value is Record<string, unknown> & { thread: Record<string, unknown>; turns: unknown[] } {
+  return isRecord(value) && isRecord(value.thread) && Array.isArray(value.turns) && value.turns.length === 1;
+}
+
+/** Legacy hasRetiredSourceTurnItems verbatim: the turn record gate then the item array gate. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts predicate return: the record gate type is verbatim from the migrated guard.
+function hasRetiredSourceTurnItems(value: unknown): value is Record<string, unknown> & { items: unknown[] } {
+  return isRecord(value) && Array.isArray(value.items);
+}
+
+/** Legacy assertRetiredSourceTurnBinding verbatim: the thread/turn binding gates in legacy order, then the binding result. */
+function assertRetiredSourceTurnBinding(
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the payload parser gates the thread record before the binding fields are read.
+  thread: Record<string, unknown>,
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the payload parser gates the turn record before the binding fields are read.
+  turn: Record<string, unknown>,
+  items: RetiredSourceItem[],
+  expected: RetiredSourceExpected,
+): RetiredSourceTurnBinding {
+  if (
+    thread.id !== expected.sourceThreadId ||
+    !isRecord(thread.status) ||
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof thread.status.type !== 'string' ||
+    !thread.status.type ||
+    turn.id !== expected.sourceTurnId ||
+    turn.status !== 'interrupted' ||
+    items.length > 4096 ||
+    items.some((item) => item.type === 'agentMessage' && item.phase === 'final')
+  )
+    throw Error('Retired-source original thread or interrupted turn differs');
+
+  return { threadId: thread.id, threadStatus: thread.status.type, turnId: turn.id, turnStatus: 'interrupted' };
+}
+
+/** Legacy parseRetiredSourceNativeTurnPayload verbatim: the shape gate, the single-turn extraction, the item map through the B-E20d boundary predicate and the binding assertion, in legacy order. */
+export function parseRetiredSourceNativeTurnPayload(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the artifact arrives unvalidated from caller data; the shape gate validates before the payload fields are read.
+  artifactValue: unknown,
+  expected: RetiredSourceExpected,
+): RetiredSourceTurnBinding & { items: RetiredSourceItem[] } {
+  if (
+    !isRecord(artifactValue) ||
+    !isRetiredSourceReadArtifact(artifactValue) ||
+    !hasRetiredSourceReadData(artifactValue.data)
+  )
+    throw Error('Retired-source native evidence contract differs');
+
+  const thread = artifactValue.data.thread,
+    turn = artifactValue.data.turns[0];
+
+  if (!hasRetiredSourceTurnItems(turn)) throw Error('Retired-source turn is invalid');
+
+  const items = turn.items.map((value) => {
+    if (!isRetiredSourceItem(value)) throw Error('Retired-source thread item is invalid');
+
+    return value;
+  });
+
+  const binding = assertRetiredSourceTurnBinding(thread, turn, items, expected);
+
+  return { ...binding, items };
 }
