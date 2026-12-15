@@ -3071,11 +3071,11 @@ export function projectInterruptedSourceOwnerReleasedResult(
  * rights and outcome-resolution flags - in legacy key order and byte-exact.
  * The projection is pure construction: it introduces no message, no guard and
  * no ordering risk. The bin consumer retireInterruptedSourceOwner passes the
- * locally constructed expected-value projection and the operator handle after
- * the unchanged active-lease guard inside its inspect branch; the projection
- * object construction itself, the CAS guard loop and its projection key list,
- * the database open/close wiring and the argv derivations stay in bin/run.ts
- * (the B-E20ao residual inventory).
+ * expected-value projection and the operator handle after the unchanged
+ * active-lease guard inside its inspect branch; the CAS guard loop and its
+ * projection key list, the database open/close wiring and the argv derivations
+ * stay in bin/run.ts (the B-E20ao residual inventory; the projection object
+ * construction itself migrated to the builder below in B-E20ar).
  *
  * Schema decision: schemas/ carries no retirement inspection output record
  * schema and this projection stamps no schema label, so the projection stays
@@ -3116,6 +3116,51 @@ export function projectInterruptedSourceRetirementInspectedResult(
     owner_thread_id: ownerThreadId,
     rights_granted: false,
     attempt_outcome_resolved: false,
+  };
+}
+
+/**
+ * Legacy bin inline interrupted Source retirement expected-value projection
+ * construction verbatim, extracted from the retireInterruptedSourceOwner
+ * CAS assembly in anti-slop campaign B-E20ar (the B-E20ao residual
+ * inventory): the eight CAS-expected keys the inspection record echoes - the
+ * work identity and attempt, the pending action and issue identifiers, then
+ * the expected Work, Ledger and Journal versions and the expected maintenance
+ * generation - in legacy key order and byte-exact. The construction is pure:
+ * it introduces no message, no guard and no ordering risk, and the parameter
+ * reads keep the legacy left-to-right order. The bin consumer
+ * retireInterruptedSourceOwner passes the inspected snapshot values in
+ * literal read order inside its try block; the CAS guard loop and its
+ * projection key list, the database open/close wiring and the argv
+ * derivations stay in bin/run.ts (the B-E20ar residual inventory; the
+ * inspected-result projection migrated in B-E20ao).
+ *
+ * Schema decision: schemas/ carries no retirement projection schema and this
+ * construction stamps no schema label, so the construction stays code-only
+ * per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no
+ * mirror schema is authored. The output shape is owned by the named contract
+ * above rather than an anonymous return type (the no-known-value-widening
+ * rule fix).
+ */
+export function projectInterruptedSourceRetirementExpectedProjection(
+  identity: WorkIdentity,
+  attempt: number,
+  actionId: string,
+  issueId: string,
+  expectedWork: StateVersion,
+  expectedLedger: StateVersion,
+  expectedJournal: StateVersion,
+  expectedMaintenanceGeneration: number,
+): InterruptedSourceRetirementExpectedProjection {
+  return {
+    identity: identity,
+    attempt: attempt,
+    actionId: actionId,
+    issueId: issueId,
+    expectedWork: expectedWork,
+    expectedLedger: expectedLedger,
+    expectedJournal: expectedJournal,
+    expectedMaintenanceGeneration: expectedMaintenanceGeneration,
   };
 }
 

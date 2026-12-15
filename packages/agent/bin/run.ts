@@ -107,6 +107,7 @@ const {
   requireStoppedSourceCaptureFrozenPlan,
   projectInterruptedSourceOwnerReleasedResult,
   projectUnpreparedWorkReleaseResult,
+  projectInterruptedSourceRetirementExpectedProjection,
   projectInterruptedSourceRetirementInspectedResult,
   projectUnpreparedWorkInspectResult,
 } = await import('../src/config/run-boundary.ts');
@@ -4821,16 +4822,16 @@ async function retireInterruptedSourceOwner(args: string[]) {
     if (!item || !item.issue_id || !authorization || authorization.receipt.attempt.lease.thread_id !== operatorHandle)
       throw Error('Interrupted Source retirement requires one exact pending Source issue');
 
-    const projection = {
-      identity: input.identity,
-      attempt: input.attempt,
-      actionId: item.request.action_id,
-      issueId: item.issue_id,
-      expectedWork: host.workVersion,
-      expectedLedger: host.ledgerVersion,
-      expectedJournal: journalRow.version,
-      expectedMaintenanceGeneration: host.maintenanceGeneration,
-    };
+    const projection = projectInterruptedSourceRetirementExpectedProjection(
+      input.identity,
+      input.attempt,
+      item.request.action_id,
+      item.issue_id,
+      host.workVersion,
+      host.ledgerVersion,
+      journalRow.version,
+      host.maintenanceGeneration,
+    );
 
     if (mode === 'inspect') {
       if (!host.work.lease) throw Error('Interrupted Source owner already has no active lease');
