@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { canonicalJson } from './contracts/public-ingress.js';
+import { isStringValue } from './contracts/predicate-primitives.js';
 
 export class WorkspaceIdentityError extends Error {
   readonly code = 'GAP-WORKSPACE-IDENTITY-001';
@@ -22,7 +23,7 @@ function fail(message: string): never {
  * persisted, while the no-follow repository boundary rejects linked roots later.
  */
 export function canonicalRepositoryRoot(repositoryRoot: string): string {
-  if (typeof repositoryRoot !== 'string' || !path.isAbsolute(repositoryRoot)) fail('repository root must be absolute');
+  if (!isStringValue(repositoryRoot) || !path.isAbsolute(repositoryRoot)) fail('repository root must be absolute');
   const resolved = path.resolve(repositoryRoot);
 
   try {
@@ -39,7 +40,7 @@ export function canonicalRepositoryRoot(repositoryRoot: string): string {
 
 /** The stable v1 workspace key is derived only from repository identity and physical checkout root. */
 export function deriveWorkspaceId(repositoryId: string, repositoryRoot: string): string {
-  if (typeof repositoryId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(repositoryId))
+  if (!isStringValue(repositoryId) || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(repositoryId))
     fail('repository identity is invalid');
 
   return createHash('sha256')

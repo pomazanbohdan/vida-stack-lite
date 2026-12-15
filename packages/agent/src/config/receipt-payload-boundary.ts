@@ -9,6 +9,7 @@ import type {
   HistoricalTerminalSynthesisCaptureReceipt,
 } from '../orchestration/mastra-session-ledger.js';
 import type { StateVersion } from '../host-state-types.js';
+import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 /**
  * Typed boundary for the persisted receipt payloads decoded by host-state.ts
@@ -183,24 +184,22 @@ export function sourceCaptureRequestJson(value: unknown, depth = 0): string {
  * same single message, thrown as the same HostStateError.
  */
 function assertStoppedSourceCaptureReceiptRecord(value: unknown): asserts value is StoppedSourceCaptureReceiptRecord {
-  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim owner-named shape guard migrated byte-exact from host-state (B-E18d): the same typeof/isPlainRecord conditions in the same order, one message.
   requireReceiptBoundaryState(
     isPlainRecord(value) &&
-      typeof value.schema === 'string' &&
-      typeof value.request_digest === 'string' &&
+      isStringValue(value.schema) &&
+      isStringValue(value.request_digest) &&
       isPlainRecord(value.request) &&
       isPlainRecord(value.request.observation) &&
       isPlainRecord(value.original_work) &&
       isPlainRecord(value.original_journal) &&
       isPlainRecord(value.terminal_receipt) &&
       isPlainRecord(value.terminal_receipt.attempt) &&
-      typeof value.terminal_receipt.attempt.result_digest === 'string' &&
+      isStringValue(value.terminal_receipt.attempt.result_digest) &&
       isPlainRecord(value.captured_journal_version) &&
-      typeof value.captured_journal_version.revision === 'number' &&
-      typeof value.captured_journal_version.digest === 'string',
+      isNumberValue(value.captured_journal_version.revision) &&
+      isStringValue(value.captured_journal_version.digest),
     'stopped-source capture receipt digest differs; history remains retained and fenced',
   );
-  // oxlint-enable anti-slop/no-runtime-typeof
 }
 
 /**
@@ -381,22 +380,19 @@ export function isFailedPrewriterRecoveryReceiptValue(value: unknown): value is 
 export function assertDeliveredWorkContinuationReceipt(
   value: unknown,
 ): asserts value is DeliveredWorkContinuationReceipt {
-  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim owner-named shape guard migrated byte-exact from host-state (B-E18i): the same typeof/isPlainRecord conditions in the same order, one message.
   requireReceiptBoundaryState(
     isPlainRecord(value) &&
       value.schema === 'DeliveredWorkContinuationReceipt/v1' &&
-      typeof value.attempt === 'number' &&
+      isNumberValue(value.attempt) &&
       Number.isSafeInteger(value.attempt) &&
       isPlainRecord(value.request),
     'delivered-work continuation history receipt checksum or identity differs',
   );
-  // oxlint-enable anti-slop/no-runtime-typeof
 }
 
-// oxlint-disable anti-slop/no-runtime-typeof -- verbatim owner-named gate helpers migrated byte-exact from host-state (B-E18j): isKeyedObject keeps the same null/object condition, and validGateVersion keeps the same two-key, safe-integer positive revision and hashPattern 64-hex digest conditions in the same order.
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the isKeyedObject mirror keeps the host-state Record<string, unknown> predicate signature byte-exact (B-E18j).
 function isKeyedObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object';
+  return value !== null && isObjectValue(value);
 }
 
 function validGateVersion(value: unknown): value is StateVersion {
@@ -405,14 +401,13 @@ function validGateVersion(value: unknown): value is StateVersion {
   const digest: unknown = value.digest;
 
   return (
-    typeof revision === 'number' &&
+    isNumberValue(revision) &&
     Number.isSafeInteger(revision) &&
     revision > 0 &&
-    typeof digest === 'string' &&
+    isStringValue(digest) &&
     hashPattern.test(digest)
   );
 }
-// oxlint-enable anti-slop/no-runtime-typeof
 
 /**
  * B-E18j verbatim migration of the host-state historical terminal synthesis
@@ -430,22 +425,21 @@ function validGateVersion(value: unknown): value is StateVersion {
 export function assertHistoricalTerminalSynthesisCaptureReceipt(
   value: unknown,
 ): asserts value is HistoricalTerminalSynthesisCaptureReceipt {
-  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim owner-named shape guard migrated byte-exact from host-state (B-E18j): the same isPlainRecord/typeof conditions in the same order, one message.
   requireReceiptBoundaryState(
     isPlainRecord(value) &&
       value.schema === 'HistoricalTerminalSynthesisCustodyReceipt/v1' &&
-      typeof value.request_digest === 'string' &&
+      isStringValue(value.request_digest) &&
       isPlainRecord(value.request) &&
       isPlainRecord(value.identity) &&
-      typeof value.identity.work_id === 'string' &&
-      typeof value.attempt === 'number' &&
-      typeof value.action_id === 'string' &&
-      typeof value.issue_id === 'string' &&
+      isStringValue(value.identity.work_id) &&
+      isNumberValue(value.attempt) &&
+      isStringValue(value.action_id) &&
+      isStringValue(value.issue_id) &&
       value.terminal_status === 'known_terminal_unaccepted' &&
       value.task_status === 'unfinished' &&
-      typeof value.body_base64 === 'string' &&
-      typeof value.body_sha256 === 'string' &&
-      typeof value.body_byte_length === 'number' &&
+      isStringValue(value.body_base64) &&
+      isStringValue(value.body_sha256) &&
+      isNumberValue(value.body_byte_length) &&
       isPlainRecord(value.provenance) &&
       validGateVersion(value.work_version) &&
       validGateVersion(value.ledger_version) &&
@@ -455,5 +449,4 @@ export function assertHistoricalTerminalSynthesisCaptureReceipt(
       value.runtime_acceptance === false,
     'historical synthesis custody receipt differs',
   );
-  // oxlint-enable anti-slop/no-runtime-typeof
 }

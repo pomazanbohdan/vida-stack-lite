@@ -43,14 +43,14 @@ import {
   readReleaseBytes as read,
 } from './local-release-artifacts-boundary.js';
 import { isRecord } from '../contracts/forward-controller-values.js';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim move (B-E20bq): the file-wide record view of the repair JSON gates; the keys gate validates the record form and exact key set before typed field use.
 export type JsonRecord = Record<string, unknown>;
 
 export function keys(value: unknown, expected: readonly string[]): asserts value is JsonRecord {
   require(value &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20bq): the object-form check is part of the legacy compound gate; the exact key-set comparison establishes the contract fields before typed use.
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     !Array.isArray(value) &&
     Object.keys(value).sort().join() === expected.slice().sort().join(), 'repair contract fields differ');
 }
@@ -61,12 +61,9 @@ export type JsonValue = string | number | boolean | null | readonly JsonValue[] 
 export function jsonValue(value: unknown): JsonValue {
   if (Array.isArray(value)) return value.map((item) => jsonValue(item));
 
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20bq): legacy guard chain of the recursive JSON validator: the primitive form checks are the validation itself.
-  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
-    return value;
+  if (value === null || isStringValue(value) || isNumberValue(value) || isBooleanValue(value)) return value;
 
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20bq): legacy guard chain of the recursive JSON validator: the object-form check is the validation itself.
-  if (typeof value === 'object')
+  if (isObjectValue(value))
     return Object.fromEntries(Object.entries(value).map(([key, item]): [string, JsonValue] => [key, jsonValue(item)]));
 
   throw new Error('repair JSON value is invalid');
@@ -109,23 +106,18 @@ export function assertCandidateSealFields(
   entries: Array<{ path: string; sha256: string }>;
 } {
   require(sealValue.operation_id === operation &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20bw): legacy compound gate of the candidate seal: the digest form check is the validation itself.
-    typeof sealValue.digest === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20bw): legacy compound gate of the candidate seal: the version form check is the validation itself.
-    typeof sealValue.version === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20bw): legacy compound gate of the candidate seal: the source-binding form check is the validation itself.
-    typeof sealValue.source_binding === 'string' &&
+    isStringValue(sealValue.digest) &&
+    isStringValue(sealValue.version) &&
+    isStringValue(sealValue.source_binding) &&
     /^[a-f0-9]{64}$/.test(sealValue.source_binding) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20bw): legacy compound gate of the candidate seal: the archive-digest form check is the validation itself.
-    typeof sealValue.archive_sha256 === 'string' &&
+    isStringValue(sealValue.archive_sha256) &&
     /^[a-f0-9]{64}$/.test(sealValue.archive_sha256) &&
     Array.isArray(sealValue.entries), 'candidate seal fields invalid');
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim move (B-E20by): boundary entry: the observation record arrives unvalidated; the path form gate validates before the field read.
 export function observationPath(value: unknown): string {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20by): legacy path form gate of the observation record: the string form check is the validation itself.
-  require(isRecord(value) && typeof value.path === 'string', 'observation path is invalid');
+  require(isRecord(value) && isStringValue(value.path), 'observation path is invalid');
 
   return value.path;
 }
@@ -143,16 +135,14 @@ export type StandaloneManifest = {
 
 function nativeString(value: JsonRecord, key: string, label: string): string {
   const result = value[key];
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20ca): legacy string form gate of the candidate manifest field: the typeof check is the validation itself.
-  require(typeof result === 'string', label);
+  require(isStringValue(result), label);
 
   return result;
 }
 
 function nativeBytes(value: JsonRecord, key: string, label: string): number {
   const result = value[key];
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20ca): legacy number form gate of the candidate manifest field: the typeof check is the validation itself.
-  require(typeof result === 'number' && Number.isSafeInteger(result), label);
+  require(isNumberValue(result) && Number.isSafeInteger(result), label);
 
   return result;
 }
@@ -228,8 +218,7 @@ export type ReadObservation = {
 export type CustodyEntry = { path: string; sha256: string; copy: string };
 
 export function retainedCustodyEntry(entry: ReadObservation, copy: string): CustodyEntry {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20cb): the retained custody source form check is the validation itself.
-  require(typeof entry.sha256 === 'string' && /^[a-f0-9]{64}$/.test(entry.sha256), 'retained custody source missing');
+  require(isStringValue(entry.sha256) && /^[a-f0-9]{64}$/.test(entry.sha256), 'retained custody source missing');
 
   return { path: entry.path, sha256: entry.sha256, copy };
 }
@@ -243,8 +232,7 @@ export function assertRepairPhase(
   require(state === null ||
     (state.operation_id === operation &&
       state.plan_digest === planDigest &&
-      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20cb): the persisted phase form check is the validation itself.
-      typeof state.phase === 'string' &&
+      isStringValue(state.phase) &&
       ['planning', 'custody', 'archive', 'release', 'complete'].includes(state.phase) &&
       state.release_after_sha256 === afterHash), 'repair phase UNKNOWN');
 }

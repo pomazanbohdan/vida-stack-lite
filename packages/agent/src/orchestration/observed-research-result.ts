@@ -18,6 +18,7 @@ import {
   type SessionBridgeObservation,
   type SessionBridgeRequest,
 } from './mastra-session-bridge-contract.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 const substantiveKeys = [
   'schema',
@@ -151,7 +152,7 @@ export function buildObservedResearchResult(input: ObservedResearchResultInput):
     Array.isArray(sourceRefs) &&
       sourceRefs.every(
         (source: unknown): source is { source_id: string; claim?: unknown } =>
-          isPlainRecord(source) && typeof source.source_id === 'string',
+          isPlainRecord(source) && isStringValue(source.source_id),
       ) &&
       canonicalJsonDigest(sorted(sourceRefs.map((source) => source.source_id))) ===
         canonicalJsonDigest(sorted(observation.evidence_refs)),
@@ -159,12 +160,12 @@ export function buildObservedResearchResult(input: ObservedResearchResultInput):
   );
 
   const supportsClaim = (id: string): boolean =>
-    sourceRefs.some((source) => typeof source.claim === 'string' && source.claim.includes(id));
+    sourceRefs.some((source) => isStringValue(source.claim) && source.claim.includes(id));
 
   const acIds: unknown = output.ac_ids;
   requireResearch(
     Array.isArray(acIds) &&
-      acIds.every((id: unknown): id is string => typeof id === 'string') &&
+      acIds.every((id: unknown): id is string => isStringValue(id)) &&
       canonicalJsonDigest(sorted(acIds)) === canonicalJsonDigest(sorted(scope.ac_ids)) &&
       acIds.every(supportsClaim),
     'research AC IDs must exactly match accepted scope and be source-backed',
@@ -173,7 +174,7 @@ export function buildObservedResearchResult(input: ObservedResearchResultInput):
   for (const key of ['br_ids', 'sr_ids', 'gap_ids'] as const) {
     const ids = output[key];
     requireResearch(
-      Array.isArray(ids) && ids.every((id: unknown) => typeof id === 'string' && supportsClaim(id)),
+      Array.isArray(ids) && ids.every((id: unknown) => isStringValue(id) && supportsClaim(id)),
       `research ${key} lack source claim support`,
     );
   }

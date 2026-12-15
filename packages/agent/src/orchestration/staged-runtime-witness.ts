@@ -23,6 +23,7 @@ import type { WorkflowLifecycleRisk } from './workflow-plan.js';
 import { withHostStateExclusiveTransaction } from '../host-state.js';
 import { validateHostOperationReservation } from '../governance/edictum-boundary.js';
 import { deriveWorkspaceId } from '../workspace-identity.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 export interface StagedRuntimeWitness {
   readonly schema: 'VidaStagedRuntimeWitness/v1';
@@ -58,7 +59,7 @@ export async function createStagedRuntimeWitness(input: {
   const { repositoryRoot, payloadManifestSha256, workId, attempt, lifecycleRisk, selection } = input;
   requireWitness(/^[a-f0-9]{64}$/.test(payloadManifestSha256), 'payload digest is invalid');
   requireWitness(
-    typeof workId === 'string' && workId.length > 0 && Number.isSafeInteger(attempt) && attempt >= 1,
+    isStringValue(workId) && workId.length > 0 && Number.isSafeInteger(attempt) && attempt >= 1,
     'work attempt is invalid',
   );
   const config = loadRuntimeConfig(repositoryRoot);
@@ -129,7 +130,7 @@ export async function createStagedRuntimeWitness(input: {
           Boolean(Array.isArray(state.completed)) &&
           state.items.length === 0 &&
           state.completed.every(
-            (wave) => typeof wave.step_id === 'string' && Boolean(Array.isArray(wave.items)) && wave.items.length > 0,
+            (wave) => isStringValue(wave.step_id) && Boolean(Array.isArray(wave.items)) && wave.items.length > 0,
           ) &&
           new Set(state.completed.map((wave) => wave.step_id)).size === state.completed.length,
         'journal identity or checksum differs',

@@ -15,6 +15,7 @@ import {
 import type { ProductDefinition, ProductModelDefinition } from './product-model.js';
 import { canonicalJsonDigest, freezeJsonValue } from '../contracts/public-ingress.js';
 import { isRecord } from '../contracts/forward-controller-values.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 export const pathProfileGap = 'GAP-RTNEW-PATH-PROFILE-001' as const;
 
@@ -217,7 +218,7 @@ function failPath(message: string): never {
 
 function normalizeProjectRoot(value: string | undefined, label: string): string {
   const root = value === undefined ? '.' : value;
-  enforce(typeof root === 'string' && root.length > 0, label + ' must be a non-empty relative path');
+  enforce(isStringValue(root) && root.length > 0, label + ' must be a non-empty relative path');
   enforce(!path.posix.isAbsolute(root) && !root.includes('\\'), label + ' must be repository-relative');
   const normalized = root === '.' ? '.' : root.replace(/\/+$/, '');
   enforce(
@@ -235,7 +236,7 @@ function normalizeProjectRoot(value: string | undefined, label: string): string 
 }
 
 function normalizeRepositoryPath(value: string): string {
-  enforce(typeof value === 'string' && value.length > 0, 'repository path must be a non-empty relative path');
+  enforce(isStringValue(value) && value.length > 0, 'repository path must be a non-empty relative path');
   enforce(!path.posix.isAbsolute(value) && !value.includes('\\'), 'repository path must be relative');
   const normalized = value.replace(/\/+$/, '');
   enforce(
@@ -269,7 +270,7 @@ export function resolveProjectPathMembership(
 
   const candidates = projects.map((project) => {
     enforce(
-      typeof project.project_id === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(project.project_id),
+      isStringValue(project.project_id) && /^[a-z0-9][a-z0-9-]{0,63}$/.test(project.project_id),
       'project id is invalid',
     );
     enforce(!ids.has(project.project_id), 'project id is duplicated: ' + project.project_id);
@@ -448,7 +449,7 @@ export function normalizeProjectIds(projectIds: readonly string[]): readonly str
   enforce(Array.isArray(projectIds) && projectIds.length > 0, 'project ids must be non-empty');
 
   const values = projectIds.map((id) => {
-    enforce(typeof id === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(id), 'project id is invalid');
+    enforce(isStringValue(id) && /^[a-z0-9][a-z0-9-]{0,63}$/.test(id), 'project id is invalid');
 
     return id;
   });
@@ -498,7 +499,7 @@ function isIssuedProjectContext(value: unknown): value is ProjectContext {
 }
 
 export function requireAbsoluteRepositoryRoot(repositoryRoot: string): string {
-  enforce(typeof repositoryRoot === 'string', 'trusted repository root must be absolute');
+  enforce(isStringValue(repositoryRoot), 'trusted repository root must be absolute');
   enforce(path.isAbsolute(repositoryRoot), 'trusted repository root must be absolute');
   const resolved = path.resolve(repositoryRoot);
   enforce(resolved === repositoryRoot, 'trusted repository root must be canonical');
@@ -507,7 +508,7 @@ export function requireAbsoluteRepositoryRoot(repositoryRoot: string): string {
 }
 
 function normalizeRelativePath(value: unknown, label: string): string {
-  if (typeof value !== 'string' || value.length === 0) failPath(label + ' must be a non-empty relative path');
+  if (!isStringValue(value) || value.length === 0) failPath(label + ' must be a non-empty relative path');
   const relative = value;
   enforce(
     !any(/\p{Cc}/u.test(relative), /[<>"|?*]/.test(relative), path.isAbsolute(relative), relative.includes('\\')),
@@ -644,7 +645,7 @@ function pathConfigurationHash(config: AgentRuntimeConfig): string {
 }
 
 function identity(value: unknown, label: string): string {
-  if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(value)) failPath(label + ' is invalid');
+  if (!isStringValue(value) || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(value)) failPath(label + ' is invalid');
 
   return value;
 }

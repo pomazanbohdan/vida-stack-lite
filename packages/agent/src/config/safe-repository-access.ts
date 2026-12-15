@@ -33,6 +33,7 @@ import {
   fsSafePackageTreeSha256ByNativeTarget,
 } from './fs-safe-attestation.js';
 import { isRecord as isRecordValue } from '../contracts/forward-controller-values.js';
+import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 type LinuxNativeBinding = {
   readonly cloneFileExclusive: (sourceFd: number, targetRootFd: number, targetRelPath: string) => number;
@@ -126,7 +127,7 @@ const reject = (condition: unknown, message: string): void =>
   );
 
 function errnoCode(error: unknown): string | undefined {
-  return error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+  return error instanceof Error && 'code' in error && isStringValue(error.code) ? error.code : undefined;
 }
 
 const moduleRequire = createRequire(import.meta.url);
@@ -911,7 +912,7 @@ function lockOwnerPid(fd: number): number | null {
   if (
     !isRecordValue(value) ||
     value.schema !== 'SafeRepositoryAccessLock/v1' ||
-    typeof value.owner_pid !== 'number' ||
+    !isNumberValue(value.owner_pid) ||
     !Number.isInteger(value.owner_pid) ||
     value.owner_pid <= 0
   )
@@ -1033,10 +1034,10 @@ function readReclaimGuardOwner(guardPath: string, label: string): ReclaimGuardOw
       const owner: ReclaimGuardOwner | null =
         isRecordValue(value) &&
         value.schema === reclaimGuardSchema &&
-        typeof value.owner_pid === 'number' &&
+        isNumberValue(value.owner_pid) &&
         Number.isInteger(value.owner_pid) &&
         value.owner_pid > 0 &&
-        typeof value.owner_token === 'string' &&
+        isStringValue(value.owner_token) &&
         value.owner_token.length === 36
           ? { owner_pid: value.owner_pid, owner_token: value.owner_token }
           : null;
@@ -2295,7 +2296,7 @@ function linuxReadStableBytes(root: string, target: string, label: string): Buff
     });
   } catch (error) {
     // An absent parent cannot own a lock. Probe its safe chain twice, never translate a read failure.
-    if (!acquired && error !== null && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
+    if (!acquired && error !== null && isObjectValue(error) && 'code' in error && error.code === 'ENOENT') {
       reject(
         linuxFileExists(root, target, label) || linuxFileExists(root, target, label),
         'scoped source appeared during snapshot',
@@ -2392,9 +2393,9 @@ function directoryIdentity(root: string, target: string, label: string): string 
 }
 
 function repositoryContentBytes(contents: string | Uint8Array, label: string): Buffer {
-  reject(typeof contents !== 'string' && !(contents instanceof Uint8Array), label + ' content type is invalid');
+  reject(!isStringValue(contents) && !(contents instanceof Uint8Array), label + ' content type is invalid');
 
-  return typeof contents === 'string' ? Buffer.from(contents, 'utf8') : Buffer.from(contents);
+  return isStringValue(contents) ? Buffer.from(contents, 'utf8') : Buffer.from(contents);
 }
 
 function boundedContentBytes(contents: string | Uint8Array, label: string): Buffer {
@@ -2551,9 +2552,9 @@ function ownedParentIdentity(stats: BigIntStats, label: string): string {
 function parseStringIdentityRecord(value: unknown) {
   if (
     !isRecordValue(value) ||
-    typeof value.birthtime_ns !== 'string' ||
-    typeof value.dev !== 'string' ||
-    typeof value.ino !== 'string'
+    !isStringValue(value.birthtime_ns) ||
+    !isStringValue(value.dev) ||
+    !isStringValue(value.ino)
   )
     fail('owned-file identity is invalid');
 
@@ -2600,14 +2601,14 @@ function parseOwnedCreatedIdentity(identity: string, label: string): ParsedOwned
   const parent = parentValue;
 
   if (
-    typeof record.dev !== 'string' ||
-    typeof record.ino !== 'string' ||
-    typeof record.birthtime_ns !== 'string' ||
+    !isStringValue(record.dev) ||
+    !isStringValue(record.ino) ||
+    !isStringValue(record.birthtime_ns) ||
     !/^-?\d+$/u.test(record.dev) ||
     !/^-?\d+$/u.test(record.ino) ||
-    typeof parent.dev !== 'string' ||
-    typeof parent.ino !== 'string' ||
-    typeof parent.birthtime_ns !== 'string' ||
+    !isStringValue(parent.dev) ||
+    !isStringValue(parent.ino) ||
+    !isStringValue(parent.birthtime_ns) ||
     !/^-?\d+$/u.test(parent.dev) ||
     !/^-?\d+$/u.test(parent.ino)
   )
@@ -2843,7 +2844,7 @@ async function withExclusiveLockAsync<T>(
 }
 
 function rawHash(value: string | Buffer): string {
-  const bytes: Buffer = typeof value === 'string' ? Buffer.from(value, 'utf8') : value;
+  const bytes: Buffer = isStringValue(value) ? Buffer.from(value, 'utf8') : value;
 
   return createHash('sha256').update(bytes).digest('hex');
 }
@@ -3513,7 +3514,7 @@ function fsSafeAssertDirectory(root: string, target: string, label: string): voi
 function windowsNativeOpenFlags(flags: number): number {
   const cloexecValue: unknown = Object.getOwnPropertyDescriptor(fsConstants, 'O_CLOEXEC')?.value;
 
-  return flags | (typeof cloexecValue === 'number' ? cloexecValue : 0);
+  return flags | (isNumberValue(cloexecValue) ? cloexecValue : 0);
 }
 
 function windowsOpenRoot(root: string, label: string) {
@@ -3674,7 +3675,7 @@ async function windowsMoveDirectoryNoReplace(
   label: string,
 ): Promise<'moved' | 'already_moved'> {
   const provider = windowsDirectoryProvider(label);
-  reject(typeof expected !== 'string' || expected.length === 0, label + ' expected identity is invalid');
+  reject(!isStringValue(expected) || expected.length === 0, label + ' expected identity is invalid');
   const fromPath = windowsNativeRelative(root, source, label);
   const toPath = windowsNativeRelative(root, target, label);
   const fromFolded = fromPath.toLowerCase();
@@ -3965,13 +3966,13 @@ async function windowsMoveLargeFileNoReplace(
   if (!expected) fail(label + ' invalid expected observation');
   const { identity, size, sha256 } = expected;
   reject(
-    typeof identity !== 'string' ||
+    !isStringValue(identity) ||
       !identity ||
-      typeof size !== 'number' ||
+      !isNumberValue(size) ||
       !Number.isSafeInteger(size) ||
       size < 0 ||
       size > maxLargeFileBytes ||
-      typeof sha256 !== 'string' ||
+      !isStringValue(sha256) ||
       !/^[a-f0-9]{64}$/u.test(sha256),
     label + ' invalid expected observation',
   );
@@ -4627,12 +4628,12 @@ function windowsLockDisappearanceError(error: unknown): boolean {
   if (error instanceof FsSafeError) return error.code === 'path-mismatch';
 
   const denial: { readonly code?: unknown; readonly syscall?: unknown; readonly path?: unknown } | null =
-    error !== null && typeof error === 'object' ? error : null;
+    error !== null && isObjectValue(error) ? error : null;
 
   return all(
     denial?.code === 'EPERM',
     denial?.syscall === 'stat',
-    typeof denial?.path === 'string' && /^[a-z]:\\\$Extend\\\$Deleted\\[^\\]+$/i.test(denial.path),
+    isStringValue(denial?.path) && /^[a-z]:\\\$Extend\\\$Deleted\\[^\\]+$/i.test(denial.path),
   );
 }
 
@@ -5481,7 +5482,7 @@ function captureReadLimit(limit: number): number {
 
 function canonicalRepositoryRoot(repositoryRoot: string): string {
   reject(
-    any(typeof repositoryRoot !== 'string', !path.isAbsolute(repositoryRoot)),
+    any(!isStringValue(repositoryRoot), !path.isAbsolute(repositoryRoot)),
     'safe repository access requires an absolute repository root',
   );
   const resolved = path.resolve(repositoryRoot);

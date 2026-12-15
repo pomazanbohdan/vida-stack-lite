@@ -24,6 +24,7 @@ import {
 } from './delivered-work-continuation.js';
 import type { HostStateSnapshot, StateVersion, WorkIdentity, WorkState } from '../host-state-types.js';
 import type { MaintenanceFence } from './mastra-session-ledger.js';
+import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 /**
  * Historical corrective successor (spec "Historical corrective rebinding"):
@@ -98,10 +99,10 @@ function exactKeys(value: unknown, keys: readonly string[]): value is Record<str
 function validVersion(value: unknown): value is StateVersion {
   return (
     exactKeys(value, ['revision', 'digest']) &&
-    typeof value.revision === 'number' &&
+    isNumberValue(value.revision) &&
     Number.isSafeInteger(value.revision) &&
     value.revision > 0 &&
-    typeof value.digest === 'string' &&
+    isStringValue(value.digest) &&
     digestPattern.test(value.digest)
   );
 }
@@ -109,7 +110,7 @@ function validVersion(value: unknown): value is StateVersion {
 function isSuccessorIdentity(value: unknown): value is WorkIdentity {
   if (!exactKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id'])) return false;
 
-  if (typeof value.repository_id !== 'string' || value.repository_id.length === 0) return false;
+  if (!isStringValue(value.repository_id) || value.repository_id.length === 0) return false;
 
   if (!Array.isArray(value.project_ids) || value.project_ids.length === 0) return false;
   const projectIds: readonly unknown[] = value.project_ids;
@@ -117,19 +118,19 @@ function isSuccessorIdentity(value: unknown): value is WorkIdentity {
   for (let index = 0; index < projectIds.length; index++) {
     const project: unknown = projectIds[index];
 
-    if (typeof project !== 'string' || project.length === 0) return false;
+    if (!isStringValue(project) || project.length === 0) return false;
 
     if (index > 0) {
       const previous: unknown = projectIds[index - 1];
 
-      if (typeof previous !== 'string' || !(previous < project)) return false;
+      if (!isStringValue(previous) || !(previous < project)) return false;
     }
   }
 
   return (
-    typeof value.integrations_digest === 'string' &&
+    isStringValue(value.integrations_digest) &&
     digestPattern.test(value.integrations_digest) &&
-    typeof value.work_id === 'string' &&
+    isStringValue(value.work_id) &&
     value.work_id.length > 0
   );
 }
@@ -139,7 +140,7 @@ function isSuccessorConfig(value: unknown): value is AgentRuntimeConfig {
   const workflows: unknown = value.workflows;
   const repository: unknown = value.repository;
 
-  return isPlainRecord(workflows) && isPlainRecord(repository) && typeof repository.repository_id === 'string';
+  return isPlainRecord(workflows) && isPlainRecord(repository) && isStringValue(repository.repository_id);
 }
 
 function isHistoricalCorrectiveSuccessorRequestFields(value: {}): value is HistoricalCorrectiveSuccessorRequest {
@@ -157,24 +158,24 @@ function isHistoricalCorrectiveSuccessorRequestFields(value: {}): value is Histo
 
   return (
     isSuccessorIdentity(identity) &&
-    typeof attempt === 'number' &&
+    isNumberValue(attempt) &&
     Number.isSafeInteger(attempt) &&
     attempt > 0 &&
     validVersion(expectedWork) &&
     validVersion(expectedLedger) &&
     validVersion(expectedJournal) &&
-    typeof expectedMaintenanceGeneration === 'number' &&
+    isNumberValue(expectedMaintenanceGeneration) &&
     Number.isSafeInteger(expectedMaintenanceGeneration) &&
     expectedMaintenanceGeneration >= 0 &&
-    typeof nativeSessionHandle === 'string' &&
+    isStringValue(nativeSessionHandle) &&
     nativeSessionHandle.length > 0 &&
     nativeSessionHandle.length <= 256 &&
     nativeSessionHandle.trim() === nativeSessionHandle &&
     !/\p{Cc}/u.test(nativeSessionHandle) &&
     isSuccessorConfig(config) &&
-    typeof targetRuntimeCodeDigest === 'string' &&
+    isStringValue(targetRuntimeCodeDigest) &&
     digestPattern.test(targetRuntimeCodeDigest) &&
-    typeof targetSchemaDigest === 'string' &&
+    isStringValue(targetSchemaDigest) &&
     digestPattern.test(targetSchemaDigest)
   );
 }
@@ -280,14 +281,14 @@ function parseOperationPlan(
       : canonicalJsonDigest(record.plan);
 
   requireTransition(
-    typeof record.schema === 'string' &&
+    isStringValue(record.schema) &&
       schemas.includes(record.schema) &&
-      typeof record.revision === 'number' &&
+      isNumberValue(record.revision) &&
       Number.isSafeInteger(record.revision) &&
       record.revision >= 1 &&
       record.phase === 'applied' &&
       record.maintenance_released === true &&
-      typeof record.plan_digest === 'string' &&
+      isStringValue(record.plan_digest) &&
       digestPattern.test(record.plan_digest) &&
       isPlainRecord(record.plan) &&
       record.plan_digest === expectedPlanDigest,
@@ -316,7 +317,7 @@ function fenceBinding(plan: Record<string, unknown>, planDigest: string) {
 }
 
 function requireTransitionDigest(value: unknown): value is string {
-  return typeof value === 'string' && digestPattern.test(value);
+  return isStringValue(value) && digestPattern.test(value);
 }
 
 function planInitializationSchemaDigest(plan: Record<string, unknown>): string {
@@ -354,7 +355,7 @@ function checkOperationPlan(input: {
       requireTransitionDigest(plan.selector_digest) &&
       requireTransitionDigest(plan.state_digest) &&
       requireTransitionDigest(plan.bundle_digest) &&
-      typeof plan.token === 'string' &&
+      isStringValue(plan.token) &&
       plan.token.length > 0 &&
       (input.bundleDigest === undefined || plan.bundle_digest === input.bundleDigest),
     'transition operation record content differs from its retained plan',
@@ -640,7 +641,7 @@ function rebuildHistoricalTransitionProof(input: {
       isPlainRecord(sourceCorrection.project) &&
         sourceCorrection.project.repository_id === request.identity.repository_id &&
         sourceCorrection.project.config_digest === transition.target_config_digest &&
-        typeof sourceCorrection.commit === 'string' &&
+        isStringValue(sourceCorrection.commit) &&
         /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sourceCorrection.commit) &&
         isPlainRecord(sourceCorrection.source_inventory),
       'transition source correction record content differs from its retained bytes',
@@ -750,9 +751,9 @@ export function historicalBaselineAssignments(
     const plan = record.plan,
       inputs = isPlainRecord(plan.baseline_inputs) ? plan.baseline_inputs : null,
       texts = [
-        typeof plan.baseline_yaml === 'string' ? plan.baseline_yaml : '',
-        inputs && isPlainRecord(inputs.flows) && typeof inputs.flows.text === 'string' ? inputs.flows.text : '',
-        inputs && isPlainRecord(inputs.agents) && typeof inputs.agents.text === 'string' ? inputs.agents.text : '',
+        isStringValue(plan.baseline_yaml) ? plan.baseline_yaml : '',
+        inputs && isPlainRecord(inputs.flows) && isStringValue(inputs.flows.text) ? inputs.flows.text : '',
+        inputs && isPlainRecord(inputs.agents) && isStringValue(inputs.agents.text) ? inputs.agents.text : '',
       ].filter((text) => text.length > 0);
 
     for (const text of texts) {
@@ -765,16 +766,11 @@ export function historicalBaselineAssignments(
       const assignments = new Map<string, { role: string; profile: string }[]>();
 
       for (const stage of workflow.stages) {
-        if (!isPlainRecord(stage) || typeof stage.id !== 'string' || !Array.isArray(stage.assignments))
-          return undefined;
+        if (!isPlainRecord(stage) || !isStringValue(stage.id) || !Array.isArray(stage.assignments)) return undefined;
         const entries: { role: string; profile: string }[] = [];
 
         for (const assignment of stage.assignments) {
-          if (
-            !isPlainRecord(assignment) ||
-            typeof assignment.role !== 'string' ||
-            typeof assignment.profile !== 'string'
-          )
+          if (!isPlainRecord(assignment) || !isStringValue(assignment.role) || !isStringValue(assignment.profile))
             return undefined;
           entries.push({ role: assignment.role, profile: assignment.profile });
         }
@@ -818,25 +814,25 @@ function isHistoricalCorrectiveSuccessorReceipt(value: unknown): value is Histor
   if (value.schema !== 'HistoricalCorrectiveSuccessorReceipt/v1') return false;
   const operationId: unknown = value.operation_id;
 
-  if (typeof operationId !== 'string' || operationId.length === 0) return false;
+  if (!isStringValue(operationId) || operationId.length === 0) return false;
   const transitionDigest: unknown = value.transition_digest;
 
-  if (typeof transitionDigest !== 'string' || !digestPattern.test(transitionDigest)) return false;
+  if (!isStringValue(transitionDigest) || !digestPattern.test(transitionDigest)) return false;
   const priorConfigDigest: unknown = value.prior_config_digest;
 
-  if (typeof priorConfigDigest !== 'string' || !digestPattern.test(priorConfigDigest)) return false;
+  if (!isStringValue(priorConfigDigest) || !digestPattern.test(priorConfigDigest)) return false;
   const targetConfigDigest: unknown = value.target_config_digest;
 
-  if (typeof targetConfigDigest !== 'string' || !digestPattern.test(targetConfigDigest)) return false;
+  if (!isStringValue(targetConfigDigest) || !digestPattern.test(targetConfigDigest)) return false;
   const targetRuntimeCodeDigest: unknown = value.target_runtime_code_digest;
 
-  if (typeof targetRuntimeCodeDigest !== 'string' || !digestPattern.test(targetRuntimeCodeDigest)) return false;
+  if (!isStringValue(targetRuntimeCodeDigest) || !digestPattern.test(targetRuntimeCodeDigest)) return false;
   const targetSchemaDigest: unknown = value.target_schema_digest;
 
-  if (typeof targetSchemaDigest !== 'string' || !digestPattern.test(targetSchemaDigest)) return false;
+  if (!isStringValue(targetSchemaDigest) || !digestPattern.test(targetSchemaDigest)) return false;
   const attempt: unknown = value.attempt;
 
-  if (typeof attempt !== 'number' || !Number.isSafeInteger(attempt) || attempt <= 0) return false;
+  if (!isNumberValue(attempt) || !Number.isSafeInteger(attempt) || attempt <= 0) return false;
   const priorWork: unknown = value.prior_work;
 
   if (!validateWorkState(priorWork)) return false;
@@ -881,10 +877,10 @@ function isHistoricalCorrectiveSuccessorReceipt(value: unknown): value is Histor
   if (workVersion.revision !== priorVersion.revision + 1) return false;
   const nativeSessionHandle: unknown = value.native_session_handle;
 
-  if (typeof nativeSessionHandle !== 'string' || nativeSessionHandle.length === 0) return false;
+  if (!isStringValue(nativeSessionHandle) || nativeSessionHandle.length === 0) return false;
   const createdAt: unknown = value.created_at;
 
-  if (typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt))) return false;
+  if (!isStringValue(createdAt) || !Number.isFinite(Date.parse(createdAt))) return false;
 
   return value.rights_granted === false && value.accepted_result === false && value.runtime_acceptance === false;
 }

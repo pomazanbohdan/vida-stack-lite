@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import canonicalize from 'canonicalize';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from './predicate-primitives.js';
 
 export const MAX_CANONICAL_DEPTH = 64;
 export const MAX_CANONICAL_NODES = 10_000;
@@ -16,8 +17,7 @@ export type CanonicalJsonValue = string | number | boolean | null | CanonicalJso
 
 /** Rebuild a `JSON.parse` result field-wise as a structural JSON value without imposing canonical budgets. */
 export function structuredJsonValue(value: unknown): CanonicalJsonValue {
-  if (value === null || typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string')
-    return value;
+  if (value === null || isBooleanValue(value) || isNumberValue(value) || isStringValue(value)) return value;
 
   if (Array.isArray(value)) return value.map((item: unknown) => structuredJsonValue(item));
 
@@ -58,18 +58,18 @@ function denseArrayIndex(key: string, length: number): boolean {
 }
 
 function arrayPropertyInvalid(key: PropertyKey, length: number): boolean {
-  const text = typeof key === 'string';
+  const text = isStringValue(key);
   const valid = [key === 'length', denseArrayIndex(String(key), length)].some(Boolean);
 
   return [true, !valid][Number(text)]!;
 }
 
 function arrayElementKey(key: PropertyKey): key is string {
-  return [typeof key === 'string', key !== 'length'].every(Boolean);
+  return [isStringValue(key), key !== 'length'].every(Boolean);
 }
 
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  if (!isObjectValue(value) || value === null || Array.isArray(value)) return false;
   const prototype: unknown = Object.getPrototypeOf(value);
 
   return prototype === Object.prototype || prototype === null;
@@ -161,15 +161,15 @@ function assertValue(
   reject(budget.nodes > maxNodes, `canonical JSON node budget exceeded at ${pointer}`);
   reject(depth > MAX_CANONICAL_DEPTH, `canonical JSON depth budget exceeded at ${pointer}`);
 
-  if (value === null || typeof value === 'boolean') return value;
+  if (value === null || isBooleanValue(value)) return value;
 
   if (Array.isArray(value)) return canonicalArray(value, pointer, seen, depth, budget, maxNodes);
 
-  if (typeof value === 'number') return canonicalNumber(value, pointer);
+  if (isNumberValue(value)) return canonicalNumber(value, pointer);
 
-  if (typeof value === 'string') return canonicalString(value, pointer, budget);
+  if (isStringValue(value)) return canonicalString(value, pointer, budget);
 
-  if (typeof value === 'object') return canonicalObject(value, pointer, seen, depth, budget, maxNodes);
+  if (isObjectValue(value)) return canonicalObject(value, pointer, seen, depth, budget, maxNodes);
 
   throw new Error(`non-canonical JSON value at ${pointer}`);
 }
@@ -237,7 +237,7 @@ function canonicalArrayEntries(target: unknown[], pointer: string) {
   reject(hasUnsafeSerializationHook(target), `serialization hook at ${pointer}`);
   const length: unknown = Object.getOwnPropertyDescriptor(target, 'length')?.value;
 
-  if (typeof length !== 'number' || !Number.isSafeInteger(length))
+  if (!isNumberValue(length) || !Number.isSafeInteger(length))
     throw new Error(`non-canonical array length at ${pointer}`);
 
   const ownKeys = Reflect.ownKeys(target);
@@ -280,7 +280,7 @@ function canonicalObject(
   const image: CanonicalJsonObjectDraft = { __proto__: null };
 
   for (const key of Reflect.ownKeys(value)) {
-    if (typeof key !== 'string') throw new Error(`symbol property at ${pointer}`);
+    if (!isStringValue(key)) throw new Error(`symbol property at ${pointer}`);
     const childPointer = `${pointer}.${key}`;
     const descriptor = canonicalDescriptor(value, key, childPointer);
     budget.bytes += Buffer.byteLength(key, 'utf8');
@@ -313,7 +313,7 @@ export function canonicalJsonComponents(
   } else {
     const ownKeys = Reflect.ownKeys(value);
 
-    if (!ownKeys.every((key) => typeof key === 'string')) throw new Error('symbol property at component envelope');
+    if (!ownKeys.every((key) => isStringValue(key))) throw new Error('symbol property at component envelope');
     keys = ownKeys.sort();
 
     for (const key of keys) canonicalDescriptor(value, key, '$.' + key);

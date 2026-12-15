@@ -90,6 +90,7 @@ import type { DeliveredContinuationProof, DeliveredWorkContinuationAction } from
 import type { CorrectiveAuthorityLineage } from './historical-corrective-rebind.js';
 import type { SessionBridgeSnapshot } from './mastra-session-bridge.js';
 import { HostStateError, hashPattern } from './host-state-error.js';
+import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 // Host-state brand registry: definitions moved verbatim to research-journal-contract
 // (B-D16-retry) so the moved research validator cluster can brand-check stores without a
@@ -403,10 +404,10 @@ function journalItems(value: unknown) {
   return items.map((item) => {
     if (
       !isPlainRecord(item) ||
-      (item.issue_id !== null && typeof item.issue_id !== 'string') ||
+      (item.issue_id !== null && !isStringValue(item.issue_id)) ||
       !isPlainRecord(item.request) ||
-      typeof item.request.action_id !== 'string' ||
-      typeof item.request.stage_id !== 'string' ||
+      !isStringValue(item.request.action_id) ||
+      !isStringValue(item.request.stage_id) ||
       !Object.hasOwn(item, 'observation')
     )
       throw new Error('local session inspection: journal item is invalid');
@@ -422,8 +423,8 @@ function journalItems(value: unknown) {
 function isCoordinationLedger(value: unknown): value is CoordinationLedger {
   return (
     isPlainRecord(value) &&
-    typeof value.workspace_id === 'string' &&
-    typeof value.revision === 'number' &&
+    isStringValue(value.workspace_id) &&
+    isNumberValue(value.revision) &&
     Array.isArray(value.tickets)
   );
 }
@@ -454,7 +455,7 @@ function readRow(
   const payload: unknown = rawRow.payload;
   const rowDigest: unknown = rawRow.digest;
 
-  if (typeof revision !== 'number' || typeof payload !== 'string' || typeof rowDigest !== 'string')
+  if (!isNumberValue(revision) || !isStringValue(payload) || !isStringValue(rowDigest))
     throw new Error('local session inspection: persisted row is invalid');
   const value: unknown = JSON.parse(payload);
 
@@ -525,7 +526,7 @@ export function inspectLocalSessionSnapshot(
 
     if (inspectedWork && inspectedJournal) {
       if (inspectedJournal.corrective_execution != null) {
-        if (typeof inspectedJournal.run_id !== 'string')
+        if (!isStringValue(inspectedJournal.run_id))
           throw new Error('local session inspection: work and journal run differ');
         validateWorkSessionBinding(
           inspectedWork,
@@ -684,11 +685,11 @@ function snapshotHostStatePayloadRow(input: unknown): HostStatePayloadSqlRow | n
   const { revision, payload, digest } = row;
 
   if (
-    typeof revision !== 'number' ||
+    !isNumberValue(revision) ||
     !Number.isSafeInteger(revision) ||
     revision < 1 ||
-    typeof payload !== 'string' ||
-    typeof digest !== 'string'
+    !isStringValue(payload) ||
+    !isStringValue(digest)
   )
     return null;
 
@@ -718,7 +719,7 @@ function snapshotStateVersionRow(input: unknown, table: string): StateVersion | 
   const row = snapshotWorkspaceSqlProjection(input, ['revision', 'digest'], table);
   const { revision, digest } = row;
 
-  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1 || typeof digest !== 'string')
+  if (!isNumberValue(revision) || !Number.isSafeInteger(revision) || revision < 1 || !isStringValue(digest))
     return null;
 
   return { revision, digest };
@@ -731,7 +732,7 @@ function snapshotPayloadDigestRow(
   const row = snapshotWorkspaceSqlProjection(input, ['payload', 'digest'], table);
   const { payload, digest } = row;
 
-  return typeof payload === 'string' && typeof digest === 'string' ? { payload, digest } : null;
+  return isStringValue(payload) && isStringValue(digest) ? { payload, digest } : null;
 }
 
 function assertMaintenanceStateIntegrity(
@@ -746,7 +747,7 @@ function assertMaintenanceStateIntegrity(
 }
 
 export function isStringArray(value: unknown): value is readonly string[] {
-  return Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
+  return Array.isArray(value) && value.every((item: unknown) => isStringValue(item));
 }
 
 function requireFence(condition: boolean, message: string): asserts condition {
@@ -867,7 +868,7 @@ function assertMaintenanceBinding(value: unknown): asserts value is MaintenanceF
       projectIds.length > 0 &&
       projectIds.every((id) => maintenanceIdPattern.test(id)) &&
       projectIds.every((id, index) => index === 0 || projectIds[index - 1]! < id) &&
-      typeof candidate.operation_id === 'string' &&
+      isStringValue(candidate.operation_id) &&
       maintenanceIdPattern.test(candidate.operation_id) &&
       [
         candidate.manifest_digest,
@@ -875,7 +876,7 @@ function assertMaintenanceBinding(value: unknown): asserts value is MaintenanceF
         candidate.bindings_digest,
         candidate.closure_digest,
         candidate.bundle_digest,
-      ].every((digest) => typeof digest === 'string' && hashPattern.test(digest)),
+      ].every((digest) => isStringValue(digest) && hashPattern.test(digest)),
     'maintenance binding invalid',
   );
 }
@@ -894,16 +895,16 @@ function assertMaintenanceFence(value: unknown): asserts value is MaintenanceFen
   requireFence(
     Object.keys(fence).length === 7 &&
       fence.schema === 'MaintenanceFence/v1' &&
-      typeof fence.workspace_id === 'string' &&
+      isStringValue(fence.workspace_id) &&
       hashPattern.test(fence.workspace_id) &&
-      typeof fence.revision === 'number' &&
+      isNumberValue(fence.revision) &&
       Number.isSafeInteger(fence.revision) &&
       fence.revision > 0 &&
-      typeof fence.generation === 'number' &&
+      isNumberValue(fence.generation) &&
       Number.isSafeInteger(fence.generation) &&
       fence.generation > 0 &&
       (fence.status === 'held' || fence.status === 'released') &&
-      typeof fence.token_digest === 'string' &&
+      isStringValue(fence.token_digest) &&
       hashPattern.test(fence.token_digest),
     'maintenance fence invalid',
   );
@@ -1901,7 +1902,7 @@ function parseSynthesisCorrectionReceipt(value: unknown): ParsedSynthesisCorrect
 
   const { digest, ...body } = value;
 
-  if (typeof digest !== 'string') return null;
+  if (!isStringValue(digest)) return null;
 
   return {
     plan: { ...parsed.data, original_item: originalItem },
@@ -2003,7 +2004,7 @@ function parseReadOnlyDispatchPlanRow(
   );
 
   requireState(
-    typeof row.payload === 'string' && typeof row.digest === 'string' && typeof row.logical_action_id === 'string',
+    isStringValue(row.payload) && isStringValue(row.digest) && isStringValue(row.logical_action_id),
     invalid,
   );
   const plan: unknown = JSON.parse(row.payload);
@@ -2039,11 +2040,11 @@ function parseReadOnlyDispatchActivation(value: unknown, actionId: string): Read
 
   if (
     schema !== 'VidaReadOnlyDispatchActivation/v1' ||
-    typeof plan_digest !== 'string' ||
+    !isStringValue(plan_digest) ||
     logical_action_id !== actionId ||
-    typeof dispatch_action_id !== 'string' ||
-    typeof issue_id !== 'string' ||
-    typeof prior_issue_id !== 'string' ||
+    !isStringValue(dispatch_action_id) ||
+    !isStringValue(issue_id) ||
+    !isStringValue(prior_issue_id) ||
     generation !== 1
   )
     return null;
@@ -2276,7 +2277,7 @@ export class MastraSessionLedger {
         state.workspace_id === this.#workspaceId &&
         state.work_id === workId &&
         state.attempt === row.attempt &&
-        typeof state.run_id === 'string',
+        isStringValue(state.run_id),
       'Mastra session ledger identity is invalid',
     );
 
@@ -2303,7 +2304,7 @@ export class MastraSessionLedger {
           item.request?.run_id === state.run_id &&
           sameJson(item.request.corrective_execution ?? null, state.corrective_execution ?? null) &&
           item.request?.scope_digest &&
-          (item.issue_id === null || typeof item.issue_id === 'string') &&
+          (item.issue_id === null || isStringValue(item.issue_id)) &&
           (item.host_reservation === undefined ||
             (item.host_reservation.schema === 'WorkflowSessionReservation/v1' &&
               item.host_reservation.receipt.attempt.attempt_id &&
@@ -2664,7 +2665,7 @@ export class MastraSessionLedger {
         plan.config_digest === this.#configDigest &&
         plan.predecessor_refs.length > 0 &&
         /^[a-f0-9]{64}$/.test(plan.catalog_digest) &&
-        typeof plan.owner_correction_pointer === 'string' &&
+        isStringValue(plan.owner_correction_pointer) &&
         plan.owner_correction_pointer.length > 0,
       'synthesis correction plan is invalid',
     );

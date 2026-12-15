@@ -26,6 +26,7 @@ import {
   validateDeliveredWorkContinuationRequest,
   deliveredContinuationProofBinding,
 } from './delivered-work-continuation.js';
+import { isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 export interface ConfiguredFrontierReceipt extends Omit<DeliveredWorkContinuationReceipt, 'historical_capture'> {
   readonly historical_capture: null;
@@ -73,7 +74,7 @@ function required(condition: unknown, message: string): asserts condition {
 }
 
 function parseSessionBridgeSnapshot(value: unknown): SessionBridgeSnapshot {
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
+  if (!isObjectValue(value) || value === null || Array.isArray(value))
     throw new Error('configured-frontier engine snapshot is not an object');
 
   const runId: unknown = Object.getOwnPropertyDescriptor(value, 'run_id')?.value;
@@ -82,7 +83,7 @@ function parseSessionBridgeSnapshot(value: unknown): SessionBridgeSnapshot {
   const requests: unknown = Object.getOwnPropertyDescriptor(value, 'requests')?.value;
   const observations: unknown = Object.getOwnPropertyDescriptor(value, 'observations')?.value;
 
-  if (typeof runId !== 'string') throw new Error('configured-frontier engine snapshot run_id is invalid');
+  if (!isStringValue(runId)) throw new Error('configured-frontier engine snapshot run_id is invalid');
 
   if (
     status !== 'suspended' &&
@@ -93,7 +94,7 @@ function parseSessionBridgeSnapshot(value: unknown): SessionBridgeSnapshot {
   )
     throw new Error('configured-frontier engine snapshot status is invalid');
 
-  if (stepId !== null && typeof stepId !== 'string')
+  if (stepId !== null && !isStringValue(stepId))
     throw new Error('configured-frontier engine snapshot step_id is invalid');
 
   if (!Array.isArray(requests)) throw new Error('configured-frontier engine snapshot requests are invalid');
@@ -114,7 +115,7 @@ const digestPattern = /^[a-f0-9]{64}$/;
 
 const exactKeys = (value: unknown, keys: readonly string[]) =>
   value !== null &&
-  typeof value === 'object' &&
+  isObjectValue(value) &&
   !Array.isArray(value) &&
   Object.keys(value).sort().join('\0') === [...keys].sort().join('\0');
 
@@ -168,7 +169,7 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
       receipt.runtime_acceptance === false &&
       receipt.historical_capture === null &&
       exactKeys(receipt.frontier_snapshot, ['snapshot_bytes_base64', 'snapshot_sha256']) &&
-      typeof receipt.frontier_snapshot.snapshot_bytes_base64 === 'string' &&
+      isStringValue(receipt.frontier_snapshot.snapshot_bytes_base64) &&
       receipt.frontier_snapshot.snapshot_bytes_base64.length <= 8 * 1024 * 1024 &&
       digestPattern.test(receipt.frontier_snapshot.snapshot_sha256),
     'future configured-frontier receipt or immutable snapshot is malformed',
@@ -187,7 +188,7 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
   required(
     exactKeys(receipt.authorization, ['schema', 'request_digest', 'principal', 'transition_digest', 'action_digest']) &&
       receipt.authorization.schema === 'VidaDeliveredWorkContinuationAuthorization/v1' &&
-      typeof receipt.authorization.principal === 'string' &&
+      isStringValue(receipt.authorization.principal) &&
       receipt.authorization.principal.trim().length > 0 &&
       receipt.authorization.principal === receipt.authorization.principal.trim() &&
       !/\p{Cc}/u.test(receipt.authorization.principal) &&
@@ -214,7 +215,7 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
   const snapshot = parseSessionBridgeSnapshot(JSON.parse(bytes.toString('utf8')));
   required(
     snapshot !== null &&
-      typeof snapshot === 'object' &&
+      isObjectValue(snapshot) &&
       !Array.isArray(snapshot) &&
       Buffer.from(canonicalJson(snapshot)).equals(bytes),
     'future configured-frontier engine snapshot is not canonical JSON',

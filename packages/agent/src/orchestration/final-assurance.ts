@@ -114,6 +114,7 @@ export {
 } from './mastra-session-ledger.js';
 
 import type { CorrectiveExecution } from './corrective-execution-contract.js';
+import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 /** Completed waves retain terminal failures; a downstream wave may remain wholly unissued. */
 
@@ -264,28 +265,28 @@ type PresenceEntryLike =
   | Readonly<{ path: string; presence: 'absent'; sha256: null; size: null }>;
 
 function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+  return Array.isArray(value) && value.every((entry) => isStringValue(entry));
 }
 
 function parseClearIdReference(bytes: Buffer): string {
   const parsed: unknown = JSON.parse(bytes.toString('utf8'));
   const clearId: unknown = isPlainRecord(parsed) ? parsed.clear_id : undefined;
 
-  if (typeof clearId !== 'string') throw new Error('GAP-FINAL-ASSURANCE-001: documentation clear reference is invalid');
+  if (!isStringValue(clearId)) throw new Error('GAP-FINAL-ASSURANCE-001: documentation clear reference is invalid');
 
   return clearId;
 }
 
 function presenceEntry(value: unknown): PresenceEntryLike | null {
-  if (!isPlainRecord(value) || typeof value.path !== 'string') return null;
+  if (!isPlainRecord(value) || !isStringValue(value.path)) return null;
 
   if (value.presence === 'present') {
     const entrySha256: unknown = value.sha256;
     const size: unknown = value.size;
 
-    return typeof entrySha256 === 'string' &&
+    return isStringValue(entrySha256) &&
       /^[a-f0-9]{64}$/.test(entrySha256) &&
-      typeof size === 'number' &&
+      isNumberValue(size) &&
       Number.isSafeInteger(size) &&
       size >= 0
       ? { path: value.path, presence: 'present', sha256: entrySha256, size }
@@ -324,7 +325,7 @@ export function verifyWriterCaptureReceipt(
 
   if (!Array.isArray(candidate.entries) || !Array.isArray(candidate.external_changes)) return null;
 
-  if (typeof candidate.source_io_ended_at !== 'string' || !Number.isFinite(Date.parse(candidate.source_io_ended_at)))
+  if (!isStringValue(candidate.source_io_ended_at) || !Number.isFinite(Date.parse(candidate.source_io_ended_at)))
     return null;
   const terminal = candidate.terminal_inventory;
 
@@ -344,8 +345,8 @@ export function verifyWriterCaptureReceipt(
     !isPlainRecord(observation) ||
     observation.schema !== 'VidaSessionObservation/v1' ||
     observation.status !== 'reported_failed' ||
-    typeof observation.action_id !== 'string' ||
-    typeof observation.agent_id !== 'string' ||
+    !isStringValue(observation.action_id) ||
+    !isStringValue(observation.agent_id) ||
     !isStringArray(observation.changed_paths)
   )
     return null;
@@ -373,9 +374,9 @@ export function verifyWriterCaptureReceipt(
   const capturedDigest: unknown = captured.digest;
 
   if (
-    typeof capturedRevision !== 'number' ||
+    !isNumberValue(capturedRevision) ||
     !Number.isSafeInteger(capturedRevision) ||
-    typeof capturedDigest !== 'string' ||
+    !isStringValue(capturedDigest) ||
     !/^[a-f0-9]{64}$/.test(capturedDigest)
   )
     return null;
@@ -422,11 +423,11 @@ export function verifyWriterCaptureReceipt(
     !actors.every(
       (actor) =>
         isPlainRecord(actor) &&
-        typeof actor.actor_id === 'string' &&
+        isStringValue(actor.actor_id) &&
         Array.isArray(actor.in_scope_paths) &&
-        actor.in_scope_paths.every((value) => typeof value === 'string') &&
+        actor.in_scope_paths.every((value) => isStringValue(value)) &&
         Array.isArray(actor.changed_paths) &&
-        actor.changed_paths.every((value) => typeof value === 'string') &&
+        actor.changed_paths.every((value) => isStringValue(value)) &&
         canonicalJson(actor.in_scope_paths.slice().sort()) === canonicalJson([...implementationPaths].sort()) &&
         new Set(actor.changed_paths).size === actor.changed_paths.length &&
         actor.changed_paths.every((value) => implementationPaths.includes(value)),
@@ -505,7 +506,7 @@ export function verifyWriterCaptureReceipt(
   const externalChanges = candidate.external_changes;
 
   const externalChangePaths = externalChanges.map((change) =>
-    isPlainRecord(change) && typeof change.path === 'string' ? change.path : '',
+    isPlainRecord(change) && isStringValue(change.path) ? change.path : '',
   );
 
   if (
@@ -515,7 +516,7 @@ export function verifyWriterCaptureReceipt(
     return null;
 
   for (const change of externalChanges) {
-    if (!isPlainRecord(change) || typeof change.path !== 'string') return null;
+    if (!isPlainRecord(change) || !isStringValue(change.path)) return null;
 
     const old = originalByPath.get(change.path),
       before = presenceEntry(change.before),
@@ -529,7 +530,7 @@ export function verifyWriterCaptureReceipt(
       !current ||
       implementationPaths.includes(change.path) ||
       actors.some((actor) => isPlainRecord(actor) && actor.actor_id === change.actor_id) ||
-      typeof change.observed_at !== 'string' ||
+      !isStringValue(change.observed_at) ||
       !(Date.parse(change.observed_at) > Date.parse(candidate.source_io_ended_at)) ||
       !samePresence(before, presenceFromScoped(old)) ||
       !samePresence(terminalEntry, presenceFromScoped(old)) ||
@@ -1074,8 +1075,7 @@ export function issueFinalAssuranceWave(state: FinalAssuranceState): FinalAssura
 export function reportFinalAssurance(state: FinalAssuranceState, value: unknown): FinalAssuranceState {
   validateFinalAssuranceState(state);
 
-  const valueSchema: unknown =
-    typeof value === 'object' && value !== null && 'schema' in value ? value.schema : undefined;
+  const valueSchema: unknown = isObjectValue(value) && value !== null && 'schema' in value ? value.schema : undefined;
 
   const report =
     valueSchema === 'FinalAssuranceReview/v1'
@@ -1974,7 +1974,7 @@ export function finalAssuranceReceiptReferences(
     manifestSchema !== 'FinalAssuranceDelivery/v1' ||
     manifest?.work_id !== state.packet.work_id ||
     manifest?.implementation_fingerprint !== state.packet.implementation_fingerprint ||
-    typeof manifestDestination !== 'string' ||
+    !isStringValue(manifestDestination) ||
     manifestDestination.length === 0 ||
     !Array.isArray(manifestOrder) ||
     !Array.isArray(manifestPostDeploymentChecks) ||

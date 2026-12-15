@@ -56,6 +56,7 @@ import { deriveWorkspaceId } from '../workspace-identity.js';
 import { loadRuntimeConfig, runtimeConfigDigest, type AgentRuntimeConfig } from './runtime-config.js';
 import { requireSafeRepositoryAccess, type SafeRepositoryAccess } from './safe-repository-access.js';
 import { withWorkspaceDatabaseClose } from './workspace-database-raw.js';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 /** Legacy parseJsonUnknown: JSON.parse, then structuredJsonValue; parse failures propagate unchanged. */
 export function parseRunJsonUnknown(text: string): CanonicalJsonValue {
@@ -98,9 +99,7 @@ export function runRecordField(value: unknown, key: string, fail: RunFail): unkn
 
 /** The legacy structural JSON guard from bin/reconcile-synthesis-qualification.ts. */
 function isSynthesisQualificationJsonValue(value: unknown): value is CanonicalJsonValue {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the value-form checks are part of the legacy structural guard for the unparsed payload.
-  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
-    return true;
+  if (value === null || isStringValue(value) || isNumberValue(value) || isBooleanValue(value)) return true;
 
   if (Array.isArray(value)) return value.every((item) => isSynthesisQualificationJsonValue(item));
 
@@ -197,8 +196,7 @@ export function isActiveRuntimeSelectorRecord(value: unknown): value is ActiveRu
       ? ACTIVE_SELECTOR_BASE_KEYS
       : [...ACTIVE_SELECTOR_BASE_KEYS, ...ACTIVE_SELECTOR_PAYLOAD_KEYS];
 
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- the per-key typeof check is part of the legacy shape gate: every selected key of the unparsed boundary record must be a string.
-  return isExactSelectorKeys(value, keys) && keys.every((key) => typeof value[key] === 'string');
+  return isExactSelectorKeys(value, keys) && keys.every((key) => isStringValue(value[key]));
 }
 
 /**
@@ -261,8 +259,7 @@ export type PreparedPayloadEntry = {
  */
 export function isPreparedRelativePath(value: unknown): value is string {
   return (
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed payload.
-    typeof value === 'string' &&
+    isStringValue(value) &&
     value.length > 0 &&
     !value.includes('\\') &&
     !value.startsWith('/') &&
@@ -276,14 +273,12 @@ export function isPreparedRelativePath(value: unknown): value is string {
  * onto this export and contract-deleted the bin copies.
  */
 export function isPreparedDigest(value: unknown): value is string {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed payload.
-  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  return isStringValue(value) && /^[a-f0-9]{64}$/.test(value);
 }
 
 /** The legacy bin isPreparedSize verbatim. */
 function isPreparedSize(value: unknown): value is number {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed payload.
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  return isNumberValue(value) && Number.isSafeInteger(value) && value >= 0;
 }
 
 /** The legacy bin hasPreparedPayloadCore verbatim: relative path + digest + safe size. */
@@ -342,8 +337,7 @@ function isPreparedPayloadEntry(value: unknown): value is PreparedPayloadEntry {
 export function parsePreparedPayloadEntry(value: unknown, fail: RunFail): PreparedPayloadEntry {
   if (!isPreparedPayloadEntry(value)) fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair payload entry is invalid.');
 
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- the reconstruction branches on the legacy source-field presence checks in legacy order.
-  if (typeof value.source_path === 'string' && typeof value.source_sha256 === 'string')
+  if (isStringValue(value.source_path) && isStringValue(value.source_sha256))
     return {
       path: value.path,
       sha256: value.sha256,
@@ -352,8 +346,7 @@ export function parsePreparedPayloadEntry(value: unknown, fail: RunFail): Prepar
       source_path: value.source_path,
     };
 
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- the reconstruction branches on the legacy source-field presence check in legacy order.
-  if (typeof value.source_sha256 === 'string')
+  if (isStringValue(value.source_sha256))
     return { path: value.path, sha256: value.sha256, size: value.size, source_sha256: value.source_sha256 };
 
   return { path: value.path, sha256: value.sha256, size: value.size };
@@ -401,8 +394,7 @@ export type EvidenceKindEntry = Record<string, unknown> & { kind: string };
 
 /** Legacy isEvidenceKindEntry: the record gate then the string-kind gate. */
 function isEvidenceKindEntry(value: unknown): value is EvidenceKindEntry {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-  return isRecord(value) && typeof value.kind === 'string';
+  return isRecord(value) && isStringValue(value.kind);
 }
 
 /** Legacy isEvidenceKindArray: the array gate then the per-entry gate; the legacy isUnknownArray is Array.isArray. */
@@ -517,16 +509,11 @@ export type ForwardUpdateAuthorization = Record<string, unknown> & {
 function isForwardFileChange(value: unknown): value is ForwardFileChange {
   return (
     isRecord(value) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.path === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    (typeof value.old_sha256 === 'string' || value.old_sha256 === null) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.new_sha256 === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    (typeof value.old_size === 'number' || value.old_size === null) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.new_size === 'number'
+    isStringValue(value.path) &&
+    (isStringValue(value.old_sha256) || value.old_sha256 === null) &&
+    isStringValue(value.new_sha256) &&
+    (isNumberValue(value.old_size) || value.old_size === null) &&
+    isNumberValue(value.new_size)
   );
 }
 
@@ -542,34 +529,25 @@ function isForwardPlanHeader(value: unknown): value is Record<string, unknown> {
     isRecord(value) &&
     hasForwardPlanIdentity(value) &&
     hasForwardPlanDigests(value) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    (typeof value.first_admitted_work_attempt === 'string' || value.first_admitted_work_attempt === null)
+    (isStringValue(value.first_admitted_work_attempt) || value.first_admitted_work_attempt === null)
   );
 }
 
 /** Legacy hasForwardPlanIdentity verbatim: the three identity strings in legacy order. */
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the header gate already validated the record shape before the identity fields are read.
 function hasForwardPlanIdentity(value: Record<string, unknown>): boolean {
-  return (
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the per-field typeof checks are part of the legacy shape gate for the unparsed boundary record.
-    typeof value.schema === 'string' && typeof value.operation_id === 'string' && typeof value.operator === 'string'
-  );
+  return isStringValue(value.schema) && isStringValue(value.operation_id) && isStringValue(value.operator);
 }
 
 /** Legacy hasForwardPlanDigests verbatim: the five digest strings in legacy order. */
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the header gate already validated the record shape before the digest fields are read.
 function hasForwardPlanDigests(value: Record<string, unknown>): boolean {
   return (
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.parent_generation === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.parent_selector_sha256 === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.parent_cutoff_sha256 === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.old_payload_manifest_sha256 === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.new_payload_manifest_sha256 === 'string'
+    isStringValue(value.parent_generation) &&
+    isStringValue(value.parent_selector_sha256) &&
+    isStringValue(value.parent_cutoff_sha256) &&
+    isStringValue(value.old_payload_manifest_sha256) &&
+    isStringValue(value.new_payload_manifest_sha256)
   );
 }
 
@@ -587,18 +565,12 @@ function hasForwardPlanCollections(value: Record<string, unknown>): boolean {
 function isForwardUpdateAuthorization(value: unknown): value is ForwardUpdateAuthorization {
   return (
     isRecord(value) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.schema === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.operation_id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.operator === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.outcome === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.pointer === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.plan_sha256 === 'string' &&
+    isStringValue(value.schema) &&
+    isStringValue(value.operation_id) &&
+    isStringValue(value.operator) &&
+    isStringValue(value.outcome) &&
+    isStringValue(value.pointer) &&
+    isStringValue(value.plan_sha256) &&
     Object.hasOwn(value, 'evidence')
   );
 }
@@ -663,16 +635,11 @@ export function isCutoverEvidence(value: unknown): value is CutoverEvidence {
   return (
     isRecord(value) &&
     isExactSelectorKeys(value, ['actor', 'path', 'pointer', 'sha256', 'status']) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.actor === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.path === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.pointer === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.sha256 === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.status === 'string'
+    isStringValue(value.actor) &&
+    isStringValue(value.path) &&
+    isStringValue(value.pointer) &&
+    isStringValue(value.sha256) &&
+    isStringValue(value.status)
   );
 }
 
@@ -779,8 +746,7 @@ export function requireRunData<T>(value: T | null | undefined, message: string, 
 
 /** The legacy bin isString verbatim. */
 function isString(value: unknown): value is string {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-  return typeof value === 'string';
+  return isStringValue(value);
 }
 
 /** The legacy bin isStringArray verbatim: the array gate then the per-member string gate. */
@@ -792,17 +758,12 @@ function isStringArray(value: unknown): value is string[] {
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the capture-terminal gate already validated the record shape before the turn fields are read.
 function isRetiredSourceTerminalTurn(value: Record<string, unknown>): boolean {
   return (
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.source_thread_id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.source_turn_id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.source_thread_status === 'string' &&
+    isStringValue(value.source_thread_id) &&
+    isStringValue(value.source_turn_id) &&
+    isStringValue(value.source_thread_status) &&
     value.source_turn_status === 'interrupted' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.operator_thread_id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.original_actor_id === 'string' &&
+    isStringValue(value.operator_thread_id) &&
+    isStringValue(value.original_actor_id) &&
     value.final_message_id === null
   );
 }
@@ -821,20 +782,14 @@ function isRetiredSourceTerminalCommands(
     value.every(
       (entry) =>
         isRecord(entry) &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.ref === 'string' &&
+        isStringValue(entry.ref) &&
         isRetiredSourceCommandStatus(entry.status) &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.exit_code === 'number' &&
+        isNumberValue(entry.exit_code) &&
         Number.isSafeInteger(entry.exit_code) &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.command_sha256 === 'string' &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        (typeof entry.output_sha256 === 'string' || entry.output_sha256 === null) &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.output_present === 'boolean' &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.output_truncated === 'boolean',
+        isStringValue(entry.command_sha256) &&
+        (isStringValue(entry.output_sha256) || entry.output_sha256 === null) &&
+        isBooleanValue(entry.output_present) &&
+        isBooleanValue(entry.output_truncated),
     )
   );
 }
@@ -848,16 +803,11 @@ function isRetiredSourceTerminalToolRecords(
     value.every(
       (entry) =>
         isRecord(entry) &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.call_ref === 'string' &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.actor_id === 'string' &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.action_id === 'string' &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.issue_id === 'string' &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.host_attempt_id === 'string' &&
+        isStringValue(entry.call_ref) &&
+        isStringValue(entry.actor_id) &&
+        isStringValue(entry.action_id) &&
+        isStringValue(entry.issue_id) &&
+        isStringValue(entry.host_attempt_id) &&
         entry.status === 'completed' &&
         isStringArray(entry.changed_paths),
     )
@@ -871,23 +821,15 @@ function isRetiredSourceLaterGrants(value: unknown): value is RetiredSourceCaptu
     value.every(
       (entry) =>
         isRecord(entry) &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.work_id === 'string' &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.ticket_id === 'string' &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.claim_id === 'string' &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.actor_id === 'string' &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.action_id === 'string' &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.issue_id === 'string' &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.host_attempt_id === 'string' &&
+        isStringValue(entry.work_id) &&
+        isStringValue(entry.ticket_id) &&
+        isStringValue(entry.claim_id) &&
+        isStringValue(entry.actor_id) &&
+        isStringValue(entry.action_id) &&
+        isStringValue(entry.issue_id) &&
+        isStringValue(entry.host_attempt_id) &&
         isStringArray(entry.changed_paths) &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.evidence_ref === 'string',
+        isStringValue(entry.evidence_ref),
     )
   );
 }
@@ -896,12 +838,9 @@ function isRetiredSourceLaterGrants(value: unknown): value is RetiredSourceCaptu
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the capture-terminal gate already validated the record shape before the binding fields are read.
 function isRetiredSourceTerminalBindings(value: Record<string, unknown>): boolean {
   return (
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.action_id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.issue_id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.host_attempt_id === 'string' &&
+    isStringValue(value.action_id) &&
+    isStringValue(value.issue_id) &&
+    isStringValue(value.host_attempt_id) &&
     isStringArray(value.active_source_writer_ids) &&
     isRetiredSourceTerminalCommands(value.observed_commands) &&
     isRetiredSourceTerminalToolRecords(value.original_tool_records) &&
@@ -945,13 +884,10 @@ function isWorkIdentity(value: unknown): value is WorkIdentity {
   return (
     isRecord(value) &&
     isExactSelectorKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id']) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.repository_id === 'string' &&
+    isStringValue(value.repository_id) &&
     isStringArray(value.project_ids) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.integrations_digest === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.work_id === 'string'
+    isStringValue(value.integrations_digest) &&
+    isStringValue(value.work_id)
   );
 }
 
@@ -960,8 +896,7 @@ function isStateVersion(value: unknown): value is StateVersion {
   return (
     isRecord(value) &&
     isExactSelectorKeys(value, ['revision', 'digest']) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.revision === 'number' &&
+    isNumberValue(value.revision) &&
     isString(value.digest)
   );
 }
@@ -979,16 +914,12 @@ export function isInterruptedSourceRetirementEvidence(value: unknown): value is 
       'active_source_writer_ids',
     ]) &&
     value.schema === 'InterruptedSourceRetirementEvidence/v1' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.source_thread_id === 'string' &&
+    isStringValue(value.source_thread_id) &&
     value.source_thread_status === 'interrupted' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.read_thread_ref === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.list_agents_ref === 'string' &&
+    isStringValue(value.read_thread_ref) &&
+    isStringValue(value.list_agents_ref) &&
     Array.isArray(value.active_source_writer_ids) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    value.active_source_writer_ids.every((writerId) => typeof writerId === 'string')
+    value.active_source_writer_ids.every((writerId) => isStringValue(writerId))
   );
 }
 
@@ -1007,8 +938,7 @@ export function isInterruptedSourceRetirementInspection(
     isRecord(value) &&
     isExactSelectorKeys(value, ['identity', 'attempt']) &&
     isWorkIdentity(value.identity) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.attempt === 'number' &&
+    isNumberValue(value.attempt) &&
     Number.isSafeInteger(value.attempt) &&
     value.attempt >= 1
   );
@@ -1021,12 +951,10 @@ export function isInterruptedSourceRetirementCas(value: Record<string, unknown>)
     isStateVersion(value.expectedWork) &&
     isStateVersion(value.expectedLedger) &&
     isStateVersion(value.expectedJournal) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.expectedMaintenanceGeneration === 'number' &&
+    isNumberValue(value.expectedMaintenanceGeneration) &&
     Number.isSafeInteger(value.expectedMaintenanceGeneration) &&
     value.expectedMaintenanceGeneration >= 0 &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.decisionPointer === 'string' &&
+    isStringValue(value.decisionPointer) &&
     isInterruptedSourceRetirementEvidence(value.evidence)
   );
 }
@@ -1063,14 +991,11 @@ export function isInterruptedSourceRetirementInput(value: unknown): value is Int
       'evidence',
     ]) &&
     isWorkIdentity(value.identity) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.attempt === 'number' &&
+    isNumberValue(value.attempt) &&
     Number.isSafeInteger(value.attempt) &&
     value.attempt >= 1 &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.actionId === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.issueId === 'string' &&
+    isStringValue(value.actionId) &&
+    isStringValue(value.issueId) &&
     isInterruptedSourceRetirementCas(value)
   );
 }
@@ -1158,8 +1083,7 @@ function isRetiredSourceCaptureObservation(
   value: unknown,
   // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts return type: the observation record base keeps the legacy index-access surface while the named field carries the value contract.
 ): value is Record<string, unknown> & { host_attempt_id: string } {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-  return isRecord(value) && typeof value.host_attempt_id === 'string';
+  return isRecord(value) && isStringValue(value.host_attempt_id);
 }
 
 /** Legacy isRetiredSourceCaptureSnapshot verbatim: the record gate, the schema label, the entries array and the five member shapes in legacy order. */
@@ -1171,12 +1095,9 @@ function isRetiredSourceCaptureSnapshot(value: unknown): value is RetiredSourceC
     value.entries.every(
       (entry) =>
         isRecord(entry) &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.path === 'string' &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.sha256 === 'string' &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-        typeof entry.size === 'number' &&
+        isStringValue(entry.path) &&
+        isStringValue(entry.sha256) &&
+        isNumberValue(entry.size) &&
         Number.isSafeInteger(entry.size) &&
         entry.size >= 0,
     )
@@ -1187,21 +1108,15 @@ function isRetiredSourceCaptureSnapshot(value: unknown): value is RetiredSourceC
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the envelope gate already validated the record shape before the authority fields are read.
 function isRetiredSourceCaptureAuthority(value: Record<string, unknown>): boolean {
   return (
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.workspace_id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.operatorHandle === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.nativeTurnEvidenceRef === 'string' &&
+    isStringValue(value.workspace_id) &&
+    isStringValue(value.operatorHandle) &&
+    isStringValue(value.nativeTurnEvidenceRef) &&
     isStateVersion(value.expectedWork) &&
     isStateVersion(value.expectedLedger) &&
     isStateVersion(value.expectedJournal) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.expectedMaintenanceGeneration === 'number' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.retirementOperationId === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.retirementClaimId === 'string'
+    isNumberValue(value.expectedMaintenanceGeneration) &&
+    isStringValue(value.retirementOperationId) &&
+    isStringValue(value.retirementClaimId)
   );
 }
 
@@ -1210,14 +1125,11 @@ function isRetiredSourceCaptureAuthority(value: Record<string, unknown>): boolea
 function isRetiredSourceCaptureOperation(value: Record<string, unknown>): value is RetiredSourceCaptureEnvelope {
   return (
     isWorkIdentity(value.identity) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.attempt === 'number' &&
+    isNumberValue(value.attempt) &&
     Number.isSafeInteger(value.attempt) &&
     value.attempt > 0 &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.actionId === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.issueId === 'string' &&
+    isStringValue(value.actionId) &&
+    isStringValue(value.issueId) &&
     isRetiredSourceCaptureObservation(value.observation) &&
     isRetiredSourceCaptureTerminal(value.terminalEvidence) &&
     isRetiredSourceCaptureSnapshot(value.candidateSnapshot)
@@ -1308,26 +1220,17 @@ export interface RetiredSourceTurnBinding {
 
 /** Legacy isRetiredSourceItem verbatim: the record gate then the item id and type strings. */
 export function isRetiredSourceItem(value: unknown): value is RetiredSourceItem {
-  return (
-    isRecord(value) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.type === 'string'
-  );
+  return isRecord(value) && isStringValue(value.id) && isStringValue(value.type);
 }
 
 /** Legacy isRetiredSourceChange verbatim: the record gate, the change path, the diff record gate and the diff text and truncated flags in legacy order. */
 export function isRetiredSourceChange(value: unknown): value is RetiredSourceChange {
   return (
     isRecord(value) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.path === 'string' &&
+    isStringValue(value.path) &&
     isRecord(value.diff) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.diff.text === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.diff.truncated === 'boolean'
+    isStringValue(value.diff.text) &&
+    isBooleanValue(value.diff.truncated)
   );
 }
 
@@ -1344,22 +1247,14 @@ function hasRetiredSourceActionBinding(value: Record<string, unknown>): value is
   return (
     isRecord(value.request) &&
     isRecord(value.action) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.request.action_id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.request.stage_id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.request.scope_digest === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.action.action_id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.action.stage_id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.action.scope_digest === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.issue_id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.host_attempt_id === 'string'
+    isStringValue(value.request.action_id) &&
+    isStringValue(value.request.stage_id) &&
+    isStringValue(value.request.scope_digest) &&
+    isStringValue(value.action.action_id) &&
+    isStringValue(value.action.stage_id) &&
+    isStringValue(value.action.scope_digest) &&
+    isStringValue(value.issue_id) &&
+    isStringValue(value.host_attempt_id)
   );
 }
 
@@ -1368,15 +1263,11 @@ function isRetiredSourcePacketBinding(value: unknown): value is RetiredSourceIss
   return (
     isRecord(value) &&
     value.schema === 'DevelopmentTaskPacket/v1' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.work_item_id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.attempt === 'number' &&
+    isStringValue(value.work_item_id) &&
+    isNumberValue(value.attempt) &&
     Number.isSafeInteger(value.attempt) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.packet_id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof value.digest === 'string'
+    isStringValue(value.packet_id) &&
+    isStringValue(value.digest)
   );
 }
 
@@ -1431,8 +1322,7 @@ function isRetiredSourceReadArtifact(artifact: Record<string, unknown>): boolean
     (isExactSelectorKeys(artifact, ['schema', 'data']) && artifact.schema === 'RetiredSourceTurnRead/v1') ||
     (isExactSelectorKeys(artifact, ['schema', 'host', 'tool', 'max_output_chars_per_item', 'data']) &&
       artifact.schema === 'CoreNativeIssuedTurnRead/v1' &&
-      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-      typeof artifact.host === 'string' &&
+      isStringValue(artifact.host) &&
       artifact.tool === 'mcp__codex_app__read_thread')
   );
 }
@@ -1463,8 +1353,7 @@ function assertRetiredSourceTurnBinding(
   if (
     thread.id !== expected.sourceThreadId ||
     !isRecord(thread.status) ||
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
-    typeof thread.status.type !== 'string' ||
+    !isStringValue(thread.status.type) ||
     !thread.status.type ||
     turn.id !== expected.sourceTurnId ||
     turn.status !== 'interrupted' ||
@@ -1515,8 +1404,7 @@ function collectRetiredSourceThreadOutput(
 ): void {
   if (depth > 5 || value === null || value === undefined) return;
 
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the string branch is part of the legacy walk for the unparsed value.
-  if (typeof value === 'string') return collectRetiredSourceJsonText(value, depth, issued, waves);
+  if (isStringValue(value)) return collectRetiredSourceJsonText(value, depth, issued, waves);
 
   if (Array.isArray(value)) {
     for (const entry of value) collectRetiredSourceThreadOutput(entry, depth + 1, issued, waves);
@@ -1549,11 +1437,9 @@ function collectRetiredSourceOutputRecord(
   if (value.schema === 'VidaAgentRunResult/v1' && Array.isArray(value.issued_actions))
     for (const action of value.issued_actions) issued.push(action);
 
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the string check is part of the legacy wave-identity gate for the unparsed record field.
-  if (value.status === 'wave_issued' && typeof value.issue_id === 'string') waves.push(value);
+  if (value.status === 'wave_issued' && isStringValue(value.issue_id)) waves.push(value);
 
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the string check is part of the legacy stdout recursion gate for the unparsed record field.
-  if (typeof value.stdout === 'string') collectRetiredSourceThreadOutput(value.stdout, depth + 1, issued, waves);
+  if (isStringValue(value.stdout)) collectRetiredSourceThreadOutput(value.stdout, depth + 1, issued, waves);
 }
 
 /**
@@ -1596,11 +1482,11 @@ function readRetiredSourceCommand(
     exitCode = item.exitCode;
 
   if (
-    typeof itemId !== 'string' ||
+    !isStringValue(itemId) ||
     commandIds.has(itemId) ||
-    typeof command !== 'string' ||
+    !isStringValue(command) ||
     !isRetiredSourceCommandStatus(status) ||
-    typeof exitCode !== 'number' ||
+    !isNumberValue(exitCode) ||
     !Number.isSafeInteger(exitCode)
   )
     throw Error('Retired-source command inventory has a duplicate or unresolved outcome');
@@ -1630,7 +1516,7 @@ function readRetiredSourceCommandOutput(item: RetiredSourceItem) {
     throw Error('Retired-source command output is incomplete');
 
   return {
-    output: present && outputRecord && typeof outputRecord.text === 'string' ? outputRecord.text : '',
+    output: present && outputRecord && isStringValue(outputRecord.text) ? outputRecord.text : '',
     present,
     truncated: present && outputRecord?.truncated === true,
   };
@@ -1638,7 +1524,7 @@ function readRetiredSourceCommandOutput(item: RetiredSourceItem) {
 
 /** Legacy isCompleteRetiredSourceCommandOutput verbatim: the absent-output acceptance then the text and truncated shape gate. */
 function isCompleteRetiredSourceCommandOutput(present: boolean, output: Record<string, unknown> | undefined): boolean {
-  return !present || (output !== undefined && typeof output.text === 'string' && typeof output.truncated === 'boolean');
+  return !present || (output !== undefined && isStringValue(output.text) && isBooleanValue(output.truncated));
 }
 
 /** Legacy matchesRetiredSourceIssueWave verbatim: the issue/host-attempt identity gate on the collected wave record. */
@@ -1747,7 +1633,7 @@ export function bindRetiredSourceIssueRecord(
     packet.work_item_id !== expected.workId ||
     packet.attempt !== expected.attempt ||
     packet.packet_id !== issuedWave.packet_id ||
-    typeof packet.digest !== 'string' ||
+    !isStringValue(packet.digest) ||
     !/^[a-f0-9]{64}$/.test(packet.digest) ||
     action.stage_id !== matched.request.stage_id ||
     action.scope_digest !== matched.request.scope_digest
@@ -1812,7 +1698,7 @@ function retiredSourceDeclaredEditPaths(event: RetiredSourceItem, command: strin
     (match) => (match[1] ? [match[1]] : []),
   );
 
-  const output = isRecord(event.output) && typeof event.output.text === 'string' ? event.output.text : '';
+  const output = isRecord(event.output) && isStringValue(event.output.text) ? event.output.text : '';
   let report;
 
   try {
@@ -2126,7 +2012,7 @@ export function retiredSourceEffects(root: string, items: RetiredSourceItem[], s
     if (event.type !== 'commandExecution') continue;
     const command = event.command;
 
-    if (typeof command !== 'string' || typeof event.exitCode !== 'number')
+    if (!isStringValue(command) || !isNumberValue(event.exitCode))
       throw Error('Retired-source command outcome is invalid');
     addRetiredSourcePatchEffects(root, event, command, add, retained);
     addRetiredSourceCommandEffects(event, command, add);
@@ -2713,8 +2599,7 @@ export function readRetiredSourceNativeTurnIntake(
   reference: unknown,
   expected: RetiredSourceExpected,
 ): RetiredSourceNativeTurnIntake {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy reference shape gate for the unparsed evidence reference.
-  if (typeof reference !== 'string' || !reference.startsWith('.tmp/') || path.isAbsolute(reference))
+  if (!isStringValue(reference) || !reference.startsWith('.tmp/') || path.isAbsolute(reference))
     throw Error('Retired-source native evidence must reference a retained .tmp read');
 
   const bytes = readRetiredSourceNativeEvidenceBytes(root, reference);
@@ -3125,8 +3010,7 @@ export function buildCompletedReadonlyReleasePlan<TRequest>(
 export function readonlyReleaseThreadId(value: unknown): string | undefined {
   const threadId: unknown = isRecord(value) ? value.thread_id : undefined;
 
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed binding record.
-  return typeof threadId === 'string' ? threadId : undefined;
+  return isStringValue(threadId) ? threadId : undefined;
 }
 
 /**
@@ -3228,8 +3112,7 @@ export function isReadonlyReleasePlan(value: unknown): value is { schema: string
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- error classification: cleanup errors arrive as unknown from catch blocks; the discrimination is structural, not parseable input.
 function cleanupErrorCode(error: unknown): string | undefined {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- error classification: thrown cleanup values are heterogeneous (fs errors); the code check is structural and no owner schema exists for error objects; the predicate mirrors the legacy bin nodeErrorCode byte-exact.
-  return error !== null && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+  return error !== null && isObjectValue(error) && 'code' in error && isStringValue(error.code)
     ? error.code
     : undefined;
 }
@@ -3814,8 +3697,7 @@ export function isCaptureStoppedSourceIdentity(value: unknown): value is WorkIde
 
 /** @param {unknown} value @returns {value is StateVersion} */
 export function isCaptureStoppedSourceVersion(value: unknown): value is StateVersion {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy bin shape gate verbatim: the loose bin variant checks the numeric revision representation without the exactKeys schema owner; the byte-exact migration preserves the legacy check.
-  return isRecord(value) && typeof value.revision === 'number' && isString(value.digest);
+  return isRecord(value) && isNumberValue(value.revision) && isString(value.digest);
 }
 
 /** @param {unknown} value @returns {value is StoppedSourceCaptureObservation} */
@@ -3912,8 +3794,7 @@ export function isStoppedSourceCaptureTerminalEvidence(value: unknown): value is
 
 /** @param {unknown} value @returns {value is StoppedSourceCaptureEntry} */
 export function isStoppedSourceCaptureEntry(value: unknown): value is StoppedSourceCaptureEntry {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy bin shape gate verbatim: the loose bin entry gate checks the numeric size representation without a schema owner; the byte-exact migration preserves the legacy check.
-  return isRecord(value) && isString(value.path) && isString(value.sha256) && typeof value.size === 'number';
+  return isRecord(value) && isString(value.path) && isString(value.sha256) && isNumberValue(value.size);
 }
 
 /** @param {unknown} value @returns {value is StoppedSourceCaptureEntry} */
@@ -3927,11 +3808,9 @@ export function isStoppedSourceCapturePresenceEntry(value: unknown): value is St
 
   return (
     value.presence === 'present' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy bin shape gate verbatim: the loose bin presence gate checks the digest string representation without a schema owner; the byte-exact migration preserves the legacy check.
-    typeof value.sha256 === 'string' &&
+    isStringValue(value.sha256) &&
     /^[0-9a-f]{64}$/.test(value.sha256) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy bin shape gate verbatim: the loose bin presence gate checks the numeric size representation without a schema owner; the byte-exact migration preserves the legacy check.
-    typeof value.size === 'number' &&
+    isNumberValue(value.size) &&
     Number.isSafeInteger(value.size) &&
     value.size >= 0
   );
@@ -4031,8 +3910,7 @@ export function isStoppedSourceCaptureSnapshot(value: unknown): value is Stopped
       ['entries', 'external_changes', 'schema', 'source_io_ended_at', 'terminal_inventory'].sort().join('\0') &&
     value.entries.every(isStoppedSourceCapturePresenceEntry) &&
     isStoppedSourceDriftCandidateInventory(value.terminal_inventory) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy bin combinator verbatim: the loose bin combinator checks the Source I/O end string representation without a schema owner; the byte-exact migration preserves the legacy check.
-    typeof value.source_io_ended_at === 'string' &&
+    isStringValue(value.source_io_ended_at) &&
     Number.isFinite(Date.parse(value.source_io_ended_at)) &&
     Array.isArray(value.external_changes) &&
     value.external_changes.every(isStoppedSourceDriftExternalChange)
@@ -4088,8 +3966,7 @@ export function isStoppedSourceCaptureRequestContext(value: unknown): value is R
     isRecord(value) &&
     isString(value.workspace_id) &&
     isCaptureStoppedSourceIdentity(value.identity) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy bin shape gate verbatim: the loose bin variant checks the numeric attempt representation without a schema owner; the byte-exact migration preserves the legacy check.
-    typeof value.attempt === 'number' &&
+    isNumberValue(value.attempt) &&
     isCaptureStoppedSourceVersion(value.expectedWork) &&
     isCaptureStoppedSourceVersion(value.expectedLedger) &&
     isCaptureStoppedSourceVersion(value.expectedJournal) &&
@@ -4664,22 +4541,18 @@ export function assertInterruptedSourceRetirementTargetAndCooperativeEvidence(
     authorization.approval?.status !== 'commit_unknown' ||
     input.evidence.schema !== 'InterruptedSourceRetirementEvidence/v1' ||
     input.evidence.source_thread_status !== 'interrupted' ||
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim legacy gate disjunct: the declared input contract over-approximates the runtime JSON record (the boundary predicate validates key presence and the evidence shape, not every gate operand), so the legacy typeof recheck is kept in fixed disjunct order (B-E20az byte-exact scope).
-    typeof input.evidence.source_thread_id !== 'string' ||
+    !isStringValue(input.evidence.source_thread_id) ||
     !input.evidence.source_thread_id.trim() ||
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim legacy gate disjunct: the declared input contract over-approximates the runtime JSON record (the boundary predicate validates key presence and the evidence shape, not every gate operand), so the legacy typeof recheck is kept in fixed disjunct order (B-E20az byte-exact scope).
-    typeof input.evidence.read_thread_ref !== 'string' ||
+    !isStringValue(input.evidence.read_thread_ref) ||
     !input.evidence.read_thread_ref.trim() ||
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim legacy gate disjunct: the declared input contract over-approximates the runtime JSON record (the boundary predicate validates key presence and the evidence shape, not every gate operand), so the legacy typeof recheck is kept in fixed disjunct order (B-E20az byte-exact scope).
-    typeof input.evidence.list_agents_ref !== 'string' ||
+    !isStringValue(input.evidence.list_agents_ref) ||
     !input.evidence.list_agents_ref.trim() ||
     !Array.isArray(input.evidence.active_source_writer_ids) ||
     input.evidence.active_source_writer_ids.length !== 0 ||
     !Number.isSafeInteger(input.attempt) ||
     input.attempt < 1 ||
     !Number.isSafeInteger(input.expectedMaintenanceGeneration) ||
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim legacy gate disjunct: the boundary predicate validates decisionPointer key presence only, so the typeof recheck is a real runtime guard kept in fixed disjunct order (B-E20az byte-exact scope).
-    typeof input.decisionPointer !== 'string' ||
+    !isStringValue(input.decisionPointer) ||
     !input.decisionPointer.trim()
   )
     throw Error('Interrupted Source retirement target or cooperative evidence differs');

@@ -29,6 +29,7 @@ import {
   type InitialSourceContinuationReceipt,
   type InitialSourceContinuationRequest,
 } from './mastra-session-ledger.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 export { validateInitialSourceContinuationReceipt } from './mastra-session-ledger.js';
 
@@ -42,7 +43,7 @@ export function initialSourceContinuationRecord(receipt: InitialSourceContinuati
 
 export function readInitialSourceContinuationRecord(payload: string, digest: string): InitialSourceContinuationReceipt {
   requireInitial(
-    typeof payload === 'string' && Buffer.byteLength(payload, 'utf8') <= receiptByteLimit && digestPattern.test(digest),
+    isStringValue(payload) && Buffer.byteLength(payload, 'utf8') <= receiptByteLimit && digestPattern.test(digest),
     'stored receipt record exceeds its bound or has an invalid digest',
   );
   let parsed: unknown;

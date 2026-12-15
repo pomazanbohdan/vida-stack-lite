@@ -3,6 +3,7 @@ import path from 'node:path';
 import schema from '../../schemas/documentation-policy.v1.schema.json' with { type: 'json' };
 import { freezeJsonValue, rfc3339TimestampMilliseconds } from '../contracts/public-ingress.js';
 import { snapshotRuntimeConfig } from '../config/runtime-config.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 export interface DocumentationPolicy {
   readonly schema: 'DocumentationPolicy/v1';
@@ -29,7 +30,7 @@ const validator = new Ajv2020({
 
 export function documentationRelativePath(value: string): string {
   if (
-    typeof value !== 'string' ||
+    !isStringValue(value) ||
     !value ||
     value.includes('\\') ||
     path.posix.isAbsolute(value) ||
@@ -56,7 +57,7 @@ export function validateDocumentationPolicy(value: unknown, expectedPath: string
   for (const key of ['canonical_roots', 'map_paths', 'excluded_roots'] as const)
     policy[key].forEach(documentationRelativePath);
 
-  if (typeof policy.changelog_path === 'string') documentationRelativePath(policy.changelog_path);
+  if (isStringValue(policy.changelog_path)) documentationRelativePath(policy.changelog_path);
 
   return freezeJsonValue(policy);
 }

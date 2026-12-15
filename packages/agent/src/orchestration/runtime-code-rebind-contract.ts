@@ -1,5 +1,6 @@
 import { assertCanonicalJsonValue, isPlainRecord } from '../contracts/public-ingress.js';
 import type { RuntimeCodeRebindRequest, StateVersion, WorkIdentity } from '../host-state-types.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 const digestPattern = /^[a-f0-9]{64}$/;
 
@@ -15,14 +16,14 @@ function exactKeys(
   const keys = Reflect.ownKeys(value);
 
   return (
-    keys.every((key) => typeof key === 'string' && (required.includes(key) || optional.includes(key))) &&
+    keys.every((key) => isStringValue(key) && (required.includes(key) || optional.includes(key))) &&
     required.every((key) => Object.hasOwn(value, key))
   );
 }
 
 function boundedText(value: unknown, maximum = 2048): value is string {
   return (
-    typeof value === 'string' &&
+    isStringValue(value) &&
     value.length > 0 &&
     value.length <= maximum &&
     value.trim() === value &&
@@ -31,11 +32,11 @@ function boundedText(value: unknown, maximum = 2048): value is string {
 }
 
 function identityText(value: unknown): value is string {
-  return typeof value === 'string';
+  return isStringValue(value);
 }
 
 function focusedCorrectionPointer(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0 && value.length <= 2048;
+  return isStringValue(value) && value.trim().length > 0 && value.length <= 2048;
 }
 
 function parseWorkIdentity(value: unknown): WorkIdentity {
@@ -55,19 +56,14 @@ function parseWorkIdentity(value: unknown): WorkIdentity {
 }
 
 function stringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+  return Array.isArray(value) && value.every((entry) => isStringValue(entry));
 }
 
 function parseStateVersion(value: unknown): StateVersion {
   if (!isPlainRecord(value) || !exactKeys(value, ['revision', 'digest'])) return invalid();
   const { revision, digest } = value;
 
-  if (
-    !Number.isSafeInteger(revision) ||
-    Number(revision) < 1 ||
-    typeof digest !== 'string' ||
-    !digestPattern.test(digest)
-  )
+  if (!Number.isSafeInteger(revision) || Number(revision) < 1 || !isStringValue(digest) || !digestPattern.test(digest))
     return invalid();
 
   return Object.freeze({ revision: Number(revision), digest });
@@ -99,7 +95,7 @@ function parseSynthesisCorrection(value: unknown): NonNullable<RuntimeCodeRebind
 }
 
 function digestString(value: unknown): value is string {
-  return typeof value === 'string' && digestPattern.test(value);
+  return isStringValue(value) && digestPattern.test(value);
 }
 
 function parseCoreFields(value: Record<string, unknown>) {

@@ -82,6 +82,7 @@ import {
 } from './source-preflight-operations.js';
 
 import { MastraSessionLedger, requireState, sameJson } from './mastra-session-ledger.js';
+import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 export { MastraSessionLedger, mastraLedgerStatus, mayShareReadonlySessionInvocation } from './mastra-session-ledger.js';
 
@@ -596,7 +597,7 @@ function taskSourceMutationPolicyResolver(
     const originalRequest = isPlainRecord(operation.request) ? operation.request : null;
     const attempt = originalRequest?.attempt;
     requireState(
-      typeof attempt === 'number' && Number.isSafeInteger(attempt) && attempt > 0,
+      isNumberValue(attempt) && Number.isSafeInteger(attempt) && attempt > 0,
       'task-source prepared operation attempt is invalid',
     );
 
@@ -876,8 +877,8 @@ export class PersistentSessionHandoffStore {
       'session state fields are invalid',
     );
     requireState(
-      typeof row.digest === 'string' &&
-        typeof row.revision === 'number' &&
+      isStringValue(row.digest) &&
+        isNumberValue(row.revision) &&
         row.digest === canonicalJsonDigest(state) &&
         Number.isSafeInteger(row.revision) &&
         row.revision > 0,
@@ -896,9 +897,9 @@ export class PersistentSessionHandoffStore {
       state.issuances.every(
         (item) =>
           item &&
-          typeof item.action_id === 'string' &&
-          typeof item.issue_id === 'string' &&
-          typeof item.operator_run_id === 'string' &&
+          isStringValue(item.action_id) &&
+          isStringValue(item.issue_id) &&
+          isStringValue(item.operator_run_id) &&
           Object.keys(item).sort().join(',') === 'action_id,issue_id,operator_run_id,report' &&
           state.handoff.actions.some((action) => action.action_id === item.action_id),
       ),

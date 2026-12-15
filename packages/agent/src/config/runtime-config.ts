@@ -64,6 +64,7 @@ import researchResultSchema from '../../schemas/research-result.v1.schema.json' 
 import researchSynthesisSchema from '../../schemas/research-synthesis.v1.schema.json' with { type: 'json' };
 import type { WorkItemKind } from '../work-items/catalog.js';
 import { productModelSchema, type ProductDefinition, type ProductModelDefinition } from './product-model.js';
+import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 export type { WorkItemKind } from '../work-items/catalog.js';
 
@@ -658,11 +659,11 @@ type ConfigValidator = ValidateFunction<AgentRuntimeConfig>;
 type JsonSnapshot = null | string | boolean | number | JsonSnapshot[] | { [key: string]: JsonSnapshot };
 
 function isString<Value>(value: Value): value is Value & string {
-  return typeof value === 'string';
+  return isStringValue(value);
 }
 
 function isNonNegativeSafeInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  return isNumberValue(value) && Number.isSafeInteger(value) && value >= 0;
 }
 
 function isUnknownArray(value: unknown): value is readonly unknown[] {
@@ -764,13 +765,13 @@ function snapshotJson(
 
   if (value === true || value === false) return value;
 
-  if (typeof value === 'number') {
+  if (isNumberValue(value)) {
     assertCondition(isCanonicalJsonNumber(value), label + ' must contain canonical JSON numbers');
 
     return value;
   }
 
-  assertCondition(typeof value === 'object', label + ' must contain only JSON values');
+  assertCondition(isObjectValue(value), label + ' must contain only JSON values');
 
   const objectValue = value;
   assertCondition(!seen.has(objectValue), label + ' contains a cycle or shared object');

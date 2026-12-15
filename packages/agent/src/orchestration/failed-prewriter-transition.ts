@@ -37,6 +37,7 @@ import {
   validateConfiguredFrontierReceiptStructure,
   type ConfiguredFrontierReceipt,
 } from './delivered-work-continuation-repair.js';
+import { isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 export interface FailedPrewriterTransitionRequest {
   readonly schema: 'FailedPrewriterTransitionRequest/v1';
@@ -131,7 +132,7 @@ function envelopeGuard(value: unknown, keys: readonly string[]): void {
   requireTransition(
     isPlainRecord(value) &&
       Reflect.ownKeys(value).length === keys.length &&
-      Reflect.ownKeys(value).every((key) => typeof key === 'string' && keys.includes(key)),
+      Reflect.ownKeys(value).every((key) => isStringValue(key) && keys.includes(key)),
     'artifact envelope keys differ',
   );
 
@@ -227,7 +228,7 @@ function requireTransition(condition: unknown, message: string): asserts conditi
 
 const exactKeys = (value: unknown, expected: string) =>
   value !== null &&
-  typeof value === 'object' &&
+  isObjectValue(value) &&
   Object.keys(value).sort().join(',') === expected.split(',').sort().join(',');
 
 const stateVersion = (value: StateVersion) =>

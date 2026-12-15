@@ -16,6 +16,7 @@ import {
 } from './mastra-session-bridge-contract.js';
 import { parseScopedSourceSnapshot, type ScopedSourceSnapshot } from './scoped-source-snapshot.js';
 import { parseWorkflowSessionReservationData } from './workflow-session-reservation-contract.js';
+import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 const stateRequiredKeys = [
   'schema',
@@ -46,13 +47,13 @@ function exactKeys(
 }
 
 function parseJsonString(value: unknown, label: string): string {
-  if (typeof value !== 'string') throw new Error(`${label} is invalid`);
+  if (!isStringValue(value)) throw new Error(`${label} is invalid`);
 
   return value;
 }
 
 function parsePositiveSafeInteger(value: unknown, label: string): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) throw new Error(`${label} is invalid`);
+  if (!isNumberValue(value) || !Number.isSafeInteger(value) || value < 1) throw new Error(`${label} is invalid`);
 
   return value;
 }

@@ -23,6 +23,7 @@ import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { parseMastraSessionLedgerState } from './mastra-session-ledger-codec.js';
 import { parseWorkflowSessionReservationData } from './workflow-session-reservation-contract.js';
 import { compareScopedSourceSnapshots } from './scoped-source-snapshot.js';
+import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 const hashPattern = /^[a-f0-9]{64}$/;
 
@@ -204,7 +205,7 @@ function exactKeys(value: unknown, keys: readonly string[]): boolean {
   return (
     isPlainRecord(value) &&
     Reflect.ownKeys(value).length === keys.length &&
-    Reflect.ownKeys(value).every((key) => typeof key === 'string' && keys.some((expected) => expected === key))
+    Reflect.ownKeys(value).every((key) => isStringValue(key) && keys.some((expected) => expected === key))
   );
 }
 
@@ -243,12 +244,12 @@ function exactEnvelope(
 }
 
 function hash(value: unknown): value is string {
-  return typeof value === 'string' && hashPattern.test(value);
+  return isStringValue(value) && hashPattern.test(value);
 }
 
 function text(value: unknown, maximum = 4096): value is string {
   return (
-    typeof value === 'string' &&
+    isStringValue(value) &&
     value.length > 0 &&
     value.length <= maximum &&
     value.trim() === value &&
@@ -257,7 +258,7 @@ function text(value: unknown, maximum = 4096): value is string {
 }
 
 function safeInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value);
+  return isNumberValue(value) && Number.isSafeInteger(value);
 }
 
 function positiveSafeInteger(value: unknown): value is number {
@@ -269,7 +270,7 @@ function nonNegativeSafeInteger(value: unknown): value is number {
 }
 
 function schemaText(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && value.length <= 2048;
+  return isStringValue(value) && value.length > 0 && value.length <= 2048;
 }
 
 function stringList(value: unknown, maximumCount = 16384): value is readonly string[] {
@@ -283,7 +284,7 @@ function stringList(value: unknown, maximumCount = 16384): value is readonly str
 
 function timestamp(value: unknown): value is string {
   return (
-    typeof value === 'string' &&
+    isStringValue(value) &&
     /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(
       value,
     ) &&
@@ -400,7 +401,7 @@ function canonicalPaths(value: unknown, maximumCount: number): value is readonly
     value.length <= maximumCount &&
     value.every(
       (entry) =>
-        typeof entry === 'string' &&
+        isStringValue(entry) &&
         entry.length > 0 &&
         entry.length <= 1024 &&
         !entry.includes('\\') &&
@@ -505,7 +506,7 @@ function recoveryExecutionTicketMatches(
     ticket.claim_ids.length === 1 &&
     Array.isArray(ticket.blocked_resources) &&
     ticket.blocked_resources.length === 0 &&
-    typeof ticket.generation === 'number' &&
+    isNumberValue(ticket.generation) &&
     Number.isSafeInteger(ticket.generation) &&
     ticket.generation > 0
   );
@@ -1477,7 +1478,7 @@ export function readCompletedSourceReportRecoveryReceiptRecord(
   expectedDigest: string,
 ): CompletedSourceReportRecoveryReceipt {
   requireRecovery(
-    typeof payload === 'string' && payload.length <= 64 * 1024 * 1024 && hash(expectedDigest),
+    isStringValue(payload) && payload.length <= 64 * 1024 * 1024 && hash(expectedDigest),
     'stored recovery receipt envelope is invalid',
   );
   const value: unknown = JSON.parse(payload);

@@ -16,6 +16,7 @@ import {
   type StorageReadAdmission,
 } from '../config/storage-read-admission.js';
 import { requireSafeRepositoryAccess, type SafeRepositoryAccess } from '../config/safe-repository-access.js';
+import { isBooleanValue, isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 const connections = new Set<BunSqliteClient>();
 
@@ -26,12 +27,11 @@ function requireClient(condition: boolean, message: string): asserts condition {
 function binding(value: SqliteInValue): null | string | number | bigint | Uint8Array {
   if (value instanceof Date) return binding(value.getTime());
 
-  if (typeof value === 'number' && !Number.isFinite(value))
-    throw new RangeError('Only finite SQL numbers are supported');
+  if (isNumberValue(value) && !Number.isFinite(value)) throw new RangeError('Only finite SQL numbers are supported');
 
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
 
-  if (typeof value === 'boolean') return Number(value);
+  if (isBooleanValue(value)) return Number(value);
 
   return value;
 }
@@ -60,15 +60,14 @@ function resultValue(value: unknown): SqliteValue {
 
   if (typeof value === 'bigint' && Number.isSafeInteger(Number(value))) return Number(value);
 
-  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'bigint')
-    return value;
+  if (value === null || isStringValue(value) || isNumberValue(value) || typeof value === 'bigint') return value;
 
   throw new Error('Bun SQLite client: unsupported SQLite result value');
 }
 
 function statement(input: string | SqliteStatement) {
-  if (typeof input === 'string') return { sql: input, bindings: [] };
-  requireClient(typeof input.sql === 'string', 'SQL text required');
+  if (isStringValue(input)) return { sql: input, bindings: [] };
+  requireClient(isStringValue(input.sql), 'SQL text required');
   const args = input.args;
 
   if (args === undefined) return { sql: input.sql, bindings: [] };
@@ -198,7 +197,7 @@ function sqliteStatementKind(sql: string): SqlStatementKind {
 }
 
 function exactInsertRowid(database: Database, candidate: number | bigint | string): bigint {
-  if (typeof candidate === 'bigint' || typeof candidate === 'string') return BigInt(candidate);
+  if (typeof candidate === 'bigint' || isStringValue(candidate)) return BigInt(candidate);
 
   if (Number.isSafeInteger(candidate)) return BigInt(candidate);
 

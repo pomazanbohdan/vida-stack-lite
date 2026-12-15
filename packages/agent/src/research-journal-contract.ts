@@ -19,6 +19,7 @@ import {
 import { requireSafeRepositoryAccess, type SafeRepositoryAccess } from './config/safe-repository-access.js';
 import { qualifiedResearchSourceCatalog, resolveQualifiedResearchSource } from './research-source-catalog.js';
 import type { HostStateStore } from './host-state.js';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from './contracts/predicate-primitives.js';
 
 export const DIGEST = /^[a-f0-9]{64}$/;
 const JSON_SCHEMA_URI = 'https://json-schema.org/draft/2020-12/schema';
@@ -157,8 +158,7 @@ function sensitiveMaterial(value: string): boolean {
 }
 
 export function text(value: unknown, name: string, maximum = 4096): string {
-  if (typeof value !== 'string' || !value.trim() || value.length > maximum || /[\r\n]/.test(value))
-    fail(name + ' invalid');
+  if (!isStringValue(value) || !value.trim() || value.length > maximum || /[\r\n]/.test(value)) fail(name + ' invalid');
 
   if (sensitiveMaterial(value)) fail(name + ' contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
 
@@ -171,13 +171,13 @@ export function optionalSchema(value: unknown, name: string): void {
 }
 
 export function id(value: unknown, name = 'id', pattern = RESULT_ID): string {
-  if (typeof value !== 'string' || !pattern.test(value)) fail(name + ' invalid');
+  if (!isStringValue(value) || !pattern.test(value)) fail(name + ' invalid');
 
   return value;
 }
 
 export function hash(value: unknown, name = 'digest'): string {
-  if (typeof value !== 'string' || !DIGEST.test(value)) fail(name + ' invalid');
+  if (!isStringValue(value) || !DIGEST.test(value)) fail(name + ' invalid');
 
   return value;
 }
@@ -208,7 +208,7 @@ export function strings(
     entries.length > maximum ||
     !entries.every(
       (item): item is string =>
-        typeof item === 'string' &&
+        isStringValue(item) &&
         item.trim().length > 0 &&
         item.length <= itemMaximum &&
         !/[\r\n]/.test(item) &&
@@ -229,7 +229,7 @@ export function enumValue<T extends string>(
   name: string,
   errorCode = 'GAP-RESEARCH-DECISION-001',
 ): T {
-  const matched = typeof value === 'string' ? allowed.find((candidate) => candidate === value) : undefined;
+  const matched = isStringValue(value) ? allowed.find((candidate) => candidate === value) : undefined;
 
   if (matched === undefined) fail(name + ' invalid', errorCode);
 
@@ -423,7 +423,7 @@ export function validateActivationUse(input: unknown): ActivationUse {
 
   const schemaReference: ActivationUseSchemaReference = {};
 
-  if (typeof value.$schema === 'string') schemaReference.$schema = value.$schema;
+  if (isStringValue(value.$schema)) schemaReference.$schema = value.$schema;
 
   return {
     ...schemaReference,
@@ -471,7 +471,7 @@ export function validateObservedBinding(value: unknown): ObservedResearchBinding
     Number(binding.maintenance_generation) < 0 ||
     !Number.isSafeInteger(binding.lease_generation) ||
     Number(binding.lease_generation) < 1 ||
-    typeof issueIdValue !== 'string' ||
+    !isStringValue(issueIdValue) ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(issueIdValue)
   )
     fail('observed binding is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
@@ -775,7 +775,7 @@ export function registerHostStateStoreInstance(value: object): void {
 }
 
 export function isRegisteredHostStateStore(value: unknown): value is HostStateStore {
-  return typeof value === 'object' && value !== null && hostStateStoreRegistry.has(value);
+  return isObjectValue(value) && value !== null && hostStateStoreRegistry.has(value);
 }
 
 const SOURCE_ID = /^[a-z0-9][a-z0-9._:-]{0,127}$/;
@@ -1068,7 +1068,7 @@ export interface DecisionValidationContext {
 }
 
 export function requiredResearchRoot(options: ResearchDecisionRecordOptions): string {
-  if (!(typeof options.root === 'string' && path.isAbsolute(options.root)))
+  if (!(isStringValue(options.root) && path.isAbsolute(options.root)))
     fail('research record root must be an absolute path', 'GAP-RESEARCH-ROOT-001');
 
   return path.resolve(options.root);
@@ -1134,7 +1134,7 @@ export function safeSegment(value: unknown, name: string): string {
 }
 
 export function rawSha256(value: string | Buffer): string {
-  const bytes = typeof value === 'string' ? Buffer.from(value, 'utf8') : value;
+  const bytes = isStringValue(value) ? Buffer.from(value, 'utf8') : value;
 
   return createHash('sha256').update(bytes).digest('hex');
 }
@@ -1171,9 +1171,7 @@ function missingFile(relative: string): NodeJS.ErrnoException {
 
 export function hasErrorCode(error: unknown, code: string): boolean {
   return (
-    ((typeof error === 'object' && error !== null) || typeof error === 'function') &&
-    'code' in error &&
-    error.code === code
+    ((isObjectValue(error) && error !== null) || typeof error === 'function') && 'code' in error && error.code === code
   );
 }
 
@@ -1352,7 +1350,7 @@ function parseExternalValidation(external: unknown) {
     fail('external_validation.live_check is required', 'GAP-RESEARCH-DECISION-SCHEMA-001');
   const requiredValue: unknown = value.required;
 
-  if (typeof requiredValue !== 'boolean') fail('external_validation bounds invalid');
+  if (!isBooleanValue(requiredValue)) fail('external_validation bounds invalid');
   assertExternalCountBound(value.source_count);
   assertExternalCountBound(value.minimum_sources);
   const status = enumValue(value.status, EXTERNAL_STATUSES, 'external_validation.status');
@@ -1367,7 +1365,7 @@ function parseExternalValidation(external: unknown) {
     status,
     ...(liveCheckValue === null
       ? { live_check: null }
-      : typeof liveCheckValue === 'boolean'
+      : isBooleanValue(liveCheckValue)
         ? { live_check: liveCheckValue }
         : {}),
   };
@@ -1766,7 +1764,7 @@ export function validateResult(
     uniqueIdentifier(uncertaintyIds, uncertaintyId, 'uncertainties contain duplicate uncertainty_id');
     text(uncertainty.statement, 'uncertainty statement', 4096);
 
-    if (typeof uncertainty.material !== 'boolean') fail('uncertainty material invalid');
+    if (!isBooleanValue(uncertainty.material)) fail('uncertainty material invalid');
   });
 
   if (!Array.isArray(value.conflicts) || value.conflicts.length > 64) fail('conflicts invalid');
@@ -1865,7 +1863,7 @@ export function validateSynthesis(
     uniqueIdentifier(uncertaintyIds, uncertaintyId, 'synthesis uncertainties contain duplicate uncertainty_id');
     text(uncertainty.statement, 'synthesis uncertainty statement', 4096);
 
-    if (typeof uncertainty.material !== 'boolean') fail('synthesis uncertainty material invalid');
+    if (!isBooleanValue(uncertainty.material)) fail('synthesis uncertainty material invalid');
   });
 
   if (!Array.isArray(value.conflicts) || value.conflicts.length > 64) fail('synthesis conflicts invalid');
@@ -2064,9 +2062,9 @@ function activationTriggers(input: ActivationContextInput): readonly string[] {
     );
   }
 
-  const inferred = typeof input.intent === 'string' && KNOWN_TRIGGERS.has(input.intent) ? [input.intent] : [];
+  const inferred = isStringValue(input.intent) && KNOWN_TRIGGERS.has(input.intent) ? [input.intent] : [];
 
-  if (input.closeout !== undefined && typeof input.closeout !== 'boolean')
+  if (input.closeout !== undefined && !isBooleanValue(input.closeout))
     fail('activation closeout invalid', 'GAP-INSTRUCTION-CONTEXT-001');
 
   if (input.closeout === true) inferred.push('closeout');
@@ -2075,16 +2073,16 @@ function activationTriggers(input: ActivationContextInput): readonly string[] {
 }
 
 export function scalarText(value: unknown): string | null {
-  if (typeof value === 'string') return value;
+  if (isStringValue(value)) return value;
 
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (isNumberValue(value) || isBooleanValue(value)) return String(value);
 
   return null;
 }
 
 function contextSafeText(value: unknown, name: string, maximum = 2048): string {
   if (
-    typeof value !== 'string' ||
+    !isStringValue(value) ||
     !value.trim() ||
     value.length > maximum ||
     /[\r\n]|(?:password|secret|token|apikey|authorization|bearer)/i.test(value)
@@ -2103,7 +2101,7 @@ function contextString(
     const raw = input[key];
 
     if (raw !== undefined) {
-      if (typeof raw !== 'string') fail('activation ' + key + ' must be a string', 'GAP-INSTRUCTION-CONTEXT-001');
+      if (!isStringValue(raw)) fail('activation ' + key + ' must be a string', 'GAP-INSTRUCTION-CONTEXT-001');
 
       return contextSafeText(raw, 'activation ' + key);
     }
@@ -2120,7 +2118,7 @@ function sanitizeSourceBindings(value: unknown): Readonly<Record<string, string 
       .filter(
         ([key, item]) =>
           /^(br|sr|ac|gap|source|record|scope|work|revision|digest|pointer|id)/i.test(key) &&
-          (typeof item === 'string' || Array.isArray(item)),
+          (isStringValue(item) || Array.isArray(item)),
       )
       .map(([key, item]) => [
         key,
@@ -2313,7 +2311,7 @@ function cacheRead(root: string, relative: string): ActivationCache | null {
       'created_at',
     ]);
 
-    const cacheCreatedAt = typeof value.created_at === 'string' ? rfc3339TimestampMilliseconds(value.created_at) : null;
+    const cacheCreatedAt = isStringValue(value.created_at) ? rfc3339TimestampMilliseconds(value.created_at) : null;
     const sourceDigestKeys = new Set(['instruction_id', 'source_sha256']);
     const instructionIds = value.instruction_ids;
     const sourceDigests = value.source_digests;
@@ -2324,7 +2322,7 @@ function cacheRead(root: string, relative: string): ActivationCache | null {
       Array.from({ length: instructionIds.length }, (_, index) => index).every((index) =>
         Object.hasOwn(instructionIds, index),
       ) &&
-      instructionIds.every((item) => typeof item === 'string' && RESULT_ID.test(item));
+      instructionIds.every((item) => isStringValue(item) && RESULT_ID.test(item));
 
     const validSourceDigests =
       Array.isArray(sourceDigests) &&
@@ -2337,22 +2335,22 @@ function cacheRead(root: string, relative: string): ActivationCache | null {
           isPlainRecord(item) &&
           Object.keys(item).length === sourceDigestKeys.size &&
           Object.keys(item).every((key) => sourceDigestKeys.has(key)) &&
-          typeof item.instruction_id === 'string' &&
+          isStringValue(item.instruction_id) &&
           RESULT_ID.test(item.instruction_id) &&
-          typeof item.source_sha256 === 'string' &&
+          isStringValue(item.source_sha256) &&
           DIGEST.test(item.source_sha256),
       );
 
     const valid =
       value.schema === 'InstructionActivationCache/v1' &&
       Object.keys(value).every((key) => cacheKeys.has(key)) &&
-      typeof value.cache_key === 'string' &&
+      isStringValue(value.cache_key) &&
       DIGEST.test(value.cache_key) &&
-      typeof value.registry_digest === 'string' &&
+      isStringValue(value.registry_digest) &&
       DIGEST.test(value.registry_digest) &&
       Number.isInteger(value.registry_revision) &&
       Number(value.registry_revision) >= 1 &&
-      typeof value.context_digest === 'string' &&
+      isStringValue(value.context_digest) &&
       DIGEST.test(value.context_digest) &&
       validInstructionIds &&
       validSourceDigests &&
@@ -2365,17 +2363,17 @@ function cacheRead(root: string, relative: string): ActivationCache | null {
 
     return {
       schema: 'InstructionActivationCache/v1',
-      cache_key: typeof value.cache_key === 'string' ? value.cache_key : '',
-      registry_digest: typeof value.registry_digest === 'string' ? value.registry_digest : '',
+      cache_key: isStringValue(value.cache_key) ? value.cache_key : '',
+      registry_digest: isStringValue(value.registry_digest) ? value.registry_digest : '',
       registry_revision: Number(value.registry_revision),
-      context_digest: typeof value.context_digest === 'string' ? value.context_digest : '',
-      instruction_ids: instructionIdValues.filter((item): item is string => typeof item === 'string'),
+      context_digest: isStringValue(value.context_digest) ? value.context_digest : '',
+      instruction_ids: instructionIdValues.filter((item): item is string => isStringValue(item)),
       source_digests: sourceDigestValues.flatMap((item) =>
-        isPlainRecord(item) && typeof item.instruction_id === 'string' && typeof item.source_sha256 === 'string'
+        isPlainRecord(item) && isStringValue(item.instruction_id) && isStringValue(item.source_sha256)
           ? [{ instruction_id: item.instruction_id, source_sha256: item.source_sha256 }]
           : [],
       ),
-      created_at: typeof value.created_at === 'string' ? value.created_at : '',
+      created_at: isStringValue(value.created_at) ? value.created_at : '',
     };
   } catch (error) {
     if (hasErrorCode(error, 'ENOENT') || error instanceof SyntaxError) return null;

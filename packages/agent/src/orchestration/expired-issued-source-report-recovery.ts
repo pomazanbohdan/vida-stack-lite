@@ -10,6 +10,7 @@ import { parseScopedSourceSnapshot, type ScopedSourceSnapshot } from './scoped-s
 import { parseSessionBridgeObservation, type SessionBridgeObservation } from './mastra-session-bridge-contract.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { expiredLeaseCompletedReportReason } from './mastra-session-ledger.js';
+import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 export { expiredLeaseCompletedReportReason };
 
@@ -120,7 +121,7 @@ function exactEnvelope(value: unknown, keys: readonly string[], label: string) {
   const actualKeys = Reflect.ownKeys(value);
   requireRecovery(
     actualKeys.length === keys.length &&
-      actualKeys.every((key) => typeof key === 'string' && keys.some((expected) => expected === key)),
+      actualKeys.every((key) => isStringValue(key) && keys.some((expected) => expected === key)),
     `${label} fields differ`,
   );
   const fields: Record<string, unknown> = { __proto__: null };
@@ -141,14 +142,14 @@ function exactEnvelope(value: unknown, keys: readonly string[], label: string) {
 }
 
 function parseHash(value: unknown, label: string): string {
-  requireRecovery(typeof value === 'string' && hashPattern.test(value), `${label} is invalid`);
+  requireRecovery(isStringValue(value) && hashPattern.test(value), `${label} is invalid`);
 
   return value;
 }
 
 function parseText(value: unknown, label: string, maximum = 4096): string {
   requireRecovery(
-    typeof value === 'string' &&
+    isStringValue(value) &&
       value.length > 0 &&
       value.length <= maximum &&
       value.trim() === value &&
@@ -160,7 +161,7 @@ function parseText(value: unknown, label: string, maximum = 4096): string {
 }
 
 function parseInteger(value: unknown, label: string, minimum: number): number {
-  requireRecovery(typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum, `${label} is invalid`);
+  requireRecovery(isNumberValue(value) && Number.isSafeInteger(value) && value >= minimum, `${label} is invalid`);
 
   return value;
 }
@@ -203,7 +204,7 @@ function parseSourcePaths(value: unknown): readonly string[] {
 
   for (const entry of pathsInput) {
     requireRecovery(
-      typeof entry === 'string' &&
+      isStringValue(entry) &&
         entry.length > 0 &&
         entry.length <= 512 &&
         !entry.includes('\\') &&

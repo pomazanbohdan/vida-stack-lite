@@ -16,6 +16,7 @@ import type { AgentRuntimeConfig } from './runtime-config.js';
 import { readRepositoryTextImage, type SafeRepositoryAccess } from './safe-repository-access.js';
 import { validateProjectInitializationReceipt } from './project-initialization-record.js';
 import { runtimeConfigDigest } from './runtime-config.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 const instructionRoot = 'docs/agent-instructions';
 const label = 'VIDA project upgrade artifacts';
@@ -182,7 +183,7 @@ function preparedPolicy(config: AgentRuntimeConfig, dependencies: readonly Proje
     excluded_roots: policyExclusions(policy),
   };
 
-  if (typeof policy.changelog_path === 'string')
+  if (isStringValue(policy.changelog_path))
     Object.assign(preparedPolicyInput, { changelog_path: policyPath(policy.changelog_path) });
 
   const after = validateDocumentationPolicy(preparedPolicyInput, INITIALIZED_PROJECT_PATHS.documentationPolicy);

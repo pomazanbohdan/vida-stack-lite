@@ -11,6 +11,7 @@ import type {
   ExecutionLevel,
   QualifiedComponentRef,
 } from './execution-catalog.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 type RouteTier = 'explicit' | 'product_kind' | 'product_default' | 'global_kind' | 'global_default';
 
@@ -126,8 +127,7 @@ function assertKnownRoutingFields(input: ValidatedRoutingInput): void {
 
 function assertRoutingWorkIdentity(input: ValidatedRoutingInput): void {
   if (
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- runtime input reaches this boundary unparsed; restore pre-migration fail-closed checks
-    typeof input.work_id !== 'string' ||
+    !isStringValue(input.work_id) ||
     input.work_id.length === 0 ||
     !Number.isSafeInteger(input.attempt) ||
     Number(input.attempt) < 1
@@ -139,8 +139,7 @@ function assertProjectIds(value: readonly string[]): void {
   if (
     !Array.isArray(value) ||
     value.length === 0 ||
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- runtime input reaches this boundary unparsed; restore pre-migration fail-closed checks
-    value.some((id) => typeof id !== 'string') ||
+    value.some((id) => !isStringValue(id)) ||
     new Set(value).size !== value.length
   )
     refuse('Admitted project ids must be nonempty and unique.');
@@ -149,8 +148,7 @@ function assertProjectIds(value: readonly string[]): void {
 function assertRequestedRoute(input: ValidatedRoutingInput): void {
   if (
     input.requested_route_id !== undefined &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- runtime input reaches this boundary unparsed; restore pre-migration fail-closed checks
-    (typeof input.requested_route_id !== 'string' || input.requested_route_id.length === 0)
+    (!isStringValue(input.requested_route_id) || input.requested_route_id.length === 0)
   )
     refuse('Requested route id is invalid.');
 }
@@ -167,8 +165,7 @@ function assertIntent(input: ValidatedRoutingInput): void {
 function assertStringMetadata(input: ValidatedRoutingInput, key: 'risk_flags' | 'labels'): void {
   const list = input[key];
 
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- runtime input reaches this boundary unparsed; restore pre-migration fail-closed checks
-  if (list !== undefined && (!Array.isArray(list) || list.some((item) => typeof item !== 'string')))
+  if (list !== undefined && (!Array.isArray(list) || list.some((item) => !isStringValue(item))))
     refuse('Routing work metadata is invalid.');
 }
 
@@ -177,8 +174,7 @@ function assertRoutingInput(value: ValidatedRoutingInput): asserts value is Vali
   assertKnownRoutingFields(value);
   assertRoutingWorkIdentity(value);
 
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- runtime input reaches this boundary unparsed; restore pre-migration fail-closed checks
-  if (typeof value.canonical_kind !== 'string' || value.canonical_kind.length === 0)
+  if (!isStringValue(value.canonical_kind) || value.canonical_kind.length === 0)
     refuse('Canonical work kind is invalid.');
   assertProjectIds(value.project_ids);
   assertRequestedRoute(value);
@@ -197,8 +193,7 @@ function catalogProjectIds(catalog: ExecutionCatalog): Set<string> {
     if (!isPlainRecord(row)) refuse('Catalog product must be a plain object.');
     const id = row.project_id;
 
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- schema-validated snapshot rows are mirrored loosely for contract-test comparison; the guard preserves the fail-closed throw policy against runtime violations
-    if (typeof id !== 'string') refuse('Routing catalog contains an invalid product identity.');
+    if (!isStringValue(id)) refuse('Routing catalog contains an invalid product identity.');
     values.add(id);
   }
 

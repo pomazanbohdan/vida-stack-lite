@@ -11,6 +11,7 @@ import { selectWorkflow, type AgentRuntimeConfig, type WorkItemSelection } from 
 import type { LifecycleState } from '../lifecycle/lifecycle-state.js';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 /**
  * Typed boundary for the intake payload inspection gates decoded by
@@ -328,21 +329,19 @@ export function assertConfiguredFrontierRepairOriginalIntakeItem(value: unknown)
   risk_flags: string[];
   labels: string[];
 } {
-  // oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-unknown-parameters -- verbatim typeof conjuncts migrated byte-exact from the legacy assertIntakeItem helper (B-E18ab): the same typeof conditions in the same positions as the legacy conjunction.
   requireIntakeBoundaryState(
     isPlainRecord(value) &&
-      typeof value.schema === 'string' &&
-      typeof value.id === 'string' &&
-      typeof value.canonical_kind === 'string' &&
-      typeof value.intent === 'string' &&
-      typeof value.project_id === 'string' &&
+      isStringValue(value.schema) &&
+      isStringValue(value.id) &&
+      isStringValue(value.canonical_kind) &&
+      isStringValue(value.intent) &&
+      isStringValue(value.project_id) &&
       Array.isArray(value.risk_flags) &&
-      value.risk_flags.every((flag: unknown) => typeof flag === 'string') &&
+      value.risk_flags.every((flag: unknown) => isStringValue(flag)) &&
       Array.isArray(value.labels) &&
-      value.labels.every((label: unknown) => typeof label === 'string'),
+      value.labels.every((label: unknown) => isStringValue(label)),
     'configured-frontier repair original task or attribution differs',
   );
-  // oxlint-enable anti-slop/no-runtime-typeof, anti-slop/no-unknown-parameters
 }
 
 /**
@@ -378,7 +377,6 @@ export function assertConfiguredFrontierRepairOriginalTaskOrAttribution(
   projectIds: readonly string[],
   workItemDigest: string,
 ): void {
-  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim typeof conjunct migrated byte-exact from the legacy twelve-conjunction gate (B-E18ac): the same typeof condition in the same position as the legacy conjunction.
   requireIntakeBoundaryState(
     intake !== null &&
       isPlainRecord(itemValue) &&
@@ -387,14 +385,13 @@ export function assertConfiguredFrontierRepairOriginalTaskOrAttribution(
       intake.native_session_handle === nativeSessionHandle &&
       intake.risk === risk &&
       itemValue.id === workId &&
-      typeof itemValue.project_id === 'string' &&
+      isStringValue(itemValue.project_id) &&
       projectIds.includes(itemValue.project_id) &&
       canonicalJsonDigest(itemValue) === workItemDigest &&
       Array.isArray(itemValue.risk_flags) &&
       Array.isArray(itemValue.labels),
     'configured-frontier repair original task or attribution differs',
   );
-  // oxlint-enable anti-slop/no-runtime-typeof
 }
 
 /**
@@ -542,9 +539,7 @@ export function deriveHistoricalCorrectiveTransitionIntakePaths(bytes: Buffer): 
     if (!Array.isArray(runtimeCodePaths))
       throw new Error('transition intake record content differs from the admitted work intake');
     const entries: readonly unknown[] = runtimeCodePaths;
-    // oxlint-disable anti-slop/no-runtime-typeof -- verbatim typeof conjunct migrated byte-exact from the legacy entries filter (B-E18ak): the same typeof condition in the same position as the legacy filter.
-    const paths = entries.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0);
-    // oxlint-enable anti-slop/no-runtime-typeof
+    const paths = entries.filter((entry): entry is string => isStringValue(entry) && entry.length > 0);
 
     if (paths.length === 0 || paths.length !== entries.length)
       throw new Error('transition intake record content differs from the admitted work intake');
@@ -628,16 +623,15 @@ export function readAdmittedSessionIntakeForWork(
   const nativeSessionHandle: unknown = parsedIntake.native_session_handle;
   const runtimeCodePathsValue: unknown = parsedIntake.runtime_code_paths;
 
-  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim typeof conjuncts migrated byte-exact from the legacy admitted session intake identity gate (B-E18al): the same typeof conditions in the same positions as the legacy gate.
   // oxlint-disable anti-slop/no-unknown-parameters -- verbatim legacy dictionary contract: the legacy identity gate's entry callback parameter is the unknown-typed entry the verbatim per-entry path-segment conjunction reads (B-E18al byte-exact scope).
   requireIntakeBoundaryExecution(
     canonicalJsonDigest(workItem) === work.binding.work_item_digest &&
-      typeof nativeSessionHandle === 'string' &&
+      isStringValue(nativeSessionHandle) &&
       nativeSessionHandle.length > 0 &&
       Array.isArray(runtimeCodePathsValue) &&
       runtimeCodePathsValue.every(
         (entry: unknown) =>
-          typeof entry === 'string' &&
+          isStringValue(entry) &&
           entry.length > 0 &&
           !entry.includes('\\') &&
           !entry.startsWith('/') &&
@@ -645,15 +639,12 @@ export function readAdmittedSessionIntakeForWork(
       ),
     'admitted local session intake identity or protected runtime path inventory differs',
   );
-  // oxlint-enable anti-slop/no-runtime-typeof
   // oxlint-enable anti-slop/no-unknown-parameters
   const runtimeCodePaths: string[] = [];
 
   for (const entry of runtimeCodePathsValue) {
-    // oxlint-disable anti-slop/no-runtime-typeof -- verbatim typeof conjunct migrated byte-exact from the legacy admitted session intake build-loop per-entry guard (B-E18al): the same typeof condition in the same position as the legacy guard.
-    if (typeof entry !== 'string')
+    if (!isStringValue(entry))
       throw new Error('admitted local session intake identity or protected runtime path inventory differs');
-    // oxlint-enable anti-slop/no-runtime-typeof
     runtimeCodePaths.push(entry);
   }
 
@@ -694,13 +685,11 @@ function retainedWorkItemKind(value: unknown): WorkItemSelection['kind'] | undef
 }
 
 function isRetainedWorkItemIntent(value: unknown): value is WorkItemSelection['intent'] {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim typeof conjunct migrated byte-exact from the legacy retained-intent helper (B-E18am): the same typeof condition in the same position as the legacy helper.
-  return typeof value === 'string' && Object.hasOwn(retainedWorkItemIntents, value);
+  return isStringValue(value) && Object.hasOwn(retainedWorkItemIntents, value);
 }
 
 function stringArray(value: unknown): value is string[] {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim typeof conjunct migrated byte-exact from the legacy string-array helper (B-E18am): the same typeof condition in the same position as the legacy helper.
-  return unknownArray(value) && value.every((entry) => typeof entry === 'string');
+  return unknownArray(value) && value.every((entry) => isStringValue(entry));
 }
 
 /**
@@ -796,7 +785,6 @@ export function readRetainedUnissuedOriginalIntakeSelection(
     riskFlags = itemRecord && stringArray(itemRecord.risk_flags) ? itemRecord.risk_flags : undefined,
     labels = itemRecord && stringArray(itemRecord.labels) ? itemRecord.labels : undefined;
 
-  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim typeof conjunct migrated byte-exact from the legacy thirteen-conjunction selection-source gate (B-E18am): the same typeof condition in the same position as the legacy conjunction.
   requireSessionEngineIntakeBoundary(
     unknownRecord(intake) &&
       intake.schema === 'VidaLocalSessionIntake/v1' &&
@@ -806,14 +794,13 @@ export function readRetainedUnissuedOriginalIntakeSelection(
       itemRecord.id === work.binding.lifecycle_work_id &&
       kind !== undefined &&
       intent !== undefined &&
-      typeof itemRecord.project_id === 'string' &&
+      isStringValue(itemRecord.project_id) &&
       riskFlags !== undefined &&
       labels !== undefined &&
       work.binding.project_ids.includes(itemRecord.project_id) &&
       canonicalJsonDigest(item) === work.binding.work_item_digest,
     'retained unissued original selection source differs',
   );
-  // oxlint-enable anti-slop/no-runtime-typeof
 
   const oldSelection: WorkItemSelection = {
     team: work.binding.team_id,

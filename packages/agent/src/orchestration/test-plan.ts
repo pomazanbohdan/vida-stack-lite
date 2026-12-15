@@ -4,6 +4,7 @@ import schema from '../../schemas/test-plan.v1.schema.json' with { type: 'json' 
 import { isPlainRecord } from '../contracts/canonical-json-core.js';
 import { freezeJsonValue } from '../contracts/public-ingress.js';
 import { RuntimeConfigError } from '../config/runtime-config.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 export interface TestPlanBinding {
   readonly work_id: string;
@@ -49,12 +50,7 @@ function assertNamedScenarios(value: TestPlan, binding: TestPlanBinding): void {
   const seen = new Set<string>();
 
   for (const rowValue of rows) {
-    if (
-      !isPlainRecord(rowValue) ||
-      typeof rowValue.id !== 'string' ||
-      !allowed.has(rowValue.id) ||
-      seen.has(rowValue.id)
-    )
+    if (!isPlainRecord(rowValue) || !isStringValue(rowValue.id) || !allowed.has(rowValue.id) || seen.has(rowValue.id))
       refuse('TestPlan scenario is unknown or duplicated.');
     seen.add(rowValue.id);
   }

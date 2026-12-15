@@ -27,6 +27,7 @@ import { resolveTaskSourceFileRoot, type TaskSourceBinding } from './task-source
 import { validateConfiguredFrontierReceiptStructure } from './delivered-work-continuation-repair.js';
 import { validateInitialSourceContinuationLineage } from './admitted-development-packet.js';
 import { validateCompletedSourceReportRecoveryCurrentWorkJoin } from './completed-source-report-recovery.js';
+import { isObjectValue } from '../contracts/predicate-primitives.js';
 
 // Admitted session intake reader: definition moved verbatim to the intake
 // payload boundary (B-E18al) so the migrated gates live with the intake
@@ -434,7 +435,7 @@ async function openSessionExecution(
       },
       validateWorkflowAssignmentResult: (_invocation, result) => {
         requireExecution(
-          result !== null && typeof result === 'object' && 'status' in result && result.status === 'reported_complete',
+          result !== null && isObjectValue(result) && 'status' in result && result.status === 'reported_complete',
           'native session result is not a successful observation',
         );
 

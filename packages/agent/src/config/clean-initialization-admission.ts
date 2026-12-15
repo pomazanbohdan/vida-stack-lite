@@ -25,6 +25,7 @@ import {
   withExclusiveStorageInitConfigAdmission,
   type JoinedInitConfigAdmissionProof,
 } from './storage-read-admission.js';
+import { isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 const label = 'Clean initialization Host admission';
 
@@ -77,26 +78,26 @@ const capabilities = new WeakMap<object, CapabilityState>();
 
 function isMaintenanceFenceBinding(value: unknown): value is MaintenanceFenceBinding {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     !Array.isArray(value) &&
     'schema' in value &&
     value.schema === 'MaintenanceFenceBinding/v1' &&
     'project_ids' in value &&
     Array.isArray(value.project_ids) &&
-    value.project_ids.every((projectId) => typeof projectId === 'string') &&
+    value.project_ids.every((projectId) => isStringValue(projectId)) &&
     'operation_id' in value &&
-    typeof value.operation_id === 'string' &&
+    isStringValue(value.operation_id) &&
     'manifest_digest' in value &&
-    typeof value.manifest_digest === 'string' &&
+    isStringValue(value.manifest_digest) &&
     'request_digest' in value &&
-    typeof value.request_digest === 'string' &&
+    isStringValue(value.request_digest) &&
     'bindings_digest' in value &&
-    typeof value.bindings_digest === 'string' &&
+    isStringValue(value.bindings_digest) &&
     'closure_digest' in value &&
-    typeof value.closure_digest === 'string' &&
+    isStringValue(value.closure_digest) &&
     'bundle_digest' in value &&
-    typeof value.bundle_digest === 'string'
+    isStringValue(value.bundle_digest)
   );
 }
 
@@ -117,7 +118,7 @@ function observeHostPathIdentity(access: ReturnType<typeof requireSafeRepository
 function validateRequest<T>(request: HostAdmissionRequest<T>) {
   let input = Object.freeze({ ...request });
   requireAdmission(
-    typeof input.repositoryRoot === 'string' &&
+    isStringValue(input.repositoryRoot) &&
       input.repositoryRoot.length > 0 &&
       path.resolve(input.repositoryRoot) === input.repositoryRoot,
     'repository root must be canonical',

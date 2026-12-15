@@ -20,6 +20,7 @@ import {
   type InitialWorkspaceDatabaseImage,
   type WorkspaceBootstrapBinding,
 } from './project-upgrade-existing-storage.js';
+import { isBooleanValue, isObjectValue } from '../contracts/predicate-primitives.js';
 
 const label = 'VIDA upgrade storage';
 const byteLimit = 8 * 1024 * 1024;
@@ -60,7 +61,7 @@ function initializeBootstrapSentinel(database: Database, binding: WorkspaceBoots
 }
 
 function isValidatedImage(value: unknown): value is InitialWorkspaceDatabaseImage {
-  return value !== null && typeof value === 'object' && validatedImages.has(value);
+  return value !== null && isObjectValue(value) && validatedImages.has(value);
 }
 
 /** Exact data retained by the journal; its binding does not grant maintenance authority. */
@@ -113,7 +114,7 @@ export function assertFreshWorkspaceDatabaseSchema(
   maintenance: boolean,
 ): void {
   const image = validateInitialWorkspaceDatabaseImage(value);
-  requireStorage(typeof maintenance === 'boolean', 'explicit maintenance row disposition required');
+  requireStorage(isBooleanValue(maintenance), 'explicit maintenance row disposition required');
   requireStorage(
     canonicalJson(databaseSchema(database)) === canonicalJson(image.database_schema),
     'fresh workspace schema closure differs',

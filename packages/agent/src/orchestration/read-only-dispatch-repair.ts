@@ -20,6 +20,7 @@ import type { CoordinationLedger } from '../contracts/envelopes.js';
 import type { MastraSessionLedgerState, MastraLedgerItem } from './persistent-session-handoff.js';
 import type { SessionBridgeRequest } from './mastra-session-bridge.js';
 import path from 'node:path';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 export interface ActivationEvidence {
   readonly use: ActivationUse;
@@ -81,7 +82,7 @@ const workIdentifier = /^[a-z0-9][a-z0-9-]{0,127}$/;
 const hash = /^[a-f0-9]{64}$/;
 
 function isBoundedDispatchIdentity(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0 && value.length <= 256;
+  return isStringValue(value) && value.length > 0 && value.length <= 256;
 }
 
 function configuredValue<T>(values: Record<string, T>, key: string | undefined): T | undefined {
@@ -102,7 +103,7 @@ function isSortedUniqueProjectIds(value: unknown): value is string[] {
   let previous;
 
   for (const id of value) {
-    if (typeof id !== 'string' || (previous !== undefined && previous >= id)) return false;
+    if (!isStringValue(id) || (previous !== undefined && previous >= id)) return false;
     previous = id;
   }
 
@@ -221,10 +222,10 @@ export function buildReadOnlyDispatchRepairPlan({
       hash.test(actionId) &&
       isBoundedDispatchIdentity(issueId) &&
       isBoundedDispatchIdentity(nativeHandle) &&
-      typeof actor === 'string' &&
+      isStringValue(actor) &&
       actor.trim() === actor &&
       actor.length > 0 &&
-      typeof timestamp === 'string' &&
+      isStringValue(timestamp) &&
       !Number.isNaN(Date.parse(timestamp)),
     'repair request invalid',
   );

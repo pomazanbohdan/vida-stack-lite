@@ -16,6 +16,7 @@ import {
   type AgentRuntimeConfig,
   type PathProfileOverride,
 } from './runtime-config.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 const managedRoots = [
   ['.agent/work', INITIALIZED_PROJECT_PATHS.work],
@@ -86,7 +87,7 @@ function migratedProfile<T extends PathProfileOverride>(profile: T): T {
   for (const key of Object.keys(profile).filter(isManagedProfileKey)) {
     const value: unknown = profile[key];
 
-    if (typeof value === 'string')
+    if (isStringValue(value))
       Object.defineProperty(result, key, {
         value: migratedPath(value),
         enumerable: true,

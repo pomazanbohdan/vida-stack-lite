@@ -19,6 +19,7 @@ import {
   validateRuntimeConfig,
   type AgentRuntimeConfig,
 } from './runtime-config.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 const COMPONENT_REFERENCES = Object.freeze({ agents: 'agents.yaml', flows: 'flows.yaml' });
 
@@ -87,7 +88,7 @@ export function projectConfigurationInputDigest(inputs: unknown): string {
   for (const key of COMPONENT_KEYS) {
     const raw = sources[key];
 
-    if (typeof raw !== 'string') throw new RuntimeConfigError('Project configuration input must be UTF-8 text.');
+    if (!isStringValue(raw)) throw new RuntimeConfigError('Project configuration input must be UTF-8 text.');
     const size = Buffer.byteLength(raw, 'utf8');
     bytes += size;
 
@@ -172,7 +173,7 @@ export function composeProjectConfigurationInputs(
     throw new RuntimeConfigError('Project configuration requires exactly project, agents and flows text inputs.');
   const { project, agents, flows } = sources;
 
-  if (typeof project !== 'string' || typeof agents !== 'string' || typeof flows !== 'string')
+  if (!isStringValue(project) || !isStringValue(agents) || !isStringValue(flows))
     throw new RuntimeConfigError('Project configuration input must be UTF-8 text.');
   const captured = Object.freeze({ project, agents, flows });
 

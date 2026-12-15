@@ -6,6 +6,7 @@ import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js
 import type { HostStateSnapshot, WorkIdentity } from '../host-state-types.js';
 import type { HostStateStore } from '../host-state.js';
 import { expectedJavascriptFiles } from '../../tooling/maintained-source-inventory.js';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 type SourceReader = Pick<SafeRepositoryAccess, 'fileExists' | 'readBytes' | 'readStableBytes'>;
 
@@ -125,7 +126,7 @@ function validPersistedScopeText(value: string): boolean {
 
 function validPersistedScopePath(value: unknown, prior: string | undefined): value is string {
   return (
-    typeof value === 'string' &&
+    isStringValue(value) &&
     validPersistedScopeText(value) &&
     value.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..') &&
     (prior === undefined || prior < value)
@@ -133,7 +134,7 @@ function validPersistedScopePath(value: unknown, prior: string | undefined): val
 }
 
 function validPersistedScopeBytes(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  return isNumberValue(value) && Number.isSafeInteger(value) && value >= 0;
 }
 
 function isAbsentPersistedScopeEntry(value: Record<string, unknown>): boolean {
@@ -149,7 +150,7 @@ function parsePersistedScopeEntry(value: unknown, prior: string | undefined): Sc
   if (value.exists === true) {
     if (
       !validPersistedScopeBytes(value.bytes) ||
-      typeof value.sha256 !== 'string' ||
+      !isStringValue(value.sha256) ||
       !persistedScopeDigestPattern.test(value.sha256)
     )
       return null;
@@ -187,7 +188,7 @@ export function parseScopedSourceSnapshot(candidate: unknown): ScopedSourceSnaps
   requireSnapshot(
     candidate.schema === 'ScopedSourceSnapshot/v1' &&
       entries !== null &&
-      typeof candidate.digest === 'string' &&
+      isStringValue(candidate.digest) &&
       persistedScopeDigestPattern.test(candidate.digest) &&
       candidate.digest === canonicalJsonDigest({ schema: candidate.schema, entries }),
     'task source journal scope entries are invalid',
@@ -214,7 +215,7 @@ export interface ScopedSourceChange {
 function hasExactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return (
     value !== null &&
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     !Array.isArray(value) &&
     JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort())
   );
@@ -247,10 +248,10 @@ export function snapshotRuntimeManifestSources(
     const sha256: unknown = input.sha256;
 
     requireSnapshot(
-      typeof path === 'string' &&
+      isStringValue(path) &&
         validPersistedScopeBytes(bytes) &&
         bytes <= MAX_RUNTIME_PACKAGE_RESOURCE_BYTES &&
-        typeof sha256 === 'string' &&
+        isStringValue(sha256) &&
         sourceHash.test(sha256),
       'runtime manifest input shape is invalid',
     );
@@ -286,7 +287,7 @@ export function compareRuntimeEndpointSnapshots(
       hasExactKeys(snapshot, ['schema', 'entries', 'digest']) &&
         snapshot.schema === 'ScopedSourceSnapshot/v1' &&
         Boolean(Array.isArray(snapshot.entries)) &&
-        typeof snapshot.digest === 'string' &&
+        isStringValue(snapshot.digest) &&
         sourceHash.test(snapshot.digest),
       'runtime endpoint shape is invalid',
     );
@@ -297,7 +298,7 @@ export function compareRuntimeEndpointSnapshots(
         if (
           !hasExactKeys(entry, ['path', 'exists', 'bytes', 'sha256']) ||
           entry.path !== paths[index] ||
-          typeof entry.exists !== 'boolean'
+          !isBooleanValue(entry.exists)
         )
           return false;
 
@@ -309,7 +310,7 @@ export function compareRuntimeEndpointSnapshots(
         if (
           !validPersistedScopeBytes(bytes) ||
           bytes > MAX_RUNTIME_PACKAGE_RESOURCE_BYTES ||
-          typeof sha256 !== 'string' ||
+          !isStringValue(sha256) ||
           !sourceHash.test(sha256)
         )
           return false;
@@ -464,7 +465,7 @@ function canonicalPaths(paths: readonly string[]): readonly string[] {
   requireSnapshot(
     result.every(
       (value) =>
-        typeof value === 'string' &&
+        isStringValue(value) &&
         value.length > 0 &&
         value.length <= 512 &&
         !value.includes('\\') &&

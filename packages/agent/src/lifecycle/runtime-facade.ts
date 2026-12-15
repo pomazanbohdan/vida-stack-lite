@@ -7,6 +7,7 @@ import {
 } from '../contracts/canonical-json-core.js';
 import { isRecord } from '../contracts/forward-controller-values.js';
 import { freezeJsonValue } from '../contracts/public-ingress.js';
+import { isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 const assuranceSchema = 'RuntimeAssuranceContext/v1';
 const deltaSchema = 'RuntimeStatusDelta/v1';
@@ -52,7 +53,7 @@ function digest(json: string): string {
 }
 
 function text(value: unknown, name: string): string {
-  if (typeof value !== 'string' || !value.trim()) fail(`${name} missing`);
+  if (!isStringValue(value) || !value.trim()) fail(`${name} missing`);
 
   return value.trim();
 }
@@ -74,7 +75,7 @@ function integerOrNull(value: unknown, name: string, minimum: number): number | 
 function digestOrNull(value: unknown, name: string): string | null {
   if (value === null || value === undefined) return null;
 
-  if (typeof value !== 'string' || !digestPattern.test(value)) fail(`${name} invalid`);
+  if (!isStringValue(value) || !digestPattern.test(value)) fail(`${name} invalid`);
 
   return value;
 }
@@ -173,7 +174,7 @@ function validateDocumentationStatus(value: unknown): void {
 export function buildRuntimeAssuranceContext(
   input: RuntimeAssuranceContextInput = {},
 ): RuntimeAssuranceContext & Pick<RuntimeAssuranceIdentity, 'revision'> {
-  if (!input || typeof input !== 'object') fail('assurance context input required');
+  if (!input || !isObjectValue(input)) fail('assurance context input required');
   validateDocumentationStatus(input.documentation_skill_validation_status);
   const source = identity(input);
   const captured = canonicalJsonImageWithNodeLimit(source, 0, MAX_CANONICAL_NODES);

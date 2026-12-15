@@ -19,6 +19,7 @@ import type {
   StateVersion,
   WorkState,
 } from '../host-state-types.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 export type {
   QualifiedRuntimeCodeContinuationReceipt,
@@ -90,7 +91,7 @@ function exact(value: unknown, keys: readonly string[]): asserts value is Record
   requireContinuation(
     isPlainRecord(value) &&
       Reflect.ownKeys(value).length === keys.length &&
-      Reflect.ownKeys(value).every((key) => typeof key === 'string' && keys.includes(key)),
+      Reflect.ownKeys(value).every((key) => isStringValue(key) && keys.includes(key)),
     'strict envelope differs',
   );
 }
@@ -101,7 +102,7 @@ function version(value: unknown): value is StateVersion {
     Object.keys(value).length === 2 &&
     Number.isSafeInteger(value.revision) &&
     Number(value.revision) > 0 &&
-    typeof value.digest === 'string' &&
+    isStringValue(value.digest) &&
     hash.test(value.digest)
   );
 }
@@ -113,7 +114,7 @@ function paths(value: unknown): value is readonly string[] {
     value.length <= 4096 &&
     value.every(
       (item) =>
-        typeof item === 'string' &&
+        isStringValue(item) &&
         item.length > 0 &&
         item.length <= 2048 &&
         !item.startsWith('/') &&
@@ -153,21 +154,13 @@ function assertQualifiedRuntimeCodeContinuationRequestValue(
   requireContinuation(
     [identity.repository_id, identity.work_id, request.nativeSessionHandle, request.systemUpdateOperationId].every(
       (item) =>
-        typeof item === 'string' &&
-        item.length > 0 &&
-        item.length <= 256 &&
-        item.trim() === item &&
-        !/\p{Cc}/u.test(item),
+        isStringValue(item) && item.length > 0 && item.length <= 256 && item.trim() === item && !/\p{Cc}/u.test(item),
     ) &&
       Array.isArray(projectIds) &&
       projectIds.length > 0 &&
       projectIds.every(
         (item): item is string =>
-          typeof item === 'string' &&
-          item.length > 0 &&
-          item.length <= 256 &&
-          item.trim() === item &&
-          !/\p{Cc}/u.test(item),
+          isStringValue(item) && item.length > 0 && item.length <= 256 && item.trim() === item && !/\p{Cc}/u.test(item),
       ) &&
       same(projectIds, [...new Set(projectIds)].sort(compareIdentifiers)),
     'owner or identity invalid',
@@ -182,7 +175,7 @@ function assertQualifiedRuntimeCodeContinuationRequestValue(
       request.oldManifestDigest,
       request.currentManifestDigest,
       request.nativeSelfAttestationDigest,
-    ].every((item) => typeof item === 'string' && hash.test(item)) &&
+    ].every((item) => isStringValue(item) && hash.test(item)) &&
       request.oldRuntimeCodeDigest !== request.currentRuntimeCodeDigest &&
       paths(request.oldRuntimeCodePaths) &&
       paths(request.currentRuntimeCodePaths),
@@ -197,7 +190,7 @@ function assertQualifiedRuntimeCodeContinuationRequestValue(
       request.systemUpdateRef,
     ].every(
       (item) =>
-        typeof item === 'string' &&
+        isStringValue(item) &&
         item.length > 0 &&
         item.length <= 2048 &&
         !/[\\:\p{Cc}]/u.test(item) &&
@@ -348,7 +341,7 @@ function assertQualifiedRuntimeCodeContinuationReceiptValue(
   requireContinuation(
     receipt.schema === 'QualifiedRuntimeCodeContinuationReceipt/v1' &&
       receipt.request_digest === canonicalJsonDigest(request) &&
-      typeof receipt.protected_work_digest === 'string' &&
+      isStringValue(receipt.protected_work_digest) &&
       hash.test(receipt.protected_work_digest) &&
       version(workVersion) &&
       workVersion.revision === request.expectedWork.revision + 1 &&
@@ -487,7 +480,7 @@ export function validateQualifiedRuntimeCodeContinuationState(
       same(ticket.exclusive_resources, [resource]) &&
       same(ticket.active_resources, [resource]) &&
       ticket.blocked_resources.length === 0 &&
-      typeof ticket.expires_at === 'string' &&
+      isStringValue(ticket.expires_at) &&
       Number.isFinite(Date.parse(ticket.expires_at)) &&
       claims.length === 1 &&
       claims[0]!.thread_id === request.nativeSessionHandle &&
@@ -544,10 +537,7 @@ export async function refreshQualifiedRuntimeCodePreparedPlan({
     before = validateQualifiedRuntimeCodeContinuationRequest(previous.value),
     expected = expectedRequestId;
 
-  requireContinuation(
-    typeof expected === 'string' && /^[a-f0-9]{64}$/.test(expected),
-    'expected prior request ID invalid',
-  );
+  requireContinuation(isStringValue(expected) && /^[a-f0-9]{64}$/.test(expected), 'expected prior request ID invalid');
   requireContinuation(
     Buffer.from(previous.bytes.toString('utf8')).equals(previous.bytes),
     'prepared plan UTF-8 bytes invalid',

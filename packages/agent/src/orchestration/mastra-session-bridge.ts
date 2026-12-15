@@ -61,6 +61,7 @@ import {
   requireBridge,
 } from './mastra-session-bridge-contract.js';
 import type { SessionBridgeObservation, SessionBridgeRequest } from './mastra-session-bridge-contract.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 export {
   sessionBridgeRunId,
@@ -401,7 +402,7 @@ export class MastraSessionBridge {
           effective.currentSourceScope.digest === context.scope_digest &&
           stored.request.targetConfigDigest === runtimeConfigDigest(config) &&
           stored.request.action.request.run_id === stored.prior_work.execution.run_id &&
-          typeof stored.prior_work.execution.run_id === 'string' &&
+          isStringValue(stored.prior_work.execution.run_id) &&
           stored.prior_work.execution.run_id.length > 0 &&
           stored.historical_capture === null &&
           stored.frontier_snapshot !== undefined,

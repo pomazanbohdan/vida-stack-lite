@@ -80,6 +80,7 @@ import {
   type RuntimeTimingOptions,
   type RuntimeTimingSink,
 } from './runtime-timing.js';
+import { isObjectValue, isStringValue } from './contracts/predicate-primitives.js';
 
 const hostBrand: unique symbol = Symbol('candidate-runtime-kernel-host');
 const trustedHosts = new WeakSet<object>();
@@ -191,7 +192,7 @@ export async function prepareWorkflowExecution(
   capability: WorkflowExecutionCapability,
   request: WorkflowPreparationRequest,
 ): Promise<PreparedWorkflowExecution> {
-  const prepare = capability !== null && typeof capability === 'object' ? workflowPreparers.get(capability) : undefined;
+  const prepare = capability !== null && isObjectValue(capability) ? workflowPreparers.get(capability) : undefined;
   requireCondition(prepare !== undefined, 'workflow execution requires an opaque host capability');
   assertCanonicalJsonValue(request, '$');
 
@@ -238,8 +239,7 @@ export async function dispatchWorkflowAssignment(
   capability: WorkflowExecutionCapability,
   request: WorkflowAssignmentRequest,
 ): Promise<CanonicalJsonValue> {
-  const executor =
-    capability !== null && typeof capability === 'object' ? workflowExecutors.get(capability) : undefined;
+  const executor = capability !== null && isObjectValue(capability) ? workflowExecutors.get(capability) : undefined;
 
   requireCondition(executor !== undefined, 'workflow execution requires an opaque host capability');
   assertCanonicalJsonValue(request, '$');
@@ -254,7 +254,7 @@ export async function reserveWorkflowAssignmentForSession(
   request: WorkflowAssignmentRequest,
 ): Promise<WorkflowSessionReservation> {
   const reserve =
-    capability !== null && typeof capability === 'object' ? workflowSessionReservers.get(capability) : undefined;
+    capability !== null && isObjectValue(capability) ? workflowSessionReservers.get(capability) : undefined;
 
   requireCondition(reserve !== undefined, 'workflow session reservation requires an opaque host capability');
   assertCanonicalJsonValue(request, '$');
@@ -269,7 +269,7 @@ export async function completeWorkflowAssignmentForSession(
   observed: unknown,
 ): Promise<void> {
   const complete =
-    capability !== null && typeof capability === 'object' ? workflowSessionCompleters.get(capability) : undefined;
+    capability !== null && isObjectValue(capability) ? workflowSessionCompleters.get(capability) : undefined;
 
   requireCondition(complete !== undefined, 'workflow session completion requires an opaque host capability');
   assertCanonicalJsonValue(reservation, '$');
@@ -282,8 +282,7 @@ export async function retireInterruptedSourceOwnerForSession(
   capability: WorkflowExecutionCapability,
   request: InterruptedSourceRetirementRequest,
 ): Promise<InterruptedSourceRetirementResult> {
-  const retire =
-    capability !== null && typeof capability === 'object' ? workflowSessionRetirers.get(capability) : undefined;
+  const retire = capability !== null && isObjectValue(capability) ? workflowSessionRetirers.get(capability) : undefined;
 
   requireCondition(retire !== undefined, 'interrupted Source retirement requires an opaque host capability');
   assertCanonicalJsonValue(request, '$');
@@ -355,7 +354,7 @@ async function withWorkflowFailureCleanup<T>(
 }
 
 function text(value: unknown, label: string): asserts value is string {
-  requireCondition(typeof value === 'string' && value.trim().length > 0, label + ' is required');
+  requireCondition(isStringValue(value) && value.trim().length > 0, label + ' is required');
 }
 
 export function assertRuntimeConfigUnchanged(config: AgentRuntimeConfig, initialDigest: string): void {
@@ -407,7 +406,7 @@ function requireConfiguredKernelOperation(
 }
 
 function validateHostBindings(bindings: RuntimeKernelHostBindings): string {
-  requireCondition(bindings !== null && typeof bindings === 'object', 'runtime kernel host bindings are required');
+  requireCondition(bindings !== null && isObjectValue(bindings), 'runtime kernel host bindings are required');
   text(bindings.repositoryRoot, 'runtime kernel host repository root');
   const repositoryRoot = requireAbsoluteRepositoryRoot(bindings.repositoryRoot);
   text(bindings.repositoryId, 'runtime kernel host repository id');
@@ -417,7 +416,7 @@ function validateHostBindings(bindings: RuntimeKernelHostBindings): string {
   );
   requireCondition(
     bindings.projectIds.every(
-      (id, index) => typeof id === 'string' && (index === 0 || bindings.projectIds[index - 1]! < id),
+      (id, index) => isStringValue(id) && (index === 0 || bindings.projectIds[index - 1]! < id),
     ),
     'runtime kernel host project ids must be sorted',
   );
@@ -471,7 +470,7 @@ export function createRuntimeKernelHostProofForCompositionRoot(
 
 function hostBindingsFromAuthenticationProof(proof: unknown): RuntimeKernelHostBindings {
   requireCondition(
-    typeof proof === 'object' && proof !== null && trustedHostAuthenticationProofs.has(proof),
+    isObjectValue(proof) && proof !== null && trustedHostAuthenticationProofs.has(proof),
     'runtime kernel host authentication proof is required',
   );
   const bindings = hostAuthenticationProofBindings.get(proof);
@@ -516,7 +515,7 @@ export function createRuntimeKernelHost(bindings: RuntimeKernelHostBindings): Ru
 }
 
 export function isRuntimeKernelHost(value: unknown): value is RuntimeKernelHost {
-  return typeof value === 'object' && value !== null && trustedHosts.has(value);
+  return isObjectValue(value) && value !== null && trustedHosts.has(value);
 }
 
 function governanceProjectContext(
@@ -836,13 +835,13 @@ export interface TrustedHostComposition {
 const trustedHostOperations = new Set<TrustedHostOperation>(['runtime.read', 'runtime.write', 'workflow']);
 
 function requireTrustedHostText(value: unknown, label: string): string {
-  requireCondition(typeof value === 'string' && value.trim().length > 0, label + ' is required');
+  requireCondition(isStringValue(value) && value.trim().length > 0, label + ' is required');
 
   return value;
 }
 
 function requireTrustedHostAuthentication(value: TrustedHostAuthentication): Readonly<TrustedHostAuthentication> {
-  requireCondition(value !== null && typeof value === 'object', 'trusted host authentication is required');
+  requireCondition(value !== null && isObjectValue(value), 'trusted host authentication is required');
   requireCondition(value.schema === 'TrustedHostAuthentication/v1', 'trusted host authentication schema is invalid');
   const repositoryRoot = requireTrustedHostText(value.repositoryRoot, 'trusted host repository root');
   const repositoryId = requireTrustedHostText(value.repositoryId, 'trusted host repository id');
@@ -850,7 +849,7 @@ function requireTrustedHostAuthentication(value: TrustedHostAuthentication): Rea
     Array.isArray(value.projectIds) &&
       value.projectIds.length > 0 &&
       value.projectIds.every(
-        (id, index): id is string => typeof id === 'string' && (index === 0 || value.projectIds[index - 1]! < id),
+        (id, index): id is string => isStringValue(id) && (index === 0 || value.projectIds[index - 1]! < id),
       ),
     'trusted host project ids are invalid',
   );
@@ -882,7 +881,7 @@ function requireTrustedHostAuthentication(value: TrustedHostAuthentication): Rea
 
 function requireWorkflowAttemptContract(attempts: TrustedHostServices['workflowAttempts']): void {
   if (attempts === undefined) return;
-  requireCondition(attempts !== null && typeof attempts === 'object', 'trusted attempt persistence service is invalid');
+  requireCondition(attempts !== null && isObjectValue(attempts), 'trusted attempt persistence service is invalid');
 
   for (const method of [
     'claimWorkflowAssignment',
@@ -974,20 +973,20 @@ function snapshotTrustedHostServices(value: TrustedHostServices): Readonly<Trust
 }
 
 function validMigrationRebindPrincipal(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0 && value.trim() === value && !/\p{Cc}/u.test(value);
+  return isStringValue(value) && value.trim().length > 0 && value.trim() === value && !/\p{Cc}/u.test(value);
 }
 
 function requireMigrationRebindVerifierContract(value: TrustedHostServices['migrationRebindVerifier']): void {
   if (value === undefined) return;
   requireCondition(value !== null, 'trusted migration rebind verifier is invalid');
-  requireCondition(typeof value === 'object', 'trusted migration rebind verifier is invalid');
+  requireCondition(isObjectValue(value), 'trusted migration rebind verifier is invalid');
   requireCondition(Object.keys(value).length === 2, 'trusted migration rebind verifier is invalid');
   requireCondition(validMigrationRebindPrincipal(value.principal), 'trusted migration rebind verifier is invalid');
   requireCondition(typeof value.verify === 'function', 'trusted migration rebind verifier is invalid');
 }
 
 function requireTrustedHostServices(value: TrustedHostServices): Readonly<TrustedHostServices> {
-  requireCondition(value !== null && typeof value === 'object', 'trusted host services are required');
+  requireCondition(value !== null && isObjectValue(value), 'trusted host services are required');
   requireCondition(typeof value.resolveIdentity === 'function', 'trusted host identity service is required');
   requireCondition(typeof value.verifyApproval === 'function', 'trusted host approval service is required');
   requireCondition(typeof value.runtimeRevision === 'function', 'trusted host revision service is required');
@@ -1016,7 +1015,7 @@ function requireTrustedHostServices(value: TrustedHostServices): Readonly<Truste
 }
 
 function snapshotTrustedHostCompositionInput(input: TrustedHostCompositionInput): TrustedHostCompositionInput {
-  requireCondition(input !== null && typeof input === 'object', 'trusted host launcher input is required');
+  requireCondition(input !== null && isObjectValue(input), 'trusted host launcher input is required');
 
   return Object.freeze({
     authentication: requireTrustedHostAuthentication(input.authentication),
@@ -1231,7 +1230,7 @@ export async function createTrustedLocalSessionComposition(input: {
             const live = requireLiveAdmission(request.workItem.id);
             const context = await input.services.resolveWorkExecutionContext?.(request, live);
 
-            if (live.work!.lifecycle.assurance.correction_count > 0 && typeof context === 'object' && context !== null)
+            if (live.work!.lifecycle.assurance.correction_count > 0 && isObjectValue(context) && context !== null)
               localCorrectiveWorkContexts.set(context, live);
 
             return context;
@@ -1258,7 +1257,7 @@ export async function createTrustedLocalSessionComposition(input: {
 
 function launcherBindingsFromCapability(value: unknown): TrustedHostCompositionInput {
   requireCondition(
-    typeof value === 'object' && value !== null && trustedHostLauncherCapabilities.has(value),
+    isObjectValue(value) && value !== null && trustedHostLauncherCapabilities.has(value),
     'trusted host launcher capability is required',
   );
   const bindings = trustedHostLauncherBindings.get(value);
@@ -1298,7 +1297,7 @@ function wrapTrustedHostServices(
 
       if (resolved === null) return null;
       requireCondition(
-        typeof resolved === 'object' &&
+        isObjectValue(resolved) &&
           resolved.principal === authentication.principal &&
           resolved.tenant === authentication.repositoryId &&
           authentication.projectIds.includes(resolved.project) &&
@@ -1339,10 +1338,7 @@ function wrapTrustedHostServices(
 
 function checkedMigrationRebindIdentity(request: MigrationRebindRequest): WorkIdentity {
   requireCondition(
-    request !== null &&
-      typeof request === 'object' &&
-      request.identity !== null &&
-      typeof request.identity === 'object',
+    request !== null && isObjectValue(request) && request.identity !== null && isObjectValue(request.identity),
     'migration rebind identity is invalid',
   );
 
@@ -1460,11 +1456,11 @@ function requireWorkflowAssignmentRequest(request: WorkflowAssignmentRequest): v
   for (const key of ['repositoryRoot', 'configDigest', 'teamId', 'workflowId', 'stageId', 'workItemId'] as const)
     requireTrustedHostText(request[key], 'workflow ' + key);
   requireCondition(
-    typeof request.workItemDigest === 'string' && /^[a-f0-9]{64}$/.test(request.workItemDigest),
+    isStringValue(request.workItemDigest) && /^[a-f0-9]{64}$/.test(request.workItemDigest),
     'workflow work item digest is invalid',
   );
   requireCondition(
-    typeof request.workContextDigest === 'string' && /^[a-f0-9]{64}$/.test(request.workContextDigest),
+    isStringValue(request.workContextDigest) && /^[a-f0-9]{64}$/.test(request.workContextDigest),
     'workflow work context digest is invalid',
   );
   requireCondition(
@@ -1874,7 +1870,7 @@ function issueWorkflowExecutionCapability(
             current.agents.tool_policies[profile.tools_policy]?.source_write,
           );
         })(),
-      typeof rawContext === 'object' && rawContext !== null ? localCorrectiveWorkContexts.get(rawContext) : undefined,
+      isObjectValue(rawContext) && rawContext !== null ? localCorrectiveWorkContexts.get(rawContext) : undefined,
     );
     readStableRuntimeConfig(root, configDigest);
 
@@ -2128,8 +2124,7 @@ function issueWorkflowExecutionCapability(
       'workflow native result context changed',
     );
 
-    const status =
-      typeof observed === 'object' && observed !== null && 'status' in observed ? observed.status : undefined;
+    const status = isObjectValue(observed) && observed !== null && 'status' in observed ? observed.status : undefined;
 
     requireCondition(
       status === 'reported_complete' || status === 'reported_failed',

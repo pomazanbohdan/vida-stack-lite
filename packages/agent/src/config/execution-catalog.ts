@@ -11,6 +11,7 @@ import { freezeJsonValue } from '../contracts/public-ingress.js';
 import type { AgentRuntimeConfig, WorkflowStageKind } from './runtime-config.js';
 import { RuntimeConfigError, parseRuntimeConfigDocument, snapshotRuntimeConfig } from './runtime-config.js';
 import type { ExecutionRoutingDocument } from './execution-routing.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 const CATALOG_KINDS = ['roles', 'profiles', 'tasks', 'teams', 'workflows'] as const;
 
@@ -399,8 +400,7 @@ function fileSet(): string[] {
 }
 
 function validFileDigest(digest: unknown): digest is string {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- string form check on unvalidated digest envelope values.
-  return typeof digest === 'string' && HEX_DIGEST.test(digest);
+  return isStringValue(digest) && HEX_DIGEST.test(digest);
 }
 
 function assertFileDigest(
@@ -418,8 +418,7 @@ function productIds(project: VidaProjectManifest): Set<string> {
     if (!isPlainRecord(row)) fail('Project manifest contains an invalid product.');
     const id = row.project_id;
 
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- schema-validated snapshot rows are mirrored loosely for contract-test comparison; the guard preserves the fail-closed throw policy against runtime violations
-    if (typeof id !== 'string' || ids.has(id)) fail('Project manifest product identities must be unique.');
+    if (!isStringValue(id) || ids.has(id)) fail('Project manifest product identities must be unique.');
     ids.add(id);
   }
 
@@ -735,8 +734,7 @@ function assertProvenance(project: VidaProjectManifest, documents: CatalogDocume
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- structural walk over validated documents; the walk itself has no owner schema.
 function assertReferences(value: unknown, refs: Set<string>): void {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- structural string discrimination inside the generic reference walk.
-  if (typeof value === 'string') {
+  if (isStringValue(value)) {
     if (value.startsWith('package:') || value.startsWith('custom:')) {
       if (!REF_PATTERN.test(value) || !refs.has(value))
         fail('Catalog contains a malformed or foreign qualified reference.');
@@ -838,11 +836,9 @@ export function parseExecutionCatalog(input: unknown): ExecutionCatalog {
   const projectValue: CanonicalJsonValue = snapshotRuntimeConfig(envelope.project);
   assertSchema(projectValue, compileValidators().project, 'Project manifest');
 
-  const routingValue: CanonicalJsonValue =
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- string form selects the YAML document path for the routing envelope.
-    typeof envelope.routing === 'string'
-      ? parseRuntimeConfigDocument(envelope.routing)
-      : snapshotRuntimeConfig(envelope.routing);
+  const routingValue: CanonicalJsonValue = isStringValue(envelope.routing)
+    ? parseRuntimeConfigDocument(envelope.routing)
+    : snapshotRuntimeConfig(envelope.routing);
 
   assertSchema(routingValue, compileValidators().routing, 'Execution routing');
   const enabledValue: CanonicalJsonValue = snapshotRuntimeConfig(envelope.enabled);

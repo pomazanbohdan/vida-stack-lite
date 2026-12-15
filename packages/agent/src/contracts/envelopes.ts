@@ -15,6 +15,7 @@ import { Result } from 'neverthrow';
 import z from 'zod';
 import { canonicalJsonDigest, rfc3339TimestampMilliseconds } from './public-ingress.js';
 import { errorMessage } from './forward-controller-values.js';
+import { isStringValue } from './predicate-primitives.js';
 
 export interface RuntimeEnvelope<TPayload = unknown> {
   readonly schema: 'RuntimeEnvelope/v1';
@@ -169,7 +170,7 @@ export function consumeRuntimeEnvelope(value: unknown, binding: RuntimeEnvelopeR
   const envelope = validateRuntimeEnvelope(value);
   const sourceRevision = binding?.sourceRevision;
   const currentRevision = binding?.currentRevision;
-  reject([typeof sourceRevision !== 'string', !sourceRevision], 'runtime envelope source revision binding is required');
+  reject([!isStringValue(sourceRevision), !sourceRevision], 'runtime envelope source revision binding is required');
   reject(
     [!Number.isSafeInteger(currentRevision), currentRevision < 1],
     'runtime envelope current revision binding is invalid',
@@ -297,7 +298,7 @@ function invalidPathSegment(segment: string): boolean {
 }
 
 export function safeWorkflowOwnedPath(value: string): boolean {
-  if (typeof value !== 'string') return false;
+  if (!isStringValue(value)) return false;
 
   return ![
     !value,
@@ -311,7 +312,7 @@ export function safeWorkflowOwnedPath(value: string): boolean {
 }
 
 export function safeHistoricalWorkflowOwnedPath(value: string): boolean {
-  if (typeof value !== 'string') return false;
+  if (!isStringValue(value)) return false;
   const pathProbe = value.replace(/[*?[\]{}]/g, 'x');
 
   return safeWorkflowOwnedPath(pathProbe);

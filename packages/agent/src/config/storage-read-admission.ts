@@ -25,6 +25,7 @@ import {
   withWorkspaceDatabaseClose,
 } from './workspace-database-raw.js';
 import { isRecord as isAdmissionRecord } from '../contracts/forward-controller-values.js';
+import { isBooleanValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 export { STORAGE_ADMISSION_GATE_FILE };
 
@@ -40,14 +41,14 @@ const gateSql =
 
 function assertSupportedArguments(root: string, workspaceId: string, readonly?: unknown, safeIntegers?: unknown): void {
   requireAdmission(
-    typeof root === 'string' && root.length > 0 && path.resolve(root) === root,
+    isStringValue(root) && root.length > 0 && path.resolve(root) === root,
     'repository root must be canonical',
   );
   requireAdmission(/^[a-f0-9]{64}$/u.test(workspaceId), 'workspace digest is invalid');
 
-  if (readonly !== undefined) requireAdmission(typeof readonly === 'boolean', 'readonly option is invalid');
+  if (readonly !== undefined) requireAdmission(isBooleanValue(readonly), 'readonly option is invalid');
 
-  if (safeIntegers !== undefined) requireAdmission(typeof safeIntegers === 'boolean', 'safe integer option is invalid');
+  if (safeIntegers !== undefined) requireAdmission(isBooleanValue(safeIntegers), 'safe integer option is invalid');
 }
 
 function requireAdmission(value: boolean, message: string): asserts value {
@@ -55,7 +56,7 @@ function requireAdmission(value: boolean, message: string): asserts value {
 }
 
 function isThenCarrier(value: unknown): value is { readonly then?: unknown } {
-  return value !== null && (typeof value === 'object' || typeof value === 'function');
+  return value !== null && (isObjectValue(value) || typeof value === 'function');
 }
 
 function assertNoGateSidecars(access: ReturnType<typeof requireSafeRepositoryAccess>): void {
@@ -148,7 +149,7 @@ function createGateFileIfMissing(access: ReturnType<typeof requireSafeRepository
     try {
       access.writeExclusive(gateRelative, '', gateLabel);
     } catch (error) {
-      const code = error !== null && typeof error === 'object' && 'code' in error ? error.code : undefined;
+      const code = error !== null && isObjectValue(error) && 'code' in error ? error.code : undefined;
 
       if (code !== 'EEXIST') throw error;
     }
@@ -564,7 +565,7 @@ export function openExistingWorkspaceDatabaseWithAdmission(
   readonly: boolean,
   safeIntegers = false,
 ): Database {
-  requireAdmission(typeof readonly === 'boolean' && typeof safeIntegers === 'boolean', 'open options are invalid');
+  requireAdmission(isBooleanValue(readonly) && isBooleanValue(safeIntegers), 'open options are invalid');
   assertWorkspaceDatabaseRelativePath(relative);
   const state = leaseState(admission);
   assertSupportedArguments(root, state.workspaceId, readonly, safeIntegers);
@@ -715,7 +716,7 @@ export function openExistingWorkspaceDatabaseWithCleanInitializationIntent(
   pendingBytes: Uint8Array,
 ): Database {
   assertWorkspaceDatabaseRelativePath(relative);
-  requireAdmission(typeof operationId === 'string' && operationId.length > 0, 'operation identity is required');
+  requireAdmission(isStringValue(operationId) && operationId.length > 0, 'operation identity is required');
   requireAdmission(pendingBytes instanceof Uint8Array && pendingBytes.byteLength > 0, 'pending bytes are required');
   const state = leaseState(admission);
   assertSupportedArguments(root, state.workspaceId, false, false);
@@ -989,7 +990,7 @@ export async function withCleanInitializationReceiptLocks<T>(
         return action();
       });
     } catch (error) {
-      const code = error !== null && typeof error === 'object' && 'code' in error ? error.code : undefined;
+      const code = error !== null && isObjectValue(error) && 'code' in error ? error.code : undefined;
 
       if (
         entered ||

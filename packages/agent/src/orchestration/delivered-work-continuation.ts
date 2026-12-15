@@ -32,6 +32,7 @@ import type {
   DeliveredWorkContinuationRequest,
   MaintenanceFence,
 } from './mastra-session-ledger.js';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 export type {
   DeliveredWorkContinuationAuthorization,
@@ -214,21 +215,21 @@ export function validateConfiguredFrontierOwnerRelease(input: {
       sameCoordinationStrings(claims[0]!.resources, resources) &&
       releases.length === 1 &&
       release.schema === 'CoordinationOperation/v1' &&
-      typeof release.decided_by === 'string' &&
+      isStringValue(release.decided_by) &&
       release.decided_by.trim().length > 0 &&
-      typeof release.created_at === 'string' &&
+      isStringValue(release.created_at) &&
       Number.isFinite(Date.parse(release.created_at)) &&
       release.work_id === identity.work_id &&
       release.thread_id === nativeSessionHandle &&
       release.source_revision === work.binding.work_source_revision &&
       Array.isArray(release.resources) &&
       sameCoordinationStrings(release.resources, resources) &&
-      typeof release.decision_pointer === 'string' &&
+      isStringValue(release.decision_pointer) &&
       release.decision_pointer.trim().length > 0 &&
-      typeof release.from_ledger_revision === 'number' &&
+      isNumberValue(release.from_ledger_revision) &&
       Number.isSafeInteger(release.from_ledger_revision) &&
       release.from_ledger_revision >= 1 &&
-      typeof releaseToLedgerRevision === 'number' &&
+      isNumberValue(releaseToLedgerRevision) &&
       Number.isSafeInteger(releaseToLedgerRevision) &&
       releaseToLedgerRevision === release.from_ledger_revision + 1 &&
       releaseToLedgerRevision <= ledger.revision &&
@@ -244,7 +245,7 @@ export function validateConfiguredFrontierOwnerRelease(input: {
     !ledger.operations.some(
       (operation) =>
         operation.ticket_id === ticket.ticket_id &&
-        (typeof operation.to_ledger_revision !== 'number' || operation.to_ledger_revision > releaseToLedgerRevision),
+        (!isNumberValue(operation.to_ledger_revision) || operation.to_ledger_revision > releaseToLedgerRevision),
     ),
     'configured frontier original release, resources or FIFO changed; denied without any CAS write',
   );
@@ -273,7 +274,7 @@ export function validateContinuationSourceChangePaths(work: WorkState, changes: 
 function exactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return (
     value !== null &&
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     !Array.isArray(value) &&
     JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort())
   );
@@ -290,10 +291,9 @@ type CanonicalContinuationJson =
 function canonicalContinuationJson(value: unknown): CanonicalContinuationJson {
   if (Array.isArray(value)) return value.map((item) => canonicalContinuationJson(item));
 
-  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
-    return value;
+  if (value === null || isStringValue(value) || isNumberValue(value) || isBooleanValue(value)) return value;
 
-  if (typeof value === 'object')
+  if (isObjectValue(value))
     return Object.fromEntries(
       Object.entries(value).map(([key, item]): [string, CanonicalContinuationJson] => [
         key,
@@ -315,10 +315,10 @@ function parseVersion(value: unknown): StateVersion | null {
     digest = value.digest;
 
   if (
-    typeof revision !== 'number' ||
+    !isNumberValue(revision) ||
     !Number.isSafeInteger(revision) ||
     revision <= 0 ||
-    typeof digest !== 'string' ||
+    !isStringValue(digest) ||
     !digestPattern.test(digest)
   )
     return null;
@@ -327,11 +327,11 @@ function parseVersion(value: unknown): StateVersion | null {
 }
 
 function parseDigest(value: unknown): string | null {
-  return typeof value === 'string' && digestPattern.test(value) ? value : null;
+  return isStringValue(value) && digestPattern.test(value) ? value : null;
 }
 
 function parseIdentifier(value: unknown): string | null {
-  return typeof value === 'string' && identifierPattern.test(value) ? value : null;
+  return isStringValue(value) && identifierPattern.test(value) ? value : null;
 }
 
 function parseIdentifiers(value: unknown, maximum: number): readonly string[] | null {
@@ -350,12 +350,12 @@ function parseIdentifiers(value: unknown, maximum: number): readonly string[] | 
 }
 
 function parsePath(value: unknown): string | null {
-  return typeof value === 'string' && pathPattern.test(value) ? value : null;
+  return isStringValue(value) && pathPattern.test(value) ? value : null;
 }
 
 function parseRelativeReference(value: unknown): string | null {
   if (
-    typeof value !== 'string' ||
+    !isStringValue(value) ||
     value.length > 512 ||
     !pathPattern.test(value) ||
     value.startsWith('/') ||
@@ -388,14 +388,14 @@ function parseScopedSourceEntry(value: unknown, path: string): ScopedSourceEntry
     bytes = value.bytes,
     sha256 = value.sha256;
 
-  if (entryPath !== path || typeof exists !== 'boolean') return null;
+  if (entryPath !== path || !isBooleanValue(exists)) return null;
 
   if (exists) {
     if (
-      typeof bytes !== 'number' ||
+      !isNumberValue(bytes) ||
       !Number.isSafeInteger(bytes) ||
       bytes < 0 ||
-      typeof sha256 !== 'string' ||
+      !isStringValue(sha256) ||
       !digestPattern.test(sha256)
     )
       return null;
@@ -413,7 +413,7 @@ function parseScopedSourceChange(value: unknown): ScopedSourceChange | null {
     kind = value.kind;
 
   if (
-    typeof path !== 'string' ||
+    !isStringValue(path) ||
     !pathPattern.test(path) ||
     path.startsWith('/') ||
     /^[A-Za-z]:/.test(path) ||
@@ -468,13 +468,13 @@ function parseWorkIdentity(value: unknown): WorkIdentity | null {
     workId = value.work_id;
 
   if (
-    typeof repositoryId !== 'string' ||
+    !isStringValue(repositoryId) ||
     repositoryId.length === 0 ||
     !Array.isArray(projectValues) ||
     projectValues.length === 0 ||
-    typeof integrationsDigest !== 'string' ||
+    !isStringValue(integrationsDigest) ||
     !digestPattern.test(integrationsDigest) ||
-    typeof workId !== 'string' ||
+    !isStringValue(workId) ||
     workId.length === 0
   )
     return null;
@@ -484,8 +484,7 @@ function parseWorkIdentity(value: unknown): WorkIdentity | null {
   for (const project of projectValues) {
     const previous = projectIds.at(-1);
 
-    if (typeof project !== 'string' || project.length === 0 || (previous !== undefined && previous >= project))
-      return null;
+    if (!isStringValue(project) || project.length === 0 || (previous !== undefined && previous >= project)) return null;
     projectIds.push(project);
   }
 
@@ -595,7 +594,7 @@ function validateTransition(value: unknown): RuntimeConfigDeliveryTransition {
       const previous = projectIds.at(-1);
 
       if (
-        typeof candidate !== 'string' ||
+        !isStringValue(candidate) ||
         !maintenanceIdPattern.test(candidate) ||
         (previous !== undefined && previous >= candidate)
       ) {
@@ -611,16 +610,16 @@ function validateTransition(value: unknown): RuntimeConfigDeliveryTransition {
     fenceValue.schema === 'MaintenanceFence/v1' &&
     bindingValue.schema === 'MaintenanceFenceBinding/v1' &&
     fenceWorkspaceId !== null &&
-    typeof fenceRevision === 'number' &&
+    isNumberValue(fenceRevision) &&
     Number.isSafeInteger(fenceRevision) &&
     fenceRevision > 0 &&
-    typeof fenceGeneration === 'number' &&
+    isNumberValue(fenceGeneration) &&
     Number.isSafeInteger(fenceGeneration) &&
     fenceGeneration > 0 &&
     fenceStatus === 'released' &&
     fenceTokenDigest !== null &&
     projectIdsValid &&
-    typeof fenceOperationId === 'string' &&
+    isStringValue(fenceOperationId) &&
     maintenanceIdPattern.test(fenceOperationId) &&
     fenceManifestDigest !== null &&
     fenceRequestDigest !== null &&
@@ -973,9 +972,9 @@ export function validateDeliveredWorkContinuationAction(value: unknown): Deliver
 
     requireContinuation(
       candidate.schema === 'DeliveredWorkContinuationAction/v1' &&
-        typeof workflowId === 'string' &&
-        typeof runId === 'string' &&
-        typeof stepId === 'string' &&
+        isStringValue(workflowId) &&
+        isStringValue(runId) &&
+        isStringValue(stepId) &&
         engineSnapshotDigest !== null &&
         sourceScopeDigest !== null &&
         targetConfigDigest !== null &&
@@ -1031,20 +1030,20 @@ export function validateDeliveredWorkContinuationAction(value: unknown): Deliver
 
   requireContinuation(
     candidate.schema === 'DeliveredWorkContinuationAction/v1' &&
-      typeof workflowId === 'string' &&
+      isStringValue(workflowId) &&
       sourceScopeDigest !== null &&
       targetConfigDigest !== null &&
       actionId !== null &&
-      typeof issueId === 'string' &&
+      isStringValue(issueId) &&
       issueId.length > 0 &&
       receiptDigest !== null &&
       bodySha256 !== null &&
-      typeof bodyRef === 'string' &&
+      isStringValue(bodyRef) &&
       pathPattern.test(bodyRef) &&
       !bodyRef.startsWith('/') &&
       !/^[A-Za-z]:/.test(bodyRef) &&
       bodyRef.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..') &&
-      typeof originalRequestPointer === 'string' &&
+      isStringValue(originalRequestPointer) &&
       originalRequestPointer.length > 0 &&
       originalRequestPointer.length <= 2048 &&
       originalRequestPointer.trim() === originalRequestPointer &&
@@ -1390,10 +1389,10 @@ export function validateDeliveredWorkContinuationRequest(value: unknown): Delive
   requireContinuation(
     request.schema === 'DeliveredWorkContinuationRequest/v1' &&
       identity !== null &&
-      typeof attempt === 'number' &&
+      isNumberValue(attempt) &&
       Number.isSafeInteger(attempt) &&
       attempt > 0 &&
-      typeof nativeSessionHandle === 'string' &&
+      isStringValue(nativeSessionHandle) &&
       nativeSessionHandle.length > 0 &&
       nativeSessionHandle.length <= 256 &&
       nativeSessionHandle.trim() === nativeSessionHandle &&
@@ -1401,7 +1400,7 @@ export function validateDeliveredWorkContinuationRequest(value: unknown): Delive
       expectedWork !== null &&
       expectedLedger !== null &&
       expectedJournal !== null &&
-      typeof expectedMaintenanceGeneration === 'number' &&
+      isNumberValue(expectedMaintenanceGeneration) &&
       Number.isSafeInteger(expectedMaintenanceGeneration) &&
       expectedMaintenanceGeneration >= 0 &&
       priorConfigDigest !== null &&
@@ -1414,7 +1413,7 @@ export function validateDeliveredWorkContinuationRequest(value: unknown): Delive
       successorManifestDigest !== null &&
       priorConfigDigest !== targetConfigDigest &&
       priorRuntimeCodeDigest !== targetRuntimeCodeDigest &&
-      typeof forwardOperationId === 'string' &&
+      isStringValue(forwardOperationId) &&
       forwardOperationId.length > 0 &&
       forwardOperationId.length <= 512 &&
       !/\p{Cc}/u.test(forwardOperationId) &&
@@ -1432,7 +1431,7 @@ export function validateDeliveredWorkContinuationRequest(value: unknown): Delive
       (action.kind !== 'configured_frontier' || action.request.config_digest === priorConfigDigest) &&
       canonicalJsonDigest(proofBinding.project_ids) === canonicalJsonDigest(identity.project_ids) &&
       action.workflow_id.length > 0 &&
-      typeof originalRequestPointer === 'string' &&
+      isStringValue(originalRequestPointer) &&
       originalRequestPointer.length > 0 &&
       originalRequestPointer.length <= 2048 &&
       originalRequestPointer.trim() === originalRequestPointer &&

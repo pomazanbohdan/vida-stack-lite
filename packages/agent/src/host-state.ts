@@ -420,6 +420,7 @@ import {
   sourceCaptureRequestJson,
 } from './config/receipt-payload-boundary.js';
 import type { TaskSourceBinding } from './host-state-types.js';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from './contracts/predicate-primitives.js';
 
 function sameJson(left: unknown, right: unknown, encode = canonicalJson): boolean {
   return encode(left) === encode(right);
@@ -914,27 +915,27 @@ export function canonicalHostSourceWriteApproval(
       requestKeys.every((key) => Object.hasOwn(request, key)) &&
       request.schema === 'WorkflowAttemptApprovalRequest/v1' &&
       request.action === 'source.write' &&
-      typeof request.store_id === 'string' &&
+      isStringValue(request.store_id) &&
       /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(request.store_id) &&
       request.identity !== null &&
-      typeof request.identity === 'object' &&
-      typeof request.config_digest === 'string' &&
+      isObjectValue(request.identity) &&
+      isStringValue(request.config_digest) &&
       hashPattern.test(request.config_digest) &&
-      typeof request.workflow_id === 'string' &&
+      isStringValue(request.workflow_id) &&
       request.workflow_id.length > 0 &&
-      typeof request.stage_id === 'string' &&
+      isStringValue(request.stage_id) &&
       request.stage_id.length > 0 &&
-      typeof request.assignment_id === 'string' &&
+      isStringValue(request.assignment_id) &&
       hashPattern.test(request.assignment_id) &&
       Number.isSafeInteger(request.assignment_index) &&
       request.assignment_index >= 0 &&
-      typeof request.request_digest === 'string' &&
+      isStringValue(request.request_digest) &&
       hashPattern.test(request.request_digest) &&
-      typeof request.attempt_id === 'string' &&
+      isStringValue(request.attempt_id) &&
       hashPattern.test(request.attempt_id) &&
-      typeof request.operation_hash === 'string' &&
+      isStringValue(request.operation_hash) &&
       hashPattern.test(request.operation_hash) &&
-      typeof principal === 'string' &&
+      isStringValue(principal) &&
       principal.trim().length > 0 &&
       principal.length <= 256 &&
       !/\p{Cc}/u.test(principal),
@@ -1122,7 +1123,7 @@ export function createTaskSourceMutationPolicyRequest(input: {
       operation.schema === 'TaskSourceBindingOperation/v1' &&
       operation.status === 'prepared' &&
       operation.request !== null &&
-      typeof operation.request === 'object' &&
+      isObjectValue(operation.request) &&
       !Array.isArray(operation.request),
     'task source mutation policy requires a canonical Host root and prepared operation',
   );
@@ -1132,7 +1133,7 @@ export function createTaskSourceMutationPolicyRequest(input: {
     lease = work?.lease,
     stateVersion =
       operation.revision === preparedStateVersion.revision &&
-      typeof preparedStateVersion.digest === 'string' &&
+      isStringValue(preparedStateVersion.digest) &&
       hashPattern.test(preparedStateVersion.digest)
         ? preparedStateVersion
         : null;
@@ -1339,16 +1340,16 @@ function buildCompletedSourceReportExecutionOnlyHandoff(
 }
 
 function isKeyedObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object';
+  return value !== null && isObjectValue(value);
 }
 
 function isThenCarrier(value: unknown): value is { readonly then?: unknown } {
-  return value !== null && (typeof value === 'object' || typeof value === 'function');
+  return value !== null && (isObjectValue(value) || typeof value === 'function');
 }
 
 function isHostGovernanceCapability(value: unknown): value is HostGovernanceCapability {
   // Shape check only; requireHostGovernanceCapability validates the opaque binding.
-  return value !== null && typeof value === 'object';
+  return value !== null && isObjectValue(value);
 }
 
 function isStringEncode(value: unknown): value is (input: unknown) => string {
@@ -1360,7 +1361,7 @@ function isUnknownArray(value: unknown): value is readonly unknown[] {
 }
 
 function isActorRecordArray(value: unknown): value is readonly { readonly actor: string }[] {
-  return Array.isArray(value) && value.every((item: unknown) => isObjectRecord(item) && typeof item.actor === 'string');
+  return Array.isArray(value) && value.every((item: unknown) => isObjectRecord(item) && isStringValue(item.actor));
 }
 
 function recordField(value: unknown, key: string): unknown {
@@ -1383,7 +1384,7 @@ function parseSessionBridgeSnapshotValue(value: unknown): SessionBridgeSnapshot 
   const requests: unknown = value.requests;
   const observations: unknown = value.observations;
 
-  if (typeof runId !== 'string') throw new Error('configured-frontier engine snapshot run_id is invalid');
+  if (!isStringValue(runId)) throw new Error('configured-frontier engine snapshot run_id is invalid');
 
   if (
     status !== 'suspended' &&
@@ -1394,7 +1395,7 @@ function parseSessionBridgeSnapshotValue(value: unknown): SessionBridgeSnapshot 
   )
     throw new Error('configured-frontier engine snapshot status is invalid');
 
-  if (stepId !== null && typeof stepId !== 'string')
+  if (stepId !== null && !isStringValue(stepId))
     throw new Error('configured-frontier engine snapshot step_id is invalid');
 
   if (!Array.isArray(requests)) throw new Error('configured-frontier engine snapshot requests are invalid');
@@ -1421,10 +1422,10 @@ function validGateVersion(value: unknown): value is StateVersion {
   const digest: unknown = value.digest;
 
   return (
-    typeof revision === 'number' &&
+    isNumberValue(revision) &&
     Number.isSafeInteger(revision) &&
     revision > 0 &&
-    typeof digest === 'string' &&
+    isStringValue(digest) &&
     hashPattern.test(digest)
   );
 }
@@ -1437,10 +1438,10 @@ function assertReconciliationGateBinding(value: unknown): asserts value is Recon
   requireState(
     Object.keys(candidate).length === 7 &&
       candidate.schema === 'ReconciliationGateBinding/v1' &&
-      typeof candidate.operation_id === 'string' &&
+      isStringValue(candidate.operation_id) &&
       /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(candidate.operation_id) &&
       [candidate.manifest_digest, candidate.request_digest, candidate.bindings_digest, candidate.closure_digest].every(
-        (digest) => typeof digest === 'string' && hashPattern.test(digest),
+        (digest) => isStringValue(digest) && hashPattern.test(digest),
       ),
     'reconciliation gate binding invalid',
   );
@@ -1474,10 +1475,10 @@ function assertReconciliationGate(value: unknown): asserts value is Reconciliati
   requireState(
     Object.keys(gate).length === 7 &&
       gate.schema === 'ReconciliationGate/v1' &&
-      typeof gate.fencing_token === 'string' &&
+      isStringValue(gate.fencing_token) &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(gate.fencing_token) &&
       ((gate.status === 'open' && gate.revision === 1) ||
-        (typeof gate.status === 'string' &&
+        (isStringValue(gate.status) &&
           (gate.status === 'restoring' || gate.status === 'closed') &&
           gate.revision === 2) ||
         (gate.status === 'restored' && gate.revision === 3)) &&
@@ -1629,7 +1630,7 @@ function assertHistoricalContinuationJournal(
 }
 
 function synchronousProof<T>(result: T, message: string): T {
-  if (((typeof result === 'object' && result !== null) || typeof result === 'function') && hasThenFunction(result)) {
+  if (((isObjectValue(result) && result !== null) || typeof result === 'function') && hasThenFunction(result)) {
     void Promise.resolve(result).catch(() => {
       /* the thenable is rejected as invalid below; draining avoids an unhandled rejection from the discarded result */ return undefined;
     });
@@ -1682,27 +1683,27 @@ function assertCodexDesktopAdapterContractValue(value: unknown): asserts value i
     candidate.schema === 'CodexDesktopAdapterContract/v1' &&
       candidate.issuer === 'codex-desktop' &&
       [candidate.session_id, candidate.thread_id, candidate.repository_id, candidate.principal].every(
-        (item) => typeof item === 'string' && item.trim().length > 0 && item === item.trim() && !/\p{Cc}/u.test(item),
+        (item) => isStringValue(item) && item.trim().length > 0 && item === item.trim() && !/\p{Cc}/u.test(item),
       ) &&
       Array.isArray(candidate.project_ids) &&
       projectIds.length > 0 &&
-      projectIds.every((item) => typeof item === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(item)) &&
+      projectIds.every((item) => isStringValue(item) && /^[a-z0-9][a-z0-9-]{0,63}$/.test(item)) &&
       projectIds.every((item, index) => index === 0 || String(projectIds[index - 1]) < String(item)) &&
-      typeof candidate.integrations_digest === 'string' &&
+      isStringValue(candidate.integrations_digest) &&
       hashPattern.test(candidate.integrations_digest) &&
-      typeof candidate.repository_root === 'string' &&
+      isStringValue(candidate.repository_root) &&
       [
         candidate.config_digest,
         candidate.schema_digest,
         candidate.source_digest,
         candidate.bundle_digest,
         candidate.issuer_attestation_digest,
-      ].every((item) => typeof item === 'string' && hashPattern.test(item)),
+      ].every((item) => isStringValue(item) && hashPattern.test(item)),
     'Desktop adapter identity or digest binding invalid',
   );
   const repositoryRoot: unknown = candidate.repository_root;
 
-  requireState(typeof repositoryRoot === 'string', 'Desktop adapter identity or digest binding invalid');
+  requireState(isStringValue(repositoryRoot), 'Desktop adapter identity or digest binding invalid');
   repositoryRootIdentity(repositoryRoot);
   const capabilityValue: unknown = candidate.host_capability;
 
@@ -1739,7 +1740,7 @@ export function assertCodexDesktopAdapterContract(value: unknown): CodexDesktopA
 }
 
 function repositoryRootIdentity(root: string): string {
-  requireState(typeof root === 'string' && path.isAbsolute(root), 'absolute repository root required');
+  requireState(isStringValue(root) && path.isAbsolute(root), 'absolute repository root required');
   const resolved = realpathSync.native(root);
   requireState(statSync(resolved).isDirectory(), 'repository root must be a directory');
 
@@ -1776,7 +1777,7 @@ function assertEncodedJsonEqual<T>(expected: T, value: unknown, encode: (input: 
   if (!isStringEncode(encodeValue)) throw new Error('snapshot encoder is unavailable');
   const encodedValue: unknown = encodeValue.call(undefined, value);
 
-  requireState(typeof encodedValue === 'string' && encodedValue === encodedExpected, 'snapshot encoded JSON differs');
+  requireState(isStringValue(encodedValue) && encodedValue === encodedExpected, 'snapshot encoded JSON differs');
 }
 
 function snapshot<T>(value: T): T {
@@ -2217,10 +2218,7 @@ function insertTaskSourceBindingOperation(
 
   const revision: unknown = operation.revision;
 
-  requireState(
-    typeof revision === 'number' && Number.isSafeInteger(revision),
-    'task source operation revision invalid',
-  );
+  requireState(isNumberValue(revision) && Number.isSafeInteger(revision), 'task source operation revision invalid');
 
   if (hasProjection)
     insert.run(
@@ -2410,7 +2408,7 @@ function saveTaskSourceProjectionRepair(
   const rowsDigest: unknown = value.rows_digest;
 
   requireState(
-    typeof identityDigest === 'string' && typeof rowsDigest === 'string',
+    isStringValue(identityDigest) && isStringValue(rowsDigest),
     'task source projection repair digest invalid',
   );
   database
@@ -2655,7 +2653,7 @@ function validateTaskSourceActionPair(
       'authority,created_at,operation_id,request,request_digest,request_id,revision,schema,status' &&
       operation.schema === 'TaskSourceBindingOperation/v1' &&
       operation.status === 'prepared' &&
-      typeof operation.created_at === 'string' &&
+      isStringValue(operation.created_at) &&
       Number.isFinite(Date.parse(operation.created_at)) &&
       operation.operation_id === operationRow.operation_id &&
       operation.revision === operationRow.revision &&
@@ -2689,12 +2687,12 @@ function validateTaskSourceActionPair(
       canonicalJsonDigest(action) === actionRow.digest &&
       action.operation_digest === operationRow.digest &&
       sameJson(action.prepared_state_version, { revision: operationRow.revision, digest: operationRow.digest }) &&
-      typeof action.issue_id === 'string' &&
+      isStringValue(action.issue_id) &&
       action.issue_id.length > 0 &&
-      typeof action.created_at === 'string' &&
+      isStringValue(action.created_at) &&
       Number.isFinite(Date.parse(action.created_at)) &&
       (action.updated_at === null ||
-        (typeof action.updated_at === 'string' && Number.isFinite(Date.parse(action.updated_at)))) &&
+        (isStringValue(action.updated_at) && Number.isFinite(Date.parse(action.updated_at)))) &&
       ['issued', 'reported', 'unknown'].includes(String(action.status)),
     diagnostics.action,
   );
@@ -3015,7 +3013,7 @@ function checkedWork(
       );
     else
       requireState(
-        typeof work.execution.run_id === 'string' &&
+        isStringValue(work.execution.run_id) &&
           work.execution.run_id.length > 0 &&
           migration.rebind_receipt?.issued_run_id === work.execution.run_id,
         'accepted migration requires a host-issued run',
@@ -3038,10 +3036,7 @@ function checkedWork(
         'migration rebind receipt differs from lineage',
       );
   } else
-    requireState(
-      typeof work.execution.run_id === 'string' && work.execution.run_id.length > 0,
-      'run identity required',
-    );
+    requireState(isStringValue(work.execution.run_id) && work.execution.run_id.length > 0, 'run identity required');
   requireState(binding.implementation_paths.every(safeWorkflowOwnedPath), 'implementation path is unsafe');
   unique(
     binding.implementation_paths.map((path) => path.toLowerCase()),
@@ -3263,8 +3258,8 @@ function assertRuntimeCodeRebindReceipt(value: unknown): asserts value is Runtim
   requireState(
     isPlainRecord(value) &&
       value.schema === 'VidaRuntimeCodeRebindAuthorization/v1' &&
-      typeof value.action_id === 'string' &&
-      typeof value.attempt === 'number' &&
+      isStringValue(value.action_id) &&
+      isNumberValue(value.attempt) &&
       Number.isSafeInteger(value.attempt),
     'runtime binding history row identity differs',
   );
@@ -3274,8 +3269,8 @@ function assertExpiredLeaseRuntimeBindingHistory(value: unknown): asserts value 
   requireState(
     isPlainRecord(value) &&
       value.schema === 'ExpiredLeaseRuntimeBindingHistory/v1' &&
-      typeof value.action_id === 'string' &&
-      typeof value.attempt === 'number' &&
+      isStringValue(value.action_id) &&
+      isNumberValue(value.attempt) &&
       Number.isSafeInteger(value.attempt),
     'runtime binding history row identity differs',
   );
@@ -4617,7 +4612,7 @@ function checkedStoredWork(
           capture.accepted_result === false &&
           capture.rights_granted === false &&
           capture.runtime_acceptance === false &&
-          typeof capture.body_base64 === 'string' &&
+          isStringValue(capture.body_base64) &&
           historicalTerminalSynthesisCaptureBodyMatches(capture) &&
           action?.kind === 'historical_terminal_review' &&
           action.original_request_pointer === capture.request.user_request_pointer &&
@@ -4670,7 +4665,7 @@ function checkedStoredWork(
           receipt.authorization.request_digest === receipt.request_digest &&
           receipt.authorization.transition_digest === request.sourceTransition.transition_digest &&
           receipt.authorization.action_digest === canonicalJsonDigest(action) &&
-          typeof receipt.authorization.principal === 'string' &&
+          isStringValue(receipt.authorization.principal) &&
           receipt.authorization.principal.trim().length > 0,
         'delivered-work continuation binding history is not continuous',
       );
@@ -4786,7 +4781,7 @@ function assignmentIdentity(
   correctionGeneration: number,
   authority: ContractReference | null,
 ): string {
-  requireState(typeof work.execution.run_id === 'string' && work.execution.run_id.length > 0, 'run identity required');
+  requireState(isStringValue(work.execution.run_id) && work.execution.run_id.length > 0, 'run identity required');
 
   const base = canonicalJsonDigest({
     binding: work.binding,
@@ -4845,7 +4840,7 @@ function identityKey(identity: unknown): string {
   );
   requireState(
     [identity.repository_id, identity.integrations_digest, identity.work_id].every(
-      (value) => typeof value === 'string' && value.length > 0 && value.length <= 2048,
+      (value) => isStringValue(value) && value.length > 0 && value.length <= 2048,
     ),
     'work identity invalid',
   );
@@ -4993,7 +4988,7 @@ function sameInitialSourceBindingOutsideRuntimeCode(
 function exactJsonKeys(value: unknown, keys: readonly string[]): boolean {
   return (
     value !== null &&
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     !Array.isArray(value) &&
     sameJson(Object.keys(value).sort(), [...keys].sort())
   );
@@ -5014,7 +5009,7 @@ function appendOnly<T>(
 
 function recordId(value: Readonly<Record<string, unknown>>, field: string, label: string): string {
   const id = value[field];
-  requireState(typeof id === 'string' && id.length > 0, label + ' identifier missing');
+  requireState(isStringValue(id) && id.length > 0, label + ' identifier missing');
 
   return id;
 }
@@ -5834,10 +5829,9 @@ const workspaceInspectionMaxRows = 10_000;
 const workspaceInspectionMaxBytes = 64 * 1024 * 1024;
 
 function boundedInspectionInteger(value: number | bigint, limit: number): number {
-  const valid =
-    typeof value === 'number'
-      ? Number.isSafeInteger(value) && value >= 0 && value <= limit
-      : value >= 0n && value <= BigInt(limit);
+  const valid = isNumberValue(value)
+    ? Number.isSafeInteger(value) && value >= 0 && value <= limit
+    : value >= 0n && value <= BigInt(limit);
 
   requireState(valid, 'workspace inspection row or byte budget exceeded');
 
@@ -6065,7 +6059,7 @@ export function openHostStateDatabase(
   const parentRelative = path.posix.dirname(databaseRelativePath);
   const databasePath = path.join(access.repository_root, databaseRelativePath);
   requireState(
-    typeof databasePath === 'string' && path.isAbsolute(databasePath),
+    isStringValue(databasePath) && path.isAbsolute(databasePath),
     'host state requires an absolute file-backed database path',
   );
 
@@ -6523,9 +6517,9 @@ export class HostStateStore {
     requireState(
       verifyReconciliation === undefined ||
         (verifyReconciliation !== null &&
-          typeof verifyReconciliation === 'object' &&
+          isObjectValue(verifyReconciliation) &&
           Object.keys(verifyReconciliation).length === 2 &&
-          typeof verifyReconciliation.principal === 'string' &&
+          isStringValue(verifyReconciliation.principal) &&
           verifyReconciliation.principal.trim().length > 0 &&
           verifyReconciliation.principal === verifyReconciliation.principal.trim() &&
           !/\p{Cc}/u.test(verifyReconciliation.principal) &&
@@ -6538,9 +6532,9 @@ export class HostStateStore {
     requireState(
       verifyMigrationRebind === undefined ||
         (verifyMigrationRebind !== null &&
-          typeof verifyMigrationRebind === 'object' &&
+          isObjectValue(verifyMigrationRebind) &&
           Object.keys(verifyMigrationRebind).length === 2 &&
-          typeof verifyMigrationRebind.principal === 'string' &&
+          isStringValue(verifyMigrationRebind.principal) &&
           verifyMigrationRebind.principal.trim().length > 0 &&
           verifyMigrationRebind.principal === verifyMigrationRebind.principal.trim() &&
           !/\p{Cc}/u.test(verifyMigrationRebind.principal) &&
@@ -6551,9 +6545,9 @@ export class HostStateStore {
     requireState(
       verifyRuntimeCodeRebind === undefined ||
         (verifyRuntimeCodeRebind !== null &&
-          typeof verifyRuntimeCodeRebind === 'object' &&
+          isObjectValue(verifyRuntimeCodeRebind) &&
           Object.keys(verifyRuntimeCodeRebind).length === 2 &&
-          typeof verifyRuntimeCodeRebind.principal === 'string' &&
+          isStringValue(verifyRuntimeCodeRebind.principal) &&
           verifyRuntimeCodeRebind.principal.trim().length > 0 &&
           verifyRuntimeCodeRebind.principal === verifyRuntimeCodeRebind.principal.trim() &&
           typeof verifyRuntimeCodeRebind.verify === 'function'),
@@ -6563,7 +6557,7 @@ export class HostStateStore {
     requireState(
       verifyTaskSourceMutation === undefined ||
         (verifyTaskSourceMutation !== null &&
-          typeof verifyTaskSourceMutation === 'object' &&
+          isObjectValue(verifyTaskSourceMutation) &&
           Object.keys(verifyTaskSourceMutation).length === 1 &&
           typeof verifyTaskSourceMutation.verify === 'function'),
       'trusted task source policy verifier invalid',
@@ -6572,9 +6566,9 @@ export class HostStateStore {
     requireState(
       verifyDeliveredWorkContinuation === undefined ||
         (verifyDeliveredWorkContinuation !== null &&
-          typeof verifyDeliveredWorkContinuation === 'object' &&
+          isObjectValue(verifyDeliveredWorkContinuation) &&
           Object.keys(verifyDeliveredWorkContinuation).length === 2 &&
-          typeof verifyDeliveredWorkContinuation.principal === 'string' &&
+          isStringValue(verifyDeliveredWorkContinuation.principal) &&
           verifyDeliveredWorkContinuation.principal.trim().length > 0 &&
           verifyDeliveredWorkContinuation.principal === verifyDeliveredWorkContinuation.principal.trim() &&
           !/\p{Cc}/u.test(verifyDeliveredWorkContinuation.principal) &&
@@ -6591,9 +6585,9 @@ export class HostStateStore {
     requireState(
       verifyHistoricalCorrectiveSuccessor === undefined ||
         (verifyHistoricalCorrectiveSuccessor !== null &&
-          typeof verifyHistoricalCorrectiveSuccessor === 'object' &&
+          isObjectValue(verifyHistoricalCorrectiveSuccessor) &&
           Object.keys(verifyHistoricalCorrectiveSuccessor).length === 2 &&
-          typeof verifyHistoricalCorrectiveSuccessor.principal === 'string' &&
+          isStringValue(verifyHistoricalCorrectiveSuccessor.principal) &&
           verifyHistoricalCorrectiveSuccessor.principal.trim().length > 0 &&
           verifyHistoricalCorrectiveSuccessor.principal === verifyHistoricalCorrectiveSuccessor.principal.trim() &&
           !/\p{Cc}/u.test(verifyHistoricalCorrectiveSuccessor.principal) &&
@@ -6611,9 +6605,9 @@ export class HostStateStore {
     requireState(
       verifyWorkflowApproval === undefined ||
         (verifyWorkflowApproval !== null &&
-          typeof verifyWorkflowApproval === 'object' &&
+          isObjectValue(verifyWorkflowApproval) &&
           Object.keys(verifyWorkflowApproval).length === 2 &&
-          typeof verifyWorkflowApproval.principal === 'string' &&
+          isStringValue(verifyWorkflowApproval.principal) &&
           verifyWorkflowApproval.principal.trim().length > 0 &&
           verifyWorkflowApproval.principal === verifyWorkflowApproval.principal.trim() &&
           typeof verifyWorkflowApproval.verify === 'function'),
@@ -6624,12 +6618,12 @@ export class HostStateStore {
     requireState(
       verifyMaintenanceRelease === undefined ||
         (verifyMaintenanceRelease !== null &&
-          typeof verifyMaintenanceRelease === 'object' &&
+          isObjectValue(verifyMaintenanceRelease) &&
           (Object.keys(verifyMaintenanceRelease).length === 3 ||
             (Object.keys(verifyMaintenanceRelease).length === 4 &&
               typeof verifyMaintenanceRelease.verifyAcquisition === 'function' &&
               verifyMaintenanceRelease.verifyAcquisition.constructor.name !== 'AsyncFunction')) &&
-          typeof verifyMaintenanceRelease.principal === 'string' &&
+          isStringValue(verifyMaintenanceRelease.principal) &&
           verifyMaintenanceRelease.principal.trim().length > 0 &&
           verifyMaintenanceRelease.principal === verifyMaintenanceRelease.principal.trim() &&
           !/\p{Cc}/u.test(verifyMaintenanceRelease.principal) &&
@@ -6637,7 +6631,7 @@ export class HostStateStore {
           verifyMaintenanceRelease.projectIds.length > 0 &&
           verifyMaintenanceRelease.projectIds.every(
             (id, index) =>
-              typeof id === 'string' &&
+              isStringValue(id) &&
               maintenanceIdPattern.test(id) &&
               (index === 0 || verifyMaintenanceRelease.projectIds[index - 1]! < id),
           ) &&
@@ -6693,7 +6687,7 @@ export class HostStateStore {
   /** A valid fresh intake crosses the rollback cutoff before preparation, even if preparation later fails. */
   recordAdmissionAttempt(workId: string, attempt: number, request: unknown): void {
     requireState(
-      typeof workId === 'string' &&
+      isStringValue(workId) &&
         workId.length > 0 &&
         workId.length <= 128 &&
         !/\p{Cc}/u.test(workId) &&
@@ -6877,7 +6871,7 @@ export class HostStateStore {
         const items: readonly unknown[] = [
           ...journalItems,
           ...completed.flatMap((value) => {
-            requireState(value !== null && typeof value === 'object', 'consumer migration journal shape differs');
+            requireState(value !== null && isObjectValue(value), 'consumer migration journal shape differs');
             const waveItems: unknown = isKeyedObject(value) ? value.items : undefined;
 
             requireState(isUnknownArray(waveItems), 'consumer migration journal shape differs');
@@ -7070,8 +7064,7 @@ export class HostStateStore {
           const bindings: SQLQueryBindings[] = columns.map((column) => {
             const cell: unknown = row[column];
 
-            if (cell === null || typeof cell === 'string' || typeof cell === 'number' || cell instanceof Uint8Array)
-              return cell;
+            if (cell === null || isStringValue(cell) || isNumberValue(cell) || cell instanceof Uint8Array) return cell;
 
             throw new HostStateError('consumer migration row value invalid');
           });
@@ -7144,9 +7137,9 @@ export class HostStateStore {
     record: OperationReservation | WorkflowApprovalConsumptionRecord;
   } | null {
     requireState(
-      typeof storeId === 'string' &&
+      isStringValue(storeId) &&
         /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(storeId) &&
-        typeof key === 'string' &&
+        isStringValue(key) &&
         hashPattern.test(key),
       'governance namespace invalid',
     );
@@ -7538,7 +7531,7 @@ export class HostStateStore {
         now = prior ? prior.created_at : new Date().toISOString();
 
       requireState(
-        typeof now === 'string' && rfc3339TimestampMilliseconds(now) !== null,
+        isStringValue(now) && rfc3339TimestampMilliseconds(now) !== null,
         'unprepared recovery operation timestamp invalid',
       );
 
@@ -8291,7 +8284,7 @@ export class HostStateStore {
       Number.isSafeInteger(binding.attempt) &&
         binding.attempt > 0 &&
         [binding.callerSession, binding.controllerId, binding.userInstructionRef, binding.historicalOwner].every(
-          (value) => typeof value === 'string' && value.trim().length > 0 && value.length <= 512,
+          (value) => isStringValue(value) && value.trim().length > 0 && value.length <= 512,
         ),
       'recovery caller/intent/owner binding missing',
     );
@@ -8422,7 +8415,7 @@ export class HostStateStore {
       requireState(
         sameJson(Object.keys(observation).sort(), ['agent_id', 'result', 'tool_call_ref'].sort()) &&
           [observation.agent_id, observation.tool_call_ref].every(
-            (v) => typeof v === 'string' && v.trim().length > 0 && v.length <= 512,
+            (v) => isStringValue(v) && v.trim().length > 0 && v.length <= 512,
           ) &&
           observation.result !== null,
         'recovery actual native observation missing',
@@ -8484,10 +8477,7 @@ export class HostStateStore {
       storeId !== sessionProducerStore && storeId !== recoveryReviewStore,
       'protected session producer namespace or recovery review namespace',
     );
-    requireState(
-      typeof requestDigest === 'string' && hashPattern.test(requestDigest),
-      'governance request digest invalid',
-    );
+    requireState(isStringValue(requestDigest) && hashPattern.test(requestDigest), 'governance request digest invalid');
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
     return this.#transactionWithProducerFence(() => {
@@ -8539,7 +8529,7 @@ export class HostStateStore {
     requireState(
       ['commit_unknown', 'applied', 'aborted'].includes(status) &&
         (status === 'applied'
-          ? typeof resultDigest === 'string' && hashPattern.test(resultDigest)
+          ? isStringValue(resultDigest) && hashPattern.test(resultDigest)
           : resultDigest === undefined),
       'governance transition invalid',
     );
@@ -8749,10 +8739,10 @@ export class HostStateStore {
   }
   #assertMaintenanceReceipt(receipt: MaintenanceFenceReceipt, observed?: MaintenanceFence | null) {
     requireState(
-      receipt !== null && typeof receipt === 'object' && Object.keys(receipt).length === 2,
+      receipt !== null && isObjectValue(receipt) && Object.keys(receipt).length === 2,
       'maintenance receipt invalid',
     );
-    requireState(typeof receipt.token === 'string' && uuidPattern.test(receipt.token), 'maintenance token invalid');
+    requireState(isStringValue(receipt.token) && uuidPattern.test(receipt.token), 'maintenance token invalid');
     const expected = checkedMaintenanceFence(receipt.fence);
     const current = observed === undefined ? this.#readMaintenanceFence() : observed;
     requireState(
@@ -9019,7 +9009,7 @@ export class HostStateStore {
           const result = action();
 
           requireState(
-            result === null || (typeof result !== 'object' && typeof result !== 'function') || !hasThenFunction(result),
+            result === null || (!isObjectValue(result) && typeof result !== 'function') || !hasThenFunction(result),
             'working mutation callback must be synchronous',
           );
 
@@ -9204,7 +9194,7 @@ export class HostStateStore {
     return this.#database
       .transaction(() => {
         requireState(
-          Object.keys(input).length === 2 && typeof input.token === 'string' && uuidPattern.test(input.token),
+          Object.keys(input).length === 2 && isStringValue(input.token) && uuidPattern.test(input.token),
           'release receipt invalid',
         );
         const expected = checkedMaintenanceFence(input.fence);
@@ -10637,7 +10627,7 @@ export class HostStateStore {
   }): Readonly<Record<string, unknown>> {
     requireState(
       input !== null &&
-        typeof input === 'object' &&
+        isObjectValue(input) &&
         Object.keys(input).sort().join(',') === 'identity,request,verifyCurrent' &&
         typeof input.verifyCurrent === 'function' &&
         input.verifyCurrent.constructor.name !== 'AsyncFunction',
@@ -10738,7 +10728,7 @@ export class HostStateStore {
 
       requireState(
         checked !== null &&
-          typeof checked === 'object' &&
+          isObjectValue(checked) &&
           Object.keys(checked).sort().join(',') === 'source_authorization_sha256,source_scope_digest' &&
           hashPattern.test(checked.source_authorization_sha256) &&
           checked.source_scope_digest === work.binding.work_source_revision,
@@ -10845,7 +10835,7 @@ export class HostStateStore {
   }): Readonly<Record<string, unknown>> {
     requireState(
       input !== null &&
-        typeof input === 'object' &&
+        isObjectValue(input) &&
         Object.keys(input).sort().join(',') === 'identity,request,verifyCurrent' &&
         typeof input.verifyCurrent === 'function' &&
         input.verifyCurrent.constructor.name !== 'AsyncFunction',
@@ -10941,7 +10931,7 @@ export class HostStateStore {
 
         requireState(
           authority !== null &&
-            typeof authority === 'object' &&
+            isObjectValue(authority) &&
             Object.keys(authority).sort().join(',') === 'source_authorization_sha256,source_scope_digest' &&
             hashPattern.test(authority.source_authorization_sha256) &&
             authority.source_scope_digest === work.binding.work_source_revision,
@@ -11255,7 +11245,7 @@ export class HostStateStore {
     requireState(
       repositoryRoot !== undefined &&
         (attempt === undefined || (Number.isSafeInteger(attempt) && attempt > 0)) &&
-        typeof threadId === 'string' &&
+        isStringValue(threadId) &&
         threadId.length > 0,
       'task source binding read context is invalid',
     );
@@ -11398,7 +11388,7 @@ export class HostStateStore {
           next.config_digest === work.binding.config_digest &&
           next.source_scope.digest === work.binding.work_source_revision &&
           authorityScopeDigest === work.binding.work_source_revision &&
-          typeof authoritySha256 === 'string' &&
+          isStringValue(authoritySha256) &&
           hashPattern.test(authoritySha256) &&
           next.project_context_digest === projectContext.project_context_digest &&
           next.common_dir === next.canonical_host_common_dir,
@@ -11623,7 +11613,7 @@ export class HostStateStore {
         paths.length > 0 &&
         paths.every(
           (relative) =>
-            typeof relative === 'string' &&
+            isStringValue(relative) &&
             allowedPaths.some(
               (allowed) => relative === allowed || relative.startsWith(allowed.replace(/\/$/, '') + '/'),
             ),
@@ -11640,7 +11630,7 @@ export class HostStateStore {
     readonly identity: WorkIdentity;
   }): Promise<Readonly<Record<string, unknown>>> {
     requireState(
-      input !== null && typeof input === 'object' && Object.keys(input).sort().join(',') === 'identity,request',
+      input !== null && isObjectValue(input) && Object.keys(input).sort().join(',') === 'identity,request',
       'task source issue input invalid',
     );
 
@@ -11861,7 +11851,7 @@ export class HostStateStore {
       });
       requireState(
         decision !== null &&
-          typeof decision === 'object' &&
+          isObjectValue(decision) &&
           Object.keys(decision).sort().join(',') ===
             'authorization,edictum_evaluation,edictum_operation,operation_hash,operation_id,preflight_evidence_digest,prepared_record_cas,request_id,source_authorization_reference,source_authorization_sha256' &&
           decision.operation_id === policyRequest.operation_id &&
@@ -11958,7 +11948,7 @@ export class HostStateStore {
               'authority,created_at,operation_id,request,request_digest,request_id,revision,schema,status' &&
               operation.schema === 'TaskSourceBindingOperation/v1' &&
               operation.status === 'prepared' &&
-              typeof operation.created_at === 'string' &&
+              isStringValue(operation.created_at) &&
               Number.isFinite(Date.parse(operation.created_at)) &&
               operation.revision === priorRow.revision &&
               operation.operation_id === previous.operation_id &&
@@ -12157,7 +12147,7 @@ export class HostStateStore {
   }): Readonly<Record<string, unknown>> {
     requireState(
       input !== null &&
-        typeof input === 'object' &&
+        isObjectValue(input) &&
         Object.keys(input).sort().join(',') === 'expectedActionStateVersion,identity,report,request',
       'task source report input invalid',
     );
@@ -12464,7 +12454,7 @@ export class HostStateStore {
             value.execution.assignment_attempts.every((attempt: unknown) => isPlainRecord(attempt)) &&
             isPlainRecord(value.lifecycle) &&
             isPlainRecord(value.lifecycle.assurance) &&
-            typeof value.lifecycle.assurance.correction_count === 'number',
+            isNumberValue(value.lifecycle.assurance.correction_count),
           'repair Work preimage shape is invalid',
         );
       };
@@ -12587,7 +12577,7 @@ export class HostStateStore {
             authorization = reservation.authorization;
 
           requireState(
-            typeof item.issue_id === 'string' &&
+            isStringValue(item.issue_id) &&
               item.issue_id.length > 0 &&
               item.observation === null &&
               reservation.schema === 'WorkflowSessionReservation/v1' &&
@@ -12941,12 +12931,12 @@ export class HostStateStore {
           isPlainRecord(candidate) &&
             candidate.schema === 'MastraSessionLedger/v1' &&
             candidate.workspace_id === this.#workspaceId &&
-            typeof candidate.work_id === 'string' &&
-            typeof candidate.run_id === 'string' &&
-            typeof candidate.attempt === 'number' &&
+            isStringValue(candidate.work_id) &&
+            isStringValue(candidate.run_id) &&
+            isNumberValue(candidate.attempt) &&
             Number.isSafeInteger(candidate.attempt) &&
             candidate.attempt > 0 &&
-            (candidate.step_id === null || typeof candidate.step_id === 'string') &&
+            (candidate.step_id === null || isStringValue(candidate.step_id)) &&
             Array.isArray(candidate.items) &&
             Array.isArray(candidate.completed),
           'repair journal preimage shape is invalid',
@@ -12978,7 +12968,7 @@ export class HostStateStore {
         const checkItems = (values: readonly unknown[]): void => {
           for (const value of values) {
             requireState(
-              isPlainRecord(value) && (value.issue_id === null || typeof value.issue_id === 'string'),
+              isPlainRecord(value) && (value.issue_id === null || isStringValue(value.issue_id)),
               'repair journal item is invalid',
             );
             parseSessionBridgeRequest(value.request);
@@ -13010,7 +13000,7 @@ export class HostStateStore {
 
         for (const wave of completed) {
           requireState(
-            isPlainRecord(wave) && typeof wave.step_id === 'string' && Array.isArray(wave.items),
+            isPlainRecord(wave) && isStringValue(wave.step_id) && Array.isArray(wave.items),
             'repair completed journal wave is invalid',
           );
           const waveItems: readonly unknown[] = wave.items;
@@ -13290,15 +13280,15 @@ export class HostStateStore {
               );
               const row = candidate.row;
               requireState(
-                typeof row.work_id === 'string' &&
-                  typeof row.attempt === 'number' &&
+                isStringValue(row.work_id) &&
+                  isNumberValue(row.attempt) &&
                   Number.isSafeInteger(row.attempt) &&
                   row.attempt > 0 &&
-                  typeof row.revision === 'number' &&
+                  isNumberValue(row.revision) &&
                   Number.isSafeInteger(row.revision) &&
                   row.revision > 0 &&
-                  typeof row.payload === 'string' &&
-                  typeof row.digest === 'string' &&
+                  isStringValue(row.payload) &&
+                  isStringValue(row.digest) &&
                   hashPattern.test(row.digest),
                 'repair journal row is invalid',
               );
@@ -13914,7 +13904,7 @@ export class HostStateStore {
       Object.keys(input).length === (input.expectedMaintenanceGeneration === undefined ? 6 : 7) &&
         hashPattern.test(input.sourceSha256) &&
         hashPattern.test(input.migrationId) &&
-        typeof input.decisionPointer === 'string' &&
+        isStringValue(input.decisionPointer) &&
         input.decisionPointer.trim() === input.decisionPointer &&
         input.decisionPointer.length > 0 &&
         input.decisionPointer.length <= 2048 &&
@@ -14438,7 +14428,7 @@ export class HostStateStore {
       });
 
       const repositoryRoot = this.#repositoryRoot;
-      requireState(typeof repositoryRoot === 'string', 'initial Source continuation repository root is unavailable');
+      requireState(isStringValue(repositoryRoot), 'initial Source continuation repository root is unavailable');
       const config = loadRuntimeConfig(repositoryRoot);
       requireState(
         runtimeConfigDigest(config) === input.configDigest && work.binding.config_digest === input.configDigest,
@@ -15527,7 +15517,7 @@ export class HostStateStore {
           current.work.execution.assignment_attempts.every(
             (attempt) => !['started', 'uncertain'].includes(attempt.status),
           ) &&
-          typeof receipt.request.sourceTransition?.transition_digest === 'string' &&
+          isStringValue(receipt.request.sourceTransition?.transition_digest) &&
           hashPattern.test(receipt.request.sourceTransition.transition_digest) &&
           receipt.authorization.transition_digest === receipt.request.sourceTransition.transition_digest
         )
@@ -15599,7 +15589,7 @@ export class HostStateStore {
 
     const rowPayload: unknown = row.payload;
 
-    requireState(typeof rowPayload === 'string', 'delivered-work continuation repair plan is malformed or changed');
+    requireState(isStringValue(rowPayload), 'delivered-work continuation repair plan is malformed or changed');
 
     const matchesRetainedBranch = (): boolean =>
       deliveredWorkRepairRetainedReceiptMatchesBranch(rowPayload, plan.branch);
@@ -15629,18 +15619,18 @@ export class HostStateStore {
         plan.schema === 'DeliveredWorkContinuationIntegrityRepairPlan/v1' &&
         (plan.branch === 'historical_terminal_review' || plan.branch === 'configured_frontier') &&
         matchesRetainedBranch() &&
-        typeof plan.repair_id === 'string' &&
+        isStringValue(plan.repair_id) &&
         /^[a-z0-9][a-z0-9._-]{0,79}$/.test(plan.repair_id) &&
-        typeof plan.actor === 'string' &&
+        isStringValue(plan.actor) &&
         plan.actor.trim().length > 0 &&
         plan.actor === plan.actor.trim() &&
         plan.actor.length <= 256 &&
         !/\p{Cc}/u.test(plan.actor) &&
-        typeof plan.timestamp === 'string' &&
+        isStringValue(plan.timestamp) &&
         rfc3339TimestampMilliseconds(plan.timestamp) !== null &&
         inspection.schema === 'DeliveredWorkContinuationRepairInspection/v1' &&
         inspection.workspace_id === this.#workspaceId &&
-        typeof digest === 'string' &&
+        isStringValue(digest) &&
         hashPattern.test(digest) &&
         canonicalJsonDigest(body) === digest,
       'delivered-work continuation repair plan is malformed or changed',
@@ -15650,7 +15640,7 @@ export class HostStateStore {
       requireState(
         isObjectRecord(candidate) &&
           candidate.schema === 'DeliveredWorkContinuationIntegrityRepairPlan/v1' &&
-          typeof candidate.digest === 'string' &&
+          isStringValue(candidate.digest) &&
           isObjectRecord(candidate.inspection),
         'delivered-work continuation repair plan is malformed or changed',
       );
@@ -16869,7 +16859,7 @@ export class HostStateStore {
               item.research_normalization === undefined &&
               (item.issue_id === null
                 ? item.observation === null
-                : typeof item.issue_id === 'string' &&
+                : isStringValue(item.issue_id) &&
                   item.issue_id.length > 0 &&
                   (item.observation === null ||
                     (item.observation.action_id === item.request.action_id &&
@@ -16917,7 +16907,7 @@ export class HostStateStore {
     requireState(
       item.issue_id === null
         ? item.observation === null
-        : typeof item.issue_id === 'string' &&
+        : isStringValue(item.issue_id) &&
             item.issue_id.length > 0 &&
             (item.observation === null ||
               (item.observation.action_id === receipt.request.action.request.action_id &&
@@ -16943,7 +16933,7 @@ export class HostStateStore {
     const input = snapshot(request);
     requireState(
       Object.keys(input).length === (input.expectedMaintenanceGeneration === undefined ? 7 : 8) &&
-        typeof input.stageId === 'string' &&
+        isStringValue(input.stageId) &&
         input.stageId.length > 0 &&
         input.stageId.length <= 2048 &&
         Number.isSafeInteger(input.assignmentIndex) &&
@@ -17838,7 +17828,7 @@ export class HostStateStore {
       );
       const releasedTicket = stored.record.released_ticket;
       requireState(
-        isPlainRecord(releasedTicket) && typeof releasedTicket.ticket_id === 'string',
+        isPlainRecord(releasedTicket) && isStringValue(releasedTicket.ticket_id),
         'writer correction released ticket lineage is invalid',
       );
       const priorTicket = ledger!.tickets.find((ticket) => ticket.ticket_id === releasedTicket.ticket_id);
@@ -18781,7 +18771,7 @@ export class HostStateStore {
   ): Promise<WorkflowAttemptApprovalAuthorization> {
     requireState(action === 'source.write' || action === 'delivery.execute', 'workflow approval action invalid');
     requireState(
-      typeof storeId === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(storeId),
+      isStringValue(storeId) && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(storeId),
       'workflow approval store invalid',
     );
     const input = this.#workflowAttemptRequest(invocation, requestDigest);
@@ -19246,7 +19236,7 @@ export class HostStateStore {
     });
     const authorized = snapshot(await this.#verifyReconciliation(input, before));
 
-    if (!(authorized && typeof authorized === 'object')) throw new HostStateError('reconciliation authority denied');
+    if (!(authorized && isObjectValue(authorized))) throw new HostStateError('reconciliation authority denied');
     requireState(
       canonicalJsonDigest(authorized) === canonicalJsonDigest(expected),
       'reconciliation authorization differs from transition',
@@ -19324,7 +19314,7 @@ export class HostStateStore {
           input.terminalEvidence.native_actor,
           input.terminalEvidence.observation_ref,
           input.terminalEvidence.owner_decision_ref,
-        ].every((value) => typeof value === 'string' && value.trim().length > 0),
+        ].every((value) => isStringValue(value) && value.trim().length > 0),
       'actual attributable stopped-source terminal evidence required',
     );
     const observation = input.observation;
@@ -19368,12 +19358,12 @@ export class HostStateStore {
             (entry) =>
               isPlainRecord(entry) &&
               hasExactSourceCandidateKeys(entry, ['path', 'presence', 'sha256', 'size']) &&
-              typeof entry.path === 'string' &&
+              isStringValue(entry.path) &&
               ((entry.presence === 'present' &&
-                typeof entry.sha256 === 'string' &&
+                isStringValue(entry.sha256) &&
                 hashPattern.test(entry.sha256) &&
                 Number.isSafeInteger(entry.size) &&
-                typeof entry.size === 'number' &&
+                isNumberValue(entry.size) &&
                 entry.size >= 0) ||
                 (entry.presence === 'absent' && entry.sha256 === null && entry.size === null)),
           ),
@@ -19383,7 +19373,7 @@ export class HostStateStore {
       if (candidate.schema === 'StoppedSourceDriftCandidate/v1') {
         const drift = candidate;
         requireState(
-          typeof drift.source_io_ended_at === 'string' &&
+          isStringValue(drift.source_io_ended_at) &&
             Number.isFinite(Date.parse(drift.source_io_ended_at)) &&
             isPlainRecord(drift.terminal_inventory) &&
             hasExactSourceCandidateKeys(drift.terminal_inventory, ['actors', 'entries', 'schema']) &&
@@ -19393,12 +19383,12 @@ export class HostStateStore {
               (entry) =>
                 isPlainRecord(entry) &&
                 hasExactSourceCandidateKeys(entry, ['path', 'presence', 'sha256', 'size']) &&
-                typeof entry.path === 'string' &&
+                isStringValue(entry.path) &&
                 ((entry.presence === 'present' &&
-                  typeof entry.sha256 === 'string' &&
+                  isStringValue(entry.sha256) &&
                   hashPattern.test(entry.sha256) &&
                   Number.isSafeInteger(entry.size) &&
-                  typeof entry.size === 'number' &&
+                  isNumberValue(entry.size) &&
                   entry.size >= 0) ||
                   (entry.presence === 'absent' && entry.sha256 === null && entry.size === null)),
             ) &&
@@ -19408,11 +19398,11 @@ export class HostStateStore {
               (actor) =>
                 isPlainRecord(actor) &&
                 hasExactSourceCandidateKeys(actor, ['actor_id', 'changed_paths', 'in_scope_paths']) &&
-                typeof actor.actor_id === 'string' &&
+                isStringValue(actor.actor_id) &&
                 Array.isArray(actor.changed_paths) &&
-                actor.changed_paths.every((value) => typeof value === 'string') &&
+                actor.changed_paths.every((value) => isStringValue(value)) &&
                 Array.isArray(actor.in_scope_paths) &&
-                actor.in_scope_paths.every((value) => typeof value === 'string'),
+                actor.in_scope_paths.every((value) => isStringValue(value)),
             ) &&
             new Set(drift.terminal_inventory.actors.map((actor: { readonly actor_id: string }) => actor.actor_id))
               .size === drift.terminal_inventory.actors.length &&
@@ -19429,21 +19419,21 @@ export class HostStateStore {
                   'path',
                   'terminal',
                 ]) &&
-                typeof change.path === 'string' &&
-                typeof change.actor_id === 'string' &&
-                typeof change.event_ref === 'string' &&
-                typeof change.observed_at === 'string' &&
+                isStringValue(change.path) &&
+                isStringValue(change.actor_id) &&
+                isStringValue(change.event_ref) &&
+                isStringValue(change.observed_at) &&
                 Number.isFinite(Date.parse(change.observed_at)) &&
                 [change.before, change.terminal, change.current].every(
                   (entry) =>
                     isPlainRecord(entry) &&
                     hasExactSourceCandidateKeys(entry, ['path', 'presence', 'sha256', 'size']) &&
-                    typeof entry.path === 'string' &&
+                    isStringValue(entry.path) &&
                     ((entry.presence === 'present' &&
-                      typeof entry.sha256 === 'string' &&
+                      isStringValue(entry.sha256) &&
                       hashPattern.test(entry.sha256) &&
                       Number.isSafeInteger(entry.size) &&
-                      typeof entry.size === 'number' &&
+                      isNumberValue(entry.size) &&
                       entry.size >= 0) ||
                       (entry.presence === 'absent' && entry.sha256 === null && entry.size === null)),
                 ),
@@ -19481,9 +19471,9 @@ export class HostStateStore {
         const current = this.#read(input.identity);
         requireState(
           isPlainRecord(record.released_ticket) &&
-            typeof record.released_ticket.ticket_id === 'string' &&
+            isStringValue(record.released_ticket.ticket_id) &&
             isPlainRecord(record.release_operation) &&
-            typeof record.release_operation.operation_id === 'string',
+            isStringValue(record.release_operation.operation_id),
           'stopped-source capture release lineage is invalid',
         );
         const releasedTicketId = record.released_ticket.ticket_id;
@@ -19932,12 +19922,12 @@ export class HostStateStore {
     );
     requireState(
       evidence?.schema === 'RetiredSourceTerminalEvidence/v1' &&
-        typeof evidence.source_thread_status === 'string' &&
+        isStringValue(evidence.source_thread_status) &&
         evidence.source_thread_status.length > 0 &&
         evidence.source_thread_status.length <= 256 &&
         evidence.source_turn_status === 'interrupted' &&
         evidence.final_message_id === null &&
-        typeof evidence.source_turn_id === 'string' &&
+        isStringValue(evidence.source_turn_id) &&
         evidence.source_turn_id.trim().length > 0 &&
         evidence.source_thread_id === input.nativeReadResult?.thread_id &&
         evidence.source_thread_id !== input.operatorHandle &&
@@ -19963,14 +19953,14 @@ export class HostStateStore {
         evidence.observed_commands.length <= 512 &&
         evidence.observed_commands.every(
           (entry) =>
-            typeof entry.ref === 'string' &&
+            isStringValue(entry.ref) &&
             entry.ref.trim().length > 0 &&
             ['completed', 'failed'].includes(entry.status) &&
             Number.isSafeInteger(entry.exit_code) &&
             hashPattern.test(entry.command_sha256) &&
             (entry.output_sha256 === null || hashPattern.test(entry.output_sha256)) &&
-            typeof entry.output_present === 'boolean' &&
-            typeof entry.output_truncated === 'boolean',
+            isBooleanValue(entry.output_present) &&
+            isBooleanValue(entry.output_truncated),
         ) &&
         sameJson(
           evidence.observed_commands.map((entry) => entry.ref),
@@ -19986,10 +19976,10 @@ export class HostStateStore {
             entry.action_id === input.actionId &&
             entry.issue_id === input.issueId &&
             entry.host_attempt_id === observation?.host_attempt_id &&
-            typeof entry.call_ref === 'string' &&
+            isStringValue(entry.call_ref) &&
             entry.call_ref.trim().length > 0 &&
             Array.isArray(entry.changed_paths) &&
-            entry.changed_paths.every((value: unknown) => typeof value === 'string' && value.trim().length > 0),
+            entry.changed_paths.every((value: unknown) => isStringValue(value) && value.trim().length > 0),
         ),
       'retired-source terminal caller evidence is incomplete or mismatched',
     );
@@ -20249,7 +20239,7 @@ export class HostStateStore {
             paths.includes(entry.path) &&
             ['command', 'patch', 'file_change'].includes(entry.kind) &&
             hashPattern.test(entry.evidence_sha256) &&
-            typeof entry.event_ref === 'string' &&
+            isStringValue(entry.event_ref) &&
             entry.event_ref.trim().length > 0 &&
             (entry.kind === 'file_change'
               ? input.nativeReadResult.file_change_refs
@@ -21439,7 +21429,7 @@ export class HostStateStore {
 
       const newRuntimeDigest = verified.runtimeCodeDigest;
       requireState(
-        typeof verified.authorityPointer === 'string' &&
+        isStringValue(verified.authorityPointer) &&
           verified.authorityPointer.length > 0 &&
           verified.authorityPointer.length <= 512 &&
           !/\p{Cc}/u.test(verified.authorityPointer),
@@ -21654,11 +21644,11 @@ export class HostStateStore {
     requireState(
       request.evidence?.schema === 'InterruptedSourceRetirementEvidence/v1' &&
         request.evidence.source_thread_status === 'interrupted' &&
-        typeof request.evidence.read_thread_ref === 'string' &&
+        isStringValue(request.evidence.read_thread_ref) &&
         request.evidence.read_thread_ref.trim().length > 0 &&
-        typeof request.evidence.list_agents_ref === 'string' &&
+        isStringValue(request.evidence.list_agents_ref) &&
         request.evidence.list_agents_ref.trim().length > 0 &&
-        typeof request.evidence.source_thread_id === 'string' &&
+        isStringValue(request.evidence.source_thread_id) &&
         request.evidence.source_thread_id.trim().length > 0 &&
         request.evidence.source_thread_id.length <= 256 &&
         Array.isArray(request.evidence.active_source_writer_ids) &&
@@ -21666,10 +21656,10 @@ export class HostStateStore {
       'interrupted Source retirement evidence is missing, running, or competing',
     );
     requireState(
-      typeof request.operatorHandle === 'string' &&
+      isStringValue(request.operatorHandle) &&
         request.operatorHandle.trim().length > 0 &&
         request.operatorHandle === request.authorization.receipt.attempt.lease.thread_id &&
-        typeof request.decisionPointer === 'string' &&
+        isStringValue(request.decisionPointer) &&
         request.decisionPointer.trim().length > 0,
       'interrupted Source retirement owner attribution is required',
     );
@@ -23078,9 +23068,9 @@ export class HostStateStore {
     requireState(
       provenance.schema === 'HistoricalTerminalSynthesisProvenance/v1' &&
         [provenance.body_ref, provenance.input_ref, provenance.report_ref, provenance.followup_ref].every(
-          (value) => typeof value === 'string' && value.length > 0 && value.length <= 2048 && !/\p{Cc}/u.test(value),
+          (value) => isStringValue(value) && value.length > 0 && value.length <= 2048 && !/\p{Cc}/u.test(value),
         ) &&
-        typeof provenance.original_actor_id === 'string' &&
+        isStringValue(provenance.original_actor_id) &&
         provenance.original_actor_id.length > 0 &&
         provenance.original_actor_id.length <= 256 &&
         provenance.denial_status === 'blocked' &&
@@ -23088,15 +23078,15 @@ export class HostStateStore {
         provenance.denial_message.length > 0 &&
         provenance.denial_message.length <= 2048 &&
         provenance.denial_reason_gap === 'GAP-VIDA-RUN-EXECUTION-001' &&
-        typeof provenance.input_bytes_base64 === 'string' &&
-        typeof provenance.report_bytes_base64 === 'string' &&
+        isStringValue(provenance.input_bytes_base64) &&
+        isStringValue(provenance.report_bytes_base64) &&
         provenance.predecessor_refs.length === 2 &&
         new Set(provenance.predecessor_refs.map((ref) => ref.result_id)).size === 2 &&
         provenance.predecessor_refs.every(
           (ref) =>
-            typeof ref.result_id === 'string' &&
+            isStringValue(ref.result_id) &&
             ref.result_id.length > 0 &&
-            typeof ref.digest === 'string' &&
+            isStringValue(ref.digest) &&
             /^[a-f0-9]{64}$/.test(ref.digest),
         ),
       'historical synthesis provenance invalid',
@@ -23141,7 +23131,7 @@ export class HostStateStore {
         );
         const expectedMaintenanceGeneration = receipt.request.expected_maintenance_generation;
         requireState(
-          typeof expectedMaintenanceGeneration === 'number' &&
+          isNumberValue(expectedMaintenanceGeneration) &&
             Number.isSafeInteger(expectedMaintenanceGeneration) &&
             expectedMaintenanceGeneration >= 0,
           'historical synthesis custody retry maintenance generation invalid',
@@ -23257,14 +23247,14 @@ export class HostStateStore {
         releasedTicket?.status === 'released' &&
           releasedTicket.expires_at === null &&
           releasedClaim?.status === 'released' &&
-          typeof releasedClaim.renewed_at === 'string' &&
+          isStringValue(releasedClaim.renewed_at) &&
           Number.isFinite(Date.parse(releasedClaim.renewed_at)) &&
           nextLedger.operations.length === ledger.operations.length + 1 &&
           coordinationLedgerDigest(nextLedger) === coordinationLedgerDigest(expectedNextLedger) &&
           releaseOperation !== undefined &&
           releaseOperation.schema === 'CoordinationOperation/v1' &&
-          typeof releaseOperation.operation_id === 'string' &&
-          typeof releaseOperation.created_at === 'string' &&
+          isStringValue(releaseOperation.operation_id) &&
+          isStringValue(releaseOperation.created_at) &&
           Object.keys(releaseOperation).sort().join('|') ===
             [
               'created_at',
@@ -23459,7 +23449,7 @@ export class HostStateStore {
           'historical synthesis custody exact retry differs',
         );
         requireState(
-          typeof expectedMaintenanceGeneration === 'number',
+          isNumberValue(expectedMaintenanceGeneration),
           'historical synthesis custody retry maintenance generation invalid',
         );
         requireState(

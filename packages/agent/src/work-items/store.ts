@@ -14,6 +14,7 @@ import {
 } from '../config/safe-repository-access.js';
 import { parse, stringify } from 'yaml';
 import { z } from 'zod';
+import { isObjectValue } from '../contracts/predicate-primitives.js';
 
 const workItemCodeSchema = z.enum(WORK_ITEM_TYPES.map((item) => item.code));
 
@@ -202,7 +203,7 @@ const conflictingCreationJournals = 'work item has multiple creation journals';
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
 
-  if (value !== null && typeof value === 'object') {
+  if (value !== null && isObjectValue(value)) {
     const entries: [string, unknown][] = Object.entries(value).sort(([left], [right]) => left.localeCompare(right));
 
     return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(',')}}`;

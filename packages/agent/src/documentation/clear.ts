@@ -14,6 +14,7 @@ import {
   validateDocumentationPolicy,
   type DocumentationPolicy as Policy,
 } from './policy.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 type RecordValue = Record<string, unknown>;
 
@@ -278,11 +279,11 @@ export function produceDocumentationClearCheckpoint(input: DocumentationClearInp
               event.path_after === (after ? file : null) &&
               event.before_sha256 === (before?.sha256 ?? '0'.repeat(64)) &&
               event.after_sha256 === (after?.sha256 ?? '0'.repeat(64)) &&
-              typeof event.actor === 'string' &&
+              isStringValue(event.actor) &&
               event.actor.length > 0 &&
-              typeof event.pointer === 'string' &&
+              isStringValue(event.pointer) &&
               event.pointer.length > 0 &&
-              typeof event.timestamp === 'string' &&
+              isStringValue(event.timestamp) &&
               Date.parse(event.timestamp) >= Date.parse(baseline.created_at),
           )
         )
@@ -469,7 +470,7 @@ export async function executeDocumentationClearFromWork(
     scope.work_id !== input.work_id ||
     scope.source_revision !== input.source_revision ||
     !Array.isArray(paths) ||
-    !paths.every((entry: unknown): entry is string => typeof entry === 'string')
+    !paths.every((entry: unknown): entry is string => isStringValue(entry))
   )
     throw new Error('documentation work scope binding invalid');
 

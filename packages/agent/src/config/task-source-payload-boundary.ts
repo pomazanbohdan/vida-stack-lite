@@ -5,6 +5,7 @@ import { isRecord } from '../contracts/forward-controller-values.js';
 import type { ErrorObject, ValidateFunction } from 'ajv';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import operationPayloadSchema from '../../schemas/task-source-operation-payload.v1.schema.json' with { type: 'json' };
+import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 /**
  * Typed boundary for the persisted task source operation/action rows decoded
@@ -129,17 +130,15 @@ export function assertTaskSourceActionRow(
   value: Record<string, unknown> & { readonly value: unknown },
   // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- narrowing target mirrors the verbatim host-state column-checked row fields (B-E18b byte-exact scope).
 ): asserts value is Record<string, unknown> & TaskSourceActionRow {
-  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim column guard migrated byte-exact from host-state assert #1 (B-E18b): the same typeof conditions in the same order, one message.
   requireTaskSourceRowIntegrity(
-    typeof value.operation_id === 'string' &&
-      typeof value.request_id === 'string' &&
-      typeof value.revision === 'number' &&
+    isStringValue(value.operation_id) &&
+      isStringValue(value.request_id) &&
+      isNumberValue(value.revision) &&
       Number.isSafeInteger(value.revision) &&
-      typeof value.payload === 'string' &&
-      typeof value.digest === 'string',
+      isStringValue(value.payload) &&
+      isStringValue(value.digest),
     'task source action row integrity differs',
   );
-  // oxlint-enable anti-slop/no-runtime-typeof
 }
 
 /**
@@ -152,18 +151,16 @@ export function assertTaskSourceOperationRow(
   value: Record<string, unknown> & { readonly value: unknown },
   // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- narrowing target mirrors the verbatim host-state column-checked row fields (B-E18b byte-exact scope).
 ): asserts value is Record<string, unknown> & TaskSourceOperationRow {
-  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim column guard migrated byte-exact from host-state assert #2 (B-E18b): the same typeof conditions in the same order, one message.
   requireTaskSourceRowIntegrity(
-    typeof value.operation_id === 'string' &&
-      typeof value.revision === 'number' &&
+    isStringValue(value.operation_id) &&
+      isNumberValue(value.revision) &&
       Number.isSafeInteger(value.revision) &&
-      typeof value.payload === 'string' &&
-      typeof value.digest === 'string' &&
-      typeof value.request_id === 'string' &&
-      typeof value.request_digest === 'string',
+      isStringValue(value.payload) &&
+      isStringValue(value.digest) &&
+      isStringValue(value.request_id) &&
+      isStringValue(value.request_digest),
     'task source operation row integrity differs',
   );
-  // oxlint-enable anti-slop/no-runtime-typeof
 }
 
 /**
@@ -204,14 +201,13 @@ export function assertTaskSourceOperationRecordForPreparation(
   },
   // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- narrowing target mirrors the record the legacy objectness gate produced at the caller (B-E18f byte-exact scope).
 ): asserts value is Record<string, unknown> {
-  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim gate pair migrated byte-exact from host-state readRecord (B-E18f): the same conditions in the same order, one message per gate group.
   if (!isRecord(value)) throw new HostStateError('task source operation record integrity differs');
   const operation = value;
   requireTaskSourceRowIntegrity(
     Object.keys(operation).sort().join(',') === TASK_SOURCE_OPERATION_EXACT_KEY_SET &&
       operation.schema === 'TaskSourceBindingOperation/v1' &&
       operation.status === 'prepared' &&
-      typeof operation.created_at === 'string' &&
+      isStringValue(operation.created_at) &&
       Number.isFinite(Date.parse(operation.created_at)) &&
       operation.revision === expected.revision &&
       operation.operation_id === expected.operationId &&
@@ -220,7 +216,6 @@ export function assertTaskSourceOperationRecordForPreparation(
       canonicalJsonDigest(operation) === expected.digest,
     'task source operation record integrity differs',
   );
-  // oxlint-enable anti-slop/no-runtime-typeof
 }
 
 /**
@@ -247,14 +242,13 @@ export function assertTaskSourceOperationRecordForInspection(
   },
   // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- narrowing target mirrors the record the legacy objectness gate produced at the caller (B-E18f byte-exact scope).
 ): asserts value is Record<string, unknown> {
-  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim gate pair migrated byte-exact from host-state inspectTaskSourceBindingOperation (B-E18f): the same conditions in the same order, one message per gate group.
   if (!isRecord(value)) throw new HostStateError('task source inspection request or current authority differs');
   const operation = value;
   requireTaskSourceRowIntegrity(
     Object.keys(operation).sort().join(',') === TASK_SOURCE_OPERATION_EXACT_KEY_SET &&
       operation.schema === 'TaskSourceBindingOperation/v1' &&
       operation.status === 'prepared' &&
-      typeof operation.created_at === 'string' &&
+      isStringValue(operation.created_at) &&
       Number.isFinite(Date.parse(operation.created_at)) &&
       operation.revision === expected.revision &&
       operation.operation_id === expected.operationId &&
@@ -266,7 +260,6 @@ export function assertTaskSourceOperationRecordForInspection(
       sameTaskSourceJson(operation.authority, expected.authority),
     'task source inspection request or current authority differs',
   );
-  // oxlint-enable anti-slop/no-runtime-typeof
 }
 
 /**
@@ -281,16 +274,14 @@ export function assertTaskSourcePreparedOperationRowColumns(
   // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary entry (B-E18f): the decoded row arrives unparsed; this guard is the column check itself (B-E18f byte-exact scope).
   row: Record<string, unknown>,
 ): void {
-  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim column guard migrated byte-exact from host-state issue path (B-E18f): the same typeof conditions in the same order, one message.
   requireTaskSourceRowIntegrity(
-    typeof row.revision === 'number' &&
-      typeof row.digest === 'string' &&
-      typeof row.request_id === 'string' &&
-      typeof row.request_digest === 'string' &&
-      typeof row.payload === 'string',
+    isNumberValue(row.revision) &&
+      isStringValue(row.digest) &&
+      isStringValue(row.request_id) &&
+      isStringValue(row.request_digest) &&
+      isStringValue(row.payload),
     'task source prepared operation is stale or changed',
   );
-  // oxlint-enable anti-slop/no-runtime-typeof
 }
 
 /**
@@ -341,9 +332,7 @@ export function assertTaskSourceOperationRecordForIssue(
  * transaction return exactly.
  */
 export function assertTaskSourcePreparedOperationRowRevision(rowRevision: unknown): asserts rowRevision is number {
-  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim trailing re-check migrated byte-exact from host-state issue path (B-E18g): the same typeof condition in the same order, one message.
-  if (typeof rowRevision !== 'number') throw new HostStateError('task source prepared operation is stale or changed');
-  // oxlint-enable anti-slop/no-runtime-typeof
+  if (!isNumberValue(rowRevision)) throw new HostStateError('task source prepared operation is stale or changed');
 }
 
 /**
@@ -353,9 +342,7 @@ export function assertTaskSourcePreparedOperationRowRevision(rowRevision: unknow
  * single message 'task source prepared operation is stale or changed'.
  */
 export function assertTaskSourcePreparedOperationRowDigest(rowDigest: unknown): asserts rowDigest is string {
-  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim trailing re-check migrated byte-exact from host-state issue path (B-E18g): the same typeof condition in the same order, one message.
-  if (typeof rowDigest !== 'string') throw new HostStateError('task source prepared operation is stale or changed');
-  // oxlint-enable anti-slop/no-runtime-typeof
+  if (!isStringValue(rowDigest)) throw new HostStateError('task source prepared operation is stale or changed');
 }
 
 /**

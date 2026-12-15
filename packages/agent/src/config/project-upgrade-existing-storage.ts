@@ -14,6 +14,7 @@ import {
 } from './service-operation-custody.js';
 import { z } from 'zod';
 import { finishWorkspaceDatabaseClose, type DatabaseWorkOutcome } from './workspace-database-raw.js';
+import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 const maxInputBytes = 4 * 1024 * 1024;
 const maxRows = 100_000;
@@ -190,8 +191,8 @@ function tableNames(objects: readonly SchemaObject[]): string[] {
 function isSqlValue(value: unknown): value is SqlValue {
   return (
     value === null ||
-    typeof value === 'string' ||
-    typeof value === 'number' ||
+    isStringValue(value) ||
+    isNumberValue(value) ||
     typeof value === 'bigint' ||
     value instanceof Uint8Array
   );

@@ -36,11 +36,12 @@ import { fileURLToPath } from 'node:url';
 import type { Stats } from 'node:fs';
 import { isRecord } from '../contracts/forward-controller-values.js';
 import { withWorkspaceDatabaseClose } from './workspace-database-raw.js';
+import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 type ReleaseAssertion = (value: unknown, message: string) => asserts value;
 
 export function parseReleaseVersion(value: unknown): { major: number; minor: number; patch: number } | null {
-  const match = typeof value === 'string' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(value);
+  const match = isStringValue(value) && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(value);
 
   if (!match) return null;
   const major = Number(match[1]);
@@ -59,14 +60,14 @@ export function isUnknownArray(value: unknown): value is unknown[] {
 }
 
 export function finiteReleaseIdentityNumber(value: unknown): number {
-  requireRelease(typeof value === 'number' && Number.isFinite(value), 'release file identity number invalid');
+  requireRelease(isNumberValue(value) && Number.isFinite(value), 'release file identity number invalid');
 
   return value;
 }
 
 export function releaseRelative(value: unknown): string {
   requireRelease(
-    typeof value === 'string' &&
+    isStringValue(value) &&
       value.length > 0 &&
       value.length <= 1024 &&
       !/[\\\p{Cc}]/u.test(value) &&
@@ -256,7 +257,7 @@ export function parseReleasePackMetadata(value: unknown): [ReleasePackEntry] {
   requireRelease(isUnknownArray(value) && value.length === 1, 'release pack metadata invalid');
   const entry: unknown = value[0];
   requireRelease(
-    isRecord(entry) && typeof entry.filename === 'string' && isUnknownArray(entry.files),
+    isRecord(entry) && isStringValue(entry.filename) && isUnknownArray(entry.files),
     'release pack metadata invalid',
   );
   const files = entry.files.map(parseReleasePackFile);
@@ -267,8 +268,8 @@ export function parseReleasePackMetadata(value: unknown): [ReleasePackEntry] {
 function parseReleasePackFile(value: unknown): ReleasePackFile {
   requireRelease(
     isRecord(value) &&
-      typeof value.path === 'string' &&
-      typeof value.size === 'number' &&
+      isStringValue(value.path) &&
+      isNumberValue(value.size) &&
       Number.isSafeInteger(value.size) &&
       value.size >= 0,
     'release pack file metadata invalid',

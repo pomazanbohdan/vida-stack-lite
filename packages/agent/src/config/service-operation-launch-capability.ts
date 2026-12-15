@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 interface ServiceOperationLaunchClaimImage {
   readonly workspace_id: string;
@@ -23,9 +24,9 @@ export function serviceOperationLaunchCapabilityDigest(capability: string): stri
 
 export function serviceOperationLaunchCapabilityMatches(expectedDigest: string | null, capability: unknown): boolean {
   if (
-    typeof expectedDigest !== 'string' ||
+    !isStringValue(expectedDigest) ||
     !/^[a-f0-9]{64}$/u.test(expectedDigest) ||
-    typeof capability !== 'string' ||
+    !isStringValue(capability) ||
     !isServiceOperationLaunchCapability(capability)
   )
     return false;

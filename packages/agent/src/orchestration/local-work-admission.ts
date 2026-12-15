@@ -36,6 +36,7 @@ import {
   validateResearchResult,
   validateResearchSynthesis,
 } from '../research-decision.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 const digest = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 
@@ -118,9 +119,9 @@ function hasAcceptanceContracts(value: unknown): value is AcceptanceContractsArt
     contracts.every(
       (contract: unknown): contract is AcceptanceContractEntry =>
         isPlainRecord(contract) &&
-        typeof contract.id === 'string' &&
-        typeof contract.definition === 'string' &&
-        typeof contract.sr === 'string',
+        isStringValue(contract.id) &&
+        isStringValue(contract.definition) &&
+        isStringValue(contract.sr),
     )
   );
 }

@@ -15,6 +15,7 @@ import {
   validateTaskSourceBindingRequest,
   type TaskSourceBindingRequest,
 } from './task-source-binding.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 interface TaskSourceResourceTransitionAuthority {
   readonly source_authorization_sha256: string;
@@ -672,7 +673,7 @@ export function validateJoinedPreparedTaskSourceOperation(
   row: JoinedPreparedOperationRow,
 ): ValidatedPreparedOperation {
   const receipt = parseTaskSourceResourceTransitionReceipt(candidate);
-  reject(typeof row.payload === 'string', 'joined prepared payload is missing');
+  reject(isStringValue(row.payload), 'joined prepared payload is missing');
   const parsed: unknown = JSON.parse(row.payload);
 
   if (!isValidatedPreparedOperation(parsed)) throw new Error('joined prepared operation schema invalid');

@@ -27,6 +27,7 @@ import {
   type ProjectInitializationReceipt,
 } from './config/project-initialization-record.js';
 import type { AgentRuntimeConfig } from './config/runtime-config.js';
+import { isObjectValue } from './contracts/predicate-primitives.js';
 
 export type RuntimeInitializationAuthority =
   | {
@@ -141,7 +142,7 @@ async function withBindingLock<T>(
     });
   } catch (error) {
     const code: unknown =
-      ((typeof error === 'object' && error !== null) || typeof error === 'function') && 'code' in error
+      ((isObjectValue(error) && error !== null) || typeof error === 'function') && 'code' in error
         ? error.code
         : undefined;
 

@@ -51,6 +51,7 @@ import {
   validateCompletedSourceReportRecoveryCurrentWorkJoin,
   type CompletedSourceReportRecoveryReceipt,
 } from './completed-source-report-recovery.js';
+import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 interface UntrustedMastraStep extends Record<string, unknown> {
   readonly status?: unknown;
@@ -159,9 +160,9 @@ export interface SessionEngineBinding {
 function isSessionEngineSnapshotRow(value: unknown): value is SessionEngineSnapshotRow {
   return (
     unknownRecord(value) &&
-    typeof value.workflow_name === 'string' &&
-    typeof value.run_id === 'string' &&
-    typeof value.snapshot === 'string'
+    isStringValue(value.workflow_name) &&
+    isStringValue(value.run_id) &&
+    isStringValue(value.snapshot)
   );
 }
 
@@ -170,11 +171,11 @@ function isSessionEngineSnapshotRows(value: unknown): value is SessionEngineSnap
 }
 
 function isSessionEngineCensus(value: unknown): value is { readonly count: number; readonly bytes: number } {
-  return unknownRecord(value) && typeof value.count === 'number' && typeof value.bytes === 'number';
+  return unknownRecord(value) && isNumberValue(value.count) && isNumberValue(value.bytes);
 }
 
 function isDecodedSessionEngineCensus(value: unknown): value is { readonly invalid: number; readonly bytes: number } {
-  return unknownRecord(value) && typeof value.invalid === 'number' && typeof value.bytes === 'number';
+  return unknownRecord(value) && isNumberValue(value.invalid) && isNumberValue(value.bytes);
 }
 
 /** Positive absence proof for unstarted preparation, called under the Host producer fence.
@@ -290,7 +291,7 @@ export function assertUnpreparedSessionEngineAbsent(input: {
           state.workflow_id === row.workflow_name &&
           Number.isSafeInteger(state.attempt) &&
           state.attempt > 0 &&
-          typeof state.work_id === 'string' &&
+          isStringValue(state.work_id) &&
           state.work_id.length > 0,
         'preparation engine row identity differs',
       );
@@ -342,7 +343,7 @@ function requireEngine(value: unknown, message: string): asserts value {
 function hasExactKeys(value: unknown, expected: string): boolean {
   return (
     value !== null &&
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     !isEntrySequence(value) &&
     Object.keys(value).sort().join(',') === expected
   );
@@ -400,11 +401,11 @@ export function readRetainedUnissuedSessionEngineSnapshot(
     work.schema === 'WorkState/v1' &&
       journal.schema === 'MastraSessionLedger/v1' &&
       work.workspace_id === journal.workspace_id &&
-      typeof work.execution.run_id === 'string' &&
+      isStringValue(work.execution.run_id) &&
       work.execution.run_id === oldRunId &&
-      typeof oldRunId === 'string' &&
+      isStringValue(oldRunId) &&
       oldRunId.length > 0 &&
-      typeof oldWorkflowId === 'string' &&
+      isStringValue(oldWorkflowId) &&
       oldWorkflowId.length > 0 &&
       /^[a-f0-9]{64}$/.test(oldConfigDigest) &&
       journal.work_id === work.binding.lifecycle_work_id &&
@@ -416,7 +417,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
       journal.corrective_execution == null &&
       binding.correctiveExecution == null &&
       journal.research_wave_exposure === undefined &&
-      typeof journal.step_id === 'string' &&
+      isStringValue(journal.step_id) &&
       isEntrySequence(journal.items) &&
       journal.items.length > 0 &&
       isEntrySequence(journal.completed),
@@ -543,7 +544,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
         persisted.runId === oldRunId &&
         persisted.status === 'suspended' &&
         persisted.context &&
-        typeof persisted.context === 'object' &&
+        isObjectValue(persisted.context) &&
         !isEntrySequence(persisted.context),
       'retained original run is not a suspended snapshot',
     );
@@ -717,13 +718,13 @@ export function readRetainedUnissuedSessionEngineSnapshot(
     const suspendedIndexes = paths[journal.step_id];
     requireEngine(
       paths &&
-        typeof paths === 'object' &&
+        isObjectValue(paths) &&
         !isEntrySequence(paths) &&
         Object.keys(paths).length === 1 &&
         Object.keys(paths)[0] === journal.step_id &&
         unknownArray(suspendedIndexes) &&
         suspendedIndexes.length === 1 &&
-        typeof suspendedIndexes[0] === 'number' &&
+        isNumberValue(suspendedIndexes[0]) &&
         Number.isSafeInteger(suspendedIndexes[0]) &&
         suspendedIndexes[0] >= 0,
       'retained unissued suspended path differs',
@@ -780,7 +781,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       receipt.attempt === receipt.request.attempt &&
       receipt.frontier_snapshot !== undefined &&
       hasExactKeys(receipt.frontier_snapshot, 'snapshot_bytes_base64,snapshot_sha256') &&
-      typeof receipt.frontier_snapshot.snapshot_bytes_base64 === 'string' &&
+      isStringValue(receipt.frontier_snapshot.snapshot_bytes_base64) &&
       /^[a-f0-9]{64}$/.test(receipt.frontier_snapshot.snapshot_sha256),
     'configured continuation receipt identity or integrity binding differs',
   );
@@ -804,7 +805,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     currentConfigDigest = runtimeConfigDigest(binding.config);
 
   requireEngine(
-    typeof oldRunId === 'string' &&
+    isStringValue(oldRunId) &&
       oldRunId.length > 0 &&
       binding.runId === oldRunId &&
       binding.context.work_id === request.identity.work_id &&
@@ -963,7 +964,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       persisted &&
         persisted.runId === oldRunId &&
         persisted.context &&
-        typeof persisted.context === 'object' &&
+        isObjectValue(persisted.context) &&
         !isEntrySequence(persisted.context),
       'configured continuation original engine snapshot identity differs',
     );
@@ -1360,7 +1361,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     requireEngine(
       pathIndex >= 0 &&
         paths &&
-        typeof paths === 'object' &&
+        isObjectValue(paths) &&
         !isEntrySequence(paths) &&
         Object.keys(paths).length === 1 &&
         Object.keys(paths)[0] === 'wave-' + frontier.index &&

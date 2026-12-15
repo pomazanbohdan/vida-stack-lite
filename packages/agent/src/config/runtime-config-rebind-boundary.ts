@@ -23,6 +23,7 @@ import {
   runtimePackageAccess,
   type AgentRuntimeConfig,
 } from './runtime-config.js';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 /**
  * Typed boundary for the initialization-receipt intake consumed by
@@ -265,8 +266,7 @@ export interface StoredBase64Parse {
  */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the stored payload arrives from custody receipts as unvalidated data; the guard chain below validates it before the parsed value leaves this parser.
 export function parseStoredBase64(value: unknown, label: string, maximumBytes: number): StoredBase64Parse {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the string form check is part of the legacy guard chain for the unparsed stored payload.
-  if (!(typeof value === 'string' && value.length > 0 && value.length <= Math.ceil((maximumBytes * 4) / 3) + 4))
+  if (!(isStringValue(value) && value.length > 0 && value.length <= Math.ceil((maximumBytes * 4) / 3) + 4))
     throw new Error(`vida runtime-config rebind: ${label} base64 invalid`);
 
   const bytes = Buffer.from(value, 'base64');
@@ -351,8 +351,7 @@ export interface TerminalSynthesisSummaryParse {
  * predicate and combined guard narrow it after the parse.
  */
 export function parseTerminalSynthesisSummary(observation: SessionBridgeObservation): TerminalSynthesisSummaryParse {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the string form check is part of the legacy guard chain for the observation summary.
-  if (typeof observation.summary !== 'string') return { value: null };
+  if (!isStringValue(observation.summary)) return { value: null };
 
   const value: unknown = JSON.parse(observation.summary);
 
@@ -693,18 +692,15 @@ export function parseHistoricalEngineSnapshot(rows: readonly unknown[]): Histori
     !(
       rows.length === 1 &&
       isPlainRecord(rowValue) &&
-      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the snapshot text form check is part of the legacy compound guard for the unparsed engine row.
-      typeof rowValue.snapshot === 'string' &&
-      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the workflow name form check is part of the legacy compound guard for the unparsed engine row.
-      typeof rowValue.workflow_name === 'string'
+      isStringValue(rowValue.snapshot) &&
+      isStringValue(rowValue.workflow_name)
     )
   )
     throw new Error('vida runtime-config rebind: historical original engine missing or ambiguous');
 
   const snapshotText = rowValue.snapshot;
 
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the legacy guard chain's second malformed text message, preserved verbatim although the compound guard above already proved the string form.
-  if (typeof snapshotText !== 'string')
+  if (!isStringValue(snapshotText))
     throw new Error('vida runtime-config rebind: historical engine snapshot text is malformed');
 
   const snapshot: unknown = JSON.parse(snapshotText);
@@ -733,12 +729,9 @@ export function parseIssuedNativeOutcomeSnapshot(rows: readonly unknown[]): Issu
     !(
       rows.length === 1 &&
       isPlainRecord(rowValue) &&
-      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the workflow name form check is part of the legacy compound guard for the unparsed engine row.
-      typeof rowValue.workflow_name === 'string' &&
-      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the run id form check is part of the legacy compound guard for the unparsed engine row.
-      typeof rowValue.run_id === 'string' &&
-      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the snapshot text form check is part of the legacy compound guard for the unparsed engine row.
-      typeof rowValue.snapshot === 'string'
+      isStringValue(rowValue.workflow_name) &&
+      isStringValue(rowValue.run_id) &&
+      isStringValue(rowValue.snapshot)
     )
   )
     throw new Error(
@@ -747,8 +740,7 @@ export function parseIssuedNativeOutcomeSnapshot(rows: readonly unknown[]): Issu
 
   const snapshotText = rowValue.snapshot;
 
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the legacy guard chain's second malformed text message, preserved verbatim although the compound guard above already proved the string form.
-  if (typeof snapshotText !== 'string')
+  if (!isStringValue(snapshotText))
     throw new Error('vida runtime-config rebind: issued engine snapshot text is malformed');
 
   const snapshot: unknown = JSON.parse(snapshotText);
@@ -823,13 +815,7 @@ export interface NativePackageManifestBinding {
  * proves all three (B-E4b precedent).
  */
 function isNativePackageManifest(value: unknown): value is NativePackageManifestBinding {
-  return (
-    isPlainRecord(value) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the name form check is part of the legacy guard for the unparsed package manifest.
-    typeof value.name === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the version form check is part of the legacy guard for the unparsed package manifest.
-    typeof value.version === 'string'
-  );
+  return isPlainRecord(value) && isStringValue(value.name) && isStringValue(value.version);
 }
 
 export function parseNativePackageManifest(text: string): NativePackageManifestBinding {
@@ -909,8 +895,7 @@ function isRetainedCustodyBeforeimage(value: unknown): value is RetainedSourceCu
   return (
     isPlainRecord(value) &&
     Object.keys(value).sort().join('|') === RETAINED_SOURCE_CUSTODY_BEFOREIMAGE_KEY_SET &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the base64 field form check is part of the legacy guard for the unparsed custody record.
-    typeof value.operation_bytes_base64 === 'string'
+    isStringValue(value.operation_bytes_base64)
   );
 }
 
@@ -1096,13 +1081,10 @@ export type RebindHistoricalTerminalCaptureRequest = {
 function isWorkIdentity(value: unknown): value is RebindWorkIdentity {
   return (
     isPlainRecord(value) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the repository id form check is part of the legacy work-identity guard chain for the unparsed capture record.
-    typeof value.repository_id === 'string' &&
+    isStringValue(value.repository_id) &&
     Array.isArray(value.project_ids) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the project id form check is part of the legacy work-identity guard chain for the unparsed capture record.
-    value.project_ids.every((projectId) => typeof projectId === 'string') &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the integrations digest form check is part of the legacy work-identity guard chain for the unparsed capture record.
-    typeof value.integrations_digest === 'string'
+    value.project_ids.every((projectId) => isStringValue(projectId)) &&
+    isStringValue(value.integrations_digest)
   );
 }
 
@@ -1112,8 +1094,7 @@ function isStateVersion(value: unknown): value is RebindStateVersion {
     isPlainRecord(value) &&
     Object.keys(value).length === 2 &&
     Number.isSafeInteger(value.revision) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the digest form check is part of the legacy state-version guard chain for the unparsed capture record.
-    typeof value.digest === 'string' &&
+    isStringValue(value.digest) &&
     /^[a-f0-9]{64}$/.test(value.digest)
   );
 }
@@ -1124,14 +1105,10 @@ function hasHistoricalCaptureIdentity(value: Record<string, unknown>) {
   return (
     isWorkIdentity(value.identity) &&
     Number.isSafeInteger(value.attempt) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the action id form check is part of the legacy historical capture identity guard chain for the unparsed capture record.
-    typeof value.action_id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the issue id form check is part of the legacy historical capture identity guard chain for the unparsed capture record.
-    typeof value.issue_id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the native session handle form check is part of the legacy historical capture identity guard chain for the unparsed capture record.
-    typeof value.native_session_handle === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the user request pointer form check is part of the legacy historical capture identity guard chain for the unparsed capture record.
-    typeof value.user_request_pointer === 'string' &&
+    isStringValue(value.action_id) &&
+    isStringValue(value.issue_id) &&
+    isStringValue(value.native_session_handle) &&
+    isStringValue(value.user_request_pointer) &&
     (value.request_intent === 'next_work' || value.request_intent === 'linked_correction')
   );
 }
@@ -1144,8 +1121,7 @@ function hasHistoricalCaptureVersions(value: Record<string, unknown>) {
     isStateVersion(value.expected_ledger) &&
     isStateVersion(value.expected_journal) &&
     Number.isSafeInteger(value.expected_maintenance_generation) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the body base64 form check is part of the legacy historical capture versions guard chain for the unparsed capture record.
-    typeof value.body_base64 === 'string' &&
+    isStringValue(value.body_base64) &&
     Object.hasOwn(value, 'provenance')
   );
 }
@@ -1164,8 +1140,7 @@ export function isHistoricalTerminalCaptureRequest(value: unknown): value is Reb
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the provenance reference arrives as unvalidated text from the custody provenance record; the canonical-form guard validates it before callers gate on the boolean result.
 export function isCanonicalHistoricalProvenanceReference(value: unknown): boolean {
   return (
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the string form check is part of the legacy canonical provenance guard chain for the unparsed reference text.
-    typeof value === 'string' &&
+    isStringValue(value) &&
     value.length > 0 &&
     value.length <= 2048 &&
     !value.includes('\\') &&
@@ -1218,8 +1193,7 @@ export const MAX_CONFIGURED_CONTEXT_EXCERPT_CHARS = 8192;
 
 /** The legacy bin safe-integer byte-count guard verbatim: the number form check plus the safe-integer check for the unparsed entry byte count. */
 export function isConfiguredContextByteCount(value: unknown): value is number {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the entry byte count arrives as an unvalidated unknown from the configured-context entry chain; the number form check plus the safe-integer check establish the domain contract the bound constants above compare against.
-  return typeof value === 'number' && Number.isSafeInteger(value);
+  return isNumberValue(value) && Number.isSafeInteger(value);
 }
 
 /**
@@ -1239,8 +1213,7 @@ export function isConfiguredContextByteCount(value: unknown): value is number {
 export function hasExactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return (
     value !== null &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the object form check is part of the legacy compound guard for the unparsed intake value.
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     !Array.isArray(value) &&
     Object.keys(value).sort().join('|') === [...keys].sort().join('|')
   );
@@ -1248,8 +1221,7 @@ export function hasExactKeys(value: unknown, keys: readonly string[]): value is 
 
 /** The legacy bin string-array guard verbatim: the array form check plus the every-element string check, preserved byte-exact for the intake validators. */
 export function isStringArray(value: unknown): value is string[] {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the element string form check is the whole guard for the unparsed array value.
-  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+  return Array.isArray(value) && value.every((entry) => isStringValue(entry));
 }
 
 /**
@@ -1318,8 +1290,7 @@ export function expectedOriginalContextEntries(
 
   for (const location of skillRefs) {
     requireRebind(
-      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the skill selection location arrives as an unvalidated unknown from the stage context selection; the string form check plus the fixed skill path pattern establish the location contract before the basename projection.
-      typeof location === 'string' && /^\.codex\/skills\/[A-Za-z0-9._-]+\/SKILL\.md$/.test(location),
+      isStringValue(location) && /^\.codex\/skills\/[A-Za-z0-9._-]+\/SKILL\.md$/.test(location),
       'original context skill selection is invalid',
     );
     expected.push({ id: location, kind: 'skill', location, title: path.basename(path.dirname(location)) });
@@ -1345,22 +1316,15 @@ export function uniqueOriginalContextSource(
 export function isRebindConfiguredContextEntry(value: unknown): value is ConfiguredContext['entries'][number] {
   return (
     hasExactKeys(value, ['id', 'kind', 'location', 'title', 'status', 'sha256', 'bytes', 'content', 'truncated']) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the entry id arrives as an unvalidated unknown from the retained configured-context entries; the string form check is part of the legacy entry-shape guard chain.
-    typeof value.id === 'string' &&
+    isStringValue(value.id) &&
     (value.kind === 'official' || value.kind === 'local' || value.kind === 'skill') &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the entry location arrives as an unvalidated unknown from the retained configured-context entries; the string form check is part of the legacy entry-shape guard chain.
-    typeof value.location === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the entry title arrives as an unvalidated unknown from the retained configured-context entries; the string form check is part of the legacy entry-shape guard chain.
-    typeof value.title === 'string' &&
+    isStringValue(value.location) &&
+    isStringValue(value.title) &&
     (value.status === 'unfetched_reference' || value.status === 'local_excerpt') &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the entry digest arrives as an unvalidated unknown from the retained configured-context entries; the string-or-null form check is part of the legacy entry-shape guard chain.
-    (typeof value.sha256 === 'string' || value.sha256 === null) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the entry byte count arrives as an unvalidated unknown from the retained configured-context entries; the number-or-null form check is part of the legacy entry-shape guard chain.
-    (typeof value.bytes === 'number' || value.bytes === null) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the entry excerpt arrives as an unvalidated unknown from the retained configured-context entries; the string-or-null form check is part of the legacy entry-shape guard chain.
-    (typeof value.content === 'string' || value.content === null) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the entry truncation flag arrives as an unvalidated unknown from the retained configured-context entries; the boolean form check is part of the legacy entry-shape guard chain.
-    typeof value.truncated === 'boolean'
+    (isStringValue(value.sha256) || value.sha256 === null) &&
+    (isNumberValue(value.bytes) || value.bytes === null) &&
+    (isStringValue(value.content) || value.content === null) &&
+    isBooleanValue(value.truncated)
   );
 }
 
@@ -1369,12 +1333,9 @@ export function isRebindConfiguredContext(value: unknown): value is ConfiguredCo
   return (
     hasExactKeys(value, ['schema', 'work_id', 'attempt', 'entries', 'digest']) &&
     value.schema === 'ConfiguredContext/v1' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the context work id arrives as an unvalidated unknown from the retained configured-context body; the string form check is part of the legacy context-shape guard chain.
-    typeof value.work_id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the context attempt arrives as an unvalidated unknown from the retained configured-context body; the number form check is part of the legacy context-shape guard chain.
-    typeof value.attempt === 'number' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the context digest arrives as an unvalidated unknown from the retained configured-context body; the string form check is part of the legacy context-shape guard chain.
-    typeof value.digest === 'string' &&
+    isStringValue(value.work_id) &&
+    isNumberValue(value.attempt) &&
+    isStringValue(value.digest) &&
     Array.isArray(value.entries) &&
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: each configured-context entry arrives as an unvalidated unknown element of the retained body entries array; the every-entry predicate validates the exact entry shape before callers gate on the boolean result.
     value.entries.every((entry: unknown) => isRebindConfiguredContextEntry(entry))
@@ -1397,8 +1358,7 @@ export function validateOriginalConfiguredContext(
       value.work_id === workId &&
       value.attempt === attempt &&
       isUnknownArray(value.entries) &&
-      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the body digest arrives as an unvalidated unknown from the retained configured-context body; the string form check plus the fixed 64-hex pattern establish the digest contract before the self-binding comparison.
-      typeof value.digest === 'string' &&
+      isStringValue(value.digest) &&
       /^[a-f0-9]{64}$/.test(value.digest),
     'original configured context body shape or identity invalid',
   );
@@ -1432,17 +1392,14 @@ export function validateOriginalConfiguredContext(
 
     requireRebind(
       entry.status === 'local_excerpt' &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the local entry digest arrives as an unvalidated unknown from the entry pair; the string form check plus the fixed 64-hex pattern establish the digest contract before the byte-count and excerpt bounds.
-        typeof entry.sha256 === 'string' &&
+        isStringValue(entry.sha256) &&
         /^[a-f0-9]{64}$/.test(entry.sha256) &&
         isConfiguredContextByteCount(entry.bytes) &&
         entry.bytes >= 0 &&
         entry.bytes <= MAX_CONFIGURED_CONTEXT_FILE_BYTES &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the local entry excerpt arrives as an unvalidated unknown from the entry pair; the string form check is part of the legacy local-entry guard chain before the excerpt character bound.
-        typeof entry.content === 'string' &&
+        isStringValue(entry.content) &&
         entry.content.length <= MAX_CONFIGURED_CONTEXT_EXCERPT_CHARS &&
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the local entry truncation flag arrives as an unvalidated unknown from the entry pair; the boolean form check is part of the legacy local-entry guard chain before the aggregate byte bound.
-        typeof entry.truncated === 'boolean',
+        isBooleanValue(entry.truncated),
       'original configured context local entry is invalid',
     );
     totalBytes += entry.bytes;

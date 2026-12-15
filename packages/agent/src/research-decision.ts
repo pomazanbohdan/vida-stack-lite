@@ -117,6 +117,7 @@ import {
   isPlainRecord,
   rfc3339TimestampMilliseconds,
 } from './contracts/public-ingress.js';
+import { isStringValue } from './contracts/predicate-primitives.js';
 
 export {
   COMPLETENESS_STATUSES,
@@ -508,7 +509,7 @@ function validateAuthority(value: unknown): DecisionAuthority {
 
   if (authority.evidence_digest !== undefined)
     Object.assign(validatedAuthority, {
-      evidence_digest: typeof authority.evidence_digest === 'string' ? authority.evidence_digest : null,
+      evidence_digest: isStringValue(authority.evidence_digest) ? authority.evidence_digest : null,
     });
 
   if (authority.checkpoint_revision !== undefined)
@@ -516,7 +517,7 @@ function validateAuthority(value: unknown): DecisionAuthority {
 
   if (authority.checkpoint_digest !== undefined)
     Object.assign(validatedAuthority, {
-      checkpoint_digest: typeof authority.checkpoint_digest === 'string' ? authority.checkpoint_digest : null,
+      checkpoint_digest: isStringValue(authority.checkpoint_digest) ? authority.checkpoint_digest : null,
     });
 
   return validatedAuthority;
@@ -577,7 +578,7 @@ function checkpointScopeId(checkpoint: JsonRecord): string | null {
           ? checkpoint.acceptance_manifest.scope
           : null;
 
-  return typeof candidate === 'string' ? candidate : null;
+  return isStringValue(candidate) ? candidate : null;
 }
 
 function validateAuthorityQuestionCandidates(
@@ -712,7 +713,7 @@ function validateAcceptedAuthorityEvidence(
       question.source_revision !== record.source_revision ||
       question.status !== 'answered' ||
       question.decision_owner !== 'user' ||
-      !targets.some((target) => typeof target === 'string' && trace.includes(target)) ||
+      !targets.some((target) => isStringValue(target) && trace.includes(target)) ||
       !answer ||
       answer.outcome !== 'decision'
     )
@@ -724,7 +725,7 @@ function validateAcceptedAuthorityEvidence(
 
     if (selected.length !== 1 || selected[0] !== record.selected_option_id)
       fail('authority HumanAnswer selection does not match the decision option', 'GAP-DECISION-AUTHORITY-EVIDENCE-001');
-    const answerPointer = typeof answer?.pointer === 'string' ? answer.pointer : '';
+    const answerPointer = isStringValue(answer?.pointer) ? answer.pointer : '';
 
     if (
       !(
@@ -819,7 +820,7 @@ function canonicalEvidenceClasses(kind: RecordKind, evidence: JsonRecord): Reado
   if (kind === 'research') {
     return new Set(
       Array.isArray(evidence.evidence_classes)
-        ? evidence.evidence_classes.filter((item): item is string => typeof item === 'string')
+        ? evidence.evidence_classes.filter((item): item is string => isStringValue(item))
         : [],
     );
   }
@@ -827,7 +828,7 @@ function canonicalEvidenceClasses(kind: RecordKind, evidence: JsonRecord): Reado
   return new Set(
     Array.isArray(evidence.findings)
       ? evidence.findings.flatMap((item) =>
-          isPlainRecord(item) && typeof item.evidence_class === 'string' ? [item.evidence_class] : [],
+          isPlainRecord(item) && isStringValue(item.evidence_class) ? [item.evidence_class] : [],
         )
       : [],
   );
@@ -884,7 +885,7 @@ function resolveCanonicalEvidence(
     const identityField = kind === 'research' ? 'result_id' : kind === 'synthesis' ? 'bundle_id' : 'decision_id';
     const identity = evidence[identityField];
 
-    if (typeof identity !== 'string' || reference.id !== identity)
+    if (!isStringValue(identity) || reference.id !== identity)
       fail('decision evidence identity does not match: ' + relative, 'GAP-RESEARCH-EVIDENCE-001');
 
     if (!canonicalEvidenceClasses(kind, evidence).has(reference.kind))
@@ -1826,7 +1827,7 @@ function observedResearchBytes(
 
   if (prior?.digest === value.digest)
     fail('identical research record requires its prior durable reservation', 'GAP-RESEARCH-DECISION-CAS-001');
-  const priorDigest: string | undefined = typeof prior?.digest === 'string' ? prior.digest : undefined;
+  const priorDigest: string | undefined = isStringValue(prior?.digest) ? prior.digest : undefined;
   enforceRecordCas(prior, value, priorDigest, kind, {
     root,
     feature,
@@ -2448,9 +2449,7 @@ export async function readObservedResearchResult(
         const activationValue: unknown = context.value.instruction_activation;
 
         const activationUseId: unknown =
-          isPlainRecord(activationValue) && typeof activationValue.use_id === 'string'
-            ? activationValue.use_id
-            : undefined;
+          isPlainRecord(activationValue) && isStringValue(activationValue.use_id) ? activationValue.use_id : undefined;
 
         if (
           context.relative !== plan.record_path ||

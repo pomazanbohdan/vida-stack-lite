@@ -36,6 +36,7 @@ import {
   requireSafeRepositoryAccess,
   type SafeRepositoryAccess,
 } from './safe-repository-access.js';
+import { isObjectValue } from '../contracts/predicate-primitives.js';
 
 export { PROJECT_UPGRADE_OPERATION_PATH } from './project-paths.js';
 
@@ -146,7 +147,7 @@ export type ProjectUpgradeOperation = z.infer<typeof operationSchema>;
 const validatedOperations = new WeakSet<object>();
 
 function isValidatedOperation(value: unknown): value is ProjectUpgradeOperation {
-  return value !== null && typeof value === 'object' && validatedOperations.has(value);
+  return value !== null && isObjectValue(value) && validatedOperations.has(value);
 }
 
 let originalConfiguration: { bytes: string; config: ReturnType<typeof validateRuntimeConfig> } | undefined;

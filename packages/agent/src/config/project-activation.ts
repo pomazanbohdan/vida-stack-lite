@@ -10,6 +10,7 @@ import {
   validateProjectInitializationReceipt,
   type ProjectInitializationReceipt,
 } from './project-initialization-record.js';
+import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
 
@@ -80,7 +81,7 @@ export function assertCompletedProjectActivationHistory(
     history.plan_digest !== activation.plan_digest ||
     history.activation !== activationBytes ||
     !Number.isSafeInteger(history.revision) ||
-    typeof history.revision !== 'number' ||
+    !isNumberValue(history.revision) ||
     history.revision < 1
   )
     throw new Error('Project activation retirement is incomplete or belongs to another operation.');
@@ -115,7 +116,7 @@ function historyOutputs(value: unknown, activation: ProjectActivation): readonly
   if (!Array.isArray(value) || value.length < 1) throw new Error('Project activation output history is invalid.');
 
   const outputs = value.map((entry): ProjectActivationOutput => {
-    if (!isPlainRecord(entry) || typeof entry.path !== 'string' || typeof entry.after !== 'string')
+    if (!isPlainRecord(entry) || !isStringValue(entry.path) || !isStringValue(entry.after))
       throw new Error('Project activation output history is invalid.');
 
     return {

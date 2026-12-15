@@ -86,6 +86,7 @@ import {
   canonicalJsonImageWithNodeLimit,
   MAX_CANONICAL_NODES,
 } from './canonical-json-core.js';
+import { isObjectValue, isStringValue } from './predicate-primitives.js';
 
 function reject(conditions: readonly boolean[], message: string): void {
   if (conditions.some(Boolean)) throw new Error(message);
@@ -195,7 +196,7 @@ const RFC3339_TIMESTAMP =
   /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T((?:[01]\d|2[0-3])):([0-5]\d):([0-5]\d|60)(?:\.\d{1,9})?(Z|[+-](?:0\d|1\d|2[0-3]):[0-5]\d)$/;
 
 export function rfc3339TimestampMilliseconds(value: unknown): number | null {
-  if (typeof value !== 'string') return null;
+  if (!isStringValue(value)) return null;
   const match = RFC3339_TIMESTAMP.exec(value);
 
   if (!match) return null;
@@ -368,7 +369,7 @@ export function buildGovernedWriteRequest(
 }
 
 export function freezeJsonValue<T>(value: T, seen = new WeakSet<object>()): T {
-  if (value === null || typeof value !== 'object' || seen.has(value)) return value;
+  if (value === null || !isObjectValue(value) || seen.has(value)) return value;
   seen.add(value);
 
   for (const key of Reflect.ownKeys(value)) {

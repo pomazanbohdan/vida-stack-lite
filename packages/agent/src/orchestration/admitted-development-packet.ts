@@ -75,6 +75,7 @@ import {
 import { parseObservedTesterVerdict, parseObservedValidatorVerdict } from './observed-verdicts.js';
 import { observedReceiptEvidenceReference } from './observed-receipt-evidence.js';
 import { historicalCorrectiveFreshSuccessorJoin } from './historical-corrective-rebind.js';
+import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 const validator = new Ajv2020({ strict: true, allErrors: true });
 const validScope = validator.compile<Scope>(scopeSchema);
@@ -174,10 +175,10 @@ function isMastraSessionLedgerState(value: unknown): value is MastraSessionLedge
   return (
     isPacketRecord(value) &&
     value.schema === 'MastraSessionLedger/v1' &&
-    typeof value.workspace_id === 'string' &&
-    typeof value.work_id === 'string' &&
-    typeof value.attempt === 'number' &&
-    typeof value.run_id === 'string' &&
+    isStringValue(value.workspace_id) &&
+    isStringValue(value.work_id) &&
+    isNumberValue(value.attempt) &&
+    isStringValue(value.run_id) &&
     Array.isArray(value.items) &&
     Array.isArray(value.completed) &&
     value.completed.every((wave) => isPacketRecord(wave) && Array.isArray(wave.items))
@@ -622,7 +623,7 @@ export function validateInitialSourceContinuationLineage(
         journal.source_scope !== null &&
         isArrayValue(journal.completed) &&
         isArrayValue(journal.items) &&
-        journal.completed.every((wave) => wave !== null && typeof wave === 'object' && isArrayValue(wave.items)),
+        journal.completed.every((wave) => wave !== null && isObjectValue(wave) && isArrayValue(wave.items)),
       'current Journal no longer binds the retained run or Source snapshot',
     );
 
@@ -989,7 +990,7 @@ export function buildAdmittedDevelopmentPacket(
   requirePacket(
     claim?.status === 'active' &&
       ticket?.status === 'active' &&
-      typeof ticket.expires_at === 'string' &&
+      isStringValue(ticket.expires_at) &&
       Date.parse(claim.lease_expires_at) > Date.now() &&
       Date.parse(ticket.expires_at) > Date.now(),
     'current active ticket and claim are required',

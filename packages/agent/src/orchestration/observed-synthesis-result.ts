@@ -26,6 +26,7 @@ import {
   type SessionBridgeObservation,
   type SessionBridgeRequest,
 } from './mastra-session-bridge-contract.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 
@@ -394,7 +395,7 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
 
   requireSynthesis(
     cited.every((id): id is string => {
-      if (typeof id !== 'string') return false;
+      if (!isStringValue(id)) return false;
 
       try {
         resolveQualifiedResearchSource(sourceRows, id);
@@ -411,7 +412,7 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
   requireSynthesis(Array.isArray(output.ac_ids), 'synthesis AC IDs must be an array');
   const acIds: readonly unknown[] = output.ac_ids;
   requireSynthesis(
-    acIds.every((id): id is string => typeof id === 'string'),
+    acIds.every((id): id is string => isStringValue(id)),
     'synthesis AC IDs must be strings',
   );
   requireSynthesis(
@@ -428,7 +429,7 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
   for (const key of ['br_ids', 'sr_ids', 'gap_ids'] as const) {
     const supported = new Set(input.researchResults.flatMap((result) => [...result[key]]));
     requireSynthesis(
-      Array.isArray(output[key]) && output[key].every((id) => typeof id === 'string' && supported.has(id)),
+      Array.isArray(output[key]) && output[key].every((id) => isStringValue(id) && supported.has(id)),
       `synthesis ${key} are unsupported by admitted research`,
     );
   }

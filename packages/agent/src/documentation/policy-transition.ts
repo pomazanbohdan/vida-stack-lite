@@ -13,6 +13,7 @@ import {
   openAdmittedWorkspaceDatabase,
   closeWorkspaceDatabaseWithAdmission,
 } from '../config/storage-read-admission.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 type RecordValue = Record<string, unknown>;
 
@@ -29,7 +30,7 @@ const validEvent = new Ajv2020({
 }).compile<RecordValue>(eventSchema);
 
 function isStringList(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+  return Array.isArray(value) && value.every((item) => isStringValue(item));
 }
 
 export function documentationPolicyTransitionPath(workId: string): string {
@@ -237,7 +238,7 @@ export function documentationPolicyTransitionPreimages(
       .get(workspaceId);
 
     assert(row !== null, 'maintenance fence missing');
-    assert(isPlainRecord(row) && typeof row.payload === 'string', 'maintenance fence binding differs');
+    assert(isPlainRecord(row) && isStringValue(row.payload), 'maintenance fence binding differs');
     const fence: unknown = JSON.parse(row.payload);
     assert(
       isPlainRecord(fence) &&

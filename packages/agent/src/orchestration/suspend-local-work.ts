@@ -30,6 +30,7 @@ import {
   validateActivationUse,
 } from '../research-decision.js';
 import { compareScopedSourceSnapshots, type ScopedSourceSnapshot } from './scoped-source-snapshot.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 function requireSuspension(value: unknown, message: string): asserts value {
   if (!value) throw new Error(`local work suspension: ${message}`);
@@ -62,7 +63,7 @@ export function suspendLocalWork(input: SuspensionInput): HostStateSnapshot {
         { work, ledger } = current.host;
 
       const expiresAt = ledger?.tickets.find((ticket) => ticket.ticket_id === work?.lease?.ticket_id)?.expires_at;
-      const expired = typeof expiresAt === 'string' && Date.parse(expiresAt) <= Date.now();
+      const expired = isStringValue(expiresAt) && Date.parse(expiresAt) <= Date.now();
 
       if (expired) {
         requireSuspension(

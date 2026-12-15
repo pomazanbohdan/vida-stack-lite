@@ -2,6 +2,7 @@ import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { requireSafeRepositoryAccess } from './safe-repository-access.js';
+import { isBooleanValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 export interface WorkspaceDatabaseFileIdentity {
   readonly dev: bigint;
@@ -197,7 +198,7 @@ export function queryWorkspaceRowUnknown(
 ): object | null {
   const row: unknown = database.query<unknown, SQLQueryBindings[]>(sql).get(...params);
 
-  if (row !== null && typeof row !== 'object') throw new Error('Workspace database: row result is not an object');
+  if (row !== null && !isObjectValue(row)) throw new Error('Workspace database: row result is not an object');
 
   return row;
 }
@@ -218,7 +219,7 @@ function checkSidecars(file: string): void {
 
 export function assertWorkspaceDatabaseRelativePath(relative: string): asserts relative is string {
   requireDatabase(
-    typeof relative === 'string' &&
+    isStringValue(relative) &&
       relative.length > 0 &&
       !relative.includes('\\') &&
       !path.posix.isAbsolute(relative) &&
@@ -240,8 +241,8 @@ export function openUnadmittedWorkspaceDatabase(
   capture?: (database: Database) => void,
 ): Database {
   assertWorkspaceDatabaseRelativePath(relative);
-  requireDatabase(typeof readonly === 'boolean', 'explicit access mode required');
-  requireDatabase(typeof safeIntegers === 'boolean', 'explicit integer mode required');
+  requireDatabase(isBooleanValue(readonly), 'explicit access mode required');
+  requireDatabase(isBooleanValue(safeIntegers), 'explicit integer mode required');
   requireDatabase(capture === undefined || typeof capture === 'function', 'database capture callback required');
   const access = requireSafeRepositoryAccess(repositoryRoot);
   const parent = path.posix.dirname(relative);

@@ -3,6 +3,7 @@ import { queryWorkspaceRowUnknown } from './workspace-database-raw.js';
 import { coordinationLedgerDigest } from '../contracts/envelopes.js';
 import { canonicalJsonDigest, isPlainRecord, MAX_CANONICAL_BYTES } from '../contracts/public-ingress.js';
 import { MAX_CANONICAL_DEPTH, MAX_CANONICAL_NODES } from '../contracts/canonical-json-core.js';
+import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 export type WorkspaceSqlTable = 'agent_host_state' | 'agent_host_mastra_session_ledger' | 'agent_host_governance';
 
@@ -53,13 +54,13 @@ interface DecodedPayload {
 }
 
 function sqlText(value: unknown, label: string): string {
-  if (typeof value !== 'string') throw new Error(`workspace SQL ${label} must be text`);
+  if (!isStringValue(value)) throw new Error(`workspace SQL ${label} must be text`);
 
   return value;
 }
 
 function sqlPositiveInteger(value: unknown, label: string): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1)
+  if (!isNumberValue(value) || !Number.isSafeInteger(value) || value < 1)
     throw new Error(`workspace SQL ${label} must be a positive safe integer`);
 
   return value;
@@ -81,7 +82,7 @@ export function snapshotWorkspaceSqlProjection(input: unknown, expected: readonl
   const keys = Reflect.ownKeys(input);
 
   if (
-    keys.some((key) => typeof key !== 'string') ||
+    keys.some((key) => !isStringValue(key)) ||
     keys.sort((a, b) => String(a).localeCompare(String(b))).join('|') !==
       [...expected].sort((a, b) => a.localeCompare(b)).join('|')
   )
@@ -100,7 +101,7 @@ export function snapshotWorkspaceSqlProjection(input: unknown, expected: readonl
 }
 
 function sqlCounter(value: unknown, label: string): number {
-  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
+  if (isNumberValue(value) && Number.isSafeInteger(value) && value >= 0) return value;
 
   if (typeof value === 'bigint' && value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER)) return Number(value);
   throw new Error(`workspace SQL ${label} is invalid`);

@@ -16,6 +16,7 @@ import type {
   MastraLedgerItem,
   MastraSessionLedgerState,
 } from '../orchestration/mastra-session-ledger.js';
+import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 /**
  * Typed boundary for repair Work row decoding (anti-slop campaign B-E18c-retry,
@@ -120,36 +121,32 @@ const hashPattern = /^[a-f0-9]{64}$/;
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry (B-E18c-retry): the candidate arrives unvalidated from the decoded-row seam; the exact-key gate plus the column gate in decodeRepairWorkRow validate before typed use.
 function hasRepairRowKeys(value: unknown): boolean {
-  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim exactJsonKeys objectness conjunct (B-E18c-retry): the same null/object/array conditions in the same order as the legacy host-state helper.
   return (
     value !== null &&
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     !Array.isArray(value) &&
     canonicalJson(Object.keys(value).sort()) === canonicalJson(['id', 'revision', 'payload', 'digest'].sort())
   );
-  // oxlint-enable anti-slop/no-runtime-typeof
 }
 
 export function decodeRepairWorkRow(
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry (B-E18c-retry): the candidate arrives unvalidated from the decoded-row seam; the exact-key plus column gates validate before the typed reconstruction, exactly as the inline decodeRow did.
   candidate: unknown,
 ): RepairWorkRow {
-  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim column gate migrated byte-exact from host-state repair decodeRow (B-E18c-retry): the same typeof conditions in the same order, one message.
   if (
     !(
       hasRepairRowKeys(candidate) &&
       isPlainRecord(candidate) &&
-      typeof candidate.id === 'string' &&
-      typeof candidate.payload === 'string' &&
-      typeof candidate.digest === 'string' &&
+      isStringValue(candidate.id) &&
+      isStringValue(candidate.payload) &&
+      isStringValue(candidate.digest) &&
       hashPattern.test(candidate.digest) &&
-      typeof candidate.revision === 'number' &&
+      isNumberValue(candidate.revision) &&
       Number.isSafeInteger(candidate.revision) &&
       candidate.revision > 0
     )
   )
     throw new HostStateError('repair Work row is invalid');
-  // oxlint-enable anti-slop/no-runtime-typeof
 
   return { id: candidate.id, revision: candidate.revision, payload: candidate.payload, digest: candidate.digest };
 }
@@ -168,14 +165,12 @@ function parseStoredRecord(payload: string, label: string): Record<string, unkno
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim mirror of the host-state exactJsonKeys comparison helper: the candidate arrives unvalidated from the stored-operation seam; the sorted own-key canonical comparison is the legacy gate (B-E18e byte-exact scope).
 function exactRepairJsonKeys(value: unknown, keys: readonly string[]): boolean {
-  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim exactJsonKeys objectness conjunct (B-E18e): the same null/object/array conditions in the same order as the legacy host-state helper.
   return (
     value !== null &&
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     !Array.isArray(value) &&
     canonicalJson(Object.keys(value).sort()) === canonicalJson([...keys].sort())
   );
-  // oxlint-enable anti-slop/no-runtime-typeof
 }
 
 /**
@@ -214,18 +209,16 @@ export function assertRepairStoredOperation(
     ]),
     'repair operation contains unexpected fields',
   );
-  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim actor conjunct migrated byte-exact from the legacy integrity conjunction (B-E18e): the same typeof condition in the same position of the same conjunction.
   requireRepairBoundaryState(
     rawOperation.schema ===
       (kind === 'correction-generation' ? 'CorrectionGenerationRepairOperation/v1' : 'WorkStateRepairOperation/v1') &&
       rawOperation.operation_id === operationId &&
       rawOperation.workspace_id === workspaceId &&
-      typeof rawOperation.actor === 'string' &&
+      isStringValue(rawOperation.actor) &&
       rawOperation.actor.trim().length > 0 &&
       !/\p{Cc}/u.test(rawOperation.actor),
     'repair operation integrity differs',
   );
-  // oxlint-enable anti-slop/no-runtime-typeof
 }
 
 /**
@@ -809,10 +802,8 @@ export function assertConsumerMigrationRowRecord(
  */
 export function assertConsumerMigrationRowPayload(
   value: unknown,
-  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim typeof conjunct migrated byte-exact from the legacy row payload gate (B-E18s): the same typeof condition in the same position as the legacy conjunction.
 ): asserts value is string {
-  requireRepairBoundaryState(typeof value === 'string', 'consumer migration row payload invalid');
-  // oxlint-enable anti-slop/no-runtime-typeof
+  requireRepairBoundaryState(isStringValue(value), 'consumer migration row payload invalid');
 }
 
 /**

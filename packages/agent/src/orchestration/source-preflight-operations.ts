@@ -59,6 +59,7 @@ import {
   historicalCorrectivePreparationConfigMatches,
 } from './historical-corrective-rebind.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
+import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 type PolicyDerivedInput =
   | 'authorization'
@@ -1509,28 +1510,28 @@ function validateTaskSourceMutationBinding(input: {
   requireCurrent(
     request.schema === 'TaskSourceMutationPolicyRequest/v1' &&
       request.action === 'source.write' &&
-      typeof request.operation_id === 'string' &&
+      isStringValue(request.operation_id) &&
       /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(request.operation_id) &&
-      typeof request.request_id === 'string' &&
+      isStringValue(request.request_id) &&
       /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(request.request_id) &&
-      typeof request.operation_hash === 'string' &&
+      isStringValue(request.operation_hash) &&
       /^[a-f0-9]{64}$/u.test(request.operation_hash) &&
-      typeof request.work_id === 'string' &&
+      isStringValue(request.work_id) &&
       request.work_id.length > 0 &&
-      typeof request.thread_id === 'string' &&
+      isStringValue(request.thread_id) &&
       request.thread_id.length > 0 &&
-      typeof request.scope_digest === 'string' &&
+      isStringValue(request.scope_digest) &&
       /^[a-f0-9]{64}$/u.test(request.scope_digest) &&
-      typeof request.config_digest === 'string' &&
+      isStringValue(request.config_digest) &&
       /^[a-f0-9]{64}$/u.test(request.config_digest) &&
-      typeof request.branch_ref === 'string' &&
+      isStringValue(request.branch_ref) &&
       request.branch_ref.startsWith('refs/heads/') &&
-      typeof request.source_root === 'string' &&
+      isStringValue(request.source_root) &&
       path.isAbsolute(request.source_root) &&
       path.resolve(request.source_root) === request.source_root &&
       Array.isArray(request.proposed_argv) &&
       request.proposed_argv.length > 0 &&
-      request.proposed_argv.every((argument) => typeof argument === 'string' && argument.length > 0),
+      request.proposed_argv.every((argument) => isStringValue(argument) && argument.length > 0),
     'task-source policy request is invalid',
   );
   const cas = request.prepared_record_cas;
@@ -1542,10 +1543,10 @@ function validateTaskSourceMutationBinding(input: {
       cas.operation_id === request.operation_id &&
       isPlainRecord(version) &&
       exactOwnKeys(Object.keys(version), ['digest', 'revision']) &&
-      typeof version.revision === 'number' &&
+      isNumberValue(version.revision) &&
       Number.isSafeInteger(version.revision) &&
       version.revision > 0 &&
-      typeof version.digest === 'string' &&
+      isStringValue(version.digest) &&
       /^[a-f0-9]{64}$/u.test(version.digest),
     'task-source prepared-record CAS is invalid',
   );

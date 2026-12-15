@@ -57,6 +57,7 @@ import {
 import { consumeRuntimeEnvelope, type RuntimeEnvelopeRevisionBinding } from '../contracts/envelopes.js';
 import { structuredJsonValue, type CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { loadRuntimeConfig, runtimeConfigDigest, type AgentRuntimeConfig } from '../config/runtime-config.js';
+import { isBooleanValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 const pick = <T>(condition: boolean, whenTrue: T, whenFalse: T): T => (condition ? whenTrue : whenFalse);
 const all = (...conditions: readonly boolean[]): boolean => conditions.every(Boolean);
@@ -69,7 +70,7 @@ const requireCondition = (condition: boolean, message: string): void => {
 const deferPick = <T>(condition: boolean, whenTrue: () => T, whenFalse: () => T): T =>
   condition ? whenTrue() : whenFalse();
 
-const stringValue = (value: unknown): string => (typeof value === 'string' ? value : '');
+const stringValue = (value: unknown): string => (isStringValue(value) ? value : '');
 
 function parseJsonValue(raw: string): CanonicalJsonValue {
   const parsed: unknown = JSON.parse(raw);
@@ -359,15 +360,15 @@ export function createConfiguredEdictumWorkflow(
         const tenant = args.tenant;
         const project = args.project;
         requireCondition(
-          all(typeof operation_hash === 'string', /^[a-f0-9]{64}$/.test(stringValue(operation_hash))),
+          all(isStringValue(operation_hash), /^[a-f0-9]{64}$/.test(stringValue(operation_hash))),
           'Edictum runtime.write operation hash is required',
         );
         requireCondition(
-          all(typeof tenant === 'string', /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(stringValue(tenant))),
+          all(isStringValue(tenant), /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(stringValue(tenant))),
           'Edictum runtime.write tenant is required',
         );
         requireCondition(
-          all(typeof project === 'string', /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(stringValue(project))),
+          all(isStringValue(project), /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(stringValue(project))),
           'Edictum runtime.write project is required',
         );
 
@@ -406,10 +407,10 @@ export function createConfiguredEdictumWorkflow(
       'Edictum workflow approval receipt must be a plain object',
     );
     requireCondition(
-      keys.every((key) => typeof key === 'string'),
+      keys.every((key) => isStringValue(key)),
       'Edictum workflow approval receipt fields are invalid',
     );
-    const names = keys.filter((key): key is string => typeof key === 'string');
+    const names = keys.filter((key): key is string => isStringValue(key));
     const descriptors = names.map((key) => Object.getOwnPropertyDescriptor(record, key));
     requireCondition(
       descriptors.every((descriptor) => hasDescriptorValue(descriptor)),
@@ -428,7 +429,7 @@ export function createConfiguredEdictumWorkflow(
       snapshot[key] = descriptorValue;
     });
     requireCondition(
-      WORKFLOW_APPROVAL_KEYS.every((key) => typeof snapshot[key] === 'string'),
+      WORKFLOW_APPROVAL_KEYS.every((key) => isStringValue(snapshot[key])),
       'Edictum workflow approval receipt field types are invalid',
     );
     requireCondition(
@@ -611,13 +612,13 @@ export function createConfiguredEdictumWorkflow(
           tool !== 'runtime.write',
           !isPlainRecord(mcpResult),
           !('accepted' in resultRecord),
-          typeof resultRecord.accepted === 'boolean',
+          isBooleanValue(resultRecord.accepted),
         ),
         'Edictum runtime.write accepted result must be boolean',
       );
 
       const normalized = deferPick(
-        all(isPlainRecord(mcpResult), typeof resultRecord.accepted === 'boolean'),
+        all(isPlainRecord(mcpResult), isBooleanValue(resultRecord.accepted)),
         () => ({ ...resultRecord, accepted: String(resultRecord.accepted) }),
         () => mcpResult,
       );
@@ -676,14 +677,14 @@ function issueWorkflowHostCapability(bindings: WorkflowHostBindings): WorkflowHo
 
 function validateWorkflowHostBindings(bindings: WorkflowHostBindings): void {
   requireCondition(
-    all(Boolean(bindings), typeof bindings === 'object', typeof bindings.consumeApproval === 'function'),
+    all(Boolean(bindings), isObjectValue(bindings), typeof bindings.consumeApproval === 'function'),
     'Edictum workflow host approval consumer is required',
   );
   validateWorkflowIdentity(bindings.authenticatedPrincipal, 'authenticated host principal');
   requireAbsoluteRepositoryRoot(bindings.repositoryRoot);
   requireCondition(
     all(
-      typeof bindings.storeId === 'string',
+      isStringValue(bindings.storeId),
       WORKFLOW_STORE_ID_PATTERN.test(bindings.storeId),
       bindings.configDigest === undefined || /^[a-f0-9]{64}$/.test(bindings.configDigest),
     ),
@@ -692,7 +693,7 @@ function validateWorkflowHostBindings(bindings: WorkflowHostBindings): void {
 }
 
 function workflowHostBindingsFromCapability(value: WorkflowHostCapability): WorkflowHostBindings {
-  requireCondition(value !== null && typeof value === 'object', 'Edictum workflow host capability is required');
+  requireCondition(value !== null && isObjectValue(value), 'Edictum workflow host capability is required');
   const capabilityObject: object = value;
   requireCondition(
     trustedWorkflowHostCapabilities.has(capabilityObject),
@@ -708,7 +709,7 @@ function validateWorkflowIdentity(value: string, label: string): void {
   const normalized = stringValue(value);
   requireCondition(
     all(
-      typeof value === 'string',
+      isStringValue(value),
       WORKFLOW_APPROVAL_IDENTITY_PATTERN.test(normalized),
       Buffer.byteLength(normalized, 'utf8') <= WORKFLOW_APPROVAL_IDENTITY_MAX_BYTES,
     ),
@@ -775,7 +776,7 @@ export function issueHostGovernanceCapability(storage: HostGovernancePersistence
 
 export function requireHostGovernanceCapability(capability: HostGovernanceCapability): void {
   requireCondition(
-    typeof capability === 'object' && capability !== null && hostGovernanceBindings.has(capability),
+    isObjectValue(capability) && capability !== null && hostGovernanceBindings.has(capability),
     'host governance requires an opaque SQLite capability',
   );
 }
@@ -870,15 +871,15 @@ function validWorkflowApprovalBinding(value: unknown): value is WorkflowApproval
   return all(
     isPlainRecord(value),
     keys.join(',') === 'approval_id,operation_hash,project,stage_id,tenant',
-    typeof record.stage_id === 'string',
+    isStringValue(record.stage_id),
     WORKFLOW_APPROVAL_IDENTITY_PATTERN.test(stringValue(record.stage_id)),
-    typeof record.approval_id === 'string',
+    isStringValue(record.approval_id),
     WORKFLOW_APPROVAL_IDENTITY_PATTERN.test(stringValue(record.approval_id)),
-    typeof record.operation_hash === 'string',
+    isStringValue(record.operation_hash),
     /^[a-f0-9]{64}$/.test(stringValue(record.operation_hash)),
-    typeof record.tenant === 'string',
+    isStringValue(record.tenant),
     WORKFLOW_APPROVAL_IDENTITY_PATTERN.test(stringValue(record.tenant)),
-    typeof record.project === 'string',
+    isStringValue(record.project),
     WORKFLOW_APPROVAL_IDENTITY_PATTERN.test(stringValue(record.project)),
   );
 }
@@ -1328,11 +1329,11 @@ export { issueWorkflowHostProof as createWorkflowHostAuthenticationProofForCompo
 
 function workflowHostBindingsFromAuthenticationProof(proof: unknown): WorkflowHostAuthenticationProofBindings {
   requireCondition(
-    typeof proof === 'object' && proof !== null && trustedWorkflowHostAuthenticationProofs.has(proof),
+    isObjectValue(proof) && proof !== null && trustedWorkflowHostAuthenticationProofs.has(proof),
     'Edictum workflow host authentication proof is required',
   );
 
-  if (typeof proof !== 'object' || proof === null)
+  if (!isObjectValue(proof) || proof === null)
     throw new Error('Edictum workflow host authentication proof is required');
   const bindings = workflowHostAuthenticationProofBindings.get(proof);
 
@@ -1644,7 +1645,7 @@ export function createTestOperationReservationStore(
       terminal_revision: current!.revision + 1,
     };
 
-    const withResult = typeof resultDigest === 'string' ? { ...terminal, result_digest: resultDigest } : terminal;
+    const withResult = isStringValue(resultDigest) ? { ...terminal, result_digest: resultDigest } : terminal;
 
     records.set(reservation.operation_key, Object.freeze(withResult));
   };
@@ -1717,7 +1718,7 @@ interface ErrorCodeCarrier {
 
 function isErrorCodeCarrier(value: unknown): value is ErrorCodeCarrier {
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- error classification: thrown values are heterogeneous (fs, zod, JSON); they are discriminated structurally, no owner schema exists for error objects.
-  return value !== null && (typeof value === 'object' || typeof value === 'function');
+  return value !== null && (isObjectValue(value) || typeof value === 'function');
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- errors arrive as unknown from catch blocks; classification is structural, not parseable input.
@@ -1950,7 +1951,7 @@ function consumeGovernedWriteOnce(guard: OperationPolicyGuard, request: Governed
 
 function validateGovernanceBindings(bindings: GovernanceBindings): void {
   requireCondition(Boolean(bindings), 'trusted governance bindings are required');
-  requireCondition(typeof bindings.repositoryRoot === 'string', 'trusted governance bindings are required');
+  requireCondition(isStringValue(bindings.repositoryRoot), 'trusted governance bindings are required');
   const canonicalRoot = requireAbsoluteRepositoryRoot(bindings.repositoryRoot);
   requireCondition(
     canonicalRoot === bindings.repositoryRoot,
@@ -1997,7 +1998,7 @@ export function createCompositionRootControlKernel(bindings: GovernanceBindings)
 }
 
 export function isTrustedGovernanceControlKernel(value: unknown): value is GovernanceControlKernel {
-  return typeof value === 'object' && value !== null && trustedControlKernels.has(value);
+  return isObjectValue(value) && value !== null && trustedControlKernels.has(value);
 }
 
 function createGuardFromBindings(bindings: GovernanceBindings): OperationPolicyGuard {
@@ -2019,8 +2020,9 @@ function createGuardFromBindings(bindings: GovernanceBindings): OperationPolicyG
   );
   let guard: OperationPolicyGuard;
   guard = new OperationPolicyGuard(governancePolicy, (args) => {
-    const capability =
-      typeof args.ingress_token === 'string' ? guardIngressCapabilities.get(guard)?.get(args.ingress_token) : undefined;
+    const capability = isStringValue(args.ingress_token)
+      ? guardIngressCapabilities.get(guard)?.get(args.ingress_token)
+      : undefined;
 
     requireCondition(Boolean(capability), 'governed write must originate from the canonical Cedar ingress');
     const request = validateGovernedWriteRequest(args);
@@ -2251,12 +2253,12 @@ async function executeGovernedWrite(
   commitStarted: { value: boolean },
 ): Promise<unknown> {
   requireCondition(
-    all(Boolean(bindings), typeof args.ingress_token === 'string'),
+    all(Boolean(bindings), isStringValue(args.ingress_token)),
     'canonical governance request is not trusted',
   );
 
   const capabilities = guardIngressCapabilities.get(guard);
-  const ingressToken = typeof args.ingress_token === 'string' ? args.ingress_token : undefined;
+  const ingressToken = isStringValue(args.ingress_token) ? args.ingress_token : undefined;
   const capability = ingressToken === undefined ? undefined : capabilities?.get(ingressToken);
   requireCondition(Boolean(capability), 'canonical governance capability was already consumed or is not bound');
 

@@ -2,6 +2,7 @@ import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import type { HostStateStore, StateVersion, WorkIdentity, WorkState } from '../host-state.js';
 import type { MastraSessionLedger } from './persistent-session-handoff.js';
 import { sameCoordinationStrings, type CoordinationLedger } from '../contracts/envelopes.js';
+import { isNumberValue } from '../contracts/predicate-primitives.js';
 
 function requireResume(condition: {} | null | undefined, message: string): asserts condition {
   if (!condition) throw new Error(`paused local work resume: ${message}`);
@@ -43,10 +44,10 @@ function assertReleaseHistory(ledger: CoordinationLedger, ticket: ReleasedTicket
     to = release.to_ledger_revision;
 
   requireResume(
-    typeof from === 'number' &&
+    isNumberValue(from) &&
       Number.isSafeInteger(from) &&
       from >= 1 &&
-      typeof to === 'number' &&
+      isNumberValue(to) &&
       Number.isSafeInteger(to) &&
       to === from + 1 &&
       to <= ledger.revision,
@@ -59,7 +60,7 @@ function assertReleaseHistory(ledger: CoordinationLedger, ticket: ReleasedTicket
       !ledger.operations.some(
         (operation) =>
           operation.ticket_id === ticket.ticket_id &&
-          (typeof operation.to_ledger_revision !== 'number' || operation.to_ledger_revision > to),
+          (!isNumberValue(operation.to_ledger_revision) || operation.to_ledger_revision > to),
       ),
     'released owner retained history differs',
   );

@@ -1,6 +1,7 @@
 import { canonicalJson, freezeJsonValue, isPlainRecord } from '../contracts/public-ingress.js';
 import { structuredJsonValue, type CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { isRecord as isNonArrayRecord } from '../contracts/forward-controller-values.js';
+import { isBooleanValue, isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 interface PolicyRuleResult {
   readonly ruleId: string;
@@ -53,9 +54,9 @@ function operationPolicyFrom(value: unknown): OperationPolicy {
   const tools = record.tools;
 
   if (
-    typeof record.policyVersion !== 'string' ||
-    typeof record.maxAttempts !== 'number' ||
-    typeof record.maxToolCalls !== 'number' ||
+    !isStringValue(record.policyVersion) ||
+    !isNumberValue(record.maxAttempts) ||
+    !isNumberValue(record.maxToolCalls) ||
     !isPlainRecord(maxCallsPerTool) ||
     !isPlainRecord(tools)
   )
@@ -64,7 +65,7 @@ function operationPolicyFrom(value: unknown): OperationPolicy {
   const callEntries: Array<[string, number]> = [];
 
   for (const [tool, count] of Object.entries(maxCallsPerTool)) {
-    if (typeof count !== 'number') throw new Error('governance operation policy is invalid');
+    if (!isNumberValue(count)) throw new Error('governance operation policy is invalid');
     callEntries.push([tool, count]);
   }
 
@@ -75,7 +76,7 @@ function operationPolicyFrom(value: unknown): OperationPolicy {
     const sideEffect = candidate.side_effect;
     const idempotent = candidate.idempotent;
 
-    if ((sideEffect !== 'read' && sideEffect !== 'write') || typeof idempotent !== 'boolean')
+    if ((sideEffect !== 'read' && sideEffect !== 'write') || !isBooleanValue(idempotent))
       throw new Error('governance operation policy is invalid');
 
     toolEntries.push([tool, { side_effect: sideEffect, idempotent }]);
@@ -167,11 +168,11 @@ class GovernanceToolError extends Error {
 function isErrorResult(result: unknown): boolean {
   if (isNonArrayRecord(result)) return Boolean(result.is_error);
 
-  return typeof result === 'string' && /^(error:|fatal:)/i.test(result);
+  return isStringValue(result) && /^(error:|fatal:)/i.test(result);
 }
 
 function toolName(value: string): void {
-  if (typeof value !== 'string' || !value || /[\p{Cc}\u2028\u2029/\\]/u.test(value))
+  if (!isStringValue(value) || !value || /[\p{Cc}\u2028\u2029/\\]/u.test(value))
     throw new Error('governance tool name is invalid');
 }
 

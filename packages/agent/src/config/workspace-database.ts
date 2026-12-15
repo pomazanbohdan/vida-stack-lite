@@ -15,6 +15,7 @@ import {
   queryWorkspaceRowsUnknown,
   withWorkspaceDatabaseClose,
 } from './workspace-database-raw.js';
+import { isBooleanValue } from '../contracts/predicate-primitives.js';
 
 export { assertWorkspaceDatabaseRelativePath, queryWorkspaceRowUnknown, queryWorkspaceRowsUnknown };
 
@@ -28,7 +29,7 @@ export function openExistingWorkspaceDatabase(
 ): Database {
   assertWorkspaceDatabaseRelativePath(relative);
 
-  if (typeof readonly !== 'boolean' || typeof safeIntegers !== 'boolean')
+  if (!isBooleanValue(readonly) || !isBooleanValue(safeIntegers))
     throw new Error('Workspace database: explicit boolean open options required');
 
   return openAdmittedWorkspaceDatabase(repositoryRoot, relative, workspaceId, readonly, safeIntegers);

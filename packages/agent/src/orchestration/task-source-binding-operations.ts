@@ -42,6 +42,7 @@ import {
   historicalCorrectiveAuthorizationConfigMatches,
   type HistoricalCorrectiveSuccessorReceipt,
 } from './historical-corrective-rebind.js';
+import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 export type TaskSourceBindingOperationMode = 'prepare' | 'inspect' | 'issue' | 'report' | 'recover';
 
@@ -109,25 +110,25 @@ function requireOperation(condition: boolean, message: string): asserts conditio
 function isStateVersion(value: unknown): value is StateVersion {
   return (
     isRecord(value) &&
-    typeof value.revision === 'number' &&
+    isNumberValue(value.revision) &&
     Number.isSafeInteger(value.revision) &&
     value.revision > 0 &&
-    typeof value.digest === 'string' &&
+    isStringValue(value.digest) &&
     /^[a-f0-9]{64}$/.test(value.digest)
   );
 }
 
 function errnoCode(error: unknown): string | undefined {
-  if ((typeof error !== 'object' || error === null) && typeof error !== 'function') return undefined;
+  if ((!isObjectValue(error) || error === null) && typeof error !== 'function') return undefined;
 
   if (!('code' in error)) return undefined;
   const code: unknown = error.code;
 
-  return typeof code === 'string' ? code : undefined;
+  return isStringValue(code) ? code : undefined;
 }
 
 function validDigest(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  return isStringValue(value) && /^[a-f0-9]{64}$/.test(value);
 }
 
 export function assertExistingTaskSourceHostDatabase(repositoryRoot: string, databasePath: string): void {
@@ -157,7 +158,7 @@ export function assertExistingTaskSourceHostDatabase(repositoryRoot: string, dat
 
 function readRequest(repositoryRoot: string, relativePath: string): TaskSourceBindingRequest {
   requireOperation(
-    typeof relativePath === 'string' &&
+    isStringValue(relativePath) &&
       relativePath.length > 0 &&
       relativePath.length <= 512 &&
       !path.isAbsolute(relativePath) &&
@@ -181,7 +182,7 @@ function readRequest(repositoryRoot: string, relativePath: string): TaskSourceBi
 
 function readReport(repositoryRoot: string, relativePath: string) {
   requireOperation(
-    typeof relativePath === 'string' &&
+    isStringValue(relativePath) &&
       relativePath.length > 0 &&
       relativePath.length <= 512 &&
       !path.isAbsolute(relativePath) &&
@@ -267,7 +268,7 @@ function currentSourceAuthority(
       const relative: unknown = entry.path;
 
       return (
-        typeof relative === 'string' &&
+        isStringValue(relative) &&
         !relative.includes('\\') &&
         !relative.startsWith('/') &&
         !/^[A-Za-z]:/.test(relative) &&
@@ -360,11 +361,11 @@ export async function executeTaskSourceBindingOperation(input: {
 }): Promise<Readonly<Record<string, unknown>>> {
   requireOperation(
     input !== null &&
-      typeof input === 'object' &&
+      isObjectValue(input) &&
       (Object.keys(input).sort().join(',') === 'mode,repositoryRoot,requestPath' ||
         Object.keys(input).sort().join(',') === 'mode,reportPath,repositoryRoot,requestPath') &&
       ['prepare', 'inspect', 'issue', 'report', 'recover'].includes(input.mode) &&
-      (input.mode === 'report' ? typeof input.reportPath === 'string' : input.reportPath === undefined) &&
+      (input.mode === 'report' ? isStringValue(input.reportPath) : input.reportPath === undefined) &&
       path.isAbsolute(input.repositoryRoot) &&
       path.resolve(input.repositoryRoot) === input.repositoryRoot,
     'task source operation CLI input is invalid',

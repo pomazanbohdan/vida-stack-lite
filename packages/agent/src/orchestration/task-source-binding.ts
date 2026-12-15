@@ -9,6 +9,7 @@ import type {
   TaskSourceExpectedHost,
   TaskSourceScope,
 } from '../host-state-types.js';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 export type { TaskSourceBinding, TaskSourceBindingRequest } from '../host-state-types.js';
 
@@ -112,15 +113,15 @@ export function validateTaskSourceBindingRequest(candidate: unknown): TaskSource
   const sourceRoot = rawSourceRoot === undefined ? undefined : canonicalAbsolutePath(rawSourceRoot, 'task source root');
 
   const workId = value.work_id;
-  requireBinding(typeof workId === 'string' && workId.length > 0 && workId.length <= 128, 'work ID is invalid');
+  requireBinding(isStringValue(workId) && workId.length > 0 && workId.length <= 128, 'work ID is invalid');
   const attempt = value.attempt;
-  requireBinding(typeof attempt === 'number' && Number.isSafeInteger(attempt) && attempt > 0, 'attempt is invalid');
+  requireBinding(isNumberValue(attempt) && Number.isSafeInteger(attempt) && attempt > 0, 'attempt is invalid');
   requireBinding(expectedHost.journal.attempt === attempt, 'Host journal attempt does not match the task attempt');
   const threadId = value.thread_id;
-  requireBinding(typeof threadId === 'string' && threadId.length > 0 && threadId.length <= 256, 'thread ID is invalid');
+  requireBinding(isStringValue(threadId) && threadId.length > 0 && threadId.length <= 256, 'thread ID is invalid');
   const repositoryId = value.repository_id;
   requireBinding(
-    typeof repositoryId === 'string' && /^[a-z0-9][a-z0-9._-]{0,127}$/.test(repositoryId),
+    isStringValue(repositoryId) && /^[a-z0-9][a-z0-9._-]{0,127}$/.test(repositoryId),
     'repository ID is invalid',
   );
   const projectIdsCandidate = value.project_ids;
@@ -133,7 +134,7 @@ export function validateTaskSourceBindingRequest(candidate: unknown): TaskSource
   for (let index = 0; index < projectIdsCandidate.length; index += 1) {
     const projectId: unknown = projectIdsCandidate[index];
 
-    if (typeof projectId !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(projectId))
+    if (!isStringValue(projectId) || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(projectId))
       throw new Error('project set must contain unique canonical project IDs');
 
     projectIds.push(projectId);
@@ -210,7 +211,7 @@ export function validateTaskSourceBindingReport(candidate: unknown): TaskSourceB
 
   const bindingCandidate = value.binding;
   requireBinding(
-    bindingCandidate === null || (bindingCandidate !== undefined && typeof bindingCandidate === 'object'),
+    bindingCandidate === null || (bindingCandidate !== undefined && isObjectValue(bindingCandidate)),
     'task source report binding is invalid',
   );
   requireBinding(
@@ -223,7 +224,7 @@ export function validateTaskSourceBindingReport(candidate: unknown): TaskSourceB
   let reason: string | undefined;
 
   if (reasonCandidate !== undefined) {
-    if (typeof reasonCandidate !== 'string' || reasonCandidate.length > 512)
+    if (!isStringValue(reasonCandidate) || reasonCandidate.length > 512)
       throw new Error('task source report reason is invalid');
     reason = reasonCandidate;
   }
@@ -325,13 +326,13 @@ function requireBinding(condition: unknown, message: string): asserts condition 
 }
 
 function requireObject(candidate: unknown, message: string): TaskSourceBindingInputObject {
-  requireBinding(candidate !== null && typeof candidate === 'object', message);
+  requireBinding(candidate !== null && isObjectValue(candidate), message);
 
   return candidate;
 }
 
 function validateOperationId(value: unknown, label: string): string {
-  requireBinding(typeof value === 'string' && operationPattern.test(value), `${label} is invalid`);
+  requireBinding(isStringValue(value) && operationPattern.test(value), `${label} is invalid`);
 
   return value;
 }
@@ -345,7 +346,7 @@ function requireOperation(value: unknown): asserts value is TaskSourceBindingReq
 
 function validateCanonicalBranchRef(value: unknown): string {
   requireBinding(
-    typeof value === 'string' && value.startsWith('refs/heads/'),
+    isStringValue(value) && value.startsWith('refs/heads/'),
     'branch ref must use canonical refs/heads/<name> form',
   );
   requireBinding(value.length <= 1024, 'branch ref is too long');
@@ -377,7 +378,7 @@ function validateCanonicalBranchRef(value: unknown): string {
 }
 
 function canonicalAbsolutePath(value: unknown, label: string): string {
-  requireBinding(typeof value === 'string' && value.length > 0 && path.isAbsolute(value), `${label} must be absolute`);
+  requireBinding(isStringValue(value) && value.length > 0 && path.isAbsolute(value), `${label} must be absolute`);
   const resolved = path.resolve(value);
   requireBinding(resolved === value, `${label} must be canonical`);
 
@@ -389,11 +390,11 @@ function validateStateVersion(candidate: unknown, label: string): StateVersion {
   requireBinding(Object.keys(value).sort().join(',') === 'digest,revision', `${label} contains unexpected fields`);
   const revision = value.revision;
   requireBinding(
-    typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0,
+    isNumberValue(revision) && Number.isSafeInteger(revision) && revision > 0,
     `${label} revision is invalid`,
   );
   const digest = value.digest;
-  requireBinding(typeof digest === 'string' && digestPattern.test(digest), `${label} digest is invalid`);
+  requireBinding(isStringValue(digest) && digestPattern.test(digest), `${label} digest is invalid`);
 
   return Object.freeze({ revision, digest });
 }
@@ -411,14 +412,12 @@ function validateExpectedHost(candidate: unknown): TaskSourceExpectedHost {
   );
   const journalAttempt = journal.attempt;
   requireBinding(
-    typeof journalAttempt === 'number' && Number.isSafeInteger(journalAttempt) && journalAttempt > 0,
+    isNumberValue(journalAttempt) && Number.isSafeInteger(journalAttempt) && journalAttempt > 0,
     'expected Host journal attempt is invalid',
   );
   const maintenanceGeneration = value.maintenance_generation;
   requireBinding(
-    typeof maintenanceGeneration === 'number' &&
-      Number.isSafeInteger(maintenanceGeneration) &&
-      maintenanceGeneration >= 0,
+    isNumberValue(maintenanceGeneration) && Number.isSafeInteger(maintenanceGeneration) && maintenanceGeneration >= 0,
     'maintenance generation is invalid',
   );
 
@@ -435,13 +434,10 @@ function validateExpectedHost(candidate: unknown): TaskSourceExpectedHost {
 
 function validateTaskSourceContext(value: TaskSourceBindingInputObject): TaskSourceContextBinding {
   const configDigest = value.config_digest;
-  requireBinding(
-    typeof configDigest === 'string' && digestPattern.test(configDigest),
-    'configuration digest is invalid',
-  );
+  requireBinding(isStringValue(configDigest) && digestPattern.test(configDigest), 'configuration digest is invalid');
   const projectContextDigest = value.project_context_digest;
   requireBinding(
-    typeof projectContextDigest === 'string' && digestPattern.test(projectContextDigest),
+    isStringValue(projectContextDigest) && digestPattern.test(projectContextDigest),
     'ProjectContext digest is invalid',
   );
 
@@ -549,7 +545,7 @@ export function taskSourceGitArgv(sourceRoot: string): readonly (readonly string
 }
 
 function oneLine(value: unknown, label: string): string {
-  requireBinding(typeof value === 'string', `${label} output must be text`);
+  requireBinding(isStringValue(value), `${label} output must be text`);
   const line = value.endsWith('\r\n') ? value.slice(0, -2) : value.endsWith('\n') ? value.slice(0, -1) : value;
   requireBinding(line.length > 0 && !/[\r\n\0]/.test(line), `${label} output must contain exactly one nonempty line`);
 
@@ -618,7 +614,7 @@ function validateScope(scope: TaskSourceBindingInputObject): TaskSourceScope {
     );
     const entryPath = entry.path;
     requireBinding(
-      typeof entryPath === 'string' &&
+      isStringValue(entryPath) &&
         entryPath.length > 0 &&
         entryPath.length <= 512 &&
         !entryPath.includes('\\') &&
@@ -631,16 +627,16 @@ function validateScope(scope: TaskSourceBindingInputObject): TaskSourceScope {
     );
     previous = entryPath;
     const exists = entry.exists;
-    requireBinding(typeof exists === 'boolean', 'source scope existence flag is invalid');
+    requireBinding(isBooleanValue(exists), 'source scope existence flag is invalid');
     const bytes = entry.bytes;
     const sha256 = entry.sha256;
 
     if (exists) {
       requireBinding(
-        typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes >= 0,
+        isNumberValue(bytes) && Number.isSafeInteger(bytes) && bytes >= 0,
         'source scope byte count is invalid',
       );
-      requireBinding(typeof sha256 === 'string' && digestPattern.test(sha256), 'source scope digest is invalid');
+      requireBinding(isStringValue(sha256) && digestPattern.test(sha256), 'source scope digest is invalid');
       entries.push({ path: entryPath, exists, bytes, sha256 });
     } else {
       requireBinding(bytes === null && sha256 === null, 'absent source entries must have null content fields');
@@ -651,7 +647,7 @@ function validateScope(scope: TaskSourceBindingInputObject): TaskSourceScope {
   const digest = scope.digest;
   const body = { schema, entries: rawEntries };
   requireBinding(
-    typeof digest === 'string' && digest === canonicalJsonDigest(body),
+    isStringValue(digest) && digest === canonicalJsonDigest(body),
     'source scope digest does not match its entries',
   );
 
@@ -704,7 +700,7 @@ function createTaskSourceBindingFromCandidates(input: TaskSourceBindingCandidate
   const branch = git.branch;
   requireBinding(
     branch === null ||
-      (typeof branch === 'string' &&
+      (isStringValue(branch) &&
         branch.length > 0 &&
         !Array.from(branch).some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)),
     'Git branch is invalid',
@@ -718,7 +714,7 @@ function createTaskSourceBindingFromCandidates(input: TaskSourceBindingCandidate
   }
 
   const head = git.head;
-  requireBinding(typeof head === 'string' && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(head), 'Git HEAD is invalid');
+  requireBinding(isStringValue(head) && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(head), 'Git HEAD is invalid');
 
   const bindingValue: Pick<TaskSourceBinding, 'schema' | 'operation' | 'operation_id' | 'request_id'> &
     Partial<Pick<TaskSourceBinding, 'branch_ref'>> = {

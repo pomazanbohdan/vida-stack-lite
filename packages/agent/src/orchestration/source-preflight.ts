@@ -37,6 +37,7 @@ import {
   historicalCorrectivePreparationConfigMatches,
   type HistoricalCorrectiveSuccessorReceipt,
 } from './historical-corrective-rebind.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 const sourcePrewriterSecurityRiskFlags = new Set(['security', 'data_loss', 'migration', 'high']);
 
@@ -153,7 +154,7 @@ function currentWorkflowAssignment(config: AgentRuntimeConfig, request: Workflow
 
   if (
     !assignment ||
-    typeof assignment.role !== 'string' ||
+    !isStringValue(assignment.role) ||
     assignment.role.length === 0 ||
     !profile ||
     !policy ||
@@ -181,7 +182,7 @@ function verifyEdictumWriteGate(
     operation.tenant !== trustedIdentity.tenant ||
     operation.project !== trustedIdentity.project ||
     evaluation.action !== 'pending_approval' ||
-    typeof evaluation.reason !== 'string' ||
+    !isStringValue(evaluation.reason) ||
     !Array.isArray(evaluation.records) ||
     !Array.isArray(evaluation.events) ||
     !gate ||
@@ -471,7 +472,7 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     Object.keys(hostApproval).length !== hostApprovalKeys.length ||
     !hostApprovalKeys.every((key) => Object.hasOwn(hostApproval, key)) ||
     hostApproval.schema !== 'CanonicalHostSourceWriteApproval/v1' ||
-    typeof input.hostApprovalPrincipal !== 'string' ||
+    !isStringValue(input.hostApprovalPrincipal) ||
     input.hostApprovalPrincipal.length === 0 ||
     hostApproval.principal !== input.hostApprovalPrincipal ||
     !same(hostApproval.request, request) ||
@@ -485,7 +486,7 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     !projectContext.project_ids.includes(hostApproval.receipt.project) ||
     hostApproval.receipt.approver !== hostApproval.principal ||
     hostApproval.receipt.approver !== input.hostApprovalPrincipal ||
-    typeof hostApproval.receipt.approval_id !== 'string' ||
+    !isStringValue(hostApproval.receipt.approval_id) ||
     hostApproval.receipt.approval_id.length === 0 ||
     !/^[a-f0-9]{64}$/.test(hostApproval.receipt.evidence_digest) ||
     hostApproval.receipt.evidence_digest !==
@@ -604,7 +605,7 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
 
   if (Array.isArray(contractsValue)) {
     for (const entry of contractsValue) {
-      if (!isRecord(entry) || typeof entry.id !== 'string' || typeof entry.definition !== 'string') {
+      if (!isRecord(entry) || !isStringValue(entry.id) || !isStringValue(entry.definition)) {
         acceptanceContractsValid = false;
         break;
       }

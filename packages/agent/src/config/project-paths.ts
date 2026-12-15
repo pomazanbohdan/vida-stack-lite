@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { AgentRuntimeConfig } from './runtime-config.js';
+import { isStringValue } from '../contracts/predicate-primitives.js';
 
 export const PROJECT_CONFIGURATION_PATHS = Object.freeze({
   project: '.vida/project.yaml',
@@ -60,14 +61,14 @@ export const PROJECT_INITIALIZATION_PATH = '.vida/runtime-initialization.v2.json
 export const PROJECT_ACTIVATION_PATH = '.vida/activation.v1.json';
 
 export function projectUpgradeHistoryPath(operationId: string): string {
-  if (typeof operationId !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,79}$/u.test(operationId))
+  if (!isStringValue(operationId) || !/^[a-z0-9][a-z0-9._-]{0,79}$/u.test(operationId))
     throw new Error('Project upgrade history requires a supported operation identity.');
 
   return '.vida/work/upgrade-history/' + operationId + '.v1.json';
 }
 
 export function projectConfigurationRebindPath(operationId: string): string {
-  if (typeof operationId !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,79}$/u.test(operationId))
+  if (!isStringValue(operationId) || !/^[a-z0-9][a-z0-9._-]{0,79}$/u.test(operationId))
     throw new Error('Project configuration rebind requires a supported operation identity.');
 
   return (

@@ -6,6 +6,7 @@ import {
   safeRepositoryProviderAvailable,
   type SafeRepositoryAccess,
 } from './safe-repository-access.js';
+import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 /**
  * Host capability asserted by the candidate before any path-bound persistent
  * operation. This is an observation of the running Node host, not a config
@@ -33,7 +34,7 @@ export interface NativeNoFollowCapability {
 }
 
 export const noFollowFlag =
-  'O_NOFOLLOW' in fsConstants && typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0;
+  'O_NOFOLLOW' in fsConstants && isNumberValue(fsConstants.O_NOFOLLOW) ? fsConstants.O_NOFOLLOW : 0;
 
 export const nativeNoFollowAvailable = safeRepositoryProviderAvailable && noFollowFlag !== 0;
 
@@ -44,7 +45,7 @@ function reject(conditions: readonly boolean[], message: string): void {
 }
 
 function canonicalRepositoryRoot(repositoryRoot: string): string {
-  const isString = typeof repositoryRoot === 'string';
+  const isString = isStringValue(repositoryRoot);
   reject([!isString], 'native no-follow capability requires an absolute repository root');
   const isAbsolute = path.isAbsolute(repositoryRoot);
   reject([!isAbsolute], 'native no-follow capability requires an absolute repository root');

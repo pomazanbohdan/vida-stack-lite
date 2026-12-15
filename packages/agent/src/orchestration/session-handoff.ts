@@ -13,6 +13,7 @@ import {
   type WorkflowLifecycleRisk,
 } from './workflow-plan.js';
 import type { CorrectiveExecution } from './final-assurance.js';
+import { isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 /** A serialized instruction for the orchestrating session. This module never issues an agent tool call. */
 export interface SessionAgentAction {
@@ -109,7 +110,7 @@ function requireCondition(condition: boolean, message: string): asserts conditio
 function exactKeys(value: unknown, keys: readonly string[]): boolean {
   return (
     value !== null &&
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     !Array.isArray(value) &&
     JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort())
   );
@@ -570,27 +571,27 @@ export function validateSessionAgentOutcome(
     'session handoff outcome status is invalid',
   );
   requireCondition(
-    typeof outcome.summary === 'string' && outcome.summary.length > 0 && outcome.summary.length <= 4096,
+    isStringValue(outcome.summary) && outcome.summary.length > 0 && outcome.summary.length <= 4096,
     'session handoff outcome summary is invalid',
   );
   requireCondition(
     Array.isArray(outcome.evidence_refs) &&
-      outcome.evidence_refs.every((ref) => typeof ref === 'string' && ref.length > 0 && ref.length <= 512),
+      outcome.evidence_refs.every((ref) => isStringValue(ref) && ref.length > 0 && ref.length <= 512),
     'session handoff outcome evidence is invalid',
   );
   requireCondition(
     outcome.session_result &&
       exactKeys(outcome.session_result, ['issue_id', 'agent_id', 'tool_call_ref', 'output_digest']) &&
-      typeof outcome.session_result.issue_id === 'string' &&
+      isStringValue(outcome.session_result.issue_id) &&
       outcome.session_result.issue_id.length > 0 &&
       outcome.session_result.issue_id.length <= 256 &&
-      typeof outcome.session_result.agent_id === 'string' &&
+      isStringValue(outcome.session_result.agent_id) &&
       outcome.session_result.agent_id.length > 0 &&
       outcome.session_result.agent_id.length <= 256 &&
-      typeof outcome.session_result.tool_call_ref === 'string' &&
+      isStringValue(outcome.session_result.tool_call_ref) &&
       outcome.session_result.tool_call_ref.length > 0 &&
       outcome.session_result.tool_call_ref.length <= 256 &&
-      typeof outcome.session_result.output_digest === 'string' &&
+      isStringValue(outcome.session_result.output_digest) &&
       outcome.session_result.output_digest === canonicalJsonDigest(outcome.summary),
     'session handoff session result is invalid',
   );
