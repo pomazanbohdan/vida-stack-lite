@@ -64,7 +64,7 @@ type RecoveryArgs = {
   readonly requestPath: string;
 };
 
-type ControllerReceipt = Record<string, unknown> & {
+type ControllerReceipt = Record<string, RecoveryJsonValue> & {
   readonly schema: 'ObservedControllerCommand/v1';
   readonly source: string;
   readonly thread_id: string;
@@ -72,7 +72,7 @@ type ControllerReceipt = Record<string, unknown> & {
   readonly caller_observation_ref: string;
   readonly report_tool_ref: string;
   readonly attribution: string;
-  readonly command_observation: Record<string, unknown> & {
+  readonly command_observation: Record<string, RecoveryJsonValue> & {
     readonly id: string;
     readonly command: string;
     readonly cwd: string;
@@ -81,16 +81,20 @@ type ControllerReceipt = Record<string, unknown> & {
   };
 };
 
-type NativeManifest = Record<string, unknown> & {
+type NativeManifest = Record<string, RecoveryJsonValue> & {
   readonly schema: 'VidaStandaloneBuild/v1';
-  readonly inputs: readonly unknown[];
-  readonly asset: Record<string, unknown> & { readonly file: string; readonly sha256: string; readonly bytes: number };
+  readonly inputs: readonly RecoveryJsonValue[];
+  readonly asset: Record<string, RecoveryJsonValue> & {
+    readonly file: string;
+    readonly sha256: string;
+    readonly bytes: number;
+  };
   readonly version: string;
   readonly pin: string;
   readonly payloadId: string;
 };
 
-type NativeInstall = Record<string, unknown> & {
+type NativeInstall = Record<string, RecoveryJsonValue> & {
   readonly schema: 'VidaNativeInstallationResult/v1';
   readonly action: 'install' | 'update';
   readonly runtime_accepted: false;
@@ -117,7 +121,8 @@ const requireRecovery: (condition: unknown, message: string) => asserts conditio
   if (!condition) throw Error(`completed Source report recovery: ${message}`);
 };
 
-function requireRecord(value: unknown, label: string): asserts value is Record<string, unknown> {
+// All call sites pass recoveryJsonValue-canonicalized JSON (readStrictJson) or JSON-derived release-state objects.
+function requireRecord(value: unknown, label: string): asserts value is Record<string, RecoveryJsonValue> {
   requireRecovery(isPlainRecord(value) && !Array.isArray(value), `${label} must be an object`);
 }
 
@@ -511,11 +516,11 @@ function verifySourceDiff(root: string, access: SafeRepositoryAccess, request: R
 }
 
 type NativeManifestFields = {
-  inputs: unknown[];
-  asset: Record<string, unknown> & { file: string; sha256: string; bytes: number };
+  inputs: readonly RecoveryJsonValue[];
+  asset: Record<string, RecoveryJsonValue> & { file: string; sha256: string; bytes: number };
 };
 
-function validateNativeManifestFields(value: Record<string, unknown>, label: string): NativeManifestFields {
+function validateNativeManifestFields(value: Record<string, RecoveryJsonValue>, label: string): NativeManifestFields {
   requireRecovery(value.schema === 'VidaStandaloneBuild/v1', `${label} schema differs`);
   const inputs = requireArray(value.inputs, `${label} inputs`);
   const assetValue = value.asset;
@@ -531,7 +536,8 @@ function validateNativeManifestFields(value: Record<string, unknown>, label: str
   requireRecovery(isStringValue(value.payloadId), `${label} payload identity is invalid`);
 
   return {
-    inputs,
+    // Inputs originate from canonicalized JSON (readStrictJson); recoveryJsonValue is identity-valued there.
+    inputs: inputs.map((item) => recoveryJsonValue(item)),
     asset: { ...assetValue, file: assetValue.file, sha256: assetValue.sha256, bytes: assetValue.bytes },
   };
 }

@@ -249,7 +249,7 @@
       "count": 6
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 10
+      "count": 2
     }
   },
   "bin/recover-failed-prewriter-owner.ts": {
