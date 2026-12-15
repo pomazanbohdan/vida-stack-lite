@@ -321,13 +321,9 @@ import {
 // Maintenance-fence contracts and checked parsers moved verbatim to the
 // maintenance-fence leaf (B-E20bz4 SCC segment); import them without the
 // ledger value edge.
-import {
-  checkedMaintenanceBinding,
-  checkedMaintenanceFence,
-  maintenanceIdPattern,
-} from './orchestration/maintenance-fence.js';
+import { checkedMaintenanceBinding, checkedMaintenanceFence } from './orchestration/maintenance-fence.js';
 import { isStringArrayValue as isStringArray } from './contracts/predicate-primitives.js';
-import { hashPattern } from './orchestration/host-state-error.js';
+import { hashPattern, maintenanceIdPattern } from './orchestration/host-state-error.js';
 import {
   completedSourceJournalObservationMatches,
   expiredLeaseCompletedReportReason,

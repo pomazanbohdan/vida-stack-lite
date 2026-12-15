@@ -36,6 +36,7 @@ import type {
   DeliveredWorkContinuationRequest,
 } from './mastra-session-ledger.js';
 import type { MaintenanceFence } from './maintenance-fence.js';
+import { maintenanceIdPattern } from './host-state-error.js';
 import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 export type {
@@ -155,7 +156,6 @@ export interface DeliveredWorkContinuationVerifier {
 
 const digestPattern = /^[a-f0-9]{64}$/;
 const identifierPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-const maintenanceIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const pathPattern = /^[^\\\0\r\n]+$/;
 
 function requireContinuation(condition: boolean, message: string): asserts condition {

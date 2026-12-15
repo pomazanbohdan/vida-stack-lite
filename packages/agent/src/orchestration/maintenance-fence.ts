@@ -1,16 +1,18 @@
 /**
  * Leaf owner for the maintenance-fence contract cluster: the fence binding,
- * fence, receipt and release-authorization/verifier contracts, the
- * maintenance id pattern, and their checked parsers. All definitions moved
+ * fence, receipt and release-authorization/verifier contracts, and their
+ * checked parsers. All definitions moved
  * verbatim from mastra-session-ledger.ts (B-E20bz4 SCC-segment leaf
  * extraction) so host-state, the payload boundaries and the continuation
  * cluster can import them without the ledger value edge; the ledger keeps
  * its own fence call sites by importing checkedMaintenanceFence from this
- * module. This module is a leaf: its only imports are the host-state-error
+ * module. The maintenance id pattern moved verbatim to the host-state-error
+ * leaf (B-E20bz13 SCC segment 3); this module imports it back from there.
+ * This module is a leaf: its only imports are the host-state-error
  * leaf and the contract record/predicate primitives, none of which import
  * the ledger.
  */
-import { HostStateError, hashPattern } from './host-state-error.js';
+import { HostStateError, hashPattern, maintenanceIdPattern } from './host-state-error.js';
 import { isRecord } from '../contracts/forward-controller-values.js';
 import {
   isNumberValue,
@@ -21,8 +23,6 @@ import {
 function requireFence(condition: boolean, message: string): asserts condition {
   if (!condition) throw new HostStateError(message);
 }
-
-export const maintenanceIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 export interface MaintenanceFenceBinding {
   readonly schema: 'MaintenanceFenceBinding/v1';
