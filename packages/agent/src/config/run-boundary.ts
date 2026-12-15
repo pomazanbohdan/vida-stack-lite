@@ -1539,10 +1539,10 @@ function collectRetiredSourceOutputRecord(
  * isRetiredSourceCommandStatus predicate and the record gate the module
  * isRecord binding (byte-identical to the legacy bin run-request-fields
  * isRecord). The assembly readRetiredSourceNativeTurn stays in bin/run.ts
- * for this campaign: after this migration it still drags the wave matcher,
- * the effects builder and the artifact digest, so it does not reduce to
- * pure delegation (B-E20g residual inventory; the file-change reader pair
- * migrated separately in B-E20i).
+ * for this campaign: after this migration it still drags the wave matcher
+ * and the artifact digest, so it does not reduce to pure delegation (B-E20g
+ * residual inventory; the file-change reader pair migrated separately in
+ * B-E20i; the effects builder migrated in B-E20n).
  *
  * Schema decision: schemas/ carries no retired-source command or
  * command-output shape schema, so the guards stay code-only per the
@@ -1702,8 +1702,8 @@ export function readRetiredSourceFileChange(root: string, item: RetiredSourceIte
  * the byte-exact 'Retired-source file-change event is invalid' rejection.
  * The change predicate reuses the module isRetiredSourceChange binding
  * (byte-identical to the legacy bin boundaryIsRetiredSourceChange alias).
- * The retiredSourceEffects assembly stays in bin/run.ts for this campaign
- * (B-E20j residual inventory; the patch/command adders migrated in
+ * The retiredSourceEffects assembly migrated in B-E20n and is now a
+ * module-local caller of this adder (the patch/command adders migrated in
  * B-E20m/B-E20l).
  */
 export function addRetiredSourceFileEffects(
@@ -1733,7 +1733,8 @@ export function addRetiredSourceFileEffects(
  * write-syntax trio (B-E20k) and retiredSourceDeclaredEditPaths (B-E20i)
  * are module-local single owners here (the B-E20l lane's injection seam
  * collapsed at port once B-E20k landed) and are consumed only internally,
- * so they stay unexported. The retiredSourceEffects assembly stays in bin.
+ * so they stay unexported. The retiredSourceEffects assembly migrated in
+ * B-E20n and calls this adder directly.
  */
 export function addRetiredSourceCommandEffects(
   event: RetiredSourceItem,
@@ -1766,9 +1767,9 @@ export function addRetiredSourceCommandEffects(
  * predicate feeding the bin command effects builder
  * addRetiredSourceCommandEffects through the dynamic-import binding. The
  * trio keeps its legacy regex predicates, pattern order and extraction
- * order byte-exactly. The builder stays in bin/run.ts for this campaign:
- * the retiredSourceEffects and patch/command adders migrate in later
- * lanes.
+ * order byte-exactly. The builder migrated in B-E20l and the
+ * retiredSourceEffects assembly in B-E20n; this trio's consumers are now
+ * module-local single owners.
  *
  * Schema decision: the trio parses command text rather than structured
  * records, so no owner schema covers it and no mirror schema is authored
@@ -1829,7 +1830,7 @@ function hasRetiredSourceEditHelper(command: string): boolean {
  * gate and the retained accumulation order byte-exactly. The patch digest
  * reuses the module retiredSourceDigest single owner (byte-identical to the
  * legacy bin digest); the retiredSourceEffects assembly and the
- * RetiredSourceEffect type stay in bin/run.ts for this campaign.
+ * RetiredSourceEffect type migrated in B-E20n and call this adder directly.
  *
  * Schema decision: the trio parses git command text and patch bodies rather
  * than structured records, so no owner schema covers it and no mirror
@@ -1900,4 +1901,87 @@ function readRetiredSourcePatchBytes(absolute: string): Buffer {
 /** Legacy bin retiredSourcePatchPaths verbatim: the diff --git header path extraction. */
 function retiredSourcePatchPaths(body: string): string[] {
   return [...body.matchAll(/^diff --git a\/(\S+) b\/\1\r?$/gm)].flatMap((value) => (value[1] ? [value[1]] : []));
+}
+
+/**
+ * Legacy retired-source effects assembly and effect type, migrated from
+ * bin/run.ts in anti-slop campaign B-E20n (the B-E20h closure inventory):
+ * the effects and retained builders, the add callback with the sourcePath
+ * normalization, the .tmp/.agent exclusion and the original-scope guard,
+ * the item iteration with the fileChange branch, the command-outcome gate
+ * and the ordered patch/command adder calls, in legacy order. The assembly
+ * keeps its byte-exact accept/reject behavior: the scope guard rejects with
+ * 'Retired-source mutation path is outside the original scope' and the
+ * command-outcome gate with 'Retired-source command outcome is invalid'.
+ * The evidence digest reuses the module retiredSourceDigest single owner
+ * (byte-identical to the legacy bin digest); the file-change and
+ * patch/command adders are module-local single owners here and are called
+ * directly. The bin consumer readRetiredSourceNativeTurn stays in
+ * bin/run.ts for this campaign: it still drags the evidence-file read
+ * guards, the issued-packet binding check and the issue builder, so it does
+ * not reduce to pure delegation (B-E20n residual inventory).
+ *
+ * Schema decision: the assembly dispatches item types to the migrated
+ * adders rather than parsing structured records, so no owner schema covers
+ * it and no mirror schema is authored (B-E9/B-E4g precedent).
+ */
+
+/** Legacy bin RetiredSourceEffect type verbatim: the retired-source effect record shape. */
+type RetiredSourceEffect = {
+  path: string;
+  event_ref: string;
+  kind: 'command' | 'patch' | 'file_change';
+  evidence_sha256: string;
+  patch_ref?: string;
+};
+
+/** Legacy bin retiredSourceEffects verbatim: the effects and retained builders, the scope-guarded add callback, the item iteration with the fileChange branch and the command-outcome gate, and the ordered patch/command adder calls, in legacy order; the inferred return is {effects, retained}. */
+export function retiredSourceEffects(root: string, items: RetiredSourceItem[], sourcePaths: string[]) {
+  const scope: Set<string> = new Set(sourcePaths),
+    /** @type {RetiredSourceEffect[]} */
+    effects: RetiredSourceEffect[] = [],
+    /** @type {{path: string, sha256: string}[]} */
+    retained: { path: string; sha256: string }[] = [];
+
+  const add = (
+    event: RetiredSourceItem,
+    sourcePath: string,
+    kind: 'command' | 'patch' | 'file_change',
+    body: string,
+    patchRef: string | undefined,
+  ) => {
+    const relative = path.isAbsolute(sourcePath) ? path.relative(root, sourcePath).replaceAll('\\', '/') : sourcePath;
+
+    if (relative.startsWith('.tmp/') || relative.startsWith('.agent/')) return;
+
+    if (!scope.has(relative)) throw Error('Retired-source mutation path is outside the original scope');
+
+    const effect = {
+      path: relative,
+      event_ref: event.id,
+      kind,
+      evidence_sha256: retiredSourceDigest(Buffer.from(body)),
+    };
+
+    if (patchRef) Object.assign(effect, { patch_ref: patchRef });
+
+    effects.push(effect);
+  };
+
+  for (const event of items) {
+    if (event.type === 'fileChange') {
+      addRetiredSourceFileEffects(event, add);
+      continue;
+    }
+
+    if (event.type !== 'commandExecution') continue;
+    const command = event.command;
+
+    if (typeof command !== 'string' || typeof event.exitCode !== 'number')
+      throw Error('Retired-source command outcome is invalid');
+    addRetiredSourcePatchEffects(root, event, command, add, retained);
+    addRetiredSourceCommandEffects(event, command, add);
+  }
+
+  return { effects, retained };
 }

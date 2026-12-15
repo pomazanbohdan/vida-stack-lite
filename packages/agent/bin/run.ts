@@ -51,7 +51,6 @@ const {
   runRecordField,
   collectRetiredSourceThreadOutput,
   matchesRetiredSourceIssueWave,
-  addRetiredSourceFileEffects,
   isActiveRuntimeSelectorRecord: boundaryIsActiveRuntimeSelectorRecord,
   requireActiveRuntimeSelectorRecord: boundaryRequireActiveRuntimeSelectorRecord,
   parsePreparedPayloadEntry: boundaryParsePreparedPayloadEntry,
@@ -75,8 +74,7 @@ const {
   parseRetiredSourceNativeTurnPayload: boundaryParseRetiredSourceNativeTurnPayload,
   readRetiredSourceCommand: boundaryReadRetiredSourceCommand,
   readRetiredSourceFileChange: boundaryReadRetiredSourceFileChange,
-  addRetiredSourcePatchEffects,
-  addRetiredSourceCommandEffects,
+  retiredSourceEffects,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -395,9 +393,6 @@ type ForwardUpdateAuthorization = import('../src/config/run-boundary.ts').Forwar
 
 // Anti-slop campaign B-E20: the boundary module owns the interrupted source retirement request shapes.
 type InterruptedSourceRetirementInput = import('../src/config/run-boundary.ts').InterruptedSourceRetirementInput;
-
-// Anti-slop campaign B-E20d: the boundary module owns the retired-source capture-result item shapes.
-type RetiredSourceItem = import('../src/config/run-boundary.ts').RetiredSourceItem;
 
 // Anti-slop campaign B-E20e: the boundary module owns the retired-source expected-value record.
 type RetiredSourceExpected = import('../src/config/run-boundary.ts').RetiredSourceExpected;
@@ -4610,66 +4605,6 @@ async function recoverUnpreparedWork(args: string[]) {
     closeWorkspaceDatabaseWithAdmission(database);
     assertUnpreparedRecoveryHostStable(file, before);
   }
-}
-
-type RetiredSourceEffect = {
-  path: string;
-  event_ref: string;
-  kind: 'command' | 'patch' | 'file_change';
-  evidence_sha256: string;
-  patch_ref?: string;
-};
-
-/** @param {string} root @param {RetiredSourceItem[]} items @param {string[]} sourcePaths @returns {{effects: RetiredSourceEffect[], retained: {path: string, sha256: string}[]}} */
-function retiredSourceEffects(root: string, items: RetiredSourceItem[], sourcePaths: string[]) {
-  const scope: Set<string> = new Set(sourcePaths),
-    /** @type {RetiredSourceEffect[]} */
-    effects: RetiredSourceEffect[] = [],
-    /** @type {{path: string, sha256: string}[]} */
-    retained: { path: string; sha256: string }[] = [];
-  /** @param {RetiredSourceItem} event @param {string} sourcePath @param {'command' | 'patch' | 'file_change'} kind @param {string} body @param {string | undefined} patchRef */
-
-  const add = (
-    event: RetiredSourceItem,
-    sourcePath: string,
-    kind: 'command' | 'patch' | 'file_change',
-    body: string,
-    patchRef: string | undefined,
-  ) => {
-    const relative = path.isAbsolute(sourcePath) ? path.relative(root, sourcePath).replaceAll('\\', '/') : sourcePath;
-
-    if (relative.startsWith('.tmp/') || relative.startsWith('.agent/')) return;
-
-    if (!scope.has(relative)) throw Error('Retired-source mutation path is outside the original scope');
-
-    const effect = {
-      path: relative,
-      event_ref: event.id,
-      kind,
-      evidence_sha256: digest(Buffer.from(body)),
-    };
-
-    if (patchRef) Object.assign(effect, { patch_ref: patchRef });
-
-    effects.push(effect);
-  };
-
-  for (const event of items) {
-    if (event.type === 'fileChange') {
-      addRetiredSourceFileEffects(event, add);
-      continue;
-    }
-
-    if (event.type !== 'commandExecution') continue;
-    const command = event.command;
-
-    if (typeof command !== 'string' || typeof event.exitCode !== 'number')
-      throw Error('Retired-source command outcome is invalid');
-    addRetiredSourcePatchEffects(root, event, command, add, retained);
-    addRetiredSourceCommandEffects(event, command, add);
-  }
-
-  return { effects, retained };
 }
 
 /**
