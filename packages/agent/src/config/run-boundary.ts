@@ -31,6 +31,7 @@ import type {
   RetiredSourceCaptureTerminalEvidence,
   RetiredSourceNativeReadResult,
   StateVersion,
+  UnpreparedWorkRecoveryRequest,
   WorkIdentity,
   WorkSessionJournalSnapshot,
 } from '../host-state.js';
@@ -2933,10 +2934,10 @@ export function projectInterruptedSourceOwnerReleasedResult(
  * introduces no message, no guard and no ordering risk, and the property
  * reads keep the legacy left-to-right order. The bin consumer
  * recoverUnpreparedWork passes the store release snapshot inside its try
- * block; the inspect-mode projection, the envelope and retained-request
- * guards, the repair-target validation, the database open/close wiring and
- * the host stability assertion stay in bin/run.ts (the B-E20am residual
- * inventory).
+ * block; the envelope and retained-request guards, the repair-target
+ * validation, the database open/close wiring and the host stability
+ * assertion stay in bin/run.ts (the B-E20am residual inventory; the
+ * inspect-mode projection migrated in B-E20an).
  *
  * Schema decision: schemas/ carries no unprepared-work release output record
  * schema and this projection stamps no schema label, so the projection stays
@@ -2964,6 +2965,61 @@ export function projectUnpreparedWorkReleaseResult(result: HostStateSnapshot): U
     ledger_version: result.ledgerVersion,
     next_operation: null,
     gap: 'Current configuration admission and a fresh independently authorized Source context remain separate.',
+    rights_granted: false,
+    runtime_acceptance: false,
+  };
+}
+
+/**
+ * Legacy bin inline unprepared-work inspect result projection verbatim,
+ * extracted from the recoverUnpreparedWork inspect assembly in anti-slop
+ * campaign B-E20an (the B-E20am residual inventory): the CLI output record
+ * construction from the validated input envelope and the store inspect
+ * result - the fixed unprepared_recovery_inspected status, the envelope
+ * spread carrying the inspect request, the release_unprepared_work next
+ * operation and the two false rights and acceptance flags - in legacy key
+ * order and byte-exact. The projection is pure construction: it introduces
+ * no message, no guard and no ordering risk, and the spread keeps the legacy
+ * envelope-first key order with the inspect request appended last. The bin
+ * consumer recoverUnpreparedWork passes the guarded input envelope and the
+ * store inspect result inside its try block; the slice(2) mode selection,
+ * the envelope guards, the retained-request validation, the repair-target
+ * validation, the database open/close wiring and the host stability
+ * assertion stay in bin/run.ts (the B-E20an residual inventory).
+ *
+ * Schema decision: schemas/ carries no unprepared-work inspect output record
+ * schema and this projection stamps no schema label, so the projection stays
+ * code-only per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent
+ * and no mirror schema is authored. The output shape is owned by the named
+ * contract below rather than an anonymous return type (the
+ * no-known-value-widening rule fix).
+ */
+
+/** The validated unprepared recovery input envelope the bin envelope guard admits before the inspect projection runs: the identity, attempt count, baseline path and decision pointer fields the guarded recovery request carries. */
+export type UnpreparedRecoveryInputEnvelope = {
+  readonly identity: WorkIdentity;
+  readonly attempt: number;
+  readonly baselinePath: string;
+  readonly decisionPointer: string;
+};
+
+/** The legacy bin unprepared-work inspect CLI output record verbatim: the fixed unprepared_recovery_inspected status, the input envelope spread carrying the store inspect request, the release_unprepared_work next operation and the two false rights and acceptance flags the unprepared recovery inspect resolves with. */
+export type UnpreparedWorkInspectOutput = {
+  readonly status: 'unprepared_recovery_inspected';
+  readonly request: UnpreparedRecoveryInputEnvelope & { readonly request: UnpreparedWorkRecoveryRequest };
+  readonly next_operation: 'release_unprepared_work';
+  readonly rights_granted: false;
+  readonly runtime_acceptance: false;
+};
+
+export function projectUnpreparedWorkInspectResult(
+  envelope: UnpreparedRecoveryInputEnvelope,
+  request: UnpreparedWorkRecoveryRequest,
+): UnpreparedWorkInspectOutput {
+  return {
+    status: 'unprepared_recovery_inspected',
+    request: { ...envelope, request },
+    next_operation: 'release_unprepared_work',
     rights_granted: false,
     runtime_acceptance: false,
   };

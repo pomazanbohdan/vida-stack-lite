@@ -104,6 +104,7 @@ const {
   projectStoppedSourceCaptureResult,
   projectInterruptedSourceOwnerReleasedResult,
   projectUnpreparedWorkReleaseResult,
+  projectUnpreparedWorkInspectResult,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -4587,13 +4588,7 @@ async function recoverUnpreparedWork(args: string[]) {
     if (mode === 'inspect') {
       const request = store.inspectUnpreparedWorkRecovery(context);
 
-      return {
-        status: 'unprepared_recovery_inspected',
-        request: { ...input, request },
-        next_operation: 'release_unprepared_work',
-        rights_granted: false,
-        runtime_acceptance: false,
-      };
+      return projectUnpreparedWorkInspectResult(input, request);
     }
 
     const suppliedValue: unknown = input.request;
