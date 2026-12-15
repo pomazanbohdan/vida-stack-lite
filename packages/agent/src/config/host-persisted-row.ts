@@ -73,14 +73,25 @@ function expectedProjection(table: WorkspaceSqlTable): readonly string[] {
 
 export function snapshotWorkspaceSqlProjection(input: unknown, expected: readonly string[], table: string) {
   if (!isPlainRecord(input)) throw new Error(`workspace SQL ${table} row is not a plain record`);
+
+  // Legacy primitive the schema cannot express: Reflect.ownKeys exposes symbol keys,
+  // which zod never sees. Re-invoked before the schema parse at the identical legacy
+  // position, with the identical message.
   const keys = Reflect.ownKeys(input);
 
-  if (
-    keys.some((key) => !isStringValue(key)) ||
-    keys.sort((a, b) => String(a).localeCompare(String(b))).join('|') !==
-      [...expected].sort((a, b) => a.localeCompare(b)).join('|')
-  )
-    throw new Error(`workspace SQL ${table} projection differs`);
+  if (keys.some((key) => !isStringValue(key))) throw new Error(`workspace SQL ${table} projection differs`);
+
+  // Strict projection schema mirrors the legacy order-independent key-set equivalence:
+  // every key-set mismatch (missing or unknown keys) maps to the exact legacy message.
+  // Values stay unknown by design — the projection snapshots, it does not validate.
+  const projectionSchema = z.strictObject(Object.fromEntries(expected.map((key) => [key, z.any()] as const)));
+  const projectionParsed = projectionSchema.safeParse(input);
+
+  if (!projectionParsed.success) throw new Error(`workspace SQL ${table} projection differs`);
+
+  // Accessor semantics stay imperative after the parse (pilot 1 precedent: the schema
+  // never decides accessor-vs-value). Note: zod reads through accessors during the parse
+  // above; unreachable for real callers (SQLite rows / plain fixtures carry no getters).
   const row: Record<string, unknown> = {};
 
   for (const key of expected) {
