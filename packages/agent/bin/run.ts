@@ -104,6 +104,8 @@ const {
   requireStoppedSourceCaptureManifestAuthorization,
   requireStoppedSourceCaptureReviewReferences,
   requireStoppedSourceCaptureReviewReceipt,
+  requireStoppedSourceTerminalRecord,
+  requireStoppedSourceCaptureAuthorization,
   requireStoppedSourceCapturePlanCas,
   verifyStoppedSourceCaptureCurrent,
   readStoppedSourceCaptureBoundedFile,
@@ -2363,32 +2365,6 @@ type StoppedSourceCaptureSnapshot = HostStoppedSourceCaptureInput['candidateSnap
 
 type StoppedSourceCaptureEntry = StoppedSourceCaptureSnapshot['entries'][number];
 
-type StoppedSourceCandidateReview = {
-  actor_id: string;
-  history_ref: string;
-  tool_call_ref: string;
-  verdict: string;
-  candidate_binding: string;
-  receipt_ref: string;
-};
-
-type StoppedSourceTerminalRecord = {
-  schema: string;
-  status: string;
-  actor: string;
-  action_id: string;
-  issue_id: string | null;
-  host_attempt_id: string;
-  observation_ref: string;
-  native_status?: unknown;
-  source_turn_id?: unknown;
-  final_message_id?: unknown;
-  current_tmp_only_turn_id?: unknown;
-  owner_thread_id?: unknown;
-  source_io_ended_at?: unknown;
-  terminal_inventory?: unknown;
-};
-
 interface RunOptionValues {
   projects: string[];
   scope_paths: string[];
@@ -4035,85 +4011,6 @@ function requireStoppedSourceCaptureRequest(value: unknown, expectedWorkspace: s
   return value;
 }
 
-/** @param {unknown} value @returns {value is StoppedSourceTerminalRecord} */
-function isStoppedSourceTerminalRecord(value: unknown): value is StoppedSourceTerminalRecord {
-  return (
-    isRecord(value) &&
-    isString(value.schema) &&
-    isString(value.status) &&
-    isString(value.actor) &&
-    isString(value.action_id) &&
-    (value.issue_id === null || isString(value.issue_id)) &&
-    isString(value.host_attempt_id) &&
-    isString(value.observation_ref)
-  );
-}
-
-/** @param {unknown} value @returns {StoppedSourceTerminalRecord} */
-function requireStoppedSourceTerminalRecord(value: unknown): StoppedSourceTerminalRecord {
-  if (!isStoppedSourceTerminalRecord(value)) throw Error('actual terminal fixture evidence differs');
-
-  return value;
-}
-
-/** @param {unknown} value @returns {value is {schema: string, action: string, owner_thread_id: string, request_digest: string, candidate_binding: string, source_turn_id: string, status: string, reviews: StoppedSourceCandidateReview[]}} */
-function isStoppedSourceCaptureAuthorization(value: unknown): value is {
-  schema: string;
-  action: string;
-  owner_thread_id: string;
-  request_digest: string;
-  candidate_binding: string;
-  source_turn_id: string;
-  status: string;
-  reviews: StoppedSourceCandidateReview[];
-} {
-  return (
-    isRecord(value) &&
-    isString(value.schema) &&
-    isString(value.action) &&
-    isString(value.owner_thread_id) &&
-    isString(value.request_digest) &&
-    isString(value.candidate_binding) &&
-    isString(value.source_turn_id) &&
-    isString(value.status) &&
-    isStoppedSourceReviewArray(value.reviews)
-  );
-}
-
-/** @param {unknown} value @returns {{schema: string, action: string, owner_thread_id: string, request_digest: string, candidate_binding: string, source_turn_id: string, status: string, reviews: StoppedSourceCandidateReview[]}} */
-function requireStoppedSourceCaptureAuthorization(value: unknown): {
-  schema: string;
-  action: string;
-  owner_thread_id: string;
-  request_digest: string;
-  candidate_binding: string;
-  source_turn_id: string;
-  status: string;
-  reviews: StoppedSourceCandidateReview[];
-} {
-  if (!isStoppedSourceCaptureAuthorization(value)) throw Error('Capture exact manifest/owner authorization differs');
-
-  return value;
-}
-
-/** @param {unknown} value @returns {value is StoppedSourceCandidateReview} */
-function isStoppedSourceCandidateReview(value: unknown): value is StoppedSourceCandidateReview {
-  return (
-    isRecord(value) &&
-    isString(value.actor_id) &&
-    isString(value.history_ref) &&
-    isString(value.tool_call_ref) &&
-    isString(value.verdict) &&
-    isString(value.candidate_binding) &&
-    isString(value.receipt_ref)
-  );
-}
-
-/** @param {unknown} value @returns {value is StoppedSourceCandidateReview[]} */
-function isStoppedSourceReviewArray(value: unknown): value is StoppedSourceCandidateReview[] {
-  return Array.isArray(value) && value.every(isStoppedSourceCandidateReview);
-}
-
 /** @param {string[]} args */
 async function captureStoppedSource(args: string[]) {
   const { readFileSync, realpathSync } = await import('node:fs');
@@ -4156,7 +4053,7 @@ async function captureStoppedSource(args: string[]) {
   let approvedFiles: [string, Buffer][] = [];
 
   function verifyCurrent() {
-    verifyStoppedSourceCaptureCurrent(root, input, fixture, approvedFiles, requireStoppedSourceTerminalRecord);
+    verifyStoppedSourceCaptureCurrent(root, input, fixture, approvedFiles);
   }
 
   verifyCurrent();

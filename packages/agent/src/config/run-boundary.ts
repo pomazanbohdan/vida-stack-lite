@@ -3561,10 +3561,11 @@ export function readStoppedSourceCaptureBoundedFile(
  * message: the fs read throws the legacy Node fs errors unchanged and the
  * JSON parse throws the legacy parse errors unchanged. The authorization
  * read and review receipt reads stay with B-E20be; the fixture
- * short-circuit, the authorization and terminal-record shape guards, the
- * development-controller dynamic import and candidate binding, the manifest
- * and review gates' call sequence, the approved-file reset/push and the
- * verifyCurrent re-check all stay in bin/run.ts. The parsed value is the
+ * short-circuit, the development-controller dynamic import and candidate
+ * binding, the manifest and review gates' call sequence, the approved-file
+ * reset/push and the verifyCurrent re-check all stay in bin/run.ts (the
+ * authorization and terminal-record shape guards migrated into this file
+ * in anti-slop campaign B-E20bh). The parsed value is the
  * unknown terminal record the bin consumer feeds to
  * requireStoppedSourceTerminalRecord at the unchanged call site; the fs and
  * path dependencies reuse the module single owners (byte-identical to the
@@ -3582,6 +3583,165 @@ export function readStoppedSourceCaptureObservation(root: string, observationRef
   const parsed: unknown = JSON.parse(readFileSync(path.resolve(root, observationRef), 'utf8'));
 
   return parsed;
+}
+
+/**
+ * Legacy bin inline stopped-source capture terminal-record shape guards
+ * verbatim, extracted from the bin/run.ts guard cluster in anti-slop
+ * campaign B-E20bh (the B-E20ax residual inventory item 'the terminal
+ * record validation delegates to the caller-provided
+ * requireStoppedSourceTerminalRecord guard, which stays the bin single
+ * owner because the verifyAuthorization closure consumes it too'): the
+ * observed terminal record shape type, the eight-field shape predicate and
+ * the throwing require guard in legacy declaration order, throwing
+ * 'actual terminal fixture evidence differs' on any shape mismatch. The
+ * guards are pure validation: they introduce no message beyond the fixed
+ * one and no ordering risk, and the isRecord/isString gates reuse the
+ * module single owners (byte-identical to the legacy bin
+ * run-request-fields guards). The B-E20ax verifyCurrent closure and the
+ * bin verifyAuthorization closure consume the migrated guard through the
+ * boundary import; the plan construction, the database wiring and the argv
+ * derivations stay in bin/run.ts.
+ *
+ * Schema decision: schemas/ carries no stopped-source terminal record
+ * schema and the guards stamp no schema label, so the guards stay
+ * code-only per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d
+ * precedent and no mirror schema is authored.
+ */
+
+/** Legacy bin StoppedSourceCandidateReview verbatim: the capture review entry shape the migrated authorization guard validates. */
+export type StoppedSourceCandidateReview = {
+  actor_id: string;
+  history_ref: string;
+  tool_call_ref: string;
+  verdict: string;
+  candidate_binding: string;
+  receipt_ref: string;
+};
+
+/** Legacy bin StoppedSourceTerminalRecord verbatim: the observed terminal record shape the migrated validation reads and binds. */
+export type StoppedSourceTerminalRecord = {
+  schema: string;
+  status: string;
+  actor: string;
+  action_id: string;
+  issue_id: string | null;
+  host_attempt_id: string;
+  observation_ref: string;
+  native_status?: unknown;
+  source_turn_id?: unknown;
+  final_message_id?: unknown;
+  current_tmp_only_turn_id?: unknown;
+  owner_thread_id?: unknown;
+  source_io_ended_at?: unknown;
+  terminal_inventory?: unknown;
+};
+
+/** @param {unknown} value @returns {value is StoppedSourceTerminalRecord} */
+export function isStoppedSourceTerminalRecord(value: unknown): value is StoppedSourceTerminalRecord {
+  return (
+    isRecord(value) &&
+    isString(value.schema) &&
+    isString(value.status) &&
+    isString(value.actor) &&
+    isString(value.action_id) &&
+    (value.issue_id === null || isString(value.issue_id)) &&
+    isString(value.host_attempt_id) &&
+    isString(value.observation_ref)
+  );
+}
+
+/** @param {unknown} value @returns {StoppedSourceTerminalRecord} */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the terminal record arrives unvalidated from caller data; the isStoppedSourceTerminalRecord shape gate validates before the guard returns it.
+export function requireStoppedSourceTerminalRecord(value: unknown): StoppedSourceTerminalRecord {
+  if (!isStoppedSourceTerminalRecord(value)) throw Error('actual terminal fixture evidence differs');
+
+  return value;
+}
+
+/**
+ * Legacy bin inline stopped-source capture authorization shape guards and
+ * their review-entry dependency chain verbatim, extracted from the
+ * bin/run.ts guard cluster in anti-slop campaign B-E20bh (the B-E20aq
+ * residual inventory item 'the authorization shape guard'): the capture
+ * authorization shape predicate, the throwing require guard throwing
+ * 'Capture exact manifest/owner authorization differs', and the review
+ * entry type, entry predicate and entry-array predicate that form the
+ * authorization predicate's dependency closure, in legacy declaration
+ * order. The guards are pure validation: they introduce no message beyond
+ * the fixed one and no ordering risk, the isRecord/isString gates reuse
+ * the module single owners (byte-identical to the legacy bin
+ * run-request-fields guards), and the review chain migrates with the
+ * authorization guard because the predicate calls it at the identical
+ * conjunction position. The bin verifyAuthorization closure consumes the
+ * migrated guard through the boundary import beside the B-E20be bounded
+ * file read; the manifest and review gates, the development-controller
+ * dynamic import and candidate binding, the approved-file reset/push and
+ * the verifyCurrent re-check stay in bin/run.ts.
+ *
+ * Schema decision: schemas/ carries no stopped-source capture
+ * authorization or review entry schema and the guards stamp no schema
+ * label, so the guards stay code-only per the B-E9/B-E4g/B-E11/B-E12/
+ * B-E13/B-E14/B-E19/B-E20d precedent and no mirror schema is authored.
+ */
+
+/** @param {unknown} value @returns {value is {schema: string, action: string, owner_thread_id: string, request_digest: string, candidate_binding: string, source_turn_id: string, status: string, reviews: StoppedSourceCandidateReview[]}} */
+export function isStoppedSourceCaptureAuthorization(value: unknown): value is {
+  schema: string;
+  action: string;
+  owner_thread_id: string;
+  request_digest: string;
+  candidate_binding: string;
+  source_turn_id: string;
+  status: string;
+  reviews: StoppedSourceCandidateReview[];
+} {
+  return (
+    isRecord(value) &&
+    isString(value.schema) &&
+    isString(value.action) &&
+    isString(value.owner_thread_id) &&
+    isString(value.request_digest) &&
+    isString(value.candidate_binding) &&
+    isString(value.source_turn_id) &&
+    isString(value.status) &&
+    isStoppedSourceReviewArray(value.reviews)
+  );
+}
+
+/** @param {unknown} value @returns {{schema: string, action: string, owner_thread_id: string, request_digest: string, candidate_binding: string, source_turn_id: string, status: string, reviews: StoppedSourceCandidateReview[]}} */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the authorization record arrives unvalidated from caller data; the isStoppedSourceCaptureAuthorization shape gate validates before the guard returns it.
+export function requireStoppedSourceCaptureAuthorization(value: unknown): {
+  schema: string;
+  action: string;
+  owner_thread_id: string;
+  request_digest: string;
+  candidate_binding: string;
+  source_turn_id: string;
+  status: string;
+  reviews: StoppedSourceCandidateReview[];
+} {
+  if (!isStoppedSourceCaptureAuthorization(value)) throw Error('Capture exact manifest/owner authorization differs');
+
+  return value;
+}
+
+/** @param {unknown} value @returns {value is StoppedSourceCandidateReview} */
+export function isStoppedSourceCandidateReview(value: unknown): value is StoppedSourceCandidateReview {
+  return (
+    isRecord(value) &&
+    isString(value.actor_id) &&
+    isString(value.history_ref) &&
+    isString(value.tool_call_ref) &&
+    isString(value.verdict) &&
+    isString(value.candidate_binding) &&
+    isString(value.receipt_ref)
+  );
+}
+
+/** @param {unknown} value @returns {value is StoppedSourceCandidateReview[]} */
+export function isStoppedSourceReviewArray(value: unknown): value is StoppedSourceCandidateReview[] {
+  return Array.isArray(value) && value.every(isStoppedSourceCandidateReview);
 }
 
 /**
@@ -3653,19 +3813,19 @@ export function requireStoppedSourceCapturePlanCas(
  * safe-repository-access requireSafeRepositoryAccess single owner (both
  * byte-identical to the legacy bin dynamic imports). The approved evidence
  * list is passed by reference and keeps the legacy external-change push at
- * the identical position; the terminal record validation delegates to the
- * caller-provided requireStoppedSourceTerminalRecord guard, which stays the
- * bin single owner (the boundary does not duplicate it) because the
- * verifyAuthorization closure consumes it too. The database reads, the
- * workspace inspection, the verifyAuthorization closure and the argv
- * derivations stay in bin/run.ts (the B-E20aq residual inventory, narrowed
- * by B-E20ax).
+ * the identical position; the terminal record validation reuses the module
+ * requireStoppedSourceTerminalRecord single owner migrated in anti-slop
+ * campaign B-E20bh, which the bin verifyAuthorization closure consumes
+ * through the boundary import too. The database reads, the workspace
+ * inspection, the verifyAuthorization closure and the argv derivations
+ * stay in bin/run.ts (the B-E20aq residual inventory, narrowed by B-E20ax
+ * and B-E20bh).
  *
  * Schema decision: schemas/ carries no stopped-source capture verify-current
  * shape schema and the validation stamps no schema label, so the gate stays
  * code-only per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent
  * and no mirror schema is authored. The input and terminal record shapes
- * are owned by the named contracts below rather than anonymous types (the
+ * are owned by the named contracts rather than anonymous types (the
  * no-known-value-widening rule fix); the request derivation is byte-identical
  * to the legacy bin derivation.
  */
@@ -3682,32 +3842,12 @@ export type StoppedSourceCaptureBoundaryRequest = Omit<
   observation: NonNullable<StoppedSourceCaptureHostInput['observation']>;
 };
 
-/** Legacy bin StoppedSourceTerminalRecord verbatim: the observed terminal record shape the migrated validation reads and binds. */
-export type StoppedSourceTerminalRecordFields = {
-  schema: string;
-  status: string;
-  actor: string;
-  action_id: string;
-  issue_id: string | null;
-  host_attempt_id: string;
-  observation_ref: string;
-  native_status?: unknown;
-  source_turn_id?: unknown;
-  final_message_id?: unknown;
-  current_tmp_only_turn_id?: unknown;
-  owner_thread_id?: unknown;
-  source_io_ended_at?: unknown;
-  terminal_inventory?: unknown;
-};
-
 /** Legacy bin inline stopped-source capture verifyCurrent closure verbatim: the approved evidence re-check, terminal validation, terminal binding check and the three candidate snapshot validations in legacy check order. */
 export function verifyStoppedSourceCaptureCurrent(
   root: string,
   input: StoppedSourceCaptureBoundaryRequest,
   fixture: boolean,
   approvedFiles: [string, Buffer][],
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the injected bin guard validates the unparsed terminal record before the field reads.
-  requireStoppedSourceTerminalRecord: (value: unknown) => StoppedSourceTerminalRecordFields,
 ): void {
   for (const [absolute, approved] of approvedFiles)
     if (!readFileSync(absolute).equals(approved)) throw Error('Capture approved evidence changed');
