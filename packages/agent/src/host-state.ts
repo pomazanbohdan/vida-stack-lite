@@ -361,6 +361,8 @@ import {
 } from './config/repair-payload-boundary.js';
 // oxlint-disable-next-line import/no-cycle -- boundary import mirrors the receipt/task-source boundary edges: the boundary re-throws the identical HostStateError class from mastra-session-ledger, which must keep its class identity for byte-exact error behavior.
 import { assertGovernanceInspectionRow } from './config/governance-payload-boundary.js';
+// oxlint-disable-next-line import/no-cycle -- boundary import mirrors the receipt/task-source boundary edges: the boundary re-throws the identical HostStateError class from mastra-session-ledger, which must keep its class identity for byte-exact error behavior.
+import { assertUnpreparedRecoveryOriginalIntake } from './config/intake-payload-boundary.js';
 import type {
   MastraLedgerItem,
   MastraSessionLedgerState,
@@ -7392,14 +7394,13 @@ export class HostStateStore {
       ),
       intake = parseStoredRecord(bytes.toString('utf8'), 'unprepared recovery original intake');
 
-    requireState(
-      bytes.length <= 32768 &&
-        createHash('sha256').update(bytes).digest('hex') === intakeRef.sha256 &&
-        intake.native_session_handle === input.operatorHandle &&
-        isPlainRecord(intake.work_item) &&
-        intake.work_item.id === input.identity.work_id &&
-        canonicalJsonDigest(intake.work_item) === original.binding.work_item_digest,
-      'unprepared recovery original intake differs',
+    assertUnpreparedRecoveryOriginalIntake(
+      bytes,
+      intakeRef.sha256,
+      intake,
+      input.operatorHandle,
+      input.identity.work_id,
+      original.binding.work_item_digest,
     );
 
     const context = {
