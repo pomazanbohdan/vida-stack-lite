@@ -48,6 +48,7 @@ import {
   keys,
   jsonValue,
   object,
+  observationPath,
   unseal,
   type JsonRecord,
   type JsonValue,
@@ -1056,12 +1057,6 @@ const planFields = [
 ];
 
 const stateFields = ['schema', 'operation_id', 'plan_digest', 'phase', 'release_after_sha256'];
-
-function observationPath(value: unknown): string {
-  require(isRecord(value) && typeof value.path === 'string', 'observation path is invalid');
-
-  return value.path;
-}
 
 function assertPlanAttribution(plan: JsonRecord, operation: string) {
   require(plan.operation_id === operation &&

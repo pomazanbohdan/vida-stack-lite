@@ -14,7 +14,10 @@
  * (candidateFields, candidateSealFields, assertCandidateSealFields);
  * archiveName stays in the bin because its only dependency,
  * parseReleasePackMetadata, is bin-local until the pack-metadata layer
- * moves (B-E20bn).
+ * moves (B-E20bn). Pilot B-E20by extends the moved set with
+ * observationPath, the shared observation-record path extractor called
+ * by both the plan-validation and native-manifest families; its isRecord
+ * gate resolves to the byte-identical verified src owner.
  */
 import {
   requireRelease as require,
@@ -22,6 +25,7 @@ import {
   releaseJSON as json,
   readReleaseBytes as read,
 } from './local-release-artifacts-boundary.js';
+import { isRecord } from '../contracts/forward-controller-values.js';
 
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim move (B-E20bq): the file-wide record view of the repair JSON gates; the keys gate validates the record form and exact key set before typed field use.
 export type JsonRecord = Record<string, unknown>;
@@ -99,4 +103,12 @@ export function assertCandidateSealFields(
     typeof sealValue.archive_sha256 === 'string' &&
     /^[a-f0-9]{64}$/.test(sealValue.archive_sha256) &&
     Array.isArray(sealValue.entries), 'candidate seal fields invalid');
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim move (B-E20by): boundary entry: the observation record arrives unvalidated; the path form gate validates before the field read.
+export function observationPath(value: unknown): string {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20by): legacy path form gate of the observation record: the string form check is the validation itself.
+  require(isRecord(value) && typeof value.path === 'string', 'observation path is invalid');
+
+  return value.path;
 }
