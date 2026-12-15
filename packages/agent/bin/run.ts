@@ -106,6 +106,9 @@ const {
   requireStoppedSourceCaptureReviewReceipt,
   requireStoppedSourceTerminalRecord,
   requireStoppedSourceCaptureAuthorization,
+  isCaptureStoppedSourceIdentity,
+  isCaptureStoppedSourceVersion,
+  isCaptureStoppedSourceObservation,
   requireStoppedSourceCapturePlanCas,
   verifyStoppedSourceCaptureCurrent,
   readStoppedSourceCaptureBoundedFile,
@@ -3815,55 +3818,6 @@ function readBoundedReport(file: string): CanonicalJsonValue {
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
-}
-
-/** @param {unknown} value @returns {value is WorkIdentity} */
-function isCaptureStoppedSourceIdentity(value: unknown): value is WorkIdentity {
-  return (
-    isRecord(value) &&
-    isString(value.repository_id) &&
-    isStringArray(value.project_ids) &&
-    isString(value.integrations_digest) &&
-    isString(value.work_id)
-  );
-}
-
-/** @param {unknown} value @returns {value is StateVersion} */
-function isCaptureStoppedSourceVersion(value: unknown): value is StateVersion {
-  return isRecord(value) && typeof value.revision === 'number' && isString(value.digest);
-}
-
-/** @param {unknown} value @returns {value is StoppedSourceCaptureObservation} */
-function isCaptureStoppedSourceObservation(value: unknown): value is StoppedSourceCaptureObservation {
-  return isCaptureStoppedSourceObservationHeader(value) && isCaptureStoppedSourceObservationEvidence(value);
-}
-
-/** @param {unknown} value @returns {value is StoppedSourceCaptureObservation} */
-function isCaptureStoppedSourceObservationHeader(value: unknown): value is StoppedSourceCaptureObservation {
-  return (
-    isCaptureStoppedSourceObservationIdentity(value) &&
-    (value.status === 'reported_complete' || value.status === 'reported_failed') &&
-    isString(value.summary) &&
-    isString(value.output_digest)
-  );
-}
-
-/** @param {unknown} value @returns {value is StoppedSourceCaptureObservation} */
-function isCaptureStoppedSourceObservationIdentity(value: unknown): value is StoppedSourceCaptureObservation {
-  return (
-    isRecord(value) &&
-    value.schema === 'VidaSessionObservation/v1' &&
-    isString(value.action_id) &&
-    isString(value.host_attempt_id) &&
-    isString(value.issue_id) &&
-    isString(value.agent_id) &&
-    isString(value.tool_call_ref)
-  );
-}
-
-/** @param {unknown} value @returns {value is StoppedSourceCaptureObservation} */
-function isCaptureStoppedSourceObservationEvidence(value: unknown): value is StoppedSourceCaptureObservation {
-  return isRecord(value) && isStringArray(value.changed_paths) && isStringArray(value.evidence_refs);
 }
 
 /** @param {unknown} value @returns {value is StoppedSourceCaptureTerminalEvidence} */

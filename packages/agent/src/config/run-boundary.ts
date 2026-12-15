@@ -3745,6 +3745,87 @@ export function isStoppedSourceReviewArray(value: unknown): value is StoppedSour
 }
 
 /**
+ * Legacy bin inline stopped-source capture evidence predicates verbatim,
+ * extracted from the bin/run.ts guard cluster in anti-slop campaign
+ * B-E20bk1 (the B-E20bk inventory part 1 'the evidence predicates'): the
+ * capture identity and version shape predicates and the observation chain
+ * (the observation, header, identity and evidence predicates over the
+ * VidaSessionObservation/v1 schema) in legacy declaration order. The
+ * predicates are pure validation: they introduce no message and no ordering
+ * risk. The identity and version predicates keep the loose legacy
+ * field-presence checks and do NOT reuse the boundary exact-key narrowing
+ * variants (the bin variants lack the exactKeys gates of the migrated
+ * isWorkIdentity/isStateVersion guards), and the isRecord/isString/
+ * isStringArray gates reuse the module single owners (byte-identical to the
+ * legacy bin run-request-fields guards). The bin evidence predicate chain
+ * (isStoppedSourceCaptureRequestContext and
+ * isStoppedSourceCaptureRequestEvidence) consumes the migrated predicates
+ * through the boundary import; the outer request guards, the context,
+ * terminal, snapshot and drift predicates and the capture flow stay in
+ * bin/run.ts (B-E20bk parts 2-3).
+ *
+ * Schema decision: the observation identity predicate checks the legacy
+ * 'VidaSessionObservation/v1' schema label and the guards stamp no schema
+ * label of their own; schemas/ carries no stopped-source capture
+ * observation schema, so the predicates stay code-only per the
+ * B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror
+ * schema is authored.
+ */
+
+/** Legacy bin StoppedSourceCaptureObservation derivation verbatim: the non-nullable capture input observation shape the migrated evidence predicates validate. */
+export type StoppedSourceCaptureObservation = NonNullable<StoppedSourceCaptureHostInput['observation']>;
+
+/** @param {unknown} value @returns {value is WorkIdentity} */
+export function isCaptureStoppedSourceIdentity(value: unknown): value is WorkIdentity {
+  return (
+    isRecord(value) &&
+    isString(value.repository_id) &&
+    isStringArray(value.project_ids) &&
+    isString(value.integrations_digest) &&
+    isString(value.work_id)
+  );
+}
+
+/** @param {unknown} value @returns {value is StateVersion} */
+export function isCaptureStoppedSourceVersion(value: unknown): value is StateVersion {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy bin shape gate verbatim: the loose bin variant checks the numeric revision representation without the exactKeys schema owner; the byte-exact migration preserves the legacy check.
+  return isRecord(value) && typeof value.revision === 'number' && isString(value.digest);
+}
+
+/** @param {unknown} value @returns {value is StoppedSourceCaptureObservation} */
+export function isCaptureStoppedSourceObservation(value: unknown): value is StoppedSourceCaptureObservation {
+  return isCaptureStoppedSourceObservationHeader(value) && isCaptureStoppedSourceObservationEvidence(value);
+}
+
+/** @param {unknown} value @returns {value is StoppedSourceCaptureObservation} */
+export function isCaptureStoppedSourceObservationHeader(value: unknown): value is StoppedSourceCaptureObservation {
+  return (
+    isCaptureStoppedSourceObservationIdentity(value) &&
+    (value.status === 'reported_complete' || value.status === 'reported_failed') &&
+    isString(value.summary) &&
+    isString(value.output_digest)
+  );
+}
+
+/** @param {unknown} value @returns {value is StoppedSourceCaptureObservation} */
+export function isCaptureStoppedSourceObservationIdentity(value: unknown): value is StoppedSourceCaptureObservation {
+  return (
+    isRecord(value) &&
+    value.schema === 'VidaSessionObservation/v1' &&
+    isString(value.action_id) &&
+    isString(value.host_attempt_id) &&
+    isString(value.issue_id) &&
+    isString(value.agent_id) &&
+    isString(value.tool_call_ref)
+  );
+}
+
+/** @param {unknown} value @returns {value is StoppedSourceCaptureObservation} */
+export function isCaptureStoppedSourceObservationEvidence(value: unknown): value is StoppedSourceCaptureObservation {
+  return isRecord(value) && isStringArray(value.changed_paths) && isStringArray(value.evidence_refs);
+}
+
+/**
  * Legacy bin inline stopped-source capture plan CAS guard verbatim,
  * extracted from the captureStoppedSource inspect/plan branch assembly in
  * anti-slop campaign B-E20av (the B-E20aq residual inventory item 'CAS
