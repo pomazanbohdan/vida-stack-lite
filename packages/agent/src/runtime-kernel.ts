@@ -468,7 +468,7 @@ export function createRuntimeKernelHostProofForCompositionRoot(
   return issueRuntimeKernelHostProof(bindings);
 }
 
-function hostBindingsFromAuthenticationProof(proof: unknown): RuntimeKernelHostBindings {
+function hostBindingsFromAuthenticationProof(proof: RuntimeKernelHostAuthenticationProof): RuntimeKernelHostBindings {
   requireCondition(
     isObjectValue(proof) && proof !== null && trustedHostAuthenticationProofs.has(proof),
     'runtime kernel host authentication proof is required',
@@ -1255,7 +1255,7 @@ export async function createTrustedLocalSessionComposition(input: {
   return createTrustedHostComposition(capability);
 }
 
-function launcherBindingsFromCapability(value: unknown): TrustedHostCompositionInput {
+function launcherBindingsFromCapability(value: TrustedHostLauncherCapability): TrustedHostCompositionInput {
   requireCondition(
     isObjectValue(value) && value !== null && trustedHostLauncherCapabilities.has(value),
     'trusted host launcher capability is required',
