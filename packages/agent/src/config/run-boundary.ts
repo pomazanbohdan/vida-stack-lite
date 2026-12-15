@@ -35,10 +35,13 @@ import type {
   StateVersion,
   StoppedSourceDriftCandidate,
   UnpreparedWorkRecoveryRequest,
+  WorkflowAttemptApprovalAuthorization,
   WorkIdentity,
   WorkSessionJournalSnapshot,
 } from '../host-state.js';
+import type { MastraLedgerItem } from '../orchestration/mastra-session-ledger.js';
 import { snapshotDeclaredSources } from '../orchestration/scoped-source-snapshot.js';
+import type { WorkflowSessionReservation } from '../runtime-kernel.js';
 import { deriveWorkspaceId } from '../workspace-identity.js';
 import { loadRuntimeConfig, runtimeConfigDigest, type AgentRuntimeConfig } from './runtime-config.js';
 import { requireSafeRepositoryAccess, type SafeRepositoryAccess } from './safe-repository-access.js';
@@ -3693,6 +3696,72 @@ export function deriveInterruptedSourceRetirementPriorRelease(
     operations?.some((entry) => entry.operation_id === 'interrupted-source-release-' + canonicalJsonDigest(request)) ??
     false
   );
+}
+
+/**
+ * Legacy bin inline interrupted Source retirement target and cooperative
+ * evidence guard verbatim, extracted from the retireInterruptedSourceOwner
+ * post-CAS assembly in anti-slop campaign B-E20az (the B-E20au/B-E20aw
+ * residual inventory): the fixed disjunct gate over the selected journal
+ * item, its reservation and authorization, and the asserted input record -
+ * the target checks (item presence, the exact issue match, the null
+ * observation, the reservation presence, the source.write approval action,
+ * the started attempt and commit_unknown approval statuses), then the
+ * cooperative evidence checks (the schema label, the interrupted status,
+ * the three non-empty reference strings and the empty active-writer array),
+ * then the input scalar rechecks (the attempt bounds, the maintenance
+ * generation bound and the decision pointer string) - and the fixed message
+ * 'Interrupted Source retirement target or cooperative evidence differs' in
+ * legacy disjunct order. The guard is pure validation: it introduces no
+ * message beyond the fixed one and no ordering risk, and the operand reads
+ * keep the legacy left-to-right order. The bin consumer
+ * retireInterruptedSourceOwner passes the selected item, the derived
+ * reservation and authorization and the asserted input record at the
+ * unchanged position inside its try block, after the CAS guard; the store
+ * retirement call, the post-journal check, the lease guard, the database
+ * open/close wiring and the argv derivations stay in bin/run.ts (the
+ * B-E20az residual inventory).
+ *
+ * Schema decision: schemas/ carries no retirement evidence gate schema and
+ * this guard stamps no schema label, so the guard stays code-only per the
+ * B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror
+ * schema is authored.
+ */
+export function assertInterruptedSourceRetirementTargetAndCooperativeEvidence(
+  item: MastraLedgerItem | null,
+  reservation: WorkflowSessionReservation | undefined,
+  authorization: WorkflowAttemptApprovalAuthorization | null | undefined,
+  input: InterruptedSourceRetirementInput,
+): void {
+  if (
+    !item ||
+    item.issue_id !== input.issueId ||
+    item.observation !== null ||
+    !reservation ||
+    reservation.approvalAction !== 'source.write' ||
+    authorization?.receipt?.attempt?.status !== 'started' ||
+    authorization.approval?.status !== 'commit_unknown' ||
+    input.evidence.schema !== 'InterruptedSourceRetirementEvidence/v1' ||
+    input.evidence.source_thread_status !== 'interrupted' ||
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim legacy gate disjunct: the declared input contract over-approximates the runtime JSON record (the boundary predicate validates key presence and the evidence shape, not every gate operand), so the legacy typeof recheck is kept in fixed disjunct order (B-E20az byte-exact scope).
+    typeof input.evidence.source_thread_id !== 'string' ||
+    !input.evidence.source_thread_id.trim() ||
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim legacy gate disjunct: the declared input contract over-approximates the runtime JSON record (the boundary predicate validates key presence and the evidence shape, not every gate operand), so the legacy typeof recheck is kept in fixed disjunct order (B-E20az byte-exact scope).
+    typeof input.evidence.read_thread_ref !== 'string' ||
+    !input.evidence.read_thread_ref.trim() ||
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim legacy gate disjunct: the declared input contract over-approximates the runtime JSON record (the boundary predicate validates key presence and the evidence shape, not every gate operand), so the legacy typeof recheck is kept in fixed disjunct order (B-E20az byte-exact scope).
+    typeof input.evidence.list_agents_ref !== 'string' ||
+    !input.evidence.list_agents_ref.trim() ||
+    !Array.isArray(input.evidence.active_source_writer_ids) ||
+    input.evidence.active_source_writer_ids.length !== 0 ||
+    !Number.isSafeInteger(input.attempt) ||
+    input.attempt < 1 ||
+    !Number.isSafeInteger(input.expectedMaintenanceGeneration) ||
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim legacy gate disjunct: the boundary predicate validates decisionPointer key presence only, so the typeof recheck is a real runtime guard kept in fixed disjunct order (B-E20az byte-exact scope).
+    typeof input.decisionPointer !== 'string' ||
+    !input.decisionPointer.trim()
+  )
+    throw Error('Interrupted Source retirement target or cooperative evidence differs');
 }
 
 /**

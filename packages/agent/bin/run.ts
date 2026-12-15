@@ -116,6 +116,7 @@ const {
   projectInterruptedSourceRetirementInspectedResult,
   assertInterruptedSourceRetirementProjectionCasMatch,
   deriveInterruptedSourceRetirementPriorRelease,
+  assertInterruptedSourceRetirementTargetAndCooperativeEvidence,
   projectUnpreparedWorkInspectResult,
 } = await import('../src/config/run-boundary.ts');
 
@@ -4684,31 +4685,7 @@ async function retireInterruptedSourceOwner(args: string[]) {
 
     assertInterruptedSourceRetirementProjectionCasMatch(projection, input, priorRelease);
 
-    if (
-      !item ||
-      item.issue_id !== input.issueId ||
-      item.observation !== null ||
-      !reservation ||
-      reservation.approvalAction !== 'source.write' ||
-      authorization?.receipt?.attempt?.status !== 'started' ||
-      authorization.approval?.status !== 'commit_unknown' ||
-      input.evidence.schema !== 'InterruptedSourceRetirementEvidence/v1' ||
-      input.evidence.source_thread_status !== 'interrupted' ||
-      typeof input.evidence.source_thread_id !== 'string' ||
-      !input.evidence.source_thread_id.trim() ||
-      typeof input.evidence.read_thread_ref !== 'string' ||
-      !input.evidence.read_thread_ref.trim() ||
-      typeof input.evidence.list_agents_ref !== 'string' ||
-      !input.evidence.list_agents_ref.trim() ||
-      !Array.isArray(input.evidence.active_source_writer_ids) ||
-      input.evidence.active_source_writer_ids.length !== 0 ||
-      !Number.isSafeInteger(input.attempt) ||
-      input.attempt < 1 ||
-      !Number.isSafeInteger(input.expectedMaintenanceGeneration) ||
-      typeof input.decisionPointer !== 'string' ||
-      !input.decisionPointer.trim()
-    )
-      throw Error('Interrupted Source retirement target or cooperative evidence differs');
+    assertInterruptedSourceRetirementTargetAndCooperativeEvidence(item, reservation, authorization, input);
 
     const result = store.retireInterruptedSourceOwner(request),
       after = store.readWorkSessionSnapshot(input.identity, input.attempt).journal;
