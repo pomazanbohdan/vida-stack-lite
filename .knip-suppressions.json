@@ -1,0 +1,164 @@
+{
+  "version": 1,
+  "suppressions": {
+    "packages/agent/src/config/native-delivery-evidence-boundary.ts": {
+      "exports": {
+        "isDocumentWithOperationId": {},
+        "isNativeEvidenceJsonObject": {}
+      },
+      "types": {
+        "NativeEvidenceJsonObject": {},
+        "ReleaseBeforeimagePending": {}
+      }
+    },
+    "packages/agent/src/config/project-upgrade.ts": {
+      "exports": {
+        "PROJECT_UPGRADE_OPERATION_PATH": {}
+      }
+    },
+    "packages/agent/src/config/run-boundary.ts": {
+      "exports": {
+        "addRetiredSourceCommandEffects": {},
+        "addRetiredSourceFileEffects": {},
+        "addRetiredSourcePatchEffects": {},
+        "assertRetiredSourceRequestBinding": {},
+        "isCaptureStoppedSourceIdentity": {},
+        "isCaptureStoppedSourceObservation": {},
+        "isCaptureStoppedSourceObservationEvidence": {},
+        "isCaptureStoppedSourceObservationHeader": {},
+        "isCaptureStoppedSourceObservationIdentity": {},
+        "isCaptureStoppedSourceVersion": {},
+        "isInterruptedSourceRetirementCas": {},
+        "isInterruptedSourceRetirementEvidence": {},
+        "isInterruptedSourceRetirementInput": {},
+        "isInterruptedSourceRetirementInspection": {},
+        "isRetiredSourceCaptureEnvelope": {},
+        "isRetiredSourceCaptureTerminal": {},
+        "isRetiredSourceItem": {},
+        "isStoppedSourceCandidateReview": {},
+        "isStoppedSourceCaptureAuthorization": {},
+        "isStoppedSourceCaptureEntry": {},
+        "isStoppedSourceCapturePresenceEntry": {},
+        "isStoppedSourceCaptureRequest": {},
+        "isStoppedSourceCaptureRequestContext": {},
+        "isStoppedSourceCaptureRequestEvidence": {},
+        "isStoppedSourceCaptureSnapshot": {},
+        "isStoppedSourceCaptureTerminalEvidence": {},
+        "isStoppedSourceDriftCandidateInventory": {},
+        "isStoppedSourceDriftExternalChange": {},
+        "isStoppedSourceReviewArray": {},
+        "isStoppedSourceTerminalRecord": {}
+      },
+      "types": {
+        "ForwardFileChange": {},
+        "RetiredSourceTurnBinding": {},
+        "StoppedSourceCaptureEntry": {},
+        "StoppedSourceCaptureObservation": {},
+        "StoppedSourceCaptureSnapshot": {},
+        "StoppedSourceCaptureTerminalEvidence": {}
+      }
+    },
+    "packages/agent/src/config/runtime-config-rebind-boundary.ts": {
+      "exports": {
+        "MAX_CONFIGURED_CONTEXT_EXCERPT_CHARS": {},
+        "MAX_CONFIGURED_CONTEXT_FILE_BYTES": {},
+        "MAX_CONFIGURED_CONTEXT_REFERENCES": {},
+        "MAX_CONFIGURED_CONTEXT_TOTAL_BYTES": {},
+        "expectedOriginalContextEntries": {},
+        "isConfiguredContextByteCount": {},
+        "isRebindConfiguredContext": {},
+        "isRebindConfiguredContextEntry": {},
+        "originalContextEntryPair": {},
+        "uniqueOriginalContextSource": {}
+      }
+    },
+    "packages/agent/src/orchestration/expired-issued-source-report-recovery.ts": {
+      "exports": {
+        "expiredLeaseCompletedReportReason": {}
+      }
+    },
+    "packages/agent/src/research-decision.ts": {
+      "exports": {
+        "COMPLETENESS_STATUSES": {},
+        "EVIDENCE_CLASSES": {},
+        "EXTERNAL_STATUSES": {},
+        "READINESS_STATUSES": {},
+        "ResearchDecisionError": {},
+        "inspectDecisionRecords": {},
+        "inspectResearchRecords": {},
+        "inspectResearchSyntheses": {},
+        "readDecisionRecord": {},
+        "readResearchResult": {},
+        "readResearchSynthesis": {},
+        "recordInstructionActivationUse": {},
+        "registryDigest": {},
+        "sha256": {},
+        "validateDecisionRecord": {},
+        "validateInstructionRegistry": {}
+      },
+      "types": {
+        "ActivationContext": {},
+        "ActivationContextInput": {},
+        "ActivationUseResult": {},
+        "DecisionAuthority": {},
+        "DecisionEvidenceRef": {},
+        "DecisionOption": {},
+        "DecisionRecord": {},
+        "DecisionRevisit": {},
+        "DocumentationChangeEvent": {},
+        "ExternalValidation": {},
+        "InstructionActivationCompletenessGap": {},
+        "InstructionActivationGap": {},
+        "InstructionActivationMissingGap": {},
+        "InstructionActivationResolution": {},
+        "ResearchCompleteness": {},
+        "ResearchConflict": {},
+        "ResearchDecisionActivationClass": {},
+        "ResearchDecisionEvidenceClass": {},
+        "ResearchDecisionOptionStatus": {},
+        "ResearchDecisionRecordOptions": {},
+        "ResearchDecisionStatus": {},
+        "ResearchFinding": {},
+        "ResearchOption": {},
+        "ResearchRecommendation": {},
+        "ResearchResultReadiness": {},
+        "ResearchSynthesisFinding": {},
+        "ResearchUncertainty": {}
+      }
+    },
+    "packages/agent/src/research-journal-contract.ts": {
+      "exports": {
+        "ACTIVATION_PHASES": {},
+        "RESEARCH_ACTIVATION_TRIGGERS": {},
+        "USE_ID": {},
+        "registryDigest": {},
+        "validateInstructionRegistry": {}
+      },
+      "types": {
+        "InstructionActivationCompletenessGap": {},
+        "InstructionActivationGap": {},
+        "InstructionActivationMissingGap": {}
+      }
+    },
+    "packages/agent/tooling/coverage-cli-child-boundary.ts": {
+      "exports": {
+        "isDigest": {},
+        "isOutputReference": {},
+        "isStringArray": {},
+        "parseCliParentInputRow": {}
+      },
+      "types": {
+        "CliProofReference": {}
+      }
+    },
+    "packages/agent/tooling/coverage-cli-sqlite.ts": {
+      "types": {
+        "CliSqlConnection": {},
+        "CliSqlHostOpen": {},
+        "CliSqlJson": {},
+        "CliSqlOperation": {},
+        "CliSqlPayload": {}
+      }
+    }
+  }
+}

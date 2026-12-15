@@ -571,7 +571,7 @@
     "istanbul-lib-coverage": "3.2.2",
     "istanbul-lib-instrument": "6.0.3",
     "jszip": "3.10.2",
-    "knip": "6.50.0",
+    "knip": "6.55.0",
     "oxlint": "1.96.0",
     "oxlint-tsgolint": "7.0.2009",
     "tar": "8.1.0",
