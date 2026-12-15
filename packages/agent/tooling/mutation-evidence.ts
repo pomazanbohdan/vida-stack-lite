@@ -14,7 +14,7 @@ import {
 } from './windows-owned-process.ts';
 import { isRecord as evidenceRecord } from '../src/contracts/forward-controller-values.ts';
 import { isBooleanValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
-import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.js';
+import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.js';
 
 export type MutationBodyEvent =
   | {
@@ -100,11 +100,21 @@ function entries(value: unknown): unknown[] {
   return value === undefined ? [] : Array.isArray(value) ? value : [value];
 }
 
+function isCanonicalRecord(value: unknown): value is Record<string, CanonicalJsonValue> {
+  if (!evidenceRecord(value)) return false;
+  try {
+    structuredJsonValue(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function emptyTotals() {
   return { tests: 0, assertions: 0, failures: 0, errors: 0, skipped: 0, assertionFailures: 0, hookFailures: 0 };
 }
 
-function assertTestcaseBinding(testcase: Record<string, unknown>, suiteFile: string) {
+function assertTestcaseBinding(testcase: Record<string, CanonicalJsonValue>, suiteFile: string) {
   if (
     !isStringValue(testcase['@_name']) ||
     testcase['@_name'].length === 0 ||
@@ -127,7 +137,7 @@ function countAssertionFailures(failures: unknown[]) {
 }
 
 function failureHasBodyProof(
-  testcase: Record<string, unknown>,
+  testcase: Record<string, CanonicalJsonValue>,
   suiteFile: string,
   failures: unknown[],
   assertionFailures: number,
@@ -153,7 +163,11 @@ type JUnitObservation = {
   mutation?: { hookFiles: Set<string>; bodyEvents: MutationBodyEvent[] };
 };
 
-function countTestcase(testcase: Record<string, unknown>, suiteFile: string, { observe, mutation }: JUnitObservation) {
+function countTestcase(
+  testcase: Record<string, CanonicalJsonValue>,
+  suiteFile: string,
+  { observe, mutation }: JUnitObservation,
+) {
   assertTestcaseBinding(testcase, suiteFile);
   const assertionText = testcase['@_assertions'];
 
@@ -223,7 +237,7 @@ function countTestcases(cases: unknown, suiteFile: string, observation: JUnitObs
   const totals = emptyTotals();
 
   for (const testcase of entries(cases)) {
-    if (!evidenceRecord(testcase)) throw new Error('JUnit testcase is not an object.');
+    if (!isCanonicalRecord(testcase)) throw new Error('JUnit testcase is not an object.');
     addTotals(totals, countTestcase(testcase, suiteFile, observation));
   }
 
@@ -234,7 +248,7 @@ function countNestedSuites(suites: unknown, suiteFile: string, observation: JUni
   const totals = emptyTotals();
 
   for (const nested of entries(suites)) {
-    if (!evidenceRecord(nested)) throw new Error('Nested JUnit suite is malformed.');
+    if (!isCanonicalRecord(nested)) throw new Error('Nested JUnit suite is malformed.');
     addTotals(totals, countSuite(nested, suiteFile, observation));
   }
 
@@ -242,7 +256,7 @@ function countNestedSuites(suites: unknown, suiteFile: string, observation: JUni
 }
 
 function countSuite(
-  suite: Record<string, unknown>,
+  suite: Record<string, CanonicalJsonValue>,
   suiteFile: string,
   observation: JUnitObservation,
 ): {
@@ -267,7 +281,7 @@ function countSuite(
 }
 
 function assertCounters(
-  value: Record<string, unknown>,
+  value: Record<string, CanonicalJsonValue>,
   totals: { tests: number; failures: number; errors: number; skipped: number },
 ) {
   for (const [name, expected] of Object.entries(totals)) {
@@ -281,26 +295,26 @@ function assertCounters(
   }
 }
 
-function suiteRoots(document: Record<string, unknown>) {
-  if (!evidenceRecord(document)) throw new Error('JUnit root is malformed.');
+function suiteRoots(document: Record<string, CanonicalJsonValue>) {
+  if (!isCanonicalRecord(document)) throw new Error('JUnit root is malformed.');
   const direct = entries(document.testsuite);
   const roots = entries(document.testsuites);
 
   if (direct.length + roots.length !== 1) throw new Error('JUnit must contain one suite root.');
-  let root: Record<string, unknown>;
-  let suites: Record<string, unknown>[];
+  let root: Record<string, CanonicalJsonValue>;
+  let suites: Record<string, CanonicalJsonValue>[];
 
-  if (direct.length === 1 && evidenceRecord(direct[0])) {
+  if (direct.length === 1 && isCanonicalRecord(direct[0])) {
     root = direct[0];
     suites = [root];
-  } else if (roots.length === 1 && evidenceRecord(roots[0])) {
+  } else if (roots.length === 1 && isCanonicalRecord(roots[0])) {
     root = roots[0];
     const values = entries(root.testsuite);
 
     suites = [];
 
     for (const value of values) {
-      if (!evidenceRecord(value)) throw new Error('JUnit child suite is malformed.');
+      if (!isCanonicalRecord(value)) throw new Error('JUnit child suite is malformed.');
       suites.push(value);
     }
   } else throw new Error('JUnit suite root is malformed.');
@@ -311,14 +325,14 @@ function suiteRoots(document: Record<string, unknown>) {
 }
 
 function assertSelectedTestFiles(
-  suites: Record<string, unknown>[],
+  suites: Record<string, CanonicalJsonValue>[],
   expectedTests: string[],
   allowIncompleteKilled = false,
 ) {
   const expected = new Set(expectedTests.map((file) => file.replaceAll('\\', '/').replace(/^\.\//u, '')));
 
   const boundSuites = suites.map((suite) => {
-    if (!evidenceRecord(suite) || !isStringValue(suite['@_file']))
+    if (!isCanonicalRecord(suite) || !isStringValue(suite['@_file']))
       throw new Error('JUnit test suite has no source file binding.');
 
     return { suite, suiteFile: suite['@_file'].replaceAll('\\', '/') };
@@ -385,7 +399,7 @@ function failureOutcome(totals: { failures: number; assertionFailures: number },
 }
 
 function collectJUnitReport(
-  document: Record<string, unknown>,
+  document: Record<string, CanonicalJsonValue>,
   expectedTests: string[],
   observation: JUnitObservation,
   allowIncomplete = false,
@@ -400,7 +414,7 @@ function collectJUnitReport(
 }
 
 function junitOutcomeFromDocument(
-  document: Record<string, unknown>,
+  document: Record<string, CanonicalJsonValue>,
   expectedTests: string[],
   unattributedHookFiles: string[] = [],
   bodyEvents: MutationBodyEvent[] = [],
@@ -422,7 +436,7 @@ function junitOutcomeFromDocument(
   return { ...totals, outcome: !completeSelectedFiles && outcome !== 'killed' ? 'unproven' : outcome };
 }
 
-function bodyEventHeader(value: unknown, allowed: Set<string>): value is Record<string, unknown> {
+function bodyEventHeader(value: unknown, allowed: Set<string>): value is Record<string, CanonicalJsonValue> {
   return (
     evidenceRecord(value) &&
     value.schema === 'MutationBodyEvent/v1' &&
@@ -431,7 +445,9 @@ function bodyEventHeader(value: unknown, allowed: Set<string>): value is Record<
   );
 }
 
-function bodyAssertionEvent(value: Record<string, unknown>): value is Extract<MutationBodyEvent, { kind: 'body' }> {
+function bodyAssertionEvent(
+  value: Record<string, CanonicalJsonValue>,
+): value is Extract<MutationBodyEvent, { kind: 'body' }> {
   const keys = Object.keys(value).sort();
   const legacyKeys = 'assertion_cause,assertion_source,body_id,kind,schema,test_file';
   const activationKeys = `activation,${legacyKeys}`;
@@ -459,7 +475,9 @@ function bodyAssertionEvent(value: Record<string, unknown>): value is Extract<Mu
   );
 }
 
-function bodyHookEvent(value: Record<string, unknown>): value is Extract<MutationBodyEvent, { kind: 'hook' }> {
+function bodyHookEvent(
+  value: Record<string, CanonicalJsonValue>,
+): value is Extract<MutationBodyEvent, { kind: 'hook' }> {
   const keys = Object.keys(value).sort();
 
   return (
@@ -528,11 +546,11 @@ export function nativeMutationActivationHitCount(
   return hitCount;
 }
 
-function readJUnitDocument(xml: string): Record<string, unknown> {
+function readJUnitDocument(xml: string): Record<string, CanonicalJsonValue> {
   if (XMLValidator.validate(xml) !== true) throw new Error('JUnit XML is malformed.');
   const document: unknown = parser.parse(xml);
 
-  if (!evidenceRecord(document)) throw new Error('JUnit root is malformed.');
+  if (!isCanonicalRecord(document)) throw new Error('JUnit root is malformed.');
 
   return document;
 }
@@ -715,11 +733,11 @@ export const mutationToolInputs = [
   'bin/bun.ts',
 ];
 
-export function executionIdentityDigest(identity: Record<string, unknown>) {
+export function executionIdentityDigest(identity: Record<string, CanonicalJsonValue>) {
   return evidenceSha256(canonicalEvidenceJson(identity));
 }
 
-function matchesExecutionIdentity(actual: unknown, expected: Record<string, unknown>, sandboxRoot: string) {
+function matchesExecutionIdentity(actual: unknown, expected: Record<string, CanonicalJsonValue>, sandboxRoot: string) {
   if (!evidenceRecord(actual) || !isStringValue(actual.cwd) || actual.package_root !== actual.cwd) return false;
   const cwd = path.resolve(actual.cwd);
   const sandbox = path.resolve(sandboxRoot);
@@ -756,7 +774,7 @@ export function mutationReceiptMatches(
     perTestCapture?: MutationPerTestCaptureReceipt;
   },
 ): value is MutationEvidenceReceipt {
-  if (!evidenceRecord(value) || !evidenceRecord(value.execution_identity)) return false;
+  if (!isCanonicalRecord(value) || !isCanonicalRecord(value.execution_identity)) return false;
   const actualCapture = value.per_test_capture;
 
   const captureMatches =

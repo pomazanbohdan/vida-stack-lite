@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-15 errors=2996",
+  "generatedFrom": "oxlint json 2026-12-15 errors=2982",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -2621,6 +2621,9 @@
     "tooling/mutation-command-runner.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 12
     },
+    "tooling/mutation-evidence.ts|anti-slop(no-known-value-widening)|d2e2adf7177b": {
+      "count": 1
+    },
     "tooling/mutation-evidence.ts|anti-slop(no-runtime-typeof)|2855707e36fb": {
       "count": 1
     },
@@ -2628,7 +2631,13 @@
       "count": 11
     },
     "tooling/mutation-evidence.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 18
+      "count": 1
+    },
+    "tooling/mutation-evidence.ts|anti-slop(require-readable-spacing)|10e0fa08a73f": {
+      "count": 1
+    },
+    "tooling/mutation-evidence.ts|anti-slop(require-readable-spacing)|dd8cc4816fce": {
+      "count": 1
     },
     "tooling/mutation-gate.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 3

@@ -2709,6 +2709,9 @@
     }
   },
   "tooling/mutation-evidence.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
     "anti-slop/no-runtime-typeof": {
       "count": 1
     },
@@ -2716,7 +2719,10 @@
       "count": 11
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 18
+      "count": 1
+    },
+    "anti-slop/require-readable-spacing": {
+      "count": 2
     }
   },
   "tooling/mutation-gate.ts": {
