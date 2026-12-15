@@ -335,6 +335,9 @@ import {
 import {
   assertCorrectiveRecoveryArchiveIntegrity,
   assertCorrectiveRecoveryOriginalJournal,
+  assertExpiredCorrectiveArchiveInventory,
+  assertExpiredCorrectiveArchiveRowBinding,
+  assertExpiredCorrectiveArchiveRowBytes,
   assertRepairStoredOperation,
   auditRetainedRecoveryArchives,
   decodeRepairOperationSnapshot,
@@ -21109,10 +21112,7 @@ export class HostStateStore {
         .map((ref) => [ref.record_id, ref]),
     );
 
-    requireState(
-      rows.length === authority.correction_generation && archives.size === rows.length,
-      'expired corrective recovery archive inventory differs',
-    );
+    assertExpiredCorrectiveArchiveInventory(rows.length, authority.correction_generation, archives.size);
     const predecessorIds = new Set(authority.predecessor_attempt_ids);
     const protectedWorkDigest = runtimeCodeContinuationProtectedWorkDigest(work);
     requireState(
@@ -21122,20 +21122,16 @@ export class HostStateStore {
 
     for (const [index, row] of rows.entries()) {
       const ref = archives.get('recovery-' + (index + 1));
-      requireState(
-        row.generation === index + 1 &&
-          ref?.source_revision === work.binding.work_source_revision &&
-          ref.scope_id === work.binding.scope_id &&
-          sameJson(ref.ac_ids, work.binding.ac_ids) &&
-          createHash('sha256').update(row.payload).digest('hex') === row.digest,
-        'expired corrective recovery archive binding differs',
+      assertExpiredCorrectiveArchiveRowBinding(
+        row,
+        index,
+        ref,
+        work.binding.work_source_revision,
+        work.binding.scope_id,
+        work.binding.ac_ids,
       );
       const bytes = access.readBytes(ref.path, 'expired corrective recovery archive');
-      requireState(
-        bytes.equals(Buffer.from(row.payload + '\n')) &&
-          createHash('sha256').update(bytes).digest('hex') === ref.sha256,
-        'expired corrective recovery archive bytes differ',
-      );
+      assertExpiredCorrectiveArchiveRowBytes(bytes, row.payload, ref.sha256);
 
       const archiveValue: unknown = JSON.parse(row.payload);
       const archive: Readonly<Record<string, unknown>> | null = isPlainRecord(archiveValue) ? archiveValue : null;

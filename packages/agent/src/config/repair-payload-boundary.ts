@@ -59,7 +59,10 @@ import type { MastraLedgerItem } from '../orchestration/mastra-session-ledger.js
  * corrective branch pair migrated in the legacy order under the legacy
  * messages. The retained-archive audit migrated in B-E18l
  * (auditRetainedRecoveryArchives, below); the expired-archive writer-result
- * reader site remains inline pending its own campaign row.
+ * reader site (#assertArchivedCorrectiveWriterResults, B-E18k inventory site
+ * 4) migrated its first cohesive part - the inventory/binding/bytes gate
+ * trio - in B-E18m (below); the remainder stays inline pending its own
+ * campaign row.
  */
 export type RepairWorkRow = { id: string; revision: number; payload: string; digest: string };
 
@@ -315,4 +318,94 @@ export function auditRetainedRecoveryArchives(
   }
 
   return archivedItems;
+}
+
+// Verbatim local copy of the host-state sameJson comparison helper (B-E18m):
+// the identical canonical-encoding comparison with the same default encoder
+// the host-state binding gate relied on. host-state keeps its helper for its
+// remaining callers.
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim mirror of the host-state sameJson comparison helper: the canonical encoders and operands are unknown by design at this boundary (B-E18m byte-exact scope).
+function sameJson(left: unknown, right: unknown, encode = canonicalJson): boolean {
+  return encode(left) === encode(right);
+}
+
+/**
+ * B-E18m verbatim migration of the inventory gate of the host-state expired
+ * corrective recovery archive writer-result reader
+ * (#assertArchivedCorrectiveWriterResults, B-E18k inventory site 4): the
+ * row-count versus correction-generation comparison and the archive-count
+ * versus row-count comparison under the single message 'expired corrective
+ * recovery archive inventory differs'. The legacy host-state requireState
+ * and this module's requireRepairBoundaryState are the same check (throw
+ * HostStateError when the condition is false), so the error class, message
+ * and evaluation order are unchanged. The caller keeps the database row
+ * query, the archive reference map build and the remaining gates at their
+ * original positions around this gate; the two length/size reads are passed
+ * as the scalars they produced (pure property reads, so the short-circuit
+ * position is unobservable). Consumer count: one call site.
+ */
+export function assertExpiredCorrectiveArchiveInventory(
+  rowCount: number,
+  correctionGeneration: number,
+  archiveCount: number,
+): void {
+  requireRepairBoundaryState(
+    rowCount === correctionGeneration && archiveCount === rowCount,
+    'expired corrective recovery archive inventory differs',
+  );
+}
+
+/**
+ * B-E18m verbatim migration of the per-row archive binding gate of the
+ * host-state expired corrective recovery archive writer-result reader
+ * (#assertArchivedCorrectiveWriterResults, B-E18k inventory site 4): the
+ * stored generation comparison against the row index, the reference
+ * source_revision and scope_id comparisons against the work binding fields,
+ * the canonical ac_ids comparison and the sha256 payload digest cross-check,
+ * in the same order under the single message 'expired corrective recovery
+ * archive binding differs'. The legacy host-state requireState and this
+ * module's requireRepairBoundaryState are the same check (throw
+ * HostStateError when the condition is false), so the error class, message
+ * and evaluation order are unchanged. The asserted narrowing restores the
+ * defined reference the legacy conjunction gave the caller before the
+ * safe-repository byte read and the bytes gate read ref.path and ref.sha256.
+ * The caller keeps the reference lookup and the byte read at their original
+ * positions around this gate. Consumer count: one call site.
+ */
+export function assertExpiredCorrectiveArchiveRowBinding(
+  row: { readonly generation: number; readonly payload: string; readonly digest: string },
+  index: number,
+  ref: LifecycleArtifactReference | undefined,
+  workSourceRevision: string,
+  scopeId: string,
+  acIds: readonly string[],
+): asserts ref is LifecycleArtifactReference {
+  requireRepairBoundaryState(
+    row.generation === index + 1 &&
+      ref?.source_revision === workSourceRevision &&
+      ref.scope_id === scopeId &&
+      sameJson(ref.ac_ids, acIds) &&
+      createHash('sha256').update(row.payload).digest('hex') === row.digest,
+    'expired corrective recovery archive binding differs',
+  );
+}
+
+/**
+ * B-E18m verbatim migration of the per-row archive bytes gate of the host-
+ * state expired corrective recovery archive writer-result reader
+ * (#assertArchivedCorrectiveWriterResults, B-E18k inventory site 4): the
+ * safe-repository bytes comparison against the payload plus newline and the
+ * sha256 comparison against the reference digest, in the same order under
+ * the single message 'expired corrective recovery archive bytes differ'.
+ * The legacy host-state requireState and this module's
+ * requireRepairBoundaryState are the same check (throw HostStateError when
+ * the condition is false), so the error class, message and evaluation order
+ * are unchanged. The caller keeps the byte read and the remaining gates at
+ * their original positions around this gate. Consumer count: one call site.
+ */
+export function assertExpiredCorrectiveArchiveRowBytes(bytes: Buffer, payload: string, sha256: string): void {
+  requireRepairBoundaryState(
+    bytes.equals(Buffer.from(payload + '\n')) && createHash('sha256').update(bytes).digest('hex') === sha256,
+    'expired corrective recovery archive bytes differ',
+  );
 }
