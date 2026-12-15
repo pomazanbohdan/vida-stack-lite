@@ -66,6 +66,8 @@ const {
   isPreparedDigest: boundaryIsPreparedDigest,
   isRetiredSourceCaptureTerminal: boundaryIsRetiredSourceCaptureTerminal,
   isRetiredSourceCommandStatus: boundaryIsRetiredSourceCommandStatus,
+  isInterruptedSourceRetirementInspection: boundaryIsInterruptedSourceRetirementInspection,
+  isInterruptedSourceRetirementInput: boundaryIsInterruptedSourceRetirementInput,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -381,6 +383,12 @@ type PreparedPayloadEntry = import('../src/config/run-boundary.ts').PreparedPayl
 type ForwardUpdatePlan = import('../src/config/run-boundary.ts').ForwardUpdatePlan;
 
 type ForwardUpdateAuthorization = import('../src/config/run-boundary.ts').ForwardUpdateAuthorization;
+
+// Anti-slop campaign B-E20: the boundary module owns the interrupted source retirement request shapes.
+type InterruptedSourceRetirementInspection =
+  import('../src/config/run-boundary.ts').InterruptedSourceRetirementInspection;
+
+type InterruptedSourceRetirementInput = import('../src/config/run-boundary.ts').InterruptedSourceRetirementInput;
 
 // Anti-slop campaign B-E14: the boundary module owns the cutover evidence shape and the forward parent selector gate.
 
@@ -4775,96 +4783,6 @@ function isRetiredSourcePacketBinding(value: unknown): value is RetiredSourceIss
   );
 }
 
-/** @param {unknown} value @returns {value is import('../src/host-state.ts').InterruptedSourceRetirementEvidence} */
-function isInterruptedSourceRetirementEvidence(
-  value: unknown,
-): value is import('../src/host-state.ts').InterruptedSourceRetirementEvidence {
-  return (
-    exactKeys(value, [
-      'schema',
-      'source_thread_id',
-      'source_thread_status',
-      'read_thread_ref',
-      'list_agents_ref',
-      'active_source_writer_ids',
-    ]) &&
-    value.schema === 'InterruptedSourceRetirementEvidence/v1' &&
-    typeof value.source_thread_id === 'string' &&
-    value.source_thread_status === 'interrupted' &&
-    typeof value.read_thread_ref === 'string' &&
-    typeof value.list_agents_ref === 'string' &&
-    Array.isArray(value.active_source_writer_ids) &&
-    value.active_source_writer_ids.every((writerId) => typeof writerId === 'string')
-  );
-}
-
-type InterruptedSourceRetirementInspection = Record<string, unknown> & { identity: WorkIdentity; attempt: number };
-
-/** @param {unknown} value @returns {value is InterruptedSourceRetirementInspection} */
-function isInterruptedSourceRetirementInspection(value: unknown): value is InterruptedSourceRetirementInspection {
-  return (
-    isRecord(value) &&
-    exactKeys(value, ['identity', 'attempt']) &&
-    isWorkIdentity(value.identity) &&
-    typeof value.attempt === 'number' &&
-    Number.isSafeInteger(value.attempt) &&
-    value.attempt >= 1
-  );
-}
-
-/** @param {Record<string, unknown>} value @returns {boolean} */
-function isInterruptedSourceRetirementCas(value: Record<string, unknown>): boolean {
-  return (
-    isStateVersion(value.expectedWork) &&
-    isStateVersion(value.expectedLedger) &&
-    isStateVersion(value.expectedJournal) &&
-    typeof value.expectedMaintenanceGeneration === 'number' &&
-    Number.isSafeInteger(value.expectedMaintenanceGeneration) &&
-    value.expectedMaintenanceGeneration >= 0 &&
-    typeof value.decisionPointer === 'string' &&
-    isInterruptedSourceRetirementEvidence(value.evidence)
-  );
-}
-
-type InterruptedSourceRetirementInput = Record<string, unknown> & {
-  identity: WorkIdentity;
-  attempt: number;
-  actionId: string;
-  issueId: string;
-  expectedWork: StateVersion;
-  expectedLedger: StateVersion;
-  expectedJournal: StateVersion;
-  expectedMaintenanceGeneration: number;
-  decisionPointer: string;
-  evidence: import('../src/host-state.ts').InterruptedSourceRetirementEvidence;
-};
-
-/** @param {unknown} value @returns {value is InterruptedSourceRetirementInput} */
-function isInterruptedSourceRetirementInput(value: unknown): value is InterruptedSourceRetirementInput {
-  return (
-    isRecord(value) &&
-    exactKeys(value, [
-      'identity',
-      'attempt',
-      'actionId',
-      'issueId',
-      'expectedWork',
-      'expectedLedger',
-      'expectedJournal',
-      'expectedMaintenanceGeneration',
-      'decisionPointer',
-      'evidence',
-    ]) &&
-    isWorkIdentity(value.identity) &&
-    typeof value.attempt === 'number' &&
-    Number.isSafeInteger(value.attempt) &&
-    value.attempt >= 1 &&
-    typeof value.actionId === 'string' &&
-    typeof value.issueId === 'string' &&
-    isInterruptedSourceRetirementCas(value)
-  );
-}
-
 /** @param {string} root @param {RetiredSourceItem[]} items @param {string[]} sourcePaths @returns {{effects: RetiredSourceEffect[], retained: {path: string, sha256: string}[]}} */
 function retiredSourceEffects(root: string, items: RetiredSourceItem[], sourcePaths: string[]) {
   const scope: Set<string> = new Set(sourcePaths),
@@ -5596,13 +5514,13 @@ function isInterruptedSourceRetirementModeInput(
   value: unknown,
 ): value is InterruptedSourceRetirementInspection | InterruptedSourceRetirementInput {
   return mode === 'inspect'
-    ? isInterruptedSourceRetirementInspection(value)
-    : isInterruptedSourceRetirementInput(value);
+    ? boundaryIsInterruptedSourceRetirementInspection(value)
+    : boundaryIsInterruptedSourceRetirementInput(value);
 }
 
 /** @param {unknown} value @returns {asserts value is InterruptedSourceRetirementInput} */
 function assertInterruptedSourceRetirementInput(value: unknown): asserts value is InterruptedSourceRetirementInput {
-  if (!isInterruptedSourceRetirementInput(value))
+  if (!boundaryIsInterruptedSourceRetirementInput(value))
     throw Error('Interrupted Source retirement apply request shape differs');
 }
 

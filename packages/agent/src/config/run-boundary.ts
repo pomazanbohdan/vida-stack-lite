@@ -16,7 +16,12 @@ import {
   type CanonicalJsonValue,
 } from '../contracts/canonical-json-core.js';
 import { isRecord } from '../contracts/forward-controller-values.js';
-import type { RetiredSourceCaptureTerminalEvidence } from '../host-state.js';
+import type {
+  InterruptedSourceRetirementEvidence,
+  RetiredSourceCaptureTerminalEvidence,
+  StateVersion,
+  WorkIdentity,
+} from '../host-state.js';
 
 /** Legacy parseJsonUnknown: JSON.parse, then structuredJsonValue; parse failures propagate unchanged. */
 export function parseRunJsonUnknown(text: string): CanonicalJsonValue {
@@ -882,5 +887,156 @@ export function isRetiredSourceCaptureTerminal(value: unknown): value is Retired
     value.schema === 'RetiredSourceTerminalEvidence/v1' &&
     isRetiredSourceTerminalTurn(value) &&
     isRetiredSourceTerminalBindings(value)
+  );
+}
+
+/**
+ * Legacy interrupted source retirement request-shape guards, migrated from
+ * bin/run.ts in anti-slop campaign B-E20: the evidence, inspection, CAS and
+ * input guards validating the `--retire-interrupted-source-owner` request
+ * before its database access. The guards keep their legacy order and
+ * byte-exact accept/reject behavior. The bin consumers (the mode-input
+ * dispatcher and the apply-request assertion wrapper) call the exported
+ * predicates through the dynamic-import bindings and reference the exported
+ * shapes through inline type imports. The exact-keys comparisons reuse the
+ * internal isExactSelectorKeys copy of the legacy bin exactKeys behind the
+ * isRecord gate exactly as the B-E14 isCutoverEvidence precedent does; the
+ * identity and state-version predicates reuse the internal isString and
+ * isStringArray verbatim copies as the internal guard chain (B-E4b/B-E9
+ * precedent: src owns no byte-identical exported helper).
+ */
+
+/** The legacy bin isWorkIdentity verbatim: the exact-key set, then the repository string, the project array and the remaining strings in legacy order. */
+function isWorkIdentity(value: unknown): value is WorkIdentity {
+  return (
+    isRecord(value) &&
+    isExactSelectorKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id']) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.repository_id === 'string' &&
+    isStringArray(value.project_ids) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.integrations_digest === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.work_id === 'string'
+  );
+}
+
+/** The legacy bin isStateVersion verbatim: the exact-key set, then the revision number and the digest string in legacy order. */
+function isStateVersion(value: unknown): value is StateVersion {
+  return (
+    isRecord(value) &&
+    isExactSelectorKeys(value, ['revision', 'digest']) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.revision === 'number' &&
+    isString(value.digest)
+  );
+}
+
+/** Legacy isInterruptedSourceRetirementEvidence verbatim: the six exact keys, the schema label, the interrupted status, the remaining strings and the writer array in legacy order. */
+export function isInterruptedSourceRetirementEvidence(value: unknown): value is InterruptedSourceRetirementEvidence {
+  return (
+    isRecord(value) &&
+    isExactSelectorKeys(value, [
+      'schema',
+      'source_thread_id',
+      'source_thread_status',
+      'read_thread_ref',
+      'list_agents_ref',
+      'active_source_writer_ids',
+    ]) &&
+    value.schema === 'InterruptedSourceRetirementEvidence/v1' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.source_thread_id === 'string' &&
+    value.source_thread_status === 'interrupted' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.read_thread_ref === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.list_agents_ref === 'string' &&
+    Array.isArray(value.active_source_writer_ids) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    value.active_source_writer_ids.every((writerId) => typeof writerId === 'string')
+  );
+}
+
+/** The interrupted source retirement inspection record shape enforced by isInterruptedSourceRetirementInspection. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts type: the Record<string, unknown> base keeps the legacy index-access surface while the named fields carry the value contract; the exact-key restriction is enforced at runtime by isInterruptedSourceRetirementInspection (the owning boundary).
+export type InterruptedSourceRetirementInspection = Record<string, unknown> & {
+  identity: WorkIdentity;
+  attempt: number;
+};
+
+/** Legacy isInterruptedSourceRetirementInspection verbatim: the identity/attempt exact-key set, the identity guard, then the attempt bounds in legacy order. */
+export function isInterruptedSourceRetirementInspection(
+  value: unknown,
+): value is InterruptedSourceRetirementInspection {
+  return (
+    isRecord(value) &&
+    isExactSelectorKeys(value, ['identity', 'attempt']) &&
+    isWorkIdentity(value.identity) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.attempt === 'number' &&
+    Number.isSafeInteger(value.attempt) &&
+    value.attempt >= 1
+  );
+}
+
+/** Legacy isInterruptedSourceRetirementCas verbatim: the three state-version gates, the maintenance generation bounds, the decision pointer and the evidence guard in legacy order. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the input gate already validated the record shape before the CAS fields are read.
+export function isInterruptedSourceRetirementCas(value: Record<string, unknown>): boolean {
+  return (
+    isStateVersion(value.expectedWork) &&
+    isStateVersion(value.expectedLedger) &&
+    isStateVersion(value.expectedJournal) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.expectedMaintenanceGeneration === 'number' &&
+    Number.isSafeInteger(value.expectedMaintenanceGeneration) &&
+    value.expectedMaintenanceGeneration >= 0 &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.decisionPointer === 'string' &&
+    isInterruptedSourceRetirementEvidence(value.evidence)
+  );
+}
+
+/** The interrupted source retirement apply-request input shape enforced by isInterruptedSourceRetirementInput. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts type: the Record<string, unknown> base keeps the legacy index-access surface while the named fields carry the value contract; the exact-key restriction is enforced at runtime by isInterruptedSourceRetirementInput (the owning boundary).
+export type InterruptedSourceRetirementInput = Record<string, unknown> & {
+  identity: WorkIdentity;
+  attempt: number;
+  actionId: string;
+  issueId: string;
+  expectedWork: StateVersion;
+  expectedLedger: StateVersion;
+  expectedJournal: StateVersion;
+  expectedMaintenanceGeneration: number;
+  decisionPointer: string;
+  evidence: InterruptedSourceRetirementEvidence;
+};
+
+/** Legacy isInterruptedSourceRetirementInput verbatim: the ten exact keys, the identity guard, the attempt bounds, the action and issue strings, then the CAS gate in legacy order. */
+export function isInterruptedSourceRetirementInput(value: unknown): value is InterruptedSourceRetirementInput {
+  return (
+    isRecord(value) &&
+    isExactSelectorKeys(value, [
+      'identity',
+      'attempt',
+      'actionId',
+      'issueId',
+      'expectedWork',
+      'expectedLedger',
+      'expectedJournal',
+      'expectedMaintenanceGeneration',
+      'decisionPointer',
+      'evidence',
+    ]) &&
+    isWorkIdentity(value.identity) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.attempt === 'number' &&
+    Number.isSafeInteger(value.attempt) &&
+    value.attempt >= 1 &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.actionId === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.issueId === 'string' &&
+    isInterruptedSourceRetirementCas(value)
   );
 }
