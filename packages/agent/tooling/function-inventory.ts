@@ -1,4 +1,5 @@
 import { parse } from '@babel/parser';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 interface AstNode {
   type: string;
@@ -42,7 +43,7 @@ const decisions = new Set([
 ]);
 
 function isNode(value: unknown): value is AstNode {
-  return value !== null && typeof value === 'object' && 'type' in value && typeof value.type === 'string';
+  return value !== null && isObjectValue(value) && 'type' in value && isStringValue(value.type);
 }
 
 function children(node: AstNode): Array<[string, AstNode, number]> {
@@ -66,9 +67,9 @@ function children(node: AstNode): Array<[string, AstNode, number]> {
 function nameOf(node: unknown): string | null {
   if (!isNode(node)) return null;
 
-  if (typeof node.name === 'string') return node.name;
+  if (isStringValue(node.name)) return node.name;
 
-  return typeof node.value === 'string' ? node.value : null;
+  return isStringValue(node.value) ? node.value : null;
 }
 
 function methodName(node: AstNode): string | null {
@@ -151,25 +152,25 @@ interface Position {
 function isPosition(value: unknown): value is Position {
   return (
     value !== null &&
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     'line' in value &&
     'column' in value &&
-    typeof value.line === 'number' &&
-    typeof value.column === 'number'
+    isNumberValue(value.line) &&
+    isNumberValue(value.column)
   );
 }
 
 function checkedLocation(node: AstNode, file: string, label: string) {
   const loc = node.loc;
 
-  if (!loc || typeof loc !== 'object' || !('start' in loc) || !('end' in loc)) {
+  if (!loc || !isObjectValue(loc) || !('start' in loc) || !('end' in loc)) {
     throw new Error(`AST function location is missing: ${file}.${label}`);
   }
 
   const start = loc.start;
   const end = loc.end;
 
-  if (!isPosition(start) || !isPosition(end) || typeof node.start !== 'number' || typeof node.end !== 'number') {
+  if (!isPosition(start) || !isPosition(end) || !isNumberValue(node.start) || !isNumberValue(node.end)) {
     throw new Error(`AST function start location is missing: ${file}.${label}`);
   }
 

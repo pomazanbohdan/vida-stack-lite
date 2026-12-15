@@ -12,6 +12,7 @@ import {
   assertMutationTestContext,
 } from './mutation-command-runner.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.js';
 
 /** Derive an owned mutable caller fixture, never select a root from report metadata. */
 export function coverageImageTestContext(
@@ -87,14 +88,14 @@ const digestPattern = /^[0-9a-f]{64}$/u;
 const consumerBindingKeys = ['repository_root', 'root_identity_sha256', 'source', 'source_digest'] as const;
 
 function validDigest(value: unknown): value is string {
-  return typeof value === 'string' && digestPattern.test(value);
+  return isStringValue(value) && digestPattern.test(value);
 }
 
 function capturedConfigurationRows(toolInputs: readonly InputDigest[]): InputDigest[] {
   const selected = new Map<string, InputDigest>();
 
   for (const row of toolInputs) {
-    if (!isRecord(row) || typeof row.path !== 'string' || !configurationPathSet.has(row.path)) continue;
+    if (!isRecord(row) || !isStringValue(row.path) || !configurationPathSet.has(row.path)) continue;
 
     if (selected.has(row.path))
       throw new Error('Captured coverage configuration inputs contain a duplicate owner row.');
@@ -121,11 +122,11 @@ function validatedConsumerOrigin(value: unknown): Record<string, string> | undef
   const sourceDigest: unknown = value.source_digest;
 
   if (
-    consumerBindingKeys.some((key) => typeof value[key] !== 'string') ||
-    typeof repositoryRoot !== 'string' ||
-    typeof source !== 'string' ||
+    consumerBindingKeys.some((key) => !isStringValue(value[key])) ||
+    !isStringValue(repositoryRoot) ||
+    !isStringValue(source) ||
     !validDigest(rootIdentitySha256) ||
-    typeof sourceDigest !== 'string' ||
+    !isStringValue(sourceDigest) ||
     sourceDigest.length === 0 ||
     sourceDigest.length > 4096 ||
     sourceDigest.trim() !== sourceDigest ||
@@ -184,7 +185,7 @@ export function buildCoverageReviewScope(input: {
 
     if (configurationJson === undefined) throw new Error('Coverage configuration fingerprint cannot be serialized.');
 
-    if (typeof input.bunVersion !== 'string' || input.bunVersion.length === 0 || input.bunVersion.length > 128)
+    if (!isStringValue(input.bunVersion) || input.bunVersion.length === 0 || input.bunVersion.length > 128)
       throw new Error('Coverage Bun version is malformed.');
 
     scope = {
@@ -244,7 +245,7 @@ export async function assertCoverageConsumerBinding(
   if (Object.keys(value).sort().join(',') !== keys.join(','))
     throw new Error('Coverage consumer configuration binding is malformed.');
 
-  if (Object.values(value).some((entry) => typeof entry !== 'string'))
+  if (Object.values(value).some((entry) => !isStringValue(entry)))
     throw new Error('Coverage consumer configuration binding is malformed.');
   const current = await captureCoverageConsumerBinding(packageRoot, environment);
 

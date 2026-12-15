@@ -11,6 +11,7 @@ import { assertCrapPlanPrerequisites } from './crap-gate.ts';
 import { assertGlobalMutationMap } from './mutation-map.ts';
 import { withOwnedHandle } from './owned-cleanup-completion.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repositoryRoot = path.resolve(packageRoot, '../..');
@@ -228,7 +229,7 @@ export function assertMutationSummary(summary: Record<string, unknown>, inputs: 
     summary.status === 'pass',
     summary.required_effective_score === 1,
     summary.effective_score === 1,
-    typeof summary.mutants === 'number' && summary.mutants > 0,
+    isNumberValue(summary.mutants) && summary.mutants > 0,
     summary.killed === summary.mutants,
     Array.isArray(summary.non_killed) && summary.non_killed.length === 0,
     Array.isArray(summary.unknown_mutants) && summary.unknown_mutants.length === 0,
@@ -243,9 +244,9 @@ export function assertMutationSummary(summary: Record<string, unknown>, inputs: 
     map.schema !== 'CandidateMutantMap/v1' ||
     map.globally_qualified !== true ||
     map.file !== 'global-mutant-map.json' ||
-    typeof map.sha256 !== 'string' ||
+    !isStringValue(map.sha256) ||
     !/^[a-f0-9]{64}$/u.test(map.sha256) ||
-    typeof map.bytes !== 'number' ||
+    !isNumberValue(map.bytes) ||
     !Number.isSafeInteger(map.bytes) ||
     map.bytes < 1
   )
@@ -283,12 +284,12 @@ async function readMutationSummary(
   const mapBytes: unknown = mutantMap.bytes;
   const mapSha256: unknown = mutantMap.sha256;
 
-  if (typeof mapFile !== 'string' || typeof mapBytes !== 'number' || typeof mapSha256 !== 'string')
+  if (!isStringValue(mapFile) || !isNumberValue(mapBytes) || !isStringValue(mapSha256))
     throw new Error('Mutation gate summary has no current global mutant map binding.');
   const directory = summary.evidence_directory;
 
   if (
-    typeof directory !== 'string' ||
+    !isStringValue(directory) ||
     path.dirname(directory) !== path.join(packageRoot, '.tmp') ||
     !path.basename(directory).startsWith(`mutation-evidence-${String(summary.run_id)}-`)
   )
@@ -334,7 +335,7 @@ function assertCoverageIdentity(
 }
 
 function captureFourCoverageMetrics(totals: Record<string, unknown>) {
-  if (typeof totals !== 'object' || totals === null || Array.isArray(totals))
+  if (!isObjectValue(totals) || totals === null || Array.isArray(totals))
     throw new Error('Coverage validator returned no aggregate metric totals.');
   const metrics = totals;
   const names = ['functions', 'lines', 'statements', 'branches'];
@@ -349,11 +350,11 @@ function captureFourCoverageMetrics(totals: Record<string, unknown>) {
 }
 
 function positiveSafeMetricTotal(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+  return isNumberValue(value) && Number.isSafeInteger(value) && value > 0;
 }
 
 function exactCoverageMetric(value: unknown, name: string) {
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
+  if (!isObjectValue(value) || value === null || Array.isArray(value))
     throw new Error(`Coverage validator did not confirm exact 100% ${name} coverage.`);
   const total: unknown = 'total' in value ? value.total : undefined;
   const covered: unknown = 'covered' in value ? value.covered : undefined;
@@ -362,7 +363,7 @@ function exactCoverageMetric(value: unknown, name: string) {
   if (!positiveSafeMetricTotal(total))
     throw new Error(`Coverage validator did not confirm exact 100% ${name} coverage.`);
 
-  if (typeof covered !== 'number' || covered !== total || pct !== 100)
+  if (!isNumberValue(covered) || covered !== total || pct !== 100)
     throw new Error(`Coverage validator did not confirm exact 100% ${name} coverage.`);
 
   return { total, covered, pct: 100 };
@@ -498,7 +499,7 @@ async function runCoverageGate(runDirectory: string, budget: Budget, deadlineAt:
   requireCommandPass(result, 'Fresh coverage and CRAP gates');
   const reports = await readCoverageAndCrap(budget);
 
-  if (typeof reports.coverage.run_id !== 'string' || !reports.coverage.run_id)
+  if (!isStringValue(reports.coverage.run_id) || !reports.coverage.run_id)
     throw new Error('Fresh coverage report has no run identity.');
   requireTimeRemaining(deadlineAt, 'after fresh coverage and CRAP evidence');
 
@@ -600,7 +601,7 @@ async function main(): Promise<void> {
   currentStage = 'mutation';
   const mutation = await runMutationGate(run.runDirectory, coverage.inputs, run.budget, deadlineAt, inventory);
 
-  if (typeof coverage.coverage.run_id !== 'string' || !coverage.coverage.run_id)
+  if (!isStringValue(coverage.coverage.run_id) || !coverage.coverage.run_id)
     throw new Error('Fresh coverage report has no run identity.');
   const coverageRunId = coverage.coverage.run_id;
   currentStage = 'final-report';

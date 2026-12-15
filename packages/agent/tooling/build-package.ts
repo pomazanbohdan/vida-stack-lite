@@ -13,6 +13,7 @@ import { completeOwnedCleanup } from './owned-cleanup-completion.ts';
 import { executeMutationCommand } from './mutation-evidence.ts';
 import { captureSelectedSdkTestInputsFromCapturedBytes } from './sdk-artifact-capture.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 const runtimeEntryBytes = "export * from './index.js';\nexport * from './trusted-host.js';\n";
 
@@ -32,7 +33,7 @@ function checkedProjectionPaths(label: string, paths: readonly string[], prefix:
 
   for (const file of candidates) {
     if (
-      typeof file !== 'string' ||
+      !isStringValue(file) ||
       !file.startsWith(prefix) ||
       file.includes('\\') ||
       file.includes('\0') ||
@@ -129,25 +130,25 @@ async function emitCapturedPackage(candidateRoot: string) {
   const distSourceRoot = path.join(distRoot, 'src');
   const packageValue: unknown = JSON.parse(await readFile(path.join(candidateRoot, 'package.json'), 'utf8'));
 
-  if (typeof packageValue !== 'object' || packageValue === null || Array.isArray(packageValue))
+  if (!isObjectValue(packageValue) || packageValue === null || Array.isArray(packageValue))
     throw new Error('candidate package manifest must be a JSON object');
 
   if (!('files' in packageValue) || !Array.isArray(packageValue.files))
     throw new Error('candidate package manifest files must be a string array');
-  const packageFiles: string[] = packageValue.files.filter((file: unknown): file is string => typeof file === 'string');
+  const packageFiles: string[] = packageValue.files.filter((file: unknown): file is string => isStringValue(file));
 
   if (packageFiles.length !== packageValue.files.length)
     throw new Error('candidate package manifest files must be a string array');
 
-  if (!('version' in packageValue) || typeof packageValue.version !== 'string')
+  if (!('version' in packageValue) || !isStringValue(packageValue.version))
     throw new Error('candidate package manifest version must be a string');
 
   if (
     !('engines' in packageValue) ||
-    typeof packageValue.engines !== 'object' ||
+    !isObjectValue(packageValue.engines) ||
     packageValue.engines === null ||
     !('node' in packageValue.engines) ||
-    typeof packageValue.engines.node !== 'string'
+    !isStringValue(packageValue.engines.node)
   )
     throw new Error('candidate package manifest engines.node must be a string');
   const bunVersion = Bun.version;

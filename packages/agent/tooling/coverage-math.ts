@@ -1,4 +1,5 @@
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue } from '../src/contracts/predicate-primitives.js';
 
 export type CoverageMetric = 'functions' | 'lines' | 'statements' | 'branches';
 
@@ -73,16 +74,16 @@ export function baselineFunctionEvidenceForSource(
     const { start, end } = raw.loc;
 
     if (
-      typeof start.line !== 'number' ||
+      !isNumberValue(start.line) ||
       !Number.isSafeInteger(start.line) ||
       start.line < 1 ||
-      typeof start.column !== 'number' ||
+      !isNumberValue(start.column) ||
       !Number.isSafeInteger(start.column) ||
       start.column < 0 ||
-      typeof end.line !== 'number' ||
+      !isNumberValue(end.line) ||
       !Number.isSafeInteger(end.line) ||
       end.line < 1 ||
-      typeof end.column !== 'number' ||
+      !isNumberValue(end.column) ||
       !Number.isSafeInteger(end.column) ||
       end.column < 0
     )
@@ -110,7 +111,7 @@ export function baselineFunctionEvidenceForSource(
     mapped.add(id);
     const counter = coverage.f[id];
 
-    if (!Object.hasOwn(coverage.f, id) || typeof counter !== 'number' || !Number.isSafeInteger(counter) || counter < 0)
+    if (!Object.hasOwn(coverage.f, id) || !isNumberValue(counter) || !Number.isSafeInteger(counter) || counter < 0)
       throw new Error(`Published baseline function counter is invalid: ${row.identity}`);
     const fraction = counter > 0 ? 1 : 0;
     const crap = row.complexity ** 2 * (1 - fraction) ** 3 + row.complexity;
@@ -153,10 +154,10 @@ export function exactFullCoverage(
 function checkedPosition(value: unknown, lines: readonly string[], label: string): CoveragePosition {
   if (
     !isRecord(value) ||
-    typeof value.line !== 'number' ||
+    !isNumberValue(value.line) ||
     !Number.isSafeInteger(value.line) ||
     value.line < 1 ||
-    typeof value.column !== 'number' ||
+    !isNumberValue(value.column) ||
     !Number.isSafeInteger(value.column) ||
     value.column < 0
   )

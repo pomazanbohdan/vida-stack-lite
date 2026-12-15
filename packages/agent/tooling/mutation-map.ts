@@ -8,6 +8,7 @@ import { canonicalJson } from '../src/contracts/canonical-json-core.ts';
 import { completeOwnedCleanup } from './owned-cleanup-completion.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { validCapturedOutput, type MutationProcessResult, type collectExecutionIdentity } from './mutation-evidence.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type Location = Mutant['location'];
 
@@ -69,8 +70,8 @@ export function writeMutationMapArtifact(directory: string, file: string, record
 function checkedPosition(value: unknown, origin: 0 | 1): Location['start'] {
   if (
     !isRecord(value) ||
-    typeof value.line !== 'number' ||
-    typeof value.column !== 'number' ||
+    !isNumberValue(value.line) ||
+    !isNumberValue(value.column) ||
     !Number.isSafeInteger(value.line) ||
     !Number.isSafeInteger(value.column) ||
     !Number.isSafeInteger(value.line + 1 - origin) ||
@@ -102,21 +103,16 @@ export function mutationMapIdentity(
   origin: 0 | 1,
 ) {
   if (
-    typeof mutant.fileName !== 'string' ||
-    typeof mutant.mutatorName !== 'string' ||
+    !isStringValue(mutant.fileName) ||
+    !isStringValue(mutant.mutatorName) ||
     !mutant.mutatorName ||
-    typeof mutant.replacement !== 'string'
+    !isStringValue(mutant.replacement)
   )
     throw new Error('Mutation map identity has no captured Source binding.');
   const file = path.relative(root, path.resolve(root, mutant.fileName)).replaceAll('\\', '/');
   const source = sourceInputs.find((entry) => entry.path === file);
 
-  if (
-    !source ||
-    !/^[a-f0-9]{64}$/u.test(source.sha256) ||
-    !mutant.mutatorName ||
-    typeof mutant.replacement !== 'string'
-  )
+  if (!source || !/^[a-f0-9]{64}$/u.test(source.sha256) || !mutant.mutatorName || !isStringValue(mutant.replacement))
     throw new Error('Mutation map identity has no captured Source binding.');
 
   const tuple = {
@@ -255,10 +251,10 @@ function validateMutationUniverse(
   for (const row of rows) {
     if (
       !isRecord(row) ||
-      typeof row.local_id !== 'string' ||
-      typeof row.source !== 'string' ||
-      typeof row.mutator !== 'string' ||
-      typeof row.replacement !== 'string' ||
+      !isStringValue(row.local_id) ||
+      !isStringValue(row.source) ||
+      !isStringValue(row.mutator) ||
+      !isStringValue(row.replacement) ||
       !isRecord(row.location) ||
       row.confirmed_status !== 'unconfirmed'
     )
@@ -466,14 +462,14 @@ export type NativeMutationProofEvidence = {
 function validateNativeMutationArtifactRef(value: NativeMutationArtifactRef): void {
   if (
     !value ||
-    typeof value.file !== 'string' ||
+    !isStringValue(value.file) ||
     !value.file ||
     path.basename(value.file) !== value.file ||
     !value.file.endsWith('.json') ||
     !Number.isSafeInteger(value.bytes) ||
     value.bytes < 1 ||
     value.bytes > maximumMutationMapArtifactBytes ||
-    typeof value.sha256 !== 'string' ||
+    !isStringValue(value.sha256) ||
     !/^[a-f0-9]{64}$/u.test(value.sha256)
   )
     throw new Error('Native mutation proof artifact reference is invalid.');
@@ -533,7 +529,7 @@ export function validateNativeMutationPartitionProof(
     planValue.schema !== 'MutationBatchPlan/v2' ||
     planValue.qualification !== 'planning-only' ||
     canonicalJson(planValue.binding) !== canonicalJson(binding) ||
-    typeof planValue.universe_sha256 !== 'string' ||
+    !isStringValue(planValue.universe_sha256) ||
     !/^[a-f0-9]{64}$/u.test(planValue.universe_sha256) ||
     !Array.isArray(planValue.batches) ||
     !planValue.batches.length
@@ -545,7 +541,7 @@ export function validateNativeMutationPartitionProof(
   if (batchLimit === null || batchLimit < 1)
     throw new Error('Native mutation batch plan does not bind the generated universe.');
 
-  if (!Array.isArray(evidence.tests) || !tests.length || tests.some((test) => typeof test !== 'string' || !test))
+  if (!Array.isArray(evidence.tests) || !tests.length || tests.some((test) => !isStringValue(test) || !test))
     throw new Error('Native mutation proof has no complete declared test selection.');
 
   if (new Set(tests).size !== tests.length)
@@ -570,8 +566,8 @@ export function validateNativeMutationPartitionProof(
       const identity: unknown = batch.identities[offset];
 
       if (
-        typeof localId !== 'string' ||
-        typeof identity !== 'string' ||
+        !isStringValue(localId) ||
+        !isStringValue(identity) ||
         planned.has(localId) ||
         expected.get(localId) !== identity
       )
@@ -613,9 +609,9 @@ export function validateNativeMutationPartitionProof(
     baselineCases.some(
       (testcase) =>
         !testcase ||
-        typeof testcase.test_file !== 'string' ||
+        !isStringValue(testcase.test_file) ||
         !tests.includes(testcase.test_file) ||
-        typeof testcase.name !== 'string' ||
+        !isStringValue(testcase.name) ||
         !testcase.name ||
         (testcase.outcome !== 'passed' && testcase.outcome !== 'skipped'),
     ) ||
@@ -677,8 +673,8 @@ export function validateNativeMutationPartitionProof(
       if (
         !row ||
         row.status !== 'killed' ||
-        typeof row.local_id !== 'string' ||
-        typeof row.identity !== 'string' ||
+        !isStringValue(row.local_id) ||
+        !isStringValue(row.identity) ||
         row.local_id !== expectedLocalId ||
         row.identity !== expectedIdentity ||
         planned.get(row.local_id) !== row.identity ||
@@ -764,7 +760,7 @@ export function validateMutationMapEvents(
     if (
       !isRecord(event) ||
       event.schema !== 'MutationMapEngineEvent/v1' ||
-      typeof event.local_id !== 'string' ||
+      !isStringValue(event.local_id) ||
       observed.has(event.local_id) ||
       expected.get(event.local_id) !== event.identity ||
       statuses.get(event.local_id) !== event.engine_status ||
@@ -802,15 +798,15 @@ export function validateMutationDryRun(value: unknown, binding: MutationMapBindi
   const tests = value.result.tests.map((test: unknown) => {
     if (
       !isRecord(test) ||
-      typeof test.id !== 'string' ||
+      !isStringValue(test.id) ||
       !test.id ||
-      typeof test.name !== 'string' ||
+      !isStringValue(test.name) ||
       !test.name ||
-      typeof test.timeSpentMs !== 'number' ||
+      !isNumberValue(test.timeSpentMs) ||
       !Number.isFinite(test.timeSpentMs) ||
       test.timeSpentMs < 0 ||
       (test.status !== TestStatus.Success && test.status !== TestStatus.Skipped) ||
-      (test.fileName !== undefined && (typeof test.fileName !== 'string' || !test.fileName))
+      (test.fileName !== undefined && (!isStringValue(test.fileName) || !test.fileName))
     )
       throw new Error('Mutation map dry run test result is invalid or failed.');
 
@@ -818,7 +814,7 @@ export function validateMutationDryRun(value: unknown, binding: MutationMapBindi
       id: test.id,
       name: test.name,
       status: test.status,
-      file: typeof test.fileName === 'string' ? test.fileName : null,
+      file: isStringValue(test.fileName) ? test.fileName : null,
     };
   });
 
@@ -955,10 +951,10 @@ function assignmentMatrix(sources: readonly InputDigest[], partitions: unknown) 
   for (const partition of partitionRows) {
     if (
       !isRecord(partition) ||
-      typeof partition.name !== 'string' ||
+      !isStringValue(partition.name) ||
       names.has(partition.name) ||
       !Array.isArray(partition.sources) ||
-      (partition.environment !== undefined && typeof partition.environment !== 'string')
+      (partition.environment !== undefined && !isStringValue(partition.environment))
     )
       throw new Error('Global mutant map partition matrix is malformed.');
     names.add(partition.name);
@@ -966,7 +962,7 @@ function assignmentMatrix(sources: readonly InputDigest[], partitions: unknown) 
     const partitionSources: unknown[] = partition.sources;
 
     for (const file of partitionSources) {
-      const assignments = typeof file === 'string' ? matrix.get(file) : undefined;
+      const assignments = isStringValue(file) ? matrix.get(file) : undefined;
 
       if (!assignments || assignments.has(partition.name))
         throw new Error('Global mutant map partition matrix has a foreign or duplicate Source.');
@@ -1001,7 +997,7 @@ export function assertGlobalMutationMap(
   for (const source of sourceRows) {
     if (
       !isRecord(source) ||
-      typeof source.path !== 'string' ||
+      !isStringValue(source.path) ||
       observed.has(source.path) ||
       !expected.has(source.path) ||
       expected.get(source.path) !== source.sha256 ||
@@ -1021,7 +1017,7 @@ export function assertGlobalMutationMap(
     const assignments: unknown[] = source.assignments;
 
     for (const assignment of assignments) {
-      if (!isRecord(assignment) || typeof assignment.partition !== 'string' || partitions.has(assignment.partition))
+      if (!isRecord(assignment) || !isStringValue(assignment.partition) || partitions.has(assignment.partition))
         throw new Error('Global mutant map assignment is malformed or duplicated.');
       partitions.add(assignment.partition);
 
@@ -1038,15 +1034,15 @@ export function assertGlobalMutationMap(
 
       if (
         assignment.status !== 'assertion-confirmed-killed' ||
-        typeof assignment.mutant_count !== 'number' ||
+        !isNumberValue(assignment.mutant_count) ||
         !Number.isSafeInteger(assignment.mutant_count) ||
         assignment.mutant_count < 1 ||
         !isRecord(assignment.map) ||
-        typeof assignment.map.file !== 'string' ||
+        !isStringValue(assignment.map.file) ||
         path.basename(assignment.map.file) !== assignment.map.file ||
-        typeof assignment.map.sha256 !== 'string' ||
+        !isStringValue(assignment.map.sha256) ||
         !/^[a-f0-9]{64}$/u.test(assignment.map.sha256) ||
-        typeof assignment.map.bytes !== 'number' ||
+        !isNumberValue(assignment.map.bytes) ||
         !Number.isSafeInteger(assignment.map.bytes) ||
         assignment.map.bytes < 1
       )

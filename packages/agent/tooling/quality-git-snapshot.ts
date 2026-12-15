@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.js';
 
 export const QUALITY_BASELINE_REF = 'b549951';
 export const QUALITY_BASELINE_COMMIT = 'b5499511e64b2165a8c97ae3d2b455b25b1ac5b6';
@@ -253,7 +254,7 @@ function hasPinnedBaseline(value: Record<string, unknown>): boolean {
 
 function hasPinnedBudget(value: Record<string, unknown>, expectedBudgetRef?: string): boolean {
   return (
-    typeof value.budgetRef === 'string' &&
+    isStringValue(value.budgetRef) &&
     /^[0-9a-f]{40}$/u.test(value.budgetRef) &&
     value.budgetCommit === value.budgetRef &&
     (expectedBudgetRef === undefined || value.budgetRef === expectedBudgetRef)
@@ -263,7 +264,7 @@ function hasPinnedBudget(value: Record<string, unknown>, expectedBudgetRef?: str
 function hasSnapshotArrays(value: Record<string, unknown>): boolean {
   return (
     Array.isArray(value.baselinePaths) &&
-    value.baselinePaths.every((item) => typeof item === 'string') &&
+    value.baselinePaths.every((item) => isStringValue(item)) &&
     Array.isArray(value.blobs)
   );
 }
@@ -280,21 +281,21 @@ function hasBlobKeys(value: unknown): value is Record<string, unknown> {
 
 function hasBlobMetadata(value: Record<string, unknown>): boolean {
   return (
-    typeof value.commit === 'string' &&
-    typeof value.path === 'string' &&
+    isStringValue(value.commit) &&
+    isStringValue(value.path) &&
     isSafePath(value.path) &&
     isMode(value.mode) &&
-    typeof value.oid === 'string' &&
+    isStringValue(value.oid) &&
     /^[0-9a-f]{40}$/u.test(value.oid) &&
-    typeof value.sha256 === 'string' &&
+    isStringValue(value.sha256) &&
     /^[0-9a-f]{64}$/u.test(value.sha256) &&
-    typeof value.bytes === 'string'
+    isStringValue(value.bytes)
   );
 }
 
 function belongsToPinnedCommit(value: Record<string, unknown>, snapshot: SnapshotInput): boolean {
   if (value.commit === QUALITY_BASELINE_COMMIT)
-    return typeof value.path === 'string' && value.path.startsWith('packages/agent/');
+    return isStringValue(value.path) && value.path.startsWith('packages/agent/');
 
   return value.commit === snapshot.budgetCommit && value.path === QUALITY_BUDGET_FILE;
 }

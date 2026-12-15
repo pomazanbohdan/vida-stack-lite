@@ -2,6 +2,7 @@ import path from 'node:path';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import type { PublishedFixtureIdentity } from './published-coverage-inputs.js';
 import { isRecord as isHistoricalRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 const historicalTests = [
   'tests/bun/host-state.test.mjs',
@@ -55,19 +56,19 @@ export function parseHistoricalReference(value: unknown, runId: string): Publish
     reference.failure_id !== 'b549951/mutation-inventory-gap-37' ||
     Object.keys(junit).sort().join(',') !== 'bytes,path,sha256' ||
     junit.path !== path.posix.join('coverage/bun-unified/runs', runId, 'processes/suite.junit.xml') ||
-    typeof junit.sha256 !== 'string' ||
+    !isStringValue(junit.sha256) ||
     !/^[0-9a-f]{64}$/u.test(junit.sha256) ||
-    typeof junit.bytes !== 'number' ||
+    !isNumberValue(junit.bytes) ||
     !Number.isSafeInteger(junit.bytes) ||
     Number(junit.bytes) < 1 ||
     Number(junit.bytes) > 4 * 1024 * 1024 ||
     Object.keys(inventory).sort().join(',') !== 'child_id,pid,process_file' ||
-    typeof inventory.process_file !== 'string' ||
+    !isStringValue(inventory.process_file) ||
     !new RegExp('^' + runId + '\\.bun-test\\.\\d+\\.[0-9a-f-]{36}\\.json$', 'u').test(inventory.process_file) ||
-    typeof inventory.pid !== 'number' ||
+    !isNumberValue(inventory.pid) ||
     !Number.isSafeInteger(inventory.pid) ||
     Number(inventory.pid) < 1 ||
-    typeof inventory.child_id !== 'number' ||
+    !isNumberValue(inventory.child_id) ||
     !Number.isSafeInteger(inventory.child_id) ||
     Number(inventory.child_id) < 1
   )
@@ -106,7 +107,7 @@ function counter(value: Record<string, unknown>, key: string): number {
 
   if (key === 'errors' && raw === undefined) return 0; // Pinned Bun omits a zero errors attribute.
 
-  if (typeof raw !== 'string' || !/^\d+$/u.test(raw) || !Number.isSafeInteger(Number(raw)))
+  if (!isStringValue(raw) || !/^\d+$/u.test(raw) || !Number.isSafeInteger(Number(raw)))
     throw new Error(`Historical JUnit ${key} counter is missing or invalid.`);
 
   return Number(raw);
@@ -122,7 +123,7 @@ function reconcile(value: Record<string, unknown>, totals: Totals): void {
 }
 
 function selectedFile(raw: unknown, fixtureRoot: string, selected: readonly string[]): string {
-  if (typeof raw !== 'string') throw new Error('Historical JUnit file binding is missing.');
+  if (!isStringValue(raw)) throw new Error('Historical JUnit file binding is missing.');
   const file = selected.find((file) => raw === file || raw === path.join(fixtureRoot, file));
 
   if (!file) throw new Error('Historical JUnit file is outside the exact selection.');
@@ -133,7 +134,7 @@ function selectedFile(raw: unknown, fixtureRoot: string, selected: readonly stri
 function caseOutcome(testcase: Record<string, unknown>, file: string, topLevel: boolean) {
   children(testcase, ['failure', 'skipped']);
 
-  if (typeof testcase['@_name'] !== 'string' || !testcase['@_name'])
+  if (!isStringValue(testcase['@_name']) || !testcase['@_name'])
     throw new Error('Historical JUnit testcase identity is missing.');
   const failureRows = testcase.failure === undefined ? [] : rows(testcase.failure, 'failures');
   const skipRows = testcase.skipped === undefined ? [] : rows(testcase.skipped, 'skips');
@@ -198,7 +199,7 @@ function suiteTotals(
     const child = record(raw, 'nested suite');
     const name = child['@_name'];
 
-    if (typeof name !== 'string' || !name || names.has(name))
+    if (!isStringValue(name) || !name || names.has(name))
       throw new Error('Historical JUnit nested suite identity is missing or duplicated.');
     names.add(name);
     const childTotals = suiteTotals(child, file, fixtureRoot, selected, [...ancestry, name], identities);

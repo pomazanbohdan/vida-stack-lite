@@ -5,6 +5,7 @@ import { readBoundedInput, sha256 } from './bun-coverage-evidence.ts';
 import { maintainedFuzzSelections } from './mutation-partitions.ts';
 import { coverageCaseSites, observeLabelledJUnit, readCoverageTestCases } from './coverage-test-cases.ts';
 import { observeJUnitCases } from './mutation-evidence.ts';
+import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 const protocol = 'VidaFuzzRun/v1';
 export const fuzzResultFile = 'fuzz-results.jsonl';
@@ -15,7 +16,7 @@ export function isFuzzRun(value: unknown): value is Record<string, unknown> {
 }
 
 function count(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  return isNumberValue(value) && Number.isSafeInteger(value) && value >= 0;
 }
 
 function propertyResults(bytes: Uint8Array | undefined) {
@@ -42,16 +43,16 @@ function propertyResults(bytes: Uint8Array | undefined) {
 
       if (
         !isRecord(row) ||
-        typeof row.seed !== 'number' ||
+        !isNumberValue(row.seed) ||
         !Number.isSafeInteger(row.seed) ||
         !count(row.runs) ||
         !count(row.skips) ||
         !count(row.shrinks) ||
         (row.requested !== null && (!count(row.requested) || row.requested < 1)) ||
-        typeof row.failed !== 'boolean' ||
-        typeof row.interrupted !== 'boolean' ||
-        typeof row.replay !== 'boolean' ||
-        (row.counterexample_path !== null && typeof row.counterexample_path !== 'string')
+        !isBooleanValue(row.failed) ||
+        !isBooleanValue(row.interrupted) ||
+        !isBooleanValue(row.replay) ||
+        (row.counterexample_path !== null && !isStringValue(row.counterexample_path))
       )
         throw new Error('Invalid fuzz property observation.');
       report.properties += 1;
@@ -88,7 +89,7 @@ export function fuzzTerminalReceipt(input: {
     outcome.run_id !== runId ||
     !isRecord(outcome.selection) ||
     outcome.selection.contour !== contour ||
-    (outcome.execution_complete !== null && typeof outcome.execution_complete !== 'boolean')
+    (outcome.execution_complete !== null && !isBooleanValue(outcome.execution_complete))
   )
     throw new Error('Fuzz operation differs from its captured selection.');
 
@@ -161,10 +162,10 @@ export function readRetainedFuzzRun(file: string, report: Record<string, unknown
   const { run_id: runId, contour } = report;
 
   if (
-    typeof runId !== 'string' ||
+    !isStringValue(runId) ||
     !/^[a-zA-Z0-9_-]+$/u.test(runId) ||
     path.basename(file) !== runId + '.fuzz.json' ||
-    typeof contour !== 'string'
+    !isStringValue(contour)
   )
     throw new Error('Invalid retained fuzz identity.');
   const plan = maintainedFuzzSelections().find((selection) => selection.contour === contour);

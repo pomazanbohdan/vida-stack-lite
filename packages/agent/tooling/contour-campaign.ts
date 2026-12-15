@@ -25,6 +25,7 @@ import {
   verifyQualityExecutionImage,
   type QualityExecutionImage,
 } from './quality-execution-image.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type Lane = 'coverage' | 'frozen-crap' | 'mutation';
 
@@ -360,7 +361,7 @@ function campaignNativeReport(stdout: string): string {
     if (!isRecord(value) || value.schema !== 'CandidateNativeMutationReportLocation/v1') continue;
 
     if (
-      typeof value.directory !== 'string' ||
+      !isStringValue(value.directory) ||
       !path.isAbsolute(value.directory) ||
       value.report !== 'native-partition-report.json'
     )
@@ -951,7 +952,7 @@ async function main(): Promise<void> {
 
               if (
                 isRecord(value) &&
-                typeof value.report === 'string' &&
+                isStringValue(value.report) &&
                 (lane === 'coverage'
                   ? value.schema === 'VidaBunFocusedCoverageDiagnosticLocation/v1'
                   : applicabilityNA

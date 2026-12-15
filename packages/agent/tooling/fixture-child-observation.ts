@@ -5,6 +5,7 @@ import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, stat
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { isRecord as record } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type ChildProcessApis = typeof import('node:child_process');
 
@@ -147,7 +148,7 @@ export function createFixtureChildObserver(actual: ChildApis, options: Options) 
 
     const row: ChildObservation = {
       id: children.length + 1,
-      command: typeof call[0] === 'string' ? call[0] : '',
+      command: isStringValue(call[0]) ? call[0] : '',
       argv: [],
       cwd: '',
       environment_sha256: '',
@@ -174,18 +175,18 @@ export function createFixtureChildObserver(actual: ChildApis, options: Options) 
       if (Array.isArray(call[1])) {
         const argv: unknown[] = call[1];
 
-        if (!argv.every((item): item is string => typeof item === 'string'))
+        if (!argv.every((item): item is string => isStringValue(item)))
           throw new Error('Unobservable child arguments.');
         row.argv = [...argv];
       }
 
       if (settings.shell) throw new Error('Shell execution is not a direct executable proof.');
 
-      if (settings.cwd !== undefined && typeof settings.cwd !== 'string') throw new Error('Unobservable child cwd.');
-      row.cwd = path.resolve(typeof settings.cwd === 'string' ? settings.cwd : process.cwd());
+      if (settings.cwd !== undefined && !isStringValue(settings.cwd)) throw new Error('Unobservable child cwd.');
+      row.cwd = path.resolve(isStringValue(settings.cwd) ? settings.cwd : process.cwd());
       const env = settings.env ?? process.env;
 
-      if (!record(env) || Object.values(env).some((value) => value !== undefined && typeof value !== 'string'))
+      if (!record(env) || Object.values(env).some((value) => value !== undefined && !isStringValue(value)))
         throw new Error('Unobservable child environment.');
       row.environment_sha256 = hash(
         JSON.stringify(
@@ -199,7 +200,7 @@ export function createFixtureChildObserver(actual: ChildApis, options: Options) 
       const executable =
         row.command.includes('/') || row.command.includes('\\')
           ? path.resolve(row.cwd, row.command)
-          : Bun.which(row.command, { cwd: row.cwd, PATH: typeof env.PATH === 'string' ? env.PATH : '' });
+          : Bun.which(row.command, { cwd: row.cwd, PATH: isStringValue(env.PATH) ? env.PATH : '' });
 
       if (!executable) throw new Error('Child executable was not resolved.');
       const identity = fileIdentity(executable);
@@ -257,7 +258,7 @@ export function createFixtureChildObserver(actual: ChildApis, options: Options) 
     if (value instanceof Uint8Array) {
       representation = 'returned-bytes';
       bytes = value;
-    } else if (typeof value === 'string' && (encoding === 'utf8' || encoding === 'utf-8')) {
+    } else if (isStringValue(value) && (encoding === 'utf8' || encoding === 'utf-8')) {
       representation = 'returned-text-utf8';
       bytes = Buffer.from(value, 'utf8');
     } else return emptyOutput();
@@ -365,8 +366,8 @@ export function createFixtureChildObserver(actual: ChildApis, options: Options) 
       if (event === 'error') context.row.error_observed = true;
 
       if (event === 'close') {
-        context.row.exit_code = typeof args[0] === 'number' ? args[0] : null;
-        context.row.signal = typeof args[1] === 'string' ? args[1] : null;
+        context.row.exit_code = isNumberValue(args[0]) ? args[0] : null;
+        context.row.signal = isStringValue(args[1]) ? args[1] : null;
         context.terminal();
       }
 
@@ -426,16 +427,15 @@ export function assertFixtureChildProof(value: unknown, expected: Options): void
   };
 
   const keys = (item: Record<string, unknown>, names: string) => Object.keys(item).sort().join(',') === names;
-  const digest = (item: unknown): item is string => typeof item === 'string' && /^[0-9a-f]{64}$/u.test(item);
+  const digest = (item: unknown): item is string => isStringValue(item) && /^[0-9a-f]{64}$/u.test(item);
 
-  const natural = (item: unknown): item is number =>
-    typeof item === 'number' && Number.isSafeInteger(item) && item >= 0;
+  const natural = (item: unknown): item is number => isNumberValue(item) && Number.isSafeInteger(item) && item >= 0;
 
   const absolute = (item: unknown): item is string =>
-    typeof item === 'string' && path.isAbsolute(item) && !item.includes('\0');
+    isStringValue(item) && path.isAbsolute(item) && !item.includes('\0');
 
   const stringArguments = (item: unknown): item is string[] =>
-    Array.isArray(item) && item.every((argument) => typeof argument === 'string' && !argument.includes('\0'));
+    Array.isArray(item) && item.every((argument) => isStringValue(argument) && !argument.includes('\0'));
 
   if (
     !record(value) ||
@@ -469,7 +469,7 @@ export function assertFixtureChildProof(value: unknown, expected: Options): void
         'argv,command,cwd,entrypoint,environment_sha256,error_observed,executable_path,executable_sha256,exit_code,id,inputs_stable,pid,signal,stderr,stdout,terminal_observed,termination_request',
       ) ||
       child.id !== index + 1 ||
-      typeof child.command !== 'string' ||
+      !isStringValue(child.command) ||
       !child.command ||
       !Array.isArray(child.argv) ||
       !stringArguments(child.argv) ||
@@ -498,7 +498,7 @@ export function assertFixtureChildProof(value: unknown, expected: Options): void
     )
       fail();
 
-    if (!record(child) || typeof child.pid !== 'number') return fail();
+    if (!record(child) || !isNumberValue(child.pid)) return fail();
     seenPids.add(child.pid);
     const entry = child.entrypoint;
 
@@ -520,7 +520,7 @@ export function assertFixtureChildProof(value: unknown, expected: Options): void
         output.available !== true ||
         output.truncated !== false ||
         !['returned-text-utf8', 'returned-bytes', 'emitted-bytes'].includes(
-          typeof output.representation === 'string' ? output.representation : '',
+          isStringValue(output.representation) ? output.representation : '',
         ) ||
         !natural(output.bytes) ||
         output.bytes > expected.maxOutputBytes ||

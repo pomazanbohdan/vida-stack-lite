@@ -18,6 +18,7 @@ import {
   scopedCrossRoleIdentityReuses,
   type ScopedCrossRoleIdentityReuse,
 } from './crap-gate.ts';
+import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type Digest = { path: string; sha256: string };
 
@@ -460,7 +461,7 @@ const compactSnapshotReaders = new Map([
 ]);
 
 function expandContourSnapshot(value: unknown): unknown {
-  if (!isRecord(value) || typeof value.schema !== 'string') return value;
+  if (!isRecord(value) || !isStringValue(value.schema)) return value;
 
   return compactSnapshotReaders.get(value.schema)?.(value) ?? value;
 }
@@ -478,7 +479,7 @@ function rows(value: unknown): Record<string, unknown>[] {
 }
 
 function text(value: unknown): string {
-  if (typeof value !== 'string' || !value) throw new Error('Contour report requires nonempty text.');
+  if (!isStringValue(value) || !value) throw new Error('Contour report requires nonempty text.');
 
   return value;
 }
@@ -490,20 +491,20 @@ function stringArray(value: unknown): string[] {
 }
 
 function number(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new Error('Invalid contour number.');
+  if (!isNumberValue(value) || !Number.isFinite(value) || value < 0) throw new Error('Invalid contour number.');
 
   return value;
 }
 
 function positiveInteger(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0)
+  if (!isNumberValue(value) || !Number.isSafeInteger(value) || value <= 0)
     throw new Error('Scoped CRAP proof rows are malformed.');
 
   return value;
 }
 
 function positiveFinite(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)
+  if (!isNumberValue(value) || !Number.isFinite(value) || value <= 0)
     throw new Error('Scoped CRAP measurements must be positive finite numbers.');
 
   return value;
@@ -685,7 +686,7 @@ export function nativeMutationAttempt(read: NativeMutationProjection, receipt: R
 }
 
 function selectedTests(contour: string, value: unknown, inputs: Digest[]) {
-  if (!Array.isArray(value) || !value.every((item: unknown): item is string => typeof item === 'string'))
+  if (!Array.isArray(value) || !value.every((item: unknown): item is string => isStringValue(item)))
     return { selected_tests: [], selection_complete: false };
   const selected = value;
 
@@ -809,9 +810,9 @@ function prelaunchRefusalAttempts(report: Record<string, unknown>, receipt: Rece
 
 export function contourStageInputOutcome(diagnostic: Record<string, unknown>): boolean {
   if (diagnostic.schema === 'VidaContourStageOutcome/v1')
-    return typeof diagnostic.commit_unchanged === 'boolean' && typeof diagnostic.clean_inputs === 'boolean';
+    return isBooleanValue(diagnostic.commit_unchanged) && isBooleanValue(diagnostic.clean_inputs);
 
-  if (diagnostic.schema !== 'VidaContourStageOutcome/v2' || typeof diagnostic.image_inputs_unchanged !== 'boolean')
+  if (diagnostic.schema !== 'VidaContourStageOutcome/v2' || !isBooleanValue(diagnostic.image_inputs_unchanged))
     return false;
 
   if (Object.hasOwn(diagnostic, 'commit_unchanged') || Object.hasOwn(diagnostic, 'clean_inputs')) return false;
@@ -824,7 +825,7 @@ function contourStageImageBinding(image: unknown, sourceCommit: unknown): boolea
     isRecord(image) &&
     image.schema === 'VidaQualityExecutionImage/v1' &&
     image.source_commit === sourceCommit &&
-    typeof image.manifest_sha256 === 'string' &&
+    isStringValue(image.manifest_sha256) &&
     /^[a-f0-9]{64}$/u.test(image.manifest_sha256)
   );
 }
@@ -845,9 +846,9 @@ function stageOutcomeAttempts(report: Record<string, unknown>, receipt: Receipt)
       diagnostic.publication !== status,
       !['coverage', 'frozen-crap', 'crap-applicability', 'mutation'].includes(stageLane),
       !['completed', 'failed', 'timeout', 'unknown', 'resource'].includes(process),
-      typeof diagnostic.capture_complete !== 'boolean',
-      typeof diagnostic.group_closed !== 'boolean',
-      typeof diagnostic.boot_unchanged !== 'boolean',
+      !isBooleanValue(diagnostic.capture_complete),
+      !isBooleanValue(diagnostic.group_closed),
+      !isBooleanValue(diagnostic.boot_unchanged),
     ].some(Boolean)
   )
     throw new Error('Stage publication outcome is malformed or successful.');
@@ -1099,7 +1100,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       status: accepted ? ('focused-diagnostic' as const) : ('unknown' as const),
     };
 
-    if (artifactSha256 && typeof report.manifest_sha256 === 'string' && /^[a-f0-9]{64}$/u.test(report.manifest_sha256))
+    if (artifactSha256 && isStringValue(report.manifest_sha256) && /^[a-f0-9]{64}$/u.test(report.manifest_sha256))
       Object.assign(coverageAttempt, {
         coverage_binding: { report_sha256: artifactSha256, manifest_sha256: report.manifest_sha256 },
       });
@@ -1204,7 +1205,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       ]) {
         const value = row[key];
 
-        if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)
+        if (!isNumberValue(value) || !Number.isFinite(value) || value <= 0)
           throw new Error('Scoped CRAP proof rows are malformed.');
       }
 
@@ -1213,7 +1214,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       for (const key of ['complexity', 'crap']) {
         const measured = row[key];
 
-        if (typeof measured !== 'number' || !Number.isFinite(measured) || measured <= 0)
+        if (!isNumberValue(measured) || !Number.isFinite(measured) || measured <= 0)
           throw new Error('Scoped CRAP measurements must be positive finite numbers.');
       }
 
@@ -1654,7 +1655,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         const confirmed = report.killed;
 
         if (
-          typeof confirmed !== 'number' ||
+          !isNumberValue(confirmed) ||
           !Number.isSafeInteger(confirmed) ||
           confirmed < 0 ||
           killed === null ||
@@ -1689,12 +1690,11 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
         contour,
         lane: 'mutation' as const,
         ...selectedTests(contour, binding[0]!.tests, common.tests),
-        selection_artifact:
-          typeof binding[0]!.test_selection_artifact === 'string'
-            ? binding[0]!.test_selection_artifact
-            : Array.isArray(binding[0]!.tests)
-              ? receipt.artifact
-              : null,
+        selection_artifact: isStringValue(binding[0]!.test_selection_artifact)
+          ? binding[0]!.test_selection_artifact
+          : Array.isArray(binding[0]!.tests)
+            ? receipt.artifact
+            : null,
         closure: inputClosure(digests(report.source_inputs), common.tests, common.tools, sources),
         sources,
         status: text(report.status),

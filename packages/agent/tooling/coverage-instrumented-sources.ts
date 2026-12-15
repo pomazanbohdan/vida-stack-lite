@@ -2,6 +2,7 @@ import { closeSync, fstatSync } from 'node:fs';
 import { openRootFileSync, readFileDescriptorBoundedSync } from '@openclaw/fs-safe/advanced';
 import path from 'node:path';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.js';
 
 export type InstrumentedSourceDigest = {
   path: string;
@@ -21,19 +22,19 @@ function isInstrumentedSourceEntry(value: unknown): value is InstrumentedSourceD
   return (
     isRecord(value) &&
     Object.keys(value).sort().join(',') === 'artifact_path,artifact_sha256,path,source_sha256' &&
-    typeof value.path === 'string' &&
+    isStringValue(value.path) &&
     canonicalSourcePath(value.path) &&
-    typeof value.source_sha256 === 'string' &&
+    isStringValue(value.source_sha256) &&
     /^[0-9a-f]{64}$/u.test(value.source_sha256) &&
-    typeof value.artifact_path === 'string' &&
+    isStringValue(value.artifact_path) &&
     canonicalSourcePath(value.artifact_path) &&
-    typeof value.artifact_sha256 === 'string' &&
+    isStringValue(value.artifact_sha256) &&
     /^[0-9a-f]{64}$/u.test(value.artifact_sha256)
   );
 }
 
 function canonicalSourcePath(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length === 0 || value.includes('\0') || value.includes('\\')) return false;
+  if (!isStringValue(value) || value.length === 0 || value.includes('\0') || value.includes('\\')) return false;
 
   if (value.startsWith('/') || /^[A-Za-z]:/u.test(value)) return false;
   const parts = value.split('/');
@@ -73,7 +74,7 @@ export function parseInstrumentedSourceDigests(
     if (
       entry.artifact_path !== expectedPath ||
       !canonicalSourcePath(entry.artifact_path) ||
-      typeof entry.artifact_sha256 !== 'string' ||
+      !isStringValue(entry.artifact_sha256) ||
       !/^[0-9a-f]{64}$/u.test(entry.artifact_sha256)
     )
       throw new Error('Coverage instrumented-source artifact identity is invalid.');

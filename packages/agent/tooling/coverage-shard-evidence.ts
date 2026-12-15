@@ -7,6 +7,7 @@ import { canonicalJson, sha256 } from './bun-coverage-evidence.ts';
 import type { InputDigest } from './bun-coverage-evidence.ts';
 import type { CoverageShardPlan } from './coverage-shard-plan.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 export type CoverageShardRunBinding = {
   schema: 'VidaBunCoverageRun/v3';
@@ -75,7 +76,7 @@ function parsedStringList(value: unknown): string[] | undefined {
   const result: string[] = [];
 
   for (const item of items) {
-    if (typeof item !== 'string') return undefined;
+    if (!isStringValue(item)) return undefined;
     result.push(item);
   }
 
@@ -103,7 +104,7 @@ export function decodeCoverageShardPlan(value: unknown): CoverageShardPlan | und
     if (
       !wave ||
       Object.keys(wave).sort().join(',') !== 'assignments,exclusive' ||
-      typeof wave.exclusive !== 'boolean' ||
+      !isBooleanValue(wave.exclusive) ||
       !assignmentRows
     )
       return undefined;
@@ -117,8 +118,8 @@ export function decodeCoverageShardPlan(value: unknown): CoverageShardPlan | und
       if (
         !assignment ||
         Object.keys(assignment).sort().join(',') !== 'selection_sha256,shard_id,shared_resources,tests' ||
-        typeof assignment.shard_id !== 'string' ||
-        typeof assignment.selection_sha256 !== 'string' ||
+        !isStringValue(assignment.shard_id) ||
+        !isStringValue(assignment.selection_sha256) ||
         !tests ||
         !sharedResources
       )
@@ -157,18 +158,18 @@ export function decodeCoverageShardInvocations(value: unknown): CoverageShardInv
     if (
       !row ||
       Object.keys(row).sort().join(',') !== 'argv,cwd,environment_sha256,output_paths,shard_id' ||
-      typeof row.shard_id !== 'string' ||
-      typeof row.cwd !== 'string' ||
-      typeof row.environment_sha256 !== 'string' ||
+      !isStringValue(row.shard_id) ||
+      !isStringValue(row.cwd) ||
+      !isStringValue(row.environment_sha256) ||
       !argv ||
       !paths ||
       Object.keys(paths).sort().join(',') !==
         'coverage_directory,junit_file,log_file,receipt_directory,temp_directory' ||
-      typeof paths.coverage_directory !== 'string' ||
-      typeof paths.junit_file !== 'string' ||
-      typeof paths.log_file !== 'string' ||
-      typeof paths.receipt_directory !== 'string' ||
-      typeof paths.temp_directory !== 'string'
+      !isStringValue(paths.coverage_directory) ||
+      !isStringValue(paths.junit_file) ||
+      !isStringValue(paths.log_file) ||
+      !isStringValue(paths.receipt_directory) ||
+      !isStringValue(paths.temp_directory)
     )
       return undefined;
     invocations.push({
@@ -225,14 +226,14 @@ function validateInvocationOutputs(invocations: readonly CoverageShardInvocation
   const physicalOwners = new Map<string, string>();
 
   for (const invocation of invocations) {
-    if (typeof invocation.output_paths !== 'object' || invocation.output_paths === null)
+    if (!isObjectValue(invocation.output_paths) || invocation.output_paths === null)
       failClaim('Coverage shard output paths are missing.');
     const expectedRoles = ['coverage_directory', 'junit_file', 'log_file', 'receipt_directory', 'temp_directory'];
     const paths = Object.entries(invocation.output_paths);
 
     if (
       JSON.stringify(paths.map(([role]) => role).sort()) !== JSON.stringify(expectedRoles) ||
-      paths.some(([, value]) => typeof value !== 'string')
+      paths.some(([, value]) => !isStringValue(value))
     )
       failClaim('Coverage shard output path set is malformed.');
 
@@ -252,7 +253,7 @@ function validateInvocationOutputs(invocations: readonly CoverageShardInvocation
         try {
           stat = lstatSync(current);
         } catch (error) {
-          if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 'ENOENT') throw error;
+          if (!isObjectValue(error) || error === null || !('code' in error) || error.code !== 'ENOENT') throw error;
           break;
         }
 
@@ -317,21 +318,21 @@ export function decodeCoverageShardProcessEvidence(value: unknown): CoverageShar
   if (
     !row ||
     row.schema !== 'VidaBunCoverageProcess/v2' ||
-    typeof row.run_id !== 'string' ||
-    typeof row.shard_id !== 'string' ||
-    typeof row.pid !== 'number' ||
+    !isStringValue(row.run_id) ||
+    !isStringValue(row.shard_id) ||
+    !isNumberValue(row.pid) ||
     !Number.isSafeInteger(row.pid) ||
-    typeof row.source_fingerprint !== 'string' ||
-    typeof row.test_fingerprint !== 'string' ||
-    typeof row.tool_fingerprint !== 'string' ||
-    typeof row.runtime_executable_sha256 !== 'string' ||
-    typeof row.assignment_plan_sha256 !== 'string' ||
+    !isStringValue(row.source_fingerprint) ||
+    !isStringValue(row.test_fingerprint) ||
+    !isStringValue(row.tool_fingerprint) ||
+    !isStringValue(row.runtime_executable_sha256) ||
+    !isStringValue(row.assignment_plan_sha256) ||
     !assignedTests ||
-    typeof row.shard_selection_sha256 !== 'string' ||
+    !isStringValue(row.shard_selection_sha256) ||
     !activeArgv ||
-    typeof row.cwd !== 'string' ||
-    typeof row.environment_sha256 !== 'string' ||
-    typeof row.output_paths_sha256 !== 'string' ||
+    !isStringValue(row.cwd) ||
+    !isStringValue(row.environment_sha256) ||
+    !isStringValue(row.output_paths_sha256) ||
     !coverage
   )
     return undefined;
@@ -386,7 +387,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 function isFileCoverageData(value: unknown): value is FileCoverageData {
   return (
     isRecord(value) &&
-    typeof value.path === 'string' &&
+    isStringValue(value.path) &&
     isRecord(value.statementMap) &&
     isRecord(value.fnMap) &&
     isRecord(value.branchMap) &&
@@ -403,7 +404,7 @@ function stringList(value: unknown, label: string): string[] {
   const result: string[] = [];
 
   for (const item of items) {
-    if (typeof item !== 'string') return failClaim(`Invalid ${label}.`);
+    if (!isStringValue(item)) return failClaim(`Invalid ${label}.`);
     result.push(item);
   }
 
@@ -427,8 +428,8 @@ function digestRows(value: unknown): InputDigest[] {
     if (
       !item ||
       Object.keys(item).sort().join(',') !== 'path,sha256' ||
-      typeof item.path !== 'string' ||
-      typeof item.sha256 !== 'string' ||
+      !isStringValue(item.path) ||
+      !isStringValue(item.sha256) ||
       !/^[0-9a-f]{64}$/u.test(item.sha256) ||
       seen.has(item.path)
     )
@@ -559,13 +560,13 @@ function validateCoverageShardPlanBinding(
 ): CoverageShardPlanBinding {
   if (
     run.schema !== 'VidaBunCoverageRun/v3' ||
-    typeof run.run_id !== 'string' ||
+    !isStringValue(run.run_id) ||
     !/^[0-9a-f-]{36}$/u.test(run.run_id) ||
     !/^[0-9a-f]{64}$/u.test(run.source_fingerprint) ||
     !/^[0-9a-f]{64}$/u.test(run.test_fingerprint) ||
     !/^[0-9a-f]{64}$/u.test(run.tool_fingerprint) ||
     !/^[0-9a-f]{64}$/u.test(run.runtime_executable_sha256) ||
-    typeof run.snapshot_directory !== 'string' ||
+    !isStringValue(run.snapshot_directory) ||
     !path.isAbsolute(run.snapshot_directory) ||
     !unknownArray(run.tests)
   )
@@ -608,7 +609,7 @@ function validateCoverageShardPlanBinding(
   for (const assignment of allAssignments) {
     if (
       !assignment ||
-      typeof assignment.shard_id !== 'string' ||
+      !isStringValue(assignment.shard_id) ||
       assignments.has(assignment.shard_id) ||
       assignment.tests.length === 0 ||
       !/^[0-9a-f]{64}$/u.test(assignment.selection_sha256)
@@ -665,7 +666,7 @@ function validateCoverageShardPlanBinding(
       !assignments.has(invocation.shard_id) ||
       invocations.has(invocation.shard_id) ||
       invocation.argv.length === 0 ||
-      typeof invocation.cwd !== 'string' ||
+      !isStringValue(invocation.cwd) ||
       invocation.cwd.length === 0 ||
       !/^[0-9a-f]{64}$/u.test(invocation.environment_sha256)
     )
@@ -773,7 +774,7 @@ export function validateCoverageShardEvidence(input: {
 
   if (
     run.schema !== 'VidaBunCoverageRun/v3' ||
-    typeof run.run_id !== 'string' ||
+    !isStringValue(run.run_id) ||
     !/^[0-9a-f-]{36}$/u.test(run.run_id) ||
     !/^[0-9a-f]{64}$/u.test(run.source_fingerprint) ||
     !/^[0-9a-f]{64}$/u.test(run.test_fingerprint) ||

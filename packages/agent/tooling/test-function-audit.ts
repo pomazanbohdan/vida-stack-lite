@@ -28,6 +28,7 @@ import { typescriptSyntaxPlugins } from './babel-syntax.js';
 import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.js';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.js';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 const nativeCaptureAccess =
   process.platform === 'linux' || process.platform === 'win32'
@@ -1838,7 +1839,7 @@ function regularResolutionFile(root: string, file: string, repository: string | 
       if (entry.isSymbolicLink() || (index === segments.length - 1 ? !entry.isFile() : !entry.isDirectory()))
         throw new Error('Resolution input must use regular files and directories without links.');
     } catch (error) {
-      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return false;
+      if (isObjectValue(error) && error !== null && 'code' in error && error.code === 'ENOENT') return false;
       throw error;
     }
   }
@@ -2447,30 +2448,30 @@ function isAuditMatrix(value: unknown): value is AuditMatrix {
     return false;
 
   return value.functions.every((entry: unknown) => {
-    if (!isRecord(entry) || typeof entry.identity !== 'string' || !Array.isArray(entry.cases)) return false;
+    if (!isRecord(entry) || !isStringValue(entry.identity) || !Array.isArray(entry.cases)) return false;
 
     if (
       entry.risk !== undefined &&
       (!isRecord(entry.risk) ||
         entry.risk.reviewed !== true ||
         !['P0', 'P1'].includes(String(entry.risk.priority)) ||
-        typeof entry.risk.rationale !== 'string')
+        !isStringValue(entry.risk.rationale))
     )
       return false;
 
     return entry.cases.every(
       (item) =>
         isRecord(item) &&
-        typeof item.file === 'string' &&
-        typeof item.name === 'string' &&
+        isStringValue(item.file) &&
+        isStringValue(item.name) &&
         isRecord(item.patterns) &&
-        Object.values(item.patterns).every((state: unknown) => typeof state === 'string'),
+        Object.values(item.patterns).every((state: unknown) => isStringValue(state)),
     );
   });
 }
 
 function isSha256(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
+  return isStringValue(value) && /^[a-f0-9]{64}$/u.test(value);
 }
 
 function loadMatrix(
@@ -2540,7 +2541,7 @@ function normalizeMatrix(
   file: string,
   diagnostics: Diagnostic[],
 ): CanonicalJsonValue | Record<string, unknown> {
-  if (!value || typeof value !== 'object' || !('schemaVersion' in value) || value.schemaVersion !== 2) return value;
+  if (!value || !isObjectValue(value) || !('schemaVersion' in value) || value.schemaVersion !== 2) return value;
   const normalized = normalizeProfile(value);
 
   if (normalized) return normalized;
@@ -2608,7 +2609,7 @@ function validMatrixFunction(
 ): boolean {
   return Boolean(
     entry &&
-    typeof entry.identity === 'string' &&
+    isStringValue(entry.identity) &&
     functionsById.has(entry.identity) &&
     !seen.has(entry.identity) &&
     entry.cases.length > 0,
@@ -3002,9 +3003,9 @@ function normalizeCliOptions(values: Record<string, string | boolean | undefined
     help: values.help === true,
   };
 
-  if (typeof values.source === 'string') Object.assign(cliOptions, { source: values.source });
+  if (isStringValue(values.source)) Object.assign(cliOptions, { source: values.source });
 
-  if (typeof values.matrix === 'string') Object.assign(cliOptions, { matrix: values.matrix });
+  if (isStringValue(values.matrix)) Object.assign(cliOptions, { matrix: values.matrix });
   Object.assign(cliOptions, { format });
 
   if (queue) Object.assign(cliOptions, { queue });

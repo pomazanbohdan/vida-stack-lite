@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { assertFixtureChildProof } from './fixture-child-observation.js';
 import { isRecord as fixtureRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 export type PublishedFixtureIdentity = {
   readonly schema: 'PublishedCoverageFixture/v1';
@@ -39,14 +40,14 @@ export function parsePublishedFixtureIdentity(value: unknown): PublishedFixtureI
     if (
       !fixtureRecord(entry) ||
       Object.keys(entry).sort().join(',') !== 'blob_oid,mode,path,sha256' ||
-      typeof entry.path !== 'string' ||
+      !isStringValue(entry.path) ||
       !fixturePath(entry.path) ||
       paths.has(entry.path) ||
-      typeof entry.mode !== 'string' ||
+      !isStringValue(entry.mode) ||
       !['100644', '100755'].includes(entry.mode) ||
-      typeof entry.blob_oid !== 'string' ||
+      !isStringValue(entry.blob_oid) ||
       !/^[0-9a-f]{40}$/u.test(entry.blob_oid) ||
-      typeof entry.sha256 !== 'string' ||
+      !isStringValue(entry.sha256) ||
       !/^[0-9a-f]{64}$/u.test(entry.sha256)
     )
       throw new Error('Published fixture input identity is invalid.');
@@ -94,9 +95,9 @@ export function assertPublishedFixtureProcess(
       !fixtureRecord(entry) ||
       Object.keys(entry).sort().join(',') !== 'path,root_id,sha256' ||
       entry.root_id !== 'published_fixture' ||
-      typeof entry.path !== 'string' ||
+      !isStringValue(entry.path) ||
       seen.has(entry.path) ||
-      typeof entry.sha256 !== 'string' ||
+      !isStringValue(entry.sha256) ||
       !inputDigests.has(entry.path) ||
       inputDigests.get(entry.path) !== entry.sha256
     )
@@ -140,8 +141,8 @@ export function assertPublishedFixtureChildren(
   });
 
   if (
-    typeof receipt.run_id !== 'string' ||
-    typeof receipt.pid !== 'number' ||
+    !isStringValue(receipt.run_id) ||
+    !isNumberValue(receipt.pid) ||
     !Number.isSafeInteger(receipt.pid) ||
     receipt.pid < 1
   )

@@ -21,6 +21,7 @@ import {
   publishedFixtureIdentity,
 } from './published-coverage-inputs.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 export type InputDigest = { path: string; sha256: string };
 
@@ -210,7 +211,7 @@ export function testSelectionFingerprint(
 
 export function coverageEnvironmentSha256(environment: NodeJS.ProcessEnv): string {
   const values = Object.fromEntries(
-    Object.entries(environment).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+    Object.entries(environment).filter((entry): entry is [string, string] => isStringValue(entry[1])),
   );
 
   if (values.NODE_ENV === undefined) values.NODE_ENV = 'test';
@@ -227,7 +228,7 @@ export function coverageReviewEnvironmentSha256(environment: NodeJS.ProcessEnv, 
   const raw = environment.VIDA_COVERAGE_REVIEW_CLOCK_POLICY;
   const exact = () => coverageEnvironmentSha256(environment);
 
-  if (typeof raw !== 'string' || raw.length > 4096) return exact();
+  if (!isStringValue(raw) || raw.length > 4096) return exact();
   let policy: unknown;
 
   try {
@@ -253,7 +254,7 @@ export function coverageReviewEnvironmentSha256(environment: NodeJS.ProcessEnv, 
   if (Object.keys(policy).sort().join(',') !== keys.join(',')) return exact();
 
   const decimal = (value: unknown): value is string =>
-    typeof value === 'string' && /^\d+$/u.test(value) && Number.isSafeInteger(Number(value));
+    isStringValue(value) && /^\d+$/u.test(value) && Number.isSafeInteger(Number(value));
 
   const ceilingKeys = ['ancestor_duration_ms', 'ancestor_expiry_ms', 'original_duration_ms', 'original_expiry_ms'];
 
@@ -275,12 +276,12 @@ export function coverageReviewEnvironmentSha256(environment: NodeJS.ProcessEnv, 
     reportReserve = ownValue(policy, 'report_reserve_ms');
 
   if (
-    typeof maximum !== 'number' ||
+    !isNumberValue(maximum) ||
     !Number.isSafeInteger(maximum) ||
     maximum <= 0 ||
     maximum > 300000 ||
     reportReserve !== 30000 ||
-    typeof issuedAt !== 'number' ||
+    !isNumberValue(issuedAt) ||
     !Number.isSafeInteger(issuedAt) ||
     issuedAt < 0
   )
@@ -445,7 +446,7 @@ export function canonicalCapturedModulePath(packageRoot: string, absolutePath: s
 
 function requireCapturedInputPath(logicalPath: string): void {
   if (
-    typeof logicalPath !== 'string' ||
+    !isStringValue(logicalPath) ||
     logicalPath.length === 0 ||
     logicalPath.includes('\\') ||
     logicalPath.includes('\0') ||
@@ -504,7 +505,7 @@ export function capturedModuleRequestPath(request: string, capturedPaths: Readon
 }
 
 export function isExternalModulePath(value: unknown): boolean {
-  if (typeof value !== 'string' || value.length === 0) return false;
+  if (!isStringValue(value) || value.length === 0) return false;
 
   if (path.posix.isAbsolute(value) || path.win32.isAbsolute(value) || /[\\\0]/u.test(value)) return false;
   const parts = value.split('/');
@@ -518,7 +519,7 @@ export function canonicalTestSelection(value: unknown): string | null {
   function sortKeys(item: unknown): unknown {
     if (Array.isArray(item)) return item.map(sortKeys);
 
-    if (typeof item !== 'object' || item === null) return item;
+    if (!isObjectValue(item) || item === null) return item;
 
     return Object.fromEntries(
       Object.entries(item)
@@ -527,7 +528,7 @@ export function canonicalTestSelection(value: unknown): string | null {
     );
   }
 
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  if (!isObjectValue(value) || value === null || Array.isArray(value)) return null;
 
   return JSON.stringify(sortKeys(value)) ?? null;
 }
@@ -586,14 +587,14 @@ function publishedGit(root: string, args: string[], options: { input?: string; m
 function publishedManifest(bytes: Buffer): Record<string, unknown> {
   const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
+  if (!isObjectValue(value) || value === null || Array.isArray(value))
     throw new Error('Published baseline package manifest is malformed.');
 
   const scripts = 'scripts' in value && isRecord(value.scripts) ? value.scripts : undefined;
 
   const command = scripts && 'test:coverage:pinned' in scripts ? scripts['test:coverage:pinned'] : undefined;
 
-  if (typeof command !== 'string' || !/(?:^|&&)\s*bun tooling\/run-bun-native-coverage\.mjs(?:\s|$)/u.test(command))
+  if (!isStringValue(command) || !/(?:^|&&)\s*bun tooling\/run-bun-native-coverage\.mjs(?:\s|$)/u.test(command))
     throw new Error('Published baseline coverage command does not declare the Bun native runner.');
 
   return Object.fromEntries(Object.entries(value));
@@ -683,7 +684,7 @@ function capturePublishedBaselineContract(root: string): PublishedContract {
 
   const manifest = publishedManifest(requiredPublishedBytes(bytes, 'package.json'));
 
-  if (!Array.isArray(manifest.files) || !manifest.files.every((file): file is string => typeof file === 'string'))
+  if (!Array.isArray(manifest.files) || !manifest.files.every((file): file is string => isStringValue(file)))
     throw new Error('Published package source inventory is invalid.');
 
   const tests = publishedTestPaths(
@@ -890,7 +891,7 @@ function coverageMapEntries(value: unknown, accepts: (entry: unknown) => boolean
 }
 
 function isCoverageCount(value: unknown): boolean {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  return isNumberValue(value) && Number.isSafeInteger(value) && value >= 0;
 }
 
 function isCountMap(value: unknown): boolean {
@@ -904,7 +905,7 @@ function isBranchCountMap(value: unknown): boolean {
 function isFileCoverageData(value: unknown): value is FileCoverageData {
   return (
     isCoverageRecord(value) &&
-    typeof ownValue(value, 'path') === 'string' &&
+    isStringValue(ownValue(value, 'path')) &&
     isCoverageRecord(ownValue(value, 'statementMap')) &&
     isCoverageRecord(ownValue(value, 'fnMap')) &&
     isCoverageRecord(ownValue(value, 'branchMap')) &&
@@ -927,7 +928,7 @@ function parseInstrumentedSourceResult(value: unknown): InstrumentedSourceResult
   const code = isCoverageRecord(value) ? ownValue(value, 'code') : undefined;
   const fileCoverage = isCoverageRecord(value) ? ownValue(value, 'fileCoverage') : undefined;
 
-  if (typeof code !== 'string' || !isFileCoverageData(fileCoverage))
+  if (!isStringValue(code) || !isFileCoverageData(fileCoverage))
     throw new Error('Source instrumentation returned an invalid result.');
 
   return { code, fileCoverage };
@@ -941,7 +942,7 @@ export function instrumentSource(
   const implementation: unknown = require('./source-instrumentation.ts');
 
   const instrument: unknown =
-    implementation !== null && typeof implementation === 'object' && 'instrumentSource' in implementation
+    implementation !== null && isObjectValue(implementation) && 'instrumentSource' in implementation
       ? implementation.instrumentSource
       : undefined;
 
@@ -990,10 +991,7 @@ export function readBoundedInput(
     const errorValue: unknown = opened.error;
 
     const code =
-      typeof errorValue === 'object' &&
-      errorValue !== null &&
-      'code' in errorValue &&
-      typeof errorValue.code === 'string'
+      isObjectValue(errorValue) && errorValue !== null && 'code' in errorValue && isStringValue(errorValue.code)
         ? errorValue.code
         : undefined;
 
@@ -1063,7 +1061,7 @@ function checkedFocusedDiagnosticSelection(
   sources: readonly string[],
   supportedTests: readonly string[],
 ): TestSelection {
-  if (typeof selection.contour !== 'string' || !selection.contour.trim())
+  if (!isStringValue(selection.contour) || !selection.contour.trim())
     throw new Error('Focused diagnostic contour must be non-empty.');
 
   for (const [label, paths, inventoryName, inventory] of [
@@ -1273,7 +1271,7 @@ export async function readQualityInputs(
 
   const selected = [...new Set(declared)]
     .map((file) => {
-      if (typeof file !== 'string') throw new Error('Captured module path must be a string.');
+      if (!isStringValue(file)) throw new Error('Captured module path must be a string.');
       requireCapturedInputPath(file);
 
       return {
@@ -1599,7 +1597,7 @@ function reachableSdkBuilderToolPaths(
 
 function isSafeProjectionPath(value: unknown): value is string {
   return (
-    typeof value === 'string' &&
+    isStringValue(value) &&
     value.length > 0 &&
     !value.includes('\\') &&
     !value.includes('\0') &&
@@ -1610,7 +1608,7 @@ function isSafeProjectionPath(value: unknown): value is string {
 }
 
 function checkedFinalQualityProjectionInputs(value: unknown): FinalQualityProjectionInputs {
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
+  if (!isObjectValue(value) || value === null || Array.isArray(value))
     throw new Error('Final quality projections must be a named object.');
   const names = Object.keys(value).sort();
 
@@ -1651,8 +1649,8 @@ async function captureQualityInputBase(
   semanticToolInputs: readonly string[] = [],
   prepareSdkInputs?: SdkInputPreparation,
 ): Promise<QualityInputCapture> {
-  const focused = typeof selection === 'string' ? undefined : selection;
-  const selectionMode = typeof selection === 'string' ? selection : 'current';
+  const focused = isStringValue(selection) ? undefined : selection;
+  const selectionMode = isStringValue(selection) ? selection : 'current';
   walkedPathCount = 0;
   const inventory = maintainedSourceInventory(root);
   const maintainedSources = inventory.mutationSources;
@@ -2020,15 +2018,15 @@ export function sdkFormationInputDigestsFromQualityCapture(inputs: CoverageInput
 
 /** Restore SDK ownership from image bytes and require the existing formation receipt to match exactly. */
 function checkedSdkImageRow(row: unknown): InputDigest {
-  if (typeof row !== 'object' || row === null || Array.isArray(row))
+  if (!isObjectValue(row) || row === null || Array.isArray(row))
     throw new Error('SDK formation input rows are malformed.');
 
   if (!('path' in row) || !('sha256' in row)) throw new Error('SDK formation input rows are malformed.');
 
   if (
-    typeof row.path !== 'string' ||
+    !isStringValue(row.path) ||
     !isSafeProjectionPath(row.path) ||
-    typeof row.sha256 !== 'string' ||
+    !isStringValue(row.sha256) ||
     !/^[a-f0-9]{64}$/u.test(row.sha256)
   )
     throw new Error('SDK formation input rows are malformed.');
@@ -2154,7 +2152,7 @@ export async function qualityInputs(
   return projectQualityInputCapture(
     capture,
     additionalToolInputs,
-    typeof selectionMode === 'string' ? selectionMode : 'current',
+    isStringValue(selectionMode) ? selectionMode : 'current',
   );
 }
 
@@ -2165,7 +2163,7 @@ function checkedImageProjection(
 ): CoverageInputs {
   const declared = inputs.test_selection;
 
-  if (typeof selection === 'string' || declared.mode !== 'focused-diagnostic')
+  if (isStringValue(selection) || declared.mode !== 'focused-diagnostic')
     throw new Error('Focused execution image cannot establish full or historical input coverage.');
 
   if (

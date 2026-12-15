@@ -7,6 +7,7 @@ import { observedCoverageProducerExit } from './coverage-run-outcome.ts';
 import type { MutationJUnitCase } from './mutation-evidence.ts';
 import type { CoverageProducerOutcome } from './run-bun-coverage.ts';
 import type { TestRegistrationSite } from './test-function-audit.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type CaseLocation = Omit<TestRegistrationSite, 'title_start' | 'title_end'> & { id: number };
 
@@ -149,11 +150,11 @@ export function observeLabelledJUnit(
 }
 
 function sha256(value: unknown): value is string {
-  return typeof value === 'string' && /^[0-9a-f]{64}$/u.test(value);
+  return isStringValue(value) && /^[0-9a-f]{64}$/u.test(value);
 }
 
 function relativePath(value: unknown): value is string {
-  return typeof value === 'string' && path.posix.normalize(value) === value && !/^[/.]|[\\:\0]/u.test(value);
+  return isStringValue(value) && path.posix.normalize(value) === value && !/^[/.]|[\\:\0]/u.test(value);
 }
 
 function digest(value: unknown): value is InputDigest & Record<string, unknown> {
@@ -161,7 +162,7 @@ function digest(value: unknown): value is InputDigest & Record<string, unknown> 
 }
 
 function natural(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  return isNumberValue(value) && Number.isSafeInteger(value) && value >= 0;
 }
 
 function unknownArray(value: unknown): value is unknown[] {
@@ -258,9 +259,9 @@ export function readCoverageTestCases(
     const site = observed.site;
 
     if (
-      typeof testFile !== 'string' ||
+      !isStringValue(testFile) ||
       !files.has(testFile) ||
-      typeof name !== 'string' ||
+      !isStringValue(name) ||
       !mutationOutcome(outcome) ||
       !caseSite(site, testFile, sites)
     )

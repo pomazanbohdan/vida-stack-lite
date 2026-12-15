@@ -36,6 +36,7 @@ import {
   type NativeMutationValidationContext,
   type NativeMutationBatchResult,
 } from './mutation-map.ts';
+import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type CandidateNativeMutationReport = {
   schema: 'CandidateNativeMutationReport/v1';
@@ -97,7 +98,7 @@ const artifactRefSchema = z
   .strict();
 
 const stringArray = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
+  Array.isArray(value) && value.every((item: unknown) => isStringValue(item));
 
 function isSha256(value: unknown): value is string {
   return sha256Schema.safeParse(value).success;
@@ -751,7 +752,7 @@ export async function readNativeMutationPartitionProof(input: {
   if (
     context.hook_files.some(
       (file) =>
-        typeof file !== 'string' ||
+        !isStringValue(file) ||
         file.includes('\\') ||
         file.startsWith('./') ||
         file.split('/').includes('..') ||
@@ -964,20 +965,19 @@ export async function readNativeMutationPartitionProof(input: {
       if (
         value.schema !== 'MutationBatchPilotResult/v2' ||
         !Array.isArray(value.results) ||
-        typeof value.index !== 'number' ||
+        !isNumberValue(value.index) ||
         !Number.isSafeInteger(value.index) ||
-        typeof value.elapsed_ms !== 'number' ||
+        !isNumberValue(value.elapsed_ms) ||
         !Number.isFinite(value.elapsed_ms) ||
         value.elapsed_ms < 0 ||
-        typeof value.complete !== 'boolean' ||
-        typeof value.interrupted !== 'boolean' ||
-        typeof value.budget_exhausted !== 'boolean' ||
+        !isBooleanValue(value.complete) ||
+        !isBooleanValue(value.interrupted) ||
+        !isBooleanValue(value.budget_exhausted) ||
         !(
           value.resource_blocked === null ||
           (isObject(value.resource_blocked) &&
-            typeof value.resource_blocked.observed_path === 'string' &&
-            (value.resource_blocked.available_bytes === null ||
-              typeof value.resource_blocked.available_bytes === 'string'))
+            isStringValue(value.resource_blocked.observed_path) &&
+            (value.resource_blocked.available_bytes === null || isStringValue(value.resource_blocked.available_bytes)))
         ) ||
         !isSha256(value.universe_sha256)
       )
@@ -989,7 +989,7 @@ export async function readNativeMutationPartitionProof(input: {
           !isObject(result) ||
           !exactKeys(result, ['identity', 'local_id', 'status']) ||
           !isSha256(result.identity) ||
-          typeof result.local_id !== 'string' ||
+          !isStringValue(result.local_id) ||
           (result.status !== 'killed' && result.status !== 'survived' && result.status !== 'unknown')
         )
           throw new Error('Native mutation batch result structure is malformed.');

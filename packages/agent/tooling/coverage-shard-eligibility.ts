@@ -3,6 +3,7 @@ import type { InputDigest } from './bun-coverage-evidence.ts';
 import { planCoverageShards } from './coverage-shard-plan.ts';
 import type { CoverageShardPlan, ReviewedTestResource } from './coverage-shard-plan.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isBooleanValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 export type CoverageReviewScope = {
   source_fingerprint: string;
@@ -61,13 +62,11 @@ function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boo
 }
 
 function validDigest(value: unknown): string | undefined {
-  return typeof value === 'string' && digestPattern.test(value) ? value : undefined;
+  return isStringValue(value) && digestPattern.test(value) ? value : undefined;
 }
 
 function boundedText(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length > 0 && value.length <= 128 && value.trim() === value
-    ? value
-    : undefined;
+  return isStringValue(value) && value.length > 0 && value.length <= 128 && value.trim() === value ? value : undefined;
 }
 
 function decodeScope(value: unknown): CoverageReviewScope | undefined {
@@ -126,16 +125,16 @@ function decodeReviews(value: unknown): ReviewedTestResource[] | undefined {
     const resourceIds: string[] = [];
 
     for (const resource of resources) {
-      if (typeof resource !== 'string') return undefined;
+      if (!isStringValue(resource)) return undefined;
       resourceIds.push(resource);
     }
 
     if (
-      typeof entry.test_file !== 'string' ||
-      typeof entry.test_sha256 !== 'string' ||
-      typeof entry.review_scope_sha256 !== 'string' ||
-      typeof entry.exclusive_run !== 'boolean' ||
-      typeof entry.reviewer_ref !== 'string'
+      !isStringValue(entry.test_file) ||
+      !isStringValue(entry.test_sha256) ||
+      !isStringValue(entry.review_scope_sha256) ||
+      !isBooleanValue(entry.exclusive_run) ||
+      !isStringValue(entry.reviewer_ref)
     )
       return undefined;
     reviews.push({
@@ -180,7 +179,7 @@ function decodeEnvelope(value: unknown): CoverageShardEligibilityEnvelope | unde
     return undefined;
   const scope = decodeScope(value.scope);
 
-  if (!scope || typeof value.review_scope_sha256 !== 'string' || !digestPattern.test(value.review_scope_sha256))
+  if (!scope || !isStringValue(value.review_scope_sha256) || !digestPattern.test(value.review_scope_sha256))
     return undefined;
   const reviews = decodeReviews(value.reviews);
 

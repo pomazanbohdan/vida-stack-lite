@@ -56,6 +56,7 @@ import type {
   ProcessCustody,
 } from './mutation-evidence.ts';
 import { isRecord as record } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const strykerPartitionDeadlineMs = mutationLimits.partitionMs;
@@ -141,7 +142,7 @@ type SourceIssue = { partition: string; source: string };
 type UnknownMutant = { partition: string; mutant_id: string | null; reason: string };
 
 function mutationRecord(value: unknown): value is MutationRecord {
-  if (!record(value) || typeof value.id !== 'string') return false;
+  if (!record(value) || !isStringValue(value.id)) return false;
 
   switch (value.status) {
     case 'Killed':
@@ -160,10 +161,7 @@ function mutationRecord(value: unknown): value is MutationRecord {
 
 function mutationFileReport(value: unknown): value is MutationFileReport {
   return (
-    record(value) &&
-    typeof value.source === 'string' &&
-    Array.isArray(value.mutants) &&
-    value.mutants.every(mutationRecord)
+    record(value) && isStringValue(value.source) && Array.isArray(value.mutants) && value.mutants.every(mutationRecord)
   );
 }
 
@@ -973,7 +971,7 @@ async function runMutationGate(): Promise<void> {
       for (const [source, value] of reportedPartitionSources) {
         const expected = inputs.sources.find((entry) => entry.path === source);
 
-        if (!expected || typeof value.source !== 'string' || sha256(value.source) !== expected.sha256)
+        if (!expected || !isStringValue(value.source) || sha256(value.source) !== expected.sha256)
           sourceMismatches.push({ partition: name, source });
       }
 
@@ -988,7 +986,7 @@ async function runMutationGate(): Promise<void> {
           if (mutant.status === 'NoCoverage') {
             confirmation = 'NoCoverage';
             confirmationReason = 'Stryker did not execute tests for this mutant.';
-          } else if (typeof mutant.id === 'string' && ['Killed', 'Survived'].includes(mutant.status)) {
+          } else if (isStringValue(mutant.id) && ['Killed', 'Survived'].includes(mutant.status)) {
             const sourceBinding = sourceBindings.get(name);
             const context = contexts.get(name);
             const baseline = baselineChecks.get(name);

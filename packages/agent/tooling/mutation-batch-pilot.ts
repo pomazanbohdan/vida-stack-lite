@@ -43,6 +43,7 @@ import {
 } from './mutation-partitions.ts';
 import { completeOwnedCleanup } from './owned-cleanup-completion.ts';
 import { publishNativeMutationOutput } from './native-mutation-output.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.js';
 
 export { selectMutationBatchPilot };
 
@@ -156,8 +157,7 @@ export async function collectIsolatedNativeMutationBatch(
     identities.length !== ids.length ||
     [identities, ids].some(
       (values) =>
-        values.some((value) => typeof value !== 'string' || value.length === 0) ||
-        new Set(values).size !== values.length,
+        values.some((value) => !isStringValue(value) || value.length === 0) || new Set(values).size !== values.length,
     )
   )
     throw new Error('Isolated native batch requires unique paired identities and IDs.');

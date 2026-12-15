@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { dlopen, FFIType, ptr } from 'bun:ffi';
 import type { ProcessCustody } from './mutation-evidence.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.js';
 
 export type WindowsJobEvidence = {
   schema: 'VidaWindowsJobObservation/v1';
@@ -720,7 +721,7 @@ export async function spawnWindowsOwnedProcess(
         return null;
       },
       kill(signal?: NodeJS.Signals | number) {
-        group.signal(typeof signal === 'string' ? signal : 'SIGTERM');
+        group.signal(isStringValue(signal) ? signal : 'SIGTERM');
       },
       unref() {
         group.unref();

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-15 errors=6034",
+  "generatedFrom": "oxlint json 2026-12-15 errors=5450",
   "entries": {
     "bin/bun.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 9
@@ -3677,18 +3677,6 @@
     "tests/zombies.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "tooling/build-package.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 3
-    },
-    "tooling/build-package.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 2
-    },
-    "tooling/build-package.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
-      "count": 1
-    },
-    "tooling/build-standalone.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 3
-    },
     "tooling/build-standalone.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
@@ -3696,15 +3684,6 @@
       "count": 7
     },
     "tooling/bun-coverage-evidence.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 24
-    },
-    "tooling/bun-coverage-evidence.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 4
-    },
-    "tooling/bun-coverage-evidence.ts|anti-slop(no-runtime-typeof)|84af89856037": {
-      "count": 1
-    },
-    "tooling/bun-coverage-evidence.ts|anti-slop(no-runtime-typeof)|cc436000be5c": {
       "count": 1
     },
     "tooling/bun-coverage-evidence.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
@@ -3716,20 +3695,8 @@
     "tooling/bun-coverage-evidence.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 2
     },
-    "tooling/bun-coverage-preload.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 7
-    },
-    "tooling/bun-coverage-preload.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 16
-    },
     "tooling/bun-coverage-preload.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
-    },
-    "tooling/bun-coverage-report-validator.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
-    },
-    "tooling/bun-coverage-report-validator.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 21
     },
     "tooling/bun-coverage-report-validator.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 14
@@ -3740,41 +3707,17 @@
     "tooling/captured-json-module.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "tooling/clean.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
-    },
     "tooling/clean.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
-    "tooling/contour-campaign.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 2
-    },
     "tooling/contour-campaign.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 7
-    },
-    "tooling/contour-progress-cli.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 4
-    },
-    "tooling/contour-progress-cli.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 4
-    },
-    "tooling/contour-progress-cli.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
-      "count": 1
     },
     "tooling/contour-progress-cli.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 9
     },
     "tooling/contour-progress-cli.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
-    },
-    "tooling/contour-progress.ts|anti-slop(no-runtime-typeof)|1c0e13ab35ee": {
-      "count": 1
-    },
-    "tooling/contour-progress.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 8
-    },
-    "tooling/contour-progress.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 9
     },
     "tooling/contour-progress.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 19
@@ -3785,49 +3728,22 @@
     "tooling/contour-progress.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 9
     },
-    "tooling/contour-stage.ts|anti-slop(no-runtime-typeof)|1390506330c5": {
-      "count": 1
-    },
-    "tooling/contour-stage.ts|anti-slop(no-runtime-typeof)|60a8cd3def59": {
-      "count": 1
-    },
-    "tooling/contour-stage.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 3
-    },
-    "tooling/contour-stage.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 5
-    },
-    "tooling/contour-stage.ts|anti-slop(no-runtime-typeof)|8f83f95a9bb6": {
-      "count": 1
-    },
-    "tooling/contour-stage.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
-      "count": 1
-    },
     "tooling/contour-stage.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 5
     },
     "tooling/contour-stage.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 4
     },
-    "tooling/coverage-cli-prepared-inputs.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
-      "count": 4
+    "tooling/coverage-cli-child-boundary.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
     },
     "tooling/coverage-cli-prepared-inputs.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 11
-    },
-    "tooling/coverage-cli-prepared-inputs.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 2
+      "count": 4
     },
     "tooling/coverage-cli-prepared-inputs.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 12
     },
     "tooling/coverage-cli-prepared-inputs.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 4
-    },
-    "tooling/coverage-cli-sql-join.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 6
-    },
-    "tooling/coverage-cli-sql-join.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
       "count": 4
     },
     "tooling/coverage-cli-sql-join.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
@@ -3854,20 +3770,8 @@
     "tooling/coverage-cli-sqlite.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "tooling/coverage-consumer-binding.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 5
-    },
-    "tooling/coverage-consumer-binding.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 2
-    },
-    "tooling/coverage-consumer-binding.ts|anti-slop(no-runtime-typeof)|a23954658552": {
-      "count": 1
-    },
     "tooling/coverage-consumer-binding.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
-    },
-    "tooling/coverage-counters.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
     },
     "tooling/coverage-counters.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 4
@@ -3875,20 +3779,8 @@
     "tooling/coverage-counters.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 3
     },
-    "tooling/coverage-instrumented-sources.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
-    },
-    "tooling/coverage-instrumented-sources.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 5
-    },
     "tooling/coverage-instrumented-sources.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
-    },
-    "tooling/coverage-math.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
-    },
-    "tooling/coverage-math.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 6
     },
     "tooling/coverage-math.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 3
@@ -3896,23 +3788,11 @@
     "tooling/coverage-math.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
       "count": 4
     },
-    "tooling/coverage-run-lock.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
-    },
     "tooling/coverage-run-outcome.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 6
-    },
-    "tooling/coverage-run-outcome.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 1
+      "count": 3
     },
     "tooling/coverage-run-outcome.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 3
-    },
-    "tooling/coverage-shard-eligibility.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 3
-    },
-    "tooling/coverage-shard-eligibility.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 6
     },
     "tooling/coverage-shard-eligibility.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 6
@@ -3920,29 +3800,14 @@
     "tooling/coverage-shard-eligibility.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "tooling/coverage-shard-evidence.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 4
-    },
-    "tooling/coverage-shard-evidence.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 32
-    },
     "tooling/coverage-shard-evidence.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 8
     },
     "tooling/coverage-shard-evidence.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 3
     },
-    "tooling/coverage-shard-plan.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 5
-    },
-    "tooling/coverage-shard-plan.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 2
-    },
     "tooling/coverage-shard-plan.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
-    },
-    "tooling/coverage-test-cases.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 5
     },
     "tooling/coverage-test-cases.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
@@ -3950,31 +3815,13 @@
     "tooling/coverage-test-cases.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "tooling/development-controller-qualification.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
-    },
-    "tooling/development-controller-qualification.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 5
-    },
-    "tooling/development-controller-qualification.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
-      "count": 5
-    },
     "tooling/development-controller-qualification.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
     },
     "tooling/development-controller-qualification.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "tooling/fixture-child-observation.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
-      "count": 2
-    },
     "tooling/fixture-child-observation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 8
-    },
-    "tooling/fixture-child-observation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 6
-    },
-    "tooling/fixture-child-observation.ts|anti-slop(no-runtime-typeof)|84af89856037": {
       "count": 1
     },
     "tooling/fixture-child-observation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
@@ -3987,13 +3834,7 @@
       "count": 1
     },
     "tooling/focused-test-guard.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 5
-    },
-    "tooling/focused-test-guard.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 6
-    },
-    "tooling/focused-test-guard.ts|anti-slop(no-runtime-typeof)|a2d79e83fa8b": {
-      "count": 3
+      "count": 1
     },
     "tooling/focused-test-guard.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 5
@@ -4004,32 +3845,14 @@
     "tooling/focused-test-guard.ts|anti-slop(no-unsafe-dictionary-type)|d2e2adf7177b": {
       "count": 3
     },
-    "tooling/function-inventory.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 3
-    },
-    "tooling/function-inventory.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 7
-    },
     "tooling/function-inventory.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 3
     },
     "tooling/function-inventory.ts|anti-slop(no-unsafe-dictionary-type)|62ed65809c03": {
       "count": 1
     },
-    "tooling/fuzz-evidence.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 3
-    },
-    "tooling/fuzz-evidence.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 6
-    },
     "tooling/fuzz-evidence.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 3
-    },
-    "tooling/git-quality-hooks.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 5
-    },
-    "tooling/git-quality-hooks.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 11
     },
     "tooling/git-quality-hooks.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 7
@@ -4043,20 +3866,8 @@
     "tooling/istanbul-public-api.d.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 3
     },
-    "tooling/knip-precommit.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 4
-    },
-    "tooling/knip-precommit.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 7
-    },
     "tooling/knip-precommit.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
-    },
-    "tooling/maintained-source-inventory.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 6
-    },
-    "tooling/maintained-source-inventory.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 1
     },
     "tooling/maintained-source-inventory.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -4073,26 +3884,8 @@
     "tooling/mutation-assertion-context.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
-    "tooling/mutation-batch-pilot.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
-    },
     "tooling/mutation-batch-pilot.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
-    },
-    "tooling/mutation-cli-child-preload.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
-    },
-    "tooling/mutation-cli-child.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
-    },
-    "tooling/mutation-cli-child.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 1
-    },
-    "tooling/mutation-command-runner.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 7
-    },
-    "tooling/mutation-command-runner.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 9
     },
     "tooling/mutation-command-runner.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -4103,29 +3896,11 @@
     "tooling/mutation-evidence.ts|anti-slop(no-runtime-typeof)|2855707e36fb": {
       "count": 1
     },
-    "tooling/mutation-evidence.ts|anti-slop(no-runtime-typeof)|5616790ca86b": {
-      "count": 3
-    },
-    "tooling/mutation-evidence.ts|anti-slop(no-runtime-typeof)|6f36594c339a": {
-      "count": 2
-    },
-    "tooling/mutation-evidence.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 4
-    },
-    "tooling/mutation-evidence.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 11
-    },
-    "tooling/mutation-evidence.ts|anti-slop(no-runtime-typeof)|ff7b270d7dcd": {
-      "count": 1
-    },
     "tooling/mutation-evidence.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 11
     },
     "tooling/mutation-evidence.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 20
-    },
-    "tooling/mutation-gate.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 4
     },
     "tooling/mutation-gate.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 3
@@ -4134,28 +3909,10 @@
       "count": 1
     },
     "tooling/mutation-generation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 11
-    },
-    "tooling/mutation-generation.ts|anti-slop(no-runtime-typeof)|f2cdb2df143c": {
       "count": 1
     },
     "tooling/mutation-generation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 9
-    },
-    "tooling/mutation-map-reporter.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 9
-    },
-    "tooling/mutation-map-reporter.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 2
-    },
-    "tooling/mutation-map.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 4
-    },
-    "tooling/mutation-map.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 28
-    },
-    "tooling/mutation-map.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
-      "count": 3
     },
     "tooling/mutation-map.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 14
@@ -4169,11 +3926,8 @@
     "tooling/mutation-per-test-evidence.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "tooling/mutation-test-adapter.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
-      "count": 2
-    },
     "tooling/mutation-test-adapter.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 28
+      "count": 13
     },
     "tooling/mutation-test-adapter.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 16
@@ -4184,26 +3938,14 @@
     "tooling/mutation-test-adapter.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "tooling/mutation-test-preload.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
-    },
     "tooling/mutation-test-preload.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 4
+      "count": 1
     },
     "tooling/mutation-test-preload.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
       "count": 1
     },
     "tooling/mutation-test-preload.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
-    },
-    "tooling/native-mutation-proof-reader.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
-    },
-    "tooling/native-mutation-proof-reader.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 6
-    },
-    "tooling/native-mutation-proof-reader.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
-      "count": 2
     },
     "tooling/native-mutation-proof-reader.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 4
@@ -4213,9 +3955,6 @@
     },
     "tooling/owned-process-group.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 1
-    },
-    "tooling/pack-sdk.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 7
     },
     "tooling/pack-sdk.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
       "count": 1
@@ -4232,32 +3971,14 @@
     "tooling/pattern-profile.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 3
     },
-    "tooling/published-baseline-reference.ts|anti-slop(no-runtime-typeof)|6f36594c339a": {
-      "count": 1
-    },
-    "tooling/published-baseline-reference.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 3
-    },
-    "tooling/published-baseline-reference.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 5
-    },
     "tooling/published-baseline-reference.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 6
     },
     "tooling/published-baseline-reference.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 6
     },
-    "tooling/published-coverage-inputs.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 8
-    },
     "tooling/published-coverage-inputs.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 3
-    },
-    "tooling/quality-execution-image.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 11
-    },
-    "tooling/quality-execution-image.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 10
     },
     "tooling/quality-execution-image.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 9
@@ -4265,26 +3986,11 @@
     "tooling/quality-execution-image.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "tooling/quality-final.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 8
-    },
-    "tooling/quality-final.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 3
-    },
-    "tooling/quality-final.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
-      "count": 2
-    },
     "tooling/quality-final.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
     },
     "tooling/quality-final.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 17
-    },
-    "tooling/quality-git-snapshot.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
-    },
-    "tooling/quality-git-snapshot.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 7
     },
     "tooling/quality-git-snapshot.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
@@ -4292,32 +3998,20 @@
     "tooling/quality-git-snapshot.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 8
     },
-    "tooling/quality-runtime-root.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
-    },
-    "tooling/quality-runtime-root.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 14
-    },
     "tooling/quality-runtime-root.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 8
     },
     "tooling/quality-runtime-root.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "tooling/rfc3339-schema-patterns.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
-    },
-    "tooling/rfc3339-schema-patterns.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 1
-    },
     "tooling/rfc3339-schema-patterns.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
     },
     "tooling/run-bun-coverage.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 8
+      "count": 1
     },
     "tooling/run-bun-coverage.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 12
+      "count": 2
     },
     "tooling/run-bun-coverage.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 6
@@ -4328,44 +4022,17 @@
     "tooling/run-bun-coverage.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 9
     },
-    "tooling/sdk-artifact-capture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 5
-    },
-    "tooling/sdk-artifact-capture.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 1
-    },
-    "tooling/sdk-artifact-capture.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
-      "count": 1
-    },
     "tooling/sdk-artifact-capture.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 3
     },
     "tooling/sdk-artifact-capture.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 5
     },
-    "tooling/source-instrumentation.ts|anti-slop(no-runtime-typeof)|a2d79e83fa8b": {
-      "count": 1
-    },
     "tooling/source-instrumentation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
-    "tooling/standalone-dependency-capture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
-    },
-    "tooling/standalone-dependency-capture.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 2
-    },
     "tooling/standalone-dependency-capture.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
-    },
-    "tooling/test-function-audit.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 4
-    },
-    "tooling/test-function-audit.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 6
-    },
-    "tooling/test-function-audit.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
-      "count": 1
     },
     "tooling/test-function-audit.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 3
@@ -4374,7 +4041,7 @@
       "count": 2
     },
     "tooling/windows-owned-process.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
+      "count": 1
     }
   }
 }

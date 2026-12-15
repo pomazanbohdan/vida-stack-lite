@@ -2,6 +2,7 @@ import path from 'node:path';
 import { expectedJavascriptFiles } from './maintained-source-inventory.ts';
 import { readQualityInputs, sha256 } from './bun-coverage-evidence.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type ReceiptEntry = { path: string; bytes: number; sha256: string };
 
@@ -22,7 +23,7 @@ const receiptKeys = [
   'virtual_runtime_entry',
 ];
 
-const isDigest = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/u.test(value);
+const isDigest = (value: unknown): value is string => isStringValue(value) && /^[0-9a-f]{64}$/u.test(value);
 
 function parseEntries(value: unknown, label: string): ReceiptEntry[] {
   if (!Array.isArray(value) || value.length > 20_000) throw new Error(`SDK formation ${label} inventory is invalid.`);
@@ -37,12 +38,12 @@ function parseEntries(value: unknown, label: string): ReceiptEntry[] {
 
     if (
       Object.keys(entry).sort().join(',') !== 'bytes,path,sha256' ||
-      typeof entryPath !== 'string' ||
+      !isStringValue(entryPath) ||
       entryPath.length === 0 ||
       entryPath.startsWith('/') ||
       entryPath.includes('\\') ||
       entryPath.split('/').some((part) => part === '' || part === '.' || part === '..') ||
-      typeof entryBytes !== 'number' ||
+      !isNumberValue(entryBytes) ||
       !Number.isSafeInteger(entryBytes) ||
       entryBytes < 0 ||
       !isDigest(digest) ||
@@ -63,7 +64,7 @@ function snapshotBytes(source: ReadonlyMap<string, Buffer>, label: string): Map<
   const captured = new Map<string, Buffer>();
 
   for (const [pathname, bytes] of source) {
-    if (typeof pathname !== 'string' || pathname.length === 0 || !Buffer.isBuffer(bytes))
+    if (!isStringValue(pathname) || pathname.length === 0 || !Buffer.isBuffer(bytes))
       throw new Error(`${label} are not captured bytes: ${pathname}`);
     captured.set(pathname, Buffer.from(bytes));
   }
@@ -113,9 +114,9 @@ function validateReceiptIdentity(
 ): void {
   if (
     !isRecord(manifestValue) ||
-    typeof manifestValue.version !== 'string' ||
+    !isStringValue(manifestValue.version) ||
     !isRecord(manifestValue.engines) ||
-    typeof manifestValue.engines.node !== 'string' ||
+    !isStringValue(manifestValue.engines.node) ||
     receiptValue.version !== manifestValue.version ||
     receiptValue.declared_node_engine !== manifestValue.engines.node ||
     receiptValue.bun_version !== selectedPin
@@ -153,7 +154,7 @@ function hasReceiptCustody(receiptValue: Record<string, unknown>): boolean {
     return false;
   const schemas = receiptValue.schemas;
 
-  return typeof schemas === 'number' && Number.isSafeInteger(schemas) && schemas >= 1;
+  return isNumberValue(schemas) && Number.isSafeInteger(schemas) && schemas >= 1;
 }
 
 function hasVirtualRuntimeEntry(receiptValue: Record<string, unknown>): boolean {

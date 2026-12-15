@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type RecordValue = Record<string, unknown>;
 
@@ -24,8 +25,8 @@ const sha256 = (value: string | Uint8Array): string => createHash('sha256').upda
 
 const record = (value: unknown): value is RecordValue => isRecord(value);
 
-const text = (value: unknown): value is string => typeof value === 'string';
-const digest = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+const text = (value: unknown): value is string => isStringValue(value);
+const digest = (value: unknown): value is string => isStringValue(value) && /^[a-f0-9]{64}$/.test(value);
 
 const jsonRecord = (value: unknown, label: string): RecordValue => {
   assert(record(value), `${label} must be an object`);
@@ -39,7 +40,7 @@ function parseArgs(argv: readonly string[]): Map<string, string> {
   for (let index = 0; index < argv.length; index++) {
     const key = argv[index];
 
-    if (typeof key !== 'string' || !key.startsWith('--')) continue;
+    if (!isStringValue(key) || !key.startsWith('--')) continue;
     const value = argv[index + 1];
     assert(text(value) && !value.startsWith('--'), `missing value for ${key}`);
     assert(!values.has(key), `duplicate argument ${key}`);
@@ -58,7 +59,7 @@ function payloadsById(raw: RecordValue): Map<number, Uint8Array> {
     const entry = jsonRecord(entryValue, 'payload');
     assert(Number.isSafeInteger(entry.payload_id) && Number(entry.payload_id) > 0, 'payload id invalid');
     assert(
-      typeof entry.byte_length === 'number' && Number.isSafeInteger(entry.byte_length) && entry.byte_length >= 0,
+      isNumberValue(entry.byte_length) && Number.isSafeInteger(entry.byte_length) && entry.byte_length >= 0,
       'payload byte length invalid',
     );
     assert(
@@ -95,7 +96,7 @@ function checkBlobRefs(value: unknown, payloads: Map<number, Uint8Array>, depth 
 
   if (value.type === 'blob') {
     const ref = value.ref;
-    assert(Number.isSafeInteger(ref) && typeof ref === 'number', 'blob reference id invalid');
+    assert(Number.isSafeInteger(ref) && isNumberValue(ref), 'blob reference id invalid');
     const bytes = payloads.get(ref);
     assert(
       bytes !== undefined && value.byte_length === bytes.byteLength,
@@ -111,7 +112,7 @@ function checkBlobRefs(value: unknown, payloads: Map<number, Uint8Array>, depth 
 
 function blobBytes(value: unknown, payloads: Map<number, Uint8Array>): Uint8Array {
   const ref = jsonRecord(value, 'raw payload bytes');
-  assert(ref.type === 'blob' && typeof ref.ref === 'number', 'raw payload bytes must be a blob reference');
+  assert(ref.type === 'blob' && isNumberValue(ref.ref), 'raw payload bytes must be a blob reference');
   const bytes = payloads.get(ref.ref);
   assert(bytes && ref.byte_length === bytes.byteLength, 'raw payload blob is unavailable');
 
@@ -248,10 +249,7 @@ function assertHostIdentity(raw: RecordValue, root: string, connections: Map<str
         'Host stat identity differs',
       );
       assert(
-        stat.nlink === '1' &&
-          stat.bigint === true &&
-          typeof stat.mode === 'number' &&
-          (stat.mode & 0o170000) === 0o100000,
+        stat.nlink === '1' && stat.bigint === true && isNumberValue(stat.mode) && (stat.mode & 0o170000) === 0o100000,
         'Host stat is not a single-link regular file',
       );
     }
@@ -394,7 +392,7 @@ function checkJournalCas(
     const digestCandidate: unknown = nextDigest;
 
     assert(
-      typeof payload === 'string' && digest(digestCandidate) && sha256(payload) === nextDigest,
+      isStringValue(payload) && digest(digestCandidate) && sha256(payload) === nextDigest,
       'Journal CAS payload or digest invalid',
     );
     assert(
@@ -771,10 +769,10 @@ export function validateIssueSqlConsumption(
   );
   const preparedRevision = preparedVersion.revision;
   assert(
-    typeof preparedRevision === 'number' &&
+    isNumberValue(preparedRevision) &&
       Number.isSafeInteger(preparedRevision) &&
       preparedRevision > 0 &&
-      typeof initialJournal.revision === 'number' &&
+      isNumberValue(initialJournal.revision) &&
       Number.isSafeInteger(initialJournal.revision) &&
       preparedRevision <= initialJournal.revision &&
       preparedVersion.digest === initialJournal.digest,

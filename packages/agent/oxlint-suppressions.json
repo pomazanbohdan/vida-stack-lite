@@ -3014,15 +3014,7 @@
       "count": 1
     }
   },
-  "tooling/build-package.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 6
-    }
-  },
   "tooling/build-standalone.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     },
@@ -3032,7 +3024,7 @@
   },
   "tooling/bun-coverage-evidence.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 30
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 14
@@ -3045,17 +3037,11 @@
     }
   },
   "tooling/bun-coverage-preload.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 23
-    },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
     }
   },
   "tooling/bun-coverage-report-validator.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 23
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 14
     },
@@ -3069,25 +3055,16 @@
     }
   },
   "tooling/clean.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },
   "tooling/contour-campaign.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 7
     }
   },
   "tooling/contour-progress-cli.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 9
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 9
     },
@@ -3096,9 +3073,6 @@
     }
   },
   "tooling/contour-progress.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 18
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 19
     },
@@ -3110,9 +3084,6 @@
     }
   },
   "tooling/contour-stage.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 12
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 5
     },
@@ -3120,9 +3091,14 @@
       "count": 4
     }
   },
+  "tooling/coverage-cli-child-boundary.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
   "tooling/coverage-cli-prepared-inputs.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 17
+      "count": 4
     },
     "anti-slop/no-unknown-parameters": {
       "count": 12
@@ -3132,9 +3108,6 @@
     }
   },
   "tooling/coverage-cli-sql-join.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 10
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 7
     },
@@ -3157,17 +3130,11 @@
     }
   },
   "tooling/coverage-consumer-binding.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 8
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     }
   },
   "tooling/coverage-counters.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 4
     },
@@ -3176,17 +3143,11 @@
     }
   },
   "tooling/coverage-instrumented-sources.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 6
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },
   "tooling/coverage-math.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 7
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 3
     },
@@ -3194,23 +3155,15 @@
       "count": 4
     }
   },
-  "tooling/coverage-run-lock.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    }
-  },
   "tooling/coverage-run-outcome.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 7
+      "count": 3
     },
     "anti-slop/no-unknown-parameters": {
       "count": 3
     }
   },
   "tooling/coverage-shard-eligibility.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 9
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 6
     },
@@ -3219,9 +3172,6 @@
     }
   },
   "tooling/coverage-shard-evidence.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 36
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 8
     },
@@ -3230,17 +3180,11 @@
     }
   },
   "tooling/coverage-shard-plan.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 7
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },
   "tooling/coverage-test-cases.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 5
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     },
@@ -3249,9 +3193,6 @@
     }
   },
   "tooling/development-controller-qualification.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 12
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     },
@@ -3261,7 +3202,7 @@
   },
   "tooling/fixture-child-observation.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 17
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 3
@@ -3275,7 +3216,7 @@
   },
   "tooling/focused-test-guard.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 14
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 5
@@ -3285,9 +3226,6 @@
     }
   },
   "tooling/function-inventory.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 10
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 3
     },
@@ -3296,17 +3234,11 @@
     }
   },
   "tooling/fuzz-evidence.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 9
-    },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 3
     }
   },
   "tooling/git-quality-hooks.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 16
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 7
     },
@@ -3323,17 +3255,11 @@
     }
   },
   "tooling/knip-precommit.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 11
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     }
   },
   "tooling/maintained-source-inventory.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 7
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     },
@@ -3350,27 +3276,11 @@
     }
   },
   "tooling/mutation-batch-pilot.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     }
   },
-  "tooling/mutation-cli-child-preload.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    }
-  },
-  "tooling/mutation-cli-child.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    }
-  },
   "tooling/mutation-command-runner.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 16
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     },
@@ -3380,7 +3290,7 @@
   },
   "tooling/mutation-evidence.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 22
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 11
@@ -3390,30 +3300,19 @@
     }
   },
   "tooling/mutation-gate.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 3
     }
   },
   "tooling/mutation-generation.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 13
+      "count": 2
     },
     "anti-slop/no-unknown-parameters": {
       "count": 9
     }
   },
-  "tooling/mutation-map-reporter.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 11
-    }
-  },
   "tooling/mutation-map.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 35
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 14
     },
@@ -3431,7 +3330,7 @@
   },
   "tooling/mutation-test-adapter.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 30
+      "count": 13
     },
     "anti-slop/no-unknown-parameters": {
       "count": 16
@@ -3445,16 +3344,13 @@
   },
   "tooling/mutation-test-preload.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 6
+      "count": 2
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
     }
   },
   "tooling/native-mutation-proof-reader.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 10
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 4
     },
@@ -3469,7 +3365,7 @@
   },
   "tooling/pack-sdk.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 8
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 5
@@ -3487,9 +3383,6 @@
     }
   },
   "tooling/published-baseline-reference.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 9
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 6
     },
@@ -3498,17 +3391,11 @@
     }
   },
   "tooling/published-coverage-inputs.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 8
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 3
     }
   },
   "tooling/quality-execution-image.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 21
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 9
     },
@@ -3517,9 +3404,6 @@
     }
   },
   "tooling/quality-final.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 13
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     },
@@ -3528,9 +3412,6 @@
     }
   },
   "tooling/quality-git-snapshot.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 8
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     },
@@ -3539,9 +3420,6 @@
     }
   },
   "tooling/quality-runtime-root.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 16
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 8
     },
@@ -3550,16 +3428,13 @@
     }
   },
   "tooling/rfc3339-schema-patterns.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     }
   },
   "tooling/run-bun-coverage.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 20
+      "count": 3
     },
     "anti-slop/no-unknown-parameters": {
       "count": 6
@@ -3572,9 +3447,6 @@
     }
   },
   "tooling/sdk-artifact-capture.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 7
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 3
     },
@@ -3583,25 +3455,16 @@
     }
   },
   "tooling/source-instrumentation.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },
   "tooling/standalone-dependency-capture.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     }
   },
   "tooling/test-function-audit.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 11
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 3
     },
@@ -3611,7 +3474,7 @@
   },
   "tooling/windows-owned-process.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 2
+      "count": 1
     }
   }
 }

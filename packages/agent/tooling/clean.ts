@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isObjectValue } from '../src/contracts/predicate-primitives.js';
 
 const root = new URL('..', import.meta.url);
 const rootPath = path.resolve(fileURLToPath(root));
@@ -24,7 +25,7 @@ for (const name of generatedDirectories) {
 
   try {
     const stats = await fs.lstat(target).catch((error: unknown) => {
-      if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return null;
+      if (error && isObjectValue(error) && 'code' in error && error.code === 'ENOENT') return null;
       throw error;
     });
 

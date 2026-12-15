@@ -2,6 +2,7 @@ import { UTC_LEAP_SECOND_DATES } from '../src/contracts/public-ingress.js';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 export function rfc3339LeapSecondAlternation(utcDates: readonly string[]): string {
   const two = (value: number) => String(value).padStart(2, '0');
@@ -69,7 +70,7 @@ export function updateLeapSecondSchemaPatterns(value: unknown): readonly (readon
   const replacements: [string, string][] = [];
 
   const visit = (node: unknown): void => {
-    if (node === null || typeof node !== 'object') return;
+    if (node === null || !isObjectValue(node)) return;
 
     if (Array.isArray(node)) {
       node.forEach(visit);
@@ -77,7 +78,7 @@ export function updateLeapSecondSchemaPatterns(value: unknown): readonly (readon
       return;
     }
 
-    if ('pattern' in node && typeof node.pattern === 'string') {
+    if ('pattern' in node && isStringValue(node.pattern)) {
       for (const previous of legacy) {
         if (!node.pattern.includes(previous)) continue;
         const next = node.pattern.replace(previous, replacement);

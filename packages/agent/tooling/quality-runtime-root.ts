@@ -5,6 +5,7 @@ import path from 'node:path';
 import { requireCampaignStorage } from './contour-campaign.ts';
 import { withOwnedHandle } from './owned-cleanup-completion.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 export type QualityRuntimeRoot = {
   root: string;
@@ -112,19 +113,16 @@ function validateInput(value: unknown): Input {
       (exactKeys(value, ['files', 'dependency_root']) || exactKeys(value, ['files', 'data', 'dependency_root'])),
     'Input fields are invalid.',
   );
-  assert(
-    typeof value.dependency_root === 'string' && path.isAbsolute(value.dependency_root),
-    'Dependency root is invalid.',
-  );
+  assert(isStringValue(value.dependency_root) && path.isAbsolute(value.dependency_root), 'Dependency root is invalid.');
   assert(Array.isArray(value.files), 'files must be an array.');
 
   const files: FileInput[] = value.files.map((item: unknown) => {
     assert(
       isRecord(item) &&
         exactKeys(item, ['source', 'target']) &&
-        typeof item.source === 'string' &&
+        isStringValue(item.source) &&
         path.isAbsolute(item.source) &&
-        typeof item.target === 'string',
+        isStringValue(item.target),
       'File input is invalid.',
     );
 
@@ -138,10 +136,10 @@ function validateInput(value: unknown): Input {
     assert(
       isRecord(item) &&
         (exactKeys(item, ['target', 'contents']) || exactKeys(item, ['target', 'contents', 'mode'])) &&
-        typeof item.target === 'string' &&
-        typeof item.contents === 'string' &&
+        isStringValue(item.target) &&
+        isStringValue(item.contents) &&
         (item.mode === undefined ||
-          (Number.isInteger(item.mode) && typeof item.mode === 'number' && item.mode >= 0 && item.mode <= 0o7777)),
+          (Number.isInteger(item.mode) && isNumberValue(item.mode) && item.mode >= 0 && item.mode <= 0o7777)),
       'Data input is invalid.',
     );
 
@@ -150,7 +148,7 @@ function validateInput(value: unknown): Input {
       contents: item.contents,
     };
 
-    if (typeof item.mode === 'number') result.mode = item.mode;
+    if (isNumberValue(item.mode)) result.mode = item.mode;
 
     return result;
   });
@@ -354,7 +352,7 @@ function parseManifest(value: unknown): Manifest {
     isRecord(value) &&
       exactKeys(value, ['schema', 'root', 'root_identity', 'entries', 'dependency']) &&
       value.schema === 'VidaQualityRuntimeRoot/v1' &&
-      typeof value.root === 'string' &&
+      isStringValue(value.root) &&
       path.isAbsolute(value.root) &&
       Array.isArray(value.entries),
     'Manifest is invalid.',
@@ -364,13 +362,13 @@ function parseManifest(value: unknown): Manifest {
     assert(
       isRecord(item) &&
         exactKeys(item, ['dev', 'ino', 'size', 'mtime_ns', 'ctime_ns', 'mode']) &&
-        Object.values(item).every((part) => typeof part === 'string' && /^\d+$/u.test(part)),
+        Object.values(item).every((part) => isStringValue(part) && /^\d+$/u.test(part)),
       'Manifest identity is invalid.',
     );
 
     const field = (key: string): string => {
       const part = item[key];
-      assert(typeof part === 'string' && /^\d+$/u.test(part), 'Manifest identity is invalid.');
+      assert(isStringValue(part) && /^\d+$/u.test(part), 'Manifest identity is invalid.');
 
       return part;
     };
@@ -390,7 +388,7 @@ function parseManifest(value: unknown): Manifest {
   assert(
     isRecord(dependency) &&
       exactKeys(dependency, ['root', 'directories']) &&
-      typeof dependency.root === 'string' &&
+      isStringValue(dependency.root) &&
       path.isAbsolute(dependency.root) &&
       Array.isArray(dependency.directories) &&
       dependency.directories.length > 0,
@@ -400,7 +398,7 @@ function parseManifest(value: unknown): Manifest {
 
   const directories = dependency.directories.map((item: unknown) => {
     assert(
-      isRecord(item) && exactKeys(item, ['path', 'identity']) && typeof item.path === 'string',
+      isRecord(item) && exactKeys(item, ['path', 'identity']) && isStringValue(item.path),
       'Dependency directory binding is invalid.',
     );
     const relative = item.path;
@@ -425,12 +423,12 @@ function parseManifest(value: unknown): Manifest {
     assert(
       isRecord(item) &&
         exactKeys(item, ['target', 'sha256', 'bytes', 'mode', 'stat_identity']) &&
-        typeof item.target === 'string' &&
-        typeof item.sha256 === 'string' &&
+        isStringValue(item.target) &&
+        isStringValue(item.sha256) &&
         /^[a-f0-9]{64}$/u.test(item.sha256) &&
-        typeof item.bytes === 'string' &&
+        isStringValue(item.bytes) &&
         /^\d+$/u.test(item.bytes) &&
-        typeof item.mode === 'string' &&
+        isStringValue(item.mode) &&
         /^\d+$/u.test(item.mode),
       'Manifest entry is invalid.',
     );

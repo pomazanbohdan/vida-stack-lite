@@ -86,12 +86,12 @@ export type CoverageRunOutcome = {
 };
 
 function errorText(error: unknown, key: 'name' | 'message' | 'code'): string | null {
-  if ((typeof error !== 'object' && typeof error !== 'function') || error === null) return null;
+  if ((!isObjectValue(error) && typeof error !== 'function') || error === null) return null;
 
   try {
     const descriptor = Object.getOwnPropertyDescriptor(error, key);
 
-    return descriptor && 'value' in descriptor && typeof descriptor.value === 'string'
+    return descriptor && 'value' in descriptor && isStringValue(descriptor.value)
       ? descriptor.value.slice(0, 256)
       : null;
   } catch {
@@ -100,7 +100,7 @@ function errorText(error: unknown, key: 'name' | 'message' | 'code'): string | n
 }
 
 function ownedErrorCauses(error: unknown): unknown[] {
-  if ((typeof error !== 'object' && typeof error !== 'function') || error === null) return [];
+  if ((!isObjectValue(error) && typeof error !== 'function') || error === null) return [];
 
   try {
     const errors = Object.getOwnPropertyDescriptor(error, 'errors');
@@ -132,7 +132,7 @@ function errorDiagnostic(error: unknown, depth = 0): CoverageRunErrorDiagnostic 
   const diagnostic = {
     kind,
     name: errorText(error, 'name'),
-    message: typeof error === 'string' ? error.slice(0, 256) : errorText(error, 'message'),
+    message: isStringValue(error) ? error.slice(0, 256) : errorText(error, 'message'),
     code: errorText(error, 'code'),
   };
 
@@ -298,3 +298,4 @@ export function buildCoverageRunOutcome(input: CoverageRunOutcomeInput): Coverag
 }
 
 import type { CoverageTestCases } from './coverage-test-cases.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';

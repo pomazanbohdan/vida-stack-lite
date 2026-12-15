@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 const digest = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
@@ -144,8 +145,8 @@ export function createPreparedReadCapture(
 
   for (const target of seed) {
     if (
-      typeof target.path !== 'string' ||
-      typeof target.role !== 'string' ||
+      !isStringValue(target.path) ||
+      !isStringValue(target.role) ||
       !allowedRoles.some((role) => role === target.role)
     )
       throw new Error('Prepared input target metadata is invalid.');
@@ -169,14 +170,13 @@ export function createPreparedReadCapture(
       ] as const) {
         const relative = value[field];
 
-        if (typeof relative !== 'string' || path.isAbsolute(relative))
-          throw new Error('Prepared intake path is invalid.');
+        if (!isStringValue(relative) || path.isAbsolute(relative)) throw new Error('Prepared intake path is invalid.');
         add(path.resolve(rootPath, relative), nextRole);
       }
     } else {
       const paths = value.implementation_paths;
 
-      if (!Array.isArray(paths) || paths.length !== 1 || typeof paths[0] !== 'string' || path.isAbsolute(paths[0]))
+      if (!Array.isArray(paths) || paths.length !== 1 || !isStringValue(paths[0]) || path.isAbsolute(paths[0]))
         throw new Error('Prepared scope does not select one relative source.');
       add(path.resolve(rootPath, paths[0]), 'selected-source');
     }
@@ -190,7 +190,7 @@ export function createPreparedReadCapture(
     if (
       process.platform !== 'linux' ||
       !match ||
-      typeof flags !== 'number' ||
+      !isNumberValue(flags) ||
       (flags & fsConstants.O_NOFOLLOW) === 0 ||
       match[2] !== path.basename(canonical)
     )
@@ -256,10 +256,10 @@ export function createPreparedReadCapture(
   const wrappedOpen = function (this: unknown, ...call: unknown[]): number {
     const applied: unknown = openCall.call(this, ...call);
 
-    if (typeof applied !== 'number') throw new Error('Prepared native open did not return a descriptor.');
+    if (!isNumberValue(applied)) throw new Error('Prepared native open did not return a descriptor.');
     const fd = applied;
 
-    if (typeof call[0] === 'string') observeOpenedFile(call[0], fd, call[1]);
+    if (isStringValue(call[0])) observeOpenedFile(call[0], fd, call[1]);
 
     return fd;
   };
@@ -271,7 +271,7 @@ export function createPreparedReadCapture(
     try {
       const applied: unknown = readCall.call(this, ...call);
 
-      if (typeof applied !== 'number') throw new Error('Prepared native read did not return a byte count.');
+      if (!isNumberValue(applied)) throw new Error('Prepared native read did not return a byte count.');
       count = applied;
     } catch (error) {
       if (stream) issues.push('Prepared native read failed.');
@@ -398,7 +398,7 @@ export function createPreparedReadCapture(
   const readFileOptions = (value: unknown): ReadFileOptionsResult => {
     if (value === undefined) return { supported: true };
 
-    if (typeof value === 'string')
+    if (isStringValue(value))
       return ['utf8', 'utf-8'].includes(value.toLowerCase())
         ? { supported: true, encoding: 'utf8' }
         : { supported: false };
@@ -415,9 +415,9 @@ export function createPreparedReadCapture(
         (flag === undefined || flag === 'r') &&
         (encoding === undefined ||
           encoding === null ||
-          (typeof encoding === 'string' && ['utf8', 'utf-8'].includes(encoding.toLowerCase())));
+          (isStringValue(encoding) && ['utf8', 'utf-8'].includes(encoding.toLowerCase())));
 
-      if (supported && typeof encoding === 'string') return { supported: true, encoding: 'utf8' };
+      if (supported && isStringValue(encoding)) return { supported: true, encoding: 'utf8' };
 
       return { supported };
     } catch {
@@ -542,12 +542,12 @@ export function createPreparedReadCapture(
   const wrappedReadFile = function (this: unknown, ...call: unknown[]): string | Buffer {
     let file = '';
     let role: string | undefined;
-    let stream = typeof call[0] === 'number' ? streams.get(call[0]) : undefined;
+    let stream = isNumberValue(call[0]) ? streams.get(call[0]) : undefined;
     let witnessFd: number | undefined;
     const { supported: supportedOptions, encoding } = readFileOptions(call[1]);
 
     try {
-      if (typeof call[0] === 'string') {
+      if (isStringValue(call[0])) {
         file = path.resolve(call[0]);
         role = targets.get(file);
         const canonical = realpathSync(file);

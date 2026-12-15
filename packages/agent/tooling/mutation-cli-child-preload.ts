@@ -1,4 +1,5 @@
 import { writeSync } from 'node:fs';
+import { isObjectValue } from '../src/contracts/predicate-primitives.js';
 
 const token = process.env.AGENT_MUTATION_CLI_TOKEN;
 const mutantId = process.env.__STRYKER_ACTIVE_MUTANT__;
@@ -8,7 +9,7 @@ delete process.env.AGENT_MUTATION_CLI_TOKEN;
 if (!token || !mutantId) throw new Error('Mutation CLI activation channel is missing.');
 
 function isStrykerGlobal(value: unknown): value is { __stryker__?: { hitCount?: number } } {
-  return typeof value === 'object' && value !== null;
+  return isObjectValue(value) && value !== null;
 }
 
 const globalValue: unknown = globalThis;

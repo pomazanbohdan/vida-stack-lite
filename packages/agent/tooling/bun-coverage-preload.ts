@@ -30,6 +30,7 @@ import {
   type CliCoverageContext,
 } from './coverage-cli-child.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type FileCoverageData = import('istanbul-lib-instrument').FileCoverageData;
 
@@ -71,28 +72,28 @@ type RunManifest = {
 };
 
 function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+  return Array.isArray(value) && value.every((entry) => isStringValue(entry));
 }
 
 function isSourceDigestArray(value: unknown): value is SourceDigest[] {
   return (
     Array.isArray(value) &&
-    value.every((entry) => isRecord(entry) && typeof entry.path === 'string' && typeof entry.sha256 === 'string')
+    value.every((entry) => isRecord(entry) && isStringValue(entry.path) && isStringValue(entry.sha256))
   );
 }
 
 function isRunManifest(value: unknown): value is RunManifest {
   return (
     isRecord(value) &&
-    typeof value.schema === 'string' &&
-    typeof value.run_id === 'string' &&
-    typeof value.snapshot_directory === 'string' &&
-    typeof value.source_fingerprint === 'string' &&
-    typeof value.test_fingerprint === 'string' &&
+    isStringValue(value.schema) &&
+    isStringValue(value.run_id) &&
+    isStringValue(value.snapshot_directory) &&
+    isStringValue(value.source_fingerprint) &&
+    isStringValue(value.test_fingerprint) &&
     isRecord(value.test_selection) &&
     isStringArray(value.tests) &&
-    typeof value.tool_fingerprint === 'string' &&
-    typeof value.runtime_executable_sha256 === 'string' &&
+    isStringValue(value.tool_fingerprint) &&
+    isStringValue(value.runtime_executable_sha256) &&
     isSourceDigestArray(value.module_inputs) &&
     isStringArray(value.active_argv) &&
     isSourceDigestArray(value.test_inputs) &&
@@ -102,7 +103,7 @@ function isRunManifest(value: unknown): value is RunManifest {
     isRecord(value.source_maps) &&
     Array.isArray(value.instrumented_sources) &&
     (value.coverage_plan === undefined || isRecord(value.coverage_plan)) &&
-    (value.assignment_plan_sha256 === undefined || typeof value.assignment_plan_sha256 === 'string') &&
+    (value.assignment_plan_sha256 === undefined || isStringValue(value.assignment_plan_sha256)) &&
     (value.shard_invocations === undefined || Array.isArray(value.shard_invocations))
   );
 }
@@ -112,13 +113,13 @@ interface CoverageGlobal {
 }
 
 function isCoverageGlobal(value: unknown): value is CoverageGlobal {
-  return typeof value === 'object' && value !== null;
+  return isObjectValue(value) && value !== null;
 }
 
 function isFileCoverageData(value: unknown): value is FileCoverageData {
   return (
     isRecord(value) &&
-    typeof value.path === 'string' &&
+    isStringValue(value.path) &&
     isRecord(value.statementMap) &&
     isRecord(value.fnMap) &&
     isRecord(value.branchMap) &&
@@ -164,7 +165,7 @@ let coverageOutputPathsSha256ForReceipt:
   | undefined;
 
 if (
-  typeof manifest.snapshot_directory !== 'string' ||
+  !isStringValue(manifest.snapshot_directory) ||
   path.resolve(snapshotDirectory) !== path.resolve(root, ...manifest.snapshot_directory.split('/'))
 )
   throw new Error('Bun coverage snapshot path differs from the run manifest.');
@@ -194,7 +195,7 @@ const observedSerialEnvironment = serialEnvironment === undefined ? undefined : 
 
 if (
   serialEnvironment !== undefined &&
-  (typeof serialEnvironment !== 'string' ||
+  (!isStringValue(serialEnvironment) ||
     !/^[0-9a-f]{64}$/u.test(serialEnvironment) ||
     (process.env.VIDA_BUN_COVERAGE_CLI_LAUNCH === undefined && serialEnvironment !== observedSerialEnvironment))
 )
@@ -217,7 +218,7 @@ if (manifest.schema === 'VidaBunCoverageRun/v3') {
   const assignedRaw = process.env.VIDA_BUN_COVERAGE_ASSIGNED_TESTS;
   const assignedValue: unknown = assignedRaw ? JSON.parse(assignedRaw) : null;
 
-  if (typeof shardId !== 'string' || shardId.length === 0)
+  if (!isStringValue(shardId) || shardId.length === 0)
     throw new Error('Versioned coverage preload has no shard identity.');
 
   if (process.env.BUN_TEST_WORKER_ID !== '1' || process.env.JEST_WORKER_ID !== '1')
@@ -247,7 +248,7 @@ if (manifest.schema === 'VidaBunCoverageRun/v3') {
   const assignedTests: string[] = [];
 
   for (const entry of assignedValue) {
-    if (typeof entry !== 'string') throw new Error('Versioned coverage preload assigned tests are malformed.');
+    if (!isStringValue(entry)) throw new Error('Versioned coverage preload assigned tests are malformed.');
     assignedTests.push(entry);
   }
 
@@ -296,7 +297,7 @@ const declaredModuleRoots = ['src', 'bin', 'tests', 'tooling'];
 
 const expected = new Map(
   manifest.sources.map((entry) => {
-    if (!isRecord(entry) || typeof entry.path !== 'string' || typeof entry.sha256 !== 'string')
+    if (!isRecord(entry) || !isStringValue(entry.path) || !isStringValue(entry.sha256))
       throw new Error('Bun coverage source identity is invalid.');
 
     return [path.resolve(root, entry.path), entry.sha256];
@@ -525,7 +526,7 @@ const { capturedModuleContents, labelCoverageTestCases } = await import('./captu
 
 const moduleInputs = new Map(
   manifest.module_inputs.map((entry) => {
-    if (!isRecord(entry) || typeof entry.path !== 'string' || typeof entry.sha256 !== 'string')
+    if (!isRecord(entry) || !isStringValue(entry.path) || !isStringValue(entry.sha256))
       throw new Error('Captured module input identity is invalid.');
 
     return [capturedModuleAbsolutePath(root, entry.path), { path: entry.path, sha256: entry.sha256 }];
@@ -581,7 +582,7 @@ const sourceMaps = manifest.source_maps;
 
 if (
   !sourceMaps ||
-  typeof sourceMaps !== 'object' ||
+  !isObjectValue(sourceMaps) ||
   Array.isArray(sourceMaps) ||
   JSON.stringify(Object.keys(sourceMaps).sort()) !== JSON.stringify([...expected.keys()].sort())
 )
@@ -693,7 +694,7 @@ function loadSnapshotModule(file: string) {
     if (!cliLaunch && casePlan && selectedTestPaths.has(captured.path)) {
       const test = casePlan[captured.path];
 
-      if (!test || test.sha256 !== captured.sha256 || typeof contents !== 'string')
+      if (!test || test.sha256 !== captured.sha256 || !isStringValue(contents))
         throw new Error('Coverage test case plan differs from its captured input: ' + captured.path);
       contents = labelCoverageTestCases(contents, manifest.run_id, test);
     }

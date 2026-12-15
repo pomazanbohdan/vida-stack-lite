@@ -18,6 +18,7 @@ import { readPin } from '../bin/bun.ts';
 import packageMetadata from '../package.json' with { type: 'json' };
 import { completeOwnedCleanup } from './owned-cleanup-completion.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 const diagnosticsEnabled = process.env.VIDA_CONTROLLER_DIAGNOSTICS === 'true';
@@ -83,7 +84,7 @@ function run(args: string[]): Promise<Awaited<ReturnType<typeof executeRun>>> {
 const parent = path.dirname(packageRoot),
   before = process.env.VIDA_CONTROLLER_QUALIFICATION_BINDING;
 
-if (typeof before !== 'string' || !/^[a-f0-9]{64}$/.test(before))
+if (!isStringValue(before) || !/^[a-f0-9]{64}$/.test(before))
   throw new Error('Parent qualification binding is missing.');
 
 const scratch = mkdtempSync(path.join(parent, 'qualification-'));
@@ -122,11 +123,11 @@ function isControllerRunPacket(value: unknown): value is ControllerRunPacket {
   if (!isRecord(value) || !isRecord(value.state_version) || !Array.isArray(value.issued_actions)) return false;
 
   if (
-    typeof value.status !== 'string' ||
-    typeof value.resume_status !== 'string' ||
-    typeof value.state_version.revision !== 'number' ||
+    !isStringValue(value.status) ||
+    !isStringValue(value.resume_status) ||
+    !isNumberValue(value.state_version.revision) ||
     !Number.isSafeInteger(value.state_version.revision) ||
-    typeof value.state_version.digest !== 'string' ||
+    !isStringValue(value.state_version.digest) ||
     !/^[a-f0-9]{64}$/.test(value.state_version.digest)
   )
     return false;
@@ -134,12 +135,12 @@ function isControllerRunPacket(value: unknown): value is ControllerRunPacket {
   return value.issued_actions.every(
     (item) =>
       isRecord(item) &&
-      typeof item.issue_id === 'string' &&
+      isStringValue(item.issue_id) &&
       isRecord(item.request) &&
-      typeof item.request.action_id === 'string' &&
-      typeof item.request.stage_id === 'string' &&
-      typeof item.request.role === 'string' &&
-      (item.host_attempt_id === undefined || typeof item.host_attempt_id === 'string'),
+      isStringValue(item.request.action_id) &&
+      isStringValue(item.request.stage_id) &&
+      isStringValue(item.request.role) &&
+      (item.host_attempt_id === undefined || isStringValue(item.host_attempt_id)),
   );
 }
 
@@ -152,7 +153,7 @@ function requireControllerRunPacket(value: unknown): ControllerRunPacket {
 function parseControllerCommandResult(json: string): ControllerCommandResult {
   const value: unknown = JSON.parse(json);
 
-  if (!isRecord(value) || typeof value.status !== 'string')
+  if (!isRecord(value) || !isStringValue(value.status))
     throw new Error('Controller qualification child returned an invalid command result.');
 
   return { status: value.status };
@@ -161,7 +162,7 @@ function parseControllerCommandResult(json: string): ControllerCommandResult {
 function childErrorMessage(stderr: Buffer | Uint8Array | string | null): string {
   if (stderr === null) return '';
 
-  return typeof stderr === 'string' ? stderr : Buffer.from(stderr).toString('utf8');
+  return isStringValue(stderr) ? stderr : Buffer.from(stderr).toString('utf8');
 }
 
 let ledger: ReturnType<typeof openConfiguredMastraSessionLedger> | undefined;

@@ -123,7 +123,7 @@ export type RunBunCoverageOptions = {
 };
 
 function freezeCopiedReviewValue<T>(value: T): T {
-  if (typeof value === 'object' && value !== null) {
+  if (isObjectValue(value) && value !== null) {
     for (const member of Object.values(value)) freezeCopiedReviewValue(member);
     Object.freeze(value);
   }
@@ -292,6 +292,7 @@ export function assertCurrentCoverageSdkFreshness(root: string, inputs: Coverage
 }
 
 import { requireSafeRepositoryAccess, type SafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type SourceDigest = InputDigest;
 
@@ -632,7 +633,7 @@ function capturedCoverageShardReceipts(invocation: CoverageShardInvocation, term
       reportRejected('Coverage shard process receipt is not valid JSON: ' + name);
     }
 
-    if (typeof raw === 'object' && raw !== null && 'cli_children' in raw)
+    if (isObjectValue(raw) && raw !== null && 'cli_children' in raw)
       reportRejected('Coverage shards cannot carry serial CLI child counters.');
     const receipt = decodeCoverageShardProcessEvidence(raw);
 
@@ -1049,16 +1050,16 @@ function snapshotCoverageProducer(launch: PreparedCoverageProducer): PreparedCov
 function assertPreparedCoverageProducer(launch: PreparedCoverageProducer): void {
   if (
     launch === null ||
-    typeof launch !== 'object' ||
+    !isObjectValue(launch) ||
     Array.isArray(launch) ||
-    typeof launch.shard_id !== 'string' ||
+    !isStringValue(launch.shard_id) ||
     !launch.shard_id ||
     !Array.isArray(launch.args) ||
-    launch.args.some((arg) => typeof arg !== 'string') ||
-    typeof launch.cwd !== 'string' ||
+    launch.args.some((arg) => !isStringValue(arg)) ||
+    !isStringValue(launch.cwd) ||
     !launch.cwd ||
     !launch.env ||
-    typeof launch.env !== 'object' ||
+    !isObjectValue(launch.env) ||
     Array.isArray(launch.env) ||
     (launch.log_fd !== undefined && (!Number.isSafeInteger(launch.log_fd) || launch.log_fd < 0)) ||
     (launch.maximum_duration_ms !== undefined &&
@@ -1217,20 +1218,18 @@ export function coverageProducerReservationSafeToRelease(
   const error = result.error;
 
   const errorCode =
-    error !== null && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
-      ? error.code
-      : null;
+    error !== null && isObjectValue(error) && 'code' in error && isStringValue(error.code) ? error.code : null;
 
   return result.pid === 0 && result.status === null && result.signal === null && errorCode === 'ENOENT';
 }
 
 function ownErrorString(error: unknown, key: 'name' | 'code' | 'message'): string | null {
-  if ((typeof error !== 'object' && typeof error !== 'function') || error === null) return null;
+  if ((!isObjectValue(error) && typeof error !== 'function') || error === null) return null;
 
   try {
     const descriptor = Object.getOwnPropertyDescriptor(error, key);
 
-    return descriptor && 'value' in descriptor && typeof descriptor.value === 'string'
+    return descriptor && 'value' in descriptor && isStringValue(descriptor.value)
       ? descriptor.value.slice(0, 512)
       : null;
   } catch {
@@ -1501,8 +1500,8 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       const item = record(value, `${name}.external-module`);
 
       if (
-        typeof item.path !== 'string' ||
-        typeof item.sha256 !== 'string' ||
+        !isStringValue(item.path) ||
+        !isStringValue(item.sha256) ||
         !/^[0-9a-f]{64}$/u.test(item.sha256) ||
         item.classification !== 'live-generated-local-module' ||
         seen.has(item.path) ||
@@ -1520,8 +1519,8 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       const item = record(value, `${name}.loaded-input`);
 
       if (
-        typeof item.path !== 'string' ||
-        typeof item.sha256 !== 'string' ||
+        !isStringValue(item.path) ||
+        !isStringValue(item.sha256) ||
         seen.has(item.path) ||
         expected.get(item.path) !== item.sha256
       )
@@ -2206,7 +2205,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         )
           reportRejected('Foreign or stale per-process coverage report: ' + name);
 
-        if (typeof report.pid !== 'number' || !Number.isSafeInteger(report.pid) || report.pid < 1)
+        if (!isNumberValue(report.pid) || !Number.isSafeInteger(report.pid) || report.pid < 1)
           reportRejected('Invalid coverage report process identity.');
         requireSnapshotReceipt(report, manifest, expectedReceipt, name);
         childCoverageMaps.push(
@@ -2563,7 +2562,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
 
 function isCoverageAdapter(value: unknown): value is { runCoverage: () => Promise<void> } {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     !Array.isArray(value) &&
     'runCoverage' in value &&

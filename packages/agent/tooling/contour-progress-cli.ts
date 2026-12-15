@@ -23,6 +23,7 @@ import { isMutationInputDescriptorSchema } from './mutation-command-runner.ts';
 import { readFileDescriptorBoundedSync } from '@openclaw/fs-safe/advanced';
 import { isFuzzRun, readRetainedFuzzRun } from './fuzz-evidence.ts';
 import { readCoverageTestCases, type CoverageTestCases } from './coverage-test-cases.ts';
+import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 const empty = { schema: 'VidaContourProgress/v1', attempts: [] };
 const maximumBytes = 32 * 1024 * 1024;
@@ -169,7 +170,7 @@ function coverageRun(file: string, report: unknown) {
   if (
     !isRecord(report) ||
     report.schema !== 'VidaBunFocusedCoverageDiagnostic/v1' ||
-    typeof report.run_id !== 'string' ||
+    !isStringValue(report.run_id) ||
     !/^[a-zA-Z0-9_-]+$/u.test(report.run_id) ||
     !isRecord(report.test_selection)
   )
@@ -189,9 +190,7 @@ function coverageRun(file: string, report: unknown) {
       const fingerprint = report[name + '_fingerprint'];
       const key = name === 'source' ? 'source' : name + 's';
 
-      return (
-        typeof fingerprint === 'string' && /^[a-f0-9]{64}$/u.test(fingerprint) && fingerprints[key] === fingerprint
-      );
+      return isStringValue(fingerprint) && /^[a-f0-9]{64}$/u.test(fingerprint) && fingerprints[key] === fingerprint;
     }) ||
     outcome.selection.fingerprint !== report.test_fingerprint
   )
@@ -210,7 +209,7 @@ function measurementRows(value: unknown, lane: 'coverage' | 'frozen-crap') {
   const measurement = (row: Record<string, unknown>, identity: 'identity' | 'current_identity') => ({
     identity: row[identity],
     complexity: row.complexity,
-    coverage: typeof row.coverage === 'number' ? row.coverage : null,
+    coverage: isNumberValue(row.coverage) ? row.coverage : null,
     crap: row.crap,
   });
 
@@ -272,12 +271,12 @@ function coverageFileObservation(
         const { identity, complexity, coverage, crap } = contourRecord(value);
 
         if (
-          typeof identity !== 'string' ||
+          !isStringValue(identity) ||
           !identity.startsWith(file + '#') ||
           identity.length <= file.length + 1 ||
-          typeof complexity !== 'number' ||
+          !isNumberValue(complexity) ||
           (coverage !== 0 && coverage !== 1) ||
-          typeof crap !== 'number'
+          !isNumberValue(crap)
         )
           throw new Error('Coverage function does not bind to the requested file.');
 
@@ -391,7 +390,7 @@ function readStageOutcome(file: string, commit: string, recorded_at: string): Re
       diagnostic.runtime_inputs_unchanged !== execution.runtime_inputs_unchanged ||
       diagnostic.namespace_termination_observed !== execution.namespace_termination_observed ||
       JSON.stringify(diagnostic.native_namespace_status) !== JSON.stringify(execution.native_namespace_status) ||
-      typeof execution.runtime_inputs_unchanged !== 'boolean'
+      !isBooleanValue(execution.runtime_inputs_unchanged)
     )
       throw new Error('Stage outcome differs from its retained runtime inputs.');
 
@@ -547,7 +546,7 @@ export function runContourProgress(
       !pair &&
       isRecord(value) &&
       value.schema === 'VidaBunCoverageOperationOutcome/v1' &&
-      typeof value.run_id === 'string'
+      isStringValue(value.run_id)
     ) {
       const testCases = readCoverageTestCases(value.test_cases, value.run_id);
 
@@ -675,7 +674,7 @@ export async function runContourProgressWithNative(
     const bytes = await readBoundedMutationArtifact(path.dirname(file), path.basename(file), mutationArtifactByteLimit);
     const report: unknown = JSON.parse(fatalDecoder.decode(bytes));
 
-    if (!isRecord(report) || !isRecord(report.binding) || typeof report.binding.partition !== 'string')
+    if (!isRecord(report) || !isRecord(report.binding) || !isStringValue(report.binding.partition))
       throw new Error('Native report does not bind a declared partition.');
     const partitionName = report.binding.partition;
     const partition = mutationPartitions().find((row) => row.name === partitionName);

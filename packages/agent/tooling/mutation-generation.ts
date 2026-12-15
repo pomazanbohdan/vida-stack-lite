@@ -11,6 +11,7 @@ import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { sha256 } from './bun-coverage-evidence.ts';
 import { mutationGeneratedUniverse, type MutationMapBinding } from './mutation-map.ts';
 import { mutationPartitionSourceBinding } from './mutation-command-runner.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 /** Shared installed Core ingress for the CLI and its public instrumenter dependency. */
 export async function installedStrykerCli(root: string): Promise<string> {
@@ -30,7 +31,7 @@ export async function installedStrykerCli(root: string): Promise<string> {
 
   if (
     !dependencies ||
-    typeof dependencies['@stryker-mutator/core'] !== 'string' ||
+    !isStringValue(dependencies['@stryker-mutator/core']) ||
     !/^\d+\.\d+\.\d+$/u.test(dependencies['@stryker-mutator/core']) ||
     installed.version !== dependencies['@stryker-mutator/core'] ||
     !isRecord(installed.bin) ||
@@ -52,10 +53,10 @@ type GeneratedOutput = { files: GeneratedFile[]; mutants: Mutant[] };
 function mutationPosition(value: unknown): Mutant['location']['start'] {
   if (
     !isRecord(value) ||
-    typeof value.line !== 'number' ||
+    !isNumberValue(value.line) ||
     !Number.isSafeInteger(value.line) ||
     value.line < 0 ||
-    typeof value.column !== 'number' ||
+    !isNumberValue(value.column) ||
     !Number.isSafeInteger(value.column) ||
     value.column < 0
   )
@@ -97,10 +98,10 @@ function parseGeneratedMutants(value: unknown): Mutant[] {
   return value.map((entry: unknown) => {
     if (
       !isRecord(entry) ||
-      typeof entry.id !== 'string' ||
-      typeof entry.fileName !== 'string' ||
-      typeof entry.mutatorName !== 'string' ||
-      typeof entry.replacement !== 'string'
+      !isStringValue(entry.id) ||
+      !isStringValue(entry.fileName) ||
+      !isStringValue(entry.mutatorName) ||
+      !isStringValue(entry.replacement)
     )
       throw new Error('Mutation instrumenter returned an invalid mutant.');
     const status = mutationStatus(entry.status);
@@ -121,7 +122,7 @@ function parseGeneratedFiles(value: unknown): GeneratedFile[] {
   if (!Array.isArray(value)) throw new Error('Mutation instrumenter returned an invalid file list.');
 
   return value.map((entry: unknown) => {
-    if (!isRecord(entry) || typeof entry.name !== 'string' || typeof entry.content !== 'string')
+    if (!isRecord(entry) || !isStringValue(entry.name) || !isStringValue(entry.content))
       throw new Error('Mutation instrumenter returned an invalid file.');
 
     return { name: entry.name, content: entry.content };
@@ -251,7 +252,7 @@ export async function generateMutationImage(
     !isRecord(core.dependencies) ||
     !isRecord(installed) ||
     installed.name !== '@stryker-mutator/instrumenter' ||
-    typeof installed.version !== 'string' ||
+    !isStringValue(installed.version) ||
     installed.version !== core.dependencies['@stryker-mutator/instrumenter'] ||
     installed.version !== core.version
   )
@@ -308,7 +309,7 @@ export async function generateMutationImage(
   const imageFiles = generated.files.map((file) => {
     const relative = path.relative(root, file.name).replaceAll('\\', '/');
 
-    if (!selected.sources.includes(relative) || seen.has(relative) || typeof file.content !== 'string')
+    if (!selected.sources.includes(relative) || seen.has(relative) || !isStringValue(file.content))
       throw new Error('Mutation instrumented image differs from its exact Source domain.');
     seen.add(relative);
     const content = trackModuleConstantReads(file.content, relative, mutantIds);

@@ -9,6 +9,7 @@ import { sha256 } from './bun-coverage-evidence.ts';
 import type { CanonicalJsonObject, CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import proofSchema from '../schemas/coverage-cli-child-proof.v1.schema.json' with { type: 'json' };
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 /**
  * Typed boundary for the CLI child proof reads in tooling/coverage-cli-child.ts.
@@ -316,8 +317,7 @@ export function parseCliCommandResult(value: unknown): asserts value is CliComma
  * composition keeps its legacy order and consumes this gate (B-E16c).
  */
 export function isStringArray(value: unknown): value is string[] {
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof -- the legacy string-array gate is inherently open-ended: callers pass unparsed argv arrays and this gate establishes the string contract for every entry before use.
-  return Array.isArray(value) && value.every((entry: unknown) => typeof entry === 'string');
+  return Array.isArray(value) && value.every((entry: unknown) => isStringValue(entry));
 }
 
 /**
@@ -330,8 +330,7 @@ export function isStringArray(value: unknown): value is string[] {
  * per the B-E7 ordering fix.
  */
 export function isNonEmptyStringArray(value: unknown): value is string[] {
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof -- the legacy help-commands gate is inherently open-ended: callers pass the unparsed commands member and this gate establishes the non-empty string-array contract before use.
-  return Array.isArray(value) && value.length > 0 && value.every((entry: unknown) => typeof entry === 'string');
+  return Array.isArray(value) && value.length > 0 && value.every((entry: unknown) => isStringValue(entry));
 }
 
 /**
@@ -346,8 +345,7 @@ export function checkedStringArray(value: unknown): string[] {
   const result: string[] = [];
 
   for (const entry of value) {
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- the per-entry typeof check is part of the legacy string-array gate: every argv entry must be a string before the copy.
-    if (typeof entry !== 'string') throw new Error('CLI spawn argv entries must be strings.');
+    if (!isStringValue(entry)) throw new Error('CLI spawn argv entries must be strings.');
     result.push(entry);
   }
 
@@ -362,8 +360,7 @@ export function checkedStringArray(value: unknown): string[] {
  * consumes this gate (B-E16c).
  */
 export function isDigest(value: unknown): value is CliProofReference {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- the legacy digest gate is inherently open-ended: callers pass unparsed proof members and this gate establishes the path/sha256 string contract before use.
-  return isRecord(value) && typeof value.path === 'string' && typeof value.sha256 === 'string';
+  return isRecord(value) && isStringValue(value.path) && isStringValue(value.sha256);
 }
 
 /**
@@ -374,8 +371,7 @@ export function isDigest(value: unknown): value is CliProofReference {
  * legacy order and consumes this gate (B-E16c).
  */
 export function isOutputReference(value: unknown): value is CliOutputProof {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the output reference arrives unparsed from prepared-binding records; the legacy gate composes the digest gate with the inherited-property bytes check before use.
-  return isDigest(value) && 'bytes' in value && typeof value.bytes === 'number';
+  return isDigest(value) && 'bytes' in value && isNumberValue(value.bytes);
 }
 
 /** Spawn seam callable shape, migrated verbatim from the residual guard cluster in tooling/coverage-cli-child.ts (B-E16d). */
@@ -493,8 +489,7 @@ export type CliChildLaunch = {
 export function isCliPreparedBinding(value: unknown): value is CliPreparedBinding {
   return (
     isRecord(value) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
-    typeof value.id === 'string' &&
+    isStringValue(value.id) &&
     isStringArray(value.argv) &&
     Array.isArray(value.inputs) &&
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- composite typed-contract gate (B-E16c): the per-entry record check is the element contract the legacy gate established; the boolean membership result carries no typed value onward.
@@ -521,36 +516,25 @@ export function isCliChildLaunch(value: unknown): value is CliChildLaunch {
   return (
     isRecord(value) &&
     value.schema === 'VidaBunCoverageCliLaunch/v1' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
-    typeof value.subject_role === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
-    typeof value.id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
-    typeof value.run_id === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
-    typeof value.parent_pid === 'number' &&
+    isStringValue(value.subject_role) &&
+    isStringValue(value.id) &&
+    isStringValue(value.run_id) &&
+    isNumberValue(value.parent_pid) &&
     Number.isSafeInteger(value.parent_pid) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
-    typeof value.executable === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
-    typeof value.runtime_executable_sha256 === 'string' &&
+    isStringValue(value.executable) &&
+    isStringValue(value.runtime_executable_sha256) &&
     isDigest(value.entry) &&
     isDigest(value.preload) &&
     isStringArray(value.original_argv) &&
     isStringArray(value.effective_argv) &&
     value.original_encoding === 'utf8' &&
     value.capture_encoding === 'buffer' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
-    typeof value.cwd === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
-    typeof value.environment_sha256 === 'string' &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
-    typeof value.manifest_sha256 === 'string' &&
+    isStringValue(value.cwd) &&
+    isStringValue(value.environment_sha256) &&
+    isStringValue(value.manifest_sha256) &&
     isRecord(value.native_options) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
-    (typeof value.budget_ms === 'string' || value.budget_ms === null) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- composite typed-contract gate (B-E16c): the runtime check is the field-type contract the legacy gate established; the boolean result carries no typed value onward.
-    (typeof value.deadline_ms === 'string' || value.deadline_ms === null) &&
+    (isStringValue(value.budget_ms) || value.budget_ms === null) &&
+    (isStringValue(value.deadline_ms) || value.deadline_ms === null) &&
     (value.prepared === undefined || isCliPreparedBinding(value.prepared)) &&
     (value.work_item_inputs === undefined ||
       // oxlint-disable-next-line anti-slop/no-unknown-parameters -- composite typed-contract gate (B-E16c): the per-entry digest check is the element contract the legacy gate established; the boolean membership result carries no typed value onward.
@@ -596,8 +580,7 @@ export function validPreparedArgv(context: CliArgvGuardContext, value: unknown):
   const args: string[] = [];
 
   for (const entry of value) {
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- the per-entry typeof check is part of the legacy prepared-argv gate: every argv entry must be a string before the copy (B-E16e).
-    if (typeof entry !== 'string') return false;
+    if (!isStringValue(entry)) return false;
     args.push(entry);
   }
 
@@ -649,8 +632,7 @@ export function validIssueArgv(context: CliArgvGuardContext, value: unknown, pre
   const argv: string[] = [];
 
   for (const entry of value) {
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- the per-entry typeof check is part of the legacy issue-argv gate: every argv entry must be a string before the copy (B-E16e).
-    if (typeof entry !== 'string') return false;
+    if (!isStringValue(entry)) return false;
     argv.push(entry);
   }
 
@@ -698,8 +680,7 @@ export function cliTemporaryRoot(context: CliLaunchCwdGuardContext): string {
 
   if (captured === undefined) return path.resolve(tmpdir());
   assert.ok(
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17b): the canonical temporary-root gate typeof-checks the captured value before the absolute/resolve checks, exactly as the child file's cliTemporaryRoot did.
-    typeof captured === 'string' && path.isAbsolute(captured) && path.resolve(captured) === captured,
+    isStringValue(captured) && path.isAbsolute(captured) && path.resolve(captured) === captured,
     'CLI fixture temporary root is not canonical.',
   );
 
@@ -757,8 +738,7 @@ export function cliCoverageEnvironmentSha256(environment: NodeJS.ProcessEnv): st
   return sha256(
     JSON.stringify(
       Object.entries(environment)
-        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17i): the migrated digest filter typeof-checks each environment value before the JSON sort, exactly as the child file's cliCoverageEnvironmentSha256 did.
-        .filter((entry) => typeof entry[1] === 'string')
+        .filter((entry) => isStringValue(entry[1]))
         .sort(([left], [right]) => left.localeCompare(right)),
     ),
   );
@@ -790,8 +770,7 @@ export function checkedCliLaunchNativeOptions(
   preparedChildTimeoutMs: number,
 ): void {
   if (isRunOperationRole) {
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17b): the detached pin typeof-checks the native-options member, exactly as the inline checkedLaunch branch did.
-    assert.ok(typeof row.native_options.detached === 'boolean');
+    assert.ok(isBooleanValue(row.native_options.detached));
     assert.deepEqual(row.native_options, {
       cwd: context.root,
       encoding: 'utf8',
@@ -873,8 +852,7 @@ export function checkedCliObserverCwd(
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry (B-E17n): the launch-settings cwd member arrives unparsed through the record-gate index signature; the legacy gate typeof-checked it inline exactly as the migrated selector does.
   cwd: unknown,
 ): string {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17n): the migrated gate typeof-checks the parsed cwd member before the process.cwd() fallback, exactly as the inline observer gate did.
-  return typeof cwd === 'string' ? cwd : process.cwd();
+  return isStringValue(cwd) ? cwd : process.cwd();
 }
 
 /**
@@ -925,14 +903,11 @@ export function preparedIssueTargets(
   const intakeIdentityValue: unknown = intake.identity;
   const intakeBytesValue: unknown = intake.bytes;
   const intakeSha256Value: unknown = intake.sha256;
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17d): the intake origin pin typeof-checks the path before the target construction, exactly as the inline legacy gate did.
-  assert.ok(typeof intakePathValue === 'string');
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17d): the intake origin pin typeof-checks the realpath before the target construction, exactly as the inline legacy gate did.
-  assert.ok(typeof intakeRealpathValue === 'string');
+  assert.ok(isStringValue(intakePathValue));
+  assert.ok(isStringValue(intakeRealpathValue));
   assert.ok(isRecord(intakeIdentityValue));
   assert.ok(Number.isSafeInteger(intakeBytesValue) && Number(intakeBytesValue) > 0);
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17d): the intake origin pin typeof-checks the sha256 before the regex and the target construction, exactly as the inline legacy gate did.
-  assert.ok(typeof intakeSha256Value === 'string' && /^[a-f0-9]{64}$/u.test(intakeSha256Value));
+  assert.ok(isStringValue(intakeSha256Value) && /^[a-f0-9]{64}$/u.test(intakeSha256Value));
   const canonicalIntakePath = path.join(root, '.agent', 'work', workId, 'local-session-intake.v1.json');
 
   return issueCliInputRoles.map((role) => {
@@ -949,8 +924,7 @@ export function preparedIssueTargets(
         },
       };
     const input = inputs.find((row) => row.role === role);
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17d): the non-intake target pin typeof-checks the row path before use, exactly as the inline legacy gate did.
-    assert.ok(input && typeof input.path === 'string');
+    assert.ok(input && isStringValue(input.path));
 
     return { role, path: input.path };
   });
@@ -1043,8 +1017,7 @@ export function checkedCliInputStreamPayloadIds(
   // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary entry (B-E17f): the stream record arrives as the pre-tier record-gate result; the legacy pin read the payload_ids member through the index signature exactly as the inline gate did.
   stream: Record<string, unknown>,
 ): void {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17f): the stream pin typeof-checks payload_ids record-ness before the collector loop reads it, exactly as the inline stream loop did.
-  assert.equal(typeof stream.payload_ids === 'object' && Array.isArray(stream.payload_ids), true);
+  assert.equal(isObjectValue(stream.payload_ids) && Array.isArray(stream.payload_ids), true);
 }
 
 /**
@@ -1375,8 +1348,7 @@ export function checkedCliPreparedRolePath(
 ): string {
   const row = byRole.get(role);
 
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17h): the path pin typeof-checks row.path inside the row-present gate, exactly as the inline rolePath closure did.
-  assert.ok(row && typeof row.path === 'string');
+  assert.ok(row && isStringValue(row.path));
   assert.equal(row.realpath, row.path);
   const relative = path.relative(root, row.path);
   assert.ok(relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));

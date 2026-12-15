@@ -4,6 +4,7 @@ import path from 'node:path';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { readResource, resourceDirectory } from '../bin/standalone-resources.ts';
 import { ownedDirectoryIdentity } from './owned-staging.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type Dependency = Readonly<{ path: string; bytes: Uint8Array }>;
 
@@ -82,15 +83,15 @@ export async function captureStandaloneDependencies(root: string): Promise<reado
 
 function isReadRequest(value: unknown): value is ReadRequest {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'module' in value &&
     'root' in value &&
     'files' in value &&
-    typeof value.module === 'string' &&
-    typeof value.root === 'string' &&
+    isStringValue(value.module) &&
+    isStringValue(value.root) &&
     Array.isArray(value.files) &&
-    value.files.every((file: unknown) => typeof file === 'string')
+    value.files.every((file: unknown) => isStringValue(file))
   );
 }
 

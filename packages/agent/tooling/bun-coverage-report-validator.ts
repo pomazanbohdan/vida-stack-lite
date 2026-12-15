@@ -58,6 +58,7 @@ import {
   readInstrumentedArtifact,
 } from './coverage-instrumented-sources.ts';
 import { isRecord as isObject } from '../src/contracts/forward-controller-values.ts';
+import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type CoverageSummaryData = import('istanbul-lib-coverage').CoverageSummaryData;
 
@@ -394,7 +395,7 @@ async function assertHistoricalRuntimeArtifact(
 
   if (
     manifest.bun_version !== historicalPin ||
-    typeof manifest.runtime_executable_sha256 !== 'string' ||
+    !isStringValue(manifest.runtime_executable_sha256) ||
     !/^[0-9a-f]{64}$/u.test(manifest.runtime_executable_sha256) ||
     manifest.runtime_executable_sha256 !== runtimeExecutableSha256 ||
     report.runtime_executable_sha256 !== runtimeExecutableSha256
@@ -470,7 +471,7 @@ async function historicalSnapshotInputs(
       const file = entry.path;
       const digest = entry.sha256;
 
-      if (typeof file !== 'string' || typeof digest !== 'string' || !/^[0-9a-f]{64}$/u.test(digest) || seen.has(file))
+      if (!isStringValue(file) || !isStringValue(digest) || !/^[0-9a-f]{64}$/u.test(digest) || seen.has(file))
         throw new Error(`Historical coverage ${label} entry is invalid.`);
       seen.add(file);
 
@@ -972,7 +973,7 @@ function verifyLoadedIdentity(
   if (manifest.schema === 'VidaBunCoverageRun/v3') {
     const invocations = decodeCoverageShardInvocations(manifest.shard_invocations);
 
-    if (!invocations || typeof child.shard_id !== 'string')
+    if (!invocations || !isStringValue(child.shard_id))
       throw new Error('Versioned coverage process invocation binding is malformed.');
     shardInvocation = invocations.find((entry) => entry.shard_id === child.shard_id);
 
@@ -991,7 +992,7 @@ function verifyLoadedIdentity(
     JSON.stringify(child.execution_scope) !== JSON.stringify(manifest.execution_scope) ||
     JSON.stringify(child.active_argv) !== JSON.stringify(expectedArgv) ||
     (serialScope?.serial_environment_sha256 !== undefined &&
-      (typeof serialScope.serial_environment_sha256 !== 'string' ||
+      (!isStringValue(serialScope.serial_environment_sha256) ||
         !/^[0-9a-f]{64}$/u.test(serialScope.serial_environment_sha256) ||
         child.environment_sha256 !== serialScope.serial_environment_sha256)) ||
     (manifest.schema === 'VidaBunCoverageRun/v3' &&
@@ -1016,8 +1017,8 @@ function verifyExternalModules(values: unknown) {
     const entry = record(value, 'external local module');
 
     if (
-      typeof entry.path !== 'string' ||
-      typeof entry.sha256 !== 'string' ||
+      !isStringValue(entry.path) ||
+      !isStringValue(entry.sha256) ||
       !/^[0-9a-f]{64}$/u.test(entry.sha256) ||
       entry.classification !== 'live-generated-local-module' ||
       seen.has(entry.path) ||
@@ -1036,8 +1037,8 @@ function loadedInputPaths(values: unknown, expected: Map<string, string>) {
     const entry = record(value, 'loaded snapshot input');
 
     if (
-      typeof entry.path !== 'string' ||
-      typeof entry.sha256 !== 'string' ||
+      !isStringValue(entry.path) ||
+      !isStringValue(entry.sha256) ||
       observed.has(entry.path) ||
       expected.get(entry.path) !== entry.sha256
     )
@@ -1081,7 +1082,7 @@ function processCoverage(
   verifyLoadedInputs(root, child, current, manifest, report);
 
   if (
-    typeof child.pid !== 'number' ||
+    !isNumberValue(child.pid) ||
     !Number.isSafeInteger(child.pid) ||
     child.pid < 1 ||
     child.pid !== receipt.pid ||
@@ -1112,13 +1113,13 @@ function requireCleanShard(report: DecodedReport, historical: boolean) {
 
 function hasReceiptFields(value: Record<string, unknown>): value is Record<string, unknown> & ProcessReceipt {
   return (
-    typeof value.file === 'string' &&
-    typeof value.pid === 'number' &&
+    isStringValue(value.file) &&
+    isNumberValue(value.pid) &&
     Number.isSafeInteger(value.pid) &&
     value.pid > 0 &&
-    typeof value.sha256 === 'string' &&
+    isStringValue(value.sha256) &&
     /^[0-9a-f]{64}$/u.test(value.sha256) &&
-    typeof value.shard_id === 'string' &&
+    isStringValue(value.shard_id) &&
     /^[A-Za-z0-9_-]+$/u.test(value.shard_id)
   );
 }
@@ -1240,7 +1241,7 @@ function mergeProcessCoverage(
     const plan = decodeCoverageShardPlan(manifest.coverage_plan);
     const invocations = decodeCoverageShardInvocations(manifest.shard_invocations);
 
-    if (!plan || typeof manifest.assignment_plan_sha256 !== 'string' || !invocations)
+    if (!plan || !isStringValue(manifest.assignment_plan_sha256) || !invocations)
       throw new Error('Versioned coverage manifest has no assignment plan or invocation bindings.');
     const selectedTestSet = new Set(current.tests);
     const selectedTestInputs = current.test_inputs.filter(({ path: file }) => selectedTestSet.has(file));
@@ -1259,7 +1260,7 @@ function mergeProcessCoverage(
       snapshot_directory: path.resolve(root, ...manifest.snapshot_directory.split('/')),
     };
 
-    if (manifest.shard_temporary_root !== undefined && typeof manifest.shard_temporary_root !== 'string')
+    if (manifest.shard_temporary_root !== undefined && !isStringValue(manifest.shard_temporary_root))
       throw new Error('Coverage shard temporary root is malformed.');
     validateCoverageShardOutputLayout(binding, root, manifest.shard_temporary_root);
     const processes: CoverageShardProcessEvidence[] = [];
@@ -1289,14 +1290,14 @@ function mergeProcessCoverage(
       const terminal = record(value, 'coverage shard terminal receipt');
 
       if (
-        typeof terminal.run_id !== 'string' ||
-        typeof terminal.shard_id !== 'string' ||
-        typeof terminal.pid !== 'number' ||
+        !isStringValue(terminal.run_id) ||
+        !isStringValue(terminal.shard_id) ||
+        !isNumberValue(terminal.pid) ||
         !Number.isSafeInteger(terminal.pid) ||
-        (typeof terminal.status !== 'number' && terminal.status !== null) ||
-        (typeof terminal.signal !== 'string' && terminal.signal !== null) ||
-        (typeof terminal.error !== 'string' && terminal.error !== null) ||
-        typeof terminal.unknown !== 'boolean'
+        (!isNumberValue(terminal.status) && terminal.status !== null) ||
+        (!isStringValue(terminal.signal) && terminal.signal !== null) ||
+        (!isStringValue(terminal.error) && terminal.error !== null) ||
+        !isBooleanValue(terminal.unknown)
       )
         throw new Error('Coverage shard terminal receipt is malformed.');
       terminals.push({

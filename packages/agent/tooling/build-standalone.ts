@@ -18,6 +18,7 @@ import {
 import { completeOwnedCleanup } from './owned-cleanup-completion.ts';
 import { captureStandaloneDependencies } from './standalone-dependency-capture.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 const targetName = (): string => 'bun-' + process.platform.replace('win32', 'windows') + '-' + process.arch;
 const manifestName = 'manifest.json';
@@ -57,7 +58,7 @@ function readJsonRecord(bytes: Uint8Array, label: string): Record<string, unknow
 function stringProperty(value: Record<string, unknown>, key: string, label: string): string {
   const property = value[key];
 
-  if (typeof property !== 'string') throw new Error(`${label}.${key} must be a string`);
+  if (!isStringValue(property)) throw new Error(`${label}.${key} must be a string`);
 
   return property;
 }
@@ -65,7 +66,7 @@ function stringProperty(value: Record<string, unknown>, key: string, label: stri
 function numberProperty(value: Record<string, unknown>, key: string, label: string): number {
   const property = value[key];
 
-  if (typeof property !== 'number') throw new Error(`${label}.${key} must be a number`);
+  if (!isNumberValue(property)) throw new Error(`${label}.${key} must be a number`);
 
   return property;
 }
@@ -107,7 +108,7 @@ function buildPackageManifest(bytes: Uint8Array): BuildPackageManifest {
   const selected: Record<string, string> = {};
 
   for (const [name, dependency] of Object.entries(dependencies)) {
-    if (typeof dependency !== 'string') throw new Error(`package manifest dependency ${name} must be a version string`);
+    if (!isStringValue(dependency)) throw new Error(`package manifest dependency ${name} must be a version string`);
     selected[name] = dependency;
   }
 

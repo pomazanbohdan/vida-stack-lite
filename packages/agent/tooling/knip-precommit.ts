@@ -7,6 +7,7 @@ import { withStagedGitSnapshot } from './staged-git-snapshot.js';
 import { classifyMaintainedSourcePath, findMaintainedJavaScriptViolations } from './ts-only-source-gate.js';
 import { createCompilerProject } from './quality-current.js';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 export interface FocusedTestGuard {
   (packageRoot: string, files: readonly string[]): Promise<void> | void;
@@ -31,7 +32,7 @@ function stringRecordFrom(value: unknown): Record<string, string> | undefined {
   const record: Record<string, string> = {};
 
   for (const [name, entry] of Object.entries(value)) {
-    if (typeof entry !== 'string') return undefined;
+    if (!isStringValue(entry)) return undefined;
     record[name] = entry;
   }
 
@@ -39,7 +40,7 @@ function stringRecordFrom(value: unknown): Record<string, string> | undefined {
 }
 
 function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+  return Array.isArray(value) && value.every((entry) => isStringValue(entry));
 }
 
 function isolatedEnvironment(source: NodeJS.ProcessEnv, packageRoot: string): NodeJS.ProcessEnv {
@@ -99,13 +100,13 @@ function packageManifest(root: string): PackageManifest {
   if (isRecord(enginesValue)) {
     const engines: PackageEnginesDraft = {};
 
-    if ('bun' in enginesValue && typeof enginesValue.bun === 'string') engines.bun = enginesValue.bun;
+    if ('bun' in enginesValue && isStringValue(enginesValue.bun)) engines.bun = enginesValue.bun;
 
-    if ('node' in enginesValue && typeof enginesValue.node === 'string') engines.node = enginesValue.node;
+    if ('node' in enginesValue && isStringValue(enginesValue.node)) engines.node = enginesValue.node;
     manifest.engines = engines;
   }
 
-  if ('packageManager' in parsed && typeof parsed.packageManager === 'string')
+  if ('packageManager' in parsed && isStringValue(parsed.packageManager))
     manifest.packageManager = parsed.packageManager;
 
   return manifest;
@@ -249,11 +250,11 @@ function installedPackage(root: string, name: string, manifest: PackageManifest,
 
   const installed: InstalledPackageDraft = {};
 
-  if ('version' in parsedInstalled && typeof parsedInstalled.version === 'string')
+  if ('version' in parsedInstalled && isStringValue(parsedInstalled.version))
     installed.version = parsedInstalled.version;
   const binValue: unknown = 'bin' in parsedInstalled ? parsedInstalled.bin : undefined;
 
-  if (typeof binValue === 'string') installed.bin = binValue;
+  if (isStringValue(binValue)) installed.bin = binValue;
   else {
     const binRecord = stringRecordFrom(binValue);
 
@@ -274,7 +275,7 @@ function installedTool(
 ): string {
   const { packageRoot, installed } = installedPackage(root, name, manifest, lock);
   const binName = selectedBin ?? (name === 'typescript' ? 'tsc' : name === 'oxlint-tsgolint' ? 'tsgolint' : name);
-  const bin = typeof installed.bin === 'string' ? installed.bin : installed.bin?.[binName];
+  const bin = isStringValue(installed.bin) ? installed.bin : installed.bin?.[binName];
 
   if (bin === undefined || path.isAbsolute(bin)) throw new Error(`Installed ${name} has no safe ${binName} CLI entry.`);
   const cli = path.resolve(packageRoot, bin);
@@ -296,9 +297,9 @@ function installedTsgolintNative(root: string, manifest: PackageManifest, lock: 
 
   const wrapper: InstalledWrapperDraft = {};
 
-  if ('name' in parsedWrapper && typeof parsedWrapper.name === 'string') wrapper.name = parsedWrapper.name;
+  if ('name' in parsedWrapper && isStringValue(parsedWrapper.name)) wrapper.name = parsedWrapper.name;
 
-  if ('version' in parsedWrapper && typeof parsedWrapper.version === 'string') wrapper.version = parsedWrapper.version;
+  if ('version' in parsedWrapper && isStringValue(parsedWrapper.version)) wrapper.version = parsedWrapper.version;
 
   if (wrapper.name !== 'oxlint-tsgolint' || wrapper.version !== expected)
     throw new Error('Installed oxlint-tsgolint wrapper differs from its locked owner.');
@@ -307,7 +308,7 @@ function installedTsgolintNative(root: string, manifest: PackageManifest, lock: 
   const wrapperMetadata = lock.packages?.['oxlint-tsgolint']?.[2];
 
   const optionalDependencies: unknown =
-    typeof wrapperMetadata === 'object' && wrapperMetadata !== null && 'optionalDependencies' in wrapperMetadata
+    isObjectValue(wrapperMetadata) && wrapperMetadata !== null && 'optionalDependencies' in wrapperMetadata
       ? wrapperMetadata.optionalDependencies
       : undefined;
 

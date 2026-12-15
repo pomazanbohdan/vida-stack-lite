@@ -18,6 +18,7 @@ import {
   test as bunTest,
 } from 'bun:test';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type AssertionSource = 'bun-expect' | 'node-assert';
 
@@ -112,7 +113,7 @@ function clearAssertion(): void {
 
 function readProperty(target: unknown, key: PropertyKey, receiver: unknown): unknown {
   let current: object | null =
-    (typeof target === 'object' && target !== null) || typeof target === 'function' ? target : null;
+    (isObjectValue(target) && target !== null) || typeof target === 'function' ? target : null;
 
   while (current !== null) {
     const descriptor = Object.getOwnPropertyDescriptor(current, key);
@@ -126,15 +127,14 @@ function readProperty(target: unknown, key: PropertyKey, receiver: unknown): unk
 
     const prototype: unknown = Object.getPrototypeOf(current);
 
-    current =
-      prototype !== null && (typeof prototype === 'object' || typeof prototype === 'function') ? prototype : null;
+    current = prototype !== null && (isObjectValue(prototype) || typeof prototype === 'function') ? prototype : null;
   }
 
   return undefined;
 }
 
 function matcherTree(value: unknown) {
-  if ((typeof value !== 'object' && typeof value !== 'function') || value === null) return value;
+  if ((!isObjectValue(value) && typeof value !== 'function') || value === null) return value;
   const target = value;
 
   return new Proxy(target, {
@@ -156,7 +156,7 @@ function matcherTree(value: unknown) {
         const result = callAssertion(member, target, args, 'bun-expect');
         // Successful matchers consume assertion failures; ambiguous overlap remains unproven.
 
-        if (result !== null && (typeof result === 'object' || typeof result === 'function') && 'then' in result) {
+        if (result !== null && (isObjectValue(result) || typeof result === 'function') && 'then' in result) {
           void Promise.resolve(result).then(clearConsumedEvidence, () => {
             /* assertion failure is carried by the returned result; this drain only clears consumed evidence */ return undefined;
           });
@@ -184,7 +184,7 @@ function callAssertion(
   try {
     const result: unknown = target.call(receiver, ...args);
 
-    if (result !== null && (typeof result === 'object' || typeof result === 'function') && 'then' in result) {
+    if (result !== null && (isObjectValue(result) || typeof result === 'function') && 'then' in result) {
       return Promise.resolve(result)
         .catch((error: unknown) => {
           noteAssertion(error, source);
@@ -207,7 +207,7 @@ function callAssertion(
 }
 
 function assertionTree(value: unknown) {
-  if ((typeof value !== 'object' && typeof value !== 'function') || value === null) return value;
+  if ((!isObjectValue(value) && typeof value !== 'function') || value === null) return value;
   const target = value;
 
   const assertionMember = (key: PropertyKey) => {
@@ -288,13 +288,13 @@ function withBody(
     if (eachInput?.kind === 'array') {
       const candidate = args[0];
 
-      if (typeof candidate !== 'number' || !Number.isSafeInteger(candidate) || !eachInput.ids.has(candidate))
+      if (!isNumberValue(candidate) || !Number.isSafeInteger(candidate) || !eachInput.ids.has(candidate))
         throw new Error('Mutation body adapter could not bind a parametrized array row.');
       bodyId = candidate;
       bodyArgs = args.slice(1);
     } else if (eachInput?.kind === 'object') {
       const candidate = args[0];
-      const binding = candidate !== null && typeof candidate === 'object' ? eachInput.rows.get(candidate) : undefined;
+      const binding = candidate !== null && isObjectValue(candidate) ? eachInput.rows.get(candidate) : undefined;
 
       if (!binding) throw new Error('Mutation body adapter could not bind a parametrized object row.');
       bodyId = binding.id;
@@ -328,7 +328,7 @@ function withBody(
         throw error;
       }
 
-      if (result !== null && (typeof result === 'object' || typeof result === 'function') && 'then' in result) {
+      if (result !== null && (isObjectValue(result) || typeof result === 'function') && 'then' in result) {
         return Promise.resolve(result).catch((error: unknown) => {
           if (!expectedFailure)
             append({
@@ -348,7 +348,7 @@ function withBody(
       try {
         const result = bodyContext.run(state, run);
 
-        if (result !== null && (typeof result === 'object' || typeof result === 'function') && 'then' in result)
+        if (result !== null && (isObjectValue(result) || typeof result === 'function') && 'then' in result)
           return Promise.resolve(result).finally(() => {
             state.active = false;
           });
@@ -376,7 +376,7 @@ function withHook(callback: TestCallback, hook: string, hookId: number): TestCal
       try {
         const result = callback.apply(this, args);
 
-        return result !== null && (typeof result === 'object' || typeof result === 'function') && 'then' in result
+        return result !== null && (isObjectValue(result) || typeof result === 'function') && 'then' in result
           ? Promise.resolve(result).catch(recordFailure)
           : result;
       } catch (error) {
@@ -404,7 +404,7 @@ function registerArgs(
 
   if (!callbackBinding) {
     // Boolean modifier setup returns a registrar; a title is the registration itself.
-    if (mutationCoverage && typeof next[0] === 'string')
+    if (mutationCoverage && isStringValue(next[0]))
       mutationCoverage.unsupported('Mutation per-test capture requires a callback for every test registration.');
 
     return next;
@@ -417,7 +417,7 @@ function registerArgs(
 
   const initialTitle = next[0];
 
-  if (typeof initialTitle !== 'string') throw new Error('Mutation body adapter requires a test title string.');
+  if (!isStringValue(initialTitle)) throw new Error('Mutation body adapter requires a test title string.');
   let title = initialTitle;
   const id = eachInput ? 0 : ++bodyId;
 
@@ -448,7 +448,7 @@ function describeArgs(args: unknown[]): unknown[] {
   if (!capture) return args;
   const callbackBinding = findLastCallable(args);
 
-  if (!file || typeof args[0] !== 'string' || !callbackBinding)
+  if (!file || !isStringValue(args[0]) || !callbackBinding)
     return capture.unsupported('Mutation per-test capture requires a plain synchronous describe.');
   const { index: callbackIndex, callback } = callbackBinding;
   const parentIds = [...describeIds];
@@ -461,7 +461,7 @@ function describeArgs(args: unknown[]): unknown[] {
     try {
       const result = callback.apply(this, values);
 
-      if (result !== null && (typeof result === 'object' || typeof result === 'function') && 'then' in result)
+      if (result !== null && (isObjectValue(result) || typeof result === 'function') && 'then' in result)
         return capture.unsupported('Mutation per-test capture does not support async describe.');
 
       return result;
@@ -530,7 +530,7 @@ function instrumentEachTable(args: unknown[]): InstrumentEachTableResult {
     return { args: next, input: { kind: 'array', tableRows } };
   }
 
-  if (first !== null && typeof first === 'object') {
+  if (first !== null && isObjectValue(first)) {
     if (!rows.every(isObjectRow))
       throw new Error('Mutation body adapter does not support mixed Bun test.each row shapes.');
     let key = '__vidaMutationBodyId';
@@ -554,7 +554,7 @@ function instrumentEachTable(args: unknown[]): InstrumentEachTableResult {
     return { args: next, input: { kind: 'object', key, tableRows } };
   }
 
-  if (rows.some((row) => row !== null && typeof row === 'object'))
+  if (rows.some((row) => row !== null && isObjectValue(row)))
     throw new Error('Mutation body adapter does not support mixed Bun test.each row shapes.');
   const tableRows = rows.map((row) => [0, row]);
   next[0] = tableRows;

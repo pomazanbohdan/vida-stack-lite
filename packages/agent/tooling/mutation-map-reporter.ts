@@ -12,6 +12,7 @@ import {
   writeMutationMapArtifact,
   type MutationMapBinding,
 } from './mutation-map.ts';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type DescriptorJsonValue =
   | string
@@ -22,25 +23,24 @@ type DescriptorJsonValue =
   | { readonly [key: string]: DescriptorJsonValue };
 
 function isDescriptorJsonValue(value: unknown): value is DescriptorJsonValue {
-  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
-    return true;
+  if (value === null || isStringValue(value) || isNumberValue(value) || isBooleanValue(value)) return true;
 
   if (Array.isArray(value)) return value.every((item) => isDescriptorJsonValue(item));
 
-  if (typeof value === 'object') return Object.values(value).every((item) => isDescriptorJsonValue(item));
+  if (isObjectValue(value)) return Object.values(value).every((item) => isDescriptorJsonValue(item));
 
   return false;
 }
 
 function isSourceInputEntry(value: unknown): value is { path: string; sha256: string } {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     !Array.isArray(value) &&
     'path' in value &&
-    typeof value.path === 'string' &&
+    isStringValue(value.path) &&
     'sha256' in value &&
-    typeof value.sha256 === 'string'
+    isStringValue(value.sha256)
   );
 }
 
@@ -54,7 +54,7 @@ function reporterBinding(directory: string, partition: string): MutationMapBindi
 
   const descriptor: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes!));
 
-  if (!descriptor || typeof descriptor !== 'object' || Array.isArray(descriptor))
+  if (!descriptor || !isObjectValue(descriptor) || Array.isArray(descriptor))
     throw new Error('Mutation map descriptor is invalid.');
 
   const read = (key: string): DescriptorJsonValue | undefined => {
@@ -74,8 +74,8 @@ function reporterBinding(directory: string, partition: string): MutationMapBindi
   )
     throw new Error('Mutation map descriptor binding is invalid.');
 
-  const partitionSources: string[] = partitionSourcesValue.every((value) => typeof value === 'string')
-    ? partitionSourcesValue.filter((value): value is string => typeof value === 'string')
+  const partitionSources: string[] = partitionSourcesValue.every((value) => isStringValue(value))
+    ? partitionSourcesValue.filter((value): value is string => isStringValue(value))
     : [];
 
   const partitionSourceInputs: { path: string; sha256: string }[] = [];
@@ -98,7 +98,7 @@ function reporterBinding(directory: string, partition: string): MutationMapBindi
     const value = read(`${name}_fingerprint`);
 
     if (
-      typeof value !== 'string' ||
+      !isStringValue(value) ||
       !/^[a-f0-9]{64}$/u.test(value) ||
       value !== process.env[`AGENT_RUNTIME_${name.toUpperCase()}_FINGERPRINT`]
     )

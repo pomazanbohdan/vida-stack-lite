@@ -6,6 +6,7 @@ import { typescriptSyntaxPlugins } from './babel-syntax.js';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll } from 'bun:test';
 import { isRecord, isRecord as record } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 const adapterSource = fileURLToPath(new URL('./mutation-test-adapter.ts', import.meta.url));
 const adapterTemplate = readFileSync(adapterSource, 'utf8');
@@ -106,7 +107,7 @@ function writeBoundAdapterModule(modulePath: string, contents: string): void {
   try {
     writeFileSync(modulePath, contents, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
   } catch (error) {
-    if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'EEXIST') throw error;
+    if (!error || !isObjectValue(error) || !('code' in error) || error.code !== 'EEXIST') throw error;
 
     if (readFileSync(modulePath, 'utf8') !== contents)
       throw new Error('Mutation adapter wrapper changed during module load.', { cause: error });
@@ -152,7 +153,7 @@ function rewriteTestImports(source: string, testFile: string, adapterUrl: string
     if (!isImport && !isExport) continue;
     const sourceNode = entry.source;
 
-    if (!record(sourceNode) || typeof sourceNode.value !== 'string') continue;
+    if (!record(sourceNode) || !isStringValue(sourceNode.value)) continue;
     const specifier = sourceNode.value;
 
     if (specifier === 'vitest' || specifier === 'node:assert')
@@ -184,7 +185,7 @@ function rewriteTestImports(source: string, testFile: string, adapterUrl: string
         throw new Error(`Mutation body adapter requires a default node:assert/strict import in ${testFile}.`);
     }
 
-    if (typeof sourceNode.start !== 'number' || typeof sourceNode.end !== 'number')
+    if (!isNumberValue(sourceNode.start) || !isNumberValue(sourceNode.end))
       throw new Error(`Mutation preflight found an unbound import in ${testFile}.`);
     replacements.push({ start: sourceNode.start, end: sourceNode.end });
   }

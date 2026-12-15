@@ -1,5 +1,6 @@
 import { canonicalJson, sha256 } from './bun-coverage-evidence.ts';
 import type { InputDigest } from './bun-coverage-evidence.ts';
+import { isBooleanValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 export type ReviewedTestResource = {
   test_file: string;
@@ -41,7 +42,7 @@ function boundedArray(value: unknown, limit: number): boolean {
 
 function safeRelativePath(value: unknown): value is string {
   return (
-    typeof value === 'string' &&
+    isStringValue(value) &&
     value.length > 0 &&
     value.length <= maxTextLength &&
     !value.includes('\\') &&
@@ -53,7 +54,7 @@ function safeRelativePath(value: unknown): value is string {
 }
 
 function validDigest<Value>(value: Value): value is Value & string {
-  return typeof value === 'string' && /^[0-9a-f]{64}$/u.test(value);
+  return isStringValue(value) && /^[0-9a-f]{64}$/u.test(value);
 }
 
 function validateTestInputs(tests: readonly InputDigest[]): InputDigest[] {
@@ -63,7 +64,7 @@ function validateTestInputs(tests: readonly InputDigest[]): InputDigest[] {
 
   for (const row of rows) {
     if (
-      typeof row !== 'object' ||
+      !isObjectValue(row) ||
       row === null ||
       Object.keys(row).sort(comparePath).join(',') !== 'path,sha256' ||
       !safeRelativePath(row.path) ||
@@ -89,7 +90,7 @@ function validateReviews(
   const result = new Map<string, ReviewedTestResource>();
 
   for (const review of reviews) {
-    if (typeof review !== 'object' || review === null || Object.keys(review).sort(comparePath).join(',') !== reviewKeys)
+    if (!isObjectValue(review) || review === null || Object.keys(review).sort(comparePath).join(',') !== reviewKeys)
       throw new Error('Coverage shard resource review is malformed.');
     const input = selected.get(review.test_file);
 
@@ -101,8 +102,8 @@ function validateReviews(
       review.review_scope_sha256 !== reviewScopeSha256 ||
       !validDigest(review.test_sha256) ||
       !validDigest(review.review_scope_sha256) ||
-      typeof review.exclusive_run !== 'boolean' ||
-      typeof review.reviewer_ref !== 'string' ||
+      !isBooleanValue(review.exclusive_run) ||
+      !isStringValue(review.reviewer_ref) ||
       review.reviewer_ref.trim().length === 0 ||
       review.reviewer_ref.length > maxTextLength ||
       !boundedArray(review.shared_resources, maxResourcesPerTest)
@@ -112,7 +113,7 @@ function validateReviews(
 
     for (const resource of review.shared_resources) {
       if (
-        typeof resource !== 'string' ||
+        !isStringValue(resource) ||
         resource.trim().length === 0 ||
         resource.length > maxTextLength ||
         !canonicalResourceId.test(resource) ||

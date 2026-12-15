@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isNumberValue, isObjectValue } from '../src/contracts/predicate-primitives.js';
 
 export type CliInvocation = {
   executable: string;
@@ -30,7 +31,7 @@ function readActivation(fd: number, token: string, mutantId: string, result: Spa
 
   if (
     frame === null ||
-    typeof frame !== 'object' ||
+    !isObjectValue(frame) ||
     Object.keys(frame).sort().join(',') !== 'exit_code,hit_count,mutant_id,parent_pid,pid,token' ||
     !('token' in frame) ||
     frame.token !== token ||
@@ -43,7 +44,7 @@ function readActivation(fd: number, token: string, mutantId: string, result: Spa
     !('exit_code' in frame) ||
     frame.exit_code !== result.status ||
     !('hit_count' in frame) ||
-    typeof frame.hit_count !== 'number' ||
+    !isNumberValue(frame.hit_count) ||
     !Number.isSafeInteger(frame.hit_count) ||
     frame.hit_count < 0
   )

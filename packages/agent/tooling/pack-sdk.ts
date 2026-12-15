@@ -33,6 +33,7 @@ import {
   type OwnedTempWorkspace,
 } from './owned-staging.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type PackageManifest = Record<string, unknown> & {
   name: string;
@@ -57,7 +58,7 @@ function record(value: unknown, label: string): Record<string, unknown> {
 function stringProperty(value: Record<string, unknown>, key: string, label: string): string {
   const property = value[key];
 
-  if (typeof property !== 'string') throw new Error(`${label}.${key} must be a string`);
+  if (!isStringValue(property)) throw new Error(`${label}.${key} must be a string`);
 
   return property;
 }
@@ -67,7 +68,7 @@ function stringArray(value: unknown, label: string): string[] {
   const result: string[] = [];
 
   for (const entry of value) {
-    if (typeof entry !== 'string') throw new Error(`${label} entries must be strings`);
+    if (!isStringValue(entry)) throw new Error(`${label} entries must be strings`);
     result.push(entry);
   }
 
@@ -79,7 +80,7 @@ function stringRecord(value: unknown, label: string) {
   const result: Record<string, string> = {};
 
   for (const [key, entry] of Object.entries(input)) {
-    if (typeof entry !== 'string') throw new Error(`${label}.${key} must be a string`);
+    if (!isStringValue(entry)) throw new Error(`${label}.${key} must be a string`);
     result[key] = entry;
   }
 
@@ -195,7 +196,7 @@ function sdkPackArguments(args: string[]) {
 }
 
 function absoluteRoot(root: string): string {
-  assert.ok(typeof root === 'string' && path.isAbsolute(root), 'SDK package root must be absolute');
+  assert.ok(isStringValue(root) && path.isAbsolute(root), 'SDK package root must be absolute');
   const identity = lstatSync(root);
   assert.ok(identity.isDirectory() && !identity.isSymbolicLink(), 'SDK package root must be a real directory');
 
@@ -297,7 +298,7 @@ function tools(root: string) {
 
 function regular(root: string, relative: string): Buffer {
   assert.ok(
-    typeof relative === 'string' && !path.isAbsolute(relative) && !relative.split(/[\\/]/).includes('..'),
+    isStringValue(relative) && !path.isAbsolute(relative) && !relative.split(/[\\/]/).includes('..'),
     'SDK payload path must be relative',
   );
   const file = path.join(root, relative);
@@ -354,7 +355,7 @@ export async function verifySdkPackage(input: { root: string }): Promise<void> {
   }
 
   const targets = (value: unknown): string[] =>
-    typeof value === 'string' ? [value] : isRecord(value) ? Object.values(value).flatMap(targets) : [];
+    isStringValue(value) ? [value] : isRecord(value) ? Object.values(value).flatMap(targets) : [];
 
   const exported = targets(manifest.exports);
   assert.equal(manifest.bin, undefined, 'SDK libraries must not register public CLI commands');
@@ -437,10 +438,7 @@ async function packSdkCompatibilityOperation(input: {
   absoluteRoot(root);
   assertSdkDeliveryReceipt(root);
   const { bun: pinnedBun, env: rootEnv } = tools(root);
-  assert.ok(
-    typeof destination === 'string' && path.isAbsolute(destination),
-    'SDK archive destination must be absolute',
-  );
+  assert.ok(isStringValue(destination) && path.isAbsolute(destination), 'SDK archive destination must be absolute');
   const manifest = sdkCompatibilityManifest({ root });
   resourceDirectory(destination, true);
   const destinationIdentity = ownedDirectoryIdentity(destination);

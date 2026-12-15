@@ -1,4 +1,5 @@
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue } from '../src/contracts/predicate-primitives.js';
 
 function record(value: unknown, label: string): Record<string, unknown> {
   if (!isRecord(value)) throw new Error(`Invalid record: ${label}`);
@@ -7,8 +8,7 @@ function record(value: unknown, label: string): Record<string, unknown> {
 }
 
 function counter(value: unknown, label: string): void {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)
-    throw new Error(`Invalid counter: ${label}`);
+  if (!isNumberValue(value) || !Number.isSafeInteger(value) || value < 0) throw new Error(`Invalid counter: ${label}`);
 }
 
 function validateBranchCoverage(

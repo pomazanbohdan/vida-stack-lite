@@ -23,6 +23,7 @@ import sourceDispositionSchema from '../schemas/scoped-crap-source-disposition.v
 import maintainedMutationSourcesSchema from '../schemas/maintained-source-inventory-mutation-sources.v1.schema.json' with { type: 'json' };
 import retainedRowSchema from '../schemas/reviewed-crap-retained-function-row.v1.schema.json' with { type: 'json' };
 import originalSourceInventorySchema from '../schemas/reviewed-crap-original-source-inventory.v1.schema.json' with { type: 'json' };
+import { isStringValue } from '../src/contracts/predicate-primitives.js';
 
 /**
  * Typed boundary for the CRAP gate artifacts consumed by tooling/crap-gate.ts:
@@ -819,8 +820,7 @@ export function assertReviewedRetainedFunctionRow(value: unknown): asserts value
  */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- selection predicate entry: the identity arrives as unvalidated budget-plan row data; the boolean membership result never carries a typed value onward.
 export function identityInSources(identity: unknown, sources: readonly string[]): boolean {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- selection predicate: the membership semantics are the representation check itself; the boolean result carries no typed value onward.
-  return typeof identity === 'string' && sources.some((file) => identity.startsWith(file + '#'));
+  return isStringValue(identity) && sources.some((file) => identity.startsWith(file + '#'));
 }
 
 /**
@@ -835,8 +835,7 @@ export function identityInSources(identity: unknown, sources: readonly string[])
 export function frozenRowNamesSelectedSource(row: unknown, selected: ReadonlySet<string>): boolean {
   return (
     isRecord(row) &&
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- selection predicate: the membership semantics are the representation check itself; the boolean result carries no typed value onward.
-    [row.identity, row.current_identity].some((id) => typeof id === 'string' && selected.has(id.split('#')[0]!))
+    [row.identity, row.current_identity].some((id) => isStringValue(id) && selected.has(id.split('#')[0]!))
   );
 }
 
@@ -850,8 +849,7 @@ export function frozenRowNamesSelectedSource(row: unknown, selected: ReadonlySet
  */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- selection predicate entry: the manifest entry arrives as unvalidated parsed inventory data; the boolean membership result never carries a typed value onward.
 export function publishedSourceInventoryPattern(entry: unknown): boolean {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- selection predicate: the membership semantics are the representation check itself; the boolean result carries no typed value onward.
-  return typeof entry === 'string' && /^(?:!?)(?:src|bin)\//u.test(entry);
+  return isStringValue(entry) && /^(?:!?)(?:src|bin)\//u.test(entry);
 }
 
 type MirrorContract<Accepted extends Mirror, Mirror> = Accepted;

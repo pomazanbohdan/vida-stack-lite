@@ -20,6 +20,7 @@ import { functionInventory as sharedFunctionInventory } from './function-invento
 import { rejectFocusedTests } from './focused-test-guard.js';
 import { environmentPath, isolatedToolEnvironment, prependEnvironmentPath } from './environment-path.js';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 export { rejectFocusedTests };
 
@@ -59,16 +60,16 @@ function requireRecord(value: unknown, message: string): Record<string, unknown>
 }
 
 function requireString(value: unknown, message: string): string {
-  if (typeof value !== 'string') throw new Error(message);
+  if (!isStringValue(value)) throw new Error(message);
 
   return value;
 }
 
 function hasFiniteCrapBudgets(value: Record<string, unknown>): boolean {
   return (
-    typeof value.maximum_complexity === 'number' &&
+    isNumberValue(value.maximum_complexity) &&
     Number.isFinite(value.maximum_complexity) &&
-    typeof value.maximum_crap === 'number' &&
+    isNumberValue(value.maximum_crap) &&
     Number.isFinite(value.maximum_crap)
   );
 }
@@ -76,13 +77,13 @@ function hasFiniteCrapBudgets(value: Record<string, unknown>): boolean {
 function isCrapFunctionRow(value: unknown): value is CrapFunctionRow {
   return (
     isRecord(value) &&
-    typeof value.file === 'string' &&
-    typeof value.start_offset === 'number' &&
-    typeof value.end_offset === 'number' &&
-    typeof value.complexity === 'number' &&
-    typeof value.coverage === 'number' &&
-    typeof value.crap === 'number' &&
-    typeof value.identity === 'string' &&
+    isStringValue(value.file) &&
+    isNumberValue(value.start_offset) &&
+    isNumberValue(value.end_offset) &&
+    isNumberValue(value.complexity) &&
+    isNumberValue(value.coverage) &&
+    isNumberValue(value.crap) &&
+    isStringValue(value.identity) &&
     hasFiniteCrapBudgets(value)
   );
 }
@@ -135,7 +136,7 @@ function capturedFailureOutput(result: SyncResult): string {
 function checkedOutput(result: SyncResult, executable: string, args: string[]): string {
   if (result.status !== 0) throw new Error(`${executable} ${args[0]} failed:\n${capturedFailureOutput(result)}`);
 
-  if (typeof result.stdout !== 'string') throw new Error(`${executable} ${args[0]} produced no captured output.`);
+  if (!isStringValue(result.stdout)) throw new Error(`${executable} ${args[0]} produced no captured output.`);
 
   return result.stdout;
 }
@@ -172,8 +173,8 @@ function parsePushRefRow(row: string) {
   const [, localObject, , remoteObject] = fields;
 
   if (
-    typeof localObject !== 'string' ||
-    typeof remoteObject !== 'string' ||
+    !isStringValue(localObject) ||
+    !isStringValue(remoteObject) ||
     !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(localObject) ||
     !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(remoteObject)
   )
@@ -361,14 +362,13 @@ function installedTool(pkg: string, name: string, version: string): string {
 }
 
 function executableEntry(binValue: unknown, name: string): string {
-  const bin =
-    typeof binValue === 'string'
-      ? binValue
-      : isRecord(binValue)
-        ? binValue[name === 'typescript' ? 'tsc' : name]
-        : undefined;
+  const bin = isStringValue(binValue)
+    ? binValue
+    : isRecord(binValue)
+      ? binValue[name === 'typescript' ? 'tsc' : name]
+      : undefined;
 
-  if (typeof bin !== 'string') throw new Error(`Malformed executable entry: ${name}`);
+  if (!isStringValue(bin)) throw new Error(`Malformed executable entry: ${name}`);
 
   return bin;
 }
@@ -451,7 +451,7 @@ export function measuredMaxima(
 
   if (keys.size !== inventory.size) throw new Error('CRAP function inventory is incomplete.');
 
-  if (report.selector_receipt === undefined || typeof report.coverage_run_id !== 'string')
+  if (report.selector_receipt === undefined || !isStringValue(report.coverage_run_id))
     throw new Error('CRAP report has no bound coverage selector receipt.');
 
   return {

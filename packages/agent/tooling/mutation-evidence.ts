@@ -13,6 +13,7 @@ import {
   type WindowsOwnedGroup,
 } from './windows-owned-process.ts';
 import { isRecord as evidenceRecord } from '../src/contracts/forward-controller-values.ts';
+import { isBooleanValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 export type MutationBodyEvent =
   | {
@@ -104,9 +105,9 @@ function emptyTotals() {
 
 function assertTestcaseBinding(testcase: Record<string, unknown>, suiteFile: string) {
   if (
-    typeof testcase['@_name'] !== 'string' ||
+    !isStringValue(testcase['@_name']) ||
     testcase['@_name'].length === 0 ||
-    typeof testcase['@_file'] !== 'string' ||
+    !isStringValue(testcase['@_file']) ||
     (process.platform === 'win32' ? testcase['@_file'].replaceAll('\\', '/') : testcase['@_file']) !== suiteFile
   )
     throw new Error('JUnit testcase name or source binding is invalid.');
@@ -132,7 +133,7 @@ function failureHasBodyProof(
   assertionCount: number,
   bodyEvents: MutationBodyEvent[],
 ): boolean {
-  if (failures.length !== 1 || assertionFailures !== 1 || typeof testcase['@_name'] !== 'string') return false;
+  if (failures.length !== 1 || assertionFailures !== 1 || !isStringValue(testcase['@_name'])) return false;
   const match = /^\[mutation-body:(\d+)\] /u.exec(testcase['@_name']);
 
   if (!match) return false;
@@ -155,7 +156,7 @@ function countTestcase(testcase: Record<string, unknown>, suiteFile: string, { o
   assertTestcaseBinding(testcase, suiteFile);
   const assertionText = testcase['@_assertions'];
 
-  if (typeof assertionText !== 'string' || !/^\d+$/u.test(assertionText))
+  if (!isStringValue(assertionText) || !/^\d+$/u.test(assertionText))
     throw new Error('JUnit testcase assertion count is missing or invalid.');
   const failures = entries(testcase.failure);
   const errors = entries(testcase.error);
@@ -253,7 +254,7 @@ function countSuite(
   hookFailures: number;
 } {
   if (
-    typeof suite['@_file'] !== 'string' ||
+    !isStringValue(suite['@_file']) ||
     (process.platform === 'win32' ? suite['@_file'].replaceAll('\\', '/') : suite['@_file']) !== suiteFile
   )
     throw new Error('JUnit nested suite is not bound to its selected source file.');
@@ -274,7 +275,7 @@ function assertCounters(
 
     if (raw === undefined && name === 'errors') continue;
 
-    if (typeof raw !== 'string' || !/^\d+$/u.test(raw) || Number(raw) !== expected)
+    if (!isStringValue(raw) || !/^\d+$/u.test(raw) || Number(raw) !== expected)
       throw new Error(`JUnit ${name} counter does not match its testcases.`);
   }
 }
@@ -316,7 +317,7 @@ function assertSelectedTestFiles(
   const expected = new Set(expectedTests.map((file) => file.replaceAll('\\', '/').replace(/^\.\//u, '')));
 
   const boundSuites = suites.map((suite) => {
-    if (!evidenceRecord(suite) || typeof suite['@_file'] !== 'string')
+    if (!evidenceRecord(suite) || !isStringValue(suite['@_file']))
       throw new Error('JUnit test suite has no source file binding.');
 
     return { suite, suiteFile: suite['@_file'].replaceAll('\\', '/') };
@@ -424,7 +425,7 @@ function bodyEventHeader(value: unknown, allowed: Set<string>): value is Record<
   return (
     evidenceRecord(value) &&
     value.schema === 'MutationBodyEvent/v1' &&
-    typeof value.test_file === 'string' &&
+    isStringValue(value.test_file) &&
     allowed.has(value.test_file)
   );
 }
@@ -439,7 +440,7 @@ function bodyAssertionEvent(value: Record<string, unknown>): value is Extract<Mu
   const validActivation =
     evidenceRecord(activation) &&
     Object.keys(activation).sort().join(',') === 'hit_count,mutant_id' &&
-    typeof activation.mutant_id === 'string' &&
+    isStringValue(activation.mutant_id) &&
     activation.mutant_id.length > 0 &&
     Number.isSafeInteger(activation.hit_count) &&
     Number(activation.hit_count) >= 0;
@@ -449,7 +450,7 @@ function bodyAssertionEvent(value: Record<string, unknown>): value is Extract<Mu
     value.kind === 'body' &&
     Number.isSafeInteger(value.body_id) &&
     Number(value.body_id) > 0 &&
-    typeof value.assertion_cause === 'boolean' &&
+    isBooleanValue(value.assertion_cause) &&
     (value.assertion_source === 'bun-expect' ||
       value.assertion_source === 'node-assert' ||
       value.assertion_source === null) &&
@@ -565,7 +566,7 @@ function declarationModuleSpecifier(current: unknown): string | null {
 
   if (!evidenceRecord(sourceNode) || !declarations.includes(String(current.type))) return null;
 
-  return typeof sourceNode.value === 'string' ? sourceNode.value : null;
+  return isStringValue(sourceNode.value) ? sourceNode.value : null;
 }
 
 function callModuleSpecifier(current: unknown): string | null {
@@ -577,7 +578,7 @@ function callModuleSpecifier(current: unknown): string | null {
 
   if (callee.type !== 'Import' && !(callee.type === 'Identifier' && callee.name === 'require')) return null;
 
-  return evidenceRecord(args[0]) && typeof args[0].value === 'string' ? args[0].value : null;
+  return evidenceRecord(args[0]) && isStringValue(args[0].value) ? args[0].value : null;
 }
 
 function nodeModuleSpecifiers(current: Record<string, unknown>): string[] {
@@ -601,7 +602,7 @@ function collectModuleSpecifiers(tree: unknown): string[] {
     for (const value of Object.values(current)) {
       if (unknownArray(value)) {
         for (const child of value) pending.push(child);
-      } else if (evidenceRecord(value) && typeof value.type === 'string') pending.push(value);
+      } else if (evidenceRecord(value) && isStringValue(value.type)) pending.push(value);
     }
   }
 
@@ -718,7 +719,7 @@ export function executionIdentityDigest(identity: Record<string, unknown>) {
 }
 
 function matchesExecutionIdentity(actual: unknown, expected: Record<string, unknown>, sandboxRoot: string) {
-  if (!evidenceRecord(actual) || typeof actual.cwd !== 'string' || actual.package_root !== actual.cwd) return false;
+  if (!evidenceRecord(actual) || !isStringValue(actual.cwd) || actual.package_root !== actual.cwd) return false;
   const cwd = path.resolve(actual.cwd);
   const sandbox = path.resolve(sandboxRoot);
   const relative = path.relative(sandbox, cwd);
@@ -767,7 +768,7 @@ export function mutationReceiptMatches(
         Number.isSafeInteger(actualCapture.bytes) &&
         Number(actualCapture.bytes) > 0 &&
         Number(actualCapture.bytes) <= 4 * 1024 * 1024 &&
-        typeof actualCapture.sha256 === 'string' &&
+        isStringValue(actualCapture.sha256) &&
         /^[0-9a-f]{64}$/u.test(actualCapture.sha256) &&
         canonicalEvidenceJson(actualCapture) === canonicalEvidenceJson(expected.perTestCapture);
 
@@ -788,7 +789,7 @@ export function mutationReceiptMatches(
     canonicalEvidenceJson(value.test_context ?? null) === canonicalEvidenceJson(expected.testContext ?? null),
     value.junit_file === expected.junitFile,
     value.body_events_file === expected.bodyEventsFile,
-    typeof value.body_events_sha256 === 'string' && /^[0-9a-f]{64}$/u.test(value.body_events_sha256),
+    isStringValue(value.body_events_sha256) && /^[0-9a-f]{64}$/u.test(value.body_events_sha256),
     Number.isSafeInteger(value.body_events_bytes) &&
       Number(value.body_events_bytes) >= 0 &&
       Number(value.body_events_bytes) <= 4 * 1024 * 1024,
@@ -803,7 +804,7 @@ export function mutationReceiptMatches(
     value.signal === null,
     Number.isSafeInteger(value.exit_code),
     validObservedProcessCustody(value.process_custody),
-    typeof value.junit_sha256 === 'string' && /^[0-9a-f]{64}$/u.test(value.junit_sha256),
+    isStringValue(value.junit_sha256) && /^[0-9a-f]{64}$/u.test(value.junit_sha256),
     Number.isSafeInteger(value.junit_bytes) && Number(value.junit_bytes) > 0,
   ].every(Boolean);
 }
@@ -816,7 +817,7 @@ export function validCapturedOutput(value: unknown): boolean {
     Number.isSafeInteger(value.retained_bytes) &&
     value.retained_bytes === value.bytes &&
     value.truncated === false &&
-    typeof value.sha256 === 'string' &&
+    isStringValue(value.sha256) &&
     /^[0-9a-f]{64}$/u.test(value.sha256)
   );
 }
@@ -851,7 +852,7 @@ export function buildMutationTestCommand(executable: string, tests: string[], ju
 export function recordedMutationCommand(command: string[]): string[] {
   const reporterArgument = command.at(-1);
 
-  if (typeof reporterArgument !== 'string' || !reporterArgument.startsWith('--reporter-outfile='))
+  if (!isStringValue(reporterArgument) || !reporterArgument.startsWith('--reporter-outfile='))
     throw new Error('Mutation command has no JUnit output argument.');
 
   return [
@@ -861,7 +862,7 @@ export function recordedMutationCommand(command: string[]): string[] {
 }
 
 function childErrorCode(error: unknown): string {
-  return error !== null && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+  return error !== null && isObjectValue(error) && 'code' in error && isStringValue(error.code)
     ? error.code
     : 'runner-error';
 }

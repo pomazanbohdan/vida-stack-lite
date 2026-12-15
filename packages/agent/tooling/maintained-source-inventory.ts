@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.js';
 import { isRecord } from '../src/contracts/forward-controller-values.js';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 export const installerProtectedFiles = Object.freeze<readonly ['package.json', ...string[]]>([
   'package.json',
@@ -67,7 +68,7 @@ const resourceReclaimControlEntry =
   /^(?:.+\.lock\.reclaim|\..+\.lock\.reclaim\.[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(?:released|reclaimed))$/u;
 
 export function isInventorySourceEntry(entry: string | { readonly name: string }): boolean {
-  const name = typeof entry === 'string' ? entry : entry.name;
+  const name = isStringValue(entry) ? entry : entry.name;
 
   return !(repositoryControlEntry.test(name) || resourceReclaimControlEntry.test(name));
 }
@@ -85,7 +86,7 @@ export function runtimeManifestExecutableInventory(inputs: unknown): string[] {
 
   return inputs
     .map((entry: unknown) => {
-      if (typeof entry !== 'object' || entry === null || !('path' in entry) || typeof entry.path !== 'string')
+      if (!isObjectValue(entry) || entry === null || !('path' in entry) || !isStringValue(entry.path))
         throw new Error('Runtime manifest input inventory is invalid.');
 
       return entry.path;
@@ -209,19 +210,19 @@ function sourceFiles(
   access?: InventoryAccess,
   budget = { nodes: 0 },
 ): string[] {
-  const extensions = typeof extension === 'string' ? [extension] : extension;
+  const extensions = isStringValue(extension) ? [extension] : extension;
   const relative = path.relative(root, directory).replaceAll('\\', '/');
 
   if (!inventoryExists(root, relative, access)) return values;
   const entries = inventoryDirectoryEntries(directory, relative, access, budget);
 
   for (const entry of entries) {
-    const name = typeof entry === 'string' ? entry : entry.name;
+    const name = isStringValue(entry) ? entry : entry.name;
     const absolute = path.join(directory, name);
     const file = path.relative(root, absolute).replaceAll('\\', '/');
 
     if (access) access.fileExists(file, 'runtime inventory entry');
-    const info = typeof entry === 'string' ? lstatSync(absolute) : entry;
+    const info = isStringValue(entry) ? lstatSync(absolute) : entry;
 
     if (info.isDirectory()) sourceFiles(absolute, extensions, root, values, access, budget);
     else if (info.isFile() && extensions.some((suffix) => name.endsWith(suffix))) values.push(file);
@@ -264,7 +265,7 @@ export function selectMaintainedSourcePaths(files: readonly string[], patterns: 
 
 function isInventoryManifest(value: unknown): value is InventoryManifest {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'files' in value &&
     Array.isArray(value.files) &&

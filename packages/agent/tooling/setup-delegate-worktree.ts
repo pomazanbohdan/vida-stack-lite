@@ -21,6 +21,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import { isObjectValue } from '../src/contracts/predicate-primitives.js';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 const repositoryRoot = path.resolve(packageRoot, '..', '..');
@@ -95,8 +96,7 @@ function linkPresent(linkPath: string): boolean {
 
     return true;
   } catch (error: unknown) {
-    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- heterogeneous thrown value classification; no schema owner exists for Node fs errors
-    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return false;
+    if (error && isObjectValue(error) && 'code' in error && error.code === 'ENOENT') return false;
 
     throw error;
   }

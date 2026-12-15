@@ -24,6 +24,7 @@ import {
   recordedMutationCommand,
 } from './mutation-evidence.ts';
 import { isRecord as record } from '../src/contracts/forward-controller-values.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 const junitLimit = 4 * 1024 * 1024;
 const perTestCaptureFile = 'per-test-coverage.json';
@@ -97,7 +98,7 @@ export function mutationPartitionSourceBinding(
   sources: readonly string[],
   sourceInputs: readonly MutationInputDigest[],
 ): { sources: string[]; sourceInputs: MutationInputDigest[]; fingerprint: string } | null {
-  if (!/^[a-z0-9-]+$/u.test(partition) || !sources.length || !sources.every((source) => typeof source === 'string'))
+  if (!/^[a-z0-9-]+$/u.test(partition) || !sources.length || !sources.every((source) => isStringValue(source)))
     return null;
   const orderedSources = [...sources].sort();
   const inputByPath = new Map<string, MutationInputDigest>();
@@ -142,7 +143,7 @@ export function mutationPartitionSourceBindingMatches(
 
   if (
     !Array.isArray(value.partition_sources) ||
-    !value.partition_sources.every((source) => typeof source === 'string') ||
+    !value.partition_sources.every((source) => isStringValue(source)) ||
     !Array.isArray(value.partition_source_inputs) ||
     !value.partition_source_inputs.every(inputDigest)
   )
@@ -282,7 +283,7 @@ export async function durableCreateMutationEvidence(target: string, contents: st
 }
 
 function errorCode(error: unknown): string {
-  return error !== null && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+  return error !== null && isObjectValue(error) && 'code' in error && isStringValue(error.code)
     ? error.code
     : 'runner-error';
 }
@@ -323,9 +324,9 @@ function inputDigest(value: unknown): value is MutationInputDigest {
   return (
     record(value) &&
     inputDigestHasExactKeys(value) &&
-    typeof value.path === 'string' &&
+    isStringValue(value.path) &&
     safeInputPath(value.path) &&
-    typeof value.sha256 === 'string' &&
+    isStringValue(value.sha256) &&
     /^[0-9a-f]{64}$/u.test(value.sha256)
   );
 }
@@ -404,7 +405,7 @@ export function descriptorHasValidSelection(
 
   for (const test of selection.tests) {
     if (
-      typeof test !== 'string' ||
+      !isStringValue(test) ||
       !safeInputPath(test) ||
       !/^tests\/[a-zA-Z0-9_./-]+$/u.test(test) ||
       test <= previous ||
@@ -417,7 +418,7 @@ export function descriptorHasValidSelection(
   const selected = new Set(selection.tests);
 
   return (
-    typeof value.partition === 'string' &&
+    isStringValue(value.partition) &&
     Array.isArray(tests) &&
     tests.length > 0 &&
     new Set(tests).size === tests.length &&
@@ -433,19 +434,19 @@ function descriptorHasValidDigests(
     inputDigests(value.test_inputs) &&
     inputDigests(value.tool_inputs) &&
     inputDigests(value.partition_source_inputs) &&
-    typeof value.input_fingerprint === 'string' &&
+    isStringValue(value.input_fingerprint) &&
     /^[0-9a-f]{64}$/u.test(value.input_fingerprint) &&
-    typeof value.test_fingerprint === 'string' &&
+    isStringValue(value.test_fingerprint) &&
     /^[0-9a-f]{64}$/u.test(value.test_fingerprint) &&
-    typeof value.tool_fingerprint === 'string' &&
+    isStringValue(value.tool_fingerprint) &&
     /^[0-9a-f]{64}$/u.test(value.tool_fingerprint) &&
-    typeof value.source_fingerprint === 'string' &&
+    isStringValue(value.source_fingerprint) &&
     /^[0-9a-f]{64}$/u.test(value.source_fingerprint) &&
-    typeof value.partition_source_fingerprint === 'string' &&
+    isStringValue(value.partition_source_fingerprint) &&
     /^[0-9a-f]{64}$/u.test(value.partition_source_fingerprint) &&
     Array.isArray(value.partition_sources) &&
     value.partition_sources.length > 0 &&
-    value.partition_sources.every((source) => typeof source === 'string' && safeInputPath(source))
+    value.partition_sources.every((source) => isStringValue(source) && safeInputPath(source))
   );
 }
 
@@ -694,7 +695,7 @@ export function mutationTestEnvironment(
 ) {
   const environment: Record<string, string> = {};
 
-  for (const [name, value] of Object.entries(process.env)) if (typeof value === 'string') environment[name] = value;
+  for (const [name, value] of Object.entries(process.env)) if (isStringValue(value)) environment[name] = value;
 
   for (const name of [
     'VIDA_QUALITY_IMAGE_MANIFEST',
@@ -803,7 +804,7 @@ function runnerConfig(): MutationRunnerConfig {
   const orderedSources: string[] = [];
 
   for (const source of sources) {
-    if (typeof source !== 'string') throw new Error('Mutation runner received an invalid source selection.');
+    if (!isStringValue(source)) throw new Error('Mutation runner received an invalid source selection.');
     orderedSources.push(source);
   }
 

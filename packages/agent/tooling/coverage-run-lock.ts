@@ -1,6 +1,7 @@
 import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { completeOwnedCleanup } from './owned-cleanup-completion.ts';
+import { isObjectValue } from '../src/contracts/predicate-primitives.js';
 
 interface CoverageRunLock {
   readonly path: string;
@@ -31,7 +32,7 @@ export function acquireCoverageRunLock(outputRoot: string): CoverageRunLock {
     return owned;
   } catch (error) {
     if (!opened) {
-      if (error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST')
+      if (error && isObjectValue(error) && 'code' in error && error.code === 'EEXIST')
         throw new Error('Bun coverage run is already locked; preserve existing custody.', { cause: error });
       throw error;
     }
@@ -83,7 +84,7 @@ export function releaseCoverageRunLock(lock: CoverageRunLock): boolean {
     try {
       current = lstatSync(lock.path, { bigint: true });
     } catch (error) {
-      if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return false;
+      if (error && isObjectValue(error) && 'code' in error && error.code === 'ENOENT') return false;
       throw error;
     }
 

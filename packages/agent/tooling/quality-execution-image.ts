@@ -19,6 +19,7 @@ import {
 import type { CoverageInputs, FocusedDiagnosticSelection, InputDigest } from './bun-coverage-evidence.ts';
 import { expectedJavascriptFiles } from './maintained-source-inventory.ts';
 import { classifyMaintainedSourcePath, MAINTAINED_SOURCE_ROOTS } from './ts-only-source-gate.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 export type QualityExecutionImage = {
   schema: 'VidaQualityExecutionImage/v1';
@@ -72,7 +73,7 @@ function assert(condition: boolean, message: string): asserts condition {
 }
 
 function record<T>(value: T): value is Record<string, unknown> & T {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return isObjectValue(value) && value !== null && !Array.isArray(value);
 }
 
 function inputDigestRows(value: unknown, label: string): InputDigest[] {
@@ -84,8 +85,8 @@ function inputDigestRows(value: unknown, label: string): InputDigest[] {
     assert(
       record(row) &&
         Object.keys(row).sort().join(',') === 'path,sha256' &&
-        typeof row.path === 'string' &&
-        typeof row.sha256 === 'string' &&
+        isStringValue(row.path) &&
+        isStringValue(row.sha256) &&
         digestPattern.test(row.sha256),
       `Quality image ${label} row is invalid.`,
     );
@@ -179,7 +180,7 @@ function parseTree(output: string): Map<string, { oid: string; mode: string; typ
     const file = row.slice(tab + 1);
     safeLogicalPath(file);
     assert(
-      typeof mode === 'string' && typeof type === 'string' && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(oid),
+      isStringValue(mode) && isStringValue(type) && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(oid),
       `Malformed tracked tree entry: ${file}`,
     );
     entries.set(file, { oid, mode, type });
@@ -239,21 +240,21 @@ function expectedSdkRows(rows: unknown): asserts rows is InputDigest[] | null {
     assert(
       record(row) &&
         Object.keys(row).sort().join(',') === 'path,sha256' &&
-        typeof row.path === 'string' &&
-        typeof row.sha256 === 'string' &&
+        isStringValue(row.path) &&
+        isStringValue(row.sha256) &&
         digestPattern.test(row.sha256),
       'Captured SDK formation digest is malformed.',
     );
 }
 
 function imagePath(value: unknown, field: string): string {
-  assert(typeof value === 'string' && path.isAbsolute(value), `Quality image ${field} must be absolute.`);
+  assert(isStringValue(value) && path.isAbsolute(value), `Quality image ${field} must be absolute.`);
 
   return value;
 }
 
 function imageIdentity(value: unknown, field: string, pattern: RegExp): string {
-  assert(typeof value === 'string' && pattern.test(value), `Quality image ${field} is invalid.`);
+  assert(isStringValue(value) && pattern.test(value), `Quality image ${field} is invalid.`);
 
   return value;
 }
@@ -287,7 +288,7 @@ function parseImageFile(value: unknown): ImageFile {
     'Quality image file row is malformed.',
   );
   assert(
-    typeof value.path === 'string' && (value.mode === '100644' || value.mode === '100755'),
+    isStringValue(value.path) && (value.mode === '100644' || value.mode === '100755'),
     'Quality image file path or mode is invalid.',
   );
   assert(value.origin === 'git' || value.origin === 'sdk-receipt', 'Quality image file origin is invalid.');
@@ -337,10 +338,10 @@ function parseDependency(value: unknown): ImageManifest['dependency'] {
         Object.keys(value).sort().join(','),
       ) &&
       (value.mode === undefined || value.mode === 'linked') &&
-      typeof value.root === 'string' &&
-      typeof value.identity === 'string' &&
-      typeof value.bun_pin === 'string' &&
-      typeof value.lock_sha256 === 'string' &&
+      isStringValue(value.root) &&
+      isStringValue(value.identity) &&
+      isStringValue(value.bun_pin) &&
+      isStringValue(value.lock_sha256) &&
       digestPattern.test(value.lock_sha256),
     'Quality image dependency binding is malformed.',
   );
@@ -366,7 +367,7 @@ function stringRows(value: unknown, label: string): string[] {
   const rows: unknown[] = value;
 
   return rows.map((item) => {
-    assert(typeof item === 'string', `Quality image ${label} is invalid.`);
+    assert(isStringValue(item), `Quality image ${label} is invalid.`);
 
     return item;
   });
@@ -384,15 +385,15 @@ function parseCapture(value: unknown): ImageManifest['capture'] {
   const testFingerprint = value.test_fingerprint;
   const toolFingerprint = value.tool_fingerprint;
   assert(
-    typeof sourceFingerprint === 'string' && digestPattern.test(sourceFingerprint),
+    isStringValue(sourceFingerprint) && digestPattern.test(sourceFingerprint),
     'Quality image source fingerprint is invalid.',
   );
   assert(
-    typeof testFingerprint === 'string' && digestPattern.test(testFingerprint),
+    isStringValue(testFingerprint) && digestPattern.test(testFingerprint),
     'Quality image test fingerprint is invalid.',
   );
   assert(
-    typeof toolFingerprint === 'string' && digestPattern.test(toolFingerprint),
+    isStringValue(toolFingerprint) && digestPattern.test(toolFingerprint),
     'Quality image tool fingerprint is invalid.',
   );
   const sources = inputDigestRows(value.sources, 'sources');
@@ -402,7 +403,7 @@ function parseCapture(value: unknown): ImageManifest['capture'] {
   const tests = stringRows(value.tests, 'selected tests');
   const selection = value.test_selection;
   assert(
-    selection.mode === 'focused-diagnostic' && typeof selection.contour === 'string' && selection.contour.length > 0,
+    selection.mode === 'focused-diagnostic' && isStringValue(selection.contour) && selection.contour.length > 0,
     'Quality image focused selection is invalid.',
   );
   const selectedSources = stringRows(selection.sources, 'focused sources');
@@ -896,10 +897,7 @@ export async function loadQualityExecutionImageInputs(packageRoot: string): Prom
 
   if (manifest === undefined && expectedSha === undefined) return null;
   assert(
-    typeof manifest === 'string' &&
-      manifest.length > 0 &&
-      typeof expectedSha === 'string' &&
-      digestPattern.test(expectedSha),
+    isStringValue(manifest) && manifest.length > 0 && isStringValue(expectedSha) && digestPattern.test(expectedSha),
     'Both quality image manifest environment values are required.',
   );
   assert(path.isAbsolute(packageRoot), 'Quality image package path must be absolute.');

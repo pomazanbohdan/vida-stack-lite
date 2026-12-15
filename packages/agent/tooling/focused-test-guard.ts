@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { ParserOptions } from '@babel/parser';
 import { typescriptSyntaxPlugins } from './babel-syntax.js';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type AstNode = { readonly type: string; readonly [key: string]: unknown };
 
@@ -37,11 +38,7 @@ const globalTests = new Map<string, Binding>(
 
 function isAstNode(value: unknown): value is AstNode {
   return (
-    value !== null &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    'type' in value &&
-    typeof value.type === 'string'
+    value !== null && isObjectValue(value) && !Array.isArray(value) && 'type' in value && isStringValue(value.type)
   );
 }
 
@@ -58,7 +55,7 @@ function child(value: AstNode, key: string): AstNode | undefined {
 }
 
 function identifier(value: AstNode | undefined): string | undefined {
-  return value?.type === 'Identifier' && typeof value.name === 'string' ? value.name : undefined;
+  return value?.type === 'Identifier' && isStringValue(value.name) ? value.name : undefined;
 }
 
 function unwrap(value: AstNode | undefined): AstNode | undefined {
@@ -81,11 +78,7 @@ function propertyName(value: AstNode): string | undefined {
 
   if (!property) return undefined;
 
-  return value.computed === true
-    ? typeof property.value === 'string'
-      ? property.value
-      : undefined
-    : identifier(property);
+  return value.computed === true ? (isStringValue(property.value) ? property.value : undefined) : identifier(property);
 }
 
 function objectPropertyName(value: AstNode): string | undefined {
@@ -93,7 +86,7 @@ function objectPropertyName(value: AstNode): string | undefined {
 
   if (!key) return undefined;
 
-  return value.computed === true ? (typeof key.value === 'string' ? key.value : undefined) : identifier(key);
+  return value.computed === true ? (isStringValue(key.value) ? key.value : undefined) : identifier(key);
 }
 
 function isMember(value: AstNode | undefined): value is AstNode & {
@@ -209,7 +202,7 @@ function registerClass(value: AstNode, parent: Scope, scope: Scope): void {
 function importedName(value: AstNode): string {
   const imported = child(value, 'imported');
 
-  return typeof imported?.name === 'string' ? imported.name : typeof imported?.value === 'string' ? imported.value : '';
+  return isStringValue(imported?.name) ? imported.name : isStringValue(imported?.value) ? imported.value : '';
 }
 
 function registerImportSpecifier(value: unknown, moduleName: string, scope: Scope): void {
@@ -232,7 +225,7 @@ function registerImportSpecifier(value: unknown, moduleName: string, scope: Scop
 
 function registerImports(value: AstNode, scope: Scope): void {
   const source = child(value, 'source');
-  const moduleName = typeof source?.value === 'string' ? source.value : '';
+  const moduleName = isStringValue(source?.value) ? source.value : '';
 
   if (value.type !== 'ImportDeclaration' || !Array.isArray(value.specifiers)) return;
 
@@ -306,12 +299,10 @@ function registerFocus(value: AstNode, scope: Scope, state: Analysis): void {
 function sourceLine(value: AstNode): number {
   const loc = value.loc;
 
-  if (loc === null || typeof loc !== 'object' || !('start' in loc)) return 0;
+  if (loc === null || !isObjectValue(loc) || !('start' in loc)) return 0;
   const start = loc.start;
 
-  return start !== null && typeof start === 'object' && 'line' in start && typeof start.line === 'number'
-    ? start.line
-    : 0;
+  return start !== null && isObjectValue(start) && 'line' in start && isNumberValue(start.line) ? start.line : 0;
 }
 
 function registerNode(value: AstNode, parent: Scope, scope: Scope, bindingScope: Scope, state: Analysis): void {
@@ -327,7 +318,7 @@ function registerNode(value: AstNode, parent: Scope, scope: Scope, bindingScope:
 }
 
 function nextBindingScope(value: AstNode, scope: Scope): Scope {
-  const kind = typeof value.kind === 'string' ? value.kind : '';
+  const kind = isStringValue(value.kind) ? value.kind : '';
 
   return value.type === 'VariableDeclaration' && kind === 'var' ? variableScope(scope) : scope;
 }
@@ -474,7 +465,7 @@ function resolveParser(pkg: string): Parser {
   const loaded: unknown = requireFromPackage('@babel/parser');
 
   const parseCandidate: unknown =
-    loaded !== null && typeof loaded === 'object' && 'parse' in loaded ? loaded.parse : undefined;
+    loaded !== null && isObjectValue(loaded) && 'parse' in loaded ? loaded.parse : undefined;
 
   if (!isParserCandidate(parseCandidate)) throw new Error('Babel parser is unavailable in the target package.');
 

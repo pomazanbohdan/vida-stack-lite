@@ -1,5 +1,6 @@
 import { transformSync } from '@babel/core';
 import { programVisitor, type FileCoverageData, type ProgramPath } from 'istanbul-lib-instrument';
+import { isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type MutablePrivateMethodPath = {
   node: { type: 'ClassPrivateMethod' | 'ClassMethod' };
@@ -66,7 +67,7 @@ export function instrumentSource(file: string, source: string, observeOriginalAs
     ],
   });
 
-  if (typeof transformed?.code !== 'string' || !fileCoverage)
+  if (!isStringValue(transformed?.code) || !fileCoverage)
     throw new Error('Source instrumentation did not produce a fresh coverage map: ' + file);
 
   return { code: transformed.code, fileCoverage: structuredClone(fileCoverage) };

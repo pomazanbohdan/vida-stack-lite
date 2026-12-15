@@ -42,6 +42,7 @@ import {
   verifyQualityExecutionImage,
   type QualityExecutionImage,
 } from './quality-execution-image.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type Lane = 'coverage' | 'frozen-crap' | 'crap-applicability' | 'mutation';
 
@@ -193,7 +194,7 @@ export function assertCacheRoutingReceipt(fixtureRoot: string, sourceSha256: str
     Object.keys(launch).sort().join(',') !== 'args,cache_unset,cwd,executable,schema,timeout_ms' ||
     launch.schema !== 'PrivateBunCacheFixtureLaunch/v1' ||
     launch.executable !== executable ||
-    typeof launch.cwd !== 'string' ||
+    !isStringValue(launch.cwd) ||
     path.dirname(launch.cwd) !== fixtureRoot ||
     !/^real-copy-[a-zA-Z0-9_-]+$/u.test(path.basename(launch.cwd)) ||
     realpathSync(launch.cwd) !== launch.cwd ||
@@ -231,7 +232,7 @@ export function assertCacheRoutingReceipt(fixtureRoot: string, sourceSha256: str
     failure.schema !== 'VidaAgentRunResult/v1' ||
     failure.status !== 'blocked' ||
     failure.code !== 'GAP-VIDA-RUN-CLI-001' ||
-    typeof failure.message !== 'string'
+    !isStringValue(failure.message)
   )
     throw new Error('Cache routing output differs from the expected refusal.');
 
@@ -293,7 +294,7 @@ export function assertStageCoverageReport(
     report.run_id !== runId ||
     report.manifest_path !== path.relative(packageRoot, expectedManifest).replaceAll('\\', '/') ||
     realpathSync(expectedManifest) !== expectedManifest ||
-    typeof report.manifest_sha256 !== 'string' ||
+    !isStringValue(report.manifest_sha256) ||
     !/^[0-9a-f]{64}$/u.test(report.manifest_sha256)
   )
     throw new Error('Coverage report is outside its execution image.');
@@ -365,7 +366,7 @@ export function classifyTrustedCoverageSelectionCandidate(
 
   const same = (actual: unknown, expected: readonly string[]) =>
     Array.isArray(actual) &&
-    actual.every((entry: unknown) => typeof entry === 'string') &&
+    actual.every((entry: unknown) => isStringValue(entry)) &&
     JSON.stringify([...actual].sort()) === JSON.stringify([...expected].sort());
 
   if (
@@ -387,7 +388,7 @@ export function classifyTrustedCoverageSelectionCandidate(
   for (const key of keys) {
     const digest = value[key];
 
-    if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/u.test(digest)) return refused;
+    if (!isStringValue(digest) || !/^[a-f0-9]{64}$/u.test(digest)) return refused;
     binding[key] = digest;
   }
 
@@ -461,7 +462,7 @@ export function contourStageDiagnostic(stdout: string): Record<string, unknown> 
 
     if (
       !isRecord(value.binding) ||
-      typeof value.binding.run_id !== 'string' ||
+      !isStringValue(value.binding.run_id) ||
       value.binding.run_id.length === 0 ||
       value.binding.run_id.length > 128 ||
       !isRecord(value.totals)
@@ -472,7 +473,7 @@ export function contourStageDiagnostic(stdout: string): Record<string, unknown> 
     for (const key of ['generated', 'attempted', 'killed', 'survived', 'unknown', 'unattempted']) {
       const count = value.totals[key];
 
-      if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0)
+      if (!isNumberValue(count) || !Number.isSafeInteger(count) || count < 0)
         throw new Error('Invalid mutation diagnostic counter.');
       totals[key] = count;
     }
@@ -507,12 +508,12 @@ export function contourStageReportArguments(lane: Lane, stdout: string, coverage
         value.schema === 'VidaScopedCrapApplicabilityNA/v1' &&
         value.status === 'reviewed-not-applicable')
     ) {
-      if (typeof value.report !== 'string' || !path.isAbsolute(value.report))
+      if (!isStringValue(value.report) || !path.isAbsolute(value.report))
         throw new Error('Stage report location must be absolute.');
       reports.push(value.report);
     } else if (lane === 'mutation' && value.schema === 'CandidateNativeMutationReportLocation/v1') {
       if (
-        typeof value.directory !== 'string' ||
+        !isStringValue(value.directory) ||
         !path.isAbsolute(value.directory) ||
         value.report !== 'native-partition-report.json'
       )
@@ -924,13 +925,13 @@ async function main(): Promise<void> {
       if (
         !isRecord(header) ||
         !isRecord(footer) ||
-        typeof header['child-pid'] !== 'number' ||
+        !isNumberValue(header['child-pid']) ||
         !Number.isInteger(header['child-pid']) ||
         header['child-pid'] <= 0 ||
-        typeof header['pid-namespace'] !== 'number' ||
+        !isNumberValue(header['pid-namespace']) ||
         !Number.isInteger(header['pid-namespace']) ||
         header['pid-namespace'] <= 0 ||
-        typeof footer['exit-code'] !== 'number' ||
+        !isNumberValue(footer['exit-code']) ||
         !Number.isInteger(footer['exit-code']) ||
         footer['exit-code'] !== result.exitCode
       )
