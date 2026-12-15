@@ -101,6 +101,7 @@ const {
   assembleRetiredSourceNativeTurnResult,
   assembleRetiredSourceCaptureOperationWithEvidence,
   projectRetiredSourceCaptureResult,
+  projectStoppedSourceCaptureResult,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -4468,13 +4469,7 @@ async function captureStoppedSource(args: string[]) {
       const store = createCliHostStateStore(database, expectedWorkspace);
       const result = store.captureStoppedSourceObservation({ ...operation, verifyCurrent });
 
-      return {
-        status: 'captured_partial_source_released',
-        work_version: result.workVersion,
-        ledger_version: result.ledgerVersion,
-        rights_granted: false,
-        canonical_acceptance: false,
-      };
+      return projectStoppedSourceCaptureResult(result);
     } finally {
       closeWorkspaceDatabaseWithAdmission(database);
     }

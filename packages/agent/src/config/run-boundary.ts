@@ -21,6 +21,7 @@ import {
 } from '../contracts/canonical-json-core.js';
 import { isRecord } from '../contracts/forward-controller-values.js';
 import type {
+  HostStateSnapshot,
   InterruptedSourceRetirementEvidence,
   RetiredSourceCaptureChange,
   RetiredSourceCaptureRequest,
@@ -2818,6 +2819,48 @@ export function projectRetiredSourceCaptureResult(result: RetiredSourceCaptureRe
     rights_granted: false,
     canonical_acceptance: false,
     runtime_acceptance: false,
+  };
+}
+
+/**
+ * Legacy bin inline stopped-source capture result projection verbatim,
+ * extracted from the captureStoppedSource assembly in anti-slop campaign
+ * B-E20ak (the B-E20y residual inventory): the CLI output record
+ * construction from the host-state capture snapshot - the fixed
+ * captured_partial_source_released status, the work and ledger snapshot
+ * versions and the two false rights and acceptance flags - in legacy key
+ * order and byte-exact. The projection is pure construction: it introduces
+ * no message, no guard and no ordering risk, and the property reads keep
+ * the legacy left-to-right order. The bin consumer captureStoppedSource
+ * passes the store capture snapshot inside its try block; the verifyCurrent
+ * and verifyAuthorization closures, the inspect/plan assembly, the database
+ * open/close wiring and the argv derivations stay in bin/run.ts (the
+ * B-E20ak residual inventory).
+ *
+ * Schema decision: schemas/ carries no stopped-source capture output record
+ * schema and this projection stamps no schema label, so the projection stays
+ * code-only per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent
+ * and no mirror schema is authored. The output shape is owned by the named
+ * contract below rather than an anonymous return type (the
+ * no-known-value-widening rule fix).
+ */
+
+/** The legacy bin stopped-source capture CLI output record verbatim: the fixed captured_partial_source_released status, the captured work and ledger snapshot versions, and the two false rights and acceptance flags the stopped-source capture command resolves with. */
+export type StoppedSourceCaptureOutput = {
+  readonly status: 'captured_partial_source_released';
+  readonly work_version: StateVersion | null;
+  readonly ledger_version: StateVersion | null;
+  readonly rights_granted: false;
+  readonly canonical_acceptance: false;
+};
+
+export function projectStoppedSourceCaptureResult(result: HostStateSnapshot): StoppedSourceCaptureOutput {
+  return {
+    status: 'captured_partial_source_released',
+    work_version: result.workVersion,
+    ledger_version: result.ledgerVersion,
+    rights_granted: false,
+    canonical_acceptance: false,
   };
 }
 
