@@ -18,6 +18,7 @@ import {
 } from '../config/storage-read-admission.js';
 import { deriveWorkspaceId } from '../workspace-identity.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
+import { readRetainedUnissuedOriginalIntakeSelection } from '../config/intake-payload-boundary.js';
 import { sessionBridgeDatabaseRelativePath } from '../config/project-paths.js';
 import { isRecord as unknownRecord } from '../contracts/forward-controller-values.js';
 import {
@@ -37,7 +38,6 @@ import { correctiveExecutionSchema, type CorrectiveExecution } from './correctiv
 import type { QualifiedRuntimeCodeContinuationReceipt } from './qualified-runtime-code-continuation.js';
 import type { MastraSessionLedgerSnapshot, MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { parseScopedSourceSnapshot } from './scoped-source-snapshot.js';
-import { WORK_ITEM_TYPES } from '../work-items/catalog.js';
 import { projectConfiguredPrewriterContinuationRequests } from './delivered-work-continuation.js';
 import type { ConfiguredFrontierReceipt } from './delivered-work-continuation-repair.js';
 import { effectiveConfiguredFrontier, type FailedPrewriterRecoveryReceipt } from './failed-prewriter-transition.js';
@@ -348,26 +348,6 @@ function hasExactKeys(value: unknown, expected: string): boolean {
   );
 }
 
-const retainedWorkItemIntents = {
-  information_research: true,
-  implementation_new: true,
-  implementation_change: true,
-  bug_fix: true,
-  task_execution: true,
-} satisfies Record<WorkItemSelection['intent'], true>;
-
-function retainedWorkItemKind(value: unknown): WorkItemSelection['kind'] | undefined {
-  return WORK_ITEM_TYPES.find((item) => item.kind === value)?.kind;
-}
-
-function isRetainedWorkItemIntent(value: unknown): value is WorkItemSelection['intent'] {
-  return typeof value === 'string' && Object.hasOwn(retainedWorkItemIntents, value);
-}
-
-function stringArray(value: unknown): value is string[] {
-  return unknownArray(value) && value.every((entry) => typeof entry === 'string');
-}
-
 function validRetainedSourceScope(value: unknown): value is NonNullable<MastraSessionLedgerState['source_scope']> {
   try {
     parseScopedSourceSnapshot(value);
@@ -448,52 +428,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
   );
 
   const access = requireSafeRepositoryAccess(binding.repositoryRoot),
-    intakeRefs = work.artifacts.filter(
-      (item) => item.artifact_id === 'local-session-intake' && item.schema === 'VidaLocalSessionIntake/v1',
-    );
-
-  requireEngine(intakeRefs.length === 1, 'retained unissued original intake is missing or ambiguous');
-  const intakeBytes = access.readBytes(intakeRefs[0]!.path, 'retained unissued original intake');
-  requireEngine(
-    intakeBytes.length <= 32768 && createHash('sha256').update(intakeBytes).digest('hex') === intakeRefs[0]!.sha256,
-    'retained unissued original intake changed',
-  );
-
-  const intake: unknown = JSON.parse(intakeBytes.toString('utf8')),
-    item = unknownRecord(intake) ? intake.work_item : undefined,
-    itemRecord = unknownRecord(item) ? item : undefined,
-    kind = itemRecord ? retainedWorkItemKind(itemRecord.canonical_kind) : undefined,
-    intent = itemRecord && isRetainedWorkItemIntent(itemRecord.intent) ? itemRecord.intent : undefined,
-    riskFlags = itemRecord && stringArray(itemRecord.risk_flags) ? itemRecord.risk_flags : undefined,
-    labels = itemRecord && stringArray(itemRecord.labels) ? itemRecord.labels : undefined;
-
-  requireEngine(
-    unknownRecord(intake) &&
-      intake.schema === 'VidaLocalSessionIntake/v1' &&
-      intake.risk === work.lifecycle.risk &&
-      itemRecord !== undefined &&
-      itemRecord.schema === 'WorkItem/v1' &&
-      itemRecord.id === work.binding.lifecycle_work_id &&
-      kind !== undefined &&
-      intent !== undefined &&
-      typeof itemRecord.project_id === 'string' &&
-      riskFlags !== undefined &&
-      labels !== undefined &&
-      work.binding.project_ids.includes(itemRecord.project_id) &&
-      canonicalJsonDigest(item) === work.binding.work_item_digest,
-    'retained unissued original selection source differs',
-  );
-
-  const oldSelection: WorkItemSelection = {
-    team: work.binding.team_id,
-    kind,
-    intent,
-    project: itemRecord.project_id,
-    risk_flags: riskFlags,
-    labels,
-  };
-
-  requireEngine(isDeepStrictEqual(binding.selection, oldSelection), 'retained unissued original selection differs');
+    oldSelection = readRetainedUnissuedOriginalIntakeSelection(access, work, binding.selection);
 
   const stepMatch = /^wave-(\d+)$/.exec(journal.step_id);
   requireEngine(stepMatch, 'retained unissued developer step identity is invalid');

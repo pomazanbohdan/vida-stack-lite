@@ -1,9 +1,16 @@
 import { HostStateError, hashPattern } from '../orchestration/host-state-error.js';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-core.js';
+// The retained-unissued intake derivation used the forward-controller-values isRecord predicate;
+// it is deliberately NOT this module's isPlainRecord import, whose prototype check has
+// different semantics (B-E18am byte-exact scope).
+import { isRecord as unknownRecord } from '../contracts/forward-controller-values.js';
+import { WORK_ITEM_TYPES } from '../work-items/catalog.js';
+import type { WorkflowLifecycleRisk } from '../orchestration/workflow-plan.js';
 import { requireSafeRepositoryAccess } from './safe-repository-access.js';
 import { selectWorkflow, type AgentRuntimeConfig, type WorkItemSelection } from './runtime-config.js';
 import type { LifecycleState } from '../lifecycle/lifecycle-state.js';
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 
 /**
  * Typed boundary for the intake payload inspection gates decoded by
@@ -656,4 +663,171 @@ export function readAdmittedSessionIntakeForWork(
   );
 
   return { work_item: workItem, runtime_code_paths: runtimeCodePaths, native_session_handle: nativeSessionHandle };
+}
+
+// Verbatim local copy of the session-engine-snapshot unknownArray guard (B-E18am):
+// the identical Array.isArray type guard the retained-unissued intake reader's
+// stringArray helper relied on. session-engine-snapshot keeps its helper for its
+// remaining callers; the canonical owner does not export the helper, so this
+// documented verbatim mirror follows the established sameJson mirror precedent
+// (B-E18z).
+function unknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+// Verbatim migration of the retained-unissued intake selection helpers of
+// session-engine-snapshot (B-E18am, B-E18ai rank 3): the intents map and the
+// three derivation helpers moved with the intake reader because the reader is
+// their only consumer (rg-verified: one kind call site, one intent call site,
+// two stringArray call sites, one map read). The canonical owner keeps no copy.
+const retainedWorkItemIntents = {
+  information_research: true,
+  implementation_new: true,
+  implementation_change: true,
+  bug_fix: true,
+  task_execution: true,
+} satisfies Record<WorkItemSelection['intent'], true>;
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim migration of the legacy retainedWorkItemKind derivation helper (B-E18am): the unknown parameter is the verbatim legacy shape the canonical-kind lookup consumes against the frozen catalog (B-E18am byte-exact scope).
+function retainedWorkItemKind(value: unknown): WorkItemSelection['kind'] | undefined {
+  return WORK_ITEM_TYPES.find((item) => item.kind === value)?.kind;
+}
+
+function isRetainedWorkItemIntent(value: unknown): value is WorkItemSelection['intent'] {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim typeof conjunct migrated byte-exact from the legacy retained-intent helper (B-E18am): the same typeof condition in the same position as the legacy helper.
+  return typeof value === 'string' && Object.hasOwn(retainedWorkItemIntents, value);
+}
+
+function stringArray(value: unknown): value is string[] {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim typeof conjunct migrated byte-exact from the legacy string-array helper (B-E18am): the same typeof condition in the same position as the legacy helper.
+  return unknownArray(value) && value.every((entry) => typeof entry === 'string');
+}
+
+/**
+ * Plain-Error assert sibling of requireIntakeBoundaryState and
+ * requireIntakeBoundaryExecution for the B-E18am retained-unissued intake
+ * reader: the legacy site threw plain Errors via its requireEngine helper
+ * with the 'Session engine: ' message prefix (not HostStateErrors), so the
+ * migrated gate calls keep that plain-Error semantics and prefix byte-exact,
+ * following the B-E18ak/B-E18al plain-Error precedent and deliberately not
+ * routed through requireIntakeBoundaryState.
+ */
+function requireSessionEngineIntakeBoundary(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error('Session engine: ' + message);
+}
+
+/**
+ * B-E18am verbatim migration of the retained-unissued snapshot original
+ * intake reader portion of orchestration/session-engine-snapshot
+ * #readRetainedUnissuedSessionEngineSnapshot (B-E18ai rank 3): the whole
+ * intake sequence moved as one cohesive unit, in legacy order - the artifact
+ * reference filter (artifact_id 'local-session-intake' + schema
+ * 'VidaLocalSessionIntake/v1'), the length===1 uniqueness gate ('retained
+ * unissued original intake is missing or ambiguous'), the readBytes call
+ * with the 'retained unissued original intake' label, the size/sha256
+ * conjunction ('retained unissued original intake changed'), the raw
+ * JSON.parse decode and the four-helper derivation (retainedWorkItemKind,
+ * isRetainedWorkItemIntent over the retainedWorkItemIntents map and
+ * stringArray over the unknownArray guard - all four helpers moved with the
+ * reader as its exclusive consumers), the thirteen-conjunction
+ * selection-source gate ('retained unissued original selection source
+ * differs'), the WorkItemSelection construction and the isDeepStrictEqual
+ * selection-match gate ('retained unissued original selection differs').
+ * The legacy site threw plain Errors via its requireEngine helper with the
+ * 'Session engine: ' prefix; the migrated gates keep that plain-Error
+ * semantics and prefix byte-exact through requireSessionEngineIntakeBoundary
+ * above. The caller keeps the requireSafeRepositoryAccess creation (the
+ * access is reused by its later fileExists gate), the earlier binding
+ * identity and source-scope gates and the later wave/frontier validation at
+ * their original positions; the returned selection is consumed by the
+ * caller's journal validation (isDeepStrictEqual(state.selection,
+ * oldSelection)). The binding.selection value is read by the caller at call
+ * time and passed in as an explicit parameter because the gate is its only
+ * consumer at this point. The access and work parameters are minimal
+ * structural projections of the consumed fields (the repository access
+ * readBytes edge, the intake artifact reference identity, the binding work
+ * identity/digest/team and the lifecycle risk), so this boundary imports no
+ * session-engine-snapshot or host-state types; the WorkflowLifecycleRisk
+ * type comes from the workflow-plan leaf (cycle-free: workflow-plan imports
+ * runtime-config only, verified against the type-aware import graph). The
+ * record-shape guard is the forward-controller-values isRecord predicate the
+ * legacy derivation used (NOT this module's isPlainRecord, whose prototype
+ * check has different semantics). Consumer count: one call site
+ * (readRetainedUnissuedSessionEngineSnapshot).
+ */
+export function readRetainedUnissuedOriginalIntakeSelection(
+  access: { readonly readBytes: (target: string, label: string) => Buffer },
+  work: {
+    readonly artifacts: readonly {
+      readonly artifact_id: string;
+      readonly schema: string;
+      readonly path: string;
+      readonly sha256: string;
+    }[];
+    readonly binding: {
+      readonly lifecycle_work_id: string;
+      readonly project_ids: readonly string[];
+      readonly work_item_digest: string;
+      readonly team_id: string;
+    };
+    readonly lifecycle: { readonly risk: WorkflowLifecycleRisk };
+  },
+  selection: WorkItemSelection,
+): WorkItemSelection {
+  const intakeRefs = work.artifacts.filter(
+    (item) => item.artifact_id === 'local-session-intake' && item.schema === 'VidaLocalSessionIntake/v1',
+  );
+
+  requireSessionEngineIntakeBoundary(
+    intakeRefs.length === 1,
+    'retained unissued original intake is missing or ambiguous',
+  );
+  const intakeBytes = access.readBytes(intakeRefs[0]!.path, 'retained unissued original intake');
+  requireSessionEngineIntakeBoundary(
+    intakeBytes.length <= 32768 && createHash('sha256').update(intakeBytes).digest('hex') === intakeRefs[0]!.sha256,
+    'retained unissued original intake changed',
+  );
+
+  const intake: unknown = JSON.parse(intakeBytes.toString('utf8')),
+    item = unknownRecord(intake) ? intake.work_item : undefined,
+    itemRecord = unknownRecord(item) ? item : undefined,
+    kind = itemRecord ? retainedWorkItemKind(itemRecord.canonical_kind) : undefined,
+    intent = itemRecord && isRetainedWorkItemIntent(itemRecord.intent) ? itemRecord.intent : undefined,
+    riskFlags = itemRecord && stringArray(itemRecord.risk_flags) ? itemRecord.risk_flags : undefined,
+    labels = itemRecord && stringArray(itemRecord.labels) ? itemRecord.labels : undefined;
+
+  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim typeof conjunct migrated byte-exact from the legacy thirteen-conjunction selection-source gate (B-E18am): the same typeof condition in the same position as the legacy conjunction.
+  requireSessionEngineIntakeBoundary(
+    unknownRecord(intake) &&
+      intake.schema === 'VidaLocalSessionIntake/v1' &&
+      intake.risk === work.lifecycle.risk &&
+      itemRecord !== undefined &&
+      itemRecord.schema === 'WorkItem/v1' &&
+      itemRecord.id === work.binding.lifecycle_work_id &&
+      kind !== undefined &&
+      intent !== undefined &&
+      typeof itemRecord.project_id === 'string' &&
+      riskFlags !== undefined &&
+      labels !== undefined &&
+      work.binding.project_ids.includes(itemRecord.project_id) &&
+      canonicalJsonDigest(item) === work.binding.work_item_digest,
+    'retained unissued original selection source differs',
+  );
+  // oxlint-enable anti-slop/no-runtime-typeof
+
+  const oldSelection: WorkItemSelection = {
+    team: work.binding.team_id,
+    kind,
+    intent,
+    project: itemRecord.project_id,
+    risk_flags: riskFlags,
+    labels,
+  };
+
+  requireSessionEngineIntakeBoundary(
+    isDeepStrictEqual(selection, oldSelection),
+    'retained unissued original selection differs',
+  );
+
+  return oldSelection;
 }
