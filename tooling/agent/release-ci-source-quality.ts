@@ -1,8 +1,12 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { readReleaseBytes, releasePath } from '../../packages/agent/bin/local-release-artifacts.ts';
-import { releaseDigest, releaseJSON } from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
+import {
+  readReleaseBytes,
+  releaseDigest,
+  releaseJSON,
+  releasePath,
+} from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
 import { runReleaseSourceAssurance } from '../../packages/agent/tooling/windows-push-profile.ts';
 import { sourceQualityContext, exclusive } from './native-ci-delivery.ts';
 

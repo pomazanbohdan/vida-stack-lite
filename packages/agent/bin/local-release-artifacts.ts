@@ -13,7 +13,6 @@ import {
   opendirSync,
   openSync,
   readFileSync,
-  readSync,
   readdirSync,
   realpathSync,
   renameSync,
@@ -31,11 +30,17 @@ import {
 import {
   finiteReleaseIdentityNumber,
   isUnknownArray,
+  observeReleasePath,
   parseReleaseVersion,
+  readBoundedReleaseDescriptor,
+  readReleaseBytes,
+  readReleaseFileBytes,
   releaseDigest,
   releaseJSON,
+  releasePath,
   releaseRelative,
   requireRelease,
+  sameReleaseFileImage,
 } from '../src/config/local-release-artifacts-boundary.ts';
 
 type ReleaseStatus =
@@ -169,19 +174,6 @@ function parseReleasePackFile(value: unknown): ReleasePackFile {
   return { ...value, path: value.path, size: value.size };
 }
 
-function sameReleaseFileImage(left: Stats, right: Stats | undefined): boolean {
-  return (
-    right !== undefined &&
-    left.dev === right.dev &&
-    left.ino === right.ino &&
-    left.size === right.size &&
-    left.mtimeMs === right.mtimeMs &&
-    left.ctimeMs === right.ctimeMs &&
-    right.nlink === 1 &&
-    right.isFile()
-  );
-}
-
 export function parseReleaseFileIdentity(value: unknown): SourceIdentity {
   requireRelease(isUnknownArray(value) && value.length === 5, 'release file identity invalid');
 
@@ -218,30 +210,6 @@ export function parseReleaseSourceObservation(value: unknown): SourceObservation
   return { path: observedPath, sha256: value.sha256, identity };
 }
 
-function readBoundedReleaseDescriptor(descriptor: number, size: number): Buffer {
-  const buffer = Buffer.alloc(size + 1);
-  let length = 0;
-
-  while (length < buffer.length) {
-    const count = readSync(descriptor, buffer, length, buffer.length - length, null);
-
-    if (count === 0) break;
-    length += count;
-  }
-
-  requireRelease(length === size, 'release file changed during read');
-
-  return buffer.subarray(0, length);
-}
-/** One descriptor-owned, bounded byte image. Operation-specific authorization stays with the caller.
- */
-
-export function readReleaseBytes(root: string, relative: string, limit = 8 * 1024 * 1024): Buffer {
-  const file = releasePath(root, relative);
-
-  return readReleaseFileBytes(file, limit, () => observeReleasePath(root, relative).stat);
-}
-
 /** Reuse the named walk only for an immediate read during the same synchronous inventory. */
 export function captureReleaseEntry(root: string, relative: string) {
   const current = () => observeReleasePath(root, relative);
@@ -260,72 +228,6 @@ export function captureReleaseEntry(root: string, relative: string) {
       return bytes;
     },
   };
-}
-
-function readReleaseFileBytes(
-  file: string,
-  limit: number,
-  currentStat: () => Stats | undefined,
-  observed?: Stats,
-): Buffer {
-  requireRelease(
-    Number.isSafeInteger(limit) && limit > 0 && limit <= 512 * 1024 * 1024,
-    'release read byte bound invalid',
-  );
-  const descriptor = openSync(file, fileConstants.O_RDONLY | (fileConstants.O_NOFOLLOW ?? 0));
-
-  return withWorkspaceDatabaseClose(
-    descriptor,
-    () => {
-      const before = fstatSync(descriptor);
-      requireRelease(before.isFile() && before.nlink === 1 && before.size <= limit, 'release file unsafe or oversized');
-      requireRelease(
-        observed === undefined || sameReleaseFileImage(observed, before),
-        'release file changed before read',
-      );
-      const bytes = readBoundedReleaseDescriptor(descriptor, before.size);
-      requireRelease(
-        sameReleaseFileImage(before, fstatSync(descriptor)) && sameReleaseFileImage(before, currentStat()),
-        'release file changed during read',
-      );
-
-      return bytes;
-    },
-    closeSync,
-    'Release byte read and descriptor close both failed',
-  );
-}
-
-/**
- * The shared release namespace; no Host ledger or installation state is created here.
- */
-export function releasePath(root: string, relative: string, allowMissing = false): string {
-  return observeReleasePath(root, relative, allowMissing).file;
-}
-
-function observeReleasePath(root: string, relative: string, allowMissing = false) {
-  requireRelease(path.isAbsolute(root), 'absolute root required');
-  const base = realpathSync(root);
-  requireRelease(!lstatSync(root).isSymbolicLink(), 'linked root');
-  let current = base;
-  let stat: Stats | undefined;
-
-  for (const part of releaseRelative(relative).split('/')) {
-    current = path.join(current, part);
-    stat = lstatSync(current, { throwIfNoEntry: false });
-
-    if (!stat) {
-      requireRelease(allowMissing, 'path missing');
-      continue;
-    }
-
-    requireRelease(
-      !stat.isSymbolicLink() && (stat.isDirectory() || (stat.isFile() && stat.nlink === 1)),
-      'linked or non-regular path',
-    );
-  }
-
-  return { file: current, stat };
 }
 
 export function releaseDirectory(root: string, relative: string): string {

@@ -13,8 +13,6 @@ import {
   packedDistribution,
   assertReleaseRetargetSettled,
   parseReleasePackMetadata,
-  releasePath,
-  readReleaseBytes,
   readUniquePublicationQualification,
   isPreparedReleaseSourceStatus,
   releaseSourceInputs,
@@ -23,7 +21,9 @@ import {
 } from '../../packages/agent/bin/local-release-artifacts.ts';
 import {
   parseReleaseVersion,
+  readReleaseBytes,
   releaseJSON,
+  releasePath,
   releaseRelative,
 } from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
 export {

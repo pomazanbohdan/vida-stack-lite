@@ -8,6 +8,7 @@ import { runReconcileArtifacts } from '../../bin/reconcile-artifacts.ts';
 import * as endpointOwner from '../../bin/recover-completed-source-report.ts';
 import * as installedRuntime from '../../bin/runtime-config-rebind.ts';
 import * as releaseArtifacts from '../../bin/local-release-artifacts.ts';
+import * as releaseBoundary from '../../src/config/local-release-artifacts-boundary.ts';
 import * as runtimeConfig from '../../src/config/runtime-config.ts';
 import { requireSafeRepositoryAccess } from '../../src/config/safe-repository-access.ts';
 import { runtimePackageAccess, runtimePackageCodePaths } from '../../src/config/runtime-config.ts';
@@ -485,10 +486,10 @@ test('paired ordinary terminal adoption validates retained qualification before 
         const publisherFile = path.join(f.root, qualified.base, 'publisher.json');
         const receiptFile = path.join(f.root, qualified.base, 'receipt.json');
         const receiptBytes = readFileSync(receiptFile);
-        const originalBoundRead = releaseArtifacts.readReleaseBytes;
+        const originalBoundRead = releaseBoundary.readReleaseBytes;
         let drifted = false;
 
-        const driftRead = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...readArgs) => {
+        const driftRead = spyOn(releaseBoundary, 'readReleaseBytes').mockImplementation((...readArgs) => {
           const bytes = originalBoundRead(...readArgs);
 
           if (!drifted && readArgs[0] === f.root && readArgs[1] === qualified.base + '/claim.json') {

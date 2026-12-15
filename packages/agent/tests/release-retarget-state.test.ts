@@ -44,6 +44,7 @@ import * as endpointOwner from '../bin/recover-completed-source-report.ts';
 import * as installedRuntime from '../bin/runtime-config-rebind.ts';
 import * as sourceSnapshots from '../src/orchestration/scoped-source-snapshot.ts';
 import * as releaseArtifacts from '../bin/local-release-artifacts.ts';
+import * as releaseBoundary from '../src/config/local-release-artifacts-boundary.ts';
 import * as ownedStaging from '../tooling/owned-staging.ts';
 import * as retargetOwner from '../bin/repair-release-retarget.ts';
 import {
@@ -2413,7 +2414,7 @@ test('CI SDK proof binds the real Bun archive and replays one legacy beforeimage
     const intakeReceipt = read(root, folder + '/ci-sdk-intake.json');
     assert.deepEqual(read(root, archive), archiveBytes);
     assert.equal(committedState.tarball_sha256, sha(archiveBytes));
-    const archivePath = releaseArtifacts.releasePath(root, archive);
+    const archivePath = releaseBoundary.releasePath(root, archive);
     const openArchive = nodeFs.openSync;
     let archiveOpens = 0;
 
@@ -3292,7 +3293,7 @@ test('retarget inventory refuses a replacement descriptor before reading its byt
   const value = await fixture();
   await value.stage();
   const relative = folder + '/retarget/candidate/payload/package.json';
-  const member = releaseArtifacts.releasePath(value.root, relative);
+  const member = releaseBoundary.releasePath(value.root, relative);
   const seal = folder + '/retarget/candidate/seal.json';
   const before = read(value.root, seal);
   const retained = path.join(value.root, 'retained-member.json');
@@ -3418,7 +3419,7 @@ test('retarget inventory binds the observed seal bytes to the parsed seal', asyn
   const value = await fixture();
   await value.stage();
   const relative = folder + '/retarget/candidate/seal.json';
-  const seal = releaseArtifacts.releasePath(value.root, relative);
+  const seal = releaseBoundary.releasePath(value.root, relative);
   const before = read(value.root, relative);
   const originalOpen = nodeFs.openSync;
   const originalClose = nodeFs.closeSync;
@@ -3581,10 +3582,10 @@ test('approved native pair rechecks one shared journal snapshot before request w
     writeFileSync(pendingPath, pendingBefore);
   }
 
-  const originalRead = releaseArtifacts.readReleaseBytes;
+  const originalRead = releaseBoundary.readReleaseBytes;
   const reads: string[] = [];
 
-  const witness = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
+  const witness = spyOn(releaseBoundary, 'readReleaseBytes').mockImplementation((...args) => {
     if (args[0] === value.root && [folder + '/release.json', pending].includes(args[1])) reads.push(args[1]);
 
     return originalRead(...args);
@@ -3760,9 +3761,9 @@ test('sealed native pair reads each canonical request once per validation bounda
   const linux = `${folder}/ci/${pair.linux.request_id}/request.json`;
   const windows = `${folder}/ci/${pair.windows.request_id}/request.json`;
   const reads: string[] = [];
-  const originalRead = releaseArtifacts.readReleaseBytes;
+  const originalRead = releaseBoundary.readReleaseBytes;
 
-  const reader = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
+  const reader = spyOn(releaseBoundary, 'readReleaseBytes').mockImplementation((...args) => {
     if (args[0] === value.root && (args[1] === linux || args[1] === windows)) reads.push(args[1]);
 
     return originalRead(...args);
@@ -6935,13 +6936,13 @@ test(
     withPairedQualifiedFixture(async ({ root, operation, base }) => {
       const qualification = () => releaseArtifacts.readUniquePublicationQualification(root, operation);
       const expected = qualification().digest;
-      const readBytes = releaseArtifacts.readReleaseBytes;
+      const readBytes = releaseBoundary.readReleaseBytes;
 
       for (const dir of [path.dirname(base), base, base + '/linux', base + '/windows']) {
         const extra = path.join(root, dir, 'unexpected');
         let added = false;
 
-        const reader = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
+        const reader = spyOn(releaseBoundary, 'readReleaseBytes').mockImplementation((...args) => {
           const bytes = readBytes(...args);
 
           if (!added && args[1] === base + '/receipt.json') {
@@ -9245,9 +9246,9 @@ test('retarget proof uses the manifest bytes covered by the stage seal', async (
     const manifest: unknown = JSON.parse(sealed.toString('utf8'));
     assert.ok(isFixtureRecord(manifest));
     const other = Buffer.from(json({ ...manifest, payloadId: sha('different manifest read') }));
-    const readReleaseBytes = releaseArtifacts.readReleaseBytes;
+    const readReleaseBytes = releaseBoundary.readReleaseBytes;
 
-    const reread = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((root, file, limit) =>
+    const reread = spyOn(releaseBoundary, 'readReleaseBytes').mockImplementation((root, file, limit) =>
       root === value.root && file === relative ? other : readReleaseBytes(root, file, limit),
     );
 
@@ -9661,12 +9662,12 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
         env: process.env,
       });
 
-    const sourceRead = releaseArtifacts.readReleaseBytes;
+    const sourceRead = releaseBoundary.readReleaseBytes;
     const stageReads = new Map<string, number>();
     const retainedReads = new Map<string, number>();
     let legacyStageReads = 0;
 
-    const readWitness = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
+    const readWitness = spyOn(releaseBoundary, 'readReleaseBytes').mockImplementation((...args) => {
       if (String(args[0]).includes('sdk-package-') && ['dist/src/index.js', 'dist/src/second.js'].includes(args[1]))
         stageReads.set(args[1], (stageReads.get(args[1]) ?? 0) + 1);
 
@@ -9800,7 +9801,7 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
     for (const change of ['output', 'membership', 'removal'] as const) {
       let injected = false;
 
-      const drift = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
+      const drift = spyOn(releaseBoundary, 'readReleaseBytes').mockImplementation((...args) => {
         const bytes = sourceRead(...args);
 
         if (!injected && args[0] === path.join(root, sdkPackage) && args[1] === 'dist/src/second.js') {
@@ -9829,7 +9830,7 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
     let lateOutputReads = 0;
     let lateDriftInjected = false;
 
-    const lateDrift = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
+    const lateDrift = spyOn(releaseBoundary, 'readReleaseBytes').mockImplementation((...args) => {
       const bytes = sourceRead(...args);
 
       if (args[0] === sdkRoot && args[1] === 'dist/src/index.js') lateOutputReads++;

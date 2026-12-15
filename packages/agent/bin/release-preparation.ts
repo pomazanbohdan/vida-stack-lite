@@ -6,9 +6,7 @@ import { checkManifest, readPin } from './bun.ts';
 import {
   assertCommittedReleaseAncestry,
   parseReleaseState,
-  readReleaseBytes,
   releaseDirectory,
-  releasePath,
   releaseSourceBinding,
   saveReleaseState,
   withCommittedReleaseSource,
@@ -16,8 +14,10 @@ import {
 } from './local-release-artifacts.ts';
 import {
   parseReleaseVersion,
+  readReleaseBytes,
   releaseDigest,
   releaseJSON,
+  releasePath,
   requireRelease,
 } from '../src/config/local-release-artifacts-boundary.ts';
 import {

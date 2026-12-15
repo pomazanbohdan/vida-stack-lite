@@ -27,12 +27,8 @@ import {
   validateCompletedSourceReportRecoveryVerifiedCurrent,
 } from '../src/orchestration/completed-source-report-recovery.ts';
 import { currentNativeSelfAttestation } from './runtime-config-rebind.ts';
-import {
-  releaseState,
-  releaseJournalFile,
-  releasePath,
-  readUniquePublicationQualification,
-} from './local-release-artifacts.ts';
+import { releaseState, releaseJournalFile, readUniquePublicationQualification } from './local-release-artifacts.ts';
+import { releasePath } from '../src/config/local-release-artifacts-boundary.ts';
 
 type RecoveryRequest =
   import('../src/orchestration/completed-source-report-recovery.ts').CompletedSourceReportRecoveryRequest;

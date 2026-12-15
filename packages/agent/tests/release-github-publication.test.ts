@@ -20,6 +20,7 @@ import { runBoundedSubprocess } from './helpers/bounded-subprocess.ts';
 import * as releaseArtifacts from '../bin/local-release-artifacts.ts';
 import { getReleaseSourceRoots, releaseState, withReleaseAdmission } from '../bin/local-release-artifacts.ts';
 import { releaseDigest, releaseJSON } from '../src/config/local-release-artifacts-boundary.ts';
+import * as releaseBoundary from '../src/config/local-release-artifacts-boundary.ts';
 import {
   publishReleasePreparation,
   readCommittedReleaseRecipe,
@@ -804,12 +805,12 @@ describe('published version baseline', () => {
 
       fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(fetcher, { preconnect: () => undefined }));
       process.env.GH_TOKEN = 'fixture-read-token';
-      const originalRead = releaseArtifacts.readReleaseBytes;
+      const originalRead = releaseBoundary.readReleaseBytes;
       const pendingPath = path.join(root, custody, 'pending.json');
       const beforePending = readFileSync(pendingPath);
       let captured = false;
 
-      const journalCapture = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
+      const journalCapture = spyOn(releaseBoundary, 'readReleaseBytes').mockImplementation((...args) => {
         const bytes = originalRead(...args);
 
         if (captured || args[0] !== root || args[1] !== predecessorRelative) return bytes;
@@ -917,7 +918,7 @@ describe('published version baseline', () => {
       fence = retirementProvider(current.version);
       let receiptReads = 0;
 
-      const capture = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
+      const capture = spyOn(releaseBoundary, 'readReleaseBytes').mockImplementation((...args) => {
         if (args[0] === root && args[1] === `${custody}/${current.operation_id}/preparation.json`) receiptReads++;
 
         return originalRead(...args);

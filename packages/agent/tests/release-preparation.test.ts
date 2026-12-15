@@ -17,6 +17,7 @@ import {
 } from '../bin/release-preparation.ts';
 import { withReleaseAdmission } from '../bin/local-release-artifacts.ts';
 import { releaseJSON } from '../src/config/local-release-artifacts-boundary.ts';
+import * as releaseBoundary from '../src/config/local-release-artifacts-boundary.ts';
 import {
   prepareReleaseAfterPublication,
   runAfterReleaseWorkerAdmission,
@@ -1002,10 +1003,10 @@ test('unissued committed successor resumes only while the intent and superseded 
 
     writeBytes(root, receiptPath, receipt);
     const changedIntent = Buffer.concat([intentBytes, Buffer.from(' ')]);
-    const originalRead = releaseArtifacts.readReleaseBytes;
+    const originalRead = releaseBoundary.readReleaseBytes;
     let changed = false;
 
-    const intentRead = spyOn(releaseArtifacts, 'readReleaseBytes').mockImplementation((...args) => {
+    const intentRead = spyOn(releaseBoundary, 'readReleaseBytes').mockImplementation((...args) => {
       const bytes = originalRead(...args);
 
       if (!changed && args[0] === root && args[1] === intentPath) {

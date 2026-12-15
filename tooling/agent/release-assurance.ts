@@ -17,13 +17,11 @@ import {
   releaseSourceBinding,
   releaseSourceInputs as sources,
   assertReleaseRetargetSettled,
-  releasePath,
   releaseIdPattern,
   releaseDirectory,
   releaseState,
   decodeReleaseStateBytes,
   saveReleaseState,
-  readReleaseBytes,
   admissionMutex,
   operationMutex,
   selectedTarball,
@@ -33,7 +31,11 @@ import {
   type PublicationQualification,
   type InstallBasis,
 } from '../../packages/agent/bin/local-release-artifacts.ts';
-import { releaseJSON } from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
+import {
+  readReleaseBytes,
+  releaseJSON,
+  releasePath,
+} from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
 import { assertNativeDeliveryEvidenceRepairSettled } from '../../packages/agent/bin/repair-native-delivery-evidence.ts';
 import { readPin } from '../../packages/agent/bin/bun.ts';
 import { observePublishedRelease, type PublicationClaim } from './release-github-publication.ts';

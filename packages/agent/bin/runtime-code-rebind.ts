@@ -64,7 +64,8 @@ import {
   readInitialSourceContinuationSessionEngineSnapshot,
 } from '../src/orchestration/session-engine-snapshot.ts';
 import { readLocalSourceWriteAuthorization } from '../src/orchestration/local-source-authorization.ts';
-import { releaseState, releaseJournalFile, releasePath } from './local-release-artifacts.ts';
+import { releaseState, releaseJournalFile } from './local-release-artifacts.ts';
+import { releasePath } from '../src/config/local-release-artifacts-boundary.ts';
 import {
   validateInitialSourceFrontierCodeRebindRequest,
   validateInitialSourceFrontierCodeRebindVerifiedCurrent,

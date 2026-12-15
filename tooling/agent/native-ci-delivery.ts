@@ -4,14 +4,11 @@ import type { AgentExtractArchiveModule } from '../../packages/agent/tooling/rel
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import {
-  releasePath,
-  releaseDirectory,
-  releaseSourceBinding,
-} from '../../packages/agent/bin/local-release-artifacts.ts';
+import { releaseDirectory, releaseSourceBinding } from '../../packages/agent/bin/local-release-artifacts.ts';
 import {
   releaseDigest as sha,
   releaseJSON as json,
+  releasePath,
 } from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
 import { runCommand } from './release-local.ts';
 import { executeMutationCommand } from '../../packages/agent/tooling/mutation-evidence.ts';

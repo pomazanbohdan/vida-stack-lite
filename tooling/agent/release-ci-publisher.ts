@@ -17,8 +17,8 @@ import {
   type PublicationReadAPI,
   type PublicationProducer,
 } from './release-github-publication.ts';
-import { releaseSourceBinding, releasePath } from '../../packages/agent/bin/local-release-artifacts.ts';
-import { releaseJSON } from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
+import { releaseSourceBinding } from '../../packages/agent/bin/local-release-artifacts.ts';
+import { releaseJSON, releasePath } from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
 import { checkManifest, readPin } from '../../packages/agent/bin/bun.ts';
 
 const repo = 'pomazanbohdan/vida-stack-lite';

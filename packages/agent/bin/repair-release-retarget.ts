@@ -16,13 +16,11 @@ import path from 'node:path';
 import { root as safeRoot } from '@openclaw/fs-safe/root';
 import { extractArchive } from '@openclaw/fs-safe/archive';
 import {
-  releasePath,
   releaseDirectory,
   releaseIdPattern,
   releaseState,
   decodeReleaseStateBytes,
   captureReleaseEntry,
-  readReleaseBytes as read,
   parseReleasePackMetadata as packMetadata,
   releaseSourceBinding,
   readSelectedTarball,
@@ -38,7 +36,9 @@ import {
   requireRelease as require,
   releaseDigest as sha,
   releaseJSON as json,
+  releasePath,
   releaseRelative,
+  readReleaseBytes as read,
   parseReleaseVersion,
 } from '../src/config/local-release-artifacts-boundary.ts';
 

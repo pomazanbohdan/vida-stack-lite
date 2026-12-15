@@ -26,8 +26,6 @@ import type {
   AgentReadArchiveEntry,
 } from '../../packages/agent/tooling/release-dependency-types.js';
 import {
-  readReleaseBytes,
-  releasePath,
   releaseDirectory,
   releaseState,
   decodeReleaseStateBytes,
@@ -44,6 +42,8 @@ import {
   parseReleaseVersion,
   releaseDigest as digest,
   releaseJSON as canonicalJSON,
+  readReleaseBytes,
+  releasePath,
 } from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
 import {
   readNativeRetargetCandidate,
