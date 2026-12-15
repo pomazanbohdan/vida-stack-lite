@@ -1,5 +1,7 @@
 // oxlint-disable-next-line import/no-cycle -- HostStateError is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
 import { HostStateError } from '../orchestration/mastra-session-ledger.js';
+import { canonicalJson, canonicalJsonDigest } from '../contracts/public-ingress.js';
+import { isRecord } from '../contracts/forward-controller-values.js';
 import type { ErrorObject, ValidateFunction } from 'ajv';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import operationPayloadSchema from '../../schemas/task-source-operation-payload.v1.schema.json' with { type: 'json' };
@@ -53,6 +55,24 @@ import operationPayloadSchema from '../../schemas/task-source-operation-payload.
  *   `validateTaskSourceBindingRequest` without a key-set gate, so the full
  *   shape is NOT order-safe there; only the verbatim column guard is
  *   migrated for that consumer.
+ *
+ * B-E18f extension (Seam B operation-side raw sites, rows 6, 7 and 10 of the
+ * B-E18 inventory): the three remaining decoded-operation gates in
+ * host-state.ts validated the prepared task source binding operation record
+ * with raw inline keyset conjunctions. All three sites are task-source
+ * operation domain (the agent_host_task_source_binding_operation table and
+ * the TaskSourceBindingOperation/v1 payload), so they extend this module
+ * rather than the repair-family boundary; no site is repair-owned. Each
+ * conjunction is mirrored verbatim - same conditions, same left-to-right
+ * order, same single message - so short-circuit evaluation and any
+ * canonicalJsonDigest throw timing stay identical; digests computed against
+ * caller inputs are evaluated inside the boundary at their legacy
+ * conjunction position rather than precomputed at the call site. The exact
+ * key set is identical at all three legacy sites and is mirrored once below.
+ * No JSON schema is introduced: the column, digest and sameJson comparisons
+ * are not schema-expressible and eager schema enforcement would risk message
+ * drift (the same order-safety conclusion as the pair-consumer analysis
+ * above). Per-site extraction records are on each function.
  */
 
 /**
@@ -144,6 +164,171 @@ export function assertTaskSourceOperationRow(
     'task source operation row integrity differs',
   );
   // oxlint-enable anti-slop/no-runtime-typeof
+}
+
+/**
+ * Exact key set of a prepared task source binding operation record. The
+ * comma-joined sorted literal is identical at all three legacy B-E18f sites
+ * (rows 6, 7 and 10): each compared Object.keys(operation).sort().join(',')
+ * against this exact string.
+ */
+const TASK_SOURCE_OPERATION_EXACT_KEY_SET =
+  'authority,created_at,operation_id,request,request_digest,request_id,revision,schema,status';
+
+/** Verbatim mirror of host-state's local sameJson at its default encode. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim mirror of host-state's local sameJson default-encode comparison: both sides arrive unparsed at the boundary; the conjunction positions and evaluation order bind the comparison itself (B-E18f byte-exact scope).
+function sameTaskSourceJson(left: unknown, right: unknown): boolean {
+  return canonicalJson(left) === canonicalJson(right);
+}
+
+/**
+ * Seam B row 6 (readRecord closure inside prepareTaskSourceBindingOperation,
+ * ~:10743 pre-B-E18f): the legacy gate pair migrated verbatim - the isRecord
+ * objectness gate (host-state's isObjectRecord) and the conjunction, both
+ * under the single message 'task source operation record integrity differs',
+ * the same conditions in the same order. The caller keeps the decoded-row
+ * projection and payload decode before this assert and the narrowed record
+ * after it, exactly where the legacy requireState pair returned. The
+ * asserts target restores the Record<string, unknown> narrowing the caller
+ * needs; no caller-visible field narrowing (created_at) was depended on
+ * after the legacy pair.
+ */
+export function assertTaskSourceOperationRecordForPreparation(
+  value: unknown,
+  expected: {
+    readonly operationId: string;
+    readonly revision: unknown;
+    readonly requestId: unknown;
+    readonly requestDigest: unknown;
+    readonly digest: unknown;
+  },
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- narrowing target mirrors the record the legacy objectness gate produced at the caller (B-E18f byte-exact scope).
+): asserts value is Record<string, unknown> {
+  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim gate pair migrated byte-exact from host-state readRecord (B-E18f): the same conditions in the same order, one message per gate group.
+  if (!isRecord(value)) throw new HostStateError('task source operation record integrity differs');
+  const operation = value;
+  requireTaskSourceRowIntegrity(
+    Object.keys(operation).sort().join(',') === TASK_SOURCE_OPERATION_EXACT_KEY_SET &&
+      operation.schema === 'TaskSourceBindingOperation/v1' &&
+      operation.status === 'prepared' &&
+      typeof operation.created_at === 'string' &&
+      Number.isFinite(Date.parse(operation.created_at)) &&
+      operation.revision === expected.revision &&
+      operation.operation_id === expected.operationId &&
+      operation.request_id === expected.requestId &&
+      operation.request_digest === expected.requestDigest &&
+      canonicalJsonDigest(operation) === expected.digest,
+    'task source operation record integrity differs',
+  );
+  // oxlint-enable anti-slop/no-runtime-typeof
+}
+
+/**
+ * Seam B row 7 (inspectTaskSourceBindingOperation, ~:11053 pre-B-E18f): the
+ * legacy gate pair migrated verbatim under the single message 'task source
+ * inspection request or current authority differs' - the same prefix as row
+ * 6 (key set, schema literal, status, created_at string and finite-date
+ * checks, then the decoded-row column comparisons) plus three tail
+ * comparisons in legacy order: operation.request_digest against
+ * canonicalJsonDigest(request), sameJson against the validated request and
+ * sameJson against the verified authority. Digest and sameJson arguments are
+ * evaluated at their legacy conjunction positions.
+ */
+export function assertTaskSourceOperationRecordForInspection(
+  value: unknown,
+  expected: {
+    readonly operationId: string;
+    readonly revision: unknown;
+    readonly requestId: unknown;
+    readonly requestDigest: unknown;
+    readonly digest: unknown;
+    readonly request: unknown;
+    readonly authority: unknown;
+  },
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- narrowing target mirrors the record the legacy objectness gate produced at the caller (B-E18f byte-exact scope).
+): asserts value is Record<string, unknown> {
+  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim gate pair migrated byte-exact from host-state inspectTaskSourceBindingOperation (B-E18f): the same conditions in the same order, one message per gate group.
+  if (!isRecord(value)) throw new HostStateError('task source inspection request or current authority differs');
+  const operation = value;
+  requireTaskSourceRowIntegrity(
+    Object.keys(operation).sort().join(',') === TASK_SOURCE_OPERATION_EXACT_KEY_SET &&
+      operation.schema === 'TaskSourceBindingOperation/v1' &&
+      operation.status === 'prepared' &&
+      typeof operation.created_at === 'string' &&
+      Number.isFinite(Date.parse(operation.created_at)) &&
+      operation.revision === expected.revision &&
+      operation.operation_id === expected.operationId &&
+      operation.request_id === expected.requestId &&
+      operation.request_digest === expected.requestDigest &&
+      canonicalJsonDigest(operation) === expected.digest &&
+      operation.request_digest === canonicalJsonDigest(expected.request) &&
+      sameTaskSourceJson(operation.request, expected.request) &&
+      sameTaskSourceJson(operation.authority, expected.authority),
+    'task source inspection request or current authority differs',
+  );
+  // oxlint-enable anti-slop/no-runtime-typeof
+}
+
+/**
+ * Seam B row 10 columns-first guard (issueTaskSourceBindingOperation
+ * prepared transaction, ~:11839 pre-B-E18f): the legacy raw typeof column
+ * gate over the nullable decoded row, verbatim under 'task source prepared
+ * operation is stale or changed' - the same typeof conditions in the same
+ * order. The caller keeps it inside its `if (rowValue)` null branch at the
+ * original position, before the null check and the record gate.
+ */
+export function assertTaskSourcePreparedOperationRowColumns(
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary entry (B-E18f): the decoded row arrives unparsed; this guard is the column check itself (B-E18f byte-exact scope).
+  row: Record<string, unknown>,
+): void {
+  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim column guard migrated byte-exact from host-state issue path (B-E18f): the same typeof conditions in the same order, one message.
+  requireTaskSourceRowIntegrity(
+    typeof row.revision === 'number' &&
+      typeof row.digest === 'string' &&
+      typeof row.request_id === 'string' &&
+      typeof row.request_digest === 'string' &&
+      typeof row.payload === 'string',
+    'task source prepared operation is stale or changed',
+  );
+  // oxlint-enable anti-slop/no-runtime-typeof
+}
+
+/**
+ * Seam B row 10 record gate (issueTaskSourceBindingOperation prepared
+ * transaction, ~:11852 pre-B-E18f): the legacy gate pair migrated verbatim
+ * under the single message 'task source prepared operation is stale or
+ * changed' - the objectness gate and a conjunction whose prefix drops the
+ * created_at checks (the issue path never tested created_at) and whose tail
+ * compares row.request_digest against canonicalJsonDigest(request) and
+ * sameJson against the validated request, in legacy operand order.
+ */
+export function assertTaskSourceOperationRecordForIssue(
+  value: unknown,
+  expected: {
+    readonly operationId: string;
+    readonly revision: unknown;
+    readonly requestId: unknown;
+    readonly requestDigest: unknown;
+    readonly digest: unknown;
+    readonly request: unknown;
+  },
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- narrowing target mirrors the record the legacy objectness gate produced at the caller (B-E18f byte-exact scope).
+): asserts value is Record<string, unknown> {
+  if (!isRecord(value)) throw new HostStateError('task source prepared operation is stale or changed');
+  const operation = value;
+  requireTaskSourceRowIntegrity(
+    Object.keys(operation).sort().join(',') === TASK_SOURCE_OPERATION_EXACT_KEY_SET &&
+      operation.schema === 'TaskSourceBindingOperation/v1' &&
+      operation.status === 'prepared' &&
+      operation.revision === expected.revision &&
+      operation.operation_id === expected.operationId &&
+      operation.request_id === expected.requestId &&
+      operation.request_digest === expected.requestDigest &&
+      canonicalJsonDigest(operation) === expected.digest &&
+      expected.requestDigest === canonicalJsonDigest(expected.request) &&
+      sameTaskSourceJson(operation.request, expected.request),
+    'task source prepared operation is stale or changed',
+  );
 }
 
 /**

@@ -367,6 +367,10 @@ import {
   assertTaskSourceActionRow,
   assertTaskSourceOperationRow,
   assertTaskSourceOperationPayloadForPair,
+  assertTaskSourceOperationRecordForPreparation,
+  assertTaskSourceOperationRecordForInspection,
+  assertTaskSourcePreparedOperationRowColumns,
+  assertTaskSourceOperationRecordForIssue,
 } from './config/task-source-payload-boundary.js';
 // oxlint-enable import/no-cycle
 // oxlint-disable import/no-cycle -- cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline; the boundary re-throws the identical HostStateError class, which must keep its class identity for byte-exact error behavior.
@@ -10763,22 +10767,14 @@ export class HostStateStore {
 
       const operationValue: unknown = row.value;
 
-      requireState(isObjectRecord(operationValue), 'task source operation record integrity differs');
+      assertTaskSourceOperationRecordForPreparation(operationValue, {
+        operationId,
+        revision: row.revision,
+        requestId: row.request_id,
+        requestDigest: row.request_digest,
+        digest: row.digest,
+      });
       const operation = operationValue;
-      requireState(
-        Object.keys(operation).sort().join(',') ===
-          'authority,created_at,operation_id,request,request_digest,request_id,revision,schema,status' &&
-          operation.schema === 'TaskSourceBindingOperation/v1' &&
-          operation.status === 'prepared' &&
-          typeof operation.created_at === 'string' &&
-          Number.isFinite(Date.parse(operation.created_at)) &&
-          operation.revision === row.revision &&
-          operation.operation_id === operationId &&
-          operation.request_id === row.request_id &&
-          operation.request_digest === row.request_digest &&
-          canonicalJsonDigest(operation) === row.digest,
-        'task source operation record integrity differs',
-      );
 
       return { operation, state_version: { revision: row.revision, digest: row.digest } };
     };
@@ -11053,25 +11049,16 @@ export class HostStateStore {
 
         const operationValue: unknown = row.value;
 
-        requireState(isObjectRecord(operationValue), 'task source inspection request or current authority differs');
+        assertTaskSourceOperationRecordForInspection(operationValue, {
+          operationId: request.operation_id,
+          revision: row.revision,
+          requestId: row.request_id,
+          requestDigest: row.request_digest,
+          digest: row.digest,
+          request,
+          authority,
+        });
         const operation = operationValue;
-        requireState(
-          Object.keys(operation).sort().join(',') ===
-            'authority,created_at,operation_id,request,request_digest,request_id,revision,schema,status' &&
-            operation.schema === 'TaskSourceBindingOperation/v1' &&
-            operation.status === 'prepared' &&
-            typeof operation.created_at === 'string' &&
-            Number.isFinite(Date.parse(operation.created_at)) &&
-            operation.revision === row.revision &&
-            operation.operation_id === request.operation_id &&
-            operation.request_id === row.request_id &&
-            operation.request_digest === row.request_digest &&
-            canonicalJsonDigest(operation) === row.digest &&
-            operation.request_digest === canonicalJsonDigest(request) &&
-            sameJson(operation.request, request) &&
-            sameJson(operation.authority, authority),
-          'task source inspection request or current authority differs',
-        );
 
         return snapshot({
           schema: 'TaskSourceBindingOperationResult/v1',
@@ -11836,36 +11823,21 @@ export class HostStateStore {
           'agent_host_task_source_binding_operation',
         );
 
-        if (rowValue)
-          requireState(
-            typeof rowValue.revision === 'number' &&
-              typeof rowValue.digest === 'string' &&
-              typeof rowValue.request_id === 'string' &&
-              typeof rowValue.request_digest === 'string' &&
-              typeof rowValue.payload === 'string',
-            'task source prepared operation is stale or changed',
-          );
+        if (rowValue) assertTaskSourcePreparedOperationRowColumns(rowValue);
         const row = rowValue;
 
         if (!row) throw new HostStateError('task source operation must be prepared before issue');
         const operationValue: unknown = row.value;
 
-        requireState(isObjectRecord(operationValue), 'task source prepared operation is stale or changed');
+        assertTaskSourceOperationRecordForIssue(operationValue, {
+          operationId: request.operation_id,
+          revision: row.revision,
+          requestId: row.request_id,
+          requestDigest: row.request_digest,
+          digest: row.digest,
+          request,
+        });
         const operation = operationValue;
-        requireState(
-          Object.keys(operation).sort().join(',') ===
-            'authority,created_at,operation_id,request,request_digest,request_id,revision,schema,status' &&
-            operation.schema === 'TaskSourceBindingOperation/v1' &&
-            operation.status === 'prepared' &&
-            operation.revision === row.revision &&
-            operation.operation_id === request.operation_id &&
-            operation.request_id === row.request_id &&
-            operation.request_digest === row.request_digest &&
-            canonicalJsonDigest(operation) === row.digest &&
-            row.request_digest === canonicalJsonDigest(request) &&
-            sameJson(operation.request, request),
-          'task source prepared operation is stale or changed',
-        );
         const before = this.#read(identity);
 
         if (
