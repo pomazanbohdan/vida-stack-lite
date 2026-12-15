@@ -315,7 +315,6 @@ import {
   HostStateError,
   checkedMaintenanceBinding,
   checkedMaintenanceFence,
-  hashPattern,
   maintenanceIdPattern,
   isStringArray,
   MastraSessionLedger,
@@ -323,6 +322,7 @@ import {
   isRegisteredHostStateStore,
   registerHostStateStoreInstance,
 } from './orchestration/mastra-session-ledger.js';
+import { hashPattern } from './orchestration/host-state-error.js';
 import {
   completedSourceJournalObservationMatches,
   expiredLeaseCompletedReportReason,
@@ -356,7 +356,6 @@ import {
   decodeRepairOperationSnapshot,
   decodeRepairWorkRow,
 } from './config/repair-payload-boundary.js';
-// oxlint-disable-next-line import/no-cycle -- boundary import mirrors the receipt/task-source boundary edges: the boundary re-throws the identical HostStateError class from mastra-session-ledger, which must keep its class identity for byte-exact error behavior.
 import { assertGovernanceInspectionRow } from './config/governance-payload-boundary.js';
 import {
   assertConfiguredFrontierRepairOriginalIntakeAccepted,
@@ -371,7 +370,6 @@ import {
   buildConfiguredFrontierRepairSelection,
   deriveConfiguredFrontierRepairOriginalIntake,
 } from './config/intake-payload-boundary.js';
-// oxlint-disable-next-line import/no-cycle -- boundary import mirrors the receipt/task-source boundary edges: the boundary re-throws the identical HostStateError class from mastra-session-ledger, which must keep its class identity for byte-exact error behavior.
 import { assertConfiguredFrontierRepairCurrentConfigurationOrProject } from './config/runtime-config-rebind-boundary.js';
 import type {
   MastraLedgerItem,
@@ -396,7 +394,6 @@ import type {
   ReconciliationGate,
   ReconciliationGateBinding,
 } from './orchestration/mastra-session-ledger.js';
-// oxlint-disable import/no-cycle -- cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline; the boundary re-throws the identical HostStateError class, which must keep its class identity for byte-exact error behavior.
 import {
   assertTaskSourceActionRow,
   assertTaskSourceOperationRow,
@@ -408,7 +405,6 @@ import {
   assertTaskSourcePreparedOperationRowRevision,
   assertTaskSourcePreparedOperationRowDigest,
 } from './config/task-source-payload-boundary.js';
-// oxlint-enable import/no-cycle
 import {
   assertDeliveredWorkContinuationReceipt,
   assertHistoricalTerminalSynthesisCaptureReceipt,
@@ -428,7 +424,9 @@ function sameJson(left: unknown, right: unknown, encode = canonicalJson): boolea
   return encode(left) === encode(right);
 }
 
-export { HostStateError, checkedMaintenanceFence } from './orchestration/mastra-session-ledger.js';
+export { HostStateError } from './orchestration/host-state-error.js';
+
+export { checkedMaintenanceFence } from './orchestration/mastra-session-ledger.js';
 
 export { completedSourceJournalObservationMatches };
 

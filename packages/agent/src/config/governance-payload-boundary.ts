@@ -1,5 +1,4 @@
-// oxlint-disable-next-line import/no-cycle -- HostStateError is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
-import { HostStateError } from '../orchestration/mastra-session-ledger.js';
+import { HostStateError } from '../orchestration/host-state-error.js';
 import { isPlainRecord } from '../contracts/canonical-json-core.js';
 
 /**

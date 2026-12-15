@@ -13,8 +13,7 @@ import {
   parseSessionBridgeObservation,
   type SessionBridgeObservation,
 } from '../orchestration/mastra-session-bridge-contract.js';
-// oxlint-disable-next-line import/no-cycle -- HostStateError is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
-import { HostStateError } from '../orchestration/mastra-session-ledger.js';
+import { HostStateError } from '../orchestration/host-state-error.js';
 import type { ConfiguredContext } from '../orchestration/configured-context.js';
 import type { RuntimeInitializationReceipt } from './initialization-record.js';
 import {
