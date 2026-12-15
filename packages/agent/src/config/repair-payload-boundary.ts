@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto';
 import { requireSafeRepositoryAccess } from './safe-repository-access.js';
 import { parseMastraSessionLedgerState } from '../orchestration/mastra-session-ledger-codec.js';
 import { isRecord as isObjectRecord } from '../contracts/forward-controller-values.js';
+import { validateWorkState } from '../contracts/work-state-schema.js';
+import type { WorkState } from '../host-state-types.js';
 import type { LifecycleArtifactReference } from '../lifecycle/lifecycle-state.js';
 import type { MastraLedgerItem } from '../orchestration/mastra-session-ledger.js';
 
@@ -61,8 +63,11 @@ import type { MastraLedgerItem } from '../orchestration/mastra-session-ledger.js
  * (auditRetainedRecoveryArchives, below); the expired-archive writer-result
  * reader site (#assertArchivedCorrectiveWriterResults, B-E18k inventory site
  * 4) migrated its first cohesive part - the inventory/binding/bytes gate
- * trio - in B-E18m (below); the remainder stays inline pending its own
- * campaign row.
+ * trio - in B-E18m (below), then the parsed-archive null, archived
+ * original_journal record and archived original_work validity gates (B-E18n,
+ * below); the remainder - the main conjunction, the writer-result loop with
+ * its predecessor-deletion side effect and the missing-results gate - stays
+ * inline pending its own campaign row.
  */
 export type RepairWorkRow = { id: string; revision: number; payload: string; digest: string };
 
@@ -408,4 +413,66 @@ export function assertExpiredCorrectiveArchiveRowBytes(bytes: Buffer, payload: s
     bytes.equals(Buffer.from(payload + '\n')) && createHash('sha256').update(bytes).digest('hex') === sha256,
     'expired corrective recovery archive bytes differ',
   );
+}
+
+/**
+ * B-E18n verbatim migration of the parsed-archive null gate (G5) of the
+ * host-state expired corrective recovery archive writer-result reader
+ * (#assertArchivedCorrectiveWriterResults, B-E18k inventory site 4): the
+ * single `archive !== null` condition under the single message 'expired
+ * corrective recovery archived work or Journal differs', thrown as the same
+ * HostStateError. The legacy host-state requireState and this module's
+ * requireRepairBoundaryState are the same check (throw HostStateError when
+ * the condition is false), so the error class, message and evaluation order
+ * are unchanged. The asserted narrowing restores the defined archive record
+ * the legacy gate gave the caller before the original_journal field read.
+ * The caller keeps the computed nullable archive record - the JSON parse
+ * plus isPlainRecord ternary - at its original position around this gate;
+ * the remaining gates stay inline. Consumer count: one call site.
+ */
+export function assertExpiredCorrectiveArchiveRecord(
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the computed nullable archive record stays the unknown-valued record shape the legacy gate read field by field (B-E18n byte-exact scope).
+  archive: Readonly<Record<string, unknown>> | null,
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the asserted narrowing keeps the unknown-valued record shape the legacy gate gave the caller via the asserted-expression mechanism (B-E18n byte-exact scope).
+): asserts archive is Readonly<Record<string, unknown>> {
+  requireRepairBoundaryState(archive !== null, 'expired corrective recovery archived work or Journal differs');
+}
+
+/**
+ * B-E18n verbatim migration of the archived original_journal record gate
+ * (G6) of the host-state expired corrective recovery archive writer-result
+ * reader (#assertArchivedCorrectiveWriterResults, B-E18k inventory site 4):
+ * the same isPlainRecord condition under the same single message 'expired
+ * corrective recovery archived work or Journal differs', thrown as the same
+ * HostStateError. The legacy host-state requireState and this module's
+ * requireRepairBoundaryState are the same check (throw HostStateError when
+ * the condition is false), so the error class, message and evaluation order
+ * are unchanged. The asserted narrowing restores the unknown-valued record
+ * shape the legacy gate gave the caller before the ledger parse read .state.
+ * The caller keeps the field read and the ledger parse at their original
+ * positions around this gate. Consumer count: one call site.
+ */
+export function assertExpiredCorrectiveArchivedJournalRecord(
+  value: unknown,
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the asserted narrowing restores the unknown-valued record shape the legacy isPlainRecord gate gave the caller before the ledger parse read .state (B-E18n byte-exact scope).
+): asserts value is Record<string, unknown> {
+  requireRepairBoundaryState(isPlainRecord(value), 'expired corrective recovery archived work or Journal differs');
+}
+
+/**
+ * B-E18n verbatim migration of the archived original_work validity gate
+ * (G7) of the host-state expired corrective recovery archive writer-result
+ * reader (#assertArchivedCorrectiveWriterResults, B-E18k inventory site 4):
+ * the same validateWorkState condition under the same single message
+ * 'expired corrective recovery archived work is invalid', thrown as the same
+ * HostStateError. The legacy host-state requireState and this module's
+ * requireRepairBoundaryState are the same check (throw HostStateError when
+ * the condition is false), so the error class, message and evaluation order
+ * are unchanged. The asserted narrowing restores the WorkState the legacy
+ * gate gave the caller before the binding validation and the remaining
+ * gates. The caller keeps the field read and the binding validation at their
+ * original positions around this gate. Consumer count: one call site.
+ */
+export function assertExpiredCorrectiveArchivedWorkValidity(value: unknown): asserts value is WorkState {
+  requireRepairBoundaryState(validateWorkState(value), 'expired corrective recovery archived work is invalid');
 }

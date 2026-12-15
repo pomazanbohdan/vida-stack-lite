@@ -336,8 +336,11 @@ import {
   assertCorrectiveRecoveryArchiveIntegrity,
   assertCorrectiveRecoveryOriginalJournal,
   assertExpiredCorrectiveArchiveInventory,
+  assertExpiredCorrectiveArchiveRecord,
   assertExpiredCorrectiveArchiveRowBinding,
   assertExpiredCorrectiveArchiveRowBytes,
+  assertExpiredCorrectiveArchivedJournalRecord,
+  assertExpiredCorrectiveArchivedWorkValidity,
   assertRepairStoredOperation,
   auditRetainedRecoveryArchives,
   decodeRepairOperationSnapshot,
@@ -21136,13 +21139,13 @@ export class HostStateStore {
       const archiveValue: unknown = JSON.parse(row.payload);
       const archive: Readonly<Record<string, unknown>> | null = isPlainRecord(archiveValue) ? archiveValue : null;
 
-      requireState(archive !== null, 'expired corrective recovery archived work or Journal differs');
+      assertExpiredCorrectiveArchiveRecord(archive);
       const originalJournalValue: unknown = archive.original_journal;
 
-      requireState(isPlainRecord(originalJournalValue), 'expired corrective recovery archived work or Journal differs');
+      assertExpiredCorrectiveArchivedJournalRecord(originalJournalValue);
       const archivedWorkValue: unknown = archive.original_work;
 
-      requireState(validateWorkState(archivedWorkValue), 'expired corrective recovery archived work is invalid');
+      assertExpiredCorrectiveArchivedWorkValidity(archivedWorkValue);
       const archivedWork = archivedWorkValue;
       const archivedJournal = parseMastraSessionLedgerState(originalJournalValue.state);
       validateWorkSessionRunBinding(archivedWork, archivedJournal);
