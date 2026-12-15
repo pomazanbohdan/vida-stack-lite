@@ -24,6 +24,11 @@ import { loadProjectSetContext } from '../../src/config/project-context.ts';
 import { sessionHandoffDatabaseRelativePath } from '../../src/config/project-paths.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../../src/config/storage-read-admission.ts';
 import { canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.ts';
+import {
+  type CanonicalJsonObject,
+  type CanonicalJsonValue,
+  structuredJsonValue,
+} from '../../src/contracts/canonical-json-core.ts';
 import { validateCoordinationLedgerV1, type CoordinationLedger } from '../../src/contracts/envelopes.ts';
 import {
   createHistoricalResearchActivationFixture,
@@ -86,6 +91,7 @@ import {
 } from '../../src/orchestration/workflow-session-reservation-contract.ts';
 import {
   isBooleanValue,
+  isFunctionValue,
   isNumberValue,
   isObjectValue,
   isStringValue,
@@ -265,9 +271,9 @@ function isSourceCorrectionRebindRunner(value: unknown): value is SourceCorrecti
     isObjectValue(value) &&
     value !== null &&
     'readClosedSourceConfigTransition' in value &&
-    typeof value.readClosedSourceConfigTransition === 'function' &&
+    isFunctionValue(value.readClosedSourceConfigTransition) &&
     'currentNativeSelfAttestation' in value &&
-    typeof value.currentNativeSelfAttestation === 'function'
+    isFunctionValue(value.currentNativeSelfAttestation)
   );
 }
 
@@ -354,6 +360,7 @@ export function requiredRuntimeWorkflow(
   return workflow;
 }
 
+// Keep: bun:sqlite rows arrive as Record<string, unknown>; each field is validated by the checked* helpers at consumption sites.
 export type FixtureDatabaseState = Record<string, Record<string, unknown>[]> & {
   agent_host_state: Record<string, unknown>[];
   agent_host_mastra_session_ledger: Record<string, unknown>[];
@@ -395,10 +402,10 @@ export type SessionLedgerPayloadRow = { payload: string; rowid?: number; digest?
 
 type SyntheticWorkflowStep = {
   status?: string;
-  payload?: Record<string, unknown>;
+  payload?: CliObject;
   suspendPayload?: { requests: SessionBridgeRequest[] };
   resumePayload?: { observations: FixtureSessionObservation[] };
-  output?: Record<string, unknown>;
+  output?: CliObject;
 };
 
 type SyntheticWorkflowInput = {
@@ -539,7 +546,7 @@ export type ReconcileOptions = NonNullable<Parameters<typeof reconcileEntrypoint
 
 export const profileOperation = 'profile-config-fixture';
 
-export function configureProfile(args: string[]): Promise<unknown> {
+export function configureProfile(args: string[]): Promise<Awaited<ReturnType<typeof configure>>> {
   return fixtureCall((input) => configure(input), args);
 }
 
@@ -623,6 +630,7 @@ export async function fixtureCall<TResult>(
   return outcome.value;
 }
 
+// Keep: carrier for arbitrary entrypoint results; unchecked members stay unknown until per-key checked* validation.
 export type CliObject = Record<string, unknown> & {
   request?: CliObject | null | undefined;
   operation?: CliObject | null | undefined;
@@ -649,6 +657,7 @@ export type CliObject = Record<string, unknown> & {
   native_dispatch_performed?: boolean;
 };
 
+// Keep: accepts arbitrary entrypoint results, including non-canonical in-memory values; members are validated per key.
 export function checkedCliObject(value: unknown, label: string): CliObject {
   if (!isPlainRecord(value)) throw Error(`${label} returned a non-object result`);
 
@@ -730,11 +739,12 @@ export function checkedCliObject(value: unknown, label: string): CliObject {
   return result;
 }
 
+// Keep: receives CliObject members and snapshot entries whose values are still unchecked unknowns.
 export function checkedRecord(value: unknown, label: string): CliObject {
   return checkedCliObject(value, label);
 }
 
-function checkedSqliteRow(value: unknown, label: string): Record<string, unknown> {
+function checkedSqliteRow(value: CliObject, label: string): CliObject {
   if (!isPlainRecord(value)) throw Error(`${label} returned no row`);
 
   return value;
@@ -762,6 +772,7 @@ export function readSessionLedgerSqlRow(
   return querySqliteRow<SessionLedgerSqlRow>(db, sql, 'session ledger query', ...bindings);
 }
 
+// Keep: accepts parsed-JSON and in-file constructed WorkState carriers; the Ajv validation is the decoding boundary.
 export function checkedFixtureWork(value: unknown, f: RuntimeFixture): WorkState {
   const schema = checkedRecord(
     parseFixtureJson(readFileSync(path.join(f.root, `${f.bundle}/schemas/work-state.v1.schema.json`), 'utf8')),
@@ -775,6 +786,7 @@ export function checkedFixtureWork(value: unknown, f: RuntimeFixture): WorkState
   return value;
 }
 
+// Keep: schema-decoded ledger carriers arrive as opaque parsed values; validation is the decoding boundary.
 export function checkedFixtureLedger(value: unknown): CoordinationLedger {
   const result = validateCoordinationLedgerV1(value);
 
@@ -783,6 +795,7 @@ export function checkedFixtureLedger(value: unknown): CoordinationLedger {
   return result.ledger;
 }
 
+// Keep: schema-decoded ledger carriers arrive as opaque parsed values; validation is the decoding boundary.
 export function checkedMutableFixtureLedger(value: unknown): MutableFixture<CoordinationLedger> {
   const ledger = checkedFixtureLedger(value);
 
@@ -836,8 +849,8 @@ export function requiredResearchNormalizationItem(items: readonly MastraLedgerIt
   return { item, plan: item.research_normalization };
 }
 
-export function checkedResearchChangelogEvent(text: string): Readonly<Record<string, unknown>> {
-  const event = parseFixtureJson(text);
+export function checkedResearchChangelogEvent(text: string): Readonly<CanonicalJsonObject> {
+  const event = structuredJsonValue(JSON.parse(text));
 
   if (!isPlainRecord(event)) throw Error('Historical normalization changelog event is not an object');
 
@@ -854,6 +867,7 @@ export function requiredResearchOperationReference(scopeBytes: Uint8Array): stri
   return checkedString(attribution.pointer, 'historical research operation pointer');
 }
 
+// Keep: decodes an unchecked member of a parsed carrier; unknown is the input contract until this check passes.
 export function checkedSqliteInteger(value: unknown, label: string): number {
   if (!isNumberValue(value) || !Number.isSafeInteger(value)) throw Error(`${label} is not a safe integer`);
 
@@ -866,6 +880,7 @@ export function requiredStateVersion(value: StateVersion | null, label: string):
   return value;
 }
 
+// Keep: decodes an unchecked member of a parsed carrier; unknown is the input contract until this check passes.
 export function checkedString(value: unknown, label: string): string {
   if (!isStringValue(value)) throw Error(`${label} must be a string`);
 
@@ -894,18 +909,21 @@ export function requiredCliObject(value: CliObject, key: string, label: string):
   return checkedCliObject(value[key], label);
 }
 
+// Keep: decodes an unchecked member of a parsed carrier; unknown is the input contract until this check passes.
 export function checkedBoolean(value: unknown, label: string): boolean {
   if (!isBooleanValue(value)) throw Error(`${label} must be a boolean`);
 
   return value;
 }
 
+// Keep: decodes an unchecked carrier member; each element is rechecked by checkedString.
 export function checkedStringArray(value: unknown, label: string): string[] {
   if (!Array.isArray(value)) throw Error(`${label} must be an array`);
 
   return value.map((entry, index: number) => checkedString(entry, `${label}[${index}]`));
 }
 
+// Keep: results feed opaque structured comparisons (toEqual) and schema codecs that require the unknown contract.
 export function parseFixtureJson(text: string): unknown {
   const value: unknown = JSON.parse(text);
 
@@ -918,6 +936,7 @@ export function checkedFixtureInitializationReceipt(f: RuntimeFixture, text: str
   return validateRuntimeInitializationReceipt(parseFixtureJson(text), schema);
 }
 
+// Keep: decodes an unchecked selection member from a parsed carrier.
 function checkedWorkItemKind(value: unknown): WorkItemSelection['kind'] {
   if (
     value === 'epic' ||
@@ -932,6 +951,7 @@ function checkedWorkItemKind(value: unknown): WorkItemSelection['kind'] {
   throw Error('Fixture workflow selection kind is invalid');
 }
 
+// Keep: decodes an unchecked selection member from a parsed carrier.
 function checkedFlowIntent(value: unknown): WorkItemSelection['intent'] {
   if (
     value === 'information_research' ||
@@ -944,6 +964,7 @@ function checkedFlowIntent(value: unknown): WorkItemSelection['intent'] {
   throw Error('Fixture workflow selection intent is invalid');
 }
 
+// Keep: parses snapshot entries whose values arrive as unchecked unknowns from parsed carriers.
 function checkedSyntheticWorkflowInput(value: unknown): SyntheticWorkflowInput {
   const input = checkedRecord(value, 'workflow snapshot input');
 
@@ -973,6 +994,7 @@ function checkedSyntheticWorkflowInput(value: unknown): SyntheticWorkflowInput {
   };
 }
 
+// Keep: parses snapshot entries whose values arrive as unchecked unknowns from parsed carriers.
 function checkedSyntheticWorkflowStep(value: unknown): SyntheticWorkflowStep {
   const step = checkedRecord(value, 'workflow snapshot step'),
     knownKeys = new Set(['status', 'payload', 'suspendPayload', 'resumePayload', 'output']);
@@ -1003,7 +1025,7 @@ function checkedSyntheticWorkflowStep(value: unknown): SyntheticWorkflowStep {
   return result;
 }
 
-function checkedSyntheticWorkflowSnapshot(value: unknown): SyntheticWorkflowSnapshot {
+function checkedSyntheticWorkflowSnapshot(value: CanonicalJsonValue): SyntheticWorkflowSnapshot {
   const snapshot = checkedRecord(value, 'workflow snapshot');
 
   if (snapshot.status !== 'suspended') throw Error('Fixture workflow snapshot is not suspended');
@@ -1023,6 +1045,7 @@ function checkedSyntheticWorkflowSnapshot(value: unknown): SyntheticWorkflowSnap
   };
 }
 
+// Keep: recovery-review result members arrive as unknown through the CliObject carrier.
 function checkedWorkIdentity(value: unknown): WorkIdentity {
   if (
     !isPlainRecord(value) ||
@@ -1048,6 +1071,7 @@ function checkedWorkIdentity(value: unknown): WorkIdentity {
   };
 }
 
+// Keep: recovery-review result members arrive as unknown through the CliObject carrier.
 function checkedStateVersion(value: unknown): StateVersion {
   if (
     !isPlainRecord(value) ||
@@ -1061,6 +1085,7 @@ function checkedStateVersion(value: unknown): StateVersion {
   return { revision: value.revision, digest: value.digest };
 }
 
+// Keep: recovery-review result members arrive as unknown through the CliObject carrier.
 function checkedSourceSnapshot(value: unknown): ScopedSourceSnapshot {
   if (
     !isPlainRecord(value) ||
@@ -1087,6 +1112,7 @@ function checkedSourceSnapshot(value: unknown): ScopedSourceSnapshot {
   return { schema: 'ScopedSourceSnapshot/v1', digest: value.digest, entries };
 }
 
+// Keep: recovery-review result members arrive as unknown through the CliObject carrier.
 function checkedRecoveryBinding(value: unknown): RecoveryReviewBinding {
   if (!isPlainRecord(value)) throw Error('Recovery review returned a malformed binding');
   const identity = checkedWorkIdentity(value.identity);
@@ -1133,6 +1159,7 @@ type RecoveryCliResult = {
   runtime_acceptance: false;
 };
 
+// Keep: recovery-review result members arrive as unknown through the CliObject carrier.
 function checkedRecoveryResult(value: unknown): RecoveryCliResult {
   const result = checkedRecord(value, 'recovery review entrypoint');
   const request = checkedRecoveryBinding(result.request);
@@ -1165,8 +1192,10 @@ export const runReconcileArtifacts = async (args: string[], options?: ReconcileO
 export const sha = (bytes: Parameters<ReturnType<typeof createHash>['update']>[0]): string =>
   createHash('sha256').update(bytes).digest('hex');
 
+// Keep: serializes arbitrary in-file carriers, including deliberately mutated negative-test carriers.
 export const json = (value: unknown): string => JSON.stringify(value, null, 2) + '\n';
 
+// Keep: counts nodes of mixed aggregates whose members are unchecked carriers.
 function jsonNodeCount(value: unknown): number {
   if (Array.isArray(value)) {
     const items: readonly unknown[] = value;
@@ -1183,6 +1212,7 @@ function jsonNodeCount(value: unknown): number {
   return 1;
 }
 
+// Keep: decodes thrown values of unknown origin; the instanceof assertion is this function's contract.
 export function expectMissingFixtureContextRead(error: unknown, label: string, expectedPath: string): void {
   expect(error).toBeInstanceOf(Error);
 
@@ -1344,6 +1374,7 @@ function fixtureJournalWithInvalidItemField(
     items = value.items;
 
   if (!Array.isArray(items)) throw Error('Serialized synthetic journal items are malformed');
+  // Keep: journal entries stay unknown until the isPlainRecord decode below rejects malformed items.
   const itemEntries = Array.from(items, (entry: unknown) => entry);
 
   const rawItem = itemEntries.find((entry) => {
@@ -2396,7 +2427,7 @@ export function databaseState(f: RuntimeFixture): FixtureDatabaseState {
             if (!isStringValue(name)) throw Error('sqlite_master table name is malformed');
 
             const rows = db
-              .query<Record<string, unknown>, []>(`SELECT * FROM ${name} ORDER BY rowid`)
+              .query<Record<string, CanonicalJsonValue>, []>(`SELECT * FROM ${name} ORDER BY rowid`)
               .all()
               .map((row) => checkedSqliteRow(row, `${name} row`));
 
@@ -4187,7 +4218,7 @@ export function seedHistoricalResearchLineage(
           'fixture workflow snapshot',
           state.run_id,
         ),
-        snapshot = checkedSyntheticWorkflowSnapshot(parseFixtureJson(row.snapshot)),
+        snapshot = checkedSyntheticWorkflowSnapshot(structuredJsonValue(JSON.parse(row.snapshot))),
         currentConfig = loadRuntimeConfig(f.root),
         context = {
           work_id: state.work_id,
