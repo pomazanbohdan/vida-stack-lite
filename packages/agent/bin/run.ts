@@ -484,17 +484,18 @@ function requireForwardFileLeaf(leaf: string | undefined): string {
 /**
  * @param {string} file
  * @param {string} expectedSha
- * @returns {{manifest: Record<string, unknown>, files: Map<string, PreparedPayloadEntry>}}
+ * @returns {{manifest: Record<string, CanonicalJsonValue>, files: Map<string, PreparedPayloadEntry>}}
  */
 function readBoundManifest(file: string, expectedSha: string) {
   const raw = regularFile(file);
 
   if (digest(raw) !== expectedSha) fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair payload manifest drift.');
-  /** @type {unknown} */
-  let manifest: unknown;
+  /** @type {Record<string, CanonicalJsonValue> | undefined} */
+  let manifest: Record<string, CanonicalJsonValue> | undefined;
 
   try {
-    manifest = JSON.parse(raw.toString('utf8'));
+    // SAFETY: the digest-bound JSON.parse producer yields canonical JSON values; asserted to the audited manifest domain.
+    manifest = JSON.parse(raw.toString('utf8')) as Record<string, CanonicalJsonValue>;
   } catch {
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Repair payload manifest is invalid.');
   }
@@ -1053,15 +1054,15 @@ function readForwardDocumentationEvidence(projectRoot: string, relative: string)
   return bytes;
 }
 
-/** @param {string} projectRoot @param {string} generationRelative @param {ForwardUpdatePlan} plan @param {ForwardUpdateAuthorization} authorization @param {string} relative @param {{manifest: Record<string, unknown>, files: Map<string, PreparedPayloadEntry>}} oldManifest @param {{manifest: Record<string, unknown>, files: Map<string, PreparedPayloadEntry>}} newManifest @param {(file: string) => Buffer} read @returns {void} */
+/** @param {string} projectRoot @param {string} generationRelative @param {ForwardUpdatePlan} plan @param {ForwardUpdateAuthorization} authorization @param {string} relative @param {{manifest: Record<string, CanonicalJsonValue>, files: Map<string, PreparedPayloadEntry>}} oldManifest @param {{manifest: Record<string, CanonicalJsonValue>, files: Map<string, PreparedPayloadEntry>}} newManifest @param {(file: string) => Buffer} read @returns {void} */
 function verifyCurrentForwardDocumentationAuthority(
   projectRoot: string,
   generationRelative: string,
   plan: ForwardUpdatePlan,
   authorization: ForwardUpdateAuthorization,
   relative: string,
-  oldManifest: { manifest: Record<string, unknown>; files: Map<string, PreparedPayloadEntry> },
-  newManifest: { manifest: Record<string, unknown>; files: Map<string, PreparedPayloadEntry> },
+  oldManifest: { manifest: Record<string, CanonicalJsonValue>; files: Map<string, PreparedPayloadEntry> },
+  newManifest: { manifest: Record<string, CanonicalJsonValue>; files: Map<string, PreparedPayloadEntry> },
   read: (file: string) => Buffer,
 ): void {
   const authority = readCurrentForwardDocumentationAuthority(projectRoot, generationRelative, read);
@@ -1215,8 +1216,8 @@ function isForwardDocumentationRecordBound(
  * @param {ForwardUpdateAuthorization} authorization
  * @param {string} relative
  * @param {boolean} historical
- * @param {{manifest: Record<string, unknown>, files: Map<string, PreparedPayloadEntry>}} oldManifest
- * @param {{manifest: Record<string, unknown>, files: Map<string, PreparedPayloadEntry>}} newManifest
+ * @param {{manifest: Record<string, CanonicalJsonValue>, files: Map<string, PreparedPayloadEntry>}} oldManifest
+ * @param {{manifest: Record<string, CanonicalJsonValue>, files: Map<string, PreparedPayloadEntry>}} newManifest
  * @returns {void}
  */
 function forwardPolicyAuthority(
@@ -1226,8 +1227,8 @@ function forwardPolicyAuthority(
   authorization: ForwardUpdateAuthorization,
   relative: string,
   historical: boolean,
-  oldManifest: { manifest: Record<string, unknown>; files: Map<string, PreparedPayloadEntry> },
-  newManifest: { manifest: Record<string, unknown>; files: Map<string, PreparedPayloadEntry> },
+  oldManifest: { manifest: Record<string, CanonicalJsonValue>; files: Map<string, PreparedPayloadEntry> },
+  newManifest: { manifest: Record<string, CanonicalJsonValue>; files: Map<string, PreparedPayloadEntry> },
 ): void {
   /** @param {string} file @returns {Buffer} */
   const read = (file: string) => readForwardDocumentationEvidence(projectRoot, file);
