@@ -311,19 +311,20 @@ import type {
   WorkflowAttemptApprovalRequest,
   WorkflowAttemptReconciliationAuthorization,
 } from './host-state-types.js';
-import {
-  HostStateError,
-  MastraSessionLedger,
-  mastraLedgerStatus,
-  isRegisteredHostStateStore,
-  registerHostStateStoreInstance,
-} from './orchestration/mastra-session-ledger.js';
+import { MastraSessionLedger, mastraLedgerStatus } from './orchestration/mastra-session-ledger.js';
+// HostStateError moved verbatim to the host-state-error leaf (B-E20bz13) and
+// the host-state brand registry pair moved verbatim to
+// research-journal-contract (B-D16-retry); import them from their leaf
+// definition sites so the ledger value edge carries only the ledger class and
+// its status helper (B-E20bz22 SCC segment). The ledger re-exports both names
+// for their existing consumers.
+import { isRegisteredHostStateStore, registerHostStateStoreInstance } from './research-journal-contract.js';
 // Maintenance-fence contracts and checked parsers moved verbatim to the
 // maintenance-fence leaf (B-E20bz4 SCC segment); import them without the
 // ledger value edge.
 import { checkedMaintenanceBinding, checkedMaintenanceFence } from './orchestration/maintenance-fence.js';
 import { isStringArrayValue as isStringArray } from './contracts/predicate-primitives.js';
-import { hashPattern, maintenanceIdPattern } from './orchestration/host-state-error.js';
+import { HostStateError, hashPattern, maintenanceIdPattern } from './orchestration/host-state-error.js';
 import {
   completedSourceJournalObservationMatches,
   expiredLeaseCompletedReportReason,
