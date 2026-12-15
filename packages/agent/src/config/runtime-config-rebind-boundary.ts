@@ -7,6 +7,7 @@ import activeRuntimeSelectorSchema from '../../schemas/active-runtime-selector.v
 import sourceWorkspaceIdentitySchema from '../../schemas/source-workspace-identity.v1.schema.json' with { type: 'json' };
 import sourcePackageIdentitySchema from '../../schemas/source-package-identity.v1.schema.json' with { type: 'json' };
 import { canonicalJson, isPlainRecord } from '../contracts/public-ingress.js';
+import type { StateVersion, WorkIdentity } from '../host-state.js';
 import {
   parseSessionBridgeObservation,
   type SessionBridgeObservation,
@@ -1039,5 +1040,136 @@ export function assertConfiguredFrontierRepairCurrentConfigurationOrProject(
       projectIntegrationsDigest === identityIntegrationsDigest &&
       sameJson(projectIds, identityProjectIds),
     'configured-frontier repair current configuration or project differs',
+  );
+}
+
+/**
+ * Legacy bin inline historical terminal capture identity guards verbatim,
+ * extracted from the bin/runtime-config-rebind.ts guard cluster in the
+ * anti-slop campaign B-E20bl (runtime-config-rebind family 1): the
+ * work-identity gate, the state-version gate, the historical capture
+ * identity and versions conjunctions, the terminal capture request guard
+ * and the canonical historical provenance reference guard, in legacy
+ * declaration order. The guards are pure validation and throw no messages
+ * (no requireRebind throw sits in the cluster), so no message text is
+ * carried. The guards reuse the module single owner isPlainRecord
+ * (public-ingress) and the host-state owner types WorkIdentity and
+ * StateVersion; RebindWorkIdentity and RebindStateVersion are the legacy
+ * bin aliases of those owner types, kept under their legacy names so the
+ * migrated signatures stay byte-exact. The bin consumers (the custody
+ * receipt guard and the synthesis provenance validation) import the two
+ * exported guards single-owner; the four helpers stay private to this
+ * module. bin/runtime-config-rebind.ts keeps its own RebindWorkIdentity
+ * alias for its remaining consumers.
+ *
+ * Schema decision: schemas/ carries no HistoricalTerminalSynthesisCapture
+ * schema and the guards stamp the schema label in code only, so the guards
+ * stay code-only per the B-E9/B-E4g precedent and no mirror schema is
+ * authored.
+ */
+
+type RebindWorkIdentity = WorkIdentity;
+
+type RebindStateVersion = StateVersion;
+
+/** The legacy bin terminal capture request contract verbatim: the capture schema label, the identity and version bindings and the provenance body. */
+export type RebindHistoricalTerminalCaptureRequest = {
+  schema: 'HistoricalTerminalSynthesisCapture/v1';
+  identity: RebindWorkIdentity;
+  attempt: number;
+  action_id: string;
+  issue_id: string;
+  native_session_handle: string;
+  user_request_pointer: string;
+  request_intent: 'next_work' | 'linked_correction';
+  expected_work: RebindStateVersion;
+  expected_ledger: RebindStateVersion;
+  expected_journal: RebindStateVersion;
+  expected_maintenance_generation: number;
+  body_base64: string;
+  provenance: unknown;
+};
+
+/** The legacy bin work-identity gate verbatim: the plain record gate, then the repository string, the project id array and the integrations digest string in legacy order. */
+function isWorkIdentity(value: unknown): value is RebindWorkIdentity {
+  return (
+    isPlainRecord(value) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the repository id form check is part of the legacy work-identity guard chain for the unparsed capture record.
+    typeof value.repository_id === 'string' &&
+    Array.isArray(value.project_ids) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the project id form check is part of the legacy work-identity guard chain for the unparsed capture record.
+    value.project_ids.every((projectId) => typeof projectId === 'string') &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the integrations digest form check is part of the legacy work-identity guard chain for the unparsed capture record.
+    typeof value.integrations_digest === 'string'
+  );
+}
+
+/** The legacy bin state-version gate verbatim: the exact two-key record, then the revision number and the digest string in legacy order. */
+function isStateVersion(value: unknown): value is RebindStateVersion {
+  return (
+    isPlainRecord(value) &&
+    Object.keys(value).length === 2 &&
+    Number.isSafeInteger(value.revision) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the digest form check is part of the legacy state-version guard chain for the unparsed capture record.
+    typeof value.digest === 'string' &&
+    /^[a-f0-9]{64}$/.test(value.digest)
+  );
+}
+
+/** The legacy bin historical capture identity conjunction verbatim: the work-identity gate, the attempt number, the five reference strings and the request intent in legacy order. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary entry: the legacy conjunction receives the capture record as an unvalidated dictionary; the identity gate validates the record before typed field use.
+function hasHistoricalCaptureIdentity(value: Record<string, unknown>) {
+  return (
+    isWorkIdentity(value.identity) &&
+    Number.isSafeInteger(value.attempt) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the action id form check is part of the legacy historical capture identity guard chain for the unparsed capture record.
+    typeof value.action_id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the issue id form check is part of the legacy historical capture identity guard chain for the unparsed capture record.
+    typeof value.issue_id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the native session handle form check is part of the legacy historical capture identity guard chain for the unparsed capture record.
+    typeof value.native_session_handle === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the user request pointer form check is part of the legacy historical capture identity guard chain for the unparsed capture record.
+    typeof value.user_request_pointer === 'string' &&
+    (value.request_intent === 'next_work' || value.request_intent === 'linked_correction')
+  );
+}
+
+/** The legacy bin historical capture versions conjunction verbatim: the three state-version gates, the maintenance generation number, the body base64 string and the provenance key presence in legacy order. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary entry: the legacy conjunction receives the capture record as an unvalidated dictionary; the versions gate validates the record before typed field use.
+function hasHistoricalCaptureVersions(value: Record<string, unknown>) {
+  return (
+    isStateVersion(value.expected_work) &&
+    isStateVersion(value.expected_ledger) &&
+    isStateVersion(value.expected_journal) &&
+    Number.isSafeInteger(value.expected_maintenance_generation) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the body base64 form check is part of the legacy historical capture versions guard chain for the unparsed capture record.
+    typeof value.body_base64 === 'string' &&
+    Object.hasOwn(value, 'provenance')
+  );
+}
+
+/** The legacy bin terminal capture request guard verbatim: the plain record gate, the schema label, then the identity and versions conjunctions in legacy order. */
+export function isHistoricalTerminalCaptureRequest(value: unknown): value is RebindHistoricalTerminalCaptureRequest {
+  return (
+    isPlainRecord(value) &&
+    value.schema === 'HistoricalTerminalSynthesisCapture/v1' &&
+    hasHistoricalCaptureIdentity(value) &&
+    hasHistoricalCaptureVersions(value)
+  );
+}
+
+/** The legacy bin canonical historical provenance reference guard verbatim: the bounded relative reference form with no drive, root, control or dot segments. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the provenance reference arrives as unvalidated text from the custody provenance record; the canonical-form guard validates it before callers gate on the boolean result.
+export function isCanonicalHistoricalProvenanceReference(value: unknown): boolean {
+  return (
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the string form check is part of the legacy canonical provenance guard chain for the unparsed reference text.
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= 2048 &&
+    !value.includes('\\') &&
+    !value.startsWith('/') &&
+    !/^[A-Za-z]:/.test(value) &&
+    !/\p{Cc}/u.test(value) &&
+    value.split('/').every((part) => part && part !== '.' && part !== '..')
   );
 }

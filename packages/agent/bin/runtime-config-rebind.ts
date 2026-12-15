@@ -25,6 +25,8 @@ import {
 } from '../src/config/runtime-config.ts';
 import { loadProjectSetContext } from '../src/config/project-context.ts';
 import {
+  isCanonicalHistoricalProvenanceReference,
+  isHistoricalTerminalCaptureRequest,
   parseActiveRuntimeSelector,
   parseFrozenOperationBinding,
   parseHistoricalEngineSnapshot,
@@ -141,26 +143,10 @@ type RebindInspectionReceipt =
 
 type RebindWorkIdentity = import('../src/host-state.ts').WorkIdentity;
 
-type RebindStateVersion = import('../src/host-state.ts').StateVersion;
-
 type RebindScopedSourceSnapshot = import('../src/orchestration/scoped-source-snapshot.ts').ScopedSourceSnapshot;
 
-type RebindHistoricalTerminalCaptureRequest = {
-  schema: 'HistoricalTerminalSynthesisCapture/v1';
-  identity: RebindWorkIdentity;
-  attempt: number;
-  action_id: string;
-  issue_id: string;
-  native_session_handle: string;
-  user_request_pointer: string;
-  request_intent: 'next_work' | 'linked_correction';
-  expected_work: RebindStateVersion;
-  expected_ledger: RebindStateVersion;
-  expected_journal: RebindStateVersion;
-  expected_maintenance_generation: number;
-  body_base64: string;
-  provenance: unknown;
-};
+type RebindHistoricalTerminalCaptureRequest =
+  import('../src/config/runtime-config-rebind-boundary.ts').RebindHistoricalTerminalCaptureRequest;
 
 type RebindMastraSessionLedgerState =
   import('../src/orchestration/persistent-session-handoff.js').MastraSessionLedgerState;
@@ -203,71 +189,6 @@ function isCheckedWorkRow(row: CheckedHostStateRow): row is CheckedWorkStateRow 
 
 function isCheckedLedgerRow(row: CheckedHostStateRow): row is CheckedCoordinationLedgerRow {
   return row.kind === 'ledger';
-}
-
-function isWorkIdentity(value: unknown): value is RebindWorkIdentity {
-  return (
-    isPlainRecord(value) &&
-    typeof value.repository_id === 'string' &&
-    Array.isArray(value.project_ids) &&
-    value.project_ids.every((projectId) => typeof projectId === 'string') &&
-    typeof value.integrations_digest === 'string'
-  );
-}
-
-function isStateVersion(value: unknown): value is RebindStateVersion {
-  return (
-    isPlainRecord(value) &&
-    Object.keys(value).length === 2 &&
-    Number.isSafeInteger(value.revision) &&
-    typeof value.digest === 'string' &&
-    /^[a-f0-9]{64}$/.test(value.digest)
-  );
-}
-
-function hasHistoricalCaptureIdentity(value: Record<string, unknown>) {
-  return (
-    isWorkIdentity(value.identity) &&
-    Number.isSafeInteger(value.attempt) &&
-    typeof value.action_id === 'string' &&
-    typeof value.issue_id === 'string' &&
-    typeof value.native_session_handle === 'string' &&
-    typeof value.user_request_pointer === 'string' &&
-    (value.request_intent === 'next_work' || value.request_intent === 'linked_correction')
-  );
-}
-
-function hasHistoricalCaptureVersions(value: Record<string, unknown>) {
-  return (
-    isStateVersion(value.expected_work) &&
-    isStateVersion(value.expected_ledger) &&
-    isStateVersion(value.expected_journal) &&
-    Number.isSafeInteger(value.expected_maintenance_generation) &&
-    typeof value.body_base64 === 'string' &&
-    Object.hasOwn(value, 'provenance')
-  );
-}
-
-function isHistoricalTerminalCaptureRequest(value: unknown): value is RebindHistoricalTerminalCaptureRequest {
-  return (
-    isPlainRecord(value) &&
-    value.schema === 'HistoricalTerminalSynthesisCapture/v1' &&
-    hasHistoricalCaptureIdentity(value) &&
-    hasHistoricalCaptureVersions(value)
-  );
-}
-
-function isCanonicalHistoricalProvenanceReference(value: unknown): boolean {
-  return (
-    typeof value === 'string' &&
-    value.length > 0 &&
-    value.length <= 2048 &&
-    !value.includes('\\') &&
-    !value.startsWith('/') &&
-    !/^[A-Za-z]:/.test(value) &&
-    !/\p{Cc}/u.test(value) &&
-    value.split('/').every((part) => part && part !== '.' && part !== '..')
-  );
 }
 
 function isSynthesisInputEvidence(
