@@ -115,6 +115,7 @@ const {
   projectInterruptedSourceRetirementExpectedProjection,
   projectInterruptedSourceRetirementInspectedResult,
   assertInterruptedSourceRetirementProjectionCasMatch,
+  deriveInterruptedSourceRetirementPriorRelease,
   projectUnpreparedWorkInspectResult,
 } = await import('../src/config/run-boundary.ts');
 
@@ -4679,10 +4680,7 @@ async function retireInterruptedSourceOwner(args: string[]) {
         decisionPointer: input.decisionPointer,
         evidence: input.evidence,
       },
-      priorRelease =
-        host.ledger?.operations.some(
-          (entry) => entry.operation_id === 'interrupted-source-release-' + canonicalJsonDigest(request),
-        ) ?? false;
+      priorRelease = deriveInterruptedSourceRetirementPriorRelease(host.ledger?.operations, request);
 
     assertInterruptedSourceRetirementProjectionCasMatch(projection, input, priorRelease);
 

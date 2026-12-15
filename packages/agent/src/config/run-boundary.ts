@@ -3662,6 +3662,40 @@ export function assertInterruptedSourceRetirementProjectionCasMatch(
 }
 
 /**
+ * Legacy bin inline interrupted Source retirement prior-release derivation
+ * verbatim, extracted from the retireInterruptedSourceOwner assembly in
+ * anti-slop campaign B-E20aw (the B-E20au residual inventory): the boolean
+ * existence scan of the host ledger operations for a prior
+ * 'interrupted-source-release-' operation whose operation_id equals the
+ * canonical digest of the built retirement request. The result feeds the
+ * assertInterruptedSourceRetirementProjectionCasMatch prior-release skip of
+ * the expectedWork/expectedLedger CAS fields. The derivation is pure: it
+ * introduces no message, no guard and no ordering risk (the existence scan is
+ * order-independent and short-circuits on first match), and the digest takes
+ * the same canonicalJsonDigest owner the legacy bin called inline. The bin
+ * consumer retireInterruptedSourceOwner passes the host ledger operations and
+ * the built request at the unchanged position inside its try block; the lease
+ * guard, the store retirement call, the database open/close wiring and the
+ * argv derivations stay in bin/run.ts.
+ *
+ * Schema decision: schemas/ carries no retirement prior-release schema and
+ * this derivation stamps no schema label, so it stays code-only per the
+ * B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror
+ * schema is authored.
+ */
+export function deriveInterruptedSourceRetirementPriorRelease(
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the ledger operations stay the unknown-valued record shape the legacy scan read field by field (B-E20aw byte-exact scope).
+  operations: readonly Readonly<Record<string, unknown>>[] | null | undefined,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim legacy request operand: the digest is taken over the caller-validated request record exactly as the legacy scan computed it (B-E20aw byte-exact scope).
+  request: unknown,
+): boolean {
+  return (
+    operations?.some((entry) => entry.operation_id === 'interrupted-source-release-' + canonicalJsonDigest(request)) ??
+    false
+  );
+}
+
+/**
  * Legacy bin inline unprepared-work release result projection verbatim,
  * extracted from the recoverUnpreparedWork apply assembly in anti-slop
  * campaign B-E20am: the CLI output record construction from the host-state
