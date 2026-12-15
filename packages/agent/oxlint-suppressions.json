@@ -239,9 +239,6 @@
   "bin/reconcile-synthesis-qualification.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 8
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 10
     }
   },
   "bin/recover-completed-source-report.ts": {

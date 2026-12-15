@@ -17,6 +17,7 @@ import {
   canonicalJsonDigest,
   isPlainRecord,
 } from '../src/contracts/public-ingress.ts';
+import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import {
   coordinationLedgerJson,
   coordinationLedgerDigest,
@@ -163,7 +164,7 @@ type SynthesisMaintenanceInput = {
   readonly verifier: import('../src/host-state.ts').MaintenanceReleaseVerifier;
 };
 
-type SynthesisRepairTargetInput = Record<string, unknown> & {
+type SynthesisRepairTargetInput = Record<string, CanonicalJsonValue> & {
   path: string;
   artifact_id: string;
   before_sha256: string;
@@ -181,7 +182,7 @@ type SynthesisRepairTargetInput = Record<string, unknown> & {
   journal_row: RepairJournalRow;
 };
 
-type SynthesisRepairPlanInput = Record<string, unknown> & {
+type SynthesisRepairPlanInput = Record<string, CanonicalJsonValue> & {
   schema: 'VidaSynthesisQualificationRepairPlan/v1';
   repair_id: string;
   workspace_id: string;
@@ -194,7 +195,7 @@ type SynthesisRepairPlanInput = Record<string, unknown> & {
   changelog_after: string;
   changelog_before_sha256: string;
   changelog_after_sha256: string;
-  targets: unknown[];
+  targets: readonly CanonicalJsonValue[];
   digest: string;
 };
 
@@ -203,7 +204,7 @@ const synthesisRepairEventSchema = 'VidaSynthesisQualificationRepairEvent/v1';
 const maintenanceFenceBindingSchema = 'MaintenanceFenceBinding/v1';
 const maintenanceReleaseAuthorizationSchema = 'MaintenanceReleaseAuthorization/v1';
 
-function exactRecord(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+function exactRecord(value: unknown, keys: readonly string[]): value is Record<string, CanonicalJsonValue> {
   return (
     isPlainRecord(value) &&
     Reflect.ownKeys(value).length === keys.length &&
@@ -371,7 +372,7 @@ function isSynthesisRepairTargetFields(value: unknown): value is SynthesisRepair
   );
 }
 
-function isSynthesisRepairTargetTextFields(value: Record<string, unknown>) {
+function isSynthesisRepairTargetTextFields(value: Record<string, CanonicalJsonValue>) {
   return (
     isStringValue(value.path) &&
     isStringValue(value.artifact_id) &&
@@ -383,7 +384,7 @@ function isSynthesisRepairTargetTextFields(value: Record<string, unknown>) {
   );
 }
 
-function isSynthesisRepairTargetDigestFields(value: Record<string, unknown>) {
+function isSynthesisRepairTargetDigestFields(value: Record<string, CanonicalJsonValue>) {
   return (
     isDigest(value.before_sha256) &&
     isDigest(value.after_sha256) &&
@@ -445,7 +446,7 @@ function isSynthesisRepairPlanFields(value: unknown): value is SynthesisRepairPl
   );
 }
 
-function isSynthesisRepairPlanIdentity(value: Record<string, unknown>) {
+function isSynthesisRepairPlanIdentity(value: Record<string, CanonicalJsonValue>) {
   return (
     isStringValue(value.repair_id) &&
     /^[a-z0-9][a-z0-9._-]{0,79}$/.test(value.repair_id) &&
@@ -457,7 +458,7 @@ function isSynthesisRepairPlanIdentity(value: Record<string, unknown>) {
   );
 }
 
-function isSynthesisRepairPlanContent(value: Record<string, unknown>) {
+function isSynthesisRepairPlanContent(value: Record<string, CanonicalJsonValue>) {
   return (
     isSynthesisRepairPlanAttribution(value) &&
     isSynthesisRepairPlanText(value) &&
@@ -465,7 +466,7 @@ function isSynthesisRepairPlanContent(value: Record<string, unknown>) {
   );
 }
 
-function isSynthesisRepairPlanAttribution(value: Record<string, unknown>) {
+function isSynthesisRepairPlanAttribution(value: Record<string, CanonicalJsonValue>) {
   return (
     isStringValue(value.actor) &&
     value.actor.length > 0 &&
@@ -474,13 +475,13 @@ function isSynthesisRepairPlanAttribution(value: Record<string, unknown>) {
   );
 }
 
-function isSynthesisRepairPlanText(value: Record<string, unknown>) {
+function isSynthesisRepairPlanText(value: Record<string, CanonicalJsonValue>) {
   return (
     isStringValue(value.changelog_path) && isStringValue(value.changelog_before) && isStringValue(value.changelog_after)
   );
 }
 
-function isSynthesisRepairPlanPostimages(value: Record<string, unknown>) {
+function isSynthesisRepairPlanPostimages(value: Record<string, CanonicalJsonValue>) {
   return (
     isDigest(value.changelog_before_sha256) &&
     isDigest(value.changelog_after_sha256) &&
@@ -493,7 +494,7 @@ function parseSynthesisRepairPlan(value: unknown): SynthesisRepairPlan {
   assertCanonicalJsonValue(value, '$.synthesis_qualification_repair');
 
   if (!isSynthesisRepairPlanFields(value)) throw new Error('vida synthesis qualification repair: plan fields invalid');
-  const targetValues: unknown[] = value.targets;
+  const targetValues = value.targets;
   const targets = targetValues.map(parseSynthesisRepairTarget);
   const { digest, ...body } = value;
 

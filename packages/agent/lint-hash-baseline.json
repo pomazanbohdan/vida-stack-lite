@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-15 errors=3108",
+  "generatedFrom": "oxlint json 2026-12-15 errors=3098",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -184,9 +184,6 @@
     },
     "bin/reconcile-synthesis-qualification.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 8
-    },
-    "bin/reconcile-synthesis-qualification.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 10
     },
     "bin/recover-completed-source-report.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 6
