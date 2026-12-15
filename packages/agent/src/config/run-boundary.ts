@@ -1463,3 +1463,54 @@ export function parseRetiredSourceNativeTurnPayload(
 
   return { ...binding, items };
 }
+
+/** Legacy collectRetiredSourceThreadOutput verbatim: the depth bound, null gate, string, array and record walk in legacy order; the issued-action and wave collectors feed the caller's accumulators. */
+export function collectRetiredSourceThreadOutput(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the walk value arrives unvalidated from caller data; the depth, null, string, array and record gates validate before each branch.
+  value: unknown,
+  depth: number,
+  issued: unknown[],
+  waves: unknown[],
+): void {
+  if (depth > 5 || value === null || value === undefined) return;
+
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the string branch is part of the legacy walk for the unparsed value.
+  if (typeof value === 'string') return collectRetiredSourceJsonText(value, depth, issued, waves);
+
+  if (Array.isArray(value)) {
+    for (const entry of value) collectRetiredSourceThreadOutput(entry, depth + 1, issued, waves);
+
+    return;
+  }
+
+  if (isRecord(value)) collectRetiredSourceOutputRecord(value, depth, issued, waves);
+}
+
+/** Legacy collectRetiredSourceJsonText verbatim: the size and shape gate, then the recursive parse with the non-JSON swallow. */
+function collectRetiredSourceJsonText(value: string, depth: number, issued: unknown[], waves: unknown[]): void {
+  if (value.length > 256 * 1024 || !/^[\s]*[[{]/.test(value)) return;
+
+  try {
+    collectRetiredSourceThreadOutput(parseRunJsonUnknown(value), depth + 1, issued, waves);
+  } catch {
+    /* command output need not be JSON */
+  }
+}
+
+/** Legacy collectRetiredSourceOutputRecord verbatim: the issued-action, wave and stdout branches in legacy order. */
+function collectRetiredSourceOutputRecord(
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the record gate already validated the value before the field reads.
+  value: Record<string, unknown>,
+  depth: number,
+  issued: unknown[],
+  waves: unknown[],
+): void {
+  if (value.schema === 'VidaAgentRunResult/v1' && Array.isArray(value.issued_actions))
+    for (const action of value.issued_actions) issued.push(action);
+
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the string check is part of the legacy wave-identity gate for the unparsed record field.
+  if (value.status === 'wave_issued' && typeof value.issue_id === 'string') waves.push(value);
+
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the string check is part of the legacy stdout recursion gate for the unparsed record field.
+  if (typeof value.stdout === 'string') collectRetiredSourceThreadOutput(value.stdout, depth + 1, issued, waves);
+}

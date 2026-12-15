@@ -49,6 +49,7 @@ const { canonicalJson, canonicalJsonDigest, structuredJsonValue } =
 const {
   parseRunJsonUnknown,
   runRecordField,
+  collectRetiredSourceThreadOutput,
   isActiveRuntimeSelectorRecord: boundaryIsActiveRuntimeSelectorRecord,
   requireActiveRuntimeSelectorRecord: boundaryRequireActiveRuntimeSelectorRecord,
   parsePreparedPayloadEntry: boundaryParsePreparedPayloadEntry,
@@ -4836,47 +4837,6 @@ function retiredSourceDeclaredEditPaths(event: RetiredSourceItem, command: strin
     throw Error('Retired-source document edit paths differ from the recorded command');
 
   return report.updated;
-}
-
-/** @param {unknown} value @param {number} depth @param {unknown[]} issued @param {unknown[]} waves @returns {void} */
-function collectRetiredSourceThreadOutput(value: unknown, depth: number, issued: unknown[], waves: unknown[]): void {
-  if (depth > 5 || value === null || value === undefined) return;
-
-  if (typeof value === 'string') return collectRetiredSourceJsonText(value, depth, issued, waves);
-
-  if (isUnknownArray(value)) {
-    for (const entry of value) collectRetiredSourceThreadOutput(entry, depth + 1, issued, waves);
-
-    return;
-  }
-
-  if (isRecord(value)) collectRetiredSourceOutputRecord(value, depth, issued, waves);
-}
-
-/** @param {string} value @param {number} depth @param {unknown[]} issued @param {unknown[]} waves @returns {void} */
-function collectRetiredSourceJsonText(value: string, depth: number, issued: unknown[], waves: unknown[]): void {
-  if (value.length > 256 * 1024 || !/^[\s]*[[{]/.test(value)) return;
-
-  try {
-    collectRetiredSourceThreadOutput(parseRunJsonUnknown(value), depth + 1, issued, waves);
-  } catch {
-    /* command output need not be JSON */
-  }
-}
-
-/** @param {Record<string, unknown>} value @param {number} depth @param {unknown[]} issued @param {unknown[]} waves @returns {void} */
-function collectRetiredSourceOutputRecord(
-  value: Record<string, unknown>,
-  depth: number,
-  issued: unknown[],
-  waves: unknown[],
-): void {
-  if (value.schema === 'VidaAgentRunResult/v1' && isUnknownArray(value.issued_actions))
-    for (const action of value.issued_actions) issued.push(action);
-
-  if (value.status === 'wave_issued' && typeof value.issue_id === 'string') waves.push(value);
-
-  if (typeof value.stdout === 'string') collectRetiredSourceThreadOutput(value.stdout, depth + 1, issued, waves);
 }
 
 /** @param {RetiredSourceItem} item @param {Set<string>} commandIds @param {(value: unknown, depth?: number) => void} collect @returns {import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence['observed_commands'][number]} */
