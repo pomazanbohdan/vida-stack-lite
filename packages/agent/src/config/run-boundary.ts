@@ -3055,6 +3055,32 @@ export function writeCompletedReadonlyReleasePlan(planPath: string, planJson: st
 }
 
 /**
+ * Legacy bin isReadonlyReleasePlan verbatim, extracted from the completed-
+ * readonly release apply-path gate in anti-slop campaign B-E20bc (the
+ * B-E20ba residual inventory item 'readonly-release apply-path gate'): the
+ * shape guard over the parsed readonly-release plan record - the isRecord
+ * gate then the two string-shape fields schema and request_digest, in that
+ * order. The predicate is pure validation: it introduces no message, no
+ * throw and no ordering risk, and the type-guard predicate signature is
+ * preserved exactly so the bin apply-path gate keeps its caller-side
+ * narrowing of the parsed plan value (boolean plus caller narrowing per
+ * precedent). The throw 'Readonly release frozen context changed' stays at
+ * the bin call site, and the plan file read, the JSON parse, the frozen-
+ * context comparison chain and the argv derivations stay in bin/run.ts (the
+ * B-E20ba residual inventory).
+ *
+ * Schema decision: schemas/ carries no completed-readonly release plan
+ * record schema and the predicate stamps no schema label, so the predicate
+ * stays code-only per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d
+ * precedent and no mirror schema is authored.
+ */
+
+/** Legacy bin isReadonlyReleasePlan verbatim: the isRecord gate then the two string-shape fields of the readonly-release plan record guarding the apply-path frozen-context gate. */
+export function isReadonlyReleasePlan(value: unknown): value is { schema: string; request_digest: string } {
+  return isRecord(value) && isString(value.schema) && isString(value.request_digest);
+}
+
+/**
  * Legacy bin nodeErrorCode predicate verbatim for the migrated durable cutoff
  * cleanup path (anti-slop campaign B-E20bb): the structural error-code
  * discrimination - any non-null object carrying a string `code` property

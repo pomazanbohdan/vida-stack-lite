@@ -108,6 +108,7 @@ const {
   verifyStoppedSourceCaptureCurrent,
   writeStoppedSourceCapturePlan,
   writeCompletedReadonlyReleasePlan,
+  isReadonlyReleasePlan: boundaryIsReadonlyReleasePlan,
   writeDurableFile,
   projectInterruptedSourceOwnerReleasedResult,
   projectUnpreparedWorkReleaseResult,
@@ -3262,8 +3263,9 @@ function readReadonlyReleaseSnapshotRows(database: ReturnType<typeof openCliWork
     .all(runId);
 }
 
+// Public entrypoint contract: tests/run-entrypoint.test.ts imports isReadonlyReleasePlan from this module; the boundary predicate owns the guard chain and validates before use.
 export function isReadonlyReleasePlan(value: unknown): value is { schema: string; request_digest: string } {
-  return isRecord(value) && isString(value.schema) && isString(value.request_digest);
+  return boundaryIsReadonlyReleasePlan(value);
 }
 
 /** @param {unknown} value @returns {value is ReadonlyReleaseEngineSnapshotRow[]} */
