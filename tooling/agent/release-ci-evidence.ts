@@ -26,7 +26,6 @@ import type {
   AgentReadArchiveEntry,
 } from '../../packages/agent/tooling/release-dependency-types.js';
 import {
-  releaseDirectory,
   releaseState,
   decodeReleaseStateBytes,
   saveReleaseState as saveReceipt,
@@ -41,6 +40,7 @@ import {
 import {
   parseReleaseVersion,
   releaseDigest as digest,
+  releaseDirectory,
   releaseJSON as canonicalJSON,
   readReleaseBytes,
   releasePath,

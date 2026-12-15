@@ -2,7 +2,6 @@ import {
   releaseState,
   decodeReleaseStateBytes,
   saveReleaseState as save,
-  releaseDirectory as directory,
   releaseJournalFile as journalFile,
   isSqliteBusy,
   operationMutex,
@@ -22,6 +21,7 @@ import {
 import {
   parseReleaseVersion,
   readReleaseBytes,
+  releaseDirectory as directory,
   releaseJSON,
   releasePath,
   releaseRelative,

@@ -7,8 +7,7 @@ const anchors = new Map<string, readonly [string, string]>([
   ['vida-agent/bin/bun.ts', ['bundleRoot', '../']],
   ['vida-agent/bin/install.mjs', ['bundleRoot', '../']],
   ['vida-agent/bin/install.ts', ['bundleRoot', '../']],
-  ['vida-agent/bin/local-release-artifacts.mjs', ['releaseRootDefault', '../../../']],
-  ['vida-agent/bin/local-release-artifacts.ts', ['releaseRootDefault', '../../../']],
+  ['vida-agent/src/config/local-release-artifacts-boundary.ts', ['releaseRootDefault', '../../../../']],
 ]);
 
 // These declarations locate their module's default filesystem scope. They do

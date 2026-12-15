@@ -6,7 +6,6 @@ import { checkManifest, readPin } from './bun.ts';
 import {
   assertCommittedReleaseAncestry,
   parseReleaseState,
-  releaseDirectory,
   releaseSourceBinding,
   saveReleaseState,
   withCommittedReleaseSource,
@@ -16,6 +15,7 @@ import {
   parseReleaseVersion,
   readReleaseBytes,
   releaseDigest,
+  releaseDirectory,
   releaseJSON,
   releasePath,
   requireRelease,

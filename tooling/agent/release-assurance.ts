@@ -18,7 +18,6 @@ import {
   releaseSourceInputs as sources,
   assertReleaseRetargetSettled,
   releaseIdPattern,
-  releaseDirectory,
   releaseState,
   decodeReleaseStateBytes,
   saveReleaseState,
@@ -33,6 +32,7 @@ import {
 } from '../../packages/agent/bin/local-release-artifacts.ts';
 import {
   readReleaseBytes,
+  releaseDirectory,
   releaseJSON,
   releasePath,
 } from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';

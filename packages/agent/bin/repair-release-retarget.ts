@@ -16,11 +16,9 @@ import path from 'node:path';
 import { root as safeRoot } from '@openclaw/fs-safe/root';
 import { extractArchive } from '@openclaw/fs-safe/archive';
 import {
-  releaseDirectory,
   releaseIdPattern,
   releaseState,
   decodeReleaseStateBytes,
-  captureReleaseEntry,
   parseReleasePackMetadata as packMetadata,
   releaseSourceBinding,
   readSelectedTarball,
@@ -33,8 +31,10 @@ import {
   type InstallBasis,
 } from './local-release-artifacts.ts';
 import {
+  captureReleaseEntry,
   requireRelease as require,
   releaseDigest as sha,
+  releaseDirectory,
   releaseJSON as json,
   releasePath,
   releaseRelative,

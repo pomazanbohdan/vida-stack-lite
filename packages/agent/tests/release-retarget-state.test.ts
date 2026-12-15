@@ -3358,7 +3358,7 @@ test('observed release entry checks ancestors at open and after descriptor close
   const originalClose = nodeFs.closeSync;
 
   for (const boundary of ['open', 'close']) {
-    const entry = releaseArtifacts.captureReleaseEntry(root, relative);
+    const entry = releaseBoundary.captureReleaseEntry(root, relative);
 
     const witness =
       boundary === 'open'
@@ -3387,11 +3387,11 @@ test('observed release entry checks ancestors at open and after descriptor close
 
   const member = path.join(root, relative);
   const alias = path.join(root, 'alias.txt');
-  const entry = releaseArtifacts.captureReleaseEntry(root, relative);
+  const entry = releaseBoundary.captureReleaseEntry(root, relative);
   nodeFs.linkSync(member, alias);
   assert.throws(() => entry.read(64), /unsafe or oversized|linked or non-regular path/);
   nodeFs.unlinkSync(alias);
-  const reopened = releaseArtifacts.captureReleaseEntry(root, relative);
+  const reopened = releaseBoundary.captureReleaseEntry(root, relative);
   renameSync(member, alias);
   assert.throws(() => reopened.read(64), /ENOENT|path missing/);
   renameSync(alias, member);
@@ -3405,14 +3405,14 @@ test('observed release entry checks ancestors at open and after descriptor close
 
   try {
     assert.throws(
-      () => releaseArtifacts.captureReleaseEntry(root, relative).read(64),
+      () => releaseBoundary.captureReleaseEntry(root, relative).read(64),
       (error) => error === failure,
     );
   } finally {
     close.mockRestore();
   }
 
-  assert.equal(releaseArtifacts.captureReleaseEntry(root, relative).read(64).toString(), 'member');
+  assert.equal(releaseBoundary.captureReleaseEntry(root, relative).read(64).toString(), 'member');
 });
 
 test('retarget inventory binds the observed seal bytes to the parsed seal', async () => {

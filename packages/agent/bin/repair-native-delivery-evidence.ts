@@ -10,7 +10,6 @@ import {
   withReleaseRepairLocks,
   createRepairSourcePass,
   registerRepairSourcePath,
-  releaseDirectory,
   releaseIdPattern,
   releaseState,
   parseReleaseFileIdentity,
@@ -23,6 +22,7 @@ import {
 import {
   requireRelease as require,
   releaseDigest as sha,
+  releaseDirectory,
   releaseJSON as json,
   releasePath,
   releaseRelative,

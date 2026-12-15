@@ -1,21 +1,35 @@
 /**
  * Boundary for the local-release-artifacts helpers migrated verbatim
- * from bin/local-release-artifacts.ts (pilots B-E20bp, B-E20br, B-E20bt).
- * Each symbol keeps its legacy body, rejection message, and declaration
- * order byte-for-byte; the bin and its repair/preparation consumers import
- * them single-owner from here. The moved set is the effect-free helper
- * family (version parsing, the release assertion, the unknown-array
- * predicate, the release file identity number guard, the relative-path
- * validator, the stable release JSON serializer, the SHA-256 digest
- * helper) plus the B-E20bt FS-observer subfamily: the releasePath observer
- * walk, the bounded descriptor read, the descriptor-owned byte-read layer,
- * the same-image identity predicate, and readReleaseBytes. The
+ * from bin/local-release-artifacts.ts (pilots B-E20bp, B-E20br, B-E20bt,
+ * B-E20bu). Each symbol keeps its legacy body, rejection message, and
+ * declaration order byte-for-byte; the bin and its repair/preparation
+ * consumers import them single-owner from here. The moved set is the
+ * effect-free helper family (version parsing, the release assertion, the
+ * unknown-array predicate, the release file identity number guard, the
+ * relative-path validator, the stable release JSON serializer, the
+ * SHA-256 digest helper) plus the B-E20bt FS-observer subfamily: the
+ * releasePath observer walk, the bounded descriptor read, the
+ * descriptor-owned byte-read layer, the same-image identity predicate,
+ * and readReleaseBytes. B-E20bu adds the source-scan/path remainder: the
+ * repository-root locator, the named-walk capture entry, the directory
+ * materializer, and the excluded/scratch scan constants. The
  * pack-integrity family stays until its bin-private helper layer moves
  * (B-E20bn STOP).
  */
 import { createHash } from 'node:crypto';
-import { closeSync, constants as fileConstants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs';
+import {
+  closeSync,
+  constants as fileConstants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  realpathSync,
+} from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Stats } from 'node:fs';
 import { withWorkspaceDatabaseClose } from './workspace-database-raw.js';
 
@@ -177,3 +191,53 @@ export function observeReleasePath(root: string, relative: string, allowMissing 
 
   return { file: current, stat };
 }
+
+// Repository-root locator; one extra '..' level than the bin-file anchor because this module sits one directory deeper.
+export const releaseRootDefault = fileURLToPath(new URL('../../../../', import.meta.url));
+
+/** Reuse the named walk only for an immediate read during the same synchronous inventory. */
+export function captureReleaseEntry(root: string, relative: string) {
+  const current = () => observeReleasePath(root, relative);
+  const { file, stat } = current();
+  requireRelease(stat, 'path missing');
+
+  return {
+    stat,
+    read(limit: number): Buffer {
+      const exactIdentity =
+        Number.isSafeInteger(stat.dev) && stat.dev !== 0 && Number.isSafeInteger(stat.ino) && stat.ino !== 0;
+
+      const bytes = readReleaseFileBytes(exactIdentity ? file : current().file, limit, () => current().stat, stat);
+      requireRelease(sameReleaseFileImage(stat, current().stat), 'repair input changed during read');
+
+      return bytes;
+    },
+  };
+}
+
+export function releaseDirectory(root: string, relative: string): string {
+  requireRelease(
+    path.isAbsolute(root) && lstatSync(root).isDirectory() && !lstatSync(root).isSymbolicLink(),
+    'root must be a real directory',
+  );
+  let current = realpathSync(root);
+
+  for (const part of releaseRelative(relative).split('/')) {
+    current = path.join(current, part);
+
+    if (!existsSync(current)) mkdirSync(current);
+    requireRelease(lstatSync(current).isDirectory() && !lstatSync(current).isSymbolicLink(), 'linked directory');
+  }
+
+  return current;
+}
+
+export const excluded = new Set(['node_modules', 'dist', 'coverage', '.pack-inspect']);
+
+export const scratch = new Set([
+  '.tmp',
+  '.agent',
+  'packages/agent/.tmp',
+  'packages/agent/.agent',
+  'packages/codex/.tmp',
+]);

@@ -704,8 +704,7 @@ for (const [file, declaration, relative] of [
   ['vida-agent/bin/bun.ts', 'const bundleRoot', '../'],
   ['vida-agent/bin/install.mjs', 'const bundleRoot', '../'],
   ['vida-agent/bin/install.ts', 'const bundleRoot', '../'],
-  ['vida-agent/bin/local-release-artifacts.mjs', 'export const releaseRootDefault', '../../../'],
-  ['vida-agent/bin/local-release-artifacts.ts', 'export const releaseRootDefault', '../../../'],
+  ['vida-agent/src/config/local-release-artifacts-boundary.ts', 'export const releaseRootDefault', '../../../../'],
 ] as const)
   test('owned module directory anchor is a locator rather than a file: ' + file, () => {
     const source =

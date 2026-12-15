@@ -19,7 +19,6 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { BigIntStats, Stats } from 'node:fs';
 import { ownedTempWorkspace, type OwnedTempWorkspace } from '../tooling/owned-staging.ts';
 import {
@@ -28,6 +27,7 @@ import {
   withWorkspaceDatabaseCloseAsync,
 } from '../src/config/workspace-database-raw.js';
 import {
+  excluded,
   finiteReleaseIdentityNumber,
   isUnknownArray,
   observeReleasePath,
@@ -35,12 +35,15 @@ import {
   readBoundedReleaseDescriptor,
   readReleaseBytes,
   readReleaseFileBytes,
+  releaseDirectory,
   releaseDigest,
   releaseJSON,
   releasePath,
   releaseRelative,
+  releaseRootDefault,
   requireRelease,
   sameReleaseFileImage,
+  scratch,
 } from '../src/config/local-release-artifacts-boundary.ts';
 
 type ReleaseStatus =
@@ -145,8 +148,6 @@ type SqliteConnection = import('bun:sqlite').Database | import('node:sqlite').Da
 
 export const releaseIdPattern = /^[a-z0-9][a-z0-9-]{0,95}$/;
 
-export const releaseRootDefault = fileURLToPath(new URL('../../../', import.meta.url));
-
 /** Data-only projection; it grants no release or installation authority.
  */
 export function parseReleasePackMetadata(value: unknown): [ReleasePackEntry] {
@@ -208,43 +209,6 @@ export function parseReleaseSourceObservation(value: unknown): SourceObservation
   );
 
   return { path: observedPath, sha256: value.sha256, identity };
-}
-
-/** Reuse the named walk only for an immediate read during the same synchronous inventory. */
-export function captureReleaseEntry(root: string, relative: string) {
-  const current = () => observeReleasePath(root, relative);
-  const { file, stat } = current();
-  requireRelease(stat, 'path missing');
-
-  return {
-    stat,
-    read(limit: number): Buffer {
-      const exactIdentity =
-        Number.isSafeInteger(stat.dev) && stat.dev !== 0 && Number.isSafeInteger(stat.ino) && stat.ino !== 0;
-
-      const bytes = readReleaseFileBytes(exactIdentity ? file : current().file, limit, () => current().stat, stat);
-      requireRelease(sameReleaseFileImage(stat, current().stat), 'repair input changed during read');
-
-      return bytes;
-    },
-  };
-}
-
-export function releaseDirectory(root: string, relative: string): string {
-  requireRelease(
-    path.isAbsolute(root) && lstatSync(root).isDirectory() && !lstatSync(root).isSymbolicLink(),
-    'root must be a real directory',
-  );
-  let current = realpathSync(root);
-
-  for (const part of releaseRelative(relative).split('/')) {
-    current = path.join(current, part);
-
-    if (!existsSync(current)) mkdirSync(current);
-    requireRelease(lstatSync(current).isDirectory() && !lstatSync(current).isSymbolicLink(), 'linked directory');
-  }
-
-  return current;
 }
 
 export function releaseJournalFile(root: string, operation: string): string {
@@ -580,8 +544,6 @@ export function selectedTarball(metadata: unknown, folder: string, version: stri
   return readSelectedTarball(metadata, folder, version).path;
 }
 
-const excluded = new Set(['node_modules', 'dist', 'coverage', '.pack-inspect']);
-const scratch = new Set(['.tmp', '.agent', 'packages/agent/.tmp', 'packages/agent/.agent', 'packages/codex/.tmp']);
 /**
  */
 
