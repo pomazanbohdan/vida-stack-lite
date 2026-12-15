@@ -2865,6 +2865,53 @@ export function projectStoppedSourceCaptureResult(result: HostStateSnapshot): St
 }
 
 /**
+ * Legacy bin inline unprepared-work release result projection verbatim,
+ * extracted from the recoverUnpreparedWork apply assembly in anti-slop
+ * campaign B-E20am: the CLI output record construction from the host-state
+ * release snapshot - the fixed unprepared_execution_released status, the
+ * released work and ledger snapshot versions, the null next operation, the
+ * retained admission gap and the two false rights and acceptance flags - in
+ * legacy key order and byte-exact. The projection is pure construction: it
+ * introduces no message, no guard and no ordering risk, and the property
+ * reads keep the legacy left-to-right order. The bin consumer
+ * recoverUnpreparedWork passes the store release snapshot inside its try
+ * block; the inspect-mode projection, the envelope and retained-request
+ * guards, the repair-target validation, the database open/close wiring and
+ * the host stability assertion stay in bin/run.ts (the B-E20am residual
+ * inventory).
+ *
+ * Schema decision: schemas/ carries no unprepared-work release output record
+ * schema and this projection stamps no schema label, so the projection stays
+ * code-only per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent
+ * and no mirror schema is authored. The output shape is owned by the named
+ * contract below rather than an anonymous return type (the
+ * no-known-value-widening rule fix).
+ */
+
+/** The legacy bin unprepared-work release CLI output record verbatim: the fixed unprepared_execution_released status, the released work and ledger snapshot versions, the null next operation, the retained admission gap and the two false rights and acceptance flags the unprepared recovery apply resolves with. */
+export type UnpreparedWorkReleaseOutput = {
+  readonly status: 'unprepared_execution_released';
+  readonly work_version: StateVersion | null;
+  readonly ledger_version: StateVersion | null;
+  readonly next_operation: null;
+  readonly gap: 'Current configuration admission and a fresh independently authorized Source context remain separate.';
+  readonly rights_granted: false;
+  readonly runtime_acceptance: false;
+};
+
+export function projectUnpreparedWorkReleaseResult(result: HostStateSnapshot): UnpreparedWorkReleaseOutput {
+  return {
+    status: 'unprepared_execution_released',
+    work_version: result.workVersion,
+    ledger_version: result.ledgerVersion,
+    next_operation: null,
+    gap: 'Current configuration admission and a fresh independently authorized Source context remain separate.',
+    rights_granted: false,
+    runtime_acceptance: false,
+  };
+}
+
+/**
  * Legacy bin inline dispatcher capture-signal guards, extracted verbatim from
  * the run special-command dispatcher in anti-slop campaign B-E20ab (the
  * B-E20z residual inventory): the retired-source and stopped-source capture

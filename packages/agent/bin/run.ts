@@ -102,6 +102,7 @@ const {
   assembleRetiredSourceCaptureOperationWithEvidence,
   projectRetiredSourceCaptureResult,
   projectStoppedSourceCaptureResult,
+  projectUnpreparedWorkReleaseResult,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -4613,15 +4614,7 @@ async function recoverUnpreparedWork(args: string[]) {
     const supplied = suppliedValue;
     const result = store.releaseUnpreparedWork(context, supplied);
 
-    return {
-      status: 'unprepared_execution_released',
-      work_version: result.workVersion,
-      ledger_version: result.ledgerVersion,
-      next_operation: null,
-      gap: 'Current configuration admission and a fresh independently authorized Source context remain separate.',
-      rights_granted: false,
-      runtime_acceptance: false,
-    };
+    return projectUnpreparedWorkReleaseResult(result);
   } finally {
     closeWorkspaceDatabaseWithAdmission(database);
     assertUnpreparedRecoveryHostStable(file, before);
