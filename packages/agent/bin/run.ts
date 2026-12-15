@@ -67,7 +67,8 @@ const {
   requireRunData: boundaryRequireRunData,
   isPreparedRelativePath: boundaryIsPreparedRelativePath,
   isPreparedDigest: boundaryIsPreparedDigest,
-  isRetiredSourceCaptureEnvelope: boundaryIsRetiredSourceCaptureEnvelope,
+  assertRetiredSourceRequestBinding: boundaryAssertRetiredSourceRequestBinding,
+  assertRetiredSourceObservationBinding: boundaryAssertRetiredSourceObservationBinding,
   isRetiredSourceChange: boundaryIsRetiredSourceChange,
   isRetiredSourceIssuedAction: boundaryIsRetiredSourceIssuedAction,
   isInterruptedSourceRetirementModeInput: boundaryIsInterruptedSourceRetirementModeInput,
@@ -401,6 +402,9 @@ type InterruptedSourceRetirementInput = import('../src/config/run-boundary.ts').
 
 // Anti-slop campaign B-E20e: the boundary module owns the retired-source expected-value record.
 type RetiredSourceExpected = import('../src/config/run-boundary.ts').RetiredSourceExpected;
+
+// Anti-slop campaign B-E20t: the boundary module owns the retired-source capture envelope shape.
+type RetiredSourceCaptureEnvelope = import('../src/config/run-boundary.ts').RetiredSourceCaptureEnvelope;
 
 // Anti-slop campaign B-E14: the boundary module owns the cutover evidence shape and the forward parent selector gate.
 
@@ -4728,18 +4732,14 @@ async function captureRetiredSource(args: string[]) {
   /** @type {unknown} */
   const parsedInput: unknown = JSON.parse(requestBytes.toString('utf8'));
 
-  if (!boundaryIsRetiredSourceCaptureEnvelope(parsedInput))
-    throw Error('Retired-source request workspace or owner binding differs');
+  assertRetiredSourceRequestBinding(parsedInput, workspaceId, operatorHandle);
   const input = parsedInput;
-
-  if (input.workspace_id !== workspaceId || input.operatorHandle !== operatorHandle)
-    throw Error('Retired-source request workspace or owner binding differs');
 
   const { workspace_id: _workspace, nativeTurnEvidenceRef, observation: rawObservation, ...operation } = input,
     observation = parseSessionBridgeObservation(rawObservation),
     hostAttemptId = input.observation.host_attempt_id;
 
-  if (observation.host_attempt_id !== hostAttemptId) throw Error('Retired-source observation owner binding differs');
+  boundaryAssertRetiredSourceObservationBinding(observation.host_attempt_id, hostAttemptId);
   const interruptedTurnStatus = 'interrupted';
   /** @type {'completed'} */
   const completedCommandStatus = 'completed' as const;
@@ -4836,6 +4836,20 @@ async function captureRetiredSource(args: string[]) {
   } finally {
     closeWorkspaceDatabaseWithAdmission(database);
   }
+}
+
+/**
+ * @param {unknown} value
+ * @param {string} workspaceId
+ * @param {string} operatorHandle
+ * @returns {asserts value is RetiredSourceCaptureEnvelope}
+ */
+function assertRetiredSourceRequestBinding(
+  value: unknown,
+  workspaceId: string,
+  operatorHandle: string,
+): asserts value is RetiredSourceCaptureEnvelope {
+  boundaryAssertRetiredSourceRequestBinding(value, workspaceId, operatorHandle);
 }
 
 /** @param {unknown} value @returns {asserts value is InterruptedSourceRetirementInput} */

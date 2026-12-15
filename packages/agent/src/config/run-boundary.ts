@@ -1202,8 +1202,9 @@ function isRetiredSourceCaptureOperation(value: Record<string, unknown>): value 
  * Legacy isRetiredSourceCaptureEnvelope: the isRecord gate, the schema
  * check, then the authority and operation guards in legacy order. The bin
  * retired-source capture consumer gates the parsed request through this
- * exported predicate via the dynamic-import binding and rejects with
- * 'Retired-source request workspace or owner binding differs'.
+ * exported predicate via the B-E20t binding helper
+ * assertRetiredSourceRequestBinding, which rejects with 'Retired-source
+ * request workspace or owner binding differs'.
  */
 export function isRetiredSourceCaptureEnvelope(value: unknown): value is RetiredSourceCaptureEnvelope {
   return (
@@ -2264,4 +2265,52 @@ export function verifyRetiredSourceCurrent(
     !isDeepStrictEqual(reread.nativeReadResult.source_effects, original.nativeReadResult.source_effects)
   )
     throw Error('Retired-source native turn evidence changed');
+}
+
+/**
+ * Legacy bin inline retired-source binding guards, extracted verbatim from
+ * the captureRetiredSource assembly in anti-slop campaign B-E20t (the B-E20q
+ * residual inventory): the capture-request envelope-shape gate plus the
+ * workspace/owner equivalence gate, and the observation host-attempt
+ * equivalence gate, in legacy check order. The helpers keep their byte-exact
+ * accept/reject behavior: the request binding rejects with 'Retired-source
+ * request workspace or owner binding differs' from both gates, as legacy
+ * did, and the observation binding with 'Retired-source observation owner
+ * binding differs'. The shape gate reuses the module single owner
+ * isRetiredSourceCaptureEnvelope and the bin closure-captured values (the
+ * workspace id, the operator handle and the raw host-attempt id) are
+ * explicit parameters. The request-binding helper keeps the void return of
+ * the precedent boundary assert assertInterruptedSourceRetirementInput; the
+ * bin consumer narrows through a local JSDoc assertion wrapper following
+ * that precedent. The observation parse itself stays in bin per the
+ * assignment (out of this cluster): the bin consumer parses at the legacy
+ * position and passes the parsed observation here. The capture assembly
+ * otherwise stays in bin: it still drags the argv-shape guard, requireOption,
+ * the runtime config and workspace derivations, the observation parse, the
+ * native-turn read, the terminal-evidence and tool-record assembly, the
+ * verifyCurrent closure and the database wiring (the B-E20t residual
+ * inventory). The guard shape follows the migrated request-path guards
+ * readRetiredSourceRequestBytes (B-E20q) and candidate guards
+ * verifyRetiredSourceCandidateEntries (B-E20r).
+ *
+ * Schema decision: schemas/ carries no retired-source request binding shape
+ * schema, so the guards stay code-only per the B-E9/B-E4g/B-E11/B-E12/
+ * B-E13/B-E14/B-E19/B-E20d precedent and no mirror schema is authored.
+ */
+
+/** Legacy bin inline retired-source request binding guards verbatim: the envelope-shape gate, then the workspace/owner equivalence gate; both reject with the legacy binding message. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the value arrives unvalidated from caller data; the predicate gate validates before the equivalence reads.
+export function assertRetiredSourceRequestBinding(value: unknown, workspaceId: string, operatorHandle: string): void {
+  if (!isRetiredSourceCaptureEnvelope(value)) throw Error('Retired-source request workspace or owner binding differs');
+
+  if (value.workspace_id !== workspaceId || value.operatorHandle !== operatorHandle)
+    throw Error('Retired-source request workspace or owner binding differs');
+}
+
+/** Legacy bin inline retired-source observation owner binding guard verbatim: the parsed observation host-attempt value and the raw host-attempt id are explicit parameters; rejects with the legacy observation binding message. */
+export function assertRetiredSourceObservationBinding(
+  observedHostAttemptId: string | undefined,
+  hostAttemptId: string,
+): void {
+  if (observedHostAttemptId !== hostAttemptId) throw Error('Retired-source observation owner binding differs');
 }
