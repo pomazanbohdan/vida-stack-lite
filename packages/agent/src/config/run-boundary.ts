@@ -3030,8 +3030,10 @@ export type StoppedSourceCaptureReviewReference = {
  * validation: it introduces no message beyond the fixed one and no ordering
  * risk. The owner thread handle, the canonical digest of the workspace-id-
  * stripped frozen request (the same canonicalJsonDigest call the legacy gate
- * made inline in the condition chain, passed as an argument because the digest
- * is pure and side-effect free) and the checked terminal record's source turn
+ * made inline in the condition chain, passed as a lazy thunk so it is invoked
+ * only at the identical conjunct position - an eager argument would surface a
+ * digest throw ahead of an earlier conjunct mismatch; verify B-E20at) and the
+ * checked terminal record's source turn
  * id are parameters. The bin consumer captureStoppedSource passes the shape-
  * guarded authorization record, the development-controller candidate binding,
  * the owner handle, the request digest and the terminal record source turn id
@@ -3060,7 +3062,7 @@ export function requireStoppedSourceCaptureManifestAuthorization(
   },
   candidateBinding: string,
   ownerThreadId: string,
-  requestDigest: string,
+  requestDigestOf: () => string,
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- comparison value: the checked terminal record's source turn id is compared as-is without narrowing.
   sourceTurnId: unknown,
 ): void {
@@ -3068,7 +3070,7 @@ export function requireStoppedSourceCaptureManifestAuthorization(
     authorization.schema !== 'StoppedSourceCaptureAuthorization/v1' ||
     authorization.action !== 'source.capture-failed-and-release' ||
     authorization.owner_thread_id !== ownerThreadId ||
-    authorization.request_digest !== requestDigest ||
+    authorization.request_digest !== requestDigestOf() ||
     authorization.candidate_binding !== candidateBinding ||
     authorization.source_turn_id !== sourceTurnId ||
     authorization.status !== 'approved_exact_manifest'

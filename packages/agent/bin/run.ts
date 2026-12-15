@@ -4375,7 +4375,7 @@ async function captureStoppedSource(args: string[]) {
       authorization,
       candidateBinding,
       operation.nativeSessionHandle,
-      canonicalJsonDigest(operation),
+      () => canonicalJsonDigest(operation),
       checkedCurrentTerminal.source_turn_id,
     );
     const reviews = authorization.reviews;
