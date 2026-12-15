@@ -1619,6 +1619,70 @@ export function matchesRetiredSourceIssueWave(
   return isRecord(value) && value.issue_id === expected.issueId && value.host_attempt_id === expected.hostAttemptId;
 }
 
+/**
+ * Legacy bin inline issued-packet binding gate and issue-record builder,
+ * extracted verbatim from the readRetiredSourceNativeTurn assembly in
+ * anti-slop campaign B-E20p (the B-E20o residual inventory): the
+ * assembly-level packet binding check and the issue record it validates,
+ * the last inline symbols the B-E20o evidence-file extraction left in the
+ * assembly. The pair keeps its legacy check order and byte-exact
+ * accept/reject behavior: the binding gate rejects with 'Retired-source
+ * original issued packet binding differs' when the development packet is
+ * absent, its schema label, work item, attempt, packet id or digest differs
+ * from the expected record or the issued wave, the digest is not a SHA-256
+ * hex value, or the action stage or scope differs from its request; the
+ * builder then copies the validated action, packet and matched identities
+ * into the issue record. The packet and action records reuse the B-E20e
+ * RetiredSourceIssuedAction boundary type and the expected identities the
+ * RetiredSourceExpected boundary record; the digest shape gate keeps the
+ * inline SHA-256 hex regex of the legacy assembly with no separate owner.
+ * The caller gates the issued-wave record before the call, so the wave
+ * parameter carries the validated record shape. The remaining assembly (the
+ * reference-shape guard, the commands/waves match, the result assembly and
+ * the artifact digest wiring) stays in bin/run.ts.
+ *
+ * Schema decision: the DevelopmentTaskPacket/v1 label appears in no schema
+ * file (the binding gate reuses the label of the B-E20e inventory packet
+ * predicate), so the guards stay code-only per the B-E9/B-E4g/B-E11/B-E12/
+ * B-E13/B-E14/B-E19/B-E20d precedent and no mirror schema is authored.
+ */
+
+/** Legacy bin inline issued-packet binding gate and issue-record builder, extracted verbatim in anti-slop campaign B-E20p: the packet binding gate then the issue-record copy in legacy order; the inferred return shape is the issue record consumed by the native-read result. */
+export function bindRetiredSourceIssueRecord(
+  matched: RetiredSourceIssuedAction,
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the caller's issued-wave record gate already validated the record shape before the packet-id field read.
+  issuedWave: Record<string, unknown>,
+  expected: RetiredSourceExpected,
+) {
+  const action = matched.action,
+    packet = matched.development_packet;
+
+  if (
+    !packet ||
+    packet.schema !== 'DevelopmentTaskPacket/v1' ||
+    packet.work_item_id !== expected.workId ||
+    packet.attempt !== expected.attempt ||
+    packet.packet_id !== issuedWave.packet_id ||
+    typeof packet.digest !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(packet.digest) ||
+    action.stage_id !== matched.request.stage_id ||
+    action.scope_digest !== matched.request.scope_digest
+  )
+    throw Error('Retired-source original issued packet binding differs');
+
+  return {
+    action_id: action.action_id,
+    issue_id: matched.issue_id,
+    host_attempt_id: matched.host_attempt_id,
+    packet_id: packet.packet_id,
+    packet_digest: packet.digest,
+    work_item_id: packet.work_item_id,
+    attempt: packet.attempt,
+    stage_id: action.stage_id,
+    scope_digest: action.scope_digest,
+  };
+}
+
 /** Legacy assertRetiredSourceCommandOutputIsSafe verbatim: the truncated read-only acceptance then the effect-hiding guard. */
 function assertRetiredSourceCommandOutputIsSafe(truncated: boolean, command: string): void {
   if (

@@ -51,6 +51,7 @@ const {
   runRecordField,
   collectRetiredSourceThreadOutput,
   matchesRetiredSourceIssueWave,
+  bindRetiredSourceIssueRecord: boundaryBindRetiredSourceIssueRecord,
   isActiveRuntimeSelectorRecord: boundaryIsActiveRuntimeSelectorRecord,
   requireActiveRuntimeSelectorRecord: boundaryRequireActiveRuntimeSelectorRecord,
   parsePreparedPayloadEntry: boundaryParsePreparedPayloadEntry,
@@ -4663,37 +4664,11 @@ function readRetiredSourceNativeTurn(root: string, reference: unknown, expected:
 
   if (!matched || !isRecord(issuedWave)) throw Error('Retired-source original issue mapping is missing');
 
-  const action = matched.action,
-    packet = matched.development_packet;
-
-  if (
-    !packet ||
-    packet.schema !== 'DevelopmentTaskPacket/v1' ||
-    packet.work_item_id !== expected.workId ||
-    packet.attempt !== expected.attempt ||
-    packet.packet_id !== issuedWave.packet_id ||
-    typeof packet.digest !== 'string' ||
-    !/^[a-f0-9]{64}$/.test(packet.digest) ||
-    action.stage_id !== matched.request.stage_id ||
-    action.scope_digest !== matched.request.scope_digest
-  )
-    throw Error('Retired-source original issued packet binding differs');
+  const issue = boundaryBindRetiredSourceIssueRecord(matched, issuedWave, expected);
 
   const fileChanges = items
     .filter((item) => item.type === 'fileChange')
     .map((item) => boundaryReadRetiredSourceFileChange(root, item));
-
-  const issue = {
-    action_id: action.action_id,
-    issue_id: matched.issue_id,
-    host_attempt_id: matched.host_attempt_id,
-    packet_id: packet.packet_id,
-    packet_digest: packet.digest,
-    work_item_id: packet.work_item_id,
-    attempt: packet.attempt,
-    stage_id: action.stage_id,
-    scope_digest: action.scope_digest,
-  };
 
   const sourceEffects = retiredSourceEffects(root, items, expected.sourcePaths);
   /** @type {import('../src/host-state.ts').RetiredSourceNativeReadResult} */
