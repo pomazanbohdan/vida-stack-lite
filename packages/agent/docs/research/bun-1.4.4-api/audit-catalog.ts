@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { isObjectValue, isStringValue } from '../../../src/contracts/predicate-primitives.js';
 
 type R = Record<string, unknown>;
 
 const folder = import.meta.dirname;
 
 function obj(v: unknown): R {
-  if (typeof v !== 'object' || v === null || Array.isArray(v)) throw Error('Expected record');
+  if (!isObjectValue(v) || v === null || Array.isArray(v)) throw Error('Expected record');
 
   return v as R;
 }
@@ -19,7 +20,7 @@ function list(v: unknown): unknown[] {
 }
 
 function str(v: unknown): string {
-  if (typeof v !== 'string') throw Error('Expected string');
+  if (!isStringValue(v)) throw Error('Expected string');
 
   return v;
 }

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-15 errors=3150",
+  "generatedFrom": "oxlint json 2026-12-15 errors=3122",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -17,14 +17,14 @@
     "bin/cli-command-contracts.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 2
     },
-    "bin/cli-error-properties.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 3
-    },
     "bin/cli-error-properties.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
     },
     "bin/cli-error-properties.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
       "count": 2
+    },
+    "bin/cli-error-properties.ts|anti-slop(require-readable-spacing)|fe8edae94304": {
+      "count": 1
     },
     "bin/cli-metadata.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -299,9 +299,6 @@
     "bin/work-item.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
     },
-    "docs/research/bun-1.4.4-api/audit-catalog.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
-    },
     "docs/research/bun-1.4.4-api/audit-catalog.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 4
     },
@@ -320,12 +317,6 @@
     "docs/research/bun-1.4.4-api/generate-catalog.ts|anti-slop(no-reflect-get)|ed35505220f7": {
       "count": 1
     },
-    "docs/research/bun-1.4.4-api/generate-catalog.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 3
-    },
-    "docs/research/bun-1.4.4-api/generate-catalog.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 1
-    },
     "docs/research/bun-1.4.4-api/generate-catalog.ts|anti-slop(require-safety-comment-for-type-assertion)|82a019b741e4": {
       "count": 1
     },
@@ -339,18 +330,6 @@
       "count": 1
     },
     "docs/research/bun-1.4.4-api/json-layout.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 1
-    },
-    "docs/research/bun-1.4.4-api/scan-source.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
-    },
-    "docs/research/bun-1.4.4-api/scan-source.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 10
-    },
-    "docs/research/bun-1.4.4-api/scan-source.ts|anti-slop(no-runtime-typeof)|8385cd33638d": {
-      "count": 2
-    },
-    "docs/research/bun-1.4.4-api/scan-source.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
       "count": 1
     },
     "docs/research/bun-1.4.4-api/scan-source.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
@@ -866,7 +845,7 @@
     "src/orchestration/mastra-session-ledger.ts|import(no-cycle)|8cb9794411e9": {
       "count": 1
     },
-    "src/orchestration/observed-evidence-references.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+    "src/orchestration/observed-evidence-references.ts|anti-slop(require-readable-spacing)|f0374485dc84": {
       "count": 1
     },
     "src/orchestration/observed-research-result.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
@@ -1050,10 +1029,13 @@
       "count": 1
     },
     "src/runtime-timing.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 7
+      "count": 1
     },
     "src/runtime-timing.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 4
+    },
+    "src/runtime-timing.ts|anti-slop(require-readable-spacing)|162a8d07e7b4": {
+      "count": 1
     },
     "src/work-items/store.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
       "count": 1

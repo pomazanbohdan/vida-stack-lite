@@ -14,6 +14,7 @@ import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, realpathSync } fro
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { jsonLayout } from './json-layout.ts';
+import { isObjectValue, isStringValue } from '../../../src/contracts/predicate-primitives.js';
 
 type RichNode = Node & {
   name?: Node & { text?: string };
@@ -70,7 +71,7 @@ const bunRoot = realpathSync(path.resolve(typesRoot, '../../bun-types'));
 function version(file: string): string {
   const x: unknown = JSON.parse(readFileSync(file, 'utf8'));
 
-  if (typeof x !== 'object' || x === null || !('version' in x) || typeof x.version !== 'string')
+  if (!isObjectValue(x) || x === null || !('version' in x) || !isStringValue(x.version))
     throw Error('Invalid package manifest ' + file);
 
   return x.version;
@@ -501,8 +502,8 @@ function collect(scope: Scope) {
 
 const api = new API({ cwd: repositoryRoot });
 const client: unknown = Reflect.get(api, 'client');
-const channel: unknown = typeof client === 'object' && client !== null ? Reflect.get(client, 'channel') : undefined;
-const child: unknown = typeof channel === 'object' && channel !== null ? Reflect.get(channel, 'child') : undefined;
+const channel: unknown = isObjectValue(client) && client !== null ? Reflect.get(client, 'channel') : undefined;
+const child: unknown = isObjectValue(channel) && channel !== null ? Reflect.get(channel, 'child') : undefined;
 
 if (!(child instanceof ChildProcess) || !child.pid) {
   api.close();

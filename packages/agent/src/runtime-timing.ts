@@ -1,3 +1,4 @@
+import { isBigIntValue, isFunctionValue, isObjectValue, isStringValue } from './contracts/predicate-primitives.js';
 export const RUNTIME_TIMING_THRESHOLD_MS = 2_000;
 
 export const RUNTIME_TIMING_OPERATIONS = [
@@ -72,7 +73,7 @@ async function readClock(clock: RuntimeClock): Promise<{ value: bigint; error?: 
   return Promise.resolve()
     .then(() => clock.monotonicNs())
     .then((value) => {
-      const bigint = typeof value === 'bigint';
+      const bigint = isBigIntValue(value);
       const safeValue = [0n, value][Number(bigint)]!;
       const valid = [bigint, safeValue >= 0n].every(Boolean);
 
@@ -86,7 +87,7 @@ async function safeStringProperty(error: unknown, property: 'message' | 'code'):
 
   const read = (): string => {
     const descriptorTarget: object | null =
-      typeof error === 'object' && error !== null ? error : typeof error === 'function' ? error : null;
+      isObjectValue(error) && error !== null ? error : isFunctionValue(error) ? error : null;
 
     if (descriptorTarget === null) return emptyText();
     const descriptor = Object.getOwnPropertyDescriptor(descriptorTarget, property);
@@ -94,7 +95,7 @@ async function safeStringProperty(error: unknown, property: 'message' | 'code'):
     const descriptorValue: unknown =
       descriptor !== undefined && Object.hasOwn(descriptor, 'value') ? descriptor.value : undefined;
 
-    const text = typeof descriptorValue === 'string' ? descriptorValue : emptyText();
+    const text = isStringValue(descriptorValue) ? descriptorValue : emptyText();
 
     return text.slice(0, 256).toLowerCase();
   };
@@ -104,9 +105,9 @@ async function safeStringProperty(error: unknown, property: 'message' | 'code'):
 
 async function errorCode(error: unknown): Promise<RuntimeErrorCode> {
   const text = (): Promise<string> =>
-    Promise.resolve(typeof error === 'string' ? error.slice(0, 256).toLowerCase() : emptyText());
+    Promise.resolve(isStringValue(error) ? error.slice(0, 256).toLowerCase() : emptyText());
 
-  const message = await [() => safeStringProperty(error, 'message'), text][Number(typeof error === 'string')]!();
+  const message = await [() => safeStringProperty(error, 'message'), text][Number(isStringValue(error))]!();
   const code = await safeStringProperty(error, 'code');
   const details = `${code} ${message}`;
 

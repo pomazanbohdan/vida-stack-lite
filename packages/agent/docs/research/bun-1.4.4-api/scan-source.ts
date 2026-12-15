@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, lstatSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { jsonLayout } from './json-layout.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../../../src/contracts/predicate-primitives.js';
 
 type RecordValue = Record<string, unknown>;
 
@@ -26,13 +27,13 @@ const args = process.argv.slice(2);
 if (args.length !== 1 || !['--write', '--check'].includes(args[0] ?? '')) throw Error('Pass --write or --check');
 
 function object(value: unknown): value is RecordValue {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return isObjectValue(value) && value !== null && !Array.isArray(value);
 }
 
 function chain(value: unknown): string | undefined {
   if (!object(value)) return undefined;
 
-  if (value.type === 'Identifier' && typeof value.name === 'string') return value.name;
+  if (value.type === 'Identifier' && isStringValue(value.name)) return value.name;
 
   if ((value.type === 'MemberExpression' || value.type === 'OptionalMemberExpression') && object(value.property)) {
     const base = chain(value.object);
@@ -44,7 +45,7 @@ function chain(value: unknown): string | undefined {
           ? value.property.value
           : undefined;
 
-    return base && typeof property === 'string' ? base + '.' + property : undefined;
+    return base && isStringValue(property) ? base + '.' + property : undefined;
   }
 
   return undefined;
@@ -105,10 +106,10 @@ for (const file of sources) {
       node.type === 'ImportExpression' &&
       object(node.source) &&
       node.source.type === 'StringLiteral' &&
-      typeof node.source.value === 'string'
+      isStringValue(node.source.value)
     ) {
       const loc =
-        object(node.loc) && object(node.loc.start) && typeof node.loc.start.line === 'number' ? node.loc.start.line : 0;
+        object(node.loc) && object(node.loc.start) && isNumberValue(node.loc.start.line) ? node.loc.start.line : 0;
 
       if (node.source.value === 'bun' || node.source.value.startsWith('bun:') || node.source.value.startsWith('node:'))
         observations.push({ file: relative, line: loc, kind: 'dynamic-import', value: node.source.value });
@@ -118,7 +119,7 @@ for (const file of sources) {
       const callee = chain(node.callee);
 
       const loc =
-        object(node.loc) && object(node.loc.start) && typeof node.loc.start.line === 'number' ? node.loc.start.line : 0;
+        object(node.loc) && object(node.loc.start) && isNumberValue(node.loc.start.line) ? node.loc.start.line : 0;
 
       if (callee?.startsWith('Bun.'))
         observations.push({
@@ -137,7 +138,7 @@ for (const file of sources) {
         if (
           object(first) &&
           first.type === 'StringLiteral' &&
-          typeof first.value === 'string' &&
+          isStringValue(first.value) &&
           (first.value === 'bun' || first.value.startsWith('bun:') || first.value.startsWith('node:'))
         )
           observations.push({
@@ -171,14 +172,14 @@ const rows: CatalogRow[] = [];
 for (const item of raw.declarations) {
   if (
     !object(item) ||
-    typeof item.id !== 'string' ||
-    typeof item.owner !== 'string' ||
-    !(typeof item.name === 'string' || item.name === null) ||
-    typeof item.kind !== 'string' ||
-    typeof item.classification !== 'string' ||
-    typeof item.file !== 'string' ||
-    typeof item.line !== 'number' ||
-    !(typeof item.type === 'string' || item.type === null)
+    !isStringValue(item.id) ||
+    !isStringValue(item.owner) ||
+    !(isStringValue(item.name) || item.name === null) ||
+    !isStringValue(item.kind) ||
+    !isStringValue(item.classification) ||
+    !isStringValue(item.file) ||
+    !isNumberValue(item.line) ||
+    !(isStringValue(item.type) || item.type === null)
   )
     throw Error('Invalid declaration row');
   rows.push({

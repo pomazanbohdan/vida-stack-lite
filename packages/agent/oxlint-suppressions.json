@@ -21,14 +21,14 @@
     }
   },
   "bin/cli-error-properties.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     },
     "anti-slop/no-unknown-returns": {
       "count": 2
+    },
+    "anti-slop/require-readable-spacing": {
+      "count": 1
     }
   },
   "bin/cli-metadata.ts": {
@@ -385,9 +385,6 @@
     }
   },
   "docs/research/bun-1.4.4-api/audit-catalog.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 4
     },
@@ -402,9 +399,6 @@
     "anti-slop/no-reflect-get": {
       "count": 3
     },
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    },
     "anti-slop/require-safety-comment-for-type-assertion": {
       "count": 3
     }
@@ -418,9 +412,6 @@
     }
   },
   "docs/research/bun-1.4.4-api/scan-source.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 15
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     },
@@ -869,7 +860,7 @@
     }
   },
   "src/orchestration/observed-evidence-references.ts": {
-    "anti-slop/no-runtime-typeof": {
+    "anti-slop/require-readable-spacing": {
       "count": 1
     }
   },
@@ -1050,10 +1041,13 @@
   },
   "src/runtime-timing.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 7
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 4
+    },
+    "anti-slop/require-readable-spacing": {
+      "count": 1
     }
   },
   "src/work-items/store.ts": {

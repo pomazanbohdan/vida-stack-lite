@@ -41,3 +41,22 @@ export function isObjectValue(value: unknown): value is object {
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- primitive body (see header).
   return typeof value === 'object';
 }
+
+/** Representation check: typeof value === 'function', semantics preserved exactly. */
+// oxlint-disable-next-line anti-slop/no-unknown-returns, anti-slop/no-unknown-parameters -- predicate target signature itself; the unknown return/`this` mirror the typeof function outcome, not exposed data.
+export function isFunctionValue(value: unknown): value is (this: unknown, ...args: never[]) => unknown {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- primitive body (see header).
+  return typeof value === 'function';
+}
+
+/** Representation check: typeof value === 'bigint', semantics preserved exactly. */
+export function isBigIntValue(value: unknown): value is bigint {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- primitive body (see header).
+  return typeof value === 'bigint';
+}
+
+/** Representation check: typeof value === 'symbol', semantics preserved exactly. */
+export function isSymbolValue(value: unknown): value is symbol {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- primitive body (see header).
+  return typeof value === 'symbol';
+}
