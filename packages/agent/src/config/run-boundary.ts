@@ -2947,3 +2947,51 @@ export function assertUnissuedOwnerReleaseSignal(args: readonly string[], select
   if (args[0] !== selector || args[1] !== 'true')
     throw Error('Unissued owner release requires its exact separate signal');
 }
+
+/**
+ * Legacy bin inline dispatcher signal guards, extracted verbatim from
+ * the run special-command dispatcher in anti-slop campaign B-E20ah (the
+ * B-E20af sibling inventory): the selector 12-13 family guards for
+ * interrupted source retirement and completed readonly release. Each
+ * checks the selector position, the literal true signal and its conflict
+ * options - the run-cli-options contracts for both selectors declare
+ * conflicts - in legacy order and rejects with the legacy signal message
+ * exactly as legacy did. The readonly release message keeps its legacy
+ * wording ('Readonly release requires separate exact signal'), which
+ * diverges from the family wording ('requires its exact separate signal')
+ * by word order only; the migrated stopped-source capture message
+ * (B-E20ab) sets the precedent for preserving a legacy message that
+ * diverges in wording while the guard shape stays verbatim. The outer
+ * dispatcher assembly (the hasRunSpecialSelector block and the dispatch)
+ * stays in bin. The selector constant and the conflict option list keep
+ * their bin ownership per the B-E20z requireOption precedent: the
+ * dispatcher reads them from the run-cli-options declarations at the
+ * legacy position and passes them as explicit parameters, following the
+ * migrated signal-guard families (B-E20ab/B-E20ad/B-E20ae/B-E20af).
+ * Each guard runs before its dispatch and before every tier parse (B-E7
+ * intact).
+ *
+ * Schema decision: schemas/ carries no dispatcher argv schema, so the
+ * guards stay code-only per the campaign precedent and no mirror schema
+ * is authored.
+ */
+
+/** Legacy bin inline interrupted-source-retirement dispatcher signal guard verbatim: selector position, literal true signal and conflict options in legacy order; rejects with the legacy signal message. */
+export function assertInterruptedSourceRetirementSignal(
+  args: readonly string[],
+  selector: string | undefined,
+  conflicts: readonly string[],
+): void {
+  if (args[0] !== selector || args[1] !== 'true' || conflicts.some((option) => args.includes(option)))
+    throw Error('Interrupted Source retirement requires its exact separate signal');
+}
+
+/** Legacy bin inline completed-readonly-release dispatcher signal guard verbatim: selector position, literal true signal and conflict options in legacy order; rejects with the legacy signal message, preserving the legacy wording that diverges from the family wording by word order only per the B-E20ab message precedent. */
+export function assertCompletedReadonlyReleaseSignal(
+  args: readonly string[],
+  selector: string | undefined,
+  conflicts: readonly string[],
+): void {
+  if (args[0] !== selector || args[1] !== 'true' || conflicts.some((option) => args.includes(option)))
+    throw Error('Readonly release requires separate exact signal');
+}

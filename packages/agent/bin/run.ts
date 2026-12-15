@@ -78,6 +78,8 @@ const {
   assertHistoricalNormalizationResumeSignal: boundaryAssertHistoricalNormalizationResumeSignal,
   assertHistoricalTerminalSynthesisCaptureSignal: boundaryAssertHistoricalTerminalSynthesisCaptureSignal,
   assertUnissuedOwnerReleaseSignal: boundaryAssertUnissuedOwnerReleaseSignal,
+  assertInterruptedSourceRetirementSignal: boundaryAssertInterruptedSourceRetirementSignal,
+  assertCompletedReadonlyReleaseSignal: boundaryAssertCompletedReadonlyReleaseSignal,
   deriveRetiredSourceConfigWorkspace: boundaryDeriveRetiredSourceConfigWorkspace,
   parseRetiredSourceCaptureRequest: boundaryParseRetiredSourceCaptureRequest,
   assertRetiredSourceObservationBinding: boundaryAssertRetiredSourceObservationBinding,
@@ -6861,15 +6863,21 @@ export async function run(args: string[] = process.argv.slice(2)) {
   }
 
   if (hasRunSpecialSelector(args, 12)) {
-    if (args[0] !== runSpecialSelectors[12] || args[1] !== 'true' || hasRunSpecialConflict(args, 12))
-      throw Error('Interrupted Source retirement requires its exact separate signal');
+    boundaryAssertInterruptedSourceRetirementSignal(
+      args,
+      runSpecialSelectors[12],
+      runSpecialModeOptions[12]?.conflicts ?? [],
+    );
 
     return retireInterruptedSourceOwner(args.slice(2));
   }
 
   if (hasRunSpecialSelector(args, 13)) {
-    if (args[0] !== runSpecialSelectors[13] || args[1] !== 'true' || hasRunSpecialConflict(args, 13))
-      throw Error('Readonly release requires separate exact signal');
+    boundaryAssertCompletedReadonlyReleaseSignal(
+      args,
+      runSpecialSelectors[13],
+      runSpecialModeOptions[13]?.conflicts ?? [],
+    );
 
     return releaseCompletedReadonly(args.slice(2));
   }
