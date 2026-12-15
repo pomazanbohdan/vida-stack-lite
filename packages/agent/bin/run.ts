@@ -50,7 +50,6 @@ const {
   parseRunJsonUnknown,
   runRecordField,
   collectRetiredSourceThreadOutput,
-  matchesRetiredSourceIssueWave,
   bindRetiredSourceIssueRecord: boundaryBindRetiredSourceIssueRecord,
   isActiveRuntimeSelectorRecord: boundaryIsActiveRuntimeSelectorRecord,
   requireActiveRuntimeSelectorRecord: boundaryRequireActiveRuntimeSelectorRecord,
@@ -70,10 +69,10 @@ const {
   assertRetiredSourceRequestBinding: boundaryAssertRetiredSourceRequestBinding,
   assertRetiredSourceObservationBinding: boundaryAssertRetiredSourceObservationBinding,
   isRetiredSourceChange: boundaryIsRetiredSourceChange,
-  isRetiredSourceIssuedAction: boundaryIsRetiredSourceIssuedAction,
   isInterruptedSourceRetirementModeInput: boundaryIsInterruptedSourceRetirementModeInput,
   assertInterruptedSourceRetirementInput: boundaryAssertInterruptedSourceRetirementInput,
   parseRetiredSourceNativeTurnPayload: boundaryParseRetiredSourceNativeTurnPayload,
+  resolveRetiredSourceNativeTurnEvidence: boundaryResolveRetiredSourceNativeTurnEvidence,
   readRetiredSourceCommand: boundaryReadRetiredSourceCommand,
   readRetiredSourceFileChange: boundaryReadRetiredSourceFileChange,
   retiredSourceEffects,
@@ -4652,25 +4651,7 @@ function readRetiredSourceNativeTurn(root: string, reference: unknown, expected:
       .filter((item) => item.type === 'commandExecution')
       .map((item) => boundaryReadRetiredSourceCommand(item, commandIds, collect));
 
-  if (!commands.length || commands.length > 512) throw Error('Retired-source complete command inventory is absent');
-
-  const matches = issued
-    .filter(boundaryIsRetiredSourceIssuedAction)
-    .filter(
-      (entry) =>
-        entry.request.action_id === expected.actionId &&
-        entry.action.action_id === expected.actionId &&
-        entry.issue_id === expected.issueId &&
-        entry.host_attempt_id === expected.hostAttemptId,
-    );
-
-  const direct = waves.filter((entry) => matchesRetiredSourceIssueWave(entry, expected));
-
-  if (matches.length !== 1 || direct.length !== 1) throw Error('Retired-source original issue mapping differs');
-  const matched = matches[0];
-  const issuedWave = direct[0];
-
-  if (!matched || !isRecord(issuedWave)) throw Error('Retired-source original issue mapping is missing');
+  const { matched, issuedWave } = boundaryResolveRetiredSourceNativeTurnEvidence(commands, issued, waves, expected);
 
   const issue = boundaryBindRetiredSourceIssueRecord(matched, issuedWave, expected);
 

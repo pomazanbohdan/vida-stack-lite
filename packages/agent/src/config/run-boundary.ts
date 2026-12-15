@@ -1306,7 +1306,7 @@ export function isRetiredSourceChange(value: unknown): value is RetiredSourceCha
 }
 
 /** Legacy isRetiredSourceIssuedAction verbatim: the record gate, the action binding gate then the development-packet gate in legacy order. */
-export function isRetiredSourceIssuedAction(value: unknown): value is RetiredSourceIssuedAction {
+function isRetiredSourceIssuedAction(value: unknown): value is RetiredSourceIssuedAction {
   return (
     isRecord(value) && hasRetiredSourceActionBinding(value) && isRetiredSourcePacketBinding(value.development_packet)
   );
@@ -1616,12 +1616,65 @@ function isCompleteRetiredSourceCommandOutput(present: boolean, output: Record<s
 }
 
 /** Legacy matchesRetiredSourceIssueWave verbatim: the issue/host-attempt identity gate on the collected wave record. */
-export function matchesRetiredSourceIssueWave(
+function matchesRetiredSourceIssueWave(
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the wave record arrives unvalidated from the collector walk; the isRecord gate validates before the field reads.
   value: unknown,
   expected: RetiredSourceExpected,
 ): boolean {
   return isRecord(value) && value.issue_id === expected.issueId && value.host_attempt_id === expected.hostAttemptId;
+}
+
+/**
+ * Legacy bin inline command-count gate, expected-match filters and mapping
+ * gates, extracted verbatim from the readRetiredSourceNativeTurn assembly in
+ * anti-slop campaign B-E20u (the B-E20p residual inventory): the complete
+ * command inventory count gate, the issued-action expected-match filter over
+ * the collected issued actions, the collected-wave expected-match filter
+ * through the B-E20h matchesRetiredSourceIssueWave predicate and the
+ * unique-mapping and record-presence gates, in legacy order. The cluster
+ * keeps its byte-exact accept/reject behavior: the inventory gate rejects
+ * with 'Retired-source complete command inventory is absent' when no command
+ * was collected or more than 512 were collected; the mapping gates reject
+ * with 'Retired-source original issue mapping differs' when the issued
+ * actions or the collected waves do not resolve to exactly one expected
+ * match each, and with 'Retired-source original issue mapping is missing'
+ * when the matched action or the wave record is absent or not a record. The
+ * returned matched action and wave records feed the bin's B-E20p
+ * bindRetiredSourceIssueRecord call, which the assembly keeps after this
+ * call; the reference-shape guard, the JSON.parse and isRecord gates, the
+ * collect closure glue, the payload parse, the file-change map, the effects
+ * call and the result and digest assembly stay in bin/run.ts.
+ */
+
+/** Legacy bin inline command-count gate, expected-match filters and mapping gates, extracted verbatim in anti-slop campaign B-E20u: the inventory count gate then the two expected-match filters and the mapping gates in legacy order; the explicit return shape is the matched issued action and the validated issued-wave record consumed by the B-E20p binding call. */
+export function resolveRetiredSourceNativeTurnEvidence(
+  commands: unknown[],
+  issued: unknown[],
+  waves: unknown[],
+  expected: RetiredSourceExpected,
+) {
+  if (!commands.length || commands.length > 512) throw Error('Retired-source complete command inventory is absent');
+
+  const matches = issued
+    .filter(isRetiredSourceIssuedAction)
+    .filter(
+      (entry) =>
+        entry.request.action_id === expected.actionId &&
+        entry.action.action_id === expected.actionId &&
+        entry.issue_id === expected.issueId &&
+        entry.host_attempt_id === expected.hostAttemptId,
+    );
+
+  const direct = waves.filter((entry) => matchesRetiredSourceIssueWave(entry, expected));
+
+  if (matches.length !== 1 || direct.length !== 1) throw Error('Retired-source original issue mapping differs');
+
+  const matched = matches[0],
+    issuedWave = direct[0];
+
+  if (!matched || !isRecord(issuedWave)) throw Error('Retired-source original issue mapping is missing');
+
+  return { matched, issuedWave };
 }
 
 /**
