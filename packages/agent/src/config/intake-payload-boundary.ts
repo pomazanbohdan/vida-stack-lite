@@ -1,5 +1,6 @@
 import { HostStateError, hashPattern } from '../orchestration/host-state-error.js';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-core.js';
+import { requireSafeRepositoryAccess } from './safe-repository-access.js';
 import { selectWorkflow, type AgentRuntimeConfig, type WorkItemSelection } from './runtime-config.js';
 import type { LifecycleState } from '../lifecycle/lifecycle-state.js';
 import { createHash } from 'node:crypto';
@@ -546,4 +547,113 @@ export function deriveHistoricalCorrectiveTransitionIntakePaths(bytes: Buffer): 
   }
 
   return intakePaths;
+}
+
+/**
+ * Plain-Error assert sibling of requireIntakeBoundaryState for the B-E18al
+ * admitted session intake reader: the legacy site threw plain Errors via its
+ * requireExecution helper (not HostStateErrors), so the migrated gate calls
+ * keep that plain-Error semantics byte-exact, following the B-E18ak
+ * plain-Error precedent and deliberately not routed through
+ * requireIntakeBoundaryState.
+ */
+function requireIntakeBoundaryExecution(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+/**
+ * B-E18al verbatim migration of the admitted local session intake reader of
+ * orchestration/admitted-session-execution #readAdmittedSessionIntakeForWork
+ * (B-E18ai rank 2): the whole reader moved as one cohesive unit, in legacy
+ * order - the artifact reference find with the artifact_id + schema
+ * conjunction, the missing-reference throw ('admitted local session intake
+ * reference is missing'), the readBytes call with the 'local session intake'
+ * label, the size/sha256 conjunction ('admitted local session intake
+ * changed'), the raw JSON.parse decode, the isPlainRecord gate, the
+ * three-field extraction, the five-conjunction identity gate
+ * (digest/handle/path-segment), the build loop with its per-entry throw and
+ * the dedup/sort digest gate (the last three all under 'admitted local
+ * session intake identity or protected runtime path inventory differs') and
+ * the return assembly. The legacy site threw plain Errors via its
+ * requireExecution helper; the migrated units keep that plain-Error semantics
+ * byte-exact through requireIntakeBoundaryExecution above. The WorkState
+ * parameter is a minimal structural projection of the consumed fields (the
+ * artifact reference identity and the binding work_item_digest), so this
+ * boundary imports no host-state types and no mastra-session-ledger edge;
+ * the repository access is the safe-repository-access leaf, matching the
+ * legacy site's own access edge. Consumer count: two direct call sites in
+ * admitted-session-execution (readAdmittedSessionIntake and
+ * assertAdmittedRuntimeCodeCurrent) plus the terminal-assurance-evidence
+ * consumer served through the admitted-session-execution re-export.
+ */
+export function readAdmittedSessionIntakeForWork(
+  repositoryRoot: string,
+  work: {
+    readonly artifacts: readonly {
+      readonly artifact_id: string;
+      readonly schema: string;
+      readonly path: string;
+      readonly sha256: string;
+    }[];
+    readonly binding: { readonly work_item_digest: string };
+  },
+) {
+  const access = requireSafeRepositoryAccess(repositoryRoot);
+
+  const intakeRef = work.artifacts.find(
+    (item) => item.artifact_id === 'local-session-intake' && item.schema === 'VidaLocalSessionIntake/v1',
+  );
+
+  requireIntakeBoundaryExecution(intakeRef, 'admitted local session intake reference is missing');
+  const intakeBytes = access.readBytes(intakeRef.path, 'local session intake');
+  requireIntakeBoundaryExecution(
+    intakeBytes.length <= 32768 && createHash('sha256').update(intakeBytes).digest('hex') === intakeRef.sha256,
+    'admitted local session intake changed',
+  );
+
+  const parsedIntake: unknown = JSON.parse(intakeBytes.toString('utf8'));
+
+  requireIntakeBoundaryExecution(
+    isPlainRecord(parsedIntake),
+    'admitted local session intake identity or protected runtime path inventory differs',
+  );
+  const workItem: unknown = parsedIntake.work_item;
+  const nativeSessionHandle: unknown = parsedIntake.native_session_handle;
+  const runtimeCodePathsValue: unknown = parsedIntake.runtime_code_paths;
+
+  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim typeof conjuncts migrated byte-exact from the legacy admitted session intake identity gate (B-E18al): the same typeof conditions in the same positions as the legacy gate.
+  // oxlint-disable anti-slop/no-unknown-parameters -- verbatim legacy dictionary contract: the legacy identity gate's entry callback parameter is the unknown-typed entry the verbatim per-entry path-segment conjunction reads (B-E18al byte-exact scope).
+  requireIntakeBoundaryExecution(
+    canonicalJsonDigest(workItem) === work.binding.work_item_digest &&
+      typeof nativeSessionHandle === 'string' &&
+      nativeSessionHandle.length > 0 &&
+      Array.isArray(runtimeCodePathsValue) &&
+      runtimeCodePathsValue.every(
+        (entry: unknown) =>
+          typeof entry === 'string' &&
+          entry.length > 0 &&
+          !entry.includes('\\') &&
+          !entry.startsWith('/') &&
+          entry.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..'),
+      ),
+    'admitted local session intake identity or protected runtime path inventory differs',
+  );
+  // oxlint-enable anti-slop/no-runtime-typeof
+  // oxlint-enable anti-slop/no-unknown-parameters
+  const runtimeCodePaths: string[] = [];
+
+  for (const entry of runtimeCodePathsValue) {
+    // oxlint-disable anti-slop/no-runtime-typeof -- verbatim typeof conjunct migrated byte-exact from the legacy admitted session intake build-loop per-entry guard (B-E18al): the same typeof condition in the same position as the legacy guard.
+    if (typeof entry !== 'string')
+      throw new Error('admitted local session intake identity or protected runtime path inventory differs');
+    // oxlint-enable anti-slop/no-runtime-typeof
+    runtimeCodePaths.push(entry);
+  }
+
+  requireIntakeBoundaryExecution(
+    canonicalJsonDigest(runtimeCodePaths) === canonicalJsonDigest([...new Set(runtimeCodePaths)].sort()),
+    'admitted local session intake identity or protected runtime path inventory differs',
+  );
+
+  return { work_item: workItem, runtime_code_paths: runtimeCodePaths, native_session_handle: nativeSessionHandle };
 }

@@ -8,14 +8,13 @@ import {
   runtimePackageCodePaths,
 } from '../config/runtime-config.js';
 import { loadProjectSetContext } from '../config/project-context.js';
-import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
-import { canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
+import { readAdmittedSessionIntakeForWork } from '../config/intake-payload-boundary.js';
+import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import type {
   HostStateStore,
   TaskSourceWriterReport,
   TaskSourceWriterReportSnapshot,
   WorkIdentity,
-  WorkState,
 } from '../host-state.js';
 import {
   completeWorkflowAssignmentForSession,
@@ -28,6 +27,14 @@ import { resolveTaskSourceFileRoot, type TaskSourceBinding } from './task-source
 import { validateConfiguredFrontierReceiptStructure } from './delivered-work-continuation-repair.js';
 import { validateInitialSourceContinuationLineage } from './admitted-development-packet.js';
 import { validateCompletedSourceReportRecoveryCurrentWorkJoin } from './completed-source-report-recovery.js';
+
+// Admitted session intake reader: definition moved verbatim to the intake
+// payload boundary (B-E18al) so the migrated gates live with the intake
+// payload domain without a host-state value edge; this module re-exports the
+// name for its existing consumers (the admitted session execution wrappers
+// below and terminal-assurance-evidence) to keep identical identity, following
+// the mastra-session-ledger moved-definition re-export precedent.
+export { readAdmittedSessionIntakeForWork };
 
 function requireExecution(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -43,62 +50,6 @@ export function readAdmittedSessionIntake(
   requireExecution(work, 'admitted local session work is unavailable');
 
   return readAdmittedSessionIntakeForWork(repositoryRoot, work);
-}
-
-/** Read protected intake bytes from an already checked Host snapshot, including inside its transaction. */
-export function readAdmittedSessionIntakeForWork(repositoryRoot: string, work: WorkState) {
-  const access = requireSafeRepositoryAccess(repositoryRoot);
-
-  const intakeRef = work.artifacts.find(
-    (item) => item.artifact_id === 'local-session-intake' && item.schema === 'VidaLocalSessionIntake/v1',
-  );
-
-  requireExecution(intakeRef, 'admitted local session intake reference is missing');
-  const intakeBytes = access.readBytes(intakeRef.path, 'local session intake');
-  requireExecution(
-    intakeBytes.length <= 32768 && createHash('sha256').update(intakeBytes).digest('hex') === intakeRef.sha256,
-    'admitted local session intake changed',
-  );
-
-  const parsedIntake: unknown = JSON.parse(intakeBytes.toString('utf8'));
-
-  requireExecution(
-    isPlainRecord(parsedIntake),
-    'admitted local session intake identity or protected runtime path inventory differs',
-  );
-  const workItem: unknown = parsedIntake.work_item;
-  const nativeSessionHandle: unknown = parsedIntake.native_session_handle;
-  const runtimeCodePathsValue: unknown = parsedIntake.runtime_code_paths;
-
-  requireExecution(
-    canonicalJsonDigest(workItem) === work.binding.work_item_digest &&
-      typeof nativeSessionHandle === 'string' &&
-      nativeSessionHandle.length > 0 &&
-      Array.isArray(runtimeCodePathsValue) &&
-      runtimeCodePathsValue.every(
-        (entry: unknown) =>
-          typeof entry === 'string' &&
-          entry.length > 0 &&
-          !entry.includes('\\') &&
-          !entry.startsWith('/') &&
-          entry.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..'),
-      ),
-    'admitted local session intake identity or protected runtime path inventory differs',
-  );
-  const runtimeCodePaths: string[] = [];
-
-  for (const entry of runtimeCodePathsValue) {
-    if (typeof entry !== 'string')
-      throw new Error('admitted local session intake identity or protected runtime path inventory differs');
-    runtimeCodePaths.push(entry);
-  }
-
-  requireExecution(
-    canonicalJsonDigest(runtimeCodePaths) === canonicalJsonDigest([...new Set(runtimeCodePaths)].sort()),
-    'admitted local session intake identity or protected runtime path inventory differs',
-  );
-
-  return { work_item: workItem, runtime_code_paths: runtimeCodePaths, native_session_handle: nativeSessionHandle };
 }
 
 /** Check the canonical package closure before issuing any native action. */
