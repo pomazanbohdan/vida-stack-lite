@@ -2831,7 +2831,7 @@
       "count": 2
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 17
+      "count": 4
     }
   },
   "tooling/quality-git-snapshot.ts": {

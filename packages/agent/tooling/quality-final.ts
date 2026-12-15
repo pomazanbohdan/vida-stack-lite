@@ -12,6 +12,7 @@ import { assertGlobalMutationMap } from './mutation-map.ts';
 import { withOwnedHandle } from './owned-cleanup-completion.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.js';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repositoryRoot = path.resolve(packageRoot, '../..');
@@ -24,9 +25,9 @@ type Inputs = Awaited<ReturnType<typeof qualityInputProjections>>;
 type ChildResult = Awaited<ReturnType<typeof executeMutationCommand>>;
 
 type QualityReports = {
-  coverage: Record<string, unknown>;
+  coverage: Record<string, CanonicalJsonValue>;
   coverageMetrics: Record<string, { total: number; covered: number; pct: number }>;
-  crap: Record<string, unknown>;
+  crap: Record<string, CanonicalJsonValue>;
   crapSha256: string;
   inputs: Inputs;
 };
@@ -101,12 +102,13 @@ async function readBoundedRegularFile(file: string, label: string, byteLimit: nu
   });
 }
 
-function parseRecord(bytes: Buffer, label: string): Record<string, unknown> {
+function parseRecord(bytes: Buffer, label: string): Record<string, CanonicalJsonValue> {
   const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 
   if (!isRecord(value)) throw new Error(`${label} is not a JSON object.`);
 
-  return value;
+  // SAFETY: JSON.parse emits only canonical JSON values, so the isRecord-checked object is a Record<string, CanonicalJsonValue> at runtime.
+  return value as Record<string, CanonicalJsonValue>;
 }
 
 export async function readBudgetPlan(): Promise<Budget> {
@@ -257,8 +259,8 @@ async function readMutationSummary(
   runDirectory: string,
   inputs: Inputs['mutation'],
   result: ChildResult,
-  inventory: Record<string, unknown>,
-): Promise<Record<string, unknown>> {
+  inventory: Record<string, CanonicalJsonValue>,
+): Promise<Record<string, CanonicalJsonValue>> {
   const bytes = await readBoundedRegularFile(
     path.join(runDirectory, 'mutation.stdout.log'),
     'Mutation gate summary',
@@ -286,12 +288,14 @@ async function readMutationSummary(
 
   if (!isStringValue(mapFile) || !isNumberValue(mapBytes) || !isStringValue(mapSha256))
     throw new Error('Mutation gate summary has no current global mutant map binding.');
+  // SAFETY: the CandidateMutationReport/v4 summary binds a string run_id and both consumers below stringify it; the assertion is type-only and leaves the runtime value unchanged.
+  const summaryRunId = summary.run_id as string;
   const directory = summary.evidence_directory;
 
   if (
     !isStringValue(directory) ||
     path.dirname(directory) !== path.join(packageRoot, '.tmp') ||
-    !path.basename(directory).startsWith(`mutation-evidence-${String(summary.run_id)}-`)
+    !path.basename(directory).startsWith(`mutation-evidence-${String(summaryRunId)}-`)
   )
     throw new Error('Global mutant map is outside its owned mutation evidence directory.');
 
@@ -306,7 +310,7 @@ async function readMutationSummary(
   assertGlobalMutationMap(
     parseRecord(mapFileBytes, 'Global mutant map'),
     {
-      run_id: String(summary.run_id),
+      run_id: String(summaryRunId),
       input_fingerprint: qualityFingerprint(inputs),
       source_fingerprint: inputs.source_fingerprint,
       test_fingerprint: inputs.test_fingerprint,
@@ -320,7 +324,7 @@ async function readMutationSummary(
 }
 
 function assertCoverageIdentity(
-  coverage: Record<string, unknown>,
+  coverage: Record<string, CanonicalJsonValue>,
   inputs: Inputs['coverage'],
   expectedRunId: string | null,
 ): void {
@@ -370,8 +374,8 @@ function exactCoverageMetric(value: unknown, name: string) {
 }
 
 function assertCrapIdentity(
-  crap: Record<string, unknown>,
-  coverage: Record<string, unknown>,
+  crap: Record<string, CanonicalJsonValue>,
+  coverage: Record<string, CanonicalJsonValue>,
   budget: Budget,
   expectedRunId: string | null,
 ): void {
@@ -409,7 +413,8 @@ async function readCoverageAndCrap(budget: Budget, expectedRunId: string | null 
   )
     throw new Error('Coverage, mutation and aggregate input identities disagree.');
   assertSameBudget(budget, currentBudget, 'coverage report validation');
-  const coverage = validated.report;
+  // SAFETY: validated.report is canonicalized by the validator's record() helper via structuredJsonValue; DecodedReport widens it to Record<string, unknown>, so this cast restores the canonical contract at the consumer boundary.
+  const coverage = validated.report as Record<string, CanonicalJsonValue>;
   const coverageMetrics = captureFourCoverageMetrics(Object.fromEntries(Object.entries(validated.totals)));
   assertCoverageIdentity(coverage, inputs.coverage, expectedRunId);
   const crap = parseRecord(crapBytes, 'CRAP gate report');
@@ -418,7 +423,7 @@ async function readCoverageAndCrap(budget: Budget, expectedRunId: string | null 
   return { coverage, coverageMetrics, crap, crapSha256: sha256(crapBytes), inputs };
 }
 
-function assertInventoryComplete(inventory: Record<string, unknown>): void {
+function assertInventoryComplete(inventory: Record<string, CanonicalJsonValue>): void {
   if (inventory.schema !== 'CandidateMutationInventory/v1' || !Array.isArray(inventory.partitions))
     throw new Error('Mutation inventory schema or partition list is invalid.');
 
@@ -435,7 +440,10 @@ function assertInventoryComplete(inventory: Record<string, unknown>): void {
     throw new Error('Mutation inventory is incomplete or reports unresolved gate inputs.');
 }
 
-async function readMutationInventory(runDirectory: string, deadlineAt: number): Promise<Record<string, unknown>> {
+async function readMutationInventory(
+  runDirectory: string,
+  deadlineAt: number,
+): Promise<Record<string, CanonicalJsonValue>> {
   const result = await runCommand(
     runDirectory,
     'mutation-inventory',
@@ -511,8 +519,8 @@ async function runMutationGate(
   inputs: Inputs,
   budget: Budget,
   deadlineAt: number,
-  inventory: Record<string, unknown>,
-): Promise<Record<string, unknown>> {
+  inventory: Record<string, CanonicalJsonValue>,
+): Promise<Record<string, CanonicalJsonValue>> {
   const result = await runCommand(
     runDirectory,
     'mutation',
@@ -532,7 +540,7 @@ async function publishFinalReport(
   inputs: Inputs,
   budget: Budget,
   firstQualityReports: QualityReports,
-  mutation: Record<string, unknown>,
+  mutation: Record<string, CanonicalJsonValue>,
   coverageRunId: string,
   deadlineAt: number,
   orchestrationDurationMs: number,
