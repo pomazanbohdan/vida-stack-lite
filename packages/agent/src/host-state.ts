@@ -7105,7 +7105,13 @@ export class HostStateStore {
       };
     }).immediate();
   }
-  #governanceDigest(storeId: string, kind: string, key: string, revision: number, payload: unknown): string {
+  #governanceDigest(
+    storeId: string,
+    kind: string,
+    key: string,
+    revision: number,
+    payload: OperationReservation | WorkflowApprovalConsumptionRecord | null,
+  ): string {
     return canonicalJsonDigest({
       workspace_id: this.#workspaceId,
       store_id: storeId,
@@ -11716,7 +11722,7 @@ export class HostStateStore {
     const result = (
       status: string,
       stored: { readonly action: Readonly<Record<string, unknown>>; readonly state_version: StateVersion } | null,
-      argv: unknown = null,
+      argv: readonly (readonly string[])[] | null = null,
     ) =>
       snapshot({
         schema: 'TaskSourceBindingActionResult/v1',
@@ -17374,7 +17380,13 @@ export class HostStateStore {
         ),
       );
 
-      const describe = (file: string, value: unknown) => {
+      const describe = (
+        file: string,
+        value:
+          | typeof authorization
+          | ReturnType<typeof buildCorrectiveRecoveryArchive>
+          | ReturnType<typeof buildCorrectiveFeedbackConsumptionPayload>,
+      ) => {
         const bytes = Buffer.from(canonicalJson(value) + '\n');
 
         if (access.fileExists(file, 'corrective artifact'))
