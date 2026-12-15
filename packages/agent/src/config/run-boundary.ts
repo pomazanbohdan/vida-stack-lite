@@ -2764,3 +2764,53 @@ export function assertStoppedSourceCaptureSignal(
   if (args[0] !== selector || args[1] !== 'true' || conflicts.some((option) => args.includes(option)))
     throw Error('Stopped-source capture requires exact separate capture signal');
 }
+
+/**
+ * Legacy bin inline dispatcher signal guards, extracted verbatim from
+ * the run special-command dispatcher in anti-slop campaign B-E20ad (the
+ * B-E20ab sibling inventory): the selector 0-3 family guards for initial
+ * source continuation, unprepared recovery, completed source report
+ * recovery and failed prewriter transition. Each checks the selector
+ * position and the literal true signal - plus the conflict options for
+ * the completed source report recovery, whose run-cli-options contract
+ * is the only family member declaring conflicts - in legacy order and
+ * rejects with the legacy signal message exactly as legacy did. The
+ * outer dispatcher assembly (the hasRunSpecialSelector block and the
+ * dispatch) stays in bin. The selector constant and the conflict option
+ * list keep their bin ownership per the B-E20z requireOption precedent:
+ * the dispatcher reads them from the run-cli-options declarations at the
+ * legacy position and passes them as explicit parameters, following the
+ * migrated capture-signal guards (B-E20ab). Each guard runs before its
+ * dispatch and before every tier parse (B-E7 intact).
+ *
+ * Schema decision: schemas/ carries no dispatcher argv schema, so the
+ * guards stay code-only per the campaign precedent and no mirror schema
+ * is authored.
+ */
+
+/** Legacy bin inline initial-source-continuation dispatcher signal guard verbatim: selector position and literal true signal in legacy order (the run-cli-options contract declares no conflict options); rejects with the legacy signal message. */
+export function assertInitialSourceContinuationSignal(args: readonly string[], selector: string | undefined): void {
+  if (args[0] !== selector || args[1] !== 'true')
+    throw Error('Initial source continuation requires its exact separate signal');
+}
+
+/** Legacy bin inline unprepared-recovery dispatcher signal guard verbatim: selector position and literal true signal in legacy order (the run-cli-options contract declares no conflict options); rejects with the legacy signal message. */
+export function assertUnpreparedRecoverySignal(args: readonly string[], selector: string | undefined): void {
+  if (args[0] !== selector || args[1] !== 'true') throw Error('Unprepared recovery requires its exact separate signal');
+}
+
+/** Legacy bin inline completed-source-report-recovery dispatcher signal guard verbatim: selector position, literal true signal and conflict options in legacy order; rejects with the legacy signal message. */
+export function assertCompletedSourceReportRecoverySignal(
+  args: readonly string[],
+  selector: string | undefined,
+  conflicts: readonly string[],
+): void {
+  if (args[0] !== selector || args[1] !== 'true' || conflicts.some((option) => args.includes(option)))
+    throw Error('Completed Source report recovery requires its exact separate signal');
+}
+
+/** Legacy bin inline failed-prewriter-transition dispatcher signal guard verbatim: selector position and literal true signal in legacy order (the run-cli-options contract declares no conflict options); rejects with the legacy signal message. */
+export function assertFailedPrewriterTransitionSignal(args: readonly string[], selector: string | undefined): void {
+  if (args[0] !== selector || args[1] !== 'true')
+    throw Error('Failed prewriter transition requires its exact separate signal');
+}

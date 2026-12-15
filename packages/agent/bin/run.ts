@@ -68,6 +68,10 @@ const {
   assertRetiredSourceCaptureArgs: boundaryAssertRetiredSourceCaptureArgs,
   assertRetiredSourceCaptureSignal: boundaryAssertRetiredSourceCaptureSignal,
   assertStoppedSourceCaptureSignal: boundaryAssertStoppedSourceCaptureSignal,
+  assertInitialSourceContinuationSignal: boundaryAssertInitialSourceContinuationSignal,
+  assertUnpreparedRecoverySignal: boundaryAssertUnpreparedRecoverySignal,
+  assertCompletedSourceReportRecoverySignal: boundaryAssertCompletedSourceReportRecoverySignal,
+  assertFailedPrewriterTransitionSignal: boundaryAssertFailedPrewriterTransitionSignal,
   deriveRetiredSourceConfigWorkspace: boundaryDeriveRetiredSourceConfigWorkspace,
   assertRetiredSourceRequestBinding: boundaryAssertRetiredSourceRequestBinding,
   assertRetiredSourceObservationBinding: boundaryAssertRetiredSourceObservationBinding,
@@ -6771,16 +6775,14 @@ export async function run(args: string[] = process.argv.slice(2)) {
   const { assertAdmittedRuntimeCodeCurrent } = await import('../src/orchestration/admitted-session-execution.ts');
 
   if (hasRunSpecialSelector(args, 0)) {
-    if (args[0] !== runSpecialSelectors[0] || args[1] !== 'true')
-      throw Error('Initial source continuation requires its exact separate signal');
+    boundaryAssertInitialSourceContinuationSignal(args, runSpecialSelectors[0]);
     const { continueInitialSource } = await import('./continue-initial-source.ts');
 
     return continueInitialSource(args.slice(2));
   }
 
   if (hasRunSpecialSelector(args, 1)) {
-    if (args[0] !== runSpecialSelectors[1] || args[1] !== 'true')
-      throw Error('Unprepared recovery requires its exact separate signal');
+    boundaryAssertUnpreparedRecoverySignal(args, runSpecialSelectors[1]);
 
     return recoverUnpreparedWork(args.slice(2));
   }
@@ -6795,16 +6797,18 @@ export async function run(args: string[] = process.argv.slice(2)) {
   }
 
   if (hasRunSpecialSelector(args, 2)) {
-    if (args[0] !== runSpecialSelectors[2] || args[1] !== 'true' || hasRunSpecialConflict(args, 2))
-      throw Error('Completed Source report recovery requires its exact separate signal');
+    boundaryAssertCompletedSourceReportRecoverySignal(
+      args,
+      runSpecialSelectors[2],
+      runSpecialModeOptions[2]?.conflicts ?? [],
+    );
     const { recoverCompletedSourceReport } = await import('./recover-completed-source-report.ts');
 
     return recoverCompletedSourceReport(args.slice(2));
   }
 
   if (hasRunSpecialSelector(args, 3)) {
-    if (args[0] !== runSpecialSelectors[3] || args[1] !== 'true')
-      throw Error('Failed prewriter transition requires its exact separate signal');
+    boundaryAssertFailedPrewriterTransitionSignal(args, runSpecialSelectors[3]);
     const { transitionFailedPrewriter } = await import('./transition-failed-prewriter.ts');
 
     return transitionFailedPrewriter(args.slice(2));
