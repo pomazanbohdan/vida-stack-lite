@@ -1,5 +1,5 @@
 // oxlint-disable-next-line import/no-cycle -- HostStateError is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
-import { HostStateError } from '../orchestration/mastra-session-ledger.js';
+import { HostStateError, completedSourceJournalObservationMatches } from '../orchestration/mastra-session-ledger.js';
 // oxlint-disable-next-line import/no-cycle -- runtimeCodeContinuationProtectedWorkDigest is defined in qualified-runtime-code-continuation; the cycle mirrors the pre-existing host-state type-only edge (HostStateStore) already present at baseline through that module and mastra-session-ledger.
 import { runtimeCodeContinuationProtectedWorkDigest } from '../orchestration/qualified-runtime-code-continuation.js';
 import { canonicalJson, freezeJsonValue } from '../contracts/public-ingress.js';
@@ -68,9 +68,9 @@ import type { MastraLedgerItem, MastraSessionLedgerState } from '../orchestratio
  * trio - in B-E18m (below), then the parsed-archive null, archived
  * original_journal record and archived original_work validity gates (B-E18n,
  * below), then the main 12-conjunct gate (B-E18o, below), then the
- * duplicate-authority and missing-results gates (B-E18q, below); the
- * remainder - the writer-result loop with its predecessor-deletion side
- * effect - stays inline pending its own campaign row (B-E18p lane).
+ * duplicate-authority and missing-results gates (B-E18q, below), then the
+ * writer-result loop with its predecessor-deletion side effect (B-E18p,
+ * below); no remainder stays inline for this reader.
  */
 export type RepairWorkRow = { id: string; revision: number; payload: string; digest: string };
 
@@ -593,4 +593,51 @@ export function assertExpiredCorrectiveRecoveryWriterResultsPresent(remainingPre
     remainingPredecessorCount === 0,
     'expired corrective recovery is missing archived writer results',
   );
+}
+
+/**
+ * B-E18p verbatim migration of the writer-result loop (G9) of the host-state
+ * expired corrective recovery archive writer-result reader
+ * (#assertArchivedCorrectiveWriterResults, B-E18k inventory site 4): the
+ * per-item writer gate over the archived items - the writer reservation
+ * extraction with its missing-writer skip, the correction-generation
+ * comparison against the row index, the predecessor attempt deletion, the
+ * observation/request action identity comparison and the archived and
+ * current completed-source journal observation matches - in the same order
+ * under the single message 'expired corrective recovery archived writer
+ * result differs', thrown as the same HostStateError. The legacy host-state
+ * requireState and this module's requireRepairBoundaryState are the same
+ * check (throw HostStateError when the condition is false), so the error
+ * class, message and evaluation order are unchanged. The predecessor
+ * attempt Set is passed as an explicit parameter and mutated in place
+ * exactly as the legacy conjunction mutated the caller-owned Set:
+ * Set.prototype.delete mutates the receiver and returns its boolean result
+ * at the same short-circuit position of the same conjunction, so the
+ * caller's missing-results gate reads the same mutated Set (in-place
+ * mutation is the verbatim-equivalent form of the two options the B-E18p
+ * assignment weighed; returning delete results would re-shape the caller
+ * gate). The caller keeps the archived item construction, the
+ * duplicate-authority gate and the missing-results gate at their original
+ * positions. Consumer count: one call site.
+ */
+export function assertExpiredCorrectiveArchiveWriterResults(
+  items: readonly MastraLedgerItem[],
+  index: number,
+  predecessorIds: Set<string>,
+  archivedWork: WorkState,
+  work: WorkState,
+): void {
+  for (const item of items) {
+    const writer = item.host_reservation?.receipt.attempt;
+
+    if (!writer) continue;
+    requireRepairBoundaryState(
+      writer.correction_generation === index &&
+        predecessorIds.delete(writer.attempt_id) &&
+        item.observation?.action_id === item.request.action_id &&
+        completedSourceJournalObservationMatches(archivedWork, item) &&
+        completedSourceJournalObservationMatches(work, item),
+      'expired corrective recovery archived writer result differs',
+    );
+  }
 }

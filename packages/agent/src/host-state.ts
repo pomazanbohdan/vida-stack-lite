@@ -341,6 +341,7 @@ import {
   assertExpiredCorrectiveArchiveRecord,
   assertExpiredCorrectiveArchiveRowBinding,
   assertExpiredCorrectiveArchiveRowBytes,
+  assertExpiredCorrectiveArchiveWriterResults,
   assertExpiredCorrectiveArchivedJournalRecord,
   assertExpiredCorrectiveArchivedWorkValidity,
   assertExpiredCorrectiveRecoveryWriterResultsPresent,
@@ -21168,19 +21169,7 @@ export class HostStateStore {
       );
       const archivedItems = [...archivedJournal.completed.flatMap((wave) => wave.items), ...archivedJournal.items];
 
-      for (const item of archivedItems) {
-        const writer = item.host_reservation?.receipt.attempt;
-
-        if (!writer) continue;
-        requireState(
-          writer.correction_generation === index &&
-            predecessorIds.delete(writer.attempt_id) &&
-            item.observation?.action_id === item.request.action_id &&
-            completedSourceJournalObservationMatches(archivedWork, item) &&
-            completedSourceJournalObservationMatches(work, item),
-          'expired corrective recovery archived writer result differs',
-        );
-      }
+      assertExpiredCorrectiveArchiveWriterResults(archivedItems, index, predecessorIds, archivedWork, work);
     }
 
     assertExpiredCorrectiveRecoveryWriterResultsPresent(predecessorIds.size);
