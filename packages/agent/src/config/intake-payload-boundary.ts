@@ -1,7 +1,7 @@
 // oxlint-disable-next-line import/no-cycle -- HostStateError is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
 import { HostStateError } from '../orchestration/mastra-session-ledger.js';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-core.js';
-import type { WorkItemSelection } from './runtime-config.js';
+import { selectWorkflow, type AgentRuntimeConfig, type WorkItemSelection } from './runtime-config.js';
 import type { LifecycleState } from '../lifecycle/lifecycle-state.js';
 import { createHash } from 'node:crypto';
 
@@ -49,8 +49,8 @@ import { createHash } from 'node:crypto';
  *   intake path/bytes check (host-state, 'initial Source continuation
  *   retained intake path or bytes changed'); reference-only for this
  *   campaign family, not migrated by this lane.
- * - Site D (migrated here across B-E18aa, B-E18ab, B-E18ac, B-E18ad and
- *   B-E18ae): the configured-frontier repair original intake gates and
+ * - Site D (migrated here across B-E18aa, B-E18ab, B-E18ac, B-E18ad,
+ *   B-E18ae and B-E18af): the configured-frontier repair original intake gates and
  *   derivation of host-state #configuredFrontierRepairBinding - the
  *   length===1 uniqueness gate ('configured-frontier repair requires the
  *   original accepted intake') and the size/sha256 bytes gate
@@ -58,8 +58,10 @@ import { createHash } from 'node:crypto';
  *   the parsed-intake silent-null derivation (B-E18ae), the assertIntakeItem
  *   assertion helper's type gate ('configured-frontier repair original task
  *   or attribution differs', B-E18ab), the twelve-conjunction main gate
- *   under the same legacy message (B-E18ac) and the pure WorkItemSelection
- *   construction (B-E18ad), moved verbatim. The caller keeps the artifact
+ *   under the same legacy message (B-E18ac), the pure WorkItemSelection
+ *   construction (B-E18ad) and the workflow-match gate
+ *   ('configured-frontier repair original workflow differs', B-E18af),
+ *   moved verbatim. The caller keeps the artifact
  *   reference filter, the reference selection and the readBytes call inline
  *   per the assignments. Consumer count: one call site per gate.
  *
@@ -380,4 +382,31 @@ export function buildConfiguredFrontierRepairSelection(
     risk_flags: [...item.risk_flags],
     labels: [...item.labels],
   };
+}
+
+/**
+ * B-E18af verbatim migration of the site D workflow-match gate of host-state
+ * #configuredFrontierRepairBinding: the requireState conjunction
+ * selectWorkflow(config, selection).workflow_id ===
+ * original.binding.workflow_id && receipt.request.action.workflow_id ===
+ * original.binding.workflow_id moved verbatim in legacy operand order under
+ * the legacy message 'configured-frontier repair original workflow differs',
+ * thrown as the same HostStateError. The selectWorkflow call stays inside the
+ * gate condition so the evaluation order and short-circuit behavior are
+ * unchanged; the runtime config, the selection, the original binding workflow
+ * id and the request action workflow id are passed in as explicit parameters
+ * because the gate is their only consumer at this point. The caller keeps the
+ * selection construction call and the returned binding assembly at their
+ * original positions. Consumer count: one call site.
+ */
+export function assertConfiguredFrontierRepairOriginalWorkflow(
+  config: AgentRuntimeConfig,
+  selection: WorkItemSelection,
+  originalWorkflowId: string,
+  requestWorkflowId: string,
+): void {
+  requireIntakeBoundaryState(
+    selectWorkflow(config, selection).workflow_id === originalWorkflowId && requestWorkflowId === originalWorkflowId,
+    'configured-frontier repair original workflow differs',
+  );
 }

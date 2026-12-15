@@ -362,6 +362,7 @@ import {
   assertConfiguredFrontierRepairOriginalIntakeBytesUnchanged,
   assertConfiguredFrontierRepairOriginalIntakeItem,
   assertConfiguredFrontierRepairOriginalTaskOrAttribution,
+  assertConfiguredFrontierRepairOriginalWorkflow,
   assertSessionProducerOriginalIntakeUnchanged,
   assertSessionProducerSelectionMatchesOriginalAdmittedItem,
   assertUnpreparedRecoveryOriginalIntake,
@@ -15397,10 +15398,11 @@ export class HostStateStore {
 
     const selection = buildConfiguredFrontierRepairSelection(original, item);
 
-    requireState(
-      selectWorkflow(config, selection).workflow_id === original.binding.workflow_id &&
-        receipt.request.action.workflow_id === original.binding.workflow_id,
-      'configured-frontier repair original workflow differs',
+    assertConfiguredFrontierRepairOriginalWorkflow(
+      config,
+      selection,
+      original.binding.workflow_id,
+      receipt.request.action.workflow_id,
     );
 
     return {
