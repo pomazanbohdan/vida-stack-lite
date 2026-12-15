@@ -381,6 +381,7 @@ import {
   decodeStoppedSourceCaptureRetryRecord,
   decodeStoppedSourceCaptureStoredRow,
   deliveredWorkRepairRetainedReceiptMatchesBranch,
+  isFailedPrewriterRecoveryReceiptValue,
   parseRetiredSourceCaptureReceipt,
   sourceCaptureRecord,
   sourceCaptureRequestJson,
@@ -3285,18 +3286,6 @@ function assertDeliveredWorkContinuationReceipt(value: unknown): asserts value i
       Number.isSafeInteger(value.attempt) &&
       isPlainRecord(value.request),
     'delivered-work continuation history receipt checksum or identity differs',
-  );
-}
-
-function isFailedPrewriterRecoveryReceiptValue(value: unknown): value is FailedPrewriterRecoveryReceipt {
-  return (
-    isPlainRecord(value) &&
-    Object.keys(value).sort().join(',') ===
-      'accepted_result,created_at,journal_version,ledger_version,original,prior_journal,prior_journal_version,prior_ledger,prior_ledger_version,prior_work,prior_work_version,request,request_digest,rights_granted,runtime_acceptance,schema,successor_journal,successor_ledger,successor_work,work_version' &&
-    value.schema === 'FailedPrewriterRecoveryReceipt/v1' &&
-    value.rights_granted === false &&
-    value.accepted_result === false &&
-    value.runtime_acceptance === false
   );
 }
 

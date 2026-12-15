@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { coordinationComponentJson, coordinationLedgerJson } from '../contracts/envelopes.js';
 import { canonicalJsonAtDepth, canonicalJsonComponents, isPlainRecord } from '../contracts/canonical-json-core.js';
 import type { StoppedSourceCaptureReceiptRecord } from '../orchestration/final-assurance.js';
+import type { FailedPrewriterRecoveryReceipt } from '../orchestration/failed-prewriter-transition.js';
 
 /**
  * Typed boundary for the persisted receipt payloads decoded by host-state.ts
@@ -67,6 +68,26 @@ import type { StoppedSourceCaptureReceiptRecord } from '../orchestration/final-a
  * duplicate the shape authority field-for-field with no order-safe gain, so
  * the guards stay verbatim code mirrors (B-E18b action-row precedent). The
  * digest cross-checks are not JSON-Schema-expressible and stay code.
+ *
+ * B-E18h extraction record (residual raw-site inventory; this module is the
+ * existing receipts-family boundary created by B-E18d, so the row extends it
+ * instead of a parallel module):
+ *
+ * - Failed-prewriter recovery receipt shape gate: host-state
+ *   `isFailedPrewriterRecoveryReceiptValue` was a pure boolean type-guard
+ *   predicate (no throw, no message of its own) over the persisted
+ *   `agent_host_failed_prewriter_recovery` payload: exact sorted key set,
+ *   the FailedPrewriterRecoveryReceipt/v1 schema literal, and the three
+ *   false flags (rights_granted, accepted_result, runtime_acceptance). Its
+ *   three host-state consumers (`failedPrewriterHistoryRecords`,
+ *   `#readFailedPrewriterRecoveryReceipt` and the failed-prewriter archive
+ *   reader) each wrap it in their own requireState with a site-specific
+ *   message; the predicate moves verbatim so those wrappers, messages and
+ *   short-circuit order are unchanged. The shape has its type owner
+ *   (FailedPrewriterRecoveryReceipt in failed-prewriter-transition.ts, whose
+ *   private `isFailedPrewriterRecoveryReceipt` is the artifact-envelope
+ *   gate over the same key set); the persisted-row decode gate stays a
+ *   verbatim code mirror per the schema decision above.
  */
 
 function requireReceiptBoundaryState(condition: boolean, message: string): asserts condition {
@@ -270,5 +291,25 @@ export function assertRetiredSourceCaptureRetryDigest(
   requireReceiptBoundaryState(
     sourceCaptureRecord(record).digest === existingDigest && record.request_digest === requestDigest,
     'retired-source capture retry differs',
+  );
+}
+
+/**
+ * B-E18h verbatim migration of the host-state failed-prewriter recovery
+ * receipt shape gate: the same pure boolean type-guard predicate with the
+ * same exact sorted key set, schema literal and three false flags, moved so
+ * host-state and the boundary share one owner. The predicate throws nothing
+ * and carries no message of its own; each host-state consumer keeps its own
+ * requireState wrapper, message and short-circuit position unchanged.
+ */
+export function isFailedPrewriterRecoveryReceiptValue(value: unknown): value is FailedPrewriterRecoveryReceipt {
+  return (
+    isPlainRecord(value) &&
+    Object.keys(value).sort().join(',') ===
+      'accepted_result,created_at,journal_version,ledger_version,original,prior_journal,prior_journal_version,prior_ledger,prior_ledger_version,prior_work,prior_work_version,request,request_digest,rights_granted,runtime_acceptance,schema,successor_journal,successor_ledger,successor_work,work_version' &&
+    value.schema === 'FailedPrewriterRecoveryReceipt/v1' &&
+    value.rights_granted === false &&
+    value.accepted_result === false &&
+    value.runtime_acceptance === false
   );
 }
