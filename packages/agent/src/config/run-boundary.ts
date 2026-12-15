@@ -26,6 +26,7 @@ import type {
   StateVersion,
   WorkIdentity,
 } from '../host-state.js';
+import type { SafeRepositoryAccess } from './safe-repository-access.js';
 
 /** Legacy parseJsonUnknown: JSON.parse, then structuredJsonValue; parse failures propagate unchanged. */
 export function parseRunJsonUnknown(text: string): CanonicalJsonValue {
@@ -2149,4 +2150,50 @@ export function readRetiredSourceRequestBytes(root: string, requestPath: string)
   if (requestBytes.length > 1048576) throw Error('Retired-source request exceeds bound');
 
   return requestBytes;
+}
+
+/**
+ * Legacy bin inline retired-source candidate snapshot guards, extracted
+ * verbatim from the captureRetiredSource verifyCurrent closure in
+ * anti-slop campaign B-E20r (the B-E20q residual inventory): the candidate
+ * entry path escape/absolute/realpath identity guard, the candidate-byte
+ * read through the caller's safe repository access and the size/digest
+ * bound gates, in legacy check order. The helper keeps its byte-exact
+ * accept/reject behavior: the path gate rejects with 'Retired-source
+ * candidate path differs' and the bound gate with 'Retired-source
+ * candidate changed after attribution'; the fs and path dependencies reuse
+ * the module single owners (byte-identical to the legacy bin module
+ * imports), the evidence digest reuses the module retiredSourceDigest
+ * single owner (byte-identical to the legacy bin digest) and the
+ * candidate-byte read delegates to the caller-provided access with the
+ * legacy 'retired-source candidate' label. The guard shape follows the
+ * migrated evidence-file reader readRetiredSourceNativeEvidenceBytes
+ * (B-E20o) and request-path guards readRetiredSourceRequestBytes (B-E20q).
+ * The verifyCurrent closure assembly stays in bin/run.ts: it still drags
+ * the request/config re-check, the native-turn re-read and the
+ * artifact/effects comparison, so it does not reduce to pure delegation
+ * (the B-E20r residual inventory).
+ *
+ * Schema decision: schemas/ carries no retired-source candidate-entry
+ * shape schema, so the guards stay code-only per the B-E9/B-E4g/B-E11/
+ * B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror schema is authored.
+ */
+
+/** Legacy bin inline retired-source candidate guards verbatim: the entry path resolution, the escape/absolute/realpath identity guard, the candidate-byte read through the caller's access and the size/digest bound gates, in legacy check order. */
+export function verifyRetiredSourceCandidateEntries(
+  root: string,
+  entries: RetiredSourceCaptureRequest['candidateSnapshot']['entries'],
+  access: SafeRepositoryAccess,
+): void {
+  for (const entry of entries) {
+    const absolute = path.resolve(root, entry.path),
+      relative = path.relative(root, absolute);
+
+    if (relative.startsWith('..') || path.isAbsolute(relative) || realpathSync(absolute) !== absolute)
+      throw Error('Retired-source candidate path differs');
+    const bytes = access.readBytes(entry.path, 'retired-source candidate');
+
+    if (bytes.length !== entry.size || retiredSourceDigest(bytes) !== entry.sha256)
+      throw Error('Retired-source candidate changed after attribution');
+  }
 }

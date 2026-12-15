@@ -78,6 +78,7 @@ const {
   retiredSourceEffects,
   readRetiredSourceNativeEvidenceBytes,
   readRetiredSourceRequestBytes,
+  verifyRetiredSourceCandidateEntries,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -4701,7 +4702,6 @@ function readRetiredSourceNativeTurn(root: string, reference: unknown, expected:
 /** @param {string[]} args */
 async function captureRetiredSource(args: string[]) {
   const { readFileSync, realpathSync } = await import('node:fs');
-  const { createHash } = await import('node:crypto');
   const { loadRuntimeConfig, runtimeConfigDigest } = await import('../src/config/runtime-config.ts');
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
   const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts');
@@ -4815,17 +4815,7 @@ async function captureRetiredSource(args: string[]) {
       )
         throw Error('Retired-source native turn evidence changed');
 
-      for (const entry of operation.candidateSnapshot.entries) {
-        const absolute = path.resolve(root, entry.path),
-          relative = path.relative(root, absolute);
-
-        if (relative.startsWith('..') || path.isAbsolute(relative) || realpathSync(absolute) !== absolute)
-          throw Error('Retired-source candidate path differs');
-        const bytes = access.readBytes(entry.path, 'retired-source candidate');
-
-        if (bytes.length !== entry.size || createHash('sha256').update(bytes).digest('hex') !== entry.sha256)
-          throw Error('Retired-source candidate changed after attribution');
-      }
+      verifyRetiredSourceCandidateEntries(root, operation.candidateSnapshot.entries, access);
     };
 
   verifyCurrent();
