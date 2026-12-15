@@ -6,18 +6,17 @@ import { checkManifest, readPin } from './bun.ts';
 import {
   assertCommittedReleaseAncestry,
   parseReleaseState,
-  parseReleaseVersion,
   readReleaseBytes,
   releaseDirectory,
   releaseDigest,
   releaseJSON,
   releasePath,
   releaseSourceBinding,
-  requireRelease,
   saveReleaseState,
   withCommittedReleaseSource,
   withReleaseAdmission,
 } from './local-release-artifacts.ts';
+import { parseReleaseVersion, requireRelease } from '../src/config/local-release-artifacts-boundary.ts';
 import {
   assertReconcileOptionKeys,
   reconcileAllowedOptions,

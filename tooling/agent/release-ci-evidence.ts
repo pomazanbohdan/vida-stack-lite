@@ -35,7 +35,6 @@ import {
   decodeReleaseStateBytes,
   saveReleaseState as saveReceipt,
   releaseSourceBinding,
-  parseReleaseVersion,
   releaseIdPattern,
   assertCommittedReleaseAncestry,
   materializeCommittedReleaseSource,
@@ -43,6 +42,7 @@ import {
   withReleaseAdmission,
   type BoundCommittedReleaseSource,
 } from '../../packages/agent/bin/local-release-artifacts.ts';
+import { parseReleaseVersion } from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
 import {
   readNativeRetargetCandidate,
   recheckNativeRetargetCandidate,

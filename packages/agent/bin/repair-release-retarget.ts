@@ -18,12 +18,9 @@ import { extractArchive } from '@openclaw/fs-safe/archive';
 import {
   releaseDigest as sha,
   releaseJSON as json,
-  requireRelease as require,
-  releaseRelative,
   releasePath,
   releaseDirectory,
   releaseIdPattern,
-  parseReleaseVersion,
   releaseState,
   decodeReleaseStateBytes,
   captureReleaseEntry,
@@ -39,6 +36,11 @@ import {
   type CommittedReleaseEvidence,
   type InstallBasis,
 } from './local-release-artifacts.ts';
+import {
+  requireRelease as require,
+  releaseRelative,
+  parseReleaseVersion,
+} from '../src/config/local-release-artifacts-boundary.ts';
 
 type FileIdentity = readonly [number, number, number, number, number];
 

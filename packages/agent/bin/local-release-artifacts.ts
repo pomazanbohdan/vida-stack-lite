@@ -28,6 +28,13 @@ import {
   withWorkspaceDatabaseClose,
   withWorkspaceDatabaseCloseAsync,
 } from '../src/config/workspace-database-raw.js';
+import {
+  finiteReleaseIdentityNumber,
+  isUnknownArray,
+  parseReleaseVersion,
+  releaseRelative,
+  requireRelease,
+} from '../src/config/local-release-artifacts-boundary.ts';
 
 type ReleaseStatus =
   | 'awaiting_assurance'
@@ -38,8 +45,6 @@ type ReleaseStatus =
   | 'installing'
   | 'successful'
   | 'failed';
-
-type ReleaseAssertion = (value: unknown, message: string) => asserts value;
 
 export type InstallBasis =
   | {
@@ -137,26 +142,7 @@ export const releaseJSON = (value: unknown): string => JSON.stringify(value, nul
 export const releaseDigest = (bytes: Parameters<ReturnType<typeof createHash>['update']>[0]): string =>
   createHash('sha256').update(bytes).digest('hex');
 
-export function parseReleaseVersion(value: unknown): { major: number; minor: number; patch: number } | null {
-  const match = typeof value === 'string' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(value);
-
-  if (!match) return null;
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  const patch = Number(match[3]);
-
-  return [major, minor, patch].every(Number.isSafeInteger) ? { major, minor, patch } : null;
-}
-
-export const requireRelease: ReleaseAssertion = (value, message) => {
-  if (!value) throw Error('Local release: ' + message);
-};
-
 export const releaseRootDefault = fileURLToPath(new URL('../../../', import.meta.url));
-
-function isUnknownArray(value: unknown): value is unknown[] {
-  return Array.isArray(value);
-}
 
 /** Data-only projection; it grants no release or installation authority.
  */
@@ -196,12 +182,6 @@ function sameReleaseFileImage(left: Stats, right: Stats | undefined): boolean {
     right.nlink === 1 &&
     right.isFile()
   );
-}
-
-function finiteReleaseIdentityNumber(value: unknown): number {
-  requireRelease(typeof value === 'number' && Number.isFinite(value), 'release file identity number invalid');
-
-  return value;
 }
 
 export function parseReleaseFileIdentity(value: unknown): SourceIdentity {
@@ -316,30 +296,6 @@ function readReleaseFileBytes(
     closeSync,
     'Release byte read and descriptor close both failed',
   );
-}
-
-export function releaseRelative(value: unknown): string {
-  requireRelease(
-    typeof value === 'string' &&
-      value.length > 0 &&
-      value.length <= 1024 &&
-      !/[\\\p{Cc}]/u.test(value) &&
-      !value.startsWith('/') &&
-      value
-        .split('/')
-        .every(
-          (part) =>
-            part &&
-            part !== '.' &&
-            part !== '..' &&
-            !/[<>:"|?*]/.test(part) &&
-            !/[. ]$/.test(part) &&
-            !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part),
-        ),
-    'invalid relative path',
-  );
-
-  return value;
 }
 
 /**

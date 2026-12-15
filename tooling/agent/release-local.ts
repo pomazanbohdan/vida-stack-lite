@@ -13,10 +13,8 @@ import {
   selectedTarball,
   packedDistribution,
   assertReleaseRetargetSettled,
-  parseReleaseVersion,
   parseReleasePackMetadata,
   releasePath,
-  releaseRelative,
   readReleaseBytes,
   readUniquePublicationQualification,
   isPreparedReleaseSourceStatus,
@@ -24,6 +22,10 @@ import {
   assertCommittedReleaseAncestry,
   type CommittedReleaseEvidence,
 } from '../../packages/agent/bin/local-release-artifacts.ts';
+import {
+  parseReleaseVersion,
+  releaseRelative,
+} from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
 export {
   withReleaseAdmission,
   selectedTarball,
