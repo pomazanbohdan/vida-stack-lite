@@ -336,6 +336,7 @@ import {
   assertCorrectiveRecoveryArchiveIntegrity,
   assertCorrectiveRecoveryOriginalJournal,
   assertExpiredCorrectiveArchiveInventory,
+  assertExpiredCorrectiveArchiveMainConjunction,
   assertExpiredCorrectiveArchiveRecord,
   assertExpiredCorrectiveArchiveRowBinding,
   assertExpiredCorrectiveArchiveRowBytes,
@@ -21149,22 +21150,22 @@ export class HostStateStore {
       const archivedWork = archivedWorkValue;
       const archivedJournal = parseMastraSessionLedgerState(originalJournalValue.state);
       validateWorkSessionRunBinding(archivedWork, archivedJournal);
-      requireState(
-        archive.schema === 'CorrectiveExecutionRecovery/v1' &&
-          archive.work_id === workId &&
-          archive.attempt === attempt &&
-          archive.generation === row.generation &&
-          archivedJournal.workspace_id === this.#workspaceId &&
-          archivedJournal.work_id === workId &&
-          archivedJournal.attempt === attempt &&
-          archivedWork.execution.run_id === work.execution.run_id &&
-          runtimeCodeContinuationProtectedWorkDigest(archivedWork) === protectedWorkDigest &&
-          archivedWork.lifecycle.assurance.correction_count === index &&
-          canonicalJsonDigest(archivedJournal) === recordField(originalJournalValue.version, 'digest') &&
-          (row.generation < authority.correction_generation ||
-            (sameJson(originalJournalValue.version, authority.journal_version) &&
-              sameJson(version(archivedWork), authority.work_version))),
-        'expired corrective recovery archived work or Journal differs',
+      assertExpiredCorrectiveArchiveMainConjunction(
+        archive,
+        row.generation,
+        workId,
+        attempt,
+        this.#workspaceId,
+        archivedJournal,
+        archivedWork,
+        work.execution.run_id,
+        protectedWorkDigest,
+        index,
+        originalJournalValue.version,
+        authority.correction_generation,
+        authority.journal_version,
+        authority.work_version,
+        version(archivedWork),
       );
       const archivedItems = [...archivedJournal.completed.flatMap((wave) => wave.items), ...archivedJournal.items];
 

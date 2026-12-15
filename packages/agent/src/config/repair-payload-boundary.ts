@@ -1,5 +1,7 @@
 // oxlint-disable-next-line import/no-cycle -- HostStateError is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
 import { HostStateError } from '../orchestration/mastra-session-ledger.js';
+// oxlint-disable-next-line import/no-cycle -- runtimeCodeContinuationProtectedWorkDigest is defined in qualified-runtime-code-continuation; the cycle mirrors the pre-existing host-state type-only edge (HostStateStore) already present at baseline through that module and mastra-session-ledger.
+import { runtimeCodeContinuationProtectedWorkDigest } from '../orchestration/qualified-runtime-code-continuation.js';
 import { canonicalJson, freezeJsonValue } from '../contracts/public-ingress.js';
 import { canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-core.js';
 import { createHash } from 'node:crypto';
@@ -7,9 +9,9 @@ import { requireSafeRepositoryAccess } from './safe-repository-access.js';
 import { parseMastraSessionLedgerState } from '../orchestration/mastra-session-ledger-codec.js';
 import { isRecord as isObjectRecord } from '../contracts/forward-controller-values.js';
 import { validateWorkState } from '../contracts/work-state-schema.js';
-import type { WorkState } from '../host-state-types.js';
+import type { StateVersion, WorkState } from '../host-state-types.js';
 import type { LifecycleArtifactReference } from '../lifecycle/lifecycle-state.js';
-import type { MastraLedgerItem } from '../orchestration/mastra-session-ledger.js';
+import type { MastraLedgerItem, MastraSessionLedgerState } from '../orchestration/mastra-session-ledger.js';
 
 /**
  * Typed boundary for repair Work row decoding (anti-slop campaign B-E18c-retry,
@@ -65,9 +67,9 @@ import type { MastraLedgerItem } from '../orchestration/mastra-session-ledger.js
  * 4) migrated its first cohesive part - the inventory/binding/bytes gate
  * trio - in B-E18m (below), then the parsed-archive null, archived
  * original_journal record and archived original_work validity gates (B-E18n,
- * below); the remainder - the main conjunction, the writer-result loop with
- * its predecessor-deletion side effect and the missing-results gate - stays
- * inline pending its own campaign row.
+ * below), then the main 12-conjunct gate (B-E18o, below); the remainder -
+ * the writer-result loop with its predecessor-deletion side effect and the
+ * missing-results gate - stays inline pending its own campaign row.
  */
 export type RepairWorkRow = { id: string; revision: number; payload: string; digest: string };
 
@@ -475,4 +477,72 @@ export function assertExpiredCorrectiveArchivedJournalRecord(
  */
 export function assertExpiredCorrectiveArchivedWorkValidity(value: unknown): asserts value is WorkState {
   requireRepairBoundaryState(validateWorkState(value), 'expired corrective recovery archived work is invalid');
+}
+
+/**
+ * B-E18o verbatim migration of the main 12-conjunct gate (G8) of the
+ * host-state expired corrective recovery archive writer-result reader
+ * (#assertArchivedCorrectiveWriterResults, B-E18k inventory site 4): the
+ * archive schema literal, the work_id/attempt identity comparisons against
+ * the caller inputs, the stored generation comparison against the row
+ * generation, the archived journal workspace_id/work_id/attempt comparisons
+ * against the workspace and caller inputs, the archived work run_id
+ * comparison against the caller run, the protected work digest comparison,
+ * the correction_count comparison against the row index, the canonical
+ * archived journal digest comparison against the archived original_journal
+ * version digest, and the generation/authority fallback pair - in the same
+ * order under the single message 'expired corrective recovery archived work
+ * or Journal differs', thrown as the same HostStateError. The legacy
+ * host-state requireState and this module's requireRepairBoundaryState are
+ * the same check (throw HostStateError when the condition is false), so the
+ * error class, message and evaluation order are unchanged. Method-level and
+ * caller-level values arrive as explicit parameters following the B-E18m
+ * scalar precedent: there the two length/size reads became scalars because
+ * they were pure property reads, so the short-circuit position is
+ * unobservable; here version(archivedWork) - a pure host-state helper call
+ * over the validated archived work - is likewise computed at the call site
+ * and passed as archivedWorkVersion for the same reason. The recordField
+ * (B-E18l) and sameJson (B-E18m) mirrors and the exported pure
+ * runtimeCodeContinuationProtectedWorkDigest import keep the conjunction
+ * verbatim; host-state keeps its own helpers for its remaining callers. The
+ * caller keeps the archive record build, the original_journal field read,
+ * the ledger parse, the work-session binding validation and the remaining
+ * gates at their original positions around this gate. Consumer count: one
+ * call site.
+ */
+export function assertExpiredCorrectiveArchiveMainConjunction(
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the archive record stays the unknown-valued record shape the legacy conjunction read field by field (B-E18o byte-exact scope).
+  archive: Readonly<Record<string, unknown>>,
+  generation: number,
+  workId: string,
+  attempt: number,
+  workspaceId: string,
+  archivedJournal: MastraSessionLedgerState,
+  archivedWork: WorkState,
+  runId: string | null,
+  protectedWorkDigest: string,
+  index: number,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim legacy contract: the archived original_journal version value stays unknown at this boundary exactly as the legacy recordField operand was (B-E18o byte-exact scope).
+  originalJournalVersion: unknown,
+  correctionGeneration: number,
+  journalVersion: StateVersion,
+  workVersion: StateVersion,
+  archivedWorkVersion: StateVersion | null,
+): void {
+  requireRepairBoundaryState(
+    archive.schema === 'CorrectiveExecutionRecovery/v1' &&
+      archive.work_id === workId &&
+      archive.attempt === attempt &&
+      archive.generation === generation &&
+      archivedJournal.workspace_id === workspaceId &&
+      archivedJournal.work_id === workId &&
+      archivedJournal.attempt === attempt &&
+      archivedWork.execution.run_id === runId &&
+      runtimeCodeContinuationProtectedWorkDigest(archivedWork) === protectedWorkDigest &&
+      archivedWork.lifecycle.assurance.correction_count === index &&
+      canonicalJsonDigest(archivedJournal) === recordField(originalJournalVersion, 'digest') &&
+      (generation < correctionGeneration ||
+        (sameJson(originalJournalVersion, journalVersion) && sameJson(archivedWorkVersion, workVersion))),
+    'expired corrective recovery archived work or Journal differs',
+  );
 }
