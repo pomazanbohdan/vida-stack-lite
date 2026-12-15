@@ -16,15 +16,15 @@ import type { ProjectContext } from '../config/project-context.js';
 import type { ProjectAuthorizationResult } from '../authorization/cedar-boundary.js';
 import type { WorkflowEvaluation } from '../governance/policy-workflow.js';
 import type { WorkflowHostCapability } from '../governance/edictum-boundary.js';
-import { HostStateStore } from '../host-state.js';
+import type { CanonicalHostSourceWriteApproval, HostStateStore } from '../host-state.js';
 import type {
-  CanonicalHostSourceWriteApproval,
   HostStateSnapshot,
   StateVersion,
   WorkIdentity,
   WorkflowAttemptApprovalRequest,
   WorkState,
-} from '../host-state.js';
+} from '../host-state-types.js';
+import { isRegisteredHostStateStore } from '../research-journal-contract.js';
 import {
   createRuntimeKernelSourcePreflightPolicySession,
   type RuntimeKernelSourcePreflightPolicySession,
@@ -277,7 +277,7 @@ function attachObservedImplementationPolicyPreparation(input: {
       /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(input.workId) &&
       Number.isSafeInteger(input.attempt) &&
       input.attempt > 0 &&
-      HostStateStore.isHostStateStore(input.hostState),
+      isRegisteredHostStateStore(input.hostState),
     'prewriter attachment input is invalid',
   );
   const journal = input.journal;
@@ -884,7 +884,7 @@ export function attachObservedSourcePreparation(input: {
       /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(input.workId) &&
       Number.isSafeInteger(input.attempt) &&
       input.attempt > 0 &&
-      HostStateStore.isHostStateStore(input.hostState),
+      isRegisteredHostStateStore(input.hostState),
     'prewriter attachment input is invalid',
   );
   const workspace = input.hostState.readWorkspaceSnapshot();
