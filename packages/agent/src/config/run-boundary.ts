@@ -3159,6 +3159,30 @@ export function readonlyReleaseOriginalOwnerDiffers(
   return ownerThreadId !== requestedThreadId && requestedThreadId !== undefined;
 }
 
+/**
+ * Legacy bin historical-release original-owner comparison verbatim, extracted
+ * from the historical-release owner check in releaseHistoricalOwner in
+ * anti-slop campaign B-E20bj (the B-E20bi inventory sibling): the comparison
+ * of the admitted intake's native-session handle against the launcher's
+ * expected native-session handle - drift exists when the two handles differ.
+ * The comparison is pure validation: it introduces no message, no throw and
+ * no ordering risk, and the bin call site keeps its 'Historical release
+ * original owner differs' throw beside the migrated call. Both operand
+ * derivations - the readAdmittedSessionIntake intake read and the
+ * --native-session-handle argv requireOption derivation - stay in bin/run.ts
+ * (bin-local) and enter as parameters.
+ *
+ * Schema decision: schemas/ carries no historical-release binding schema and
+ * the comparison stamps no schema label, so the comparison stays code-only
+ * per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no
+ * mirror schema is authored.
+ */
+
+/** Legacy bin historical-release original-owner comparison verbatim: the admitted-intake-handle-vs-expected-handle drift check behind the 'Historical release original owner differs' throw. */
+export function historicalReleaseOriginalOwnerDiffers(intakeHandle: string, expectedHandle: string): boolean {
+  return intakeHandle !== expectedHandle;
+}
+
 /** The legacy bin completed-readonly release exclusive-create plan file write verbatim: the caller-serialized plan record written to the readonly-release plan path under the wx exclusive-create flag. */
 export function writeCompletedReadonlyReleasePlan(planPath: string, planJson: string): void {
   writeFileSync(planPath, planJson, { flag: 'wx' });

@@ -124,6 +124,7 @@ const {
   isReadonlyReleasePlan: boundaryIsReadonlyReleasePlan,
   readonlyReleaseThreadId: boundaryReadonlyReleaseThreadId,
   readonlyReleaseOriginalOwnerDiffers,
+  historicalReleaseOriginalOwnerDiffers,
   writeDurableFile,
   projectInterruptedSourceOwnerReleasedResult,
   projectUnpreparedWorkReleaseResult,
@@ -5821,7 +5822,8 @@ async function releaseHistoricalOwner(
     const store = createCliHostStateStore(db, original.journal.state.workspace_id),
       intake = readAdmittedSessionIntake(root, store, base.identity);
 
-    if (intake.native_session_handle !== nativeSessionHandle) throw Error('Historical release original owner differs');
+    if (historicalReleaseOriginalOwnerDiffers(intake.native_session_handle, nativeSessionHandle))
+      throw Error('Historical release original owner differs');
 
     const pending = [
       ...original.journal.state.items,
