@@ -55,6 +55,11 @@ export function isBigIntValue(value: unknown): value is bigint {
   return typeof value === 'bigint';
 }
 
+/** Array-of-strings check moved verbatim from mastra-session-ledger (SCC segment 2). */
+export function isStringArrayValue(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((item: unknown) => isStringValue(item));
+}
+
 /** Representation check: typeof value === 'symbol', semantics preserved exactly. */
 export function isSymbolValue(value: unknown): value is symbol {
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- primitive body (see header).

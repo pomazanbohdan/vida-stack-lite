@@ -515,6 +515,9 @@
     "src/contracts/forward-controller-values.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
+    "src/contracts/predicate-primitives.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
+      "count": 1
+    },
     "src/contracts/public-ingress.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 4
     },
@@ -810,7 +813,7 @@
       "count": 3
     },
     "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
-      "count": 3
+      "count": 2
     },
     "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unknown-parameters)|4a64cd0c6505": {
       "count": 5

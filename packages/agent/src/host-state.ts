@@ -316,12 +316,12 @@ import {
   checkedMaintenanceBinding,
   checkedMaintenanceFence,
   maintenanceIdPattern,
-  isStringArray,
   MastraSessionLedger,
   mastraLedgerStatus,
   isRegisteredHostStateStore,
   registerHostStateStoreInstance,
 } from './orchestration/mastra-session-ledger.js';
+import { isStringArrayValue as isStringArray } from './contracts/predicate-primitives.js';
 import { hashPattern } from './orchestration/host-state-error.js';
 import {
   completedSourceJournalObservationMatches,

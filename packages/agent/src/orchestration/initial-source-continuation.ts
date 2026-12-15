@@ -19,7 +19,6 @@ import { type SessionBridgeSnapshot } from './mastra-session-bridge.js';
 import { compareScopedSourceSnapshots, type ScopedSourceSnapshot } from './scoped-source-snapshot.js';
 import { sessionActionsForWave } from './session-handoff.js';
 import {
-  digestPattern,
   isInitialSourceContinuationReceipt,
   isInitialSourceContinuationRequest,
   receiptByteLimit,
@@ -29,6 +28,7 @@ import {
   type InitialSourceContinuationReceipt,
   type InitialSourceContinuationRequest,
 } from './mastra-session-ledger.js';
+import { hashPattern as digestPattern } from './host-state-error.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
 
 export { validateInitialSourceContinuationReceipt } from './mastra-session-ledger.js';

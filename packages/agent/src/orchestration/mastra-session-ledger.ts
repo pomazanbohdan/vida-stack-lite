@@ -90,8 +90,12 @@ import type {
 import type { DeliveredContinuationProof, DeliveredWorkContinuationAction } from './delivered-work-continuation.js';
 import type { CorrectiveAuthorityLineage } from './historical-corrective-rebind.js';
 import type { SessionBridgeSnapshot } from './mastra-session-bridge.js';
-import { HostStateError, hashPattern } from './host-state-error.js';
-import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { HostStateError, hashPattern, hashPattern as digestPattern } from './host-state-error.js';
+import {
+  isNumberValue,
+  isStringArrayValue as isStringArray,
+  isStringValue,
+} from '../contracts/predicate-primitives.js';
 
 // Host-state brand registry: definitions moved verbatim to research-journal-contract
 // (B-D16-retry) so the moved research validator cluster can brand-check stores without a
@@ -745,10 +749,6 @@ function assertMaintenanceStateIntegrity(
   );
 }
 
-export function isStringArray(value: unknown): value is readonly string[] {
-  return Array.isArray(value) && value.every((item: unknown) => isStringValue(item));
-}
-
 function requireFence(condition: boolean, message: string): asserts condition {
   if (!condition) throw new HostStateError(message);
 }
@@ -1065,7 +1065,6 @@ export interface DeliveredWorkContinuationReceipt {
   readonly status: 'action_ready';
 }
 
-export const digestPattern = /^[a-f0-9]{64}$/;
 export const receiptByteLimit = 64 * 1024 * 1024;
 
 /** Preserve each retained component's domain bounds and actual envelope depth. */
