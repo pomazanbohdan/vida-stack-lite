@@ -316,7 +316,7 @@
       "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 41
+      "count": 37
     },
     "no-unused-vars": {
       "count": 1

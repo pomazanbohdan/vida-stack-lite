@@ -214,7 +214,7 @@ function nodeErrorCode(error: unknown): string | undefined {
     : undefined;
 }
 
-/** @param {string} file @param {string} schema @returns {Record<string, unknown>} */
+/** @param {string} file @param {string} schema @returns {Record<string, CanonicalJsonValue>} */
 function readControllerRecord(file: string, schema: string) {
   const bytes = regularFile(file);
   /** @type {unknown} */
@@ -231,12 +231,12 @@ function readControllerRecord(file: string, schema: string) {
   return value;
 }
 
-/** @param {Buffer} bytes @param {unknown} value @param {string} schema @returns {asserts value is Record<string, unknown>} */
+/** @param {Buffer} bytes @param {unknown} value @param {string} schema @returns {asserts value is Record<string, CanonicalJsonValue>} */
 function assertControllerRecord(
   bytes: Buffer,
   value: unknown,
   schema: string,
-): asserts value is Record<string, unknown> {
+): asserts value is Record<string, CanonicalJsonValue> {
   if (!isRecord(value) || value.schema !== schema || !bytes.equals(Buffer.from(controllerJson(value))))
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Cutover authority has an invalid shape or encoding.');
 }
@@ -299,18 +299,21 @@ function isUnknownArray(value: unknown): value is unknown[] {
  * @param {unknown} value
  * @param {readonly K[]} keys
  * @param {readonly S[]} stringFields
- * @returns {value is Record<K, unknown> & Record<S, string>}
+ * @returns {value is Record<K, CanonicalJsonValue> & Record<S, string>}
  */
 function exactStringFields<K extends string, S extends K>(
   value: unknown,
   keys: readonly K[],
   stringFields: readonly S[],
-): value is Record<K, unknown> & Record<S, string> {
+): value is Record<K, CanonicalJsonValue> & Record<S, string> {
   return exactKeys(value, keys) && stringFields.every((key) => isStringValue(value[key]));
 }
 
-/** @param {Record<string, unknown>} parentLock @param {Record<string, unknown>} parent @returns {boolean} */
-function isRepairParentLockBound(parentLock: Record<string, unknown>, parent: Record<string, unknown>): boolean {
+/** @param {Record<string, CanonicalJsonValue>} parentLock @param {Record<string, CanonicalJsonValue>} parent @returns {boolean} */
+function isRepairParentLockBound(
+  parentLock: Record<string, CanonicalJsonValue>,
+  parent: Record<string, CanonicalJsonValue>,
+): boolean {
   return (
     isRecord(parentLock.archive_manifest) &&
     parentLock.archive_manifest.manifest_sha256 === parent.archive_manifest_sha256 &&
