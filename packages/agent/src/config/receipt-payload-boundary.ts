@@ -1,11 +1,15 @@
-// oxlint-disable-next-line import/no-cycle -- HostStateError is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
-import { HostStateError } from '../orchestration/mastra-session-ledger.js';
+// oxlint-disable-next-line import/no-cycle -- HostStateError and hashPattern are defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
+import { HostStateError, hashPattern } from '../orchestration/mastra-session-ledger.js';
 import { createHash } from 'node:crypto';
 import { coordinationComponentJson, coordinationLedgerJson } from '../contracts/envelopes.js';
 import { canonicalJsonAtDepth, canonicalJsonComponents, isPlainRecord } from '../contracts/canonical-json-core.js';
 import type { StoppedSourceCaptureReceiptRecord } from '../orchestration/final-assurance.js';
 import type { FailedPrewriterRecoveryReceipt } from '../orchestration/failed-prewriter-transition.js';
-import type { DeliveredWorkContinuationReceipt } from '../orchestration/mastra-session-ledger.js';
+import type {
+  DeliveredWorkContinuationReceipt,
+  HistoricalTerminalSynthesisCaptureReceipt,
+} from '../orchestration/mastra-session-ledger.js';
+import type { StateVersion } from '../host-state-types.js';
 
 /**
  * Typed boundary for the persisted receipt payloads decoded by host-state.ts
@@ -109,6 +113,36 @@ import type { DeliveredWorkContinuationReceipt } from '../orchestration/mastra-s
  *   (DeliveredWorkContinuationReceipt in mastra-session-ledger.ts); the
  *   persisted-row gate stays a verbatim code mirror per the schema decision
  *   above.
+ *
+ * B-E18j extraction record (historical terminal synthesis custody receipt
+ * assert cluster; the ranked receipt-domain residual of the B-E18h
+ * inventory):
+ *
+ * - Historical terminal synthesis custody receipt shape gate: host-state
+ *   `assertHistoricalTerminalSynthesisCaptureReceipt` was the owner-named
+ *   assert over the persisted
+ *   `agent_host_historical_terminal_synthesis_capture` payload: a
+ *   requireState conjunction of isPlainRecord, the
+ *   HistoricalTerminalSynthesisCustodyReceipt/v1 schema literal, the
+ *   request-digest, identity, attempt, action-id and issue-id field gates,
+ *   the fixed known-terminal-unaccepted and unfinished status literals,
+ *   the body base64/sha256/byte-length gates, the provenance record gate,
+ *   three validGateVersion checks (work_version, ledger_version,
+ *   journal_version) and the three false flags, under the single message
+ *   'historical synthesis custody receipt differs'. The two host-state
+ *   call sites (the capture retry existing-row branch and
+ *   readHistoricalTerminalSynthesisCapture) keep their positions and
+ *   arguments; the conjunction moves verbatim in the same order under the
+ *   same message. The legacy host-state requireState and this module's
+ *   requireReceiptBoundaryState are the same check (throw HostStateError
+ *   when the condition is false), so the error class, message and
+ *   evaluation order are unchanged. The assert pulls validGateVersion,
+ *   which host-state keeps for its remaining callers and which is mirrored
+ *   here verbatim together with its isKeyedObject helper; hashPattern is
+ *   imported from its mastra-session-ledger owner instead of copied. The
+ *   shape has its type owner (HistoricalTerminalSynthesisCaptureReceipt
+ *   in mastra-session-ledger.ts); the persisted-row gate stays a verbatim
+ *   code mirror per the schema decision above.
  */
 
 function requireReceiptBoundaryState(condition: boolean, message: string): asserts condition {
@@ -355,6 +389,71 @@ export function assertDeliveredWorkContinuationReceipt(
       Number.isSafeInteger(value.attempt) &&
       isPlainRecord(value.request),
     'delivered-work continuation history receipt checksum or identity differs',
+  );
+  // oxlint-enable anti-slop/no-runtime-typeof
+}
+
+// oxlint-disable anti-slop/no-runtime-typeof -- verbatim owner-named gate helpers migrated byte-exact from host-state (B-E18j): isKeyedObject keeps the same null/object condition, and validGateVersion keeps the same two-key, safe-integer positive revision and hashPattern 64-hex digest conditions in the same order.
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the isKeyedObject mirror keeps the host-state Record<string, unknown> predicate signature byte-exact (B-E18j).
+function isKeyedObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object';
+}
+
+function validGateVersion(value: unknown): value is StateVersion {
+  if (!isKeyedObject(value) || Object.keys(value).length !== 2) return false;
+  const revision: unknown = value.revision;
+  const digest: unknown = value.digest;
+
+  return (
+    typeof revision === 'number' &&
+    Number.isSafeInteger(revision) &&
+    revision > 0 &&
+    typeof digest === 'string' &&
+    hashPattern.test(digest)
+  );
+}
+// oxlint-enable anti-slop/no-runtime-typeof
+
+/**
+ * B-E18j verbatim migration of the host-state historical terminal synthesis
+ * custody receipt shape gate: the same conditions in the same order under
+ * the same single message, thrown as the same HostStateError. The legacy
+ * host-state requireState and this module's requireReceiptBoundaryState are
+ * the same check (throw HostStateError when the condition is false), so the
+ * error class, message and evaluation order are unchanged. The two
+ * host-state call sites (the capture retry existing-row branch and
+ * readHistoricalTerminalSynthesisCapture) keep their positions and
+ * arguments. The validGateVersion mirror above keeps the work/ledger/
+ * journal version gates byte-exact alongside host-state's remaining
+ * callers.
+ */
+export function assertHistoricalTerminalSynthesisCaptureReceipt(
+  value: unknown,
+): asserts value is HistoricalTerminalSynthesisCaptureReceipt {
+  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim owner-named shape guard migrated byte-exact from host-state (B-E18j): the same isPlainRecord/typeof conditions in the same order, one message.
+  requireReceiptBoundaryState(
+    isPlainRecord(value) &&
+      value.schema === 'HistoricalTerminalSynthesisCustodyReceipt/v1' &&
+      typeof value.request_digest === 'string' &&
+      isPlainRecord(value.request) &&
+      isPlainRecord(value.identity) &&
+      typeof value.identity.work_id === 'string' &&
+      typeof value.attempt === 'number' &&
+      typeof value.action_id === 'string' &&
+      typeof value.issue_id === 'string' &&
+      value.terminal_status === 'known_terminal_unaccepted' &&
+      value.task_status === 'unfinished' &&
+      typeof value.body_base64 === 'string' &&
+      typeof value.body_sha256 === 'string' &&
+      typeof value.body_byte_length === 'number' &&
+      isPlainRecord(value.provenance) &&
+      validGateVersion(value.work_version) &&
+      validGateVersion(value.ledger_version) &&
+      validGateVersion(value.journal_version) &&
+      value.rights_granted === false &&
+      value.accepted_result === false &&
+      value.runtime_acceptance === false,
+    'historical synthesis custody receipt differs',
   );
   // oxlint-enable anti-slop/no-runtime-typeof
 }

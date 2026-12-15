@@ -378,6 +378,7 @@ import {
 // oxlint-disable import/no-cycle -- cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline; the boundary re-throws the identical HostStateError class, which must keep its class identity for byte-exact error behavior.
 import {
   assertDeliveredWorkContinuationReceipt,
+  assertHistoricalTerminalSynthesisCaptureReceipt,
   assertRetiredSourceCaptureRetryDigest,
   decodeStoppedSourceCaptureRetryRecord,
   decodeStoppedSourceCaptureStoredRow,
@@ -1378,35 +1379,6 @@ function parseSessionBridgeSnapshotValue(value: unknown): SessionBridgeSnapshot 
     requests: requests.map((request: unknown) => parseSessionBridgeRequest(request)),
     observations: observations.map((observation: unknown) => parseSessionBridgeObservation(observation)),
   };
-}
-
-function assertHistoricalTerminalSynthesisCaptureReceipt(
-  value: unknown,
-): asserts value is HistoricalTerminalSynthesisCaptureReceipt {
-  requireState(
-    isPlainRecord(value) &&
-      value.schema === 'HistoricalTerminalSynthesisCustodyReceipt/v1' &&
-      typeof value.request_digest === 'string' &&
-      isPlainRecord(value.request) &&
-      isPlainRecord(value.identity) &&
-      typeof value.identity.work_id === 'string' &&
-      typeof value.attempt === 'number' &&
-      typeof value.action_id === 'string' &&
-      typeof value.issue_id === 'string' &&
-      value.terminal_status === 'known_terminal_unaccepted' &&
-      value.task_status === 'unfinished' &&
-      typeof value.body_base64 === 'string' &&
-      typeof value.body_sha256 === 'string' &&
-      typeof value.body_byte_length === 'number' &&
-      isPlainRecord(value.provenance) &&
-      validGateVersion(value.work_version) &&
-      validGateVersion(value.ledger_version) &&
-      validGateVersion(value.journal_version) &&
-      value.rights_granted === false &&
-      value.accepted_result === false &&
-      value.runtime_acceptance === false,
-    'historical synthesis custody receipt differs',
-  );
 }
 
 function hasThenFunction(value: unknown): boolean {
