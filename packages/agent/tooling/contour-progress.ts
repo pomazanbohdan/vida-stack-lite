@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Ajv } from 'ajv';
 import { canonicalJson } from '../src/contracts/canonical-json-core.ts';
+import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import {
   maintainedFuzzSelections,
@@ -363,6 +364,9 @@ const validatePackedSnapshot = new Ajv().compile<CompactSnapshot>({
   },
 });
 
+// KEEP (unknown parameter): dispatched from expandContourSnapshot through compactSnapshotReaders, where
+// isRecord narrows the snapshot to Record<string, unknown> and erases canonical provenance; retained
+// snapshot files are canonical at runtime (contour-progress-cli.ts load, contour-campaign.ts jsonFile).
 function expandPackedSnapshot(value: unknown): Snapshot {
   if (!validatePackedSnapshot(value)) throw new Error('Invalid packed contour snapshot.');
   const entries = value.digest_entries;
@@ -390,6 +394,8 @@ function expandPackedSnapshot(value: unknown): Snapshot {
   return expandCompactSnapshot({ schema: 'VidaContourProgress/v2', digest_catalog, attempts: value.attempts });
 }
 
+// KEEP (unknown parameter): also dispatched from expandContourSnapshot through compactSnapshotReaders,
+// where isRecord narrows the snapshot to Record<string, unknown> and erases canonical provenance.
 function expandCompactSnapshot(value: unknown): Snapshot {
   if (!isRecord(value) || value.schema !== 'VidaContourProgress/v2')
     throw new Error('Invalid compact contour snapshot.');
@@ -460,61 +466,76 @@ const compactSnapshotReaders = new Map([
   ['VidaContourProgress/v3', expandPackedSnapshot],
 ]);
 
+// KEEP (unknown parameter and return): the only caller is mergeContourProgress, whose previous snapshot
+// argument stays unknown (tests pass JSON.parse results declared unknown); the passthrough branch returns
+// the input unchanged, so the return contract cannot drop unknown.
 function expandContourSnapshot(value: unknown): unknown {
   if (!isRecord(value) || !isStringValue(value.schema)) return value;
 
   return compactSnapshotReaders.get(value.schema)?.(value) ?? value;
 }
 
-function object(value: unknown): Record<string, unknown> {
+// KEEP (unknown parameter): exported as contourRecord; contour-progress-cli.ts measurementRows passes its
+// own unknown parameter and contourAttempts passes the unparsed boundary value. The isRecord guard is the
+// parser itself; the return narrows to the canonical producer contract.
+function object(value: unknown): Record<string, CanonicalJsonValue> {
   if (!isRecord(value)) throw new Error('Contour report requires an object.');
 
-  return value;
+  // SAFETY: producer audit — contour reports are canonical JSON (CLI load, campaign jsonFile, typed
+  // producers); isRecord proves objecthood and the canonical value contract is the producer guarantee.
+  return value as Record<string, CanonicalJsonValue>;
 }
 
-function rows(value: unknown): Record<string, unknown>[] {
+// KEEP (unknown parameter): called from digests() with digests' own unknown parameter and from report
+// members that are undefined under noUncheckedIndexedAccess; the object() mapper is the parser itself.
+function rows(value: unknown): Record<string, CanonicalJsonValue>[] {
   if (!Array.isArray(value)) throw new Error('Contour report requires an array.');
 
   return value.map(object);
 }
 
+// KEEP (unknown parameter): fuzzContourAttempt passes manifest.tool_fingerprint, and the readRetainedFuzzRun
+// owner (fuzz-evidence.ts) declares manifest members unknown; also parses report members before validation.
 function text(value: unknown): string {
   if (!isStringValue(value) || !value) throw new Error('Contour report requires nonempty text.');
 
   return value;
 }
 
-function stringArray(value: unknown): string[] {
+function stringArray(value: CanonicalJsonValue | undefined): string[] {
   if (!Array.isArray(value)) throw new Error('Contour report requires an explicit text array.');
 
   return value.map(text);
 }
 
-function number(value: unknown): number {
+function number(value: CanonicalJsonValue | undefined): number {
   if (!isNumberValue(value) || !Number.isFinite(value) || value < 0) throw new Error('Invalid contour number.');
 
   return value;
 }
 
-function positiveInteger(value: unknown): number {
+function positiveInteger(value: CanonicalJsonValue | undefined): number {
   if (!isNumberValue(value) || !Number.isSafeInteger(value) || value <= 0)
     throw new Error('Scoped CRAP proof rows are malformed.');
 
   return value;
 }
 
-function positiveFinite(value: unknown): number {
+function positiveFinite(value: CanonicalJsonValue | undefined): number {
   if (!isNumberValue(value) || !Number.isFinite(value) || value <= 0)
     throw new Error('Scoped CRAP measurements must be positive finite numbers.');
 
   return value;
 }
 
-function exactKeys(row: Record<string, unknown>, expected: readonly string[]): void {
+function exactKeys(row: Record<string, CanonicalJsonValue>, expected: readonly string[]): void {
   if (Object.keys(row).length !== expected.length || Object.keys(row).some((key) => !expected.includes(key)))
     throw new Error('Scoped CRAP v2 function row has fields outside its declared kind.');
 }
 
+// KEEP (unknown parameter): nativeMutationAttempt passes descriptor members (the reader owner declares
+// descriptor Record<string, unknown>, native-mutation-proof-reader.ts) and fuzzContourAttempt passes
+// manifest members (fuzz-evidence.ts declares manifest Record<string, unknown>).
 function digests(value: unknown): Digest[] {
   const result = rows(value)
     .map((row) => ({ path: text(row.path), sha256: text(row.sha256) }))
@@ -581,6 +602,8 @@ function snapshotScope(attempt: Attempt): ContourScope {
   return reportScope(attempt.contour);
 }
 
+// KEEP (unknown parameter): fuzzContourAttempt passes manifest.sources, and the readRetainedFuzzRun owner
+// declares manifest members unknown (fuzz-evidence.ts).
 function checkedSources(contour: string, value: unknown, complete = true, scope?: ContourScope): Digest[] {
   const result = digests(value);
   const declared = (scope ?? reportScope(contour)).sources;
@@ -591,7 +614,7 @@ function checkedSources(contour: string, value: unknown, complete = true, scope?
   return result;
 }
 
-function empty(value: unknown): boolean {
+function empty(value: CanonicalJsonValue | undefined): boolean {
   return Array.isArray(value) && value.length === 0;
 }
 
@@ -603,8 +626,11 @@ export type NativeMutationProjection = {
     'schema' | 'binding' | 'qualification_scope' | 'full_qualification' | 'mutants' | 'universe_sha256'
   >;
   validation_context: NativeMutationArtifactRef;
+  // KEEP (unknown dictionary): the reader owner declares descriptor Record<string, unknown>
+  // (native-mutation-proof-reader.ts); narrowing breaks assignability of readNativeMutationPartitionProof
+  // output passed by contour-progress-cli.ts.
   descriptor: Record<string, unknown>;
-  context: { source_inputs: unknown };
+  context: { source_inputs: CanonicalJsonValue };
 };
 
 export function nativeMutationAttempt(read: NativeMutationProjection, receipt: Receipt): Attempt {
@@ -685,7 +711,7 @@ export function nativeMutationAttempt(read: NativeMutationProjection, receipt: R
   };
 }
 
-function selectedTests(contour: string, value: unknown, inputs: Digest[]) {
+function selectedTests(contour: string, value: CanonicalJsonValue | undefined, inputs: Digest[]) {
   if (!Array.isArray(value) || !value.every((item: unknown): item is string => isStringValue(item)))
     return { selected_tests: [], selection_complete: false };
   const selected = value;
@@ -797,7 +823,7 @@ const validatePrelaunchRefusal = new Ajv().compile({
   },
 });
 
-function prelaunchRefusalAttempts(report: Record<string, unknown>, receipt: Receipt): Attempt[] {
+function prelaunchRefusalAttempts(report: Record<string, CanonicalJsonValue>, receipt: Receipt): Attempt[] {
   if (
     !validatePrelaunchRefusal(report) ||
     report.source_commit !== receipt.commit ||
@@ -808,7 +834,7 @@ function prelaunchRefusalAttempts(report: Record<string, unknown>, receipt: Rece
   return stageOutcomeAttempt(report, receipt, text(report.contour), `${text(report.lane)}/prelaunch-resource-refused`);
 }
 
-export function contourStageInputOutcome(diagnostic: Record<string, unknown>): boolean {
+export function contourStageInputOutcome(diagnostic: Record<string, CanonicalJsonValue>): boolean {
   if (diagnostic.schema === 'VidaContourStageOutcome/v1')
     return isBooleanValue(diagnostic.commit_unchanged) && isBooleanValue(diagnostic.clean_inputs);
 
@@ -820,7 +846,10 @@ export function contourStageInputOutcome(diagnostic: Record<string, unknown>): b
   return contourStageImageBinding(diagnostic.execution_image, diagnostic.source_commit);
 }
 
-function contourStageImageBinding(image: unknown, sourceCommit: unknown): boolean {
+function contourStageImageBinding(
+  image: CanonicalJsonValue | undefined,
+  sourceCommit: CanonicalJsonValue | undefined,
+): boolean {
   return (
     isRecord(image) &&
     image.schema === 'VidaQualityExecutionImage/v1' &&
@@ -830,7 +859,7 @@ function contourStageImageBinding(image: unknown, sourceCommit: unknown): boolea
   );
 }
 
-function stageOutcomeAttempts(report: Record<string, unknown>, receipt: Receipt): Attempt[] {
+function stageOutcomeAttempts(report: Record<string, CanonicalJsonValue>, receipt: Receipt): Attempt[] {
   const diagnostic = object(report.diagnostic);
   const status = text(report.status);
   const contour = text(diagnostic.contour);
@@ -857,7 +886,7 @@ function stageOutcomeAttempts(report: Record<string, unknown>, receipt: Receipt)
 }
 
 function stageOutcomeAttempt(
-  report: Record<string, unknown>,
+  report: Record<string, CanonicalJsonValue>,
   receipt: Receipt,
   contour: string,
   status: string,
@@ -927,7 +956,7 @@ function assertStageOutcomeObservation(attempt: Attempt): void {
     throw new Error('Stage outcome is not admitted evidence.');
 }
 
-function scopedCoverageBinding(report: Record<string, unknown>): NonNullable<Attempt['coverage_binding']> {
+function scopedCoverageBinding(report: Record<string, CanonicalJsonValue>): NonNullable<Attempt['coverage_binding']> {
   const reportSha256 = text(report.coverage_report_sha256);
   const manifestSha256 = text(report.manifest_sha256);
 
@@ -937,6 +966,8 @@ function scopedCoverageBinding(report: Record<string, unknown>): NonNullable<Att
   return { report_sha256: reportSha256, manifest_sha256: manifestSha256 };
 }
 
+// KEEP (unknown parameter): outermost report boundary; contour-progress-cli.ts recordContourReport passes
+// its report: unknown parameter and withSelections returns unknown, so callers are not uniformly typed.
 export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256?: string): Attempt[] {
   if (artifactSha256 !== undefined && !/^[a-f0-9]{64}$/u.test(artifactSha256))
     throw new Error('Invalid observed contour artifact digest.');
@@ -1734,6 +1765,8 @@ function evidence(attempt: Attempt): string {
 }
 
 /** Merge immutable observations; preserve historical closures rather than inventing a union of maxima. */
+// KEEP (unknown parameter): consumer sweep finds unknown-typed callers — tests pass JSON.parse results
+// declared unknown (tests/contour-progress.test.ts:618,723,2369,2801,3234; tests/contour-stage.test.ts:1157,1275).
 export function mergeContourProgress(previous: unknown, incoming: Attempt[]): Snapshot {
   previous = expandContourSnapshot(previous);
 
