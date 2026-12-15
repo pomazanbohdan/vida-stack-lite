@@ -307,16 +307,13 @@
   },
   "bin/run.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 33
+      "count": 29
     },
     "anti-slop/no-unknown-returns": {
       "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 18
-    },
-    "no-unused-vars": {
-      "count": 1
     }
   },
   "bin/runtime-code-rebind.ts": {
