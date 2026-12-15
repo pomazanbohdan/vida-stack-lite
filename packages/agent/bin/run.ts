@@ -79,6 +79,7 @@ const {
   readRetiredSourceNativeEvidenceBytes,
   readRetiredSourceRequestBytes,
   verifyRetiredSourceCandidateEntries,
+  verifyRetiredSourceCurrent: boundaryVerifyRetiredSourceCurrent,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -4701,8 +4702,8 @@ function readRetiredSourceNativeTurn(root: string, reference: unknown, expected:
 
 /** @param {string[]} args */
 async function captureRetiredSource(args: string[]) {
-  const { readFileSync, realpathSync } = await import('node:fs');
-  const { loadRuntimeConfig, runtimeConfigDigest } = await import('../src/config/runtime-config.ts');
+  const { realpathSync } = await import('node:fs');
+  const { loadRuntimeConfig } = await import('../src/config/runtime-config.ts');
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
   const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts');
   const { parseSessionBridgeObservation } = await import('../src/orchestration/mastra-session-bridge-contract.ts');
@@ -4792,28 +4793,25 @@ async function captureRetiredSource(args: string[]) {
       attributions: readResult.nativeReadResult.source_effects,
     },
     verifyCurrent = () => {
-      if (
-        !readFileSync(requestPath).equals(requestBytes) ||
-        runtimeConfigDigest(loadRuntimeConfig(root)) !== runtimeConfigDigest(config)
-      )
-        throw Error('Retired-source request or configuration changed');
-
-      const reread = readRetiredSourceNativeTurn(root, nativeTurnEvidenceRef, {
-        sourceThreadId: terminalEvidence.source_thread_id,
-        sourceTurnId: terminalEvidence.source_turn_id,
-        actionId: operation.actionId,
-        issueId: operation.issueId,
-        hostAttemptId,
-        workId: operation.identity.work_id,
-        attempt: operation.attempt,
-        sourcePaths: operation.candidateSnapshot.entries.map((entry) => entry.path),
-      });
-
-      if (
-        reread.artifact_sha256 !== readResult.artifact_sha256 ||
-        !isDeepStrictEqual(reread.nativeReadResult.source_effects, readResult.nativeReadResult.source_effects)
-      )
-        throw Error('Retired-source native turn evidence changed');
+      boundaryVerifyRetiredSourceCurrent(
+        requestPath,
+        requestBytes,
+        root,
+        config,
+        nativeTurnEvidenceRef,
+        {
+          sourceThreadId: terminalEvidence.source_thread_id,
+          sourceTurnId: terminalEvidence.source_turn_id,
+          actionId: operation.actionId,
+          issueId: operation.issueId,
+          hostAttemptId,
+          workId: operation.identity.work_id,
+          attempt: operation.attempt,
+          sourcePaths: operation.candidateSnapshot.entries.map((entry) => entry.path),
+        },
+        readResult,
+        readRetiredSourceNativeTurn,
+      );
 
       verifyRetiredSourceCandidateEntries(root, operation.candidateSnapshot.entries, access);
     };

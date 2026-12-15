@@ -12,6 +12,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
   assertCanonicalJsonValue,
   isPlainRecord,
@@ -23,9 +24,11 @@ import type {
   InterruptedSourceRetirementEvidence,
   RetiredSourceCaptureRequest,
   RetiredSourceCaptureTerminalEvidence,
+  RetiredSourceNativeReadResult,
   StateVersion,
   WorkIdentity,
 } from '../host-state.js';
+import { loadRuntimeConfig, runtimeConfigDigest, type AgentRuntimeConfig } from './runtime-config.js';
 import type { SafeRepositoryAccess } from './safe-repository-access.js';
 
 /** Legacy parseJsonUnknown: JSON.parse, then structuredJsonValue; parse failures propagate unchanged. */
@@ -2196,4 +2199,69 @@ export function verifyRetiredSourceCandidateEntries(
     if (bytes.length !== entry.size || retiredSourceDigest(bytes) !== entry.sha256)
       throw Error('Retired-source candidate changed after attribution');
   }
+}
+
+/**
+ * Legacy bin inline verifyCurrent gate, extracted from the
+ * captureRetiredSource assembly in anti-slop campaign B-E20s (the B-E20r
+ * residual inventory): the request/config byte re-check, the native-turn
+ * re-read through the caller-provided reader with the expected record and
+ * the artifact_sha256/source_effects comparison, in legacy check order.
+ * The helper keeps its byte-exact accept/reject behavior: the first gate
+ * rejects with 'Retired-source request or configuration changed' and the
+ * comparison with 'Retired-source native turn evidence changed'; the fs
+ * dependency reuses the module readFileSync single owner (byte-identical
+ * to the legacy bin module import), the config re-check reuses the
+ * runtime-config single owners loadRuntimeConfig/runtimeConfigDigest
+ * (byte-identical to the legacy bin dynamic import) with the legacy
+ * short-circuit order, the effects comparison reuses the node:util
+ * isDeepStrictEqual single owner and the native-turn read delegates to
+ * the caller-provided readRetiredSourceNativeTurn reader, which stays the
+ * bin single owner (the boundary does not duplicate it) and consumes the
+ * module RetiredSourceExpected record the caller assembles. The
+ * candidate-entry verification stays in bin after this gate
+ * (verifyRetiredSourceCandidateEntries, B-E20r), so the verifyCurrent
+ * closure assembly itself does not reduce to pure delegation (the B-E20s
+ * residual inventory).
+ *
+ * Schema decision: schemas/ carries no retired-source verify-current
+ * shape schema, so the gate stays code-only per the B-E9/B-E4g/B-E11/
+ * B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror schema is
+ * authored.
+ */
+
+/** The native-turn read shape the verify-current comparison consumes: the artifact digest and the native read result. */
+export type RetiredSourceNativeTurnRecheck = {
+  readonly artifact_sha256: string;
+  readonly nativeReadResult: RetiredSourceNativeReadResult;
+};
+
+/** Legacy bin inline verifyCurrent gate verbatim: the request/config byte re-check, the native-turn re-read through the injected reader and the artifact_sha256/source_effects comparison, in legacy check order. */
+export function verifyRetiredSourceCurrent(
+  requestPath: string,
+  requestBytes: Buffer,
+  root: string,
+  config: AgentRuntimeConfig,
+  nativeTurnEvidenceRef: string,
+  expected: RetiredSourceExpected,
+  original: RetiredSourceNativeTurnRecheck,
+  readRetiredSourceNativeTurn: (
+    root: string,
+    reference: string,
+    expected: RetiredSourceExpected,
+  ) => RetiredSourceNativeTurnRecheck,
+): void {
+  if (
+    !readFileSync(requestPath).equals(requestBytes) ||
+    runtimeConfigDigest(loadRuntimeConfig(root)) !== runtimeConfigDigest(config)
+  )
+    throw Error('Retired-source request or configuration changed');
+
+  const reread = readRetiredSourceNativeTurn(root, nativeTurnEvidenceRef, expected);
+
+  if (
+    reread.artifact_sha256 !== original.artifact_sha256 ||
+    !isDeepStrictEqual(reread.nativeReadResult.source_effects, original.nativeReadResult.source_effects)
+  )
+    throw Error('Retired-source native turn evidence changed');
 }
