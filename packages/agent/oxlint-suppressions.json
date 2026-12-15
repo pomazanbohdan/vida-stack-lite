@@ -1628,17 +1628,14 @@
     }
   },
   "tests/helpers/runtime-config-rebind-fixture.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
     "anti-slop/no-unknown-parameters": {
-      "count": 24
+      "count": 22
     },
     "anti-slop/no-unknown-returns": {
-      "count": 2
+      "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 11
+      "count": 6
     }
   },
   "tests/helpers/session-authorization-rebind-child.ts": {
