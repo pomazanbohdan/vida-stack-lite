@@ -419,6 +419,7 @@ import {
 } from './config/receipt-payload-boundary.js';
 import type { TaskSourceBinding } from './host-state-types.js';
 import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from './contracts/predicate-primitives.js';
+import { z } from 'zod';
 
 function sameJson(left: unknown, right: unknown, encode = canonicalJson): boolean {
   return encode(left) === encode(right);
@@ -1376,39 +1377,38 @@ function checkedWorkStatePayload(payload: string): WorkState {
   return parsed;
 }
 
+const sessionBridgeSnapshotSchema = z.object({
+  run_id: z.string(),
+  status: z.enum(['suspended', 'success', 'failed', 'canceled', 'unknown']),
+  step_id: z.string().nullable(),
+  requests: z.array(z.unknown()),
+  observations: z.array(z.unknown()),
+});
+
 function parseSessionBridgeSnapshotValue(value: unknown): SessionBridgeSnapshot {
   if (!isObjectRecord(value)) throw new Error('configured-frontier engine snapshot is not an object');
-  const runId: unknown = value.run_id;
-  const status: unknown = value.status;
-  const stepId: unknown = value.step_id;
-  const requests: unknown = value.requests;
-  const observations: unknown = value.observations;
+  const parsed = sessionBridgeSnapshotSchema.safeParse(value);
 
-  if (!isStringValue(runId)) throw new Error('configured-frontier engine snapshot run_id is invalid');
+  if (!parsed.success) {
+    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
 
-  if (
-    status !== 'suspended' &&
-    status !== 'success' &&
-    status !== 'failed' &&
-    status !== 'canceled' &&
-    status !== 'unknown'
-  )
-    throw new Error('configured-frontier engine snapshot status is invalid');
+    if (failed.has('run_id')) throw new Error('configured-frontier engine snapshot run_id is invalid');
 
-  if (stepId !== null && !isStringValue(stepId))
-    throw new Error('configured-frontier engine snapshot step_id is invalid');
+    if (failed.has('status')) throw new Error('configured-frontier engine snapshot status is invalid');
 
-  if (!Array.isArray(requests)) throw new Error('configured-frontier engine snapshot requests are invalid');
+    if (failed.has('step_id')) throw new Error('configured-frontier engine snapshot step_id is invalid');
 
-  if (!Array.isArray(observations)) throw new Error('configured-frontier engine snapshot observations are invalid');
+    if (failed.has('requests')) throw new Error('configured-frontier engine snapshot requests are invalid');
+
+    throw new Error('configured-frontier engine snapshot observations are invalid');
+  }
 
   return {
-    run_id: runId,
-
-    status,
-    step_id: stepId,
-    requests: requests.map((request: unknown) => parseSessionBridgeRequest(request)),
-    observations: observations.map((observation: unknown) => parseSessionBridgeObservation(observation)),
+    run_id: parsed.data.run_id,
+    status: parsed.data.status,
+    step_id: parsed.data.step_id,
+    requests: parsed.data.requests.map((request) => parseSessionBridgeRequest(request)),
+    observations: parsed.data.observations.map((observation) => parseSessionBridgeObservation(observation)),
   };
 }
 
