@@ -5,6 +5,7 @@ import { coordinationComponentJson, coordinationLedgerJson } from '../contracts/
 import { canonicalJsonAtDepth, canonicalJsonComponents, isPlainRecord } from '../contracts/canonical-json-core.js';
 import type { StoppedSourceCaptureReceiptRecord } from '../orchestration/final-assurance.js';
 import type { FailedPrewriterRecoveryReceipt } from '../orchestration/failed-prewriter-transition.js';
+import type { DeliveredWorkContinuationReceipt } from '../orchestration/mastra-session-ledger.js';
 
 /**
  * Typed boundary for the persisted receipt payloads decoded by host-state.ts
@@ -88,6 +89,26 @@ import type { FailedPrewriterRecoveryReceipt } from '../orchestration/failed-pre
  *   private `isFailedPrewriterRecoveryReceipt` is the artifact-envelope
  *   gate over the same key set); the persisted-row decode gate stays a
  *   verbatim code mirror per the schema decision above.
+ *
+ * B-E18i extraction record (delivered-work continuation receipt assert
+ * cluster; the ranked receipt-domain residual of the B-E18h inventory):
+ *
+ * - Delivered-work continuation receipt shape gate: host-state
+ *   `assertDeliveredWorkContinuationReceipt` was the owner-named assert
+ *   over the persisted `agent_host_delivered_work_continuation` payload:
+ *   a requireState conjunction of isPlainRecord, the
+ *   DeliveredWorkContinuationReceipt/v1 schema literal, a safe-integer
+ *   attempt number and a plain-record request, under the single message
+ *   'delivered-work continuation history receipt checksum or identity
+ *   differs'. The five host-state call sites keep their positions and
+ *   arguments; the conjunction moves verbatim in the same order under the
+ *   same message. The legacy host-state requireState and this module's
+ *   requireReceiptBoundaryState are the same check (throw HostStateError
+ *   when the condition is false), so the error class, message and
+ *   evaluation order are unchanged. The shape has its type owner
+ *   (DeliveredWorkContinuationReceipt in mastra-session-ledger.ts); the
+ *   persisted-row gate stays a verbatim code mirror per the schema decision
+ *   above.
  */
 
 function requireReceiptBoundaryState(condition: boolean, message: string): asserts condition {
@@ -312,4 +333,28 @@ export function isFailedPrewriterRecoveryReceiptValue(value: unknown): value is 
     value.accepted_result === false &&
     value.runtime_acceptance === false
   );
+}
+
+/**
+ * B-E18i verbatim migration of the host-state delivered-work continuation
+ * receipt shape gate: the same conditions in the same order under the same
+ * single message, thrown as the same HostStateError. The legacy host-state
+ * requireState and this module's requireReceiptBoundaryState are the same
+ * check (throw HostStateError when the condition is false), so the error
+ * class, message and evaluation order are unchanged. The five host-state
+ * call sites keep their positions and arguments.
+ */
+export function assertDeliveredWorkContinuationReceipt(
+  value: unknown,
+): asserts value is DeliveredWorkContinuationReceipt {
+  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim owner-named shape guard migrated byte-exact from host-state (B-E18i): the same typeof/isPlainRecord conditions in the same order, one message.
+  requireReceiptBoundaryState(
+    isPlainRecord(value) &&
+      value.schema === 'DeliveredWorkContinuationReceipt/v1' &&
+      typeof value.attempt === 'number' &&
+      Number.isSafeInteger(value.attempt) &&
+      isPlainRecord(value.request),
+    'delivered-work continuation history receipt checksum or identity differs',
+  );
+  // oxlint-enable anti-slop/no-runtime-typeof
 }

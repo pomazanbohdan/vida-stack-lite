@@ -377,6 +377,7 @@ import {
 // oxlint-enable import/no-cycle
 // oxlint-disable import/no-cycle -- cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline; the boundary re-throws the identical HostStateError class, which must keep its class identity for byte-exact error behavior.
 import {
+  assertDeliveredWorkContinuationReceipt,
   assertRetiredSourceCaptureRetryDigest,
   decodeStoppedSourceCaptureRetryRecord,
   decodeStoppedSourceCaptureStoredRow,
@@ -3275,17 +3276,6 @@ function assertExpiredLeaseRuntimeBindingHistory(value: unknown): asserts value 
       typeof value.attempt === 'number' &&
       Number.isSafeInteger(value.attempt),
     'runtime binding history row identity differs',
-  );
-}
-
-function assertDeliveredWorkContinuationReceipt(value: unknown): asserts value is DeliveredWorkContinuationReceipt {
-  requireState(
-    isPlainRecord(value) &&
-      value.schema === 'DeliveredWorkContinuationReceipt/v1' &&
-      typeof value.attempt === 'number' &&
-      Number.isSafeInteger(value.attempt) &&
-      isPlainRecord(value.request),
-    'delivered-work continuation history receipt checksum or identity differs',
   );
 }
 
