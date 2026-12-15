@@ -79,6 +79,7 @@ const {
   verifyRetiredSourceCurrent: boundaryVerifyRetiredSourceCurrent,
   assembleRetiredSourceCaptureTerminalEvidence,
   assembleRetiredSourceNativeTurnResult,
+  assembleRetiredSourceCaptureOperationWithEvidence,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -4711,14 +4712,13 @@ async function captureRetiredSource(args: string[]) {
       operation.terminalEvidence,
       readResult,
     ),
-    operationWithEvidence = {
-      ...operation,
+    operationWithEvidence = assembleRetiredSourceCaptureOperationWithEvidence(
+      operation,
       observation,
       nativeTurnEvidenceRef,
-      nativeReadResult: readResult.nativeReadResult,
-      terminalEvidence: terminalEvidenceWithRecords,
-      attributions: readResult.nativeReadResult.source_effects,
-    },
+      readResult.nativeReadResult,
+      terminalEvidenceWithRecords,
+    ),
     verifyCurrent = () => {
       boundaryVerifyRetiredSourceCurrent(
         requestPath,

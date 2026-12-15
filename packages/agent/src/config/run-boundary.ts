@@ -2599,3 +2599,55 @@ export function readRetiredSourceNativeTurnIntake(
 
   return { reference, bytes, threadId, threadStatus, turnId, turnStatus, items, commands, issued, waves };
 }
+
+/**
+ * Legacy bin captureRetiredSource operation-level evidence assembly verbatim,
+ * extracted from the operationWithEvidence assembly in anti-slop campaign
+ * B-E20y (the B-E20v residual inventory): the rest-destructured capture
+ * operation record spread with the parsed session bridge observation, the
+ * native turn evidence reference, the native read result, the terminal
+ * evidence carrying its original tool records and the source-effect
+ * attributions projection, in legacy order and byte-exact. The bin consumer
+ * captureRetiredSource passes the rest-destructured operation, the parsed
+ * observation, the evidence reference, the native read result and the
+ * assembled terminal evidence; the assembly returns the complete capture
+ * request record except the verifyCurrent closure, which stays in bin and the
+ * consumer spreads in at the store call. The operation-record parameter type
+ * and the observation slot type derive from the host-state
+ * RetiredSourceCaptureRequest single owner, which resolves the B-E20v concern
+ * that the boundary Record<string, unknown> envelope base does not narrow the
+ * rest-destructured operation cleanly. The verifyCurrent closure, the
+ * database wiring and the argv derivations stay in bin/run.ts (the B-E20y
+ * residual inventory).
+ *
+ * Schema decision: schemas/ carries no retired-source capture operation or
+ * evidence shape schema (the RetiredSourceCapture/v1 envelope label is
+ * carried by the host-state request contract and no mirror schema exists), so
+ * the assembly stays code-only per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/
+ * B-E19/B-E20d precedent and no mirror schema is authored.
+ */
+export function assembleRetiredSourceCaptureOperationWithEvidence(
+  operation: Omit<
+    RetiredSourceCaptureRequest,
+    | 'observation'
+    | 'nativeTurnEvidenceRef'
+    | 'nativeReadResult'
+    | 'terminalEvidence'
+    | 'attributions'
+    | 'verifyCurrent'
+    | 'fault'
+  >,
+  observation: RetiredSourceCaptureRequest['observation'],
+  nativeTurnEvidenceRef: string,
+  nativeReadResult: RetiredSourceNativeReadResult,
+  terminalEvidence: RetiredSourceCaptureTerminalEvidence,
+): Omit<RetiredSourceCaptureRequest, 'verifyCurrent'> {
+  return {
+    ...operation,
+    observation,
+    nativeTurnEvidenceRef,
+    nativeReadResult,
+    terminalEvidence,
+    attributions: nativeReadResult.source_effects,
+  };
+}
