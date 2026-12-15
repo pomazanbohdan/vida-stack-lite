@@ -6,13 +6,20 @@ import originalContextActionBindingSchema from '../../schemas/original-context-a
 import activeRuntimeSelectorSchema from '../../schemas/active-runtime-selector.v1.schema.json' with { type: 'json' };
 import sourceWorkspaceIdentitySchema from '../../schemas/source-workspace-identity.v1.schema.json' with { type: 'json' };
 import sourcePackageIdentitySchema from '../../schemas/source-package-identity.v1.schema.json' with { type: 'json' };
-import { isPlainRecord } from '../contracts/public-ingress.js';
+import { canonicalJson, isPlainRecord } from '../contracts/public-ingress.js';
 import {
   parseSessionBridgeObservation,
   type SessionBridgeObservation,
 } from '../orchestration/mastra-session-bridge-contract.js';
+// oxlint-disable-next-line import/no-cycle -- HostStateError is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
+import { HostStateError } from '../orchestration/mastra-session-ledger.js';
 import type { RuntimeInitializationReceipt } from './initialization-record.js';
-import { readRuntimePackageResourceBytes, runtimePackageAccess } from './runtime-config.js';
+import {
+  readRuntimePackageResourceBytes,
+  runtimeConfigDigest,
+  runtimePackageAccess,
+  type AgentRuntimeConfig,
+} from './runtime-config.js';
 
 /**
  * Typed boundary for the initialization-receipt intake consumed by
@@ -980,4 +987,57 @@ export function parseRetainedOriginalDeliveryOperation(
 
   // SAFETY: the injected validator established the owner delivery operation shape; the binding fields below read from the validated value.
   return value as RetainedOriginalDeliveryOperationBinding;
+}
+
+// The legacy host-state requireState and this module's requireRebindBoundaryState
+// are the same check (throw the HostStateError under the given message); the
+// byte-exact migration keeps the legacy error class and message.
+function requireRebindBoundaryState(condition: boolean, message: string): asserts condition {
+  if (!condition) throw new HostStateError(message);
+}
+
+// Verbatim local copy of the host-state sameJson comparison helper (B-E18m):
+// the identical canonical-encoding comparison with the same default encoder
+// the host-state binding gate relied on. host-state keeps its helper for its
+// remaining callers.
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim mirror of the host-state sameJson comparison helper: the canonical encoders and operands are unknown by design at this boundary (B-E18ah byte-exact scope).
+function sameJson(left: unknown, right: unknown, encode = canonicalJson): boolean {
+  return encode(left) === encode(right);
+}
+
+/**
+ * B-E18ah verbatim migration of the configured-frontier repair current
+ * configuration/project gate of host-state #configuredFrontierRepairBinding:
+ * the requireState conjunction runtimeConfigDigest(config) ===
+ * receipt.request.targetConfigDigest && project.integrations_digest ===
+ * identity.integrations_digest && sameJson(project.project_ids,
+ * identity.project_ids) moved verbatim in legacy operand order under the
+ * legacy message 'configured-frontier repair current configuration or
+ * project differs', thrown as the same HostStateError. The runtime config
+ * digest comparison, the project integrations digest comparison and the
+ * project ids canonical comparison stay inside the gate condition so the
+ * evaluation order and short-circuit behavior are unchanged; the loaded
+ * runtime config, the request target config digest, the loaded project
+ * context's integrations digest and project ids and the request identity's
+ * integrations digest and project ids are passed in as explicit parameters.
+ * The caller keeps the loadProjectSetContext derivation and the returned
+ * binding assembly at their original positions. This gate is the
+ * runtime-config/project-binding residual of the B-E18af inventory: it is
+ * not part of the intake family, reads no intake bytes and performs no
+ * parse. Consumer count: one call site.
+ */
+export function assertConfiguredFrontierRepairCurrentConfigurationOrProject(
+  config: AgentRuntimeConfig,
+  targetConfigDigest: string,
+  projectIntegrationsDigest: string,
+  projectIds: readonly string[],
+  identityIntegrationsDigest: string,
+  identityProjectIds: readonly string[],
+): void {
+  requireRebindBoundaryState(
+    runtimeConfigDigest(config) === targetConfigDigest &&
+      projectIntegrationsDigest === identityIntegrationsDigest &&
+      sameJson(projectIds, identityProjectIds),
+    'configured-frontier repair current configuration or project differs',
+  );
 }

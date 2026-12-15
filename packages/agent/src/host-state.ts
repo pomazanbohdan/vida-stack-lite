@@ -371,6 +371,8 @@ import {
   deriveConfiguredFrontierRepairOriginalIntake,
 } from './config/intake-payload-boundary.js';
 // oxlint-enable import/no-cycle
+// oxlint-disable-next-line import/no-cycle -- boundary import mirrors the receipt/task-source boundary edges: the boundary re-throws the identical HostStateError class from mastra-session-ledger, which must keep its class identity for byte-exact error behavior.
+import { assertConfiguredFrontierRepairCurrentConfigurationOrProject } from './config/runtime-config-rebind-boundary.js';
 import type {
   MastraLedgerItem,
   MastraSessionLedgerState,
@@ -15363,11 +15365,13 @@ export class HostStateStore {
       identity = receipt.request.identity;
 
     const project = loadProjectSetContext(root, config, identity.repository_id, identity.project_ids);
-    requireState(
-      runtimeConfigDigest(config) === receipt.request.targetConfigDigest &&
-        project.integrations_digest === identity.integrations_digest &&
-        sameJson(project.project_ids, identity.project_ids),
-      'configured-frontier repair current configuration or project differs',
+    assertConfiguredFrontierRepairCurrentConfigurationOrProject(
+      config,
+      receipt.request.targetConfigDigest,
+      project.integrations_digest,
+      project.project_ids,
+      identity.integrations_digest,
+      identity.project_ids,
     );
 
     const intakes = original.artifacts.filter(
