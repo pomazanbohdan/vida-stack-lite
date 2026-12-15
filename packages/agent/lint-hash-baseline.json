@@ -1,0 +1,4464 @@
+{
+  "version": 1,
+  "generatedFrom": "oxlint json 2026-12-15 errors=6177",
+  "entries": {
+    "bin/bun.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 9
+    },
+    "bin/bun.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "bin/bun.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 2
+    },
+    "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "bin/bun.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 6
+    },
+    "bin/capture-completed-readonly.ts|anti-slop(no-runtime-typeof)|21f69493c85b": {
+      "count": 1
+    },
+    "bin/capture-completed-readonly.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 7
+    },
+    "bin/capture-completed-readonly.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 21
+    },
+    "bin/capture-completed-readonly.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 14
+    },
+    "bin/capture-completed-readonly.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 16
+    },
+    "bin/cli-command-contracts.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "bin/cli-error-properties.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "bin/cli-error-properties.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "bin/cli-error-properties.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 2
+    },
+    "bin/cli-metadata.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "bin/cli-metadata.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "bin/configure.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "bin/consumer-clean-initialization-capture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "bin/consumer-clean-initialization-operation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 26
+    },
+    "bin/consumer-clean-initialization-operation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "bin/consumer-clean-initialization-operation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "bin/consumer-clean-initialization-v2.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "bin/consumer-clean-initialization-v2.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "bin/consumer-clean-initialization.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "bin/consumer-clean-initialization.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "bin/consumer-configuration-operation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "bin/consumer-configuration-operation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 4
+    },
+    "bin/consumer-configuration-operation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "bin/consumer-configuration-operation.ts|import(no-cycle)|39f8c4856cdf": {
+      "count": 1
+    },
+    "bin/consumer-project-relocation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "bin/consumer-project-relocation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 5
+    },
+    "bin/continue-initial-source.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 13
+    },
+    "bin/continue-initial-source.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 17
+    },
+    "bin/continue-initial-source.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 9
+    },
+    "bin/continue-initial-source.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "bin/development-controller-observation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "bin/development-controller-observation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 11
+    },
+    "bin/development-controller-observation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 7
+    },
+    "bin/development-controller.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 8
+    },
+    "bin/development-controller.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 25
+    },
+    "bin/development-controller.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 9
+    },
+    "bin/development-controller.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "bin/documentation-clear.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "bin/documentation-clear.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "bin/documentation-policy-transition.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 9
+    },
+    "bin/documentation-policy-transition.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 39
+    },
+    "bin/documentation-policy-transition.ts|anti-slop(no-runtime-typeof)|a23954658552": {
+      "count": 3
+    },
+    "bin/documentation-policy-transition.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 4
+    },
+    "bin/documentation-policy-transition.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "bin/documentation-policy-transition.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 10
+    },
+    "bin/forward-candidate-admission.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 9
+    },
+    "bin/forward-candidate-admission.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 5
+    },
+    "bin/forward-candidate-admission.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "bin/forward-candidate-admission.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "bin/forward-review-proof.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "bin/forward-review-proof.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 8
+    },
+    "bin/forward-review-proof.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 7
+    },
+    "bin/forward-review-proof.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
+      "count": 1
+    },
+    "bin/forward-review-proof.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "bin/fs-safe-native-import-boundary.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "bin/fs-safe-native-import-boundary.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "bin/fs-safe-native-import-boundary.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 2
+    },
+    "bin/historical-normalization-resume.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 10
+    },
+    "bin/historical-normalization-resume.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 4
+    },
+    "bin/historical-normalization-resume.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 11
+    },
+    "bin/historical-normalization-resume.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 5
+    },
+    "bin/historical-terminal-synthesis-capture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 11
+    },
+    "bin/historical-terminal-synthesis-capture.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 21
+    },
+    "bin/historical-terminal-synthesis-capture.ts|anti-slop(no-runtime-typeof)|a23954658552": {
+      "count": 3
+    },
+    "bin/historical-terminal-synthesis-capture.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 7
+    },
+    "bin/historical-terminal-synthesis-capture.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 10
+    },
+    "bin/init-cli-input.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "bin/init-configuration.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "bin/init-configuration.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "bin/init-configuration.ts|import(no-cycle)|2761fb8f96f1": {
+      "count": 1
+    },
+    "bin/init-core.ts|anti-slop(no-runtime-typeof)|20a82f3bc09b": {
+      "count": 2
+    },
+    "bin/init-core.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "bin/init-core.ts|anti-slop(no-runtime-typeof)|a2d79e83fa8b": {
+      "count": 1
+    },
+    "bin/init-core.ts|anti-slop(no-runtime-typeof)|cca9874a12cb": {
+      "count": 2
+    },
+    "bin/init-core.ts|anti-slop(no-runtime-typeof)|d38c899cf47d": {
+      "count": 1
+    },
+    "bin/init-core.ts|anti-slop(no-runtime-typeof)|e89e851a8fab": {
+      "count": 2
+    },
+    "bin/init-core.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
+      "count": 1
+    },
+    "bin/init-core.ts|anti-slop(no-unsafe-dictionary-type)|735f0c19cde7": {
+      "count": 1
+    },
+    "bin/init-product-input.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "bin/init-product-input.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "bin/init-product-input.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "bin/init-prompt.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "bin/init-prompt.ts|anti-slop(no-unknown-returns)|b4bb3fec5c95": {
+      "count": 1
+    },
+    "bin/init-terminal.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "bin/init-terminal.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "bin/init-terminal.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 6
+    },
+    "bin/init.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "bin/init.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "bin/install.ts|anti-slop(no-runtime-typeof)|20a82f3bc09b": {
+      "count": 1
+    },
+    "bin/install.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "bin/install.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "bin/local-release-artifacts.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 11
+    },
+    "bin/local-release-artifacts.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 20
+    },
+    "bin/local-release-artifacts.ts|anti-slop(no-runtime-typeof)|84af89856037": {
+      "count": 1
+    },
+    "bin/local-release-artifacts.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 3
+    },
+    "bin/local-release-artifacts.ts|anti-slop(no-runtime-typeof)|ac2af1ed03f4": {
+      "count": 3
+    },
+    "bin/local-release-artifacts.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 12
+    },
+    "bin/local-release-artifacts.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 14
+    },
+    "bin/project-mapping-contract.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "bin/project-mapping-contract.ts|anti-slop(no-runtime-typeof)|e89e851a8fab": {
+      "count": 1
+    },
+    "bin/project-mapping-contract.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
+      "count": 3
+    },
+    "bin/project-mapping-contract.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "bin/qualified-runtime-code-continuation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "bin/qualified-runtime-code-continuation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "bin/qualified-runtime-code-continuation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 5
+    },
+    "bin/reconcile-artifacts.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "bin/reconcile-artifacts.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "bin/reconcile-artifacts.ts|anti-slop(no-unknown-returns)|b4bb3fec5c95": {
+      "count": 1
+    },
+    "bin/reconcile-artifacts.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "bin/reconcile-readonly-dispatch.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "bin/reconcile-readonly-dispatch.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 20
+    },
+    "bin/reconcile-readonly-dispatch.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "bin/reconcile-synthesis-qualification.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 16
+    },
+    "bin/reconcile-synthesis-qualification.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 25
+    },
+    "bin/reconcile-synthesis-qualification.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 8
+    },
+    "bin/reconcile-synthesis-qualification.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 10
+    },
+    "bin/recover-completed-source-report.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 10
+    },
+    "bin/recover-completed-source-report.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 26
+    },
+    "bin/recover-completed-source-report.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 6
+    },
+    "bin/recover-completed-source-report.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 10
+    },
+    "bin/recover-failed-prewriter-owner.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "bin/recover-failed-prewriter-owner.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 5
+    },
+    "bin/recover-failed-prewriter-owner.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 5
+    },
+    "bin/recover-failed-prewriter-owner.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 6
+    },
+    "bin/recover-issued-source-report.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "bin/recover-issued-source-report.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 10
+    },
+    "bin/recover-issued-source-report.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "bin/recover-issued-source-report.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 6
+    },
+    "bin/release-preparation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 15
+    },
+    "bin/release-preparation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 17
+    },
+    "bin/release-preparation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 14
+    },
+    "bin/release-preparation.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 4
+    },
+    "bin/repair-delivered-work-continuation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "bin/repair-delivered-work-continuation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 5
+    },
+    "bin/repair-delivered-work-continuation.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "bin/repair-release-retarget.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 10
+    },
+    "bin/repair-release-retarget.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 18
+    },
+    "bin/repair-release-retarget.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 7
+    },
+    "bin/repair-release-retarget.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 11
+    },
+    "bin/repair-research-records.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 7
+    },
+    "bin/repair-research-records.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "bin/repair-research-records.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 8
+    },
+    "bin/repair-research-records.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "bin/repair-research-records.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 4
+    },
+    "bin/run-request-fields.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "bin/run-request-fields.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 4
+    },
+    "bin/run-request-fields.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "bin/run.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 15
+    },
+    "bin/run.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 32
+    },
+    "bin/run.ts|anti-slop(no-runtime-typeof)|a23954658552": {
+      "count": 1
+    },
+    "bin/run.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 1
+    },
+    "bin/run.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 33
+    },
+    "bin/run.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "bin/run.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 41
+    },
+    "bin/run.ts|eslint(no-unused-vars)|d2e2adf7177b": {
+      "count": 1
+    },
+    "bin/runtime-code-rebind.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 37
+    },
+    "bin/runtime-code-rebind.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 28
+    },
+    "bin/runtime-code-rebind.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 1
+    },
+    "bin/runtime-code-rebind.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "bin/runtime-code-rebind.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 5
+    },
+    "bin/runtime-config-rebind.ts|anti-slop(no-known-value-widening)|d2e2adf7177b": {
+      "count": 1
+    },
+    "bin/runtime-config-rebind.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 10
+    },
+    "bin/runtime-config-rebind.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 34
+    },
+    "bin/runtime-config-rebind.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 2
+    },
+    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 25
+    },
+    "bin/runtime-config-rebind.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 10
+    },
+    "bin/standalone-resources.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "bin/standalone-resources.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 8
+    },
+    "bin/standalone-resources.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "bin/synthesis-observation-correction.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 9
+    },
+    "bin/synthesis-observation-correction.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 8
+    },
+    "bin/synthesis-observation-correction.ts|anti-slop(no-runtime-typeof)|a23954658552": {
+      "count": 1
+    },
+    "bin/synthesis-observation-correction.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 5
+    },
+    "bin/synthesis-observation-correction.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 4
+    },
+    "bin/terminal-owner-release-request.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "bin/terminal-owner-release-request.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "bin/transition-failed-prewriter.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "bin/transition-failed-prewriter.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "bin/transition-failed-prewriter.ts|anti-slop(no-runtime-typeof)|a23954658552": {
+      "count": 1
+    },
+    "bin/transition-failed-prewriter.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "bin/transition-failed-prewriter.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "bin/vida-agent.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 6
+    },
+    "bin/vida-agent.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "bin/vida-agent.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "bin/work-item.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "bin/workspace-database-cli.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "docs/research/bun-1.4.4-api/audit-catalog.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "docs/research/bun-1.4.4-api/audit-catalog.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "docs/research/bun-1.4.4-api/audit-catalog.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "docs/research/bun-1.4.4-api/audit-catalog.ts|anti-slop(require-safety-comment-for-type-assertion)|82a019b741e4": {
+      "count": 1
+    },
+    "docs/research/bun-1.4.4-api/generate-catalog.ts|anti-slop(no-reflect-get)|b29057e47df8": {
+      "count": 1
+    },
+    "docs/research/bun-1.4.4-api/generate-catalog.ts|anti-slop(no-reflect-get)|c5909332c18b": {
+      "count": 1
+    },
+    "docs/research/bun-1.4.4-api/generate-catalog.ts|anti-slop(no-reflect-get)|ed35505220f7": {
+      "count": 1
+    },
+    "docs/research/bun-1.4.4-api/generate-catalog.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "docs/research/bun-1.4.4-api/generate-catalog.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "docs/research/bun-1.4.4-api/generate-catalog.ts|anti-slop(require-safety-comment-for-type-assertion)|82a019b741e4": {
+      "count": 1
+    },
+    "docs/research/bun-1.4.4-api/generate-catalog.ts|anti-slop(require-safety-comment-for-type-assertion)|a2952d30baeb": {
+      "count": 1
+    },
+    "docs/research/bun-1.4.4-api/generate-catalog.ts|anti-slop(require-safety-comment-for-type-assertion)|b53b2812917b": {
+      "count": 1
+    },
+    "docs/research/bun-1.4.4-api/json-layout.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "docs/research/bun-1.4.4-api/json-layout.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "docs/research/bun-1.4.4-api/scan-source.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "docs/research/bun-1.4.4-api/scan-source.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 10
+    },
+    "docs/research/bun-1.4.4-api/scan-source.ts|anti-slop(no-runtime-typeof)|8385cd33638d": {
+      "count": 2
+    },
+    "docs/research/bun-1.4.4-api/scan-source.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 1
+    },
+    "docs/research/bun-1.4.4-api/scan-source.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "docs/research/bun-1.4.4-api/scan-source.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "src/authorization/cedar-boundary.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "src/config/clean-initialization-admission.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "src/config/clean-initialization-admission.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 10
+    },
+    "src/config/host-capability.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/config/host-capability.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "src/config/host-persisted-row.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "src/config/host-persisted-row.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 14
+    },
+    "src/config/host-persisted-row.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 6
+    },
+    "src/config/initialization-record.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/config/initialization-record.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/config/initialization-record.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "src/config/initialization-record.ts|import(no-cycle)|fcc08da63b32": {
+      "count": 1
+    },
+    "src/config/local-release-artifacts-boundary.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "src/config/local-release-artifacts-boundary.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "src/config/local-release-artifacts-boundary.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 6
+    },
+    "src/config/local-release-artifacts-boundary.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "src/config/product-model.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "src/config/project-activation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "src/config/project-activation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "src/config/project-activation.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "src/config/project-configuration-rebind.ts|import(no-cycle)|a7d04ce87a01": {
+      "count": 1
+    },
+    "src/config/project-configuration.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "src/config/project-configuration.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 7
+    },
+    "src/config/project-configuration.ts|import(no-cycle)|fcc08da63b32": {
+      "count": 1
+    },
+    "src/config/project-context.ts|anti-slop(no-runtime-typeof)|446bdf9a7c43": {
+      "count": 2
+    },
+    "src/config/project-context.ts|anti-slop(no-runtime-typeof)|517ae941387b": {
+      "count": 4
+    },
+    "src/config/project-context.ts|anti-slop(no-runtime-typeof)|8f0c2354fe85": {
+      "count": 1
+    },
+    "src/config/project-context.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
+      "count": 9
+    },
+    "src/config/project-context.ts|anti-slop(no-unknown-parameters)|a2893b5c6e65": {
+      "count": 2
+    },
+    "src/config/project-initialization-record.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/config/project-layout.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/config/project-layout.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/config/project-paths.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "src/config/project-upgrade-artifacts.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "src/config/project-upgrade-existing-storage.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "src/config/project-upgrade-existing-storage.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "src/config/project-upgrade-storage.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "src/config/project-upgrade-storage.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "src/config/project-upgrade.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/config/project-upgrade.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/config/run-boundary.ts|anti-slop(no-known-value-widening)|972d7e801fcb": {
+      "count": 1
+    },
+    "src/config/run-boundary.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "src/config/run-boundary.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 5
+    },
+    "src/config/run-boundary.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 1
+    },
+    "src/config/run-boundary.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/config/run-boundary.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "src/config/runtime-config.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "src/config/runtime-config.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
+      "count": 2
+    },
+    "src/config/runtime-config.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "src/config/runtime-config.ts|import(no-cycle)|a100b1844e53": {
+      "count": 1
+    },
+    "src/config/runtime-config.ts|import(no-cycle)|a7d04ce87a01": {
+      "count": 1
+    },
+    "src/config/runtime-config.ts|import(no-cycle)|dec97967c0b2": {
+      "count": 1
+    },
+    "src/config/safe-repository-access.ts|anti-slop(no-runtime-typeof)|20a82f3bc09b": {
+      "count": 1
+    },
+    "src/config/safe-repository-access.ts|anti-slop(no-runtime-typeof)|446bdf9a7c43": {
+      "count": 6
+    },
+    "src/config/safe-repository-access.ts|anti-slop(no-runtime-typeof)|47bb1d6023ba": {
+      "count": 1
+    },
+    "src/config/safe-repository-access.ts|anti-slop(no-runtime-typeof)|517ae941387b": {
+      "count": 9
+    },
+    "src/config/safe-repository-access.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "src/config/safe-repository-access.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "src/config/safe-repository-access.ts|anti-slop(no-runtime-typeof)|844ab13c40d4": {
+      "count": 16
+    },
+    "src/config/safe-repository-access.ts|anti-slop(no-runtime-typeof)|8f0c2354fe85": {
+      "count": 2
+    },
+    "src/config/safe-repository-access.ts|anti-slop(no-runtime-typeof)|a2d79e83fa8b": {
+      "count": 3
+    },
+    "src/config/safe-repository-access.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
+      "count": 1
+    },
+    "src/config/safe-repository-access.ts|anti-slop(no-unknown-parameters)|4660aaa26e5d": {
+      "count": 1
+    },
+    "src/config/safe-repository-access.ts|anti-slop(no-unknown-parameters)|8bc259f25bb6": {
+      "count": 3
+    },
+    "src/config/safe-repository-access.ts|anti-slop(no-unknown-parameters)|a2893b5c6e65": {
+      "count": 2
+    },
+    "src/config/safe-repository-access.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "src/config/service-operation-custody.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/config/service-operation-launch-capability.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "src/config/service-operation-launch-capability.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "src/config/storage-read-admission.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 14
+    },
+    "src/config/storage-read-admission.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "src/config/storage-read-admission.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 5
+    },
+    "src/config/workspace-database-raw.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 6
+    },
+    "src/config/workspace-database.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "src/contracts/canonical-json-core.ts|anti-slop(no-known-value-widening)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/contracts/canonical-json-core.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 13
+    },
+    "src/contracts/canonical-json-core.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "src/contracts/canonical-json-core.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 14
+    },
+    "src/contracts/canonical-json-core.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "src/contracts/envelopes.ts|anti-slop(no-runtime-typeof)|446bdf9a7c43": {
+      "count": 2
+    },
+    "src/contracts/envelopes.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/contracts/envelopes.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
+      "count": 2
+    },
+    "src/contracts/envelopes.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 6
+    },
+    "src/contracts/envelopes.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
+      "count": 7
+    },
+    "src/contracts/forward-controller-values.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/contracts/forward-controller-values.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "src/contracts/forward-controller-values.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "src/contracts/forward-controller-values.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "src/contracts/public-ingress.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "src/contracts/public-ingress.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "src/contracts/public-ingress.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "src/documentation/clear.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/documentation/clear.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "src/documentation/clear.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "src/documentation/clear.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "src/documentation/forward-journal.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "src/documentation/policy-transition.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/documentation/policy-transition.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "src/documentation/policy-transition.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "src/documentation/policy.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/documentation/policy.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "src/documentation/policy.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/documentation/transition-proof.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/documentation/transition-proof.ts|anti-slop(no-unsafe-dictionary-type)|d2e2adf7177b": {
+      "count": 2
+    },
+    "src/documentation/transition-proof.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "src/governance/edictum-boundary.ts|anti-slop(no-runtime-typeof)|2855707e36fb": {
+      "count": 5
+    },
+    "src/governance/edictum-boundary.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 14
+    },
+    "src/governance/edictum-boundary.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 20
+    },
+    "src/governance/edictum-boundary.ts|anti-slop(no-runtime-typeof)|a23954658552": {
+      "count": 1
+    },
+    "src/governance/edictum-boundary.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 12
+    },
+    "src/governance/edictum-boundary.ts|anti-slop(no-unknown-returns)|b4bb3fec5c95": {
+      "count": 3
+    },
+    "src/governance/edictum-boundary.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/governance/edictum-boundary.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 14
+    },
+    "src/governance/operation-policy.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "src/governance/operation-policy.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "src/governance/operation-policy.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "src/governance/operation-policy.ts|anti-slop(no-unknown-returns)|b4bb3fec5c95": {
+      "count": 1
+    },
+    "src/governance/operation-policy.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/governance/operation-policy.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
+      "count": 2
+    },
+    "src/governance/operation-policy.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 6
+    },
+    "src/governance/policy-workflow.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
+      "count": 1
+    },
+    "src/governance/policy-workflow.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 13
+    },
+    "src/governance/workflow-approval-consumption-contract.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/governance/workflow-approval-consumption-contract.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "src/host-state.ts|anti-slop(no-known-value-widening)|3d18e09d6f8b": {
+      "count": 1
+    },
+    "src/host-state.ts|anti-slop(no-known-value-widening)|57beb2122e09": {
+      "count": 1
+    },
+    "src/host-state.ts|anti-slop(no-runtime-typeof)|0e883f25a0fa": {
+      "count": 3
+    },
+    "src/host-state.ts|anti-slop(no-runtime-typeof)|34e527bce6d6": {
+      "count": 1
+    },
+    "src/host-state.ts|anti-slop(no-runtime-typeof)|35c310ba6733": {
+      "count": 2
+    },
+    "src/host-state.ts|anti-slop(no-runtime-typeof)|3e2dc4992d3d": {
+      "count": 4
+    },
+    "src/host-state.ts|anti-slop(no-runtime-typeof)|4f32c5c31761": {
+      "count": 1
+    },
+    "src/host-state.ts|anti-slop(no-runtime-typeof)|611bb5a71492": {
+      "count": 4
+    },
+    "src/host-state.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 76
+    },
+    "src/host-state.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 68
+    },
+    "src/host-state.ts|anti-slop(no-runtime-typeof)|8385cd33638d": {
+      "count": 1
+    },
+    "src/host-state.ts|anti-slop(no-runtime-typeof)|85ae25b2ae1f": {
+      "count": 5
+    },
+    "src/host-state.ts|anti-slop(no-runtime-typeof)|8c5df43d7226": {
+      "count": 11
+    },
+    "src/host-state.ts|anti-slop(no-runtime-typeof)|a23954658552": {
+      "count": 2
+    },
+    "src/host-state.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 4
+    },
+    "src/host-state.ts|anti-slop(no-runtime-typeof)|b674dc972119": {
+      "count": 3
+    },
+    "src/host-state.ts|anti-slop(no-runtime-typeof)|c5d43acb72b3": {
+      "count": 5
+    },
+    "src/host-state.ts|anti-slop(no-runtime-typeof)|ce8cb5f9c7b4": {
+      "count": 15
+    },
+    "src/host-state.ts|anti-slop(no-runtime-typeof)|d38c899cf47d": {
+      "count": 1
+    },
+    "src/host-state.ts|anti-slop(no-runtime-typeof)|f5336a33afb3": {
+      "count": 2
+    },
+    "src/host-state.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
+      "count": 1
+    },
+    "src/host-state.ts|anti-slop(no-unknown-parameters)|209246e5bffc": {
+      "count": 2
+    },
+    "src/host-state.ts|anti-slop(no-unknown-parameters)|c60cdfd6c0ec": {
+      "count": 1
+    },
+    "src/host-state.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 60
+    },
+    "src/host-state.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 4
+    },
+    "src/host-state.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
+      "count": 26
+    },
+    "src/host-state.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 15
+    },
+    "src/host-state.ts|anti-slop(no-unsafe-dictionary-type)|fde4888c6b71": {
+      "count": 1
+    },
+    "src/host-state.ts|eslint(no-unused-vars)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/host-state.ts|import(no-cycle)|12c070be132a": {
+      "count": 1
+    },
+    "src/host-state.ts|import(no-cycle)|28349cc5cb1f": {
+      "count": 1
+    },
+    "src/host-state.ts|import(no-cycle)|37db738913a5": {
+      "count": 1
+    },
+    "src/host-state.ts|import(no-cycle)|422f6283d795": {
+      "count": 1
+    },
+    "src/host-state.ts|import(no-cycle)|4cdaded538a1": {
+      "count": 1
+    },
+    "src/host-state.ts|import(no-cycle)|5f205061867d": {
+      "count": 1
+    },
+    "src/host-state.ts|import(no-cycle)|811883ece202": {
+      "count": 1
+    },
+    "src/host-state.ts|import(no-cycle)|b1073a09d55e": {
+      "count": 1
+    },
+    "src/host-state.ts|import(no-cycle)|ef5c986ae7c9": {
+      "count": 1
+    },
+    "src/host-state.ts|import(no-cycle)|f78d17bea5e5": {
+      "count": 1
+    },
+    "src/lifecycle/runtime-facade.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "src/lifecycle/runtime-facade.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 11
+    },
+    "src/lifecycle/runtime-facade.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/lifecycle/runtime-facade.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "src/orchestration/admitted-development-packet.ts|anti-slop(no-known-value-widening)|d2e2adf7177b": {
+      "count": 2
+    },
+    "src/orchestration/admitted-development-packet.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/orchestration/admitted-development-packet.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 4
+    },
+    "src/orchestration/admitted-development-packet.ts|anti-slop(no-runtime-typeof)|d38c899cf47d": {
+      "count": 1
+    },
+    "src/orchestration/admitted-development-packet.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 10
+    },
+    "src/orchestration/admitted-development-packet.ts|import(no-cycle)|50608ccdcd46": {
+      "count": 1
+    },
+    "src/orchestration/admitted-development-packet.ts|import(no-cycle)|5bd514c43f29": {
+      "count": 1
+    },
+    "src/orchestration/admitted-development-packet.ts|import(no-cycle)|a3df3a2be13f": {
+      "count": 1
+    },
+    "src/orchestration/admitted-development-packet.ts|import(no-cycle)|e5ae14349a35": {
+      "count": 1
+    },
+    "src/orchestration/admitted-development-packet.ts|import(no-cycle)|eadc811f0166": {
+      "count": 1
+    },
+    "src/orchestration/admitted-session-execution.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/orchestration/admitted-session-execution.ts|import(no-cycle)|42d39a94f282": {
+      "count": 1
+    },
+    "src/orchestration/admitted-session-execution.ts|import(no-cycle)|50608ccdcd46": {
+      "count": 1
+    },
+    "src/orchestration/bun-sqlite-client.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 9
+    },
+    "src/orchestration/bun-sqlite-client.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "src/orchestration/bun-sqlite-client.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/orchestration/completed-source-report-recovery.ts|anti-slop(no-known-value-widening)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/orchestration/completed-source-report-recovery.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 8
+    },
+    "src/orchestration/completed-source-report-recovery.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "src/orchestration/completed-source-report-recovery.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 15
+    },
+    "src/orchestration/completed-source-report-recovery.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "src/orchestration/completed-source-report-recovery.ts|import(no-cycle)|a3df3a2be13f": {
+      "count": 1
+    },
+    "src/orchestration/completed-source-report-recovery.ts|import(no-cycle)|eadc811f0166": {
+      "count": 1
+    },
+    "src/orchestration/configured-context.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/orchestration/delivered-work-continuation-repair.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "src/orchestration/delivered-work-continuation-repair.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 2
+    },
+    "src/orchestration/delivered-work-continuation-repair.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "src/orchestration/delivered-work-continuation.ts|anti-slop(no-runtime-typeof)|20a82f3bc09b": {
+      "count": 5
+    },
+    "src/orchestration/delivered-work-continuation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 31
+    },
+    "src/orchestration/delivered-work-continuation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 5
+    },
+    "src/orchestration/delivered-work-continuation.ts|anti-slop(no-unknown-parameters)|4a64cd0c6505": {
+      "count": 1
+    },
+    "src/orchestration/delivered-work-continuation.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
+      "count": 1
+    },
+    "src/orchestration/delivered-work-continuation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 19
+    },
+    "src/orchestration/delivered-work-continuation.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "src/orchestration/expired-issued-source-report-recovery.ts|anti-slop(no-known-value-widening)|67a207a9ad21": {
+      "count": 1
+    },
+    "src/orchestration/expired-issued-source-report-recovery.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "src/orchestration/expired-issued-source-report-recovery.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 14
+    },
+    "src/orchestration/expired-issued-source-report-recovery.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "src/orchestration/expired-issued-source-report-recovery.ts|import(no-cycle)|a3df3a2be13f": {
+      "count": 1
+    },
+    "src/orchestration/failed-prewriter-recovery.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "src/orchestration/failed-prewriter-transition.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "src/orchestration/failed-prewriter-transition.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 5
+    },
+    "src/orchestration/final-assurance.ts|anti-slop(no-runtime-typeof)|20a82f3bc09b": {
+      "count": 1
+    },
+    "src/orchestration/final-assurance.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 8
+    },
+    "src/orchestration/final-assurance.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 8
+    },
+    "src/orchestration/final-assurance.ts|anti-slop(no-runtime-typeof)|e89e851a8fab": {
+      "count": 1
+    },
+    "src/orchestration/final-assurance.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
+      "count": 3
+    },
+    "src/orchestration/final-assurance.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "src/orchestration/final-assurance.ts|anti-slop(no-unsafe-dictionary-type)|3153bd8ff1ca": {
+      "count": 1
+    },
+    "src/orchestration/final-assurance.ts|anti-slop(no-unsafe-dictionary-type)|a9008cb23b3b": {
+      "count": 1
+    },
+    "src/orchestration/final-assurance.ts|import(no-cycle)|a3df3a2be13f": {
+      "count": 1
+    },
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-runtime-typeof)|18e0973a30f5": {
+      "count": 2
+    },
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-runtime-typeof)|20a82f3bc09b": {
+      "count": 6
+    },
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-runtime-typeof)|72497723efd1": {
+      "count": 2
+    },
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-runtime-typeof)|caf540c966df": {
+      "count": 3
+    },
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-runtime-typeof)|cca9874a12cb": {
+      "count": 1
+    },
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-runtime-typeof)|d38c899cf47d": {
+      "count": 9
+    },
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-runtime-typeof)|e89e851a8fab": {
+      "count": 2
+    },
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-runtime-typeof)|f2b77d8c0fc5": {
+      "count": 9
+    },
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unknown-parameters)|209246e5bffc": {
+      "count": 1
+    },
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unknown-parameters)|a2893b5c6e65": {
+      "count": 1
+    },
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
+      "count": 1
+    },
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unknown-parameters)|aea0c55ad75a": {
+      "count": 1
+    },
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unsafe-dictionary-type)|440004acdd8c": {
+      "count": 2
+    },
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unsafe-dictionary-type)|735f0c19cde7": {
+      "count": 1
+    },
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unsafe-dictionary-type)|7584555a8a3e": {
+      "count": 1
+    },
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unsafe-dictionary-type)|b53ec922c5c5": {
+      "count": 2
+    },
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unsafe-dictionary-type)|e1cb66b122fb": {
+      "count": 3
+    },
+    "src/orchestration/initial-source-continuation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/orchestration/initial-source-continuation.ts|import(no-cycle)|a3df3a2be13f": {
+      "count": 1
+    },
+    "src/orchestration/initial-source-frontier-code-rebind.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "src/orchestration/initial-source-frontier-code-rebind.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "src/orchestration/local-work-admission.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "src/orchestration/mastra-boundary.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 9
+    },
+    "src/orchestration/mastra-boundary.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 15
+    },
+    "src/orchestration/mastra-boundary.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 16
+    },
+    "src/orchestration/mastra-boundary.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "src/orchestration/mastra-session-bridge-contract.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "src/orchestration/mastra-session-bridge.ts|anti-slop(no-runtime-typeof)|8385cd33638d": {
+      "count": 1
+    },
+    "src/orchestration/mastra-session-ledger-codec.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "src/orchestration/mastra-session-ledger-codec.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 13
+    },
+    "src/orchestration/mastra-session-ledger-codec.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-runtime-typeof)|20a82f3bc09b": {
+      "count": 4
+    },
+    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-runtime-typeof)|63f57b95a4e3": {
+      "count": 2
+    },
+    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-runtime-typeof)|cca9874a12cb": {
+      "count": 2
+    },
+    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-runtime-typeof)|d38c899cf47d": {
+      "count": 13
+    },
+    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-runtime-typeof)|e89e851a8fab": {
+      "count": 13
+    },
+    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
+      "count": 3
+    },
+    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unknown-parameters)|4a64cd0c6505": {
+      "count": 6
+    },
+    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
+      "count": 6
+    },
+    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unknown-returns)|19114fc4510b": {
+      "count": 7
+    },
+    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unsafe-dictionary-type)|440004acdd8c": {
+      "count": 2
+    },
+    "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unsafe-dictionary-type)|52f0b90538e4": {
+      "count": 2
+    },
+    "src/orchestration/mastra-session-ledger.ts|import(no-cycle)|8cb9794411e9": {
+      "count": 1
+    },
+    "src/orchestration/observed-evidence-references.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/orchestration/observed-research-result.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "src/orchestration/observed-research-result.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "src/orchestration/observed-research-result.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/orchestration/observed-synthesis-result.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "src/orchestration/observed-synthesis-result.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "src/orchestration/persistent-session-handoff.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/orchestration/persistent-session-handoff.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 5
+    },
+    "src/orchestration/persistent-session-handoff.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "src/orchestration/persistent-session-handoff.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
+      "count": 1
+    },
+    "src/orchestration/qualified-runtime-code-continuation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 7
+    },
+    "src/orchestration/qualified-runtime-code-continuation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "src/orchestration/qualified-runtime-code-continuation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 9
+    },
+    "src/orchestration/qualified-runtime-code-continuation.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "src/orchestration/read-only-dispatch-repair.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "src/orchestration/read-only-dispatch-repair.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/orchestration/read-only-dispatch-repair.ts|import(no-cycle)|e5ae14349a35": {
+      "count": 1
+    },
+    "src/orchestration/resume-paused-local-work.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "src/orchestration/resume-paused-local-work.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "src/orchestration/resume-paused-local-work.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "src/orchestration/runtime-code-rebind-contract.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 7
+    },
+    "src/orchestration/runtime-code-rebind-contract.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 7
+    },
+    "src/orchestration/runtime-code-rebind-contract.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "src/orchestration/scoped-source-snapshot.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 7
+    },
+    "src/orchestration/scoped-source-snapshot.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 4
+    },
+    "src/orchestration/scoped-source-snapshot.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "src/orchestration/scoped-source-snapshot.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "src/orchestration/session-engine-snapshot.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
+      "count": 1
+    },
+    "src/orchestration/session-engine-snapshot.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 6
+    },
+    "src/orchestration/session-engine-snapshot.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 11
+    },
+    "src/orchestration/session-engine-snapshot.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 2
+    },
+    "src/orchestration/session-engine-snapshot.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 12
+    },
+    "src/orchestration/session-engine-snapshot.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 5
+    },
+    "src/orchestration/session-engine-snapshot.ts|import(no-cycle)|42d39a94f282": {
+      "count": 1
+    },
+    "src/orchestration/session-engine-snapshot.ts|import(no-cycle)|50608ccdcd46": {
+      "count": 1
+    },
+    "src/orchestration/session-engine-snapshot.ts|import(no-cycle)|a3df3a2be13f": {
+      "count": 1
+    },
+    "src/orchestration/session-handoff.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "src/orchestration/session-handoff.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "src/orchestration/session-handoff.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 4
+    },
+    "src/orchestration/session-handoff.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/orchestration/source-preflight-operations.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/orchestration/source-preflight-operations.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 11
+    },
+    "src/orchestration/source-preflight-operations.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/orchestration/source-preflight-operations.ts|import(no-cycle)|362a1f1bcc48": {
+      "count": 1
+    },
+    "src/orchestration/source-preflight-operations.ts|import(no-cycle)|42d39a94f282": {
+      "count": 1
+    },
+    "src/orchestration/source-preflight-operations.ts|import(no-cycle)|5bd514c43f29": {
+      "count": 1
+    },
+    "src/orchestration/source-preflight-operations.ts|import(no-cycle)|a6c3737a77ec": {
+      "count": 1
+    },
+    "src/orchestration/source-preflight-operations.ts|import(no-cycle)|b43c43c9d4e7": {
+      "count": 1
+    },
+    "src/orchestration/source-preflight.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 5
+    },
+    "src/orchestration/source-preflight.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 1
+    },
+    "src/orchestration/source-preflight.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "src/orchestration/source-preflight.ts|import(no-cycle)|42d39a94f282": {
+      "count": 1
+    },
+    "src/orchestration/source-preflight.ts|import(no-cycle)|5bd514c43f29": {
+      "count": 1
+    },
+    "src/orchestration/staged-runtime-witness.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/orchestration/staged-runtime-witness.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "src/orchestration/suspend-local-work.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/orchestration/task-source-binding-operations.ts|anti-slop(no-runtime-typeof)|20a82f3bc09b": {
+      "count": 1
+    },
+    "src/orchestration/task-source-binding-operations.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 7
+    },
+    "src/orchestration/task-source-binding-operations.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "src/orchestration/task-source-binding-operations.ts|anti-slop(no-runtime-typeof)|d38c899cf47d": {
+      "count": 1
+    },
+    "src/orchestration/task-source-binding-operations.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "src/orchestration/task-source-binding-operations.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
+      "count": 1
+    },
+    "src/orchestration/task-source-binding-operations.ts|anti-slop(no-unsafe-dictionary-type)|2d54f0aed64b": {
+      "count": 1
+    },
+    "src/orchestration/task-source-binding.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 25
+    },
+    "src/orchestration/task-source-binding.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 12
+    },
+    "src/orchestration/task-source-resource-transition.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "src/orchestration/task-source-resource-transition.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 5
+    },
+    "src/orchestration/task-source-resource-transition.ts|anti-slop(no-unsafe-dictionary-type)|b4bb3fec5c95": {
+      "count": 1
+    },
+    "src/orchestration/task-source-resource-transition.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "src/orchestration/terminal-assurance-evidence.ts|import(no-cycle)|5bd514c43f29": {
+      "count": 1
+    },
+    "src/orchestration/terminal-assurance-evidence.ts|import(no-cycle)|a3df3a2be13f": {
+      "count": 1
+    },
+    "src/orchestration/terminal-assurance-evidence.ts|import(no-cycle)|b43c43c9d4e7": {
+      "count": 1
+    },
+    "src/orchestration/terminal-assurance-evidence.ts|import(no-cycle)|e7b630c294ba": {
+      "count": 1
+    },
+    "src/orchestration/test-plan.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "src/orchestration/test-plan.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/orchestration/workflow-plan.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/orchestration/workflow-session-reservation-contract.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/research-decision.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "src/research-decision.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 4
+    },
+    "src/research-decision.ts|anti-slop(no-runtime-typeof)|a2d79e83fa8b": {
+      "count": 2
+    },
+    "src/research-decision.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 8
+    },
+    "src/research-decision.ts|import(no-cycle)|7c4cf3f4b9dd": {
+      "count": 1
+    },
+    "src/research-journal-contract.ts|anti-slop(no-object-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/research-journal-contract.ts|anti-slop(no-runtime-typeof)|446bdf9a7c43": {
+      "count": 3
+    },
+    "src/research-journal-contract.ts|anti-slop(no-runtime-typeof)|517ae941387b": {
+      "count": 10
+    },
+    "src/research-journal-contract.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 7
+    },
+    "src/research-journal-contract.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "src/research-journal-contract.ts|anti-slop(no-runtime-typeof)|844ab13c40d4": {
+      "count": 3
+    },
+    "src/research-journal-contract.ts|anti-slop(no-runtime-typeof)|8f0c2354fe85": {
+      "count": 13
+    },
+    "src/research-journal-contract.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
+      "count": 7
+    },
+    "src/research-journal-contract.ts|anti-slop(no-unknown-parameters)|4660aaa26e5d": {
+      "count": 1
+    },
+    "src/research-journal-contract.ts|anti-slop(no-unknown-parameters)|a2893b5c6e65": {
+      "count": 9
+    },
+    "src/research-journal-contract.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 20
+    },
+    "src/research-journal-contract.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "src/runtime-initialization.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "src/runtime-initialization.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/runtime-kernel.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 25
+    },
+    "src/runtime-kernel.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 12
+    },
+    "src/runtime-kernel.ts|anti-slop(no-runtime-typeof)|a23954658552": {
+      "count": 2
+    },
+    "src/runtime-kernel.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 17
+    },
+    "src/runtime-kernel.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 6
+    },
+    "src/runtime-kernel.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "src/runtime-timing.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 7
+    },
+    "src/runtime-timing.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "src/work-items/store.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/work-items/store.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
+      "count": 1
+    },
+    "src/work-items/store.ts|anti-slop(no-unknown-parameters)|4a64cd0c6505": {
+      "count": 3
+    },
+    "src/work-items/store.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
+      "count": 2
+    },
+    "src/work-items/store.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "src/workspace-identity.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "stryker.config.ts|typescript(no-unsafe-argument)|1a68e564084e": {
+      "count": 1
+    },
+    "stryker.config.ts|typescript(no-unsafe-assignment)|1bd344dfeccb": {
+      "count": 1
+    },
+    "stryker.config.ts|typescript(no-unsafe-assignment)|249bafc681c2": {
+      "count": 1
+    },
+    "stryker.config.ts|typescript(no-unsafe-assignment)|2fc36d98245a": {
+      "count": 1
+    },
+    "stryker.config.ts|typescript(no-unsafe-assignment)|449a39f1eac8": {
+      "count": 1
+    },
+    "stryker.config.ts|typescript(no-unsafe-assignment)|8e9ae4bca299": {
+      "count": 1
+    },
+    "stryker.config.ts|typescript(no-unsafe-assignment)|ca06fefb4edf": {
+      "count": 1
+    },
+    "stryker.config.ts|typescript(no-unsafe-assignment)|cbe35c761751": {
+      "count": 1
+    },
+    "stryker.config.ts|typescript(no-unsafe-assignment)|e02b42b99de9": {
+      "count": 2
+    },
+    "stryker.config.ts|typescript(no-unsafe-assignment)|ff997594a443": {
+      "count": 1
+    },
+    "stryker.config.ts|typescript(no-unsafe-call)|198d5db934bf": {
+      "count": 1
+    },
+    "stryker.config.ts|typescript(no-unsafe-call)|92642f20cecc": {
+      "count": 1
+    },
+    "stryker.config.ts|typescript(no-unsafe-call)|d2e2adf7177b": {
+      "count": 1
+    },
+    "stryker.config.ts|typescript(no-unsafe-call)|e579850c0e36": {
+      "count": 1
+    },
+    "stryker.config.ts|typescript(no-unsafe-call)|ef8b8f3f2117": {
+      "count": 4
+    },
+    "stryker.config.ts|typescript(no-unsafe-member-access)|d2e2adf7177b": {
+      "count": 15
+    },
+    "stryker.config.ts|typescript(no-unsafe-return)|c95c770482bb": {
+      "count": 1
+    },
+    "stryker.config.ts|typescript(no-unsafe-return)|e27e90c5a28e": {
+      "count": 1
+    },
+    "tests/admitted-development-packet.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tests/admitted-development-packet.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/admitted-development-packet.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/admitted-development-packet.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/admitted-runtime-canonical-intake.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "tests/audit-core-regressions.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tests/audit-core-regressions.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/audit-core-regressions.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 9
+    },
+    "tests/audit-core-regressions.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/audit-partial-init.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/audit-partial-init.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/automatic-work-absorption.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 8
+    },
+    "tests/automatic-work-absorption.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 4
+    },
+    "tests/automatic-work-absorption.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 10
+    },
+    "tests/automatic-work-absorption.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/automatic-work-absorption.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 7
+    },
+    "tests/baseline-function-mapping.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/baseline-function-mapping.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/bun-cache-routing.test.ts|anti-slop(no-runtime-typeof)|420ba17a4cbf": {
+      "count": 1
+    },
+    "tests/bun-cache-routing.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "tests/bun-cache-routing.test.ts|anti-slop(no-runtime-typeof)|788597745550": {
+      "count": 4
+    },
+    "tests/bun-cache-routing.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "tests/bun-cache-routing.test.ts|anti-slop(no-runtime-typeof)|c7d343588426": {
+      "count": 1
+    },
+    "tests/bun-cache-routing.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/bun-coverage-report-validator.synthetic.test.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
+      "count": 3
+    },
+    "tests/bun-coverage-report-validator.synthetic.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 6
+    },
+    "tests/bun-coverage-report-validator.synthetic.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "tests/bun-coverage-report-validator.synthetic.test.ts|anti-slop(no-runtime-typeof)|84af89856037": {
+      "count": 2
+    },
+    "tests/bun-coverage-report-validator.synthetic.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 7
+    },
+    "tests/bun-coverage-report-validator.synthetic.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 14
+    },
+    "tests/bun-sqlite-client.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/bun-sqlite-client.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/bun-toolchain.test.ts|anti-slop(no-runtime-typeof)|029dc13447fb": {
+      "count": 2
+    },
+    "tests/bun-toolchain.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 22
+    },
+    "tests/bun-toolchain.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 6
+    },
+    "tests/bun-toolchain.test.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 1
+    },
+    "tests/bun-toolchain.test.ts|anti-slop(no-runtime-typeof)|f5336a33afb3": {
+      "count": 4
+    },
+    "tests/bun-toolchain.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-known-value-widening)|b6d53849a4df": {
+      "count": 1
+    },
+    "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 8
+    },
+    "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-unknown-parameters)|4660aaa26e5d": {
+      "count": 1
+    },
+    "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 5
+    },
+    "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-unsafe-dictionary-type)|73b0a42ddc4e": {
+      "count": 1
+    },
+    "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-unsafe-dictionary-type)|c628367604c9": {
+      "count": 1
+    },
+    "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-unsafe-dictionary-type)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-unsafe-dictionary-type)|d708ad4efaf0": {
+      "count": 1
+    },
+    "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/bun/host-state.test.ts|anti-slop(no-runtime-typeof)|0b776c4f47a6": {
+      "count": 3
+    },
+    "tests/bun/host-state.test.ts|anti-slop(no-runtime-typeof)|32d512e5f7c6": {
+      "count": 1
+    },
+    "tests/bun/host-state.test.ts|anti-slop(no-runtime-typeof)|3a9724b20354": {
+      "count": 3
+    },
+    "tests/bun/host-state.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 12
+    },
+    "tests/bun/host-state.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 12
+    },
+    "tests/bun/host-state.test.ts|anti-slop(no-runtime-typeof)|c4eda58c19dc": {
+      "count": 2
+    },
+    "tests/bun/host-state.test.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
+      "count": 1
+    },
+    "tests/bun/host-state.test.ts|anti-slop(no-unknown-parameters)|a2893b5c6e65": {
+      "count": 1
+    },
+    "tests/bun/host-state.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 12
+    },
+    "tests/bun/host-state.test.ts|anti-slop(no-unknown-parameters)|f84ecc45964e": {
+      "count": 2
+    },
+    "tests/bun/host-state.test.ts|anti-slop(no-unknown-returns)|b4bb3fec5c95": {
+      "count": 1
+    },
+    "tests/bun/host-state.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/bun/host-state.test.ts|anti-slop(no-unsafe-dictionary-type)|70ac276ae901": {
+      "count": 3
+    },
+    "tests/bun/host-state.test.ts|anti-slop(no-unsafe-dictionary-type)|84214a2ae135": {
+      "count": 1
+    },
+    "tests/bun/host-state.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 18
+    },
+    "tests/bun/lifecycle-state.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/bun/lifecycle-state.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/bun/ordinary-terminal-code-adoption.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/bun/ordinary-terminal-code-adoption.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "tests/bun/ordinary-terminal-code-adoption.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/bun/persistent-session-handoff.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/bun/persistent-session-handoff.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/bun/persistent-session-handoff.test.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 1
+    },
+    "tests/bun/persistent-session-handoff.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/bun/persistent-session-handoff.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "tests/bun/runtime-initialization.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/bun/runtime-initialization.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/bun/runtime-initialization.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/bun/service-operation-handoff.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/bun/service-operation-launch-capability.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tests/bun/service-operation-launch-capability.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tests/bun/service-operation-launch-capability.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/bun/service-operation-launch-capability.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/bun/task-source-coordination.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/bun/task-source-coordination.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/bun/task-source-coordination.test.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
+      "count": 1
+    },
+    "tests/bun/task-source-coordination.test.ts|anti-slop(no-unsafe-dictionary-type)|c92efab5a878": {
+      "count": 1
+    },
+    "tests/bun/task-source-resource-transition.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 4
+    },
+    "tests/bun/terminal-assurance-authorized.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tests/bun/terminal-assurance-authorized.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/canonical-json-core.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "tests/canonical-json-core.test.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
+      "count": 1
+    },
+    "tests/canonical-json-core.test.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
+      "count": 1
+    },
+    "tests/canonical-json-core.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/canonical-json-core.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/canonical-json-core.test.ts|anti-slop(no-unsafe-dictionary-type)|7584555a8a3e": {
+      "count": 1
+    },
+    "tests/captured-json-module.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/captured-json-module.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "tests/cedar-validation.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/cedar-validation.test.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
+      "count": 3
+    },
+    "tests/clean-cli.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/clean-cli.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/cli-error-properties.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/cli-error-properties.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/completed-source-workflow-release.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/config-rebind-schema-contract.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/config-rebind-schema-contract.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/config-rebind-schema-contract.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 5
+    },
+    "tests/configure-cli.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/configured-context.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/configured-workflow.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tests/configured-workflow.test.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
+      "count": 1
+    },
+    "tests/configured-workflow.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 12
+    },
+    "tests/configured-workflow.test.ts|anti-slop(no-unknown-returns)|b4bb3fec5c95": {
+      "count": 2
+    },
+    "tests/configured-workflow.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/configured-workflow.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "tests/consumer-configuration-operation.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tests/consumer-configuration-relocation-recovery.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/contained-controller-fixture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/contained-controller-fixture.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 7
+    },
+    "tests/contained-controller-fixture.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/controller-durable-write.test.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
+      "count": 2
+    },
+    "tests/controller-durable-write.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/controller-durable-write.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/coordination-writer-entrypoint.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "tests/coordination-writer-entrypoint.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 16
+    },
+    "tests/coordination-writer-entrypoint.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 13
+    },
+    "tests/coordination-writer-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/coverage-cli-child.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/coverage-cli-child.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 8
+    },
+    "tests/coverage-gate-cli.test.ts|anti-slop(no-runtime-typeof)|f2b77d8c0fc5": {
+      "count": 2
+    },
+    "tests/coverage-math.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "tests/coverage-preload-lifecycle.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/coverage-producer-map-custody.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tests/coverage-producer-map-custody.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 7
+    },
+    "tests/coverage-producer-map-custody.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/coverage-producer-map-custody.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/coverage-provenance.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/coverage-runner-lock.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "tests/coverage-runner-lock.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "tests/coverage-shard-eligibility.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/deep-property-runner.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/delivered-work-continuation.test.ts|anti-slop(no-known-value-widening)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/delivered-work-continuation.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 8
+    },
+    "tests/delivered-work-continuation.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 8
+    },
+    "tests/delivered-work-continuation.test.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
+      "count": 1
+    },
+    "tests/delivered-work-continuation.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 8
+    },
+    "tests/delivered-work-continuation.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/delivered-work-continuation.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/development-controller-observation.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tests/development-controller-observation.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 5
+    },
+    "tests/development-controller-observation.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "tests/development-controller.test.ts|anti-slop(no-known-value-widening)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/development-controller.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 7
+    },
+    "tests/development-controller.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 7
+    },
+    "tests/documentation-policy-transition.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 6
+    },
+    "tests/documentation-policy-transition.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/documentation-policy-transition.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "tests/documentation-transition-proof.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "tests/documentation-transition-proof.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 5
+    },
+    "tests/documentation-transition-proof.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/documentation-transition-proof.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/edictum-workflow-completeness.test.ts|anti-slop(no-known-value-widening)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/edictum-workflow-completeness.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/edictum-workflow-completeness.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 8
+    },
+    "tests/edictum-workflow-completeness.test.ts|anti-slop(no-runtime-typeof)|a2d79e83fa8b": {
+      "count": 3
+    },
+    "tests/edictum-workflow-completeness.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 11
+    },
+    "tests/edictum-workflow-completeness.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/edictum-workflow-completeness.test.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
+      "count": 1
+    },
+    "tests/edictum-workflow-completeness.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "tests/envelopes-boundary.test.ts|anti-slop(no-runtime-typeof)|3e086f590e93": {
+      "count": 1
+    },
+    "tests/envelopes-boundary.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 8
+    },
+    "tests/envelopes-boundary.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 11
+    },
+    "tests/envelopes-boundary.test.ts|anti-slop(no-runtime-typeof)|b9019ea3d02e": {
+      "count": 2
+    },
+    "tests/envelopes-boundary.test.ts|anti-slop(no-runtime-typeof)|e358e37d503a": {
+      "count": 1
+    },
+    "tests/envelopes-boundary.test.ts|anti-slop(no-runtime-typeof)|f17cf6af1d53": {
+      "count": 1
+    },
+    "tests/envelopes-boundary.test.ts|anti-slop(no-runtime-typeof)|f1d98c5c5a53": {
+      "count": 1
+    },
+    "tests/envelopes-boundary.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/envelopes-boundary.test.ts|anti-slop(no-unknown-parameters)|f4bf9f7fcbed": {
+      "count": 1
+    },
+    "tests/envelopes-boundary.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/envelopes-boundary.test.ts|anti-slop(no-unsafe-dictionary-type)|9fc9ad49bc74": {
+      "count": 3
+    },
+    "tests/envelopes-boundary.test.ts|anti-slop(no-unsafe-dictionary-type)|d75b3ab07c05": {
+      "count": 1
+    },
+    "tests/execution-catalog-contract.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/execution-catalog-contract.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 5
+    },
+    "tests/execution-catalog-contract.test.ts|anti-slop(no-unsafe-dictionary-type)|62ed65809c03": {
+      "count": 2
+    },
+    "tests/execution-catalog-contract.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 13
+    },
+    "tests/final-assurance-public.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/final-assurance-public.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/forward-candidate-admission.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tests/forward-candidate-admission.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/forward-candidate-admission.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/forward-candidate-authority.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/forward-review-digest.test.ts|anti-slop(no-runtime-typeof)|e073b2bb0ef4": {
+      "count": 1
+    },
+    "tests/forward-review-digest.test.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
+      "count": 1
+    },
+    "tests/forward-review-digest.test.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
+      "count": 2
+    },
+    "tests/forward-review-digest.test.ts|anti-slop(no-unsafe-dictionary-type)|722c4e50a758": {
+      "count": 1
+    },
+    "tests/forward-review-digest.test.ts|anti-slop(no-unsafe-dictionary-type)|e1cb66b122fb": {
+      "count": 1
+    },
+    "tests/fresh-projection-schema-contract.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tests/fresh-projection-schema-contract.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/fs-safe-attestation.test.ts|anti-slop(no-runtime-typeof)|2616598b05b9": {
+      "count": 1
+    },
+    "tests/fs-safe-attestation.test.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
+      "count": 1
+    },
+    "tests/fs-safe-attestation.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 11
+    },
+    "tests/fs-safe-attestation.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tests/fs-safe-attestation.test.ts|anti-slop(no-runtime-typeof)|84af89856037": {
+      "count": 1
+    },
+    "tests/fs-safe-attestation.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 6
+    },
+    "tests/fs-safe-attestation.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/fs-safe-attestation.test.ts|anti-slop(no-unsafe-dictionary-type)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/fs-safe-attestation.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/fuzz-config.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/fuzz-envelopes.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tests/fuzz-envelopes.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 10
+    },
+    "tests/fuzz-public-ingress.test.ts|anti-slop(no-runtime-typeof)|788597745550": {
+      "count": 1
+    },
+    "tests/fuzz-public-ingress.test.ts|anti-slop(no-runtime-typeof)|86e547ddfd5e": {
+      "count": 1
+    },
+    "tests/governance-completeness.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tests/governance-completeness.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 12
+    },
+    "tests/governance-completeness.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/governance-completeness.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "tests/helpers/admitted-runtime-snapshot-observer.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "tests/helpers/admitted-runtime-snapshot-observer.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/helpers/admitted-runtime-snapshot-observer.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/helpers/ajv-compile-observer.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "tests/helpers/ajv-compile-observer.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/helpers/automatic-work-admission-fixture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/helpers/bounded-subprocess.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/helpers/completed-source-report-recovery-fixture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/helpers/completed-source-report-recovery-fixture.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/helpers/completed-source-report-recovery-fixture.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/helpers/configured-frontier-host-fixture.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/helpers/configured-workflow-unit-host.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/helpers/configured-workflow-unit-host.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/helpers/crap-applicability-fixture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/helpers/crap-applicability-fixture.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "tests/helpers/delivered-work-continuation-fixture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/helpers/delivered-work-continuation-fixture.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tests/helpers/delivered-work-continuation-fixture.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/helpers/documentation-policy-fixture.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/helpers/expect-rejection.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/helpers/expect-rejection.ts|anti-slop(no-unknown-returns)|b4bb3fec5c95": {
+      "count": 1
+    },
+    "tests/helpers/failed-final-correction-fixture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/helpers/failed-final-correction-fixture.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/helpers/failed-final-correction-fixture.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/helpers/fs-safe-native-binding.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/helpers/fs-safe-native-binding.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tests/helpers/initial-source-engine-diagnostic.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "tests/helpers/initial-source-engine-diagnostic.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/helpers/initial-source-engine-diagnostic.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/helpers/initial-source-work-fixture.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/helpers/initial-source-work-fixture.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/helpers/ledger-cache-observer.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 6
+    },
+    "tests/helpers/ledger-cache-observer.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/helpers/ledger-cache-observer.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/helpers/local-work-item-fixture.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
+      "count": 1
+    },
+    "tests/helpers/local-work-item-fixture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/helpers/local-work-item-fixture.ts|anti-slop(no-runtime-typeof)|84af89856037": {
+      "count": 1
+    },
+    "tests/helpers/local-work-item-fixture.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/helpers/lock-fifo-fixture.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
+      "count": 1
+    },
+    "tests/helpers/lock-fifo-fixture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/helpers/native-database-snapshot.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/helpers/native-synthesis-correction-fixture.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "tests/helpers/native-synthesis-correction-fixture.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/helpers/original-frontier-engine-fixture.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/helpers/precommit-repository-fixture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tests/helpers/precommit-repository-fixture.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/helpers/project-upgrade-fixture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/helpers/project-upgrade-stop-preload.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
+      "count": 1
+    },
+    "tests/helpers/project-upgrade-stop-preload.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tests/helpers/project-upgrade-stop-preload.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 6
+    },
+    "tests/helpers/project-upgrade-stop-preload.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 5
+    },
+    "tests/helpers/project-upgrade-stop-preload.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "tests/helpers/public-cli-fixture-runner.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/helpers/public-prewriter-fixture.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/helpers/public-prewriter-fixture.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/helpers/public-prewriter-fixture.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/helpers/public-prewriter-fixture.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/helpers/run-entrypoint-test-support.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "tests/helpers/run-entrypoint-test-support.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 59
+    },
+    "tests/helpers/run-entrypoint-test-support.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 7
+    },
+    "tests/helpers/run-entrypoint-test-support.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 6
+    },
+    "tests/helpers/run-entrypoint-test-support.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/helpers/runtime-config-rebind-fixture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 7
+    },
+    "tests/helpers/runtime-config-rebind-fixture.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 21
+    },
+    "tests/helpers/runtime-config-rebind-fixture.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 29
+    },
+    "tests/helpers/runtime-config-rebind-fixture.ts|anti-slop(no-unknown-returns)|b4bb3fec5c95": {
+      "count": 1
+    },
+    "tests/helpers/runtime-config-rebind-fixture.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/helpers/runtime-config-rebind-fixture.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
+      "count": 1
+    },
+    "tests/helpers/runtime-config-rebind-fixture.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 10
+    },
+    "tests/helpers/session-authorization-rebind-child.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/helpers/session-authorization-rebind-child.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tests/helpers/session-authorization-rebind-child.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/helpers/task-source-host-fixture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/helpers/unresolved-governance-fixture.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/helpers/untrusted-call.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/helpers/untrusted-call.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/helpers/verified-package-capture-child.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/helpers/verified-package-capture-child.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/historical-normalization-resume.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/historical-normalization-resume.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/historical-normalization-resume.test.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 1
+    },
+    "tests/historical-terminal-synthesis-capture.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/historical-terminal-synthesis-capture.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/historical-terminal-synthesis-capture.test.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
+      "count": 1
+    },
+    "tests/host-capability-boundary.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tests/host-capability-boundary.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 4
+    },
+    "tests/host-capability-boundary.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/host-capability-boundary.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/implementation-scope.test.ts|anti-slop(no-known-value-widening)|5935f140f814": {
+      "count": 1
+    },
+    "tests/implementation-scope.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/init-entrypoint-v8.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/init-entrypoint-v8.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tests/init-entrypoint-v8.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/init-entrypoint-v8.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/init-product-model-prompt.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/init-product-model-prompt.test.ts|anti-slop(no-unknown-returns)|b4bb3fec5c95": {
+      "count": 1
+    },
+    "tests/init-product-model-terminal.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/init-product-model-terminal.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/initial-source-continuation.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tests/initial-source-continuation.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tests/initial-source-continuation.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 10
+    },
+    "tests/initial-source-continuation.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/initial-source-continuation.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/initial-source-phase-timing.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/initial-source-phase-timing.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/initial-source-phase-timing.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/initial-source-phase-timing.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/initialization-runtime-binding.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 6
+    },
+    "tests/initialization-runtime-binding.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/initialization-runtime-binding.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/initialization.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/initialization.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "tests/initialization.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/initialization.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/interrupted-source-retirement.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tests/interrupted-source-retirement.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 4
+    },
+    "tests/interrupted-source-retirement.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 11
+    },
+    "tests/interrupted-source-retirement.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/interrupted-source-retirement.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/knip-precommit.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/knip-precommit.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "tests/local-work-item-fixture-custody.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/local-work-item-recovery.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/local-work-item-recovery.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/local-work-item-recovery.test.ts|anti-slop(no-runtime-typeof)|cca9874a12cb": {
+      "count": 5
+    },
+    "tests/local-work-item-recovery.test.ts|anti-slop(no-runtime-typeof)|e89e851a8fab": {
+      "count": 5
+    },
+    "tests/local-work-item-recovery.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/local-work-item-store.test.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
+      "count": 2
+    },
+    "tests/lock-payload-custody.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 8
+    },
+    "tests/mastra-continuation-bridge.test.ts|anti-slop(no-known-value-widening)|ff997594a443": {
+      "count": 1
+    },
+    "tests/mastra-continuation-bridge.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/mastra-continuation-bridge.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/mastra-continuation-bridge.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 5
+    },
+    "tests/mastra-ledger-codec.property.test.ts|anti-slop(no-known-value-widening)|e96b5aa696de": {
+      "count": 1
+    },
+    "tests/mastra-ledger-codec.property.test.ts|anti-slop(no-unsafe-dictionary-type)|7584555a8a3e": {
+      "count": 1
+    },
+    "tests/mutation-async-assertion.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/mutation-async-assertion.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "tests/mutation-async-assertion.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/mutation-async-assertion.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/mutation-command-contract.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/mutation-command-contract.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "tests/mutation-command-contract.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/mutation-evidence.test.ts|anti-slop(no-runtime-typeof)|20b593426e6d": {
+      "count": 1
+    },
+    "tests/mutation-evidence.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 6
+    },
+    "tests/mutation-evidence.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 7
+    },
+    "tests/mutation-evidence.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/mutation-input-descriptor.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/mutation-map.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/native-delivery-evidence-repair.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "tests/native-delivery-evidence-repair.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 5
+    },
+    "tests/native-delivery-evidence-repair.test.ts|anti-slop(no-runtime-typeof)|86e547ddfd5e": {
+      "count": 1
+    },
+    "tests/native-delivery-evidence-repair.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 10
+    },
+    "tests/native-delivery-evidence-repair.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "tests/native-mutation-mechanics.test.ts|anti-slop(no-runtime-typeof)|60a8cd3def59": {
+      "count": 1
+    },
+    "tests/native-mutation-mechanics.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "tests/native-mutation-pool.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/native-mutation-proof-reader.test.ts|anti-slop(no-runtime-typeof)|21f69493c85b": {
+      "count": 1
+    },
+    "tests/native-mutation-proof-reader.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/native-mutation-proof-reader.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tests/native-mutation-proof-reader.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/native-mutation-proof-reader.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "tests/observed-research-result.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/observed-research-result.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/observed-validation.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/observed-validation.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/owned-staging.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tests/paused-replacement-entrypoint.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 8
+    },
+    "tests/paused-replacement-entrypoint.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "tests/paused-replacement-entrypoint.test.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 2
+    },
+    "tests/paused-replacement-entrypoint.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 11
+    },
+    "tests/paused-replacement-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "tests/payload-source-provenance.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tests/payload-source-provenance.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 5
+    },
+    "tests/portable-instructions.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/portable-instructions.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "tests/prepared-initialization-admission.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "tests/private-method-coverage.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/private-method-coverage.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/project-configuration-contract.test.ts|anti-slop(no-known-value-widening)|2da945cd9a79": {
+      "count": 1
+    },
+    "tests/project-configuration-contract.test.ts|anti-slop(no-runtime-typeof)|0a9e0fd983d3": {
+      "count": 1
+    },
+    "tests/project-configuration-contract.test.ts|anti-slop(no-runtime-typeof)|7a0846cbe9f7": {
+      "count": 1
+    },
+    "tests/project-configuration-contract.test.ts|anti-slop(no-runtime-typeof)|9939842d8d26": {
+      "count": 1
+    },
+    "tests/project-configuration-contract.test.ts|anti-slop(no-runtime-typeof)|fef6a797270f": {
+      "count": 1
+    },
+    "tests/project-configuration-contract.test.ts|anti-slop(no-unknown-parameters)|02f29f996312": {
+      "count": 1
+    },
+    "tests/project-configuration-contract.test.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
+      "count": 1
+    },
+    "tests/project-configuration-contract.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/project-configuration-contract.test.ts|anti-slop(no-unsafe-dictionary-type)|231a1ea16baf": {
+      "count": 1
+    },
+    "tests/project-configuration-contract.test.ts|anti-slop(no-unsafe-dictionary-type)|bd3a90bc815c": {
+      "count": 1
+    },
+    "tests/project-configuration-contract.test.ts|anti-slop(no-unsafe-dictionary-type)|bf3447d640da": {
+      "count": 1
+    },
+    "tests/project-context-boundary.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/project-context-boundary.test.ts|anti-slop(no-runtime-typeof)|d38c899cf47d": {
+      "count": 5
+    },
+    "tests/project-context-boundary.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/project-context-boundary.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/project-initialization-binding.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/project-mapping-contract.test.ts|anti-slop(no-unsafe-dictionary-type)|7584555a8a3e": {
+      "count": 2
+    },
+    "tests/public-ingress-boundary.test.ts|anti-slop(no-known-value-widening)|0ea2479bbd8c": {
+      "count": 1
+    },
+    "tests/public-ingress-boundary.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 10
+    },
+    "tests/public-ingress-boundary.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tests/public-ingress-boundary.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/public-ingress-boundary.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/public-ingress-boundary.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 5
+    },
+    "tests/public-ingress-error-fallback.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 8
+    },
+    "tests/public-ingress-error-fallback.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 4
+    },
+    "tests/public-ingress-error-fallback.test.ts|anti-slop(no-runtime-typeof)|aabc8b6e6fc6": {
+      "count": 2
+    },
+    "tests/public-ingress-error-fallback.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/public-ingress-error-fallback.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/read-only-dispatch-repair.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/read-only-dispatch-repair.test.ts|anti-slop(no-runtime-typeof)|86b1687c9a42": {
+      "count": 1
+    },
+    "tests/read-only-dispatch-repair.test.ts|anti-slop(no-runtime-typeof)|caf540c966df": {
+      "count": 2
+    },
+    "tests/read-only-dispatch-repair.test.ts|anti-slop(no-runtime-typeof)|f2b77d8c0fc5": {
+      "count": 2
+    },
+    "tests/read-only-dispatch-repair.test.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
+      "count": 1
+    },
+    "tests/read-only-dispatch-repair.test.ts|anti-slop(no-unknown-parameters)|b880d5c6b90b": {
+      "count": 2
+    },
+    "tests/read-only-dispatch-repair.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/reclaim-guard-restoration.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/reclaim-quarantine-contention.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tests/reclaim-quarantine-contention.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tests/reclaim-quarantine-contention.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/reclaim-quarantine-contention.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/reconcile-readonly-dispatch.test.ts|anti-slop(no-known-value-widening)|7dbc62b96d8e": {
+      "count": 1
+    },
+    "tests/reconcile-readonly-dispatch.test.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
+      "count": 3
+    },
+    "tests/reconcile-readonly-dispatch.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tests/reconcile-readonly-dispatch.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 6
+    },
+    "tests/reconcile-readonly-dispatch.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/reconcile-readonly-dispatch.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/reconcile-readonly-dispatch.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "tests/recover-issued-source-report-cli.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/release-ci-producer.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 5
+    },
+    "tests/release-github-publication.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 21
+    },
+    "tests/release-github-publication.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 7
+    },
+    "tests/release-github-publication.test.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 2
+    },
+    "tests/release-github-publication.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 10
+    },
+    "tests/release-github-publication.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "tests/release-preparation.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 5
+    },
+    "tests/release-retarget-state.test.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
+      "count": 4
+    },
+    "tests/release-retarget-state.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 27
+    },
+    "tests/release-retarget-state.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 49
+    },
+    "tests/release-retarget-state.test.ts|anti-slop(no-runtime-typeof)|84af89856037": {
+      "count": 1
+    },
+    "tests/release-retarget-state.test.ts|anti-slop(no-runtime-typeof)|a2d79e83fa8b": {
+      "count": 1
+    },
+    "tests/release-retarget-state.test.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 7
+    },
+    "tests/release-retarget-state.test.ts|anti-slop(no-runtime-typeof)|ac2af1ed03f4": {
+      "count": 1
+    },
+    "tests/release-retarget-state.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 24
+    },
+    "tests/release-retarget-state.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/release-retarget-state.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 14
+    },
+    "tests/repair-cli-behavior.test.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
+      "count": 1
+    },
+    "tests/repair-cli-behavior.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/repair-cli-behavior.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 19
+    },
+    "tests/repair-cli-behavior.test.ts|anti-slop(no-runtime-typeof)|a23954658552": {
+      "count": 2
+    },
+    "tests/repair-cli-behavior.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 15
+    },
+    "tests/repair-cli-behavior.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/repair-cli-behavior.test.ts|anti-slop(no-unsafe-dictionary-type)|a9008cb23b3b": {
+      "count": 1
+    },
+    "tests/repair-cli-behavior.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 6
+    },
+    "tests/retarget-handoff-verifier.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 5
+    },
+    "tests/retarget-handoff-verifier.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/retarget-handoff-verifier.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "tests/run-entrypoint-recovery.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/run-entrypoint-recovery.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/run-entrypoint-recovery.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-known-value-widening)|af50edd02a7e": {
+      "count": 1
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-known-value-widening)|c14e2f706353": {
+      "count": 1
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-known-value-widening)|c308a2320ec7": {
+      "count": 1
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-known-value-widening)|c60b3a5dc5c5": {
+      "count": 2
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-known-value-widening)|c82700a263a1": {
+      "count": 1
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-known-value-widening)|e6708660d2a5": {
+      "count": 1
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-runtime-typeof)|18e0973a30f5": {
+      "count": 18
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-runtime-typeof)|1d7820d64932": {
+      "count": 1
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-runtime-typeof)|3952d775eee4": {
+      "count": 1
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-runtime-typeof)|6af9e2d9ca7f": {
+      "count": 1
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 9
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 7
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-runtime-typeof)|86b1687c9a42": {
+      "count": 13
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-runtime-typeof)|caf540c966df": {
+      "count": 20
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-runtime-typeof)|f2b77d8c0fc5": {
+      "count": 11
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
+      "count": 1
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|99bf3a46b66b": {
+      "count": 1
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|a2893b5c6e65": {
+      "count": 4
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|b4ed3311bc04": {
+      "count": 3
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|f01c30dff04e": {
+      "count": 1
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|f84ecc45964e": {
+      "count": 36
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|00f72825b8bc": {
+      "count": 2
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|152bbb83e339": {
+      "count": 2
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|440004acdd8c": {
+      "count": 2
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|6e987ee3e1ac": {
+      "count": 7
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|7fbd2673d12d": {
+      "count": 1
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|ab9d0e55af42": {
+      "count": 2
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|b53ec922c5c5": {
+      "count": 4
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|b943b59b7dd1": {
+      "count": 2
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|bc5abe221e40": {
+      "count": 1
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|c628367604c9": {
+      "count": 4
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|d46943992f69": {
+      "count": 10
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|db4cd271162a": {
+      "count": 1
+    },
+    "tests/run-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|e1cb66b122fb": {
+      "count": 2
+    },
+    "tests/runtime-config-rebind-fixture-lifecycle.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/runtime-config-rebind-fixture-lifecycle.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "tests/runtime-config-rebind-limits.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tests/runtime-config-rebind-limits.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/runtime-config-rebind-limits.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/runtime-config-rebind.test.ts|anti-slop(no-known-value-widening)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/runtime-config-rebind.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tests/runtime-config-rebind.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 4
+    },
+    "tests/runtime-config-rebind.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 5
+    },
+    "tests/runtime-config-rebind.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/runtime-config-yaml.test.ts|anti-slop(no-known-value-widening)|ec22673a9d25": {
+      "count": 1
+    },
+    "tests/runtime-config-yaml.test.ts|anti-slop(no-runtime-typeof)|20a82f3bc09b": {
+      "count": 9
+    },
+    "tests/runtime-config-yaml.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 13
+    },
+    "tests/runtime-config-yaml.test.ts|anti-slop(no-runtime-typeof)|e89e851a8fab": {
+      "count": 1
+    },
+    "tests/runtime-config-yaml.test.ts|anti-slop(no-unknown-parameters)|4a64cd0c6505": {
+      "count": 1
+    },
+    "tests/runtime-config-yaml.test.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
+      "count": 1
+    },
+    "tests/runtime-config-yaml.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 12
+    },
+    "tests/runtime-config-yaml.test.ts|anti-slop(no-unknown-returns)|4a64cd0c6505": {
+      "count": 1
+    },
+    "tests/runtime-config-yaml.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/runtime-config-yaml.test.ts|anti-slop(no-unknown-returns)|dd8cc4816fce": {
+      "count": 2
+    },
+    "tests/runtime-config-yaml.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/runtime-facade-boundary.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/runtime-facade-boundary.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 6
+    },
+    "tests/runtime-facade-boundary.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/runtime-facade-boundary.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/runtime-kernel-boundary.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/runtime-kernel-boundary.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/runtime-kernel-boundary.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/runtime-kernel-composition.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/runtime-kernel-composition.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/runtime-kernel-composition.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/runtime-package-access-reuse.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/runtime-package-layout.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/runtime-package-layout.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/runtime-package-resource-read.test.ts|anti-slop(no-runtime-typeof)|043f13dfe9b8": {
+      "count": 1
+    },
+    "tests/runtime-package-resource-read.test.ts|anti-slop(no-runtime-typeof)|0d4b311b0bf8": {
+      "count": 3
+    },
+    "tests/runtime-package-resource-read.test.ts|anti-slop(no-runtime-typeof)|464a58d8ac5d": {
+      "count": 5
+    },
+    "tests/runtime-package-resource-read.test.ts|anti-slop(no-runtime-typeof)|49046c2ca24d": {
+      "count": 2
+    },
+    "tests/runtime-package-resource-read.test.ts|anti-slop(no-runtime-typeof)|4e5d58992bcd": {
+      "count": 1
+    },
+    "tests/runtime-package-resource-read.test.ts|anti-slop(no-runtime-typeof)|7088ed064ead": {
+      "count": 4
+    },
+    "tests/runtime-package-resource-read.test.ts|anti-slop(no-runtime-typeof)|bf454ff778b1": {
+      "count": 1
+    },
+    "tests/runtime-package-resource-read.test.ts|anti-slop(no-runtime-typeof)|cbc116e3b1e4": {
+      "count": 2
+    },
+    "tests/runtime-package-resource-read.test.ts|anti-slop(no-runtime-typeof)|d167dd05163b": {
+      "count": 1
+    },
+    "tests/runtime-package-resource-read.test.ts|anti-slop(no-runtime-typeof)|d6866c74a372": {
+      "count": 3
+    },
+    "tests/runtime-package-resource-read.test.ts|anti-slop(no-unsafe-dictionary-type)|6d9214be5653": {
+      "count": 1
+    },
+    "tests/runtime-package-resource-read.test.ts|anti-slop(no-unsafe-dictionary-type)|a1e48d98bc74": {
+      "count": 1
+    },
+    "tests/runtime-package-resource-read.test.ts|anti-slop(no-unsafe-dictionary-type)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/runtime-package-resource-read.test.ts|anti-slop(no-unsafe-dictionary-type)|df3982fd6101": {
+      "count": 1
+    },
+    "tests/runtime-timing-boundary.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/runtime-timing-boundary.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/runtime-timing-boundary.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/runtime-timing-output.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/runtime-timing-output.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tests/safe-read-buffer-boundaries.test.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
+      "count": 5
+    },
+    "tests/safe-read-buffer-boundaries.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tests/safe-read-buffer-boundaries.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/safe-read-buffer-boundaries.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/safe-repository-completeness.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tests/safe-repository-completeness.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tests/safe-repository-completeness.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/safe-repository-directory-custody.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tests/safe-repository-directory-custody.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/safe-repository-large-file-custody.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/safe-repository-linux-simulation.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 24
+    },
+    "tests/safe-repository-linux-simulation.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 8
+    },
+    "tests/safe-repository-linux-simulation.test.ts|anti-slop(no-runtime-typeof)|86e547ddfd5e": {
+      "count": 1
+    },
+    "tests/safe-repository-linux-simulation.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 9
+    },
+    "tests/safe-repository-linux-simulation.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/scoped-source-snapshot.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/scoped-source-snapshot.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tests/scoped-source-snapshot.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/scoped-source-snapshot.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/sdk-package-compatibility.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "tests/sdk-package-compatibility.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 4
+    },
+    "tests/sdk-package-compatibility.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/sdk-test-input-mode.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/session-bridge-contract.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/session-engine-frontier.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/session-handoff.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tests/session-handoff.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/session-handoff.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/source-preflight-producer.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/source-preflight-producer.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/source-preflight.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/source-preflight.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/source-preflight.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/staged-runtime-witness.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/staged-runtime-witness.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/staged-runtime-witness.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/standalone-resource-custody-contract.test.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
+      "count": 1
+    },
+    "tests/standalone-resource-custody-contract.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tests/standalone-resource-custody-contract.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/standalone-resource-custody-contract.test.ts|anti-slop(no-unknown-returns)|b4bb3fec5c95": {
+      "count": 1
+    },
+    "tests/standalone-resource-custody-contract.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/standalone.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/stopped-source-capture.test.ts|anti-slop(no-runtime-typeof)|20a82f3bc09b": {
+      "count": 2
+    },
+    "tests/stopped-source-capture.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/stopped-source-capture.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 5
+    },
+    "tests/stopped-source-capture.test.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 1
+    },
+    "tests/stopped-source-capture.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 5
+    },
+    "tests/stopped-source-capture.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/stopped-source-capture.test.ts|anti-slop(no-unsafe-dictionary-type)|62ed65809c03": {
+      "count": 1
+    },
+    "tests/stopped-source-capture.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/synthetic-coverage-fixture.ts|anti-slop(no-known-value-widening)|cecbe210ecb4": {
+      "count": 1
+    },
+    "tests/synthetic-coverage-fixture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/synthetic-coverage-fixture.ts|anti-slop(no-unsafe-dictionary-type)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/synthetic-coverage-fixture.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tests/task-source-binding-operations.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/task-source-binding-operations.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "tests/task-source-binding-operations.test.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 1
+    },
+    "tests/task-source-binding-operations.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/task-source-binding-operations.test.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
+      "count": 3
+    },
+    "tests/task-source-binding-operations.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 4
+    },
+    "tests/terminal-owner-release.test.ts|anti-slop(no-known-value-widening)|ca06fefb4edf": {
+      "count": 1
+    },
+    "tests/terminal-owner-release.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/terminal-owner-release.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/terminal-owner-release.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "tests/test-function-audit.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/test-function-audit.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 6
+    },
+    "tests/test-function-audit.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "tests/version-policy.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tests/version-policy.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/version-policy.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 6
+    },
+    "tests/version-policy.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "tests/windows-live-attestation.test.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
+      "count": 3
+    },
+    "tests/windows-live-attestation.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 7
+    },
+    "tests/windows-live-attestation.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 9
+    },
+    "tests/windows-live-attestation.test.ts|anti-slop(no-runtime-typeof)|ac2af1ed03f4": {
+      "count": 1
+    },
+    "tests/windows-live-attestation.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 5
+    },
+    "tests/windows-live-attestation.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 8
+    },
+    "tests/windows-owned-process.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/windows-readonly-metadata.test.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
+      "count": 1
+    },
+    "tests/windows-readonly-metadata.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tests/windows-readonly-metadata.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 7
+    },
+    "tests/windows-readonly-metadata.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tests/work-item-cli.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tests/work-item-cli.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "tests/workflow-approval-consumption-contract.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/workflow-plan-contract.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/workflow-plan-contract.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tests/workflow-plan-contract.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/workspace-database-close-custody.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/zombies.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/zombies.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/zombies.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tooling/build-package.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tooling/build-package.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tooling/build-package.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 1
+    },
+    "tooling/build-standalone.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tooling/build-standalone.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tooling/build-standalone.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 7
+    },
+    "tooling/bun-coverage-evidence.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 24
+    },
+    "tooling/bun-coverage-evidence.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 4
+    },
+    "tooling/bun-coverage-evidence.ts|anti-slop(no-runtime-typeof)|84af89856037": {
+      "count": 1
+    },
+    "tooling/bun-coverage-evidence.ts|anti-slop(no-runtime-typeof)|cc436000be5c": {
+      "count": 1
+    },
+    "tooling/bun-coverage-evidence.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 14
+    },
+    "tooling/bun-coverage-evidence.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tooling/bun-coverage-evidence.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "tooling/bun-coverage-preload.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 7
+    },
+    "tooling/bun-coverage-preload.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 16
+    },
+    "tooling/bun-coverage-preload.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tooling/bun-coverage-report-validator.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tooling/bun-coverage-report-validator.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 21
+    },
+    "tooling/bun-coverage-report-validator.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 14
+    },
+    "tooling/bun-coverage-report-validator.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 12
+    },
+    "tooling/captured-json-module.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tooling/clean.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tooling/clean.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tooling/contour-campaign.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tooling/contour-campaign.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 7
+    },
+    "tooling/contour-progress-cli.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tooling/contour-progress-cli.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 4
+    },
+    "tooling/contour-progress-cli.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 1
+    },
+    "tooling/contour-progress-cli.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 9
+    },
+    "tooling/contour-progress-cli.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tooling/contour-progress.ts|anti-slop(no-runtime-typeof)|1c0e13ab35ee": {
+      "count": 1
+    },
+    "tooling/contour-progress.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 8
+    },
+    "tooling/contour-progress.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 9
+    },
+    "tooling/contour-progress.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 19
+    },
+    "tooling/contour-progress.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tooling/contour-progress.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 9
+    },
+    "tooling/contour-stage.ts|anti-slop(no-runtime-typeof)|1390506330c5": {
+      "count": 1
+    },
+    "tooling/contour-stage.ts|anti-slop(no-runtime-typeof)|60a8cd3def59": {
+      "count": 1
+    },
+    "tooling/contour-stage.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tooling/contour-stage.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 5
+    },
+    "tooling/contour-stage.ts|anti-slop(no-runtime-typeof)|8f83f95a9bb6": {
+      "count": 1
+    },
+    "tooling/contour-stage.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 1
+    },
+    "tooling/contour-stage.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 5
+    },
+    "tooling/contour-stage.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 4
+    },
+    "tooling/coverage-cli-prepared-inputs.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
+      "count": 4
+    },
+    "tooling/coverage-cli-prepared-inputs.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 11
+    },
+    "tooling/coverage-cli-prepared-inputs.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tooling/coverage-cli-prepared-inputs.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 12
+    },
+    "tooling/coverage-cli-prepared-inputs.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 4
+    },
+    "tooling/coverage-cli-sql-join.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 6
+    },
+    "tooling/coverage-cli-sql-join.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 4
+    },
+    "tooling/coverage-cli-sql-join.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 7
+    },
+    "tooling/coverage-cli-sql-join.ts|anti-slop(no-unsafe-dictionary-type)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tooling/coverage-cli-sql-join.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 5
+    },
+    "tooling/coverage-cli-sqlite.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 42
+    },
+    "tooling/coverage-cli-sqlite.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tooling/coverage-cli-sqlite.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 9
+    },
+    "tooling/coverage-cli-sqlite.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 7
+    },
+    "tooling/coverage-cli-sqlite.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tooling/coverage-consumer-binding.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "tooling/coverage-consumer-binding.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tooling/coverage-consumer-binding.ts|anti-slop(no-runtime-typeof)|a23954658552": {
+      "count": 1
+    },
+    "tooling/coverage-consumer-binding.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tooling/coverage-counters.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tooling/coverage-counters.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tooling/coverage-counters.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "tooling/coverage-instrumented-sources.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tooling/coverage-instrumented-sources.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 5
+    },
+    "tooling/coverage-instrumented-sources.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tooling/coverage-math.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tooling/coverage-math.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 6
+    },
+    "tooling/coverage-math.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tooling/coverage-math.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
+      "count": 4
+    },
+    "tooling/coverage-run-lock.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tooling/coverage-run-outcome.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 6
+    },
+    "tooling/coverage-run-outcome.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tooling/coverage-run-outcome.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tooling/coverage-shard-eligibility.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tooling/coverage-shard-eligibility.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 6
+    },
+    "tooling/coverage-shard-eligibility.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 6
+    },
+    "tooling/coverage-shard-eligibility.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tooling/coverage-shard-evidence.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tooling/coverage-shard-evidence.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 32
+    },
+    "tooling/coverage-shard-evidence.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 8
+    },
+    "tooling/coverage-shard-evidence.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "tooling/coverage-shard-plan.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "tooling/coverage-shard-plan.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tooling/coverage-shard-plan.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tooling/coverage-test-cases.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "tooling/coverage-test-cases.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tooling/coverage-test-cases.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tooling/development-controller-qualification.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tooling/development-controller-qualification.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 5
+    },
+    "tooling/development-controller-qualification.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 5
+    },
+    "tooling/development-controller-qualification.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tooling/development-controller-qualification.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tooling/fixture-child-observation.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
+      "count": 2
+    },
+    "tooling/fixture-child-observation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 8
+    },
+    "tooling/fixture-child-observation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 6
+    },
+    "tooling/fixture-child-observation.ts|anti-slop(no-runtime-typeof)|84af89856037": {
+      "count": 1
+    },
+    "tooling/fixture-child-observation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tooling/fixture-child-observation.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tooling/fixture-child-observation.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tooling/focused-test-guard.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "tooling/focused-test-guard.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 6
+    },
+    "tooling/focused-test-guard.ts|anti-slop(no-runtime-typeof)|a2d79e83fa8b": {
+      "count": 3
+    },
+    "tooling/focused-test-guard.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 5
+    },
+    "tooling/focused-test-guard.ts|anti-slop(no-unsafe-dictionary-type)|4bf82eb38fb9": {
+      "count": 1
+    },
+    "tooling/focused-test-guard.ts|anti-slop(no-unsafe-dictionary-type)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tooling/function-inventory.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tooling/function-inventory.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 7
+    },
+    "tooling/function-inventory.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tooling/function-inventory.ts|anti-slop(no-unsafe-dictionary-type)|62ed65809c03": {
+      "count": 1
+    },
+    "tooling/fuzz-evidence.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tooling/fuzz-evidence.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 6
+    },
+    "tooling/fuzz-evidence.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "tooling/git-quality-hooks.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "tooling/git-quality-hooks.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 11
+    },
+    "tooling/git-quality-hooks.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 7
+    },
+    "tooling/git-quality-hooks.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "tooling/istanbul-public-api.d.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tooling/istanbul-public-api.d.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "tooling/knip-precommit.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tooling/knip-precommit.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 7
+    },
+    "tooling/knip-precommit.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tooling/maintained-source-inventory.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 6
+    },
+    "tooling/maintained-source-inventory.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tooling/maintained-source-inventory.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tooling/maintained-source-inventory.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tooling/mutation-assertion-context.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 8
+    },
+    "tooling/mutation-assertion-context.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tooling/mutation-assertion-context.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tooling/mutation-batch-pilot.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tooling/mutation-batch-pilot.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tooling/mutation-cli-child-preload.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tooling/mutation-cli-child.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tooling/mutation-cli-child.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tooling/mutation-command-runner.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 7
+    },
+    "tooling/mutation-command-runner.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 9
+    },
+    "tooling/mutation-command-runner.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tooling/mutation-command-runner.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 12
+    },
+    "tooling/mutation-evidence.ts|anti-slop(no-runtime-typeof)|2855707e36fb": {
+      "count": 1
+    },
+    "tooling/mutation-evidence.ts|anti-slop(no-runtime-typeof)|5616790ca86b": {
+      "count": 3
+    },
+    "tooling/mutation-evidence.ts|anti-slop(no-runtime-typeof)|6f36594c339a": {
+      "count": 2
+    },
+    "tooling/mutation-evidence.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tooling/mutation-evidence.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 11
+    },
+    "tooling/mutation-evidence.ts|anti-slop(no-runtime-typeof)|ff7b270d7dcd": {
+      "count": 1
+    },
+    "tooling/mutation-evidence.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 11
+    },
+    "tooling/mutation-evidence.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 20
+    },
+    "tooling/mutation-gate.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 4
+    },
+    "tooling/mutation-gate.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "tooling/mutation-generation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tooling/mutation-generation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 11
+    },
+    "tooling/mutation-generation.ts|anti-slop(no-runtime-typeof)|f2cdb2df143c": {
+      "count": 1
+    },
+    "tooling/mutation-generation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 9
+    },
+    "tooling/mutation-map-reporter.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 9
+    },
+    "tooling/mutation-map-reporter.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tooling/mutation-map.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tooling/mutation-map.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 28
+    },
+    "tooling/mutation-map.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 3
+    },
+    "tooling/mutation-map.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 14
+    },
+    "tooling/mutation-map.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tooling/mutation-per-test-evidence.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tooling/mutation-per-test-evidence.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tooling/mutation-test-adapter.ts|anti-slop(no-runtime-typeof)|5f865c41e074": {
+      "count": 2
+    },
+    "tooling/mutation-test-adapter.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 28
+    },
+    "tooling/mutation-test-adapter.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 16
+    },
+    "tooling/mutation-test-adapter.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tooling/mutation-test-adapter.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tooling/mutation-test-preload.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tooling/mutation-test-preload.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 4
+    },
+    "tooling/mutation-test-preload.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 1
+    },
+    "tooling/mutation-test-preload.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tooling/native-mutation-proof-reader.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tooling/native-mutation-proof-reader.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 6
+    },
+    "tooling/native-mutation-proof-reader.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 2
+    },
+    "tooling/native-mutation-proof-reader.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tooling/native-mutation-proof-reader.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "tooling/owned-process-group.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tooling/pack-sdk.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 7
+    },
+    "tooling/pack-sdk.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tooling/pack-sdk.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 5
+    },
+    "tooling/pack-sdk.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 5
+    },
+    "tooling/pattern-profile.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tooling/pattern-profile.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
+    },
+    "tooling/published-baseline-reference.ts|anti-slop(no-runtime-typeof)|6f36594c339a": {
+      "count": 1
+    },
+    "tooling/published-baseline-reference.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 3
+    },
+    "tooling/published-baseline-reference.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 5
+    },
+    "tooling/published-baseline-reference.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 6
+    },
+    "tooling/published-baseline-reference.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 6
+    },
+    "tooling/published-coverage-inputs.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 8
+    },
+    "tooling/published-coverage-inputs.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tooling/quality-execution-image.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 11
+    },
+    "tooling/quality-execution-image.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 10
+    },
+    "tooling/quality-execution-image.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 9
+    },
+    "tooling/quality-execution-image.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tooling/quality-final.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 8
+    },
+    "tooling/quality-final.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 3
+    },
+    "tooling/quality-final.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 2
+    },
+    "tooling/quality-final.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tooling/quality-final.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 17
+    },
+    "tooling/quality-git-snapshot.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tooling/quality-git-snapshot.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 7
+    },
+    "tooling/quality-git-snapshot.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tooling/quality-git-snapshot.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 8
+    },
+    "tooling/quality-runtime-root.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tooling/quality-runtime-root.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 14
+    },
+    "tooling/quality-runtime-root.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 8
+    },
+    "tooling/quality-runtime-root.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
+    "tooling/rfc3339-schema-patterns.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tooling/rfc3339-schema-patterns.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tooling/rfc3339-schema-patterns.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tooling/run-bun-coverage.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 8
+    },
+    "tooling/run-bun-coverage.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 12
+    },
+    "tooling/run-bun-coverage.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 6
+    },
+    "tooling/run-bun-coverage.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tooling/run-bun-coverage.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 9
+    },
+    "tooling/sdk-artifact-capture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 5
+    },
+    "tooling/sdk-artifact-capture.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 1
+    },
+    "tooling/sdk-artifact-capture.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 1
+    },
+    "tooling/sdk-artifact-capture.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tooling/sdk-artifact-capture.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 5
+    },
+    "tooling/source-instrumentation.ts|anti-slop(no-runtime-typeof)|a2d79e83fa8b": {
+      "count": 1
+    },
+    "tooling/source-instrumentation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tooling/standalone-dependency-capture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    },
+    "tooling/standalone-dependency-capture.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 2
+    },
+    "tooling/standalone-dependency-capture.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "tooling/test-function-audit.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 4
+    },
+    "tooling/test-function-audit.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
+      "count": 6
+    },
+    "tooling/test-function-audit.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
+      "count": 1
+    },
+    "tooling/test-function-audit.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tooling/test-function-audit.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
+    "tooling/windows-owned-process.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 2
+    }
+  }
+}
