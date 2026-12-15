@@ -7,6 +7,7 @@ import {
   type CliAssertion,
   type CliInvocation,
 } from './mutation-cli-child.ts';
+import type { MutationBodyEvent } from './mutation-evidence.ts';
 import {
   afterAll as bunAfterAll,
   afterEach as bunAfterEach,
@@ -18,11 +19,15 @@ import {
   test as bunTest,
 } from 'bun:test';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
-import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { isFunctionValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 type AssertionSource = 'bun-expect' | 'node-assert';
 
 type BodyState = MutationBodyState;
+
+type MutationBodyReceiptInput =
+  | Omit<Extract<MutationBodyEvent, { kind: 'body' }>, 'schema' | 'test_file' | 'activation'>
+  | Omit<Extract<MutationBodyEvent, { kind: 'hook' }>, 'schema' | 'test_file'>;
 
 type Callable = (this: unknown, ...args: unknown[]) => unknown;
 
@@ -51,7 +56,7 @@ let describeIds: number[] = [];
 const file = new URL(import.meta.url).searchParams.get('file');
 let receiptBytes = 0;
 
-function append(event: Record<string, unknown>): void {
+function append(event: MutationBodyReceiptInput): void {
   if (!receiptFile || !file) throw new Error('Mutation body receipt channel is not configured.');
   const activationId = event.kind === 'body' ? process.env.__STRYKER_ACTIVE_MUTANT__ : undefined;
   const state = bodyContext.getStore();
@@ -59,7 +64,9 @@ function append(event: Record<string, unknown>): void {
   const childHits = childAssertion && childAssertion.error === state?.assertionError ? childAssertion.hitCount : 0;
 
   const hitCount =
-    state?.testFile === file && state.id === event.body_id ? state.activationHits + childHits : undefined;
+    state?.testFile === file && state.id === (event.kind === 'body' ? event.body_id : undefined)
+      ? state.activationHits + childHits
+      : undefined;
 
   const activation =
     activationId !== undefined && activationId.length > 0 && Number.isSafeInteger(hitCount) && Number(hitCount) >= 0
@@ -112,8 +119,7 @@ function clearAssertion(): void {
 }
 
 function readProperty(target: unknown, key: PropertyKey, receiver: unknown): unknown {
-  let current: object | null =
-    (isObjectValue(target) && target !== null) || typeof target === 'function' ? target : null;
+  let current: object | null = (isObjectValue(target) && target !== null) || isFunctionValue(target) ? target : null;
 
   while (current !== null) {
     const descriptor = Object.getOwnPropertyDescriptor(current, key);
@@ -127,14 +133,14 @@ function readProperty(target: unknown, key: PropertyKey, receiver: unknown): unk
 
     const prototype: unknown = Object.getPrototypeOf(current);
 
-    current = prototype !== null && (isObjectValue(prototype) || typeof prototype === 'function') ? prototype : null;
+    current = prototype !== null && (isObjectValue(prototype) || isFunctionValue(prototype)) ? prototype : null;
   }
 
   return undefined;
 }
 
 function matcherTree(value: unknown) {
-  if ((!isObjectValue(value) && typeof value !== 'function') || value === null) return value;
+  if ((!isObjectValue(value) && !isFunctionValue(value)) || value === null) return value;
   const target = value;
 
   return new Proxy(target, {
@@ -156,7 +162,7 @@ function matcherTree(value: unknown) {
         const result = callAssertion(member, target, args, 'bun-expect');
         // Successful matchers consume assertion failures; ambiguous overlap remains unproven.
 
-        if (result !== null && (isObjectValue(result) || typeof result === 'function') && 'then' in result) {
+        if (result !== null && (isObjectValue(result) || isFunctionValue(result)) && 'then' in result) {
           void Promise.resolve(result).then(clearConsumedEvidence, () => {
             /* assertion failure is carried by the returned result; this drain only clears consumed evidence */ return undefined;
           });
@@ -184,7 +190,7 @@ function callAssertion(
   try {
     const result: unknown = target.call(receiver, ...args);
 
-    if (result !== null && (isObjectValue(result) || typeof result === 'function') && 'then' in result) {
+    if (result !== null && (isObjectValue(result) || isFunctionValue(result)) && 'then' in result) {
       return Promise.resolve(result)
         .catch((error: unknown) => {
           noteAssertion(error, source);
@@ -207,7 +213,7 @@ function callAssertion(
 }
 
 function assertionTree(value: unknown) {
-  if ((!isObjectValue(value) && typeof value !== 'function') || value === null) return value;
+  if ((!isObjectValue(value) && !isFunctionValue(value)) || value === null) return value;
   const target = value;
 
   const assertionMember = (key: PropertyKey) => {
@@ -328,7 +334,7 @@ function withBody(
         throw error;
       }
 
-      if (result !== null && (isObjectValue(result) || typeof result === 'function') && 'then' in result) {
+      if (result !== null && (isObjectValue(result) || isFunctionValue(result)) && 'then' in result) {
         return Promise.resolve(result).catch((error: unknown) => {
           if (!expectedFailure)
             append({
@@ -348,7 +354,7 @@ function withBody(
       try {
         const result = bodyContext.run(state, run);
 
-        if (result !== null && (isObjectValue(result) || typeof result === 'function') && 'then' in result)
+        if (result !== null && (isObjectValue(result) || isFunctionValue(result)) && 'then' in result)
           return Promise.resolve(result).finally(() => {
             state.active = false;
           });
@@ -376,7 +382,7 @@ function withHook(callback: TestCallback, hook: string, hookId: number): TestCal
       try {
         const result = callback.apply(this, args);
 
-        return result !== null && (isObjectValue(result) || typeof result === 'function') && 'then' in result
+        return result !== null && (isObjectValue(result) || isFunctionValue(result)) && 'then' in result
           ? Promise.resolve(result).catch(recordFailure)
           : result;
       } catch (error) {
@@ -461,7 +467,7 @@ function describeArgs(args: unknown[]): unknown[] {
     try {
       const result = callback.apply(this, values);
 
-      if (result !== null && (isObjectValue(result) || typeof result === 'function') && 'then' in result)
+      if (result !== null && (isObjectValue(result) || isFunctionValue(result)) && 'then' in result)
         return capture.unsupported('Mutation per-test capture does not support async describe.');
 
       return result;
@@ -569,7 +575,7 @@ function registrationProxy(
   eachArgumentCount: number | null = null,
   eachFactory?: EachFactory,
 ) {
-  if (typeof target !== 'function') return target;
+  if (!isFunctionValue(target)) return target;
 
   return new Proxy(target, {
     apply(fn, thisArg, args) {
@@ -631,7 +637,7 @@ function registrationProxy(
               : args),
           );
 
-          return typeof result === 'function'
+          return isFunctionValue(result)
             ? registrationProxy(result, bodies, expectedFailure || failingMethod, eachArgumentCount, eachFactory)
             : result;
         };
@@ -645,7 +651,7 @@ function registrationProxy(
 }
 
 function isCallable(value: unknown): value is Callable {
-  return typeof value === 'function';
+  return isFunctionValue(value);
 }
 
 function findLastCallable(args: unknown[]): CallableBinding | undefined {
