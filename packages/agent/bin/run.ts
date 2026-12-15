@@ -110,6 +110,7 @@ const {
   requireStoppedSourceCaptureReviewReceipt,
   requireStoppedSourceCapturePlanCas,
   verifyStoppedSourceCaptureCurrent,
+  writeStoppedSourceCapturePlan,
   projectInterruptedSourceOwnerReleasedResult,
   projectUnpreparedWorkReleaseResult,
   projectInterruptedSourceRetirementExpectedProjection,
@@ -4137,7 +4138,7 @@ function isStoppedSourceReviewArray(value: unknown): value is StoppedSourceCandi
 
 /** @param {string[]} args */
 async function captureStoppedSource(args: string[]) {
-  const { readFileSync, writeFileSync, realpathSync } = await import('node:fs');
+  const { readFileSync, realpathSync } = await import('node:fs');
   const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
   const { loadRuntimeConfig } = await import('../src/config/runtime-config.ts');
   const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts');
@@ -4267,7 +4268,7 @@ async function captureStoppedSource(args: string[]) {
 
     const plan = buildStoppedSourceCapturePlan(operation, !fixture);
 
-    if (mode === 'plan') writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n', { flag: 'wx' });
+    if (mode === 'plan') writeStoppedSourceCapturePlan(planPath, plan);
 
     return projectStoppedSourceCaptureInspectPlanResult(mode, root, planPath, plan.request_digest);
   } else {

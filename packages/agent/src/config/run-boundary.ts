@@ -10,7 +10,7 @@
  * entrypoint without a help fast path and imports this module statically.
  */
 import { createHash } from 'node:crypto';
-import { lstatSync, realpathSync, readFileSync } from 'node:fs';
+import { lstatSync, realpathSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -2890,12 +2890,14 @@ export function projectStoppedSourceCaptureResult(result: HostStateSnapshot): St
  * workspace-id-stripped frozen request and the negated fixture flag after
  * the migrated requireStoppedSourceCapturePlanCas gate call inside its
  * inspect/plan branch - the CAS guard itself migrated verbatim to that
- * gate beside the B-E20at gates in anti-slop campaign B-E20av, and the
+ * gate beside the B-E20at gates in anti-slop campaign B-E20av, the
  * verifyCurrent closure migrated verbatim to the verifyStoppedSourceCaptureCurrent
- * gate beside those gates in anti-slop campaign B-E20ax - and the
- * exclusive-create plan write, the database open/close wiring, the
+ * gate beside those gates in anti-slop campaign B-E20ax, and the
+ * exclusive-create plan write migrated verbatim to the
+ * writeStoppedSourceCapturePlan helper beside these helpers in anti-slop
+ * campaign B-E20ay - and the database open/close wiring, the
  * verifyAuthorization closure and the argv derivations stay in bin/run.ts
- * (the B-E20aq residual inventory, narrowed by B-E20av and B-E20ax).
+ * (the B-E20aq residual inventory, narrowed by B-E20av, B-E20ax and B-E20ay).
  *
  * Schema decision: schemas/ carries no stopped-source capture plan record
  * schema, so the record stays code-only per the
@@ -2941,12 +2943,14 @@ export function buildStoppedSourceCapturePlan<TRequest>(
  * introduces no message, no guard and no ordering risk, and the plan
  * reference keeps the legacy root-relative forward-slash normalization. The
  * bin consumer captureStoppedSource passes the mode, project root, plan path
- * and the built plan's request digest after the unchanged exclusive-create
+ * and the built plan's request digest after the migrated exclusive-create
  * plan write inside its inspect/plan branch; the CAS guard migrated
  * verbatim to the requireStoppedSourceCapturePlanCas gate beside the
- * B-E20at gates in anti-slop campaign B-E20av, and the plan write, the
- * database open/close wiring and the argv derivations stay in bin/run.ts
- * (the B-E20aq residual inventory, narrowed by B-E20av).
+ * B-E20at gates in anti-slop campaign B-E20av, the plan write migrated
+ * verbatim to the writeStoppedSourceCapturePlan helper beside these helpers
+ * in anti-slop campaign B-E20ay, and the database open/close wiring and the
+ * argv derivations stay in bin/run.ts (the B-E20aq residual inventory,
+ * narrowed by B-E20av, B-E20ax and B-E20ay).
  *
  * Schema decision: schemas/ carries no capture inspect/plan output record
  * schema and this projection stamps no schema label, so the projection stays
@@ -2974,6 +2978,39 @@ export function projectStoppedSourceCaptureInspectPlanResult(
     plan_ref: path.relative(root, planPath).replaceAll(path.sep, '/'),
     request_digest: requestDigest,
   };
+}
+
+/**
+ * Legacy bin inline stopped-source capture exclusive-create plan write
+ * verbatim, extracted from the captureStoppedSource inspect/plan branch
+ * assembly in anti-slop campaign B-E20ay (the B-E20aq residual inventory
+ * item 'exclusive-create plan write'): the exclusive-create plan file write
+ * - the two-space pretty-printed JSON serialization of the built plan record
+ * with a trailing newline and the wx exclusive-create flag - byte-exact. The
+ * write reuses the module fs single owner (byte-identical to the legacy bin
+ * dynamic import of node:fs writeFileSync); the plan path and the built plan
+ * record are caller parameters and the write introduces no message, no guard
+ * and no ordering risk. The write keeps its legacy position inside the bin
+ * consumer captureStoppedSource inspect/plan branch between the migrated
+ * plan construction call and the migrated inspect/plan projection call, and
+ * the database open/close wiring, the verifyAuthorization closure and the
+ * argv derivations stay in bin/run.ts (the B-E20aq residual inventory,
+ * narrowed by B-E20av, B-E20ax and B-E20ay).
+ *
+ * Schema decision: schemas/ carries no stopped-source capture plan write
+ * schema and the write stamps no schema label, so the write stays code-only
+ * per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no
+ * mirror schema is authored. The plan record shape is owned by the named
+ * B-E20aq contract above rather than an anonymous parameter type (the
+ * no-known-value-widening rule fix).
+ */
+
+/** The legacy bin stopped-source capture exclusive-create plan file write verbatim: the built plan record written to the capture plan path as two-space pretty-printed JSON with a trailing newline under the wx exclusive-create flag. */
+export function writeStoppedSourceCapturePlan<TRequest>(
+  planPath: string,
+  plan: StoppedSourceCapturePlanRecord<TRequest>,
+): void {
+  writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n', { flag: 'wx' });
 }
 
 /**
@@ -3197,10 +3234,12 @@ export function requireStoppedSourceCaptureReviewReceipt(
  * captureStoppedSource passes the selected work row version, the expected
  * work version, the ledger snapshot version and the expected ledger version
  * after the unchanged inspect/plan mode check inside its inspect/plan
- * branch; the exclusive-create plan write, the plan construction, the
- * database open/close wiring, the verifyAuthorization closure and the argv
+ * branch; the exclusive-create plan write migrated verbatim to the
+ * writeStoppedSourceCapturePlan helper beside the B-E20aq helpers in
+ * anti-slop campaign B-E20ay, and the plan construction, the database
+ * open/close wiring, the verifyAuthorization closure and the argv
  * derivations stay in bin/run.ts (the B-E20aq residual inventory, narrowed
- * by B-E20av and B-E20ax).
+ * by B-E20av, B-E20ax and B-E20ay).
  *
  * Schema decision: schemas/ carries no stopped-source capture plan CAS
  * record schema and the gate stamps no schema label, so the gate stays
