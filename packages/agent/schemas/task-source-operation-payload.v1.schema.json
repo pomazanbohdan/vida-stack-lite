@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "TaskSourceOperationPayload/v1",
+  "title": "TaskSourceOperationPayload/v1",
+  "description": "Owner shape of the persisted task source operation payload (agent_host_task_source_binding_operation.payload decoded value). Field-for-field mirror of the decoder-extracted guards in host-state.ts: the exact own-key set and the literal/form gates of validateTaskSourceActionPair's preparation block, plus the writer construction in prepareTaskSourceBindingOperation. Deliberate mirror divergences (flagged, never invented strictness): the nested `request` deep shape stays owner-validated by validateTaskSourceBindingRequest and is only typed as an object here, because that validator is the adjacent owner and re-deriving it would risk message divergence; `authority` carries existence only, because the read-path preparation block never value-checks it (its shape is owned by the issue-path authorization checks) while the sibling task-source-resource-transition.ts authoritySchema is stricter; `revision` reproduces the Number.isSafeInteger gate as the B-E4b integer cap and the pair validator keeps the equality binding to its row column; created_at date parseability (Date.parse finite) and all canonicalJsonDigest / cross-column equality bindings are not JSON-Schema-expressible and stay with validateTaskSourceActionPair. Runtime enforcement in this lane is wired only at the order-safe pair-consumer positions in src/config/task-source-payload-boundary.ts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "authority",
+    "created_at",
+    "operation_id",
+    "request",
+    "request_digest",
+    "request_id",
+    "revision",
+    "schema",
+    "status"
+  ],
+  "properties": {
+    "schema": { "const": "TaskSourceBindingOperation/v1" },
+    "operation_id": { "type": "string" },
+    "request_id": { "type": "string" },
+    "request_digest": { "type": "string" },
+    "request": { "type": "object" },
+    "authority": {},
+    "status": { "const": "prepared" },
+    "revision": {
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "created_at": { "type": "string" }
+  }
+}

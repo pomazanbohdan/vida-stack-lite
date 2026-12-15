@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "TaskSourceActionPayload/v1",
+  "title": "TaskSourceActionPayload/v1",
+  "description": "Owner shape of the persisted task source action payload (agent_host_task_source_binding_action.payload decoded value). Field-for-field mirror of the decoder-extracted guards in host-state.ts: the exact own-key set and the literal/form gates of validateTaskSourceActionPair's action block, plus the writer construction in issueTaskSourceBindingOperation. Deliberate mirror divergences (flagged, never invented strictness): the report and recovery_report deep shapes stay owner-validated by validateTaskSourceBindingExchange and are only typed as object-or-null here; command_argv and policy_decision carry writer-evidence shapes that the read-path preparation block does not value-check (policy_decision deep shape is owned by the issue-path mutation policy checks); created_at/updated_at date parseability (Date.parse finite), the canonicalJsonDigest binding, and all cross-column equality bindings (operation_id/request_id/revision/operation_digest/prepared_state_version) are not JSON-Schema-expressible or row-context-dependent and stay with validateTaskSourceActionPair; status mirrors the issued/reported/unknown membership gate, with the legacy String() coercion corner (e.g. an array coercing to a member string) left to the pair validator. This schema has no runtime consumer in the B-E18b lane: eager action-payload enforcement is order-unsafe at every consumer (the operation-side pair checks and the operation column guards fire before the first action-payload read today), so the pair validator remains the action payload enforcement owner; see src/config/task-source-payload-boundary.ts for the recorded analysis.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "command_argv",
+    "created_at",
+    "issue_id",
+    "operation_digest",
+    "operation_id",
+    "policy_decision",
+    "prepared_state_version",
+    "recovery_report",
+    "recovery_report_digest",
+    "report",
+    "report_digest",
+    "request_id",
+    "revision",
+    "schema",
+    "status",
+    "updated_at"
+  ],
+  "properties": {
+    "schema": { "const": "TaskSourceBindingAction/v1" },
+    "operation_id": { "type": "string" },
+    "request_id": { "type": "string" },
+    "operation_digest": { "type": "string" },
+    "prepared_state_version": { "type": "object" },
+    "issue_id": { "type": "string", "minLength": 1 },
+    "command_argv": { "type": "array", "items": { "type": "string" } },
+    "policy_decision": { "type": ["object", "null"] },
+    "status": { "enum": ["issued", "reported", "unknown"] },
+    "report": { "type": ["object", "null"] },
+    "report_digest": { "type": ["string", "null"] },
+    "recovery_report": { "type": ["object", "null"] },
+    "recovery_report_digest": { "type": ["string", "null"] },
+    "revision": {
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "created_at": { "type": "string" },
+    "updated_at": { "type": ["string", "null"] }
+  }
+}

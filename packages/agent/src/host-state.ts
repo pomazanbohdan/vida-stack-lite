@@ -355,6 +355,13 @@ import type {
   ReconciliationGate,
   ReconciliationGateBinding,
 } from './orchestration/mastra-session-ledger.js';
+// oxlint-disable import/no-cycle -- cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline; the boundary re-throws the identical HostStateError class, which must keep its class identity for byte-exact error behavior.
+import {
+  assertTaskSourceActionRow,
+  assertTaskSourceOperationRow,
+  assertTaskSourceOperationPayloadForPair,
+} from './config/task-source-payload-boundary.js';
+// oxlint-enable import/no-cycle
 import type { TaskSourceBinding } from './host-state-types.js';
 
 function sameJson(left: unknown, right: unknown, encode = canonicalJson): boolean {
@@ -2526,35 +2533,6 @@ function decodeHostOwnedSqlPayloadRowOrNull(
   table: string,
 ): (Record<string, unknown> & { readonly value: unknown }) | null {
   return input === null ? null : decodeHostOwnedSqlPayloadRow(database, input, expected, table);
-}
-
-function assertTaskSourceActionRow(
-  value: Record<string, unknown> & { readonly value: unknown },
-): asserts value is Record<string, unknown> & TaskSourceActionRow {
-  requireState(
-    typeof value.operation_id === 'string' &&
-      typeof value.request_id === 'string' &&
-      typeof value.revision === 'number' &&
-      Number.isSafeInteger(value.revision) &&
-      typeof value.payload === 'string' &&
-      typeof value.digest === 'string',
-    'task source action row integrity differs',
-  );
-}
-
-function assertTaskSourceOperationRow(
-  value: Record<string, unknown> & { readonly value: unknown },
-): asserts value is Record<string, unknown> & TaskSourceOperationRow {
-  requireState(
-    typeof value.operation_id === 'string' &&
-      typeof value.revision === 'number' &&
-      Number.isSafeInteger(value.revision) &&
-      typeof value.payload === 'string' &&
-      typeof value.digest === 'string' &&
-      typeof value.request_id === 'string' &&
-      typeof value.request_digest === 'string',
-    'task source operation row integrity differs',
-  );
 }
 
 function decodeTaskSourceActionRow(database: Database, input: unknown): TaskSourceActionRow {
@@ -11222,7 +11200,8 @@ export class HostStateStore {
       'agent_host_task_source_binding_operation',
     );
 
-    if (operationRowValue) assertTaskSourceOperationRow(operationRowValue);
+    if (operationRowValue)
+      assertTaskSourceOperationPayloadForPair(operationRowValue, taskSourceActionPairDiagnostics.preparation);
     const operationRow = operationRowValue;
 
     if (!operationRow) throw new HostStateError('task source recovery action has no prepared operation');
@@ -11824,7 +11803,8 @@ export class HostStateStore {
         'agent_host_task_source_binding_operation',
       );
 
-      if (operationRowValue) assertTaskSourceOperationRow(operationRowValue);
+      if (operationRowValue)
+        assertTaskSourceOperationPayloadForPair(operationRowValue, taskSourceActionPairDiagnostics.preparation);
       const operationRow = operationRowValue;
 
       if (!operationRow) throw new HostStateError('task source action has no prepared operation');
@@ -12356,7 +12336,8 @@ export class HostStateStore {
         'agent_host_task_source_binding_operation',
       );
 
-      if (operationRowValue) assertTaskSourceOperationRow(operationRowValue);
+      if (operationRowValue)
+        assertTaskSourceOperationPayloadForPair(operationRowValue, taskSourceActionPairDiagnostics.preparation);
       const operationRow = operationRowValue;
 
       if (!operationRow) throw new HostStateError('task source report has no prepared operation');
