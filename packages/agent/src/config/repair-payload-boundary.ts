@@ -585,8 +585,9 @@ export function assertExpiredCorrectiveArchiveMainConjunction(
  * predecessor-deletion side effect that makes this gate meaningful - at its
  * original position; the set size is passed as the scalar it produced (pure
  * property read, so the short-circuit position is unobservable, following
- * the B-E18m scalar precedent). The writer-result loop itself stays inline
- * pending its own campaign row (B-E18p lane). Consumer count: one call site.
+ * the B-E18m scalar precedent). The writer-result loop itself migrated in
+ * B-E18p (assertExpiredCorrectiveArchiveWriterResults, below), mutating the
+ * same caller-owned Set in place. Consumer count: one call site.
  */
 export function assertExpiredCorrectiveRecoveryWriterResultsPresent(remainingPredecessorCount: number): void {
   requireRepairBoundaryState(
