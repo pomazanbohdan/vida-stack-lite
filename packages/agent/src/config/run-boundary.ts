@@ -2322,6 +2322,38 @@ export function verifyRetiredSourceCurrent(
 }
 
 /**
+ * Legacy bin inline retired-source capture argv-shape guard, extracted verbatim
+ * from the captureRetiredSource assembly in anti-slop campaign B-E20z (the
+ * B-E20t residual inventory): the exact six-argument shape gate with fixed
+ * flag positions, rejecting with 'Retired-source capture requires exact root,
+ * current owner handle and request' exactly as legacy did. The requireOption
+ * value cluster stays in bin per the assignment branch: requireOption is the
+ * bin-local generic launcher helper with other consumers, so the helper and
+ * the capture-local extraction keep their bin ownership and this shape gate
+ * is the only separable capture-local argv symbol. The runtime-config and
+ * workspace derivations, the request parse, the native-turn read and the
+ * database wiring stay in bin as well. The bin consumer calls this guard at
+ * the legacy position, first in the capture assembly before any extraction
+ * and before every tier parse (B-E7 intact). The guard shape follows the
+ * migrated binding guards assertRetiredSourceRequestBinding (B-E20t) and the
+ * request-path guards readRetiredSourceRequestBytes (B-E20q).
+ *
+ * Schema decision: schemas/ carries no argv shape schema, so the guard stays
+ * code-only per the campaign precedent and no mirror schema is authored.
+ */
+
+/** Legacy bin inline retired-source capture argv-shape guard verbatim: exact length and flag positions, rejecting with the legacy shape message. */
+export function assertRetiredSourceCaptureArgs(args: readonly string[]): void {
+  if (
+    args.length !== 6 ||
+    args[0] !== '--project-root' ||
+    args[2] !== '--native-session-handle' ||
+    args[4] !== '--request'
+  )
+    throw Error('Retired-source capture requires exact root, current owner handle and request');
+}
+
+/**
  * Legacy bin inline retired-source binding guards, extracted verbatim from
  * the captureRetiredSource assembly in anti-slop campaign B-E20t (the B-E20q
  * residual inventory): the capture-request envelope-shape gate plus the

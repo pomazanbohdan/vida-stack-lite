@@ -65,6 +65,7 @@ const {
   requireRunData: boundaryRequireRunData,
   isPreparedRelativePath: boundaryIsPreparedRelativePath,
   isPreparedDigest: boundaryIsPreparedDigest,
+  assertRetiredSourceCaptureArgs: boundaryAssertRetiredSourceCaptureArgs,
   assertRetiredSourceRequestBinding: boundaryAssertRetiredSourceRequestBinding,
   assertRetiredSourceObservationBinding: boundaryAssertRetiredSourceObservationBinding,
   isRetiredSourceChange: boundaryIsRetiredSourceChange,
@@ -4668,13 +4669,7 @@ async function captureRetiredSource(args: string[]) {
   const { parseSessionBridgeObservation } = await import('../src/orchestration/mastra-session-bridge-contract.ts');
   const { deriveWorkspaceId } = await import('../src/workspace-identity.ts');
 
-  if (
-    args.length !== 6 ||
-    args[0] !== '--project-root' ||
-    args[2] !== '--native-session-handle' ||
-    args[4] !== '--request'
-  )
-    throw Error('Retired-source capture requires exact root, current owner handle and request');
+  boundaryAssertRetiredSourceCaptureArgs(args);
 
   const root = realpathSync(requireOption(args[1], '--project-root')),
     operatorHandle = requireOption(args[3], '--native-session-handle'),
