@@ -631,18 +631,25 @@ export const correctiveExecutionPlanSchema = z
   })
   .strict();
 
-const correctiveRecoverySchema = z
-  .object({
-    schema: z.literal('CorrectiveExecutionRecovery/v1'),
-    work_id: text,
-    attempt: z.number().int().positive(),
-    generation: z.number().int().positive(),
-    original_work: z.unknown(),
-    original_journal: z
-      .object({ version: correctiveAssignmentAuthorizationSchema.shape.journal_version, state: z.unknown() })
-      .strict(),
-  })
-  .strict();
+/**
+ * Constructed lazily at call time: during the mastra-session-ledger ->
+ * source-preflight-operations -> final-assurance import cycle the ledger
+ * schema binding is still in TDZ when this module evaluates (B-E18an).
+ * The call-time shape is identical, so parse semantics are unchanged.
+ */
+const correctiveRecoverySchema = () =>
+  z
+    .object({
+      schema: z.literal('CorrectiveExecutionRecovery/v1'),
+      work_id: text,
+      attempt: z.number().int().positive(),
+      generation: z.number().int().positive(),
+      original_work: z.unknown(),
+      original_journal: z
+        .object({ version: correctiveAssignmentAuthorizationSchema.shape.journal_version, state: z.unknown() })
+        .strict(),
+    })
+    .strict();
 
 export interface RetainedCorrectiveObservation {
   readonly journal: Pick<MastraSessionLedgerSnapshot, 'state' | 'version'>;
@@ -711,7 +718,7 @@ export function readCorrectivePacketJournals(
     requireAssurance(references.length === 1 && ref, missing);
     const bytes = access.readBytes(ref.path, 'immutable corrective packet provenance');
     requireAssurance(sha256(bytes) === ref.sha256, 'corrective recovery bytes differ');
-    const archive = correctiveRecoverySchema.parse(JSON.parse(bytes.toString('utf8')));
+    const archive = correctiveRecoverySchema().parse(JSON.parse(bytes.toString('utf8')));
     requireAssurance(archive.generation === generation, missing);
     const archivedWork = archive.original_work;
     requireAssurance(validateWorkState(archivedWork), 'corrective recovery archived work is invalid');
