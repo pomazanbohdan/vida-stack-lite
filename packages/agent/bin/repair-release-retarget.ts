@@ -42,6 +42,9 @@ import {
   parseReleaseVersion,
 } from '../src/config/local-release-artifacts-boundary.ts';
 import {
+  assertCandidateSealFields,
+  candidateFields,
+  candidateSealFields,
   keys,
   jsonValue,
   object,
@@ -431,40 +434,6 @@ function assertEligibleMetadata(state: ReturnType<typeof releaseState>): asserts
 
 function archiveName(value: unknown): string {
   return packMetadata(value)[0].filename;
-}
-
-const candidateFields = ['schema', 'operation_id', 'version', 'source_binding', 'archive', 'pack_metadata'];
-
-const candidateSealFields = [
-  'schema',
-  'operation_id',
-  'version',
-  'source_binding',
-  'pack_metadata',
-  'archive_sha256',
-  'entries',
-];
-
-function assertCandidateSealFields(
-  sealValue: JsonRecord,
-  operation: string,
-): asserts sealValue is JsonRecord & {
-  schema: 'VidaNativeRetargetStage/v1' | 'VidaNativeRetargetStage/v2';
-  operation_id: string;
-  version: string;
-  source_binding: string;
-  archive_sha256: string;
-  digest: string;
-  entries: Array<{ path: string; sha256: string }>;
-} {
-  require(sealValue.operation_id === operation &&
-    typeof sealValue.digest === 'string' &&
-    typeof sealValue.version === 'string' &&
-    typeof sealValue.source_binding === 'string' &&
-    /^[a-f0-9]{64}$/.test(sealValue.source_binding) &&
-    typeof sealValue.archive_sha256 === 'string' &&
-    /^[a-f0-9]{64}$/.test(sealValue.archive_sha256) &&
-    Array.isArray(sealValue.entries), 'candidate seal fields invalid');
 }
 
 type NativeReleaseTarget = 'bun-linux-x64' | 'bun-windows-x64';

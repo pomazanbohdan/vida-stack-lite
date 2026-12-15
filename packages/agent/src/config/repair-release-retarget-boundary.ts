@@ -9,7 +9,12 @@
  * value validator and its domain type, the manifest byte reader, and
  * the sealed-document gate. Every release-helper dependency
  * (requireRelease, releaseDigest, releaseJSON, readReleaseBytes) is
- * single-owner in local-release-artifacts-boundary.ts.
+ * single-owner in local-release-artifacts-boundary.ts. Pilot B-E20bw
+ * extends the moved set with the candidate seal gate field family
+ * (candidateFields, candidateSealFields, assertCandidateSealFields);
+ * archiveName stays in the bin because its only dependency,
+ * parseReleasePackMetadata, is bin-local until the pack-metadata layer
+ * moves (B-E20bn).
  */
 import {
   requireRelease as require,
@@ -56,4 +61,42 @@ export function unseal(value: unknown, schema: string, expected: readonly string
   require(value.schema === schema && digest === sha(json(body)), 'repair seal differs');
 
   return value;
+}
+
+export const candidateFields = ['schema', 'operation_id', 'version', 'source_binding', 'archive', 'pack_metadata'];
+
+export const candidateSealFields = [
+  'schema',
+  'operation_id',
+  'version',
+  'source_binding',
+  'pack_metadata',
+  'archive_sha256',
+  'entries',
+];
+
+export function assertCandidateSealFields(
+  sealValue: JsonRecord,
+  operation: string,
+): asserts sealValue is JsonRecord & {
+  schema: 'VidaNativeRetargetStage/v1' | 'VidaNativeRetargetStage/v2';
+  operation_id: string;
+  version: string;
+  source_binding: string;
+  archive_sha256: string;
+  digest: string;
+  entries: Array<{ path: string; sha256: string }>;
+} {
+  require(sealValue.operation_id === operation &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20bw): legacy compound gate of the candidate seal: the digest form check is the validation itself.
+    typeof sealValue.digest === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20bw): legacy compound gate of the candidate seal: the version form check is the validation itself.
+    typeof sealValue.version === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20bw): legacy compound gate of the candidate seal: the source-binding form check is the validation itself.
+    typeof sealValue.source_binding === 'string' &&
+    /^[a-f0-9]{64}$/.test(sealValue.source_binding) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20bw): legacy compound gate of the candidate seal: the archive-digest form check is the validation itself.
+    typeof sealValue.archive_sha256 === 'string' &&
+    /^[a-f0-9]{64}$/.test(sealValue.archive_sha256) &&
+    Array.isArray(sealValue.entries), 'candidate seal fields invalid');
 }
