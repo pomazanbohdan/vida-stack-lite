@@ -78,6 +78,8 @@ const {
   assertHistoricalNormalizationResumeSignal: boundaryAssertHistoricalNormalizationResumeSignal,
   assertHistoricalTerminalSynthesisCaptureSignal: boundaryAssertHistoricalTerminalSynthesisCaptureSignal,
   assertUnissuedOwnerReleaseSignal: boundaryAssertUnissuedOwnerReleaseSignal,
+  assertSettledResearchReleaseSignal: boundaryAssertSettledResearchReleaseSignal,
+  assertReadonlyBookkeepingReleaseSignal: boundaryAssertReadonlyBookkeepingReleaseSignal,
   assertInterruptedSourceRetirementSignal: boundaryAssertInterruptedSourceRetirementSignal,
   assertCompletedReadonlyReleaseSignal: boundaryAssertCompletedReadonlyReleaseSignal,
   deriveRetiredSourceConfigWorkspace: boundaryDeriveRetiredSourceConfigWorkspace,
@@ -6849,15 +6851,13 @@ export async function run(args: string[] = process.argv.slice(2)) {
   }
 
   if (hasRunSpecialSelector(args, 10)) {
-    if (args[0] !== runSpecialSelectors[10] || args[1] !== 'true')
-      throw Error('Settled research release requires its exact separate signal');
+    boundaryAssertSettledResearchReleaseSignal(args, runSpecialSelectors[10]);
 
     return releaseHistoricalOwner(args.slice(2), false, true);
   }
 
   if (hasRunSpecialSelector(args, 11)) {
-    if (args[0] !== runSpecialSelectors[11] || args[1] !== 'true')
-      throw Error('Readonly bookkeeping release requires its exact separate signal');
+    boundaryAssertReadonlyBookkeepingReleaseSignal(args, runSpecialSelectors[11]);
 
     return releaseHistoricalOwner(args.slice(2), false, false, true);
   }
