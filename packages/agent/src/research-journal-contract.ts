@@ -20,6 +20,7 @@ import { requireSafeRepositoryAccess, type SafeRepositoryAccess } from './config
 import { qualifiedResearchSourceCatalog, resolveQualifiedResearchSource } from './research-source-catalog.js';
 import type { HostStateStore } from './host-state.js';
 import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from './contracts/predicate-primitives.js';
+import { z } from 'zod';
 
 export const DIGEST = /^[a-f0-9]{64}$/;
 const JSON_SCHEMA_URI = 'https://json-schema.org/draft/2020-12/schema';
@@ -448,6 +449,33 @@ export function validateActivationUse(input: unknown): ActivationUse {
   };
 }
 
+const observedBindingSchema = z.strictObject({
+  work_id: z.string().regex(RESULT_ID),
+  attempt: z.number().refine((n) => Number.isSafeInteger(n) && n >= 1),
+  run_id: z.string().regex(USE_ID),
+  action_id: z.string().regex(DIGEST),
+  issue_id: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu),
+  scope_id: z.string().regex(USE_ID),
+  scope_digest: z.string().regex(DIGEST),
+  source_revision: z
+    .string()
+    .max(2048)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  source_scope_digest: z.string().regex(DIGEST),
+  config_digest: z.string().regex(DIGEST),
+  maintenance_generation: z.number().refine((n) => Number.isSafeInteger(n) && n >= 0),
+  lease_ticket_id: z.string().regex(USE_ID),
+  lease_thread_id: z
+    .string()
+    .max(256)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  lease_generation: z.number().refine((n) => Number.isSafeInteger(n) && n >= 1),
+});
+
+function bindingTextBasicValid(value: unknown, maximum: number): value is string {
+  return isStringValue(value) && value.trim().length > 0 && value.length <= maximum && !/[\r\n]/u.test(value);
+}
+
 export function validateObservedBinding(value: unknown): ObservedResearchBinding {
   const binding = asRecord(value, 'observed binding');
 
@@ -456,47 +484,65 @@ export function validateObservedBinding(value: unknown): ObservedResearchBinding
     Object.keys(binding).some((key) => !OBSERVED_BINDING_KEYS.has(key))
   )
     fail('observed binding shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
-  const workId = id(binding.work_id, 'observed work_id');
-  const runId = id(binding.run_id, 'observed run_id', USE_ID);
-  const scopeId = id(binding.scope_id, 'observed scope_id', USE_ID);
-  const leaseTicketId = id(binding.lease_ticket_id, 'observed lease ticket_id', USE_ID);
-  const leaseThreadId = text(binding.lease_thread_id, 'observed lease thread_id', 256);
-  const sourceRevision = text(binding.source_revision, 'observed source_revision', 2048);
-  const issueIdValue: unknown = binding.issue_id;
+  const parsed = observedBindingSchema.safeParse(binding);
 
-  if (
-    !Number.isSafeInteger(binding.attempt) ||
-    Number(binding.attempt) < 1 ||
-    !Number.isSafeInteger(binding.maintenance_generation) ||
-    Number(binding.maintenance_generation) < 0 ||
-    !Number.isSafeInteger(binding.lease_generation) ||
-    Number(binding.lease_generation) < 1 ||
-    !isStringValue(issueIdValue) ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(issueIdValue)
-  )
-    fail('observed binding is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+  if (!parsed.success) {
+    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
 
-  const actionId = hash(binding.action_id, 'observed action_id');
-  const scopeDigest = hash(binding.scope_digest, 'observed scope_digest');
-  const sourceScopeDigest = hash(binding.source_scope_digest, 'observed source_scope_digest');
-  const configDigest = hash(binding.config_digest, 'observed config_digest');
+    if (failed.has('work_id')) fail('observed work_id invalid');
 
-  return {
-    work_id: workId,
-    attempt: Number(binding.attempt),
-    run_id: runId,
-    action_id: actionId,
-    issue_id: issueIdValue,
-    scope_id: scopeId,
-    scope_digest: scopeDigest,
-    source_revision: sourceRevision,
-    source_scope_digest: sourceScopeDigest,
-    config_digest: configDigest,
-    maintenance_generation: Number(binding.maintenance_generation),
-    lease_ticket_id: leaseTicketId,
-    lease_thread_id: leaseThreadId,
-    lease_generation: Number(binding.lease_generation),
-  };
+    if (failed.has('run_id')) fail('observed run_id invalid');
+
+    if (failed.has('scope_id')) fail('observed scope_id invalid');
+
+    if (failed.has('lease_ticket_id')) fail('observed lease ticket_id invalid');
+
+    if (
+      failed.has('lease_thread_id') ||
+      (bindingTextBasicValid(binding.lease_thread_id, 256) && sensitiveMaterial(binding.lease_thread_id))
+    )
+      fail(
+        bindingTextBasicValid(binding.lease_thread_id, 256)
+          ? 'observed lease thread_id contains sensitive material'
+          : 'observed lease thread_id invalid',
+        bindingTextBasicValid(binding.lease_thread_id, 256) ? 'GAP-RESEARCH-DECISION-PRIVACY-001' : undefined,
+      );
+
+    if (
+      failed.has('source_revision') ||
+      (bindingTextBasicValid(binding.source_revision, 2048) && sensitiveMaterial(binding.source_revision))
+    )
+      fail(
+        bindingTextBasicValid(binding.source_revision, 2048)
+          ? 'observed source_revision contains sensitive material'
+          : 'observed source_revision invalid',
+        bindingTextBasicValid(binding.source_revision, 2048) ? 'GAP-RESEARCH-DECISION-PRIVACY-001' : undefined,
+      );
+
+    if (
+      failed.has('attempt') ||
+      failed.has('maintenance_generation') ||
+      failed.has('lease_generation') ||
+      failed.has('issue_id')
+    )
+      fail('observed binding is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+
+    if (failed.has('action_id')) fail('observed action_id invalid');
+
+    if (failed.has('scope_digest')) fail('observed scope_digest invalid');
+
+    if (failed.has('source_scope_digest')) fail('observed source_scope_digest invalid');
+
+    fail('observed config_digest invalid');
+  }
+
+  if (sensitiveMaterial(parsed.data.lease_thread_id))
+    fail('observed lease thread_id contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
+
+  if (sensitiveMaterial(parsed.data.source_revision))
+    fail('observed source_revision contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
+
+  return parsed.data;
 }
 
 /** Shape and digest check only; the persisted ledger and host must still prove authority. */
