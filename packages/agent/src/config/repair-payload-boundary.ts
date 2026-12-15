@@ -67,9 +67,10 @@ import type { MastraLedgerItem, MastraSessionLedgerState } from '../orchestratio
  * 4) migrated its first cohesive part - the inventory/binding/bytes gate
  * trio - in B-E18m (below), then the parsed-archive null, archived
  * original_journal record and archived original_work validity gates (B-E18n,
- * below), then the main 12-conjunct gate (B-E18o, below); the remainder -
- * the writer-result loop with its predecessor-deletion side effect and the
- * missing-results gate - stays inline pending its own campaign row.
+ * below), then the main 12-conjunct gate (B-E18o, below), then the
+ * duplicate-authority and missing-results gates (B-E18q, below); the
+ * remainder - the writer-result loop with its predecessor-deletion side
+ * effect - stays inline pending its own campaign row (B-E18p lane).
  */
 export type RepairWorkRow = { id: string; revision: number; payload: string; digest: string };
 
@@ -363,6 +364,29 @@ export function assertExpiredCorrectiveArchiveInventory(
 }
 
 /**
+ * B-E18q verbatim migration of the duplicate-authority gate (G2) of the
+ * host-state expired corrective recovery archive writer-result reader
+ * (#assertArchivedCorrectiveWriterResults, B-E18k inventory site 4): the
+ * distinct predecessor-set size versus the predecessor-attempt list length
+ * comparison under the single message 'duplicate corrective writer
+ * authority', thrown as the same HostStateError. The legacy host-state
+ * requireState and this module's requireRepairBoundaryState are the same
+ * check (throw HostStateError when the condition is false), so the error
+ * class, message and evaluation order are unchanged. The caller keeps the
+ * predecessor-set build, the protected work digest computation and the
+ * remaining gates at their original positions around this gate; the two
+ * size/length reads are passed as the scalars they produced (pure property
+ * reads, so the short-circuit position is unobservable, following the
+ * B-E18m scalar precedent). Consumer count: one call site.
+ */
+export function assertCorrectiveWriterAuthorityUnique(
+  predecessorSetSize: number,
+  predecessorAttemptCount: number,
+): void {
+  requireRepairBoundaryState(predecessorSetSize === predecessorAttemptCount, 'duplicate corrective writer authority');
+}
+
+/**
  * B-E18m verbatim migration of the per-row archive binding gate of the
  * host-state expired corrective recovery archive writer-result reader
  * (#assertArchivedCorrectiveWriterResults, B-E18k inventory site 4): the
@@ -544,5 +568,29 @@ export function assertExpiredCorrectiveArchiveMainConjunction(
       (generation < correctionGeneration ||
         (sameJson(originalJournalVersion, journalVersion) && sameJson(archivedWorkVersion, workVersion))),
     'expired corrective recovery archived work or Journal differs',
+  );
+}
+
+/**
+ * B-E18q verbatim migration of the missing-results gate (G10) of the
+ * host-state expired corrective recovery archive writer-result reader
+ * (#assertArchivedCorrectiveWriterResults, B-E18k inventory site 4): the
+ * remaining predecessor-set size must be zero after the writer-result loop
+ * consumed every predecessor attempt id, under the single message 'expired
+ * corrective recovery is missing archived writer results', thrown as the
+ * same HostStateError. The legacy host-state requireState and this module's
+ * requireRepairBoundaryState are the same check (throw HostStateError when
+ * the condition is false), so the error class, message and evaluation order
+ * are unchanged. The caller keeps the writer-result loop - which owns the
+ * predecessor-deletion side effect that makes this gate meaningful - at its
+ * original position; the set size is passed as the scalar it produced (pure
+ * property read, so the short-circuit position is unobservable, following
+ * the B-E18m scalar precedent). The writer-result loop itself stays inline
+ * pending its own campaign row (B-E18p lane). Consumer count: one call site.
+ */
+export function assertExpiredCorrectiveRecoveryWriterResultsPresent(remainingPredecessorCount: number): void {
+  requireRepairBoundaryState(
+    remainingPredecessorCount === 0,
+    'expired corrective recovery is missing archived writer results',
   );
 }

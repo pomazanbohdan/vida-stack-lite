@@ -335,6 +335,7 @@ import {
 import {
   assertCorrectiveRecoveryArchiveIntegrity,
   assertCorrectiveRecoveryOriginalJournal,
+  assertCorrectiveWriterAuthorityUnique,
   assertExpiredCorrectiveArchiveInventory,
   assertExpiredCorrectiveArchiveMainConjunction,
   assertExpiredCorrectiveArchiveRecord,
@@ -342,6 +343,7 @@ import {
   assertExpiredCorrectiveArchiveRowBytes,
   assertExpiredCorrectiveArchivedJournalRecord,
   assertExpiredCorrectiveArchivedWorkValidity,
+  assertExpiredCorrectiveRecoveryWriterResultsPresent,
   assertRepairStoredOperation,
   auditRetainedRecoveryArchives,
   decodeRepairOperationSnapshot,
@@ -21119,10 +21121,7 @@ export class HostStateStore {
     assertExpiredCorrectiveArchiveInventory(rows.length, authority.correction_generation, archives.size);
     const predecessorIds = new Set(authority.predecessor_attempt_ids);
     const protectedWorkDigest = runtimeCodeContinuationProtectedWorkDigest(work);
-    requireState(
-      predecessorIds.size === authority.predecessor_attempt_ids.length,
-      'duplicate corrective writer authority',
-    );
+    assertCorrectiveWriterAuthorityUnique(predecessorIds.size, authority.predecessor_attempt_ids.length);
 
     for (const [index, row] of rows.entries()) {
       const ref = archives.get('recovery-' + (index + 1));
@@ -21184,7 +21183,7 @@ export class HostStateStore {
       }
     }
 
-    requireState(predecessorIds.size === 0, 'expired corrective recovery is missing archived writer results');
+    assertExpiredCorrectiveRecoveryWriterResultsPresent(predecessorIds.size);
   }
 
   #assertExpiredCorrectiveFocused(
