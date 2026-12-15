@@ -22,6 +22,7 @@ import {
 import { isRecord } from '../contracts/forward-controller-values.js';
 import type {
   InterruptedSourceRetirementEvidence,
+  RetiredSourceCaptureChange,
   RetiredSourceCaptureRequest,
   RetiredSourceCaptureTerminalEvidence,
   RetiredSourceNativeReadResult,
@@ -2442,4 +2443,81 @@ export function assembleRetiredSourceCaptureTerminalEvidence(
   const terminalEvidenceWithRecords = { ...terminalEvidence, original_tool_records: originalToolRecords };
 
   return terminalEvidenceWithRecords;
+}
+
+/**
+ * Legacy bin readRetiredSourceNativeTurn result assembly and artifact digest
+ * wiring, extracted verbatim from the bin assembly in anti-slop campaign
+ * B-E20w (the B-E20v residual inventory): the native-read result record
+ * construction (the RetiredSourceNativeTurnEvidence/v1 schema record carrying
+ * the artifact reference and digest, the bound thread and turn identities,
+ * the bound issue record, the command and file-change reference projections
+ * and the source effects), then the result assembly returned to the capture
+ * consumer (the artifact digest, the native read result, the observed
+ * commands, the file changes, the retained patches and the bound issue
+ * record), in legacy order and byte-exact. The assembly keeps its
+ * byte-exact behavior: the artifact digest reuses the module
+ * retiredSourceDigest single owner (byte-identical to the legacy bin digest,
+ * which keeps its other consumers in bin/run.ts and is not deleted), and
+ * every other field copies the caller-validated parts verbatim. The
+ * reference-shape guard, the evidence-byte read, the JSON parse and isRecord
+ * gates, the collect closure glue, the payload parse, the command map, the
+ * wave resolve and issue bind calls, the file-change map and the effects
+ * call stay in bin/run.ts, so the bin consumer does not reduce to pure
+ * delegation (the B-E20w residual inventory).
+ *
+ * Schema decision: no schema file carries the RetiredSourceNativeTurnEvidence
+ * /v1 label (the assembly stamps the label of the host-state record type), so
+ * the assembly stays code-only per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/
+ * B-E19/B-E20d precedent and no mirror schema is authored.
+ */
+
+/** The legacy bin readRetiredSourceNativeTurn result record verbatim: the assembled native read result plus the capture-consumer projections of the observed commands, the file changes, the retained patches and the bound issue record. */
+export type RetiredSourceNativeTurnReadAssembly = {
+  readonly artifact_sha256: string;
+  readonly nativeReadResult: RetiredSourceNativeReadResult;
+  readonly observed_commands: RetiredSourceCaptureTerminalEvidence['observed_commands'];
+  readonly file_changes: readonly { readonly ref: string; readonly paths: string[] }[];
+  readonly retained_patches: readonly { readonly path: string; readonly sha256: string }[];
+  readonly issue: RetiredSourceNativeReadResult['issue'];
+};
+
+/** Legacy bin readRetiredSourceNativeTurn result assembly verbatim: the native-read result record construction with the retiredSourceDigest artifact wiring, then the capture result assembly, in legacy order. */
+export function assembleRetiredSourceNativeTurnResult(
+  reference: string,
+  bytes: Buffer,
+  threadId: string,
+  threadStatus: string,
+  turnId: string,
+  turnStatus: 'interrupted',
+  issue: RetiredSourceNativeReadResult['issue'],
+  commands: RetiredSourceCaptureTerminalEvidence['observed_commands'],
+  fileChanges: { ref: string; paths: string[] }[],
+  sourceEffects: {
+    effects: readonly RetiredSourceCaptureChange[];
+    retained: readonly { path: string; sha256: string }[];
+  },
+): RetiredSourceNativeTurnReadAssembly {
+  const nativeReadResult: RetiredSourceNativeReadResult = {
+    schema: 'RetiredSourceNativeTurnEvidence/v1',
+    artifact_ref: reference,
+    artifact_sha256: retiredSourceDigest(bytes),
+    thread_id: threadId,
+    thread_status: threadStatus,
+    turn_id: turnId,
+    turn_status: turnStatus,
+    issue,
+    command_refs: commands.map((entry) => entry.ref),
+    file_change_refs: fileChanges.map((entry) => entry.ref),
+    source_effects: sourceEffects.effects,
+  };
+
+  return {
+    artifact_sha256: nativeReadResult.artifact_sha256,
+    nativeReadResult,
+    observed_commands: commands,
+    file_changes: fileChanges,
+    retained_patches: sourceEffects.retained,
+    issue,
+  };
 }

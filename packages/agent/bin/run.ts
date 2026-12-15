@@ -81,6 +81,7 @@ const {
   verifyRetiredSourceCandidateEntries,
   verifyRetiredSourceCurrent: boundaryVerifyRetiredSourceCurrent,
   assembleRetiredSourceCaptureTerminalEvidence,
+  assembleRetiredSourceNativeTurnResult,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -4660,30 +4661,19 @@ function readRetiredSourceNativeTurn(root: string, reference: unknown, expected:
     .map((item) => boundaryReadRetiredSourceFileChange(root, item));
 
   const sourceEffects = retiredSourceEffects(root, items, expected.sourcePaths);
-  /** @type {import('../src/host-state.ts').RetiredSourceNativeReadResult} */
 
-  const nativeReadResult: import('../src/host-state.ts').RetiredSourceNativeReadResult = {
-    schema: 'RetiredSourceNativeTurnEvidence/v1',
-    artifact_ref: reference,
-    artifact_sha256: digest(bytes),
-    thread_id: threadId,
-    thread_status: threadStatus,
-    turn_id: turnId,
-    turn_status: turnStatus,
+  return assembleRetiredSourceNativeTurnResult(
+    reference,
+    bytes,
+    threadId,
+    threadStatus,
+    turnId,
+    turnStatus,
     issue,
-    command_refs: commands.map((entry) => entry.ref),
-    file_change_refs: fileChanges.map((entry) => entry.ref),
-    source_effects: sourceEffects.effects,
-  };
-
-  return {
-    artifact_sha256: nativeReadResult.artifact_sha256,
-    nativeReadResult,
-    observed_commands: commands,
-    file_changes: fileChanges,
-    retained_patches: sourceEffects.retained,
-    issue,
-  };
+    commands,
+    fileChanges,
+    sourceEffects,
+  );
 }
 
 /** @param {string[]} args */
