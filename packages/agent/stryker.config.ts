@@ -7,13 +7,17 @@ const mutationPart = process.env.AGENT_RUNTIME_MUTATION_PART ?? 'main';
 const linuxMutation = mutationPart === 'linux';
 const windowsMutation = mutationPart === 'windows';
 const mutationSource = process.env.AGENT_RUNTIME_MUTATION_SOURCE;
+
 const mutationSources = mutationSource
   ?.split(',')
   .map((value) => value.trim())
   .filter(Boolean);
+
 const mutationReport = process.env.AGENT_RUNTIME_MUTATION_REPORT;
+
 const reportDirectory =
   process.env.AGENT_RUNTIME_MUTATION_DIRECTORY ?? path.join(tmpdir(), 'agent-runtime-mutation-' + process.pid);
+
 const reportPath = (name: string) => path.join(reportDirectory, name);
 
 const config = {

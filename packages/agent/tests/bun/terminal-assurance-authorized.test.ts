@@ -211,9 +211,7 @@ test('exact expired-owner consent prepares assurance and preserves execution own
       const approved: unknown = JSON.parse(approvedBytes.toString('utf8'));
       assert.ok(approved && typeof approved === 'object' && !Array.isArray(approved));
       const replacement = { ...approved, record_id: 'fixture-unapproved-prerequisite' };
-      // oxlint-disable-next-line typescript/unbound-method -- Delegate with the actual receiver and restore the exact prototype method.
       const originalRead = HostStateStore.prototype.readFinalAssurance;
-      // oxlint-disable-next-line typescript/unbound-method -- Delegate with the actual receiver and restore the exact prototype method.
       const originalTransition = HostStateStore.prototype.projectLifecycleTransition;
 
       const swap = spyOn(HostStateStore.prototype, 'readFinalAssurance').mockImplementationOnce(function (

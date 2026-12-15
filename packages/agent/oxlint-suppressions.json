@@ -519,9 +519,6 @@
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
     },
-    "anti-slop/require-readable-spacing": {
-      "count": 46
-    },
     "anti-slop/require-safety-comment-for-type-assertion": {
       "count": 1
     }
@@ -533,9 +530,6 @@
     "anti-slop/no-runtime-typeof": {
       "count": 4
     },
-    "anti-slop/require-readable-spacing": {
-      "count": 96
-    },
     "anti-slop/require-safety-comment-for-type-assertion": {
       "count": 3
     }
@@ -546,9 +540,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
-    },
-    "anti-slop/require-readable-spacing": {
-      "count": 2
     }
   },
   "docs/research/bun-1.4.4-api/scan-source.ts": {
@@ -560,9 +551,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2
-    },
-    "anti-slop/require-readable-spacing": {
-      "count": 57
     }
   },
   "src/authorization/cedar-boundary.ts": {
@@ -1388,9 +1376,6 @@
     }
   },
   "stryker.config.ts": {
-    "anti-slop/require-readable-spacing": {
-      "count": 4
-    },
     "typescript/no-unsafe-argument": {
       "count": 1
     },

@@ -5,7 +5,9 @@ export function jsonLayout(value: Record<string, unknown>): string {
         ? '[]'
         : '[\n' + item.map((entry: unknown) => '    ' + JSON.stringify(entry)).join(',\n') + '\n  ]'
       : JSON.stringify(item);
+
     return '  ' + JSON.stringify(key) + ': ' + encoded;
   });
+
   return '{\n' + entries.join(',\n') + '\n}\n';
 }

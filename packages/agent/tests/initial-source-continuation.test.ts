@@ -2772,7 +2772,6 @@ registerFixtureTest(
       if (Buffer.from(configDriftBytes).equals(configBefore))
         throw new Error('Initial Source config drift fixture did not change the repository identifier');
       const beforeProducerFence = producerFenceState();
-      // oxlint-disable-next-line typescript/unbound-method -- Forward below with the actual receiver and restore the exact prototype method.
       const actualResume = MastraSessionLedger.prototype.resume;
 
       const driftResumeSpy = spyOn(MastraSessionLedger.prototype, 'resume').mockImplementation(function (

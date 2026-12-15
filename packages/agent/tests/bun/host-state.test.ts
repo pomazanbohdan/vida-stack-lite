@@ -15293,7 +15293,6 @@ for (const rootName of ['literal%20', 'standalone%', 'fragment#', 'space path', 
 
 test('session producer reuses the validated Journal only inside each acquisition or settlement transaction', async () => {
   const f = await producerFixture('journal-read');
-  // oxlint-disable-next-line typescript/unbound-method -- Delegate with the actual receiver and restore the exact prototype method.
   const originalResume = MastraSessionLedger.prototype.resume;
   let reads = 0;
   MastraSessionLedger.prototype.resume = function (...args) {

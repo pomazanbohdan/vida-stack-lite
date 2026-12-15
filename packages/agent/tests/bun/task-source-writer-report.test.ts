@@ -245,7 +245,6 @@ test('public writer report accepts the changed bytes of the adopted TaskSource',
 
       const writerFile = path.join(sourceRoot, 'AGENT.sidecar.md');
       const reportedBytes = readFileSync(writerFile);
-      // oxlint-disable-next-line typescript/unbound-method -- Delegate with the actual receiver and restore the exact prototype method.
       const commit = HostStateStore.prototype.commitCompletedSourceReport;
 
       const drift = spyOn(HostStateStore.prototype, 'commitCompletedSourceReport').mockImplementation(function (
