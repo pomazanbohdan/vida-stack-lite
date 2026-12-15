@@ -769,7 +769,7 @@
   },
   "src/orchestration/delivered-work-continuation.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 21
+      "count": 18
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1

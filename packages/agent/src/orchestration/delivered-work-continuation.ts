@@ -1,5 +1,9 @@
 import { sameCoordinationStrings } from '../contracts/envelopes.js';
-import { canonicalJsonImageWithNodeLimit, MAX_CANONICAL_NODES } from '../contracts/canonical-json-core.js';
+import {
+  canonicalJsonImageWithNodeLimit,
+  MAX_CANONICAL_NODES,
+  type CanonicalJsonValue,
+} from '../contracts/canonical-json-core.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import { isRecord as isObjectRecord } from '../contracts/forward-controller-values.js';
 import {
@@ -188,7 +192,9 @@ export function validateConfiguredFrontierOwnerRelease(input: {
     release = releases[0],
     releaseToLedgerRevision = release?.to_ledger_revision;
 
-  const same = (left: unknown, right: unknown) => canonicalJsonDigest(left) === canonicalJsonDigest(right);
+  const same = (left: readonly string[], right: readonly string[]) =>
+    canonicalJsonDigest(left) === canonicalJsonDigest(right);
+
   requireContinuation(
     ticket !== undefined &&
       release !== undefined &&
@@ -271,6 +277,7 @@ export function validateContinuationSourceChangePaths(work: WorkState, changes: 
   );
 }
 
+// Predicate validator: accepts arbitrary runtime values.
 function exactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return (
     value !== null &&
@@ -288,7 +295,7 @@ type CanonicalContinuationJson =
   | readonly CanonicalContinuationJson[]
   | { readonly [key: string]: CanonicalContinuationJson };
 
-function canonicalContinuationJson(value: unknown): CanonicalContinuationJson {
+function canonicalContinuationJson(value: CanonicalJsonValue): CanonicalContinuationJson {
   if (Array.isArray(value)) return value.map((item) => canonicalContinuationJson(item));
 
   if (value === null || isStringValue(value) || isNumberValue(value) || isBooleanValue(value)) return value;
@@ -304,10 +311,12 @@ function canonicalContinuationJson(value: unknown): CanonicalContinuationJson {
   throw new Error('continuation data is not a canonical JSON image');
 }
 
+// Boundary: raw validator input (unknown); canonicalized before shape validation.
 function captureContinuationData(value: unknown) {
   return canonicalContinuationJson(canonicalJsonImageWithNodeLimit(value, 0, MAX_CANONICAL_NODES).image);
 }
 
+// Boundary: raw record field (unknown); validated by this parser.
 function parseVersion(value: unknown): StateVersion | null {
   if (!exactKeys(value, ['revision', 'digest'])) return null;
 
@@ -326,14 +335,17 @@ function parseVersion(value: unknown): StateVersion | null {
   return { revision, digest };
 }
 
+// Boundary: raw record field (unknown); validated by this parser.
 function parseDigest(value: unknown): string | null {
   return isStringValue(value) && digestPattern.test(value) ? value : null;
 }
 
+// Boundary: raw record field (unknown); validated by this parser.
 function parseIdentifier(value: unknown): string | null {
   return isStringValue(value) && identifierPattern.test(value) ? value : null;
 }
 
+// Boundary: raw record field (unknown); validated by this parser.
 function parseIdentifiers(value: unknown, maximum: number): readonly string[] | null {
   if (!Array.isArray(value) || value.length === 0 || value.length > maximum) return null;
   const identifiers: string[] = [];
@@ -349,10 +361,12 @@ function parseIdentifiers(value: unknown, maximum: number): readonly string[] | 
   return identifiers;
 }
 
+// Boundary: raw record field (unknown); validated by this parser.
 function parsePath(value: unknown): string | null {
   return isStringValue(value) && pathPattern.test(value) ? value : null;
 }
 
+// Boundary: raw record field (unknown); validated by this parser.
 function parseRelativeReference(value: unknown): string | null {
   if (
     !isStringValue(value) ||
@@ -368,6 +382,7 @@ function parseRelativeReference(value: unknown): string | null {
   return value;
 }
 
+// Boundary: raw record field (unknown); validated by this parser.
 function parseContinuationScope(value: unknown): ScopedSourceSnapshot | null {
   try {
     return parseScopedSourceSnapshot(value);
@@ -380,6 +395,7 @@ function validScope(value: ScopedSourceSnapshot | null | undefined): value is Sc
   return parseContinuationScope(value) !== null;
 }
 
+// Boundary: raw record field (unknown); validated by this parser.
 function parseScopedSourceEntry(value: unknown, path: string): ScopedSourceEntry | null {
   if (!exactKeys(value, ['path', 'exists', 'bytes', 'sha256'])) return null;
 
@@ -406,6 +422,7 @@ function parseScopedSourceEntry(value: unknown, path: string): ScopedSourceEntry
   return bytes === null && sha256 === null ? { path, exists: false, bytes: null, sha256: null } : null;
 }
 
+// Boundary: raw canonical change data; validated by this parser (feeds exactKeys).
 function parseScopedSourceChange(value: unknown): ScopedSourceChange | null {
   if (!exactKeys(value, ['path', 'kind', 'before', 'after'])) return null;
 
@@ -437,6 +454,8 @@ function parseScopedSourceChange(value: unknown): ScopedSourceChange | null {
   return kindMatches ? { path, kind, before, after } : null;
 }
 
+// Boundary: mixed callers — typed bridge changes (validateCurrentSourceScopeBridge)
+// and raw request field (validateDeliveredWorkContinuationRequest); re-validated here.
 function parseScopedSourceChanges(value: unknown): readonly ScopedSourceChange[] | null {
   if (!Array.isArray(value)) return null;
 
@@ -459,6 +478,7 @@ function parseScopedSourceChanges(value: unknown): readonly ScopedSourceChange[]
   return changes;
 }
 
+// Boundary: raw record field (unknown); validated by this parser.
 function parseWorkIdentity(value: unknown): WorkIdentity | null {
   if (!exactKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id'])) return null;
 
@@ -530,6 +550,7 @@ export function validateCurrentSourceScopeBridge(input: {
   return input.current;
 }
 
+// Boundary: raw transition record field (unknown); validated by this parser.
 function validateTransition(value: unknown): RuntimeConfigDeliveryTransition {
   const keys = [
     'schema',
@@ -698,6 +719,7 @@ function validateTransition(value: unknown): RuntimeConfigDeliveryTransition {
   };
 }
 
+// Boundary: raw proof value from callers (decoded receipts/snapshots); validated here.
 export function validateClosedConfigTransitionProof(value: unknown): ClosedConfigTransitionProof {
   const keys = [
     'status',
@@ -744,6 +766,7 @@ export function validateClosedConfigTransitionProof(value: unknown): ClosedConfi
   };
 }
 
+// Boundary: raw proof value from callers (decoded receipts/snapshots); validated here.
 export function validateClosedConfigRebindProof(value: unknown): ClosedConfigRebindProof {
   const captured = captureContinuationData(value);
   requireContinuation(
@@ -942,6 +965,7 @@ export function deliveredContinuationProofBinding(proof: DeliveredContinuationPr
   };
 }
 
+// Boundary: raw action value from callers (decoded receipts/snapshots); validated here.
 export function validateDeliveredWorkContinuationAction(value: unknown): DeliveredWorkContinuationAction {
   const candidate = isObjectRecord(value) ? captureContinuationData(value) : value;
   requireContinuation(isObjectRecord(candidate), 'next action must be an object');
@@ -1312,6 +1336,8 @@ export function projectHistoricalTerminalReviewAction(input: {
   return action;
 }
 
+// Boundary: raw request value from callers (decoded receipts/snapshots); validated here.
+// (Mixed callers: typed re-validation in host-state.ts and raw receipt fields in repair.)
 export function validateDeliveredWorkContinuationRequest(value: unknown): DeliveredWorkContinuationRequest {
   const keys = [
     'schema',
@@ -1465,6 +1491,7 @@ export function validateDeliveredWorkContinuationRequest(value: unknown): Delive
   };
 }
 
+// Boundary: raw authorization value from callers (verifier snapshots); validated here.
 export function validateDeliveredWorkContinuationAuthorization(
   value: unknown,
   request: DeliveredWorkContinuationRequest,
