@@ -4667,6 +4667,10 @@ Setup once: bun run setup:delegate [--source <checkout>] [--with-dist only if re
 Probe budget: <=<N> cases / <minutes>; report method and result
 First edit by <minutes>; otherwise STOP with blocker/evidence
 Implement only owned scope; preserve messages, order, and behavior
+Consumer sweep for moved symbols: exhaustive repo-wide rg (bin/,
+  tooling/agent/* at repo root, packages/agent/tooling/, tests/) — truncated
+  listings miss import sites; root tooling/agent/* sits outside every
+  check:fast project (B-E20bp/br lesson)
 Diff self-check before reporting: every moved legacy assert must remain
   BEFORE its tier parse (backstop position); if that is impossible without
   lint cost, STOP and report instead of shipping a reorder (B-E7/B-E16f
