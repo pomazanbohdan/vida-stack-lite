@@ -60,6 +60,7 @@ import {
   type ReadObservation,
   type StandaloneManifest,
 } from '../src/config/repair-release-retarget-boundary.ts';
+import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type InventoryCapture = Map<string, { bytes: Buffer; sha256: string } | null>;
@@ -190,7 +191,7 @@ function observeMovedArchive(root: string, archive: string, publication: ReadObs
   return { path: archive, sha256: publication.sha256, identity: after };
 }
 
-function observeSelectedTarball(root: string, relative: string, metadata: unknown, version: string) {
+function observeSelectedTarball(root: string, relative: string, metadata: [PackMetadataEntry], version: string) {
   const before = identity(root, relative);
   require(before, 'path missing');
   const archive = releasePath(root, relative);
@@ -419,7 +420,7 @@ function assertEligibleMetadata(state: ReturnType<typeof releaseState>): asserts
     /^[a-f0-9]{64}$/.test(state.tarball_sha256), 'original operation is not eligible');
 }
 
-function archiveName(value: unknown): string {
+function archiveName(value: [PackMetadataEntry]): string {
   return packMetadata(value)[0].filename;
 }
 
@@ -678,7 +679,7 @@ export function recheckNativeRetargetCandidate(root: string, candidate: { observ
   sameObservations(root, candidate.observations);
 }
 
-function nativeCandidate(candidateValue: unknown, operation: string): NativeCandidate {
+function nativeCandidate(candidateValue: JsonValue, operation: string): NativeCandidate {
   require(isRecord(candidateValue), 'candidate identity differs');
   const target = candidateValue.schema === 'VidaNativeRetargetCandidate/v2' ? candidateValue.target : undefined;
   keys(candidateValue, target === undefined ? candidateFields : [...candidateFields, 'target']);
@@ -924,7 +925,7 @@ function retainedFiles(root: string, operation: string, original: EligibleReleas
     else files.add(relative);
   }
 
-  const visit = (value: unknown) => {
+  const visit = (value: JsonValue) => {
     if (!value || !isObjectValue(value)) return;
 
     for (const [key, child] of Object.entries(value)) {
@@ -1123,7 +1124,7 @@ async function finishPlanning(
   { onPhase, guard, sourceRoot, boundSource }: RetargetPhaseOptions & { sourceRoot?: string | undefined } = {},
   frozenInputs?: ReadObservation[],
   frozenCandidate?: { seal: RetargetSeal; observations: ReadObservation[] },
-): Promise<Record<string, unknown>> {
+): Promise<Record<string, CanonicalJsonValue>> {
   const { seal, observations: staged } = frozenCandidate ?? candidateSeal(root, operation),
     original = eligible(root, operation, sourceRoot);
 
@@ -1595,7 +1596,7 @@ function completedRetargetPreviousRelease(
   root: string,
   operation: string,
   plan: RetargetPlan,
-  candidateMetadata: unknown,
+  candidateMetadata: [PackMetadataEntry],
 ) {
   const previousReleasePath = base(operation) + '/release.json';
   const previousCopy = plan.custody.find((entry) => entry.path === previousReleasePath);
@@ -1789,7 +1790,12 @@ function freezeReleaseImage<T extends Pick<EligibleRelease, 'pack_metadata'>>(im
   return Object.freeze(image);
 }
 
-function retargetArgument(key: unknown, value: unknown, values: Record<string, string>, allowedOptions: string[]) {
+function retargetArgument(
+  key: string | undefined,
+  value: string | undefined,
+  values: Record<string, string>,
+  allowedOptions: string[],
+) {
   require(isStringValue(key) &&
     isStringValue(value) &&
     value.length > 0 &&
