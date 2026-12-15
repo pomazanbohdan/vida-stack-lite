@@ -2443,6 +2443,51 @@ export function assertRetiredSourceObservationBinding(
   if (observedHostAttemptId !== hostAttemptId) throw Error('Retired-source observation owner binding differs');
 }
 
+/**
+ * Legacy bin inline retired-source request parse cluster verbatim, extracted
+ * from the captureRetiredSource assembly in anti-slop campaign B-E20ac (the
+ * B-E20aa residual inventory): the request-byte JSON parse, the shape gate,
+ * the request binding guard, then the envelope rest-destructure, in legacy
+ * order and byte-exact. The JSON parse failures propagate uncaught as legacy
+ * did. The shape gate reuses the module single owner
+ * isRetiredSourceCaptureEnvelope and the equivalence check reuses
+ * assertRetiredSourceRequestBinding, keeping the binding guard before any
+ * tier parse of the envelope (the B-E7 backstop position): the bin consumer
+ * parses the observation only after this helper returns. The returned pieces
+ * carry the destructure results the bin capture assembly consumes: the
+ * native turn evidence reference, the raw observation for the bin tier parse
+ * and the rest-destructured operation record; the bin consumer reads the raw
+ * host-attempt id from the returned observation after the tier parse,
+ * exactly as legacy read it from the envelope after the destructure. The bin
+ * import alias for the request binding guard and the local JSDoc assertion
+ * wrapper contract were removed with the last bin consumer of the parse
+ * cluster (the rg-zero contract deletion).
+ *
+ * Residual inventory (stays in bin): the observation parse
+ * parseSessionBridgeObservation, the host-attempt read, the observation owner
+ * binding assert, the native-turn read, the terminal-evidence and operation
+ * assembly, the verifyCurrent closure and the database wiring (the B-E20t
+ * residual inventory).
+ *
+ * Schema decision: schemas/ carries no retired-source request parse shape
+ * schema, so the helper stays code-only per the B-E9/B-E4g/B-E11/B-E12/B-E13/
+ * B-E14/B-E19/B-E20d precedent and no mirror schema is authored.
+ */
+
+/** Legacy bin inline retired-source request parse verbatim: the request-byte JSON parse, the shape gate, the request binding guard, then the envelope rest-destructure, in legacy order; the binding guard stays before the bin consumer's observation tier parse. The return type is inferred so the rest-destructured operation carries the exact legacy-computed type across the boundary. */
+export function parseRetiredSourceCaptureRequest(requestBytes: Buffer, workspaceId: string, operatorHandle: string) {
+  const parsedInput: unknown = JSON.parse(requestBytes.toString('utf8'));
+
+  if (!isRetiredSourceCaptureEnvelope(parsedInput))
+    throw Error('Retired-source request workspace or owner binding differs');
+  assertRetiredSourceRequestBinding(parsedInput, workspaceId, operatorHandle);
+  const input = parsedInput;
+
+  const { workspace_id: _workspace, nativeTurnEvidenceRef, observation: rawObservation, ...operation } = input;
+
+  return { nativeTurnEvidenceRef, rawObservation, operation };
+}
+
 /** The legacy bin readRetiredSourceNativeTurn result fields the terminal-evidence/tool-record assembly consumes verbatim: the native read result (for the thread status and the source effects), the bound issue record and the observed commands. */
 export type RetiredSourceCaptureAssemblySource = {
   readonly nativeReadResult: RetiredSourceNativeReadResult;
