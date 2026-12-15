@@ -111,6 +111,7 @@ const {
   requireStoppedSourceCapturePlanCas,
   verifyStoppedSourceCaptureCurrent,
   writeStoppedSourceCapturePlan,
+  writeCompletedReadonlyReleasePlan,
   projectInterruptedSourceOwnerReleasedResult,
   projectUnpreparedWorkReleaseResult,
   projectInterruptedSourceRetirementExpectedProjection,
@@ -5201,7 +5202,7 @@ async function releaseCompletedReadonly(args: string[]) {
         canonical_acceptance: false,
       };
 
-      writeFileSync(planPath, controllerJson(plan), { flag: 'wx' });
+      writeCompletedReadonlyReleasePlan(planPath, controllerJson(plan));
 
       return {
         status: 'readonly_release_planned',

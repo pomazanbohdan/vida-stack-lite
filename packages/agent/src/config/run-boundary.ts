@@ -3014,6 +3014,36 @@ export function writeStoppedSourceCapturePlan<TRequest>(
 }
 
 /**
+ * Legacy bin inline completed-readonly release exclusive-create plan write
+ * verbatim, extracted from the releaseCompletedReadonly plan-mode branch
+ * assembly in anti-slop campaign B-E20ba (the B-E20ay residual inventory item
+ * 'readonly-release exclusive-create plan write'): the exclusive-create plan
+ * file write under the wx flag - the caller-serialized plan record written to
+ * the readonly-release plan path - byte-exact. The two-space pretty-printed
+ * JSON serialization with a trailing newline stays with the caller because
+ * the legacy serialization helper controllerJson is a bin-local helper with
+ * thirty other bin consumers (the B-E20ba inventory), so the helper takes the
+ * serialized bytes as a parameter and introduces no message, no guard and no
+ * ordering risk. The write keeps its legacy position inside the bin consumer
+ * releaseCompletedReadonly plan-mode branch between the plan construction and
+ * the planned-status projection, and the plan construction, the plan path
+ * derivation, the database open/close wiring and the argv derivations stay in
+ * bin/run.ts.
+ *
+ * Schema decision: schemas/ carries no completed-readonly release plan write
+ * schema and the write stamps no schema label, so the write stays code-only
+ * per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no
+ * mirror schema is authored. The plan record shape is owned by the bin-local
+ * plan literal and the isReadonlyReleasePlan apply-path gate rather than a
+ * boundary type (the B-E20ba inventory).
+ */
+
+/** The legacy bin completed-readonly release exclusive-create plan file write verbatim: the caller-serialized plan record written to the readonly-release plan path under the wx exclusive-create flag. */
+export function writeCompletedReadonlyReleasePlan(planPath: string, planJson: string): void {
+  writeFileSync(planPath, planJson, { flag: 'wx' });
+}
+
+/**
  * Legacy bin inline apply/resume frozen capture plan validation verbatim,
  * extracted from the captureStoppedSource apply/resume branch assembly in
  * anti-slop campaign B-E20as (the B-E20aq residual inventory item 'apply/
