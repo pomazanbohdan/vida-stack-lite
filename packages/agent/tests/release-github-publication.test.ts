@@ -52,6 +52,7 @@ import {
   createPublishedReleaseReadClient,
 } from '../../../tooling/agent/release-ci-publisher.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const identity: PublicationIdentity = {
   operation_id: 'release-2026-10-30',
@@ -426,7 +427,7 @@ class MemoryGitHub implements PublicationAPI {
   }
 
   private string(value: unknown): string {
-    if (typeof value !== 'string') throw new Error('expected string');
+    if (!isStringValue(value)) throw new Error('expected string');
 
     return value;
   }
@@ -906,7 +907,7 @@ describe('published version baseline', () => {
       await assert.rejects(issue(successor.operation_id), /request operation differs/);
       const requests = await issue(current.operation_id);
       assert.ok(requests !== null && 'windows' in requests && 'linux' in requests);
-      assert.ok(isRecord(requests.linux) && typeof requests.linux.request_id === 'string');
+      assert.ok(isRecord(requests.linux) && isStringValue(requests.linux.request_id));
       await assert.rejects(
         releaseMain(['--prepare-independent-successor', current.operation_id, revisedSource], root),
         /worker, request, or archive custody/,
@@ -1001,7 +1002,7 @@ describe('published version baseline', () => {
         writeFileSync(pendingPath, pendingAfterIssue);
       }
 
-      assert.ok(isRecord(requests.windows) && typeof requests.windows.request_id === 'string');
+      assert.ok(isRecord(requests.windows) && isStringValue(requests.windows.request_id));
       const issuedRoot = path.join(root, custody, current.operation_id);
 
       const issuedImages = [
@@ -1198,7 +1199,7 @@ describe('published version baseline', () => {
     ): value is {
       readonly json: (method: string, suffix: string, body: unknown) => Promise<object | null>;
       readonly upload?: unknown;
-    } => typeof value === 'object' && value !== null && 'json' in value && typeof value.json === 'function';
+    } => isObjectValue(value) && value !== null && 'json' in value && typeof value.json === 'function';
 
     if (!hasMutationJson(unsafeCandidate)) throw new Error('read client json method shape is invalid');
     const unsafe = unsafeCandidate;
@@ -1214,7 +1215,7 @@ describe('published version baseline', () => {
     const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
 
     const api = createPublishedReleaseReadClient('secret-token', async (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const url = isStringValue(input) ? input : input instanceof URL ? input.href : input.url;
       calls.push({ url, init });
 
       if (url === 'https://api.github.com/repos/pomazanbohdan/vida-stack-lite/releases/assets/42')
@@ -1266,7 +1267,7 @@ describe('published version baseline', () => {
     const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
 
     const storageClient = createPublishedReleaseReadClient('secret-token', async (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const url = isStringValue(input) ? input : input instanceof URL ? input.href : input.url;
       calls.push({ url, init });
 
       return url.startsWith('https://api.github.com/')
@@ -1285,7 +1286,7 @@ describe('published version baseline', () => {
     let storageCalls = 0;
 
     const client = createPublishedReleaseReadClient('secret-token', async (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const url = isStringValue(input) ? input : input instanceof URL ? input.href : input.url;
 
       if (url.startsWith('https://api.github.com/')) {
         assert.equal(init?.redirect, 'manual');
@@ -1315,7 +1316,7 @@ describe('published version baseline', () => {
       const ranges: string[] = [];
 
       const client = createPublishedReleaseReadClient('token', async (input, init) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const url = isStringValue(input) ? input : input instanceof URL ? input.href : input.url;
 
         if (url.startsWith('https://api.github.com/'))
           return new Response(null, {
@@ -1377,7 +1378,7 @@ describe('published version baseline', () => {
     let storageCalls = 0;
 
     const client = createPublishedReleaseReadClient('secret-token', async (input) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const url = isStringValue(input) ? input : input instanceof URL ? input.href : input.url;
 
       if (url.startsWith('https://api.github.com/'))
         return new Response(null, { status: 302, headers: { location: storageUrl } });
@@ -1402,7 +1403,7 @@ describe('published version baseline', () => {
     let storageCalls = 0;
 
     const client = createPublishedReleaseReadClient('token', async (input) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const url = isStringValue(input) ? input : input instanceof URL ? input.href : input.url;
 
       if (url.startsWith('https://api.github.com/'))
         return new Response(null, {
@@ -1437,7 +1438,7 @@ describe('published version baseline', () => {
       let storageCalls = 0;
 
       const client = createPublishedReleaseReadClient('token', async (input, init) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const url = isStringValue(input) ? input : input instanceof URL ? input.href : input.url;
 
         if (url.startsWith('https://api.github.com/'))
           return new Response(null, {
@@ -1477,7 +1478,7 @@ describe('published version baseline', () => {
 
     const client = createPublishedReleaseReadClient('token', async (input) => {
       calls++;
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const url = isStringValue(input) ? input : input instanceof URL ? input.href : input.url;
       assert.equal(url, 'https://api.github.com/repos/pomazanbohdan/vida-stack-lite/releases/assets/64');
 
       return new Response(null, { status: 302, headers: location === null ? {} : { location } });
@@ -1491,7 +1492,7 @@ describe('published version baseline', () => {
     let storageCalls = 0;
 
     const client = createPublishedReleaseReadClient('token', async (input) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const url = isStringValue(input) ? input : input instanceof URL ? input.href : input.url;
 
       if (url.startsWith('https://api.github.com/'))
         return new Response(null, {
@@ -1651,7 +1652,7 @@ console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCa
     let storageCalls = 0;
 
     const client = createPublishedReleaseReadClient('secret-token', async (input) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const url = isStringValue(input) ? input : input instanceof URL ? input.href : input.url;
 
       if (url.startsWith('https://api.github.com/'))
         return new Response(null, { status: 302, headers: { location: storageUrl } });
@@ -1688,7 +1689,7 @@ console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCa
 
     try {
       const client = createPublishedReleaseReadClient('secret-token', async (input, init) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const url = isStringValue(input) ? input : input instanceof URL ? input.href : input.url;
 
         if (url.startsWith('https://api.github.com/'))
           return new Response(null, { status: 302, headers: { location: storageUrl } });
@@ -1730,7 +1731,7 @@ console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCa
       let storageCalls = 0;
 
       const client = createPublishedReleaseReadClient('secret-token', async (input) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const url = isStringValue(input) ? input : input instanceof URL ? input.href : input.url;
 
         if (url.startsWith('https://api.github.com/'))
           return new Response(null, { status: 302, headers: { location: storageUrl } });
@@ -1755,7 +1756,7 @@ console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCa
     const signals: AbortSignal[] = [];
 
     const client = createPublishedReleaseReadClient('token', async (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const url = isStringValue(input) ? input : input instanceof URL ? input.href : input.url;
 
       if (url.startsWith('https://api.github.com/'))
         return new Response(null, {
@@ -1778,7 +1779,7 @@ console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCa
     let pulls = 0;
 
     const client = createPublishedReleaseReadClient('token', async (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const url = isStringValue(input) ? input : input instanceof URL ? input.href : input.url;
 
       if (url.startsWith('https://api.github.com/'))
         return new Response(null, {
@@ -1821,7 +1822,7 @@ console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCa
 
     try {
       const client = createPublishedReleaseReadClient('token', async (input, init) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const url = isStringValue(input) ? input : input instanceof URL ? input.href : input.url;
 
         if (url.startsWith('https://api.github.com/'))
           return new Response(null, {
@@ -1872,7 +1873,7 @@ console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCa
       let storageCalls = 0;
 
       const client = createPublishedReleaseReadClient('token', async (input) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const url = isStringValue(input) ? input : input instanceof URL ? input.href : input.url;
 
         if (url.startsWith('https://api.github.com/'))
           return new Response(null, {
@@ -1906,7 +1907,7 @@ console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCa
     let peak = 0;
 
     const client = createPublishedReleaseReadClient('token', async (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const url = isStringValue(input) ? input : input instanceof URL ? input.href : input.url;
 
       if (url.startsWith('https://api.github.com/'))
         return new Response(null, {
@@ -1950,7 +1951,7 @@ console.log(JSON.stringify({ publisher_full_mode: true, storage_calls: storageCa
     let siblingClosed = false;
 
     const client = createPublishedReleaseReadClient('token', async (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const url = isStringValue(input) ? input : input instanceof URL ? input.href : input.url;
 
       if (url.startsWith('https://api.github.com/'))
         return new Response(null, { status: 302, headers: { location: storageUrl } });
@@ -2027,15 +2028,15 @@ describe('GitHub release publication owner', () => {
         .map((line): Record<string, unknown> => {
           const value: unknown = JSON.parse(line);
 
-          if (typeof value !== 'object' || value === null || Array.isArray(value))
+          if (!isObjectValue(value) || value === null || Array.isArray(value))
             throw new Error('diagnostic log row is not an object');
           const row: Record<string, unknown> = Object.fromEntries(Object.entries(value));
           assert.equal(typeof row.event, 'string');
-          assert.ok(row.kind === undefined || typeof row.kind === 'string');
+          assert.ok(row.kind === undefined || isStringValue(row.kind));
           assert.ok(row.sites === undefined || Array.isArray(row.sites));
-          assert.ok(row.method === undefined || typeof row.method === 'string');
-          assert.ok(row.route === undefined || typeof row.route === 'string');
-          assert.ok(row.status === undefined || typeof row.status === 'number');
+          assert.ok(row.method === undefined || isStringValue(row.method));
+          assert.ok(row.route === undefined || isStringValue(row.route));
+          assert.ok(row.status === undefined || isNumberValue(row.status));
 
           return row;
         });

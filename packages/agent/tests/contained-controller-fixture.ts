@@ -17,6 +17,7 @@ import { developmentControllerBinding } from '../bin/development-controller.ts';
 import '../bin/init-core.ts';
 import { createInitializationBundle } from './helpers/init-bundle.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type ExecutionBudget = ReturnType<typeof executionBudget>;
 
@@ -61,12 +62,12 @@ function isPreparedController(value: unknown): value is PreparedController {
   if (!isRecord(packageBinding) || !isRecord(qualification)) return false;
 
   return (
-    typeof candidate.engine === 'string' &&
-    typeof candidate.package_root === 'string' &&
+    isStringValue(candidate.engine) &&
+    isStringValue(candidate.package_root) &&
     candidate.status === 'ready' &&
-    typeof packageBinding.digest === 'string' &&
-    typeof qualification.status === 'string' &&
-    typeof qualification.package_binding === 'string'
+    isStringValue(packageBinding.digest) &&
+    isStringValue(qualification.status) &&
+    isStringValue(qualification.package_binding)
   );
 }
 
@@ -156,7 +157,7 @@ console.log(JSON.stringify(await verifyDevelopmentController(${JSON.stringify({ 
     }
 
     assert.ok(
-      typeof result.stdout === 'string' && typeof result.stderr === 'string',
+      isStringValue(result.stdout) && isStringValue(result.stderr),
       'Contained command must return UTF-8 diagnostic streams.',
     );
 
@@ -273,5 +274,5 @@ console.log(JSON.stringify(await verifyDevelopmentController(${JSON.stringify({ 
 }
 
 function isErrnoCode(error: unknown, code: string): boolean {
-  return error !== null && typeof error === 'object' && 'code' in error && error.code === code;
+  return error !== null && isObjectValue(error) && 'code' in error && error.code === code;
 }

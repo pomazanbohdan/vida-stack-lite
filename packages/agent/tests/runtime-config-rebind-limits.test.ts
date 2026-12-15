@@ -28,6 +28,7 @@ import {
   type HostStateRowId,
   type HostStateRowIdPayload,
 } from './helpers/runtime-config-rebind-fixture.ts';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 registerRuntimeConfigFixtureCleanup();
 
@@ -38,7 +39,7 @@ function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unk
 function readProperty(target: unknown, key: PropertyKey, receiver: unknown): unknown {
   let current: unknown = target;
 
-  while (current !== null && (typeof current === 'object' || typeof current === 'function')) {
+  while (current !== null && (isObjectValue(current) || typeof current === 'function')) {
     const descriptor = Object.getOwnPropertyDescriptor(current, key);
 
     if (descriptor !== undefined) {

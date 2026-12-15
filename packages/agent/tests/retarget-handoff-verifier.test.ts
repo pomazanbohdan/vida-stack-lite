@@ -19,6 +19,7 @@ import {
   stageNativeRetargetCandidate,
   verifyCompletedReleaseRetargetHandoff,
 } from '../bin/repair-release-retarget.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const operation = 'handoff-verifier',
   version = '0.1.2',
@@ -331,11 +332,11 @@ test('inspect preserves a sealed unknown phase read-only and apply keeps the exa
       Object.keys(rawJSON).sort().join() !==
         ['schema', 'operation_id', 'plan_digest', 'phase', 'release_after_sha256', 'digest'].sort().join() ||
       rawJSON.schema !== 'VidaReleaseRetargetState/v1' ||
-      typeof rawJSON.operation_id !== 'string' ||
-      typeof rawJSON.plan_digest !== 'string' ||
-      typeof rawJSON.phase !== 'string' ||
-      typeof rawJSON.release_after_sha256 !== 'string' ||
-      typeof rawJSON.digest !== 'string'
+      !isStringValue(rawJSON.operation_id) ||
+      !isStringValue(rawJSON.plan_digest) ||
+      !isStringValue(rawJSON.phase) ||
+      !isStringValue(rawJSON.release_after_sha256) ||
+      !isStringValue(rawJSON.digest)
     )
       throw new Error('Fixture retarget state does not satisfy its contract.');
     write(value.root, statePath, releaseJSON(reseal({ ...rawJSON, phase: 'sealed-unknown-phase' })));

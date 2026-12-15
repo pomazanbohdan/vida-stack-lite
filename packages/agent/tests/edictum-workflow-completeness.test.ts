@@ -37,6 +37,7 @@ import {
 } from '../src/contracts/canonical-json-core.js';
 import * as repositoryAccess from '../src/config/safe-repository-access.js';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const originalRepositoryAccess = Object.freeze({ ...repositoryAccess });
 const repositoryRoot = await createInitializedFixture();
@@ -79,14 +80,14 @@ function emittedWorkflowMarker(storeRoot: string, binding: WorkflowApprovalBindi
 function isApprovalInput(value: Record<string, unknown>): value is EdictumWorkflowApprovalReceiptInput {
   return (
     value.schema === 'EdictumWorkflowApproval/v1' &&
-    typeof value.stage_id === 'string' &&
-    typeof value.approval_id === 'string' &&
-    typeof value.approver === 'string' &&
-    typeof value.operation_hash === 'string' &&
-    typeof value.tenant === 'string' &&
-    typeof value.project === 'string' &&
-    typeof value.approved_at === 'string' &&
-    typeof value.expires_at === 'string'
+    isStringValue(value.stage_id) &&
+    isStringValue(value.approval_id) &&
+    isStringValue(value.approver) &&
+    isStringValue(value.operation_hash) &&
+    isStringValue(value.tenant) &&
+    isStringValue(value.project) &&
+    isStringValue(value.approved_at) &&
+    isStringValue(value.expires_at)
   );
 }
 

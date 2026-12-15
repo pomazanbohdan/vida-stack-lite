@@ -6,12 +6,13 @@ import { assertProperty } from './helpers/assert-property.js';
 import { outcome, parameters, unknownValue } from './helpers/fuzz-boundary.ts';
 import type { RuntimeEnvelopeRevisionBinding } from '../src/contracts/envelopes.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const requireEnvelopes = createRequire(import.meta.url);
 
 function isEnvelopesModule(value: unknown): value is typeof import('../src/contracts/envelopes.js') {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'validateRuntimeEnvelope' in value &&
     typeof value.validateRuntimeEnvelope === 'function' &&
@@ -32,12 +33,12 @@ function loadFreshEnvelopes(): typeof import('../src/contracts/envelopes.js') {
 
 function isRevisionBinding(value: unknown): value is RuntimeEnvelopeRevisionBinding {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'sourceRevision' in value &&
-    typeof value.sourceRevision === 'string' &&
+    isStringValue(value.sourceRevision) &&
     'currentRevision' in value &&
-    typeof value.currentRevision === 'number'
+    isNumberValue(value.currentRevision)
   );
 }
 
@@ -62,7 +63,7 @@ describe('deterministic envelope fuzz boundaries', () => {
           const wireValue: unknown = result.value;
           expect(wireValue).toEqual(value);
 
-          if (value !== null && typeof value === 'object') expect(result.value).not.toBe(value);
+          if (value !== null && isObjectValue(value)) expect(result.value).not.toBe(value);
         }
       }),
       parameters,

@@ -12,6 +12,7 @@ import { finalAssurancePreparationSchema } from '../../src/orchestration/final-a
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
 import { createFailedFinalCorrectionFixture } from '../helpers/failed-final-correction-fixture.ts';
 import { nativeDatabaseSnapshotReader } from '../helpers/native-database-snapshot.ts';
+import { isObjectValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 test('exact expired-owner consent prepares assurance and preserves execution ownership', async () => {
   const f = await createFailedFinalCorrectionFixture('passing');
@@ -131,9 +132,9 @@ test('exact expired-owner consent prepares assurance and preserves execution own
       expect(checked).toMatchObject({ status: 'terminal_assurance_preparation_inspected', rights_granted: false });
       assert.ok(
         checked !== null &&
-          typeof checked === 'object' &&
+          isObjectValue(checked) &&
           'requestDigest' in checked &&
-          typeof checked.requestDigest === 'string',
+          isStringValue(checked.requestDigest),
       );
       const { requestDigest } = checked;
       expect(readRows()).toEqual(rows);
@@ -209,7 +210,7 @@ test('exact expired-owner consent prepares assurance and preserves execution own
       const approvedBytes = readFileSync(prerequisitePath);
       const approvedDigest = createHash('sha256').update(approvedBytes).digest('hex');
       const approved: unknown = JSON.parse(approvedBytes.toString('utf8'));
-      assert.ok(approved && typeof approved === 'object' && !Array.isArray(approved));
+      assert.ok(approved && isObjectValue(approved) && !Array.isArray(approved));
       const replacement = { ...approved, record_id: 'fixture-unapproved-prerequisite' };
       const originalRead = HostStateStore.prototype.readFinalAssurance;
       const originalTransition = HostStateStore.prototype.projectLifecycleTransition;
@@ -251,7 +252,7 @@ test('exact expired-owner consent prepares assurance and preserves execution own
       });
       assert.ok(
         applied !== null &&
-          typeof applied === 'object' &&
+          isObjectValue(applied) &&
           'assurance' in applied &&
           'decisionRef' in applied &&
           'requestDigest' in applied,

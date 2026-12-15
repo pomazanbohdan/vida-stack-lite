@@ -49,6 +49,7 @@ import { fixtureInitializationTemplates } from '../helpers/runtime-initializatio
 import { completeProjectUpgradeFixture, makeFreshRepository } from '../helpers/project-upgrade-fixture.js';
 import { expectAsyncReturned, expectReturned } from '../helpers/expect-rejection.ts';
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
+import { isObjectValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 type Racer = {
   child: ChildProcess;
@@ -1030,10 +1031,10 @@ test.skipIf(process.platform !== 'win32')(
         const persistedReceipt: unknown = JSON.parse(readFileSync(receiptPath, 'utf8'));
 
         if (
-          typeof persistedReceipt !== 'object' ||
+          !isObjectValue(persistedReceipt) ||
           persistedReceipt === null ||
           !('workspace_binding_status' in persistedReceipt) ||
-          typeof persistedReceipt.workspace_binding_status !== 'string'
+          !isStringValue(persistedReceipt.workspace_binding_status)
         )
           throw new Error('Persisted initialization receipt has no string binding status.');
         expect(persistedReceipt.workspace_binding_status).toBe('pending');

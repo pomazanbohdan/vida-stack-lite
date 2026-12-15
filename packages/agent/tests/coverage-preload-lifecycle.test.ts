@@ -43,6 +43,7 @@ import {
 } from '../tooling/run-bun-coverage.ts';
 import * as runBunCoverageModule from '../tooling/run-bun-coverage.ts';
 import { canonicalCoverageReviewScope } from '../tooling/coverage-shard-eligibility.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = fileURLToPath(new URL('../', import.meta.url));
 const capturedTools = new Map(coverageToolInputs.map((file) => [file, readFileSync(path.join(packageRoot, file))]));
@@ -1223,7 +1224,7 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
     expect(runIds).toHaveLength(1);
     const runId = runIds[0];
 
-    if (typeof runId !== 'string') throw new Error('Retained pilot run identity missing.');
+    if (!isStringValue(runId)) throw new Error('Retained pilot run identity missing.');
     expect(existsSync(path.join(runDirectory, runId, 'supervisor-observation.json'))).toBe(true);
     budget.remaining();
   } catch (error) {

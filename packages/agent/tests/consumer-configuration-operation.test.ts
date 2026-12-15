@@ -20,6 +20,7 @@ import {
   validateConsumerConfigurationOperation,
 } from '../bin/consumer-configuration-operation.ts';
 import { configure } from '../bin/configure.ts';
+import { isNumberValue, isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 const encoded = (text: string) => ({
   base64: Buffer.from(text).toString('base64'),
@@ -384,17 +385,17 @@ function executorModelRequest(root: string) {
 }
 
 function isScalarValueNode(value: unknown): value is { readonly value?: unknown } {
-  return typeof value === 'object' && value !== null && 'value' in value;
+  return isObjectValue(value) && value !== null && 'value' in value;
 }
 
 function isScalarRangeNode(value: unknown): value is { readonly range?: readonly [number, number, number] } {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'range' in value &&
     Array.isArray(value.range) &&
     value.range.length === 3 &&
-    value.range.every((entry) => typeof entry === 'number')
+    value.range.every((entry) => isNumberValue(entry))
   );
 }
 

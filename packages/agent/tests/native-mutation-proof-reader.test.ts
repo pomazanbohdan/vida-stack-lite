@@ -25,6 +25,7 @@ import {
   type NativeMutationProofEvidence,
   type NativeMutationReceiptReference,
 } from '../tooling/mutation-map.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 function digest(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
@@ -702,7 +703,7 @@ describe('offline native mutation proof reader', () => {
       const launcherPath = mutant.launcher_receipt.file;
       const launcherValue: unknown = JSON.parse(await readFile(path.join(root, launcherPath), 'utf8'));
 
-      if (launcherValue === null || typeof launcherValue !== 'object' || Array.isArray(launcherValue))
+      if (launcherValue === null || !isObjectValue(launcherValue) || Array.isArray(launcherValue))
         throw new Error('Synthetic launcher receipt is not an object.');
       const launcher = { ...launcherValue, spawnError: 'EIO' };
       const launcherRef = await replaceRecord(root, launcherPath, launcher);
@@ -742,10 +743,10 @@ describe('offline native mutation proof reader', () => {
 
       if (
         context.parent_identity_before === null ||
-        typeof context.parent_identity_before !== 'object' ||
+        !isObjectValue(context.parent_identity_before) ||
         Array.isArray(context.parent_identity_before) ||
         context.parent_identity_after === null ||
-        typeof context.parent_identity_after !== 'object' ||
+        !isObjectValue(context.parent_identity_after) ||
         Array.isArray(context.parent_identity_after)
       )
         throw new Error('Synthetic execution identity is not an object.');
@@ -789,7 +790,7 @@ describe('offline native mutation proof reader', () => {
       if (!isRecord(receiptValue)) throw new Error('Synthetic runner receipt is not an object.');
       const receipt: Record<string, unknown> = receiptValue;
 
-      if (!Array.isArray(receipt.command) || typeof receipt.command[0] !== 'string')
+      if (!Array.isArray(receipt.command) || !isStringValue(receipt.command[0]))
         throw new Error('Synthetic runner command is malformed.');
       const capturedCommand: unknown[] = receipt.command;
       receipt.command = ['different-captured-command', ...capturedCommand.slice(1)];

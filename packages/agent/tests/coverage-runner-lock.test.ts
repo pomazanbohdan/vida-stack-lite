@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { isPlainRecord } from '../src/contracts/canonical-json-core.ts';
 import { prepareCoverageRunnerInputs, restoreOwnedCoverageDirectoryWrites } from './helpers/coverage-fixture.ts';
 import { requireSynchronousChildSuccess } from './helpers/synchronous-child-outcome.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -333,7 +334,7 @@ test('real Bun coverage runner captures once under its owned lock and cleans up 
     const observation: unknown = JSON.parse(readFileSync(path.join(root, 'coverage-capture-probe.json'), 'utf8'));
     expect(observation).toMatchObject({ calls: 1 });
 
-    if (typeof observation !== 'object' || observation === null || !('dev' in observation) || !('ino' in observation))
+    if (!isObjectValue(observation) || observation === null || !('dev' in observation) || !('ino' in observation))
       throw new Error('Owned lock observation is missing.');
     expect(existsSync(path.join(outputRoot, 'coverage-run.lock'))).toBe(false);
     expect(existsSync(path.join(outputRoot, 'runs'))).toBe(false);
@@ -519,12 +520,12 @@ test('real Bun coverage runner preserves a foreign replacement lock after captur
     const current = lstatSync(lockPath, { bigint: true });
 
     if (
-      typeof foreignIdentity !== 'object' ||
+      !isObjectValue(foreignIdentity) ||
       foreignIdentity === null ||
       !('dev' in foreignIdentity) ||
-      typeof foreignIdentity.dev !== 'string' ||
+      !isStringValue(foreignIdentity.dev) ||
       !('ino' in foreignIdentity) ||
-      typeof foreignIdentity.ino !== 'string'
+      !isStringValue(foreignIdentity.ino)
     )
       throw new Error('Foreign replacement identity is missing.');
     expect(String(current.dev)).toBe(foreignIdentity.dev);
@@ -628,7 +629,7 @@ mock.module('node:child_process', () => ({
     expect(runs).toHaveLength(1);
     const runId = runs[0];
 
-    if (typeof runId !== 'string') throw new Error('Retained coverage run identity missing');
+    if (!isStringValue(runId)) throw new Error('Retained coverage run identity missing');
     const manifest: unknown = JSON.parse(readFileSync(path.join(outputRoot, 'runs', runId, 'manifest.json'), 'utf8'));
     expect(manifest).toMatchObject({
       execution_scope: {
@@ -651,7 +652,7 @@ mock.module('node:child_process', () => ({
     });
     expect(child).toHaveProperty('pid');
 
-    if (typeof child !== 'object' || child === null || !('pid' in child) || typeof child.pid !== 'number')
+    if (!isObjectValue(child) || child === null || !('pid' in child) || !isNumberValue(child.pid))
       throw new Error('Expected the native async producer PID');
     expect(child.pid).toBeGreaterThan(0);
 
@@ -682,7 +683,7 @@ mock.module('node:child_process', () => ({
     });
     expect(child).toHaveProperty('timeout_ms');
 
-    if (typeof child !== 'object' || child === null || !('timeout_ms' in child))
+    if (!isObjectValue(child) || child === null || !('timeout_ms' in child))
       throw new Error('Expected bounded native async producer timeout');
     expect(child.timeout_ms).toBe(100);
     // The owner uses its explicit timer, rather than an opaque spawn timeout.

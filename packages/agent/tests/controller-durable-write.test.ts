@@ -5,6 +5,7 @@ import path from 'node:path';
 import { writeDurable } from '../bin/run.ts';
 import { saveReleaseState } from '../bin/local-release-artifacts.ts';
 import { readReleaseBytes, releaseJSON } from '../src/config/local-release-artifacts-boundary.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 // Bun updates imported module namespaces when a module mock is registered.
 const originalFs = Object.freeze({ ...fs });
@@ -69,7 +70,7 @@ for (const fault of faults) {
           const file = args[0];
           const fd = originalFs.openSync(...args);
 
-          if (typeof file === 'string' && file.startsWith(`${target}.pending-`)) {
+          if (isStringValue(file) && file.startsWith(`${target}.pending-`)) {
             pendingPath = file;
             ownedFd = fd;
             events.push('open');
@@ -80,7 +81,7 @@ for (const fault of faults) {
         writeFileSync(
           ...args: Parameters<typeof originalFs.writeFileSync>
         ): ReturnType<typeof originalFs.writeFileSync> {
-          if (typeof args[0] === 'number' && args[0] === ownedFd) {
+          if (isNumberValue(args[0]) && args[0] === ownedFd) {
             events.push('writeFileSync');
 
             if (fault.bodyCall === 'writeFileSync') throw fault.bodyError;
@@ -189,7 +190,7 @@ test('release state save preserves undefined write and close causes and retains 
         const file = args[0];
         const fd = originalFs.openSync(...args);
 
-        if (typeof file === 'string' && file.startsWith(`${target}.`) && file.endsWith('.tmp')) {
+        if (isStringValue(file) && file.startsWith(`${target}.`) && file.endsWith('.tmp')) {
           temporaryPath = file;
           ownedFd = fd;
           events.push('open');
@@ -198,7 +199,7 @@ test('release state save preserves undefined write and close causes and retains 
         return fd;
       },
       writeFileSync(...args: Parameters<typeof originalFs.writeFileSync>): ReturnType<typeof originalFs.writeFileSync> {
-        if (typeof args[0] === 'number' && args[0] === ownedFd) {
+        if (isNumberValue(args[0]) && args[0] === ownedFd) {
           events.push('write');
           throw undefined;
         }

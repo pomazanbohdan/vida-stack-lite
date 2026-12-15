@@ -1080,7 +1080,7 @@
   },
   "tests/admitted-development-packet.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 4
+      "count": 2
     },
     "anti-slop/no-unknown-parameters": {
       "count": 3
@@ -1089,15 +1089,7 @@
       "count": 1
     }
   },
-  "tests/admitted-runtime-canonical-intake.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 5
-    }
-  },
   "tests/audit-core-regressions.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 9
     },
@@ -1106,17 +1098,11 @@
     }
   },
   "tests/audit-partial-init.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     }
   },
   "tests/automatic-work-absorption.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 12
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 10
     },
@@ -1128,25 +1114,19 @@
     }
   },
   "tests/baseline-function-mapping.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
     }
   },
   "tests/bun-cache-routing.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 14
+      "count": 4
     },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },
   "tests/bun-coverage-report-validator.synthetic.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 14
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 7
     },
@@ -1164,7 +1144,7 @@
   },
   "tests/bun-toolchain.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 35
+      "count": 6
     },
     "anti-slop/no-unknown-parameters": {
       "count": 2
@@ -1173,9 +1153,6 @@
   "tests/bun/historical-corrective-rebind.test.ts": {
     "anti-slop/no-known-value-widening": {
       "count": 1
-    },
-    "anti-slop/no-runtime-typeof": {
-      "count": 11
     },
     "anti-slop/no-unknown-parameters": {
       "count": 6
@@ -1186,7 +1163,7 @@
   },
   "tests/bun/host-state.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 33
+      "count": 9
     },
     "anti-slop/no-unknown-parameters": {
       "count": 16
@@ -1198,23 +1175,15 @@
       "count": 22
     }
   },
-  "tests/bun/lifecycle-state.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    }
-  },
   "tests/bun/ordinary-terminal-code-adoption.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 4
+      "count": 3
     },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     }
   },
   "tests/bun/persistent-session-handoff.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     },
@@ -1223,21 +1192,13 @@
     }
   },
   "tests/bun/runtime-initialization.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
     "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
-  "tests/bun/service-operation-handoff.test.ts": {
-    "anti-slop/no-runtime-typeof": {
       "count": 1
     }
   },
   "tests/bun/service-operation-launch-capability.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 6
+      "count": 4
     },
     "anti-slop/no-unknown-parameters": {
       "count": 4
@@ -1247,9 +1208,6 @@
     }
   },
   "tests/bun/task-source-coordination.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 3
     },
@@ -1257,19 +1215,14 @@
       "count": 2
     }
   },
-  "tests/bun/task-source-resource-transition.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    }
-  },
   "tests/bun/terminal-assurance-authorized.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 5
+      "count": 1
     }
   },
   "tests/canonical-json-core.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 5
+      "count": 3
     },
     "anti-slop/no-unknown-parameters": {
       "count": 5
@@ -1298,17 +1251,11 @@
     }
   },
   "tests/clean-cli.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 3
     }
   },
   "tests/cli-error-properties.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
     }
@@ -1319,9 +1266,6 @@
     }
   },
   "tests/config-rebind-schema-contract.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 5
     }
@@ -1331,14 +1275,9 @@
       "count": 2
     }
   },
-  "tests/configured-context.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    }
-  },
   "tests/configured-workflow.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 4
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 13
@@ -1350,36 +1289,22 @@
       "count": 3
     }
   },
-  "tests/consumer-configuration-operation.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    }
-  },
   "tests/consumer-configuration-relocation-recovery.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },
   "tests/contained-controller-fixture.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 8
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },
   "tests/controller-durable-write.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },
   "tests/coordination-writer-entrypoint.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 21
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 13
     },
@@ -1388,16 +1313,8 @@
     }
   },
   "tests/coverage-cli-child.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 8
-    }
-  },
-  "tests/coverage-gate-cli.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
     }
   },
   "tests/coverage-math.test.ts": {
@@ -1407,37 +1324,14 @@
   },
   "tests/coverage-preload-lifecycle.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 2
+      "count": 1
     }
   },
   "tests/coverage-producer-map-custody.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 11
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
-    }
-  },
-  "tests/coverage-provenance.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    }
-  },
-  "tests/coverage-runner-lock.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 8
-    }
-  },
-  "tests/coverage-shard-eligibility.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    }
-  },
-  "tests/deep-property-runner.test.ts": {
-    "anti-slop/no-runtime-typeof": {
       "count": 1
     }
   },
@@ -1446,7 +1340,7 @@
       "count": 1
     },
     "anti-slop/no-runtime-typeof": {
-      "count": 16
+      "count": 2
     },
     "anti-slop/no-unknown-parameters": {
       "count": 9
@@ -1459,9 +1353,6 @@
     }
   },
   "tests/development-controller-observation.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 5
     },
@@ -1474,16 +1365,13 @@
       "count": 1
     },
     "anti-slop/no-runtime-typeof": {
-      "count": 7
+      "count": 2
     },
     "anti-slop/no-unknown-parameters": {
       "count": 7
     }
   },
   "tests/documentation-policy-transition.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 6
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     },
@@ -1493,7 +1381,7 @@
   },
   "tests/documentation-transition-proof.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 10
+      "count": 5
     },
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -1507,7 +1395,7 @@
       "count": 1
     },
     "anti-slop/no-runtime-typeof": {
-      "count": 12
+      "count": 4
     },
     "anti-slop/no-unknown-parameters": {
       "count": 11
@@ -1521,7 +1409,7 @@
   },
   "tests/envelopes-boundary.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 25
+      "count": 15
     },
     "anti-slop/no-unknown-parameters": {
       "count": 4
@@ -1534,9 +1422,6 @@
     }
   },
   "tests/execution-catalog-contract.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 5
     },
@@ -1545,16 +1430,13 @@
     }
   },
   "tests/final-assurance-public.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 4
     }
   },
   "tests/forward-candidate-admission.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 4
+      "count": 2
     },
     "anti-slop/no-unknown-parameters": {
       "count": 2
@@ -1569,9 +1451,6 @@
     }
   },
   "tests/forward-review-digest.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 3
     },
@@ -1581,7 +1460,7 @@
   },
   "tests/fresh-projection-schema-contract.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 4
+      "count": 2
     },
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -1589,7 +1468,7 @@
   },
   "tests/fs-safe-attestation.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 16
+      "count": 4
     },
     "anti-slop/no-unknown-parameters": {
       "count": 6
@@ -1608,17 +1487,12 @@
   },
   "tests/fuzz-envelopes.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 13
-    }
-  },
-  "tests/fuzz-public-ingress.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
+      "count": 8
     }
   },
   "tests/governance-completeness.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 4
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 12
@@ -1828,11 +1702,6 @@
       "count": 1
     }
   },
-  "tests/historical-normalization-resume.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    }
-  },
   "tests/historical-terminal-synthesis-capture.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 1
@@ -1846,7 +1715,7 @@
   },
   "tests/host-capability-boundary.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 8
+      "count": 3
     },
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -1865,7 +1734,7 @@
   },
   "tests/init-entrypoint-v8.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 4
+      "count": 3
     },
     "anti-slop/no-unknown-parameters": {
       "count": 3
@@ -1875,9 +1744,6 @@
     }
   },
   "tests/init-product-model-prompt.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
     "anti-slop/no-unknown-returns": {
       "count": 1
     }
@@ -1892,7 +1758,7 @@
   },
   "tests/initial-source-continuation.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 6
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 10
@@ -1906,7 +1772,7 @@
   },
   "tests/initial-source-phase-timing.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 2
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -1920,7 +1786,7 @@
   },
   "tests/initialization-runtime-binding.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 6
+      "count": 3
     },
     "anti-slop/no-unknown-parameters": {
       "count": 3
@@ -1930,9 +1796,6 @@
     }
   },
   "tests/initialization.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 5
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     },
@@ -1942,7 +1805,7 @@
   },
   "tests/interrupted-source-retirement.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 8
+      "count": 3
     },
     "anti-slop/no-unknown-parameters": {
       "count": 11
@@ -1955,9 +1818,6 @@
     }
   },
   "tests/knip-precommit.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2
     }
@@ -1968,9 +1828,6 @@
     }
   },
   "tests/local-work-item-recovery.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 12
-    },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
     }
@@ -1978,11 +1835,6 @@
   "tests/local-work-item-store.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 2
-    }
-  },
-  "tests/lock-payload-custody.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 8
     }
   },
   "tests/mastra-continuation-bridge.test.ts": {
@@ -2008,9 +1860,6 @@
     }
   },
   "tests/mutation-async-assertion.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 3
     },
@@ -2019,16 +1868,13 @@
     }
   },
   "tests/mutation-command-contract.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 5
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 4
     }
   },
   "tests/mutation-evidence.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 14
+      "count": 8
     },
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -2046,7 +1892,7 @@
   },
   "tests/native-delivery-evidence-repair.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 11
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 10
@@ -2055,20 +1901,12 @@
       "count": 2
     }
   },
-  "tests/native-mutation-mechanics.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    }
-  },
   "tests/native-mutation-pool.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 2
     }
   },
   "tests/native-mutation-proof-reader.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     },
@@ -2078,7 +1916,7 @@
   },
   "tests/observed-research-result.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 3
+      "count": 1
     }
   },
   "tests/observed-validation.test.ts": {
@@ -2089,14 +1927,9 @@
       "count": 1
     }
   },
-  "tests/owned-staging.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    }
-  },
   "tests/paused-replacement-entrypoint.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 13
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 11
@@ -2107,17 +1940,7 @@
   },
   "tests/payload-source-provenance.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 8
-    }
-  },
-  "tests/portable-instructions.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    }
-  },
-  "tests/prepared-initialization-admission.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
+      "count": 2
     }
   },
   "tests/private-method-coverage.test.ts": {
@@ -2132,9 +1955,6 @@
     "anti-slop/no-known-value-widening": {
       "count": 1
     },
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 3
     },
@@ -2144,7 +1964,7 @@
   },
   "tests/project-context-boundary.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 6
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 4
@@ -2168,7 +1988,7 @@
       "count": 1
     },
     "anti-slop/no-runtime-typeof": {
-      "count": 12
+      "count": 7
     },
     "anti-slop/no-unknown-parameters": {
       "count": 4
@@ -2182,7 +2002,7 @@
   },
   "tests/public-ingress-error-fallback.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 14
+      "count": 9
     },
     "anti-slop/no-unknown-parameters": {
       "count": 4
@@ -2193,7 +2013,7 @@
   },
   "tests/read-only-dispatch-repair.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 6
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 4
@@ -2205,9 +2025,6 @@
     }
   },
   "tests/reclaim-quarantine-contention.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 6
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 4
     },
@@ -2220,7 +2037,7 @@
       "count": 1
     },
     "anti-slop/no-runtime-typeof": {
-      "count": 13
+      "count": 2
     },
     "anti-slop/no-unknown-parameters": {
       "count": 3
@@ -2232,11 +2049,6 @@
       "count": 2
     }
   },
-  "tests/recover-issued-source-report-cli.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    }
-  },
   "tests/release-ci-producer.test.ts": {
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 5
@@ -2244,7 +2056,7 @@
   },
   "tests/release-github-publication.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 30
+      "count": 3
     },
     "anti-slop/no-unknown-parameters": {
       "count": 10
@@ -2260,7 +2072,7 @@
   },
   "tests/release-retarget-state.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 90
+      "count": 11
     },
     "anti-slop/no-unknown-parameters": {
       "count": 24
@@ -2273,9 +2085,6 @@
     }
   },
   "tests/repair-cli-behavior.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 23
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 15
     },
@@ -2287,9 +2096,6 @@
     }
   },
   "tests/retarget-handoff-verifier.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 5
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     },
@@ -2298,9 +2104,6 @@
     }
   },
   "tests/run-entrypoint-recovery.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }
@@ -2310,7 +2113,7 @@
       "count": 7
     },
     "anti-slop/no-runtime-typeof": {
-      "count": 81
+      "count": 14
     },
     "anti-slop/no-unknown-parameters": {
       "count": 50
@@ -2322,14 +2125,9 @@
       "count": 40
     }
   },
-  "tests/runtime-config-rebind-fixture-lifecycle.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 5
-    }
-  },
   "tests/runtime-config-rebind-limits.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 3
+      "count": 2
     },
     "anti-slop/no-unknown-parameters": {
       "count": 2
@@ -2343,7 +2141,7 @@
       "count": 2
     },
     "anti-slop/no-runtime-typeof": {
-      "count": 8
+      "count": 3
     },
     "anti-slop/no-unknown-parameters": {
       "count": 5
@@ -2357,7 +2155,7 @@
       "count": 1
     },
     "anti-slop/no-runtime-typeof": {
-      "count": 23
+      "count": 3
     },
     "anti-slop/no-unknown-parameters": {
       "count": 14
@@ -2371,7 +2169,7 @@
   },
   "tests/runtime-facade-boundary.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 8
+      "count": 6
     },
     "anti-slop/no-unknown-parameters": {
       "count": 3
@@ -2382,7 +2180,7 @@
   },
   "tests/runtime-kernel-boundary.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 2
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 4
@@ -2402,20 +2200,12 @@
       "count": 4
     }
   },
-  "tests/runtime-package-access-reuse.test.ts": {
+  "tests/runtime-package-layout.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 1
     }
   },
-  "tests/runtime-package-layout.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    }
-  },
   "tests/runtime-package-resource-read.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 23
-    },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 4
     }
@@ -2431,14 +2221,9 @@
       "count": 1
     }
   },
-  "tests/runtime-timing-output.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    }
-  },
   "tests/safe-read-buffer-boundaries.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 9
+      "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
@@ -2446,7 +2231,7 @@
   },
   "tests/safe-repository-completeness.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 5
+      "count": 3
     },
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -2454,7 +2239,7 @@
   },
   "tests/safe-repository-directory-custody.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 3
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -2467,7 +2252,7 @@
   },
   "tests/safe-repository-linux-simulation.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 33
+      "count": 8
     },
     "anti-slop/no-unknown-parameters": {
       "count": 9
@@ -2477,9 +2262,6 @@
     }
   },
   "tests/scoped-source-snapshot.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     },
@@ -2488,9 +2270,6 @@
     }
   },
   "tests/sdk-package-compatibility.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 9
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     }
@@ -2500,20 +2279,12 @@
       "count": 1
     }
   },
-  "tests/session-bridge-contract.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    }
-  },
   "tests/session-engine-frontier.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 2
     }
   },
   "tests/session-handoff.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     },
@@ -2530,9 +2301,6 @@
     }
   },
   "tests/source-preflight.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 4
     },
@@ -2541,9 +2309,6 @@
     }
   },
   "tests/staged-runtime-witness.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     },
@@ -2553,7 +2318,7 @@
   },
   "tests/standalone-resource-custody-contract.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 4
+      "count": 2
     },
     "anti-slop/no-unknown-parameters": {
       "count": 3
@@ -2569,7 +2334,7 @@
   },
   "tests/stopped-source-capture.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 10
+      "count": 5
     },
     "anti-slop/no-unknown-parameters": {
       "count": 5
@@ -2585,17 +2350,11 @@
     "anti-slop/no-known-value-widening": {
       "count": 1
     },
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 5
     }
   },
   "tests/task-source-binding-operations.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 6
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 4
     },
@@ -2607,9 +2366,6 @@
     "anti-slop/no-known-value-widening": {
       "count": 1
     },
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 3
     },
@@ -2618,9 +2374,6 @@
     }
   },
   "tests/test-function-audit.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 6
     },
@@ -2630,7 +2383,7 @@
   },
   "tests/version-policy.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 3
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 6
@@ -2641,7 +2394,7 @@
   },
   "tests/windows-live-attestation.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 20
+      "count": 11
     },
     "anti-slop/no-unknown-parameters": {
       "count": 5
@@ -2657,16 +2410,13 @@
   },
   "tests/windows-readonly-metadata.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 11
+      "count": 8
     },
     "anti-slop/no-unknown-returns": {
       "count": 2
     }
   },
   "tests/work-item-cli.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2
     }
@@ -2677,9 +2427,6 @@
     }
   },
   "tests/workflow-plan-contract.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }

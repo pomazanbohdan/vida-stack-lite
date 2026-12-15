@@ -4,12 +4,13 @@ import { createRequire } from 'node:module';
 import type { RuntimeAssuranceContextInput } from '../src/lifecycle/runtime-facade.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
 import { callWithUntrustedArguments } from './helpers/untrusted-call.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const requireFacade = createRequire(import.meta.url);
 
 function isRuntimeFacade(value: unknown): value is typeof import('../src/lifecycle/runtime-facade.ts') {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'stable' in value &&
     'buildRuntimeAssuranceContext' in value &&
@@ -50,7 +51,7 @@ function assuranceInput(overrides: RuntimeAssuranceContextInput = {}): RuntimeAs
 function errorCode(error: unknown): string | undefined {
   const code: unknown = error instanceof Error && 'code' in error ? error.code : undefined;
 
-  return typeof code === 'string' ? code : undefined;
+  return isStringValue(code) ? code : undefined;
 }
 
 function errorMessage(error: unknown): string | undefined {

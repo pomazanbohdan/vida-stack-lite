@@ -45,6 +45,7 @@ import {
   validateQualifiedRuntimeCodeContinuationReceipt,
 } from '../src/orchestration/qualified-runtime-code-continuation.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 const { repositoryRoot: root, config } = configuredTestContext();
 const selectedProject = config.projects[0];
@@ -929,7 +930,7 @@ describe('admitted development packet', () => {
     const input = controlledPacketSnapshot();
 
     const compilation = observeAjvCompiles((schema) => {
-      if (typeof schema !== 'object' || schema === null || !('$id' in schema)) return false;
+      if (!isObjectValue(schema) || schema === null || !('$id' in schema)) return false;
 
       return schema.$id === 'https://vida-agent.invalid/schemas/acceptance-manifest.v1.schema.json';
     });
@@ -948,7 +949,7 @@ describe('admitted development packet', () => {
       const isPacketModule = (
         value: unknown,
       ): value is typeof import('../src/orchestration/admitted-development-packet.ts') =>
-        typeof value === 'object' &&
+        isObjectValue(value) &&
         value !== null &&
         'buildAdmittedDevelopmentPacket' in value &&
         typeof value.buildAdmittedDevelopmentPacket === 'function';

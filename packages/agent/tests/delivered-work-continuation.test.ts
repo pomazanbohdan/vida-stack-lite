@@ -115,7 +115,7 @@ function requireFixtureTextColumn(row: unknown, column: string): string {
   if (!isPlainRecord(row)) throw new Error(`Fixture query returned no row for ${column}`);
   const value: unknown = row[column];
 
-  if (typeof value !== 'string') throw new Error(`Fixture row has no text value for ${column}`);
+  if (!isStringValue(value)) throw new Error(`Fixture row has no text value for ${column}`);
 
   return value;
 }
@@ -124,7 +124,7 @@ function requireFixtureNumberColumn(row: unknown, column: string): number {
   if (!isPlainRecord(row)) throw new Error(`Fixture query returned no row for ${column}`);
   const value: unknown = row[column];
 
-  if (typeof value !== 'number') throw new Error(`Fixture row has no numeric value for ${column}`);
+  if (!isNumberValue(value)) throw new Error(`Fixture row has no numeric value for ${column}`);
 
   return value;
 }
@@ -137,7 +137,7 @@ function requireFixturePayloadDigest(row: unknown) {
 }
 
 function requireFixtureJournalRow(row: unknown) {
-  if (!isPlainRecord(row) || typeof row.revision !== 'number')
+  if (!isPlainRecord(row) || !isNumberValue(row.revision))
     throw new Error('Fixture journal query returned no numeric revision');
 
   return { revision: row.revision, ...requireFixturePayloadDigest(row) };
@@ -148,7 +148,7 @@ function requireSessionBridgeSnapshot(value: unknown): SessionBridgeSnapshot {
   const status = value.status;
 
   if (
-    typeof value.run_id !== 'string' ||
+    !isStringValue(value.run_id) ||
     !(
       status === 'suspended' ||
       status === 'success' ||
@@ -156,7 +156,7 @@ function requireSessionBridgeSnapshot(value: unknown): SessionBridgeSnapshot {
       status === 'canceled' ||
       status === 'unknown'
     ) ||
-    !(value.step_id === null || typeof value.step_id === 'string') ||
+    !(value.step_id === null || isStringValue(value.step_id)) ||
     !Array.isArray(value.requests) ||
     !Array.isArray(value.observations)
   )
@@ -1062,7 +1062,7 @@ test('public failed prewriter owner recovery inspects, denies a changed owner an
     if (status !== 0) expect(result.stdout).toBe('');
     const output = status === 0 ? result.stdout : result.stderr;
 
-    if (typeof output !== 'string') throw new Error('Fixture CLI response has no UTF-8 text output');
+    if (!isStringValue(output)) throw new Error('Fixture CLI response has no UTF-8 text output');
     const parsed: unknown = JSON.parse(output);
 
     if (!isPlainRecord(parsed)) throw new Error('Fixture CLI response is not an object');
@@ -1308,6 +1308,7 @@ import {
   runDeliveredWorkContinuationRepair,
 } from '../bin/repair-delivered-work-continuation.ts';
 import * as continuationRepair from '../bin/repair-delivered-work-continuation.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 afterEach(() => cleanupContinuationFixtures());
 
@@ -1321,7 +1322,7 @@ test('configured frontier joins released writer custody despite later unrelated 
   const release = requireFixtureValue(ledger.operations.at(-1), 'released coordination operation'),
     releaseTicketId = release.ticket_id;
 
-  if (typeof releaseTicketId !== 'string') throw new Error('Fixture release lacks its ticket identity');
+  if (!isStringValue(releaseTicketId)) throw new Error('Fixture release lacks its ticket identity');
 
   const ticket = requireFixtureValue(
       ledger.tickets.find((entry) => entry.ticket_id === releaseTicketId),
@@ -1685,7 +1686,7 @@ test('admitted runtime uses the Host stored normal continuation endpoint without
       .query('SELECT payload,digest FROM agent_host_delivered_work_continuation WHERE workspace_id=?')
       .get(workspaceId);
 
-    if (!isPlainRecord(row) || typeof row.payload !== 'string' || typeof row.digest !== 'string')
+    if (!isPlainRecord(row) || !isStringValue(row.payload) || !isStringValue(row.digest))
       throw new Error('Fixture continuation row is missing its payload or digest');
 
     for (const patch of [
@@ -2130,7 +2131,7 @@ test('Host atomically bridges the original capture to one current Core review un
       digest: requireFixtureTextColumn(afterJournalRow, 'digest'),
     };
 
-    if (typeof afterJournal.revision !== 'number') throw new Error('Fixture journal revision is not numeric');
+    if (!isNumberValue(afterJournal.revision)) throw new Error('Fixture journal revision is not numeric');
     const nextJournal = requireFixtureValue(f.store.readWorkSessionJournal(f.identity), 'continued journal').state;
 
     const afterWork = requireFixtureValue(after.work, 'continued work'),
@@ -3107,7 +3108,7 @@ fs.writeFileSync(value.root+'/bridge-result.json',JSON.stringify({before,after,r
     'fixture same-run frontier resume',
   );
 
-  if (process.env.VIDA_FRONTIER_PHASE_TRACE === '1' && typeof child.stderr === 'string')
+  if (process.env.VIDA_FRONTIER_PHASE_TRACE === '1' && isStringValue(child.stderr))
     for (const line of child.stderr.split('\n'))
       if (line.startsWith('{"event":"frontier-phase"')) process.stderr.write(line + '\n');
 
@@ -3115,7 +3116,7 @@ fs.writeFileSync(value.root+'/bridge-result.json',JSON.stringify({before,after,r
   expect(child.error).toBeUndefined();
   expect(child.signal).toBeNull();
 
-  if (child.status !== 0) throw new Error(typeof child.stderr === 'string' ? child.stderr : 'Fixture bridge failed');
+  if (child.status !== 0) throw new Error(isStringValue(child.stderr) ? child.stderr : 'Fixture bridge failed');
   const decoded: unknown = JSON.parse(readFileSync(path.join(root, 'bridge-result.json'), 'utf8'));
 
   if (!isPlainRecord(decoded)) throw new Error('Fixture bridge result is not an object');
@@ -3585,7 +3586,7 @@ test('Host keeps nonempty original admission references and intake through a cha
     lifecycle: {
       ...continuedWork.lifecycle,
       references: continuedWork.lifecycle.references.map((reference, index) =>
-        index === 0 && typeof reference !== 'string' ? { ...reference, sha256: '2'.repeat(64) } : reference,
+        index === 0 && !isStringValue(reference) ? { ...reference, sha256: '2'.repeat(64) } : reference,
       ),
     },
   };
@@ -3595,7 +3596,7 @@ test('Host keeps nonempty original admission references and intake through a cha
   );
   const oldReference = requireFixtureValue(prior.lifecycle.references[0], 'prior lifecycle reference');
 
-  if (typeof oldReference === 'string') throw new Error('Fixture lifecycle reference is not a contract record');
+  if (isStringValue(oldReference)) throw new Error('Fixture lifecycle reference is not a contract record');
 
   const staleTest: WorkState = {
     ...continuedWork,

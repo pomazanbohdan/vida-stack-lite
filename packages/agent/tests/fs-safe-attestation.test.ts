@@ -25,6 +25,7 @@ import { instrumentSource } from '../tooling/bun-coverage-evidence.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -41,7 +42,7 @@ function isUnknownArray(value: unknown): value is unknown[] {
 }
 
 function readTargetProperty(target: unknown, property: string | symbol, receiver: unknown): unknown {
-  if (target === null || (typeof target !== 'object' && typeof target !== 'function')) return undefined;
+  if (target === null || (!isObjectValue(target) && typeof target !== 'function')) return undefined;
 
   let current: object | null = target;
 
@@ -59,7 +60,7 @@ function readTargetProperty(target: unknown, property: string | symbol, receiver
 
     const prototype: unknown = Object.getPrototypeOf(current);
 
-    if (prototype === null || (typeof prototype !== 'object' && typeof prototype !== 'function')) return undefined;
+    if (prototype === null || (!isObjectValue(prototype) && typeof prototype !== 'function')) return undefined;
     current = prototype;
   }
 
@@ -119,7 +120,7 @@ function interceptedLeafOpen(targetPath: string, afterOpen: (fd: number) => void
       const fd = fs.openSync(filePath, flags, mode);
 
       try {
-        if (typeof filePath === 'string' && path.resolve(filePath) === targetPath) afterOpen(fd);
+        if (isStringValue(filePath) && path.resolve(filePath) === targetPath) afterOpen(fd);
       } catch (error) {
         closeSync(fd);
         throw error;
@@ -136,12 +137,12 @@ const fsSafeAttestationModulePath = fsSafeRequire.resolve('../src/config/fs-safe
 function isFsSafeAttestationModule(value: unknown): value is typeof import('../src/config/fs-safe-attestation.ts') {
   return (
     isRecord(value) &&
-    typeof value.fsSafeVersion === 'string' &&
-    typeof value.fsSafeIntegrity === 'string' &&
+    isStringValue(value.fsSafeVersion) &&
+    isStringValue(value.fsSafeIntegrity) &&
     Array.isArray(value.fsSafePackageManifest) &&
-    value.fsSafePackageManifest.every((entry: unknown) => typeof entry === 'string') &&
+    value.fsSafePackageManifest.every((entry: unknown) => isStringValue(entry)) &&
     isRecord(value.fsSafePackageTreeSha256ByNativeTarget) &&
-    Object.values(value.fsSafePackageTreeSha256ByNativeTarget).every((entry: unknown) => typeof entry === 'string')
+    Object.values(value.fsSafePackageTreeSha256ByNativeTarget).every((entry: unknown) => isStringValue(entry))
   );
 }
 
@@ -160,10 +161,10 @@ function lockEntry(lock: unknown, name: string): BunLockEntry {
 
   if (
     !Array.isArray(value) ||
-    typeof value[0] !== 'string' ||
-    typeof value[1] !== 'string' ||
+    !isStringValue(value[0]) ||
+    !isStringValue(value[1]) ||
     !isRecord(value[2]) ||
-    (value[3] !== undefined && typeof value[3] !== 'string')
+    (value[3] !== undefined && !isStringValue(value[3]))
   )
     throw new Error(`Bun lock entry is invalid: ${name}`);
 
@@ -379,7 +380,7 @@ test('fs-safe advanced root admission denies a changed Root identity after the l
 
         const stat: unknown = target.call(receiver, ...args);
 
-        if (openedFd === undefined || args[0] !== rootPath || typeof stat !== 'object' || stat === null) return stat;
+        if (openedFd === undefined || args[0] !== rootPath || !isObjectValue(stat) || stat === null) return stat;
 
         return new Proxy(stat, {
           get(targetStat, key, statReceiver) {
@@ -482,7 +483,7 @@ test('fs-safe advanced root admission denies a final canonical path escape obser
       openSync: (filePath, flags, mode) => {
         const fd = fs.openSync(filePath, flags, mode);
 
-        if (typeof filePath === 'string' && path.resolve(filePath) === targetPath) openedFd = fd;
+        if (isStringValue(filePath) && path.resolve(filePath) === targetPath) openedFd = fd;
 
         return fd;
       },

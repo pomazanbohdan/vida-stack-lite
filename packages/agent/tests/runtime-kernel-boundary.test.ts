@@ -64,6 +64,7 @@ import {
   requireLiveLocalSessionAdmission,
   readStableRuntimeConfig,
 } from '../src/runtime-kernel.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 test('workflow capability APIs reject non-object capabilities before reading request data', async () => {
   const targets = [
@@ -1936,7 +1937,7 @@ describe('runtime kernel boundary', () => {
       const value = invalid === undefined ? '' : invalid;
       expect(() => invokeUntrusted(createRuntimeKernelHost, [{ ...base, [field]: value }])).toThrow(message);
 
-      if (typeof value === 'string')
+      if (isStringValue(value))
         expect(() => invokeUntrusted(createRuntimeKernelHost, [{ ...base, [field]: '   ' }])).toThrow(message);
     }
 

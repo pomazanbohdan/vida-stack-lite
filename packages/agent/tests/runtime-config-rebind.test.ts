@@ -149,6 +149,7 @@ import type {
   RuntimeWorkflowAssignments,
   SessionLedgerPayloadRow,
 } from './helpers/runtime-config-rebind-fixture.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
   return typeof value === 'function';
@@ -556,7 +557,7 @@ async function runWithReadAndCloseErrors(
 
         const rawCount: unknown = invokeUnknownFunction(originalFsExports.readSync, originalFsExports, args);
 
-        if (typeof rawCount !== 'number') throw new TypeError('readSync did not return a byte count');
+        if (!isNumberValue(rawCount)) throw new TypeError('readSync did not return a byte count');
 
         return rawCount;
       };
@@ -3598,7 +3599,7 @@ test('public historical inspect rebuilds populated local source and repository s
   expect(configuredContext.entries.map((entry) => entry.kind)).toEqual(['local', 'local', 'skill']);
   expect(configuredContext.entries.find((entry) => entry.id === 'fixture-context')?.location).toBe(fixtureContextPath);
   expect(
-    configuredContext.entries.every((entry) => typeof entry.content === 'string' && entry.content.trim().length > 0),
+    configuredContext.entries.every((entry) => isStringValue(entry.content) && entry.content.trim().length > 0),
   ).toBe(true);
 
   const before = databaseState(f),
@@ -3641,7 +3642,7 @@ test('public recovery-review prepare reserves only review for populated historic
   expect(configuredContext.entries.map((entry) => entry.kind)).toEqual(['local', 'local', 'skill']);
   expect(configuredContext.entries.find((entry) => entry.id === 'fixture-context')?.location).toBe(fixtureContextPath);
   expect(
-    configuredContext.entries.every((entry) => typeof entry.content === 'string' && entry.content.trim().length > 0),
+    configuredContext.entries.every((entry) => isStringValue(entry.content) && entry.content.trim().length > 0),
   ).toBe(true);
 
   const before = databaseState(f),
@@ -3707,7 +3708,7 @@ test('public recovery review keeps original configured context in caller history
   const originalBody = structuredClone(firstOriginalContext(originalContexts).context),
     originalLocalEntry = originalBody.entries.find((entry) => entry.kind === 'local');
 
-  if (!originalLocalEntry || typeof originalLocalEntry.content !== 'string')
+  if (!originalLocalEntry || !isStringValue(originalLocalEntry.content))
     throw Error('Original local context fixture has no retained text');
 
   const originalText = originalLocalEntry.content,
@@ -4039,7 +4040,7 @@ test.each([
     const configuredContext = firstConfiguredContext(configuredContexts);
     expect(configuredContext.entries.map((entry) => entry.kind)).toEqual(['local', 'local', 'skill']);
     expect(
-      configuredContext.entries.every((entry) => typeof entry.content === 'string' && entry.content.trim().length > 0),
+      configuredContext.entries.every((entry) => isStringValue(entry.content) && entry.content.trim().length > 0),
     ).toBe(true);
     const relative = kind === 'local source' ? fixtureContextPath : '.codex/skills/historical-review/SKILL.md';
     const absolute = path.join(f.root, relative);

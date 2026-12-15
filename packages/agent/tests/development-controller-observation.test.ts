@@ -24,6 +24,7 @@ import {
 } from '../bin/development-controller-observation.ts';
 import { prepareDevelopmentController } from '../bin/development-controller.ts';
 import { isRecord as isJsonRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type ChildInvocation = Parameters<typeof invokeObservedControllerChild>[0];
 
@@ -98,13 +99,13 @@ function asRecord(value: unknown, description: string): JsonRecord {
 }
 
 function asString(value: unknown, description: string): string {
-  if (typeof value !== 'string') throw new TypeError(`${description} must be a string`);
+  if (!isStringValue(value)) throw new TypeError(`${description} must be a string`);
 
   return value;
 }
 
 function asNumber(value: unknown, description: string): number {
-  if (typeof value !== 'number') throw new TypeError(`${description} must be a number`);
+  if (!isNumberValue(value)) throw new TypeError(`${description} must be a number`);
 
   return value;
 }
@@ -128,7 +129,7 @@ function nestedFile(files: ReadonlyMap<string, string>, role: string): string {
 function capturedText(value: ObservedChildResult['stdout']): string {
   if (Buffer.isBuffer(value) || value instanceof Uint8Array) return Buffer.from(value).toString('utf8');
 
-  if (typeof value === 'string') return value;
+  if (isStringValue(value)) return value;
   throw new TypeError('child output is unavailable');
 }
 

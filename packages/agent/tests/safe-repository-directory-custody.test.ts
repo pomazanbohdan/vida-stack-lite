@@ -5,18 +5,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { configureFsSafeNative, getFsSafeNativeConfig } from '@openclaw/fs-safe';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.js';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const windows = test.skipIf(process.platform !== 'win32');
 const rootFixture = () => realpathSync(mkdtempSync(path.join(os.tmpdir(), 'vida-directory-custody-')));
 const digest = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
 
 function errnoCode(error: unknown): string | undefined {
-  if ((typeof error !== 'object' || error === null) && typeof error !== 'function') return undefined;
+  if ((!isObjectValue(error) || error === null) && typeof error !== 'function') return undefined;
 
   if (!('code' in error)) return undefined;
   const code: unknown = error.code;
 
-  return typeof code === 'string' ? code : undefined;
+  return isStringValue(code) ? code : undefined;
 }
 
 const identity = (file: string) => {

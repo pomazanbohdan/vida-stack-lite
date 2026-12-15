@@ -23,6 +23,7 @@ import {
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { buildConfiguredContext, type ConfiguredContextRequest } from '../src/orchestration/configured-context.ts';
 import * as safeRepositoryAccess from '../src/config/safe-repository-access.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const sourceRoot =
   process.env.AGENT_RUNTIME_TEST_REPOSITORY_ROOT ?? path.resolve(fileURLToPath(new URL('../../../', import.meta.url)));
@@ -31,7 +32,7 @@ const fixtureConfig = parseDocument(readFileSync(path.join(sourceRoot, 'agent-ru
 const sources = fixtureConfig.getIn(['knowledge', 'sources'], true);
 const bundle = fixtureConfig.getIn(['runtime', 'bundle']);
 
-if (fixtureConfig.errors.length !== 0 || !isSeq(sources) || typeof bundle !== 'string')
+if (fixtureConfig.errors.length !== 0 || !isSeq(sources) || !isStringValue(bundle))
   throw Error('configured context fixture requires a runtime bundle and a knowledge source list');
 
 const root = mkdtempSync(path.join(tmpdir(), 'vida-configured-context-'));

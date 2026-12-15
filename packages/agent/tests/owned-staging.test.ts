@@ -23,6 +23,7 @@ import {
   type OwnedCleanupStatus,
   type OwnedTempWorkspace,
 } from '../tooling/owned-staging.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type WarningRecord = { message: string; code?: string };
 
@@ -48,12 +49,11 @@ function captureWarnings<T>(action: (warnings: WarningRecord[]) => T): T {
     const options = args[1];
     const third = args[2];
 
-    const message =
-      warning instanceof Error ? warning.message : typeof warning === 'string' ? warning : String(warning);
+    const message = warning instanceof Error ? warning.message : isStringValue(warning) ? warning : String(warning);
 
-    const optionCode = typeof options === 'object' && options !== null && 'code' in options ? options.code : undefined;
+    const optionCode = isObjectValue(options) && options !== null && 'code' in options ? options.code : undefined;
 
-    const code = typeof optionCode === 'string' ? optionCode : typeof third === 'string' ? third : undefined;
+    const code = isStringValue(optionCode) ? optionCode : isStringValue(third) ? third : undefined;
     const warningRecord: WarningRecord = { message };
 
     if (code !== undefined) Object.assign(warningRecord, { code });

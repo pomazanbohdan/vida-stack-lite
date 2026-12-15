@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { materializeResources, resourceDigest } from '../bin/standalone-resources.ts';
 import type { ResourceIndexEntry } from '../bin/standalone-resources.ts';
+import { isNumberValue, isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 // Keep these references before mock.module updates Bun's live ESM bindings.
 const originalFsExports = Object.freeze({ ...fs });
@@ -27,7 +28,7 @@ function isUnknownFunction(value: unknown): value is (this: unknown, ...args: un
 function readPropertyValue(target: unknown, key: string | symbol, receiver: unknown): unknown {
   let current: unknown = target;
 
-  while (current !== null && (typeof current === 'object' || typeof current === 'function')) {
+  while (current !== null && (isObjectValue(current) || typeof current === 'function')) {
     const descriptor = Object.getOwnPropertyDescriptor(current, key);
 
     if (descriptor !== undefined) {
@@ -316,7 +317,7 @@ test('readResource preserves primary and close failures after the native descrip
         return opened;
       },
       readFileSync(...args: Parameters<typeof fs.readFileSync>) {
-        if (typeof args[0] === 'number' && primaryFailure !== undefined) throw primaryFailure.error;
+        if (isNumberValue(args[0]) && primaryFailure !== undefined) throw primaryFailure.error;
 
         return originalFsExports.readFileSync(...args);
       },

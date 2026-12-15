@@ -30,6 +30,7 @@ import {
 import { expectAsyncReturned, expectRejection, expectReturned } from '../helpers/expect-rejection.js';
 import { openCustodyFixture, serviceCustodyFixtureSql } from '../helpers/service-custody-fixture.js';
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.js';
+import { isObjectValue } from '../../src/contracts/predicate-primitives.ts';
 
 const workspaceId = 'a'.repeat(64);
 const requestDigest = 'b'.repeat(64);
@@ -60,7 +61,7 @@ function isUnknownFunction(value: unknown): value is (...args: unknown[]) => voi
 function readProperty(target: unknown, key: PropertyKey, receiver: unknown): unknown {
   let current: unknown = target;
 
-  while (current !== null && (typeof current === 'object' || typeof current === 'function')) {
+  while (current !== null && (isObjectValue(current) || typeof current === 'function')) {
     const descriptor = Object.getOwnPropertyDescriptor(current, key);
 
     if (descriptor !== undefined) {
@@ -79,7 +80,7 @@ function readProperty(target: unknown, key: PropertyKey, receiver: unknown): unk
 
 function isLegacyReleaseAdapter(value: unknown): value is LegacyReleaseAdapter {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'reserveReleaseWorker' in value &&
     typeof value.reserveReleaseWorker === 'function' &&

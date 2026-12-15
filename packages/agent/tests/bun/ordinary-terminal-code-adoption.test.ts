@@ -22,10 +22,11 @@ import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts'
 import { createFailedFinalCorrectionFixture } from '../helpers/failed-final-correction-fixture.ts';
 import { nativeDatabaseSnapshotReader } from '../helpers/native-database-snapshot.ts';
 import { qualifiedRuntimeCodeEndpointFixture } from '../helpers/qualified-runtime-code-fixture.ts';
+import { isObjectValue } from '../../src/contracts/predicate-primitives.ts';
 
 function isPairedFixtureModule(value: unknown): value is typeof import('../release-retarget-state.test.ts') {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'withPairedQualifiedFixture' in value &&
     'readFixtureManifest' in value &&

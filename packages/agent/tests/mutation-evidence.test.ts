@@ -21,10 +21,11 @@ import {
   testFilesWithLifecycleHooks,
   type MutationBodyEvent,
 } from '../tooling/mutation-evidence.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 function isTimeoutHandle(value: unknown): value is Extract<ReturnType<typeof setTimeout>, { close: () => void }> {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'hasRef' in value &&
     typeof value.hasRef === 'function' &&
@@ -37,7 +38,7 @@ function isTimeoutHandle(value: unknown): value is Extract<ReturnType<typeof set
 
 function isFileHandleWritePrototype(value: unknown): value is Pick<FileHandle, 'writeFile' | 'sync' | 'close'> {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'writeFile' in value &&
     typeof value.writeFile === 'function' &&
@@ -50,7 +51,7 @@ function isFileHandleWritePrototype(value: unknown): value is Pick<FileHandle, '
 
 function isFileHandleSyncPrototype(value: unknown): value is Pick<FileHandle, 'sync' | 'close'> {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'sync' in value &&
     typeof value.sync === 'function' &&
@@ -1167,7 +1168,7 @@ describe('mutation execution receipts', () => {
 
       if (isTimeoutHandle(handle)) timers.delete(handle);
 
-      if (typeof handle === 'string' || typeof handle === 'number' || handle === undefined || isTimeoutHandle(handle))
+      if (isStringValue(handle) || isNumberValue(handle) || handle === undefined || isTimeoutHandle(handle))
         originalClear.call(globalThis, handle);
     });
 
@@ -1238,7 +1239,7 @@ describe('mutation execution receipts', () => {
       const kill = spyOn(process, 'kill').mockImplementation((...args: Parameters<typeof process.kill>) => {
         const [pid, signal] = args;
 
-        if (typeof pid === 'number' && pid < 0) {
+        if (isNumberValue(pid) && pid < 0) {
           if (signal === 0) {
             if (simulatedSurvivor) return true;
             throw Object.assign(new Error('simulated group is gone'), { code: 'ESRCH' });

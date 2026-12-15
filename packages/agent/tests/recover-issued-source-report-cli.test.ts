@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { main as publicCliMain } from '../bin/vida-agent.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 test('issued Source recovery CLI refuses switched and malformed envelopes before effects', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-issued-recovery-refusal-'));
@@ -84,7 +85,7 @@ test('issued Source recovery CLI refuses switched and malformed envelopes before
       expect(exit.exitCode).toBe(1);
       expect(stdout).toEqual([]);
       const diagnostic: unknown = JSON.parse(stderr.join(''));
-      assert.ok(isPlainRecord(diagnostic) && typeof diagnostic.message === 'string');
+      assert.ok(isPlainRecord(diagnostic) && isStringValue(diagnostic.message));
       expect(diagnostic).toMatchObject({
         schema: 'VidaAgentCommandResult/v1',
         status: 'blocked',

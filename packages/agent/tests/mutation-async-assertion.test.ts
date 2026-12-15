@@ -22,6 +22,7 @@ import {
   validateMutationPerTestRegistration,
 } from '../tooling/mutation-per-test-evidence.ts';
 import { generateMutationImage } from '../tooling/mutation-generation.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const preloadPath = fileURLToPath(new URL('../tooling/mutation-test-preload.ts', import.meta.url));
 const elapsedMatcher: unknown = expect.any(Number);
@@ -1183,7 +1184,7 @@ test('root body',()=>{throw new Error('root body ran');});`,
     const invocations = capture.invocations.map((entry: unknown) => {
       if (
         !isRecord(entry) ||
-        typeof entry.elapsed_ms !== 'number' ||
+        !isNumberValue(entry.elapsed_ms) ||
         !Number.isFinite(entry.elapsed_ms) ||
         entry.elapsed_ms < 0
       )
@@ -1877,11 +1878,11 @@ test('real adapter confirms the original property matcher error without a wrappe
 
     if (
       !replay ||
-      typeof replay !== 'object' ||
+      !isObjectValue(replay) ||
       !('seed' in replay) ||
-      typeof replay.seed !== 'number' ||
+      !isNumberValue(replay.seed) ||
       !('path' in replay) ||
-      typeof replay.path !== 'string'
+      !isStringValue(replay.path)
     )
       throw new Error('Original property failure has no bound seed and shrink path');
     expect(replay.seed).toBe(20261010);

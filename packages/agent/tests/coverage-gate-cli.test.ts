@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = fileURLToPath(new URL('../', import.meta.url));
 const gate = path.join(packageRoot, 'tooling/coverage-gate.ts');
@@ -72,7 +73,7 @@ test.each([
     expect(result).not.toHaveProperty('totals');
     expect(result).not.toHaveProperty('run_id');
 
-    if (result === null || typeof result !== 'object' || !('reason' in result))
+    if (result === null || !isObjectValue(result) || !('reason' in result))
       throw new Error('Gate denial has no reason');
     expect(result.reason).toBeTypeOf('string');
     expect(String(result.reason).length).toBeGreaterThan(0);
@@ -91,7 +92,7 @@ test('native coverage gate is delivered and captured under its maintained TS pat
   const manifest: unknown = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
   expect(manifest).toMatchObject({ scripts: { 'coverage:gate:pinned': 'bun tooling/coverage-gate.ts' } });
 
-  if (manifest === null || typeof manifest !== 'object' || !('files' in manifest) || !Array.isArray(manifest.files))
+  if (manifest === null || !isObjectValue(manifest) || !('files' in manifest) || !Array.isArray(manifest.files))
     throw new Error('Package payload is unavailable');
   expect(manifest.files).toContain('tooling/coverage-gate.ts');
   expect(manifest.files).not.toContain('tooling/coverage-gate.mjs');

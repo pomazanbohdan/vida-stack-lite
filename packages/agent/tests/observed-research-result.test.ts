@@ -13,6 +13,7 @@ import {
   researchObservationOutputContract,
   type ObservedResearchResultInput,
 } from '../src/orchestration/observed-research-result.ts';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 const { config } = configuredTestContext();
 const configuredProject = config.projects[0];
@@ -357,7 +358,7 @@ test('uses only substantive observed research and host-bound identity', async ()
   const acceptanceSchemaId = 'https://vida-agent.invalid/schemas/acceptance-manifest.v1.schema.json';
 
   const compilation = observeAjvCompiles(
-    (schema) => typeof schema === 'object' && schema !== null && '$id' in schema && schema.$id === acceptanceSchemaId,
+    (schema) => isObjectValue(schema) && schema !== null && '$id' in schema && schema.$id === acceptanceSchemaId,
   );
 
   try {
@@ -373,7 +374,7 @@ test('uses only substantive observed research and host-bound identity', async ()
     const isResearchConsumer = (
       value: unknown,
     ): value is typeof import('../src/orchestration/observed-research-result.ts') =>
-      typeof value === 'object' &&
+      isObjectValue(value) &&
       value !== null &&
       'buildObservedResearchResult' in value &&
       typeof value.buildObservedResearchResult === 'function';

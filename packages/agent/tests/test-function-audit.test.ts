@@ -16,6 +16,7 @@ import {
 import { functionInventory } from '../tooling/function-inventory.ts';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.js';
 import { isRecord as isAuditRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 function symlinksSupported(): boolean {
   const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-symlink-probe-'));
@@ -48,7 +49,7 @@ function requiredAuditArray(value: unknown, label: string): unknown[] {
 }
 
 function requiredAuditString(value: unknown, label: string): string {
-  if (typeof value !== 'string') throw new Error(`Missing audit string: ${label}`);
+  if (!isStringValue(value)) throw new Error(`Missing audit string: ${label}`);
 
   return value;
 }

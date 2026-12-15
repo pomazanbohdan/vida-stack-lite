@@ -38,6 +38,7 @@ import {
   writeLocalSourceSeal,
 } from '../../../tooling/agent/release-assurance.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isBooleanValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 interface LaneLog {
   lane: string;
@@ -105,7 +106,7 @@ const write = (root: string, relative: string, value: string | Uint8Array): void
 const save = (root: string, relative: string, value: unknown): void => write(root, relative, json(value));
 
 function parseRecord(value: string | Buffer): Record<string, unknown> {
-  const parsed: unknown = JSON.parse(typeof value === 'string' ? value : value.toString('utf8'));
+  const parsed: unknown = JSON.parse(isStringValue(value) ? value : value.toString('utf8'));
 
   if (!isRecord(parsed)) throw new Error('expected JSON object');
 
@@ -122,26 +123,26 @@ function arrayValues(value: unknown): unknown[] {
 function firstBlocker(value: RepairInspection): string {
   const blocker = value.blockers?.[0];
 
-  if (typeof blocker !== 'string') throw new Error('blocked inspection omitted its string blocker');
+  if (!isStringValue(blocker)) throw new Error('blocked inspection omitted its string blocker');
 
   return blocker;
 }
 
 function closureFile(value: unknown): ClosureFile {
-  if (!isRecord(value) || typeof value.path !== 'string' || typeof value.exists !== 'boolean')
+  if (!isRecord(value) || !isStringValue(value.path) || !isBooleanValue(value.exists))
     throw new Error('repair closure file shape invalid');
 
-  if (value.sha256 !== null && typeof value.sha256 !== 'string') throw new Error('repair closure digest invalid');
+  if (value.sha256 !== null && !isStringValue(value.sha256)) throw new Error('repair closure digest invalid');
 
   return { ...value, path: value.path, exists: value.exists, sha256: value.sha256 };
 }
 
 function closureDirectory(value: unknown): ClosureDirectory {
-  if (!isRecord(value) || typeof value.path !== 'string') throw new Error('repair closure directory shape invalid');
+  if (!isRecord(value) || !isStringValue(value.path)) throw new Error('repair closure directory shape invalid');
   const members: string[] = [];
 
   for (const member of arrayValues(value.members)) {
-    if (typeof member !== 'string') throw new Error('repair closure directory member invalid');
+    if (!isStringValue(member)) throw new Error('repair closure directory member invalid');
     members.push(member);
   }
 
@@ -162,7 +163,7 @@ function repairClosure(value: unknown): RepairClosure {
 function stringField(record: Record<string, unknown>, field: string): string {
   const value = record[field];
 
-  if (typeof value !== 'string') throw new Error(`expected string field ${field}`);
+  if (!isStringValue(value)) throw new Error(`expected string field ${field}`);
 
   return value;
 }
@@ -170,13 +171,13 @@ function stringField(record: Record<string, unknown>, field: string): string {
 async function inspectRepair(root: string): Promise<RepairInspection> {
   const result: unknown = await inspectNativeDeliveryEvidenceRepair(input(root));
 
-  if (!isRecord(result) || typeof result.status !== 'string') throw new Error('repair inspection shape invalid');
+  if (!isRecord(result) || !isStringValue(result.status)) throw new Error('repair inspection shape invalid');
 
   if (result.status !== 'blocked') return { status: result.status };
   const blockers: string[] = [];
 
   for (const blocker of arrayValues(result.blockers)) {
-    if (typeof blocker !== 'string') throw new Error('repair inspection blockers invalid');
+    if (!isStringValue(blocker)) throw new Error('repair inspection blockers invalid');
     blockers.push(blocker);
   }
 

@@ -26,6 +26,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { verifyForwardReviewSet } from '../bin/forward-review-proof.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type ReceiptItem = {
   kind: string;
@@ -239,7 +240,7 @@ for (const [label, field, value] of [
       const item = label.startsWith('duplicate') ? items[1]! : items[0]!;
 
       const actual =
-        label.startsWith('duplicate') && typeof value === 'string' ? value.replace('security', 'correctness') : value;
+        label.startsWith('duplicate') && isStringValue(value) ? value.replace('security', 'correctness') : value;
 
       replaceReviewRecord(root, item, false, { [field]: actual });
       deniedReview(root, items, 'forward review provenance or reverse binding invalid');

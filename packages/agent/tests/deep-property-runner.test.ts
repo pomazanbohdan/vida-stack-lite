@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { isPlainRecord } from '../src/contracts/canonical-json-core.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 
@@ -11,7 +12,7 @@ async function runDeepProperty(overrides: NodeJS.ProcessEnv = {}) {
   if (!isPlainRecord(manifest) || !isPlainRecord(manifest.scripts))
     throw new Error('Package manifest has no scripts object');
   const deepCommand: unknown = manifest.scripts['test:deep:pinned'];
-  const entry = /^bun (tooling\/run-property\.ts)$/u.exec(typeof deepCommand === 'string' ? deepCommand : '')?.[1];
+  const entry = /^bun (tooling\/run-property\.ts)$/u.exec(isStringValue(deepCommand) ? deepCommand : '')?.[1];
 
   if (!entry) throw new Error('Deep property command has no supported package-owned runner');
 

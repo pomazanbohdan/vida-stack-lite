@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { isRecord as isRecordValue } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 const generated = ['dist', 'coverage', '.pack-inspect'] as const;
@@ -18,7 +19,7 @@ async function withCleanFixture(action: (root: string, script: string) => Promis
 
     const cleanScript: unknown = isRecordValue(scripts) ? scripts['clean:pinned'] : undefined;
 
-    const entry = /^bun (tooling\/clean\.(?:mjs|ts))$/u.exec(typeof cleanScript === 'string' ? cleanScript : '')?.[1];
+    const entry = /^bun (tooling\/clean\.(?:mjs|ts))$/u.exec(isStringValue(cleanScript) ? cleanScript : '')?.[1];
 
     if (!entry) throw new Error('Cleaner has no package-owned entry');
     await mkdir(path.join(root, 'tooling'));

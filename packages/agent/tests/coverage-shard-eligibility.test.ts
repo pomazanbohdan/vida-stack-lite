@@ -27,6 +27,7 @@ import {
   coverageAssignmentPlanSha256,
   validateCoverageShardLaunchBinding,
 } from '../tooling/coverage-shard-evidence.ts';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 const scope = {
   source_fingerprint: 'a'.repeat(64),
@@ -1064,7 +1065,7 @@ describe('prepareCurrentCoverageShardLaunches', () => {
           expect(copiedExtra).not.toBe(extraMetadata);
           expect(Object.isFrozen(copiedExtra)).toBe(true);
 
-          if (typeof copiedExtra !== 'object' || copiedExtra === null || !('nested' in copiedExtra))
+          if (!isObjectValue(copiedExtra) || copiedExtra === null || !('nested' in copiedExtra))
             throw new Error('Copied metadata extension must contain a nested value.');
           expect(Object.isFrozen(copiedExtra.nested)).toBe(true);
           expect(actualScope).toEqual(expectedScope);

@@ -2,12 +2,13 @@ import { test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { boundedSpawnSync, executionBudget, requireTerminalCommand } from '../bin/bun.ts';
 import { requireSynchronousChildSuccess } from './helpers/synchronous-child-outcome.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 function readTimingEvent(json: string): { schema: unknown; operation: unknown; outcome: unknown } {
   const value: unknown = JSON.parse(json);
 
   if (
-    typeof value !== 'object' ||
+    !isObjectValue(value) ||
     value === null ||
     !('schema' in value) ||
     !('operation' in value) ||
@@ -35,7 +36,7 @@ test('default runtime timing preserves strict public JSON stdout and emits telem
   requireTerminalCommand(child, 'default runtime timing output');
   requireSynchronousChildSuccess(child, '{"status":"pass"}');
 
-  if (typeof child.stdout !== 'string' || typeof child.stderr !== 'string')
+  if (!isStringValue(child.stdout) || !isStringValue(child.stderr))
     throw new Error('Runtime timing child UTF-8 output is unavailable.');
   expect(JSON.parse(child.stdout)).toEqual({ status: 'pass' });
   expect(child.stderr).toContain('runtime call: ');

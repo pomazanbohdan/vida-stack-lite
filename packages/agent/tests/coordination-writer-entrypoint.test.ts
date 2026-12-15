@@ -19,6 +19,7 @@ import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snap
 import { workflowWorkItemSchema } from '../src/orchestration/workflow-session-reservation-contract.ts';
 import { runtimeExecutableInventory } from '../tooling/maintained-source-inventory.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -111,7 +112,7 @@ const lifecycleArtifactKinds = new Set<string>([
 ]);
 
 function isLifecycleArtifactKind(value: unknown): value is LifecycleArtifactReference['kind'] {
-  return typeof value === 'string' && lifecycleArtifactKinds.has(value);
+  return isStringValue(value) && lifecycleArtifactKinds.has(value);
 }
 
 function requireRecord(value: unknown, description: string): Record<string, unknown> {
@@ -132,10 +133,10 @@ function requireStateVersion(value: unknown): StateVersion {
   const record = requireRecord(value, 'state version');
 
   if (
-    typeof record.revision !== 'number' ||
+    !isNumberValue(record.revision) ||
     !Number.isSafeInteger(record.revision) ||
     record.revision < 1 ||
-    typeof record.digest !== 'string' ||
+    !isStringValue(record.digest) ||
     !/^[a-f0-9]{64}$/u.test(record.digest)
   )
     throw new Error('state version is invalid');
@@ -146,11 +147,11 @@ function requireStateVersion(value: unknown): StateVersion {
 function parseRunPayload(value: unknown): RunPayload {
   const record = requireRecord(value, 'run result');
 
-  if (record.schema !== 'VidaAgentRunResult/v1' || typeof record.status !== 'string')
+  if (record.schema !== 'VidaAgentRunResult/v1' || !isStringValue(record.status))
     throw new Error('run result identity is invalid');
   const code = record.code;
 
-  if (code !== undefined && typeof code !== 'string') throw new Error('run result code is invalid');
+  if (code !== undefined && !isStringValue(code)) throw new Error('run result code is invalid');
   const stateVersion = record.state_version === undefined ? undefined : requireStateVersion(record.state_version);
   const actions = record.issued_actions;
 
@@ -161,11 +162,11 @@ function parseRunPayload(value: unknown): RunPayload {
     const request = requireRecord(action.request, 'issued action request');
 
     if (
-      typeof action.issue_id !== 'string' ||
-      typeof request.action_id !== 'string' ||
-      typeof request.stage_id !== 'string' ||
-      typeof request.role !== 'string' ||
-      (action.host_attempt_id !== undefined && typeof action.host_attempt_id !== 'string')
+      !isStringValue(action.issue_id) ||
+      !isStringValue(request.action_id) ||
+      !isStringValue(request.stage_id) ||
+      !isStringValue(request.role) ||
+      (action.host_attempt_id !== undefined && !isStringValue(action.host_attempt_id))
     )
       throw new Error('issued action fields are invalid');
 
@@ -207,7 +208,7 @@ function parseWorkRowEvidence(value: unknown): WorkRowEvidence {
   const execution = requireRecord(work.execution, 'work execution');
 
   if (
-    typeof lifecycle.phase !== 'string' ||
+    !isStringValue(lifecycle.phase) ||
     !Array.isArray(lifecycle.references) ||
     !Array.isArray(execution.assignment_attempts)
   )
@@ -222,8 +223,8 @@ function parseWorkRowEvidence(value: unknown): WorkRowEvidence {
         (reference.disposition !== 'current' &&
           reference.disposition !== 'consumed' &&
           reference.disposition !== 'retired') ||
-        typeof reference.source_revision !== 'string' ||
-        typeof reference.path !== 'string'
+        !isStringValue(reference.source_revision) ||
+        !isStringValue(reference.path)
       )
         throw new Error('persisted lifecycle reference is invalid');
 
@@ -245,9 +246,9 @@ function parseWorkRowEvidence(value: unknown): WorkRowEvidence {
         attempt.status !== 'completed' &&
         attempt.status !== 'uncertain' &&
         attempt.status !== 'no_effect') ||
-      typeof attemptLease.ticket_id !== 'string' ||
-      typeof attemptLease.thread_id !== 'string' ||
-      typeof attemptLease.generation !== 'number'
+      !isStringValue(attemptLease.ticket_id) ||
+      !isStringValue(attemptLease.thread_id) ||
+      !isNumberValue(attemptLease.generation)
     )
       throw new Error('persisted assignment attempt is invalid');
 
@@ -278,7 +279,7 @@ function parseWorkLease(value: unknown): WorkState['lease'] {
   const threadId = lease.thread_id;
   const generation = lease.generation;
 
-  if (typeof ticketId !== 'string' || typeof threadId !== 'string' || typeof generation !== 'number')
+  if (!isStringValue(ticketId) || !isStringValue(threadId) || !isNumberValue(generation))
     throw new Error('persisted work lease is invalid');
 
   return { ticket_id: ticketId, thread_id: threadId, generation };
@@ -290,8 +291,7 @@ function parsePersistedRows(value: unknown): PersistedRow[] {
   return value.map((candidate: unknown) => {
     const row = requireRecord(candidate, 'persisted row');
 
-    if (typeof row.kind !== 'string' || typeof row.payload !== 'string')
-      throw new Error('persisted row fields are invalid');
+    if (!isStringValue(row.kind) || !isStringValue(row.payload)) throw new Error('persisted row fields are invalid');
     const parsed: unknown = JSON.parse(row.payload);
     const value = structuredJsonValue(parsed);
 

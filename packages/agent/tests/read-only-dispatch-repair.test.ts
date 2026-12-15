@@ -19,6 +19,7 @@ import { HostStateStore, openHostStateDatabase } from '../src/host-state.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import type { ActivationUse, ObservedActivationUseWritePlan } from '../src/research-decision.ts';
 import { configuredTestContext } from './configured-context.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type RepairPlanner = (this: unknown, ...args: unknown[]) => ReturnType<typeof buildReadOnlyDispatchRepairPlan>;
 
@@ -203,7 +204,7 @@ function readRepairRows(database: Database): readonly unknown[] {
 
   if (table === null) return [];
 
-  if (typeof table !== 'object' || !('name' in table) || table.name !== 'agent_host_readonly_dispatch_repair')
+  if (!isObjectValue(table) || !('name' in table) || table.name !== 'agent_host_readonly_dispatch_repair')
     throw new Error('read-only dispatch repair table lookup is malformed');
 
   return database.query('SELECT payload,digest FROM agent_host_readonly_dispatch_repair').all();
@@ -751,7 +752,7 @@ test('read-only dispatch repair binds old unknown issue and idempotently prepare
 
     const repairCount = value.database.query('SELECT COUNT(*) AS count FROM agent_host_readonly_dispatch_repair').get();
     expect(
-      typeof repairCount === 'object' && repairCount !== null && 'count' in repairCount ? repairCount.count : undefined,
+      isObjectValue(repairCount) && repairCount !== null && 'count' in repairCount ? repairCount.count : undefined,
     ).toBe(1);
 
     const storedRow: unknown = value.database
@@ -759,12 +760,12 @@ test('read-only dispatch repair binds old unknown issue and idempotently prepare
       .get();
 
     if (
-      typeof storedRow !== 'object' ||
+      !isObjectValue(storedRow) ||
       storedRow === null ||
       !('payload' in storedRow) ||
-      typeof storedRow.payload !== 'string' ||
+      !isStringValue(storedRow.payload) ||
       !('digest' in storedRow) ||
-      typeof storedRow.digest !== 'string'
+      !isStringValue(storedRow.digest)
     )
       throw new Error('persisted read-only dispatch repair row is malformed');
     const originalPayload = storedRow.payload;

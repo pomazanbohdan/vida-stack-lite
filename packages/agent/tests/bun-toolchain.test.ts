@@ -38,6 +38,7 @@ import {
 import { coverageReviewEnvironmentSha256, coverageEnvironmentSha256 } from '../tooling/bun-coverage-evidence.ts';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
 import { isRecord as isRecordValue } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 interface CommandResult {
   status: number | null;
@@ -76,20 +77,15 @@ function isPackageManifest(value: unknown): value is PackageManifest {
   const engines: unknown = value.engines;
   const scripts: unknown = value.scripts;
 
-  if (
-    typeof name !== 'string' ||
-    typeof packageManager !== 'string' ||
-    !isRecordValue(engines) ||
-    !isRecordValue(scripts)
-  )
+  if (!isStringValue(name) || !isStringValue(packageManager) || !isRecordValue(engines) || !isRecordValue(scripts))
     return false;
   const bun: unknown = engines.bun;
   const node: unknown = engines.node;
 
   return (
-    typeof bun === 'string' &&
-    (node === undefined || typeof node === 'string') &&
-    Object.values(scripts).every((entry) => typeof entry === 'string')
+    isStringValue(bun) &&
+    (node === undefined || isStringValue(node)) &&
+    Object.values(scripts).every((entry) => isStringValue(entry))
   );
 }
 
@@ -101,11 +97,7 @@ function parsePackageManifest(value: unknown): PackageManifest {
 
 function isStatsValue(value: unknown): value is fs.Stats {
   return (
-    typeof value === 'object' &&
-    value !== null &&
-    'ino' in value &&
-    'isFile' in value &&
-    typeof value.isFile === 'function'
+    isObjectValue(value) && value !== null && 'ino' in value && 'isFile' in value && typeof value.isFile === 'function'
   );
 }
 
@@ -222,7 +214,7 @@ test('current toolchain gaps: pin sync repairs absent engines and preserves CRLF
     assert.ok(bytes.includes('\r\n'));
     assert.equal(bytes.replaceAll('\r\n', '').includes('\n'), false);
     const manifest: unknown = JSON.parse(bytes);
-    assert.ok(typeof manifest === 'object' && manifest !== null);
+    assert.ok(isObjectValue(manifest) && manifest !== null);
     const packageManager: unknown = Object.getOwnPropertyDescriptor(manifest, 'packageManager')?.value;
     const engines: unknown = Object.getOwnPropertyDescriptor(manifest, 'engines')?.value;
     assert.equal(packageManager, `bun@${pin}`);
@@ -332,7 +324,7 @@ test('current toolchain gaps: supplied coverage budget stays authoritative and d
     assert.equal(calls.length, 2);
     assert.deepEqual(calls[1]?.argv, ['tooling/run-bun-coverage.ts']);
     const timeout = calls[1]?.options.timeout;
-    assert.ok(typeof timeout === 'number' && timeout > 0 && timeout <= 9_000);
+    assert.ok(isNumberValue(timeout) && timeout > 0 && timeout <= 9_000);
     assert.equal(calls[1]?.options.env?.VIDA_COVERAGE_REVIEW_CLOCK_POLICY, undefined);
     calls.length = 0;
     assert.equal(
@@ -553,7 +545,7 @@ test('embedded runtime markers select one package root and strip loader options 
 
     if (target === pinFile) pinReads++;
 
-    if (typeof options === 'string') return nativeRead(target, options);
+    if (isStringValue(options)) return nativeRead(target, options);
 
     if (options == null) return nativeRead(target, options);
 
@@ -738,7 +730,7 @@ test('sync preserves a foreign stage when exclusive creation collides', () => {
   try {
     open.mockImplementation((file, flags, mode) => {
       if (
-        typeof file === 'string' &&
+        isStringValue(file) &&
         path.dirname(file) === root &&
         path.basename(file).startsWith('.bun-pin-') &&
         flags === 'wx'
@@ -1481,7 +1473,7 @@ test('absolute coverage entry aliases retain the bounded launcher profile', () =
   });
   const launch = calls[1];
   assert.ok(launch);
-  assert.ok(typeof launch.options.timeout === 'number' && launch.options.timeout <= 300_000);
+  assert.ok(isNumberValue(launch.options.timeout) && launch.options.timeout <= 300_000);
 });
 
 test('manifest mismatch fails before matching PATH Bun can be probed', () => {
@@ -1533,7 +1525,7 @@ test('reuses a supplied pinned executable, still verifies its version, and clean
   assert.equal(calls[0]!.command, executable);
   assert.deepEqual(calls[0]!.argv, ['--version']);
   const timeout = calls[1]!.options.timeout;
-  assert.ok(typeof timeout === 'number' && timeout > 0 && timeout <= 123);
+  assert.ok(isNumberValue(timeout) && timeout > 0 && timeout <= 123);
   assert.equal(calls[1]!.options.detached, process.platform !== 'win32');
 });
 
@@ -1643,7 +1635,7 @@ test.each([
   for (const call of calls) {
     const timeout = call.options.timeout;
     const environment = call.options.env;
-    assert.ok(typeof timeout === 'number' && timeout > 0 && timeout <= 300_000);
+    assert.ok(isNumberValue(timeout) && timeout > 0 && timeout <= 300_000);
     const childBudget = Number(environment?.VIDA_PINNED_COMMAND_BUDGET_MS);
     const childDeadline = Number(environment?.VIDA_PINNED_COMMAND_DEADLINE_MS);
     assert.equal(childBudget, timeout);
@@ -1773,7 +1765,7 @@ test.each(['tooling/run-bun-coverage.ts', '../../tooling/agent/run-coverage.ts']
     const environment = calls[1]?.options.env;
     assert.ok(environment);
     const raw = environment.VIDA_COVERAGE_REVIEW_CLOCK_POLICY;
-    assert.ok(typeof raw === 'string');
+    assert.ok(isStringValue(raw));
     const policy: unknown = JSON.parse(raw);
     assert.ok(isRecordValue(policy));
     assert.equal(policy.original_duration_ms, '240000');
@@ -1824,9 +1816,7 @@ writeFileSync(${JSON.stringify(output)},JSON.stringify({argv,
     const nativePolicy: unknown = observation.policy;
     const nativeBudget: unknown = observation.budget;
     const nativeDeadline: unknown = observation.deadline;
-    assert.ok(
-      typeof nativePolicy === 'string' && typeof nativeBudget === 'string' && typeof nativeDeadline === 'string',
-    );
+    assert.ok(isStringValue(nativePolicy) && isStringValue(nativeBudget) && isStringValue(nativeDeadline));
 
     const direct = spawnSync(process.execPath, [entry], {
       cwd: root,
@@ -1901,7 +1891,7 @@ test('coverage iteration cannot raise a stricter explicit caller timeout', () =>
   const command = calls[1];
   assert.ok(command);
   const timeout = command.options.timeout;
-  assert.ok(typeof timeout === 'number' && timeout > 0 && timeout <= 123);
+  assert.ok(isNumberValue(timeout) && timeout > 0 && timeout <= 123);
   assert.equal(command.options.env?.VIDA_PINNED_COMMAND_BUDGET_MS, String(timeout));
 });
 
@@ -1947,7 +1937,7 @@ test('nested child allowances spend one deadline and fail before an exhausted la
     'budget fixture',
   );
   assert.ok(options);
-  assert.ok(typeof options.timeout === 'number' && options.timeout > 0 && options.timeout <= 4_800);
+  assert.ok(isNumberValue(options.timeout) && options.timeout > 0 && options.timeout <= 4_800);
   assert.ok(options.env);
   assert.equal(options.env.VIDA_PINNED_COMMAND_BUDGET_MS, String(options.timeout));
   assert.equal(Object.hasOwn(options, 'budget'), false);
@@ -2283,9 +2273,9 @@ test('cleanup keeps the report half of a case reserve and skips a spent allowanc
   assert.equal(result.cleanupAttempted, false);
   assert.equal(result.cleanupOutcome, 'unknown');
   const childElapsedMs = result.childElapsedMs;
-  assert.ok(typeof childElapsedMs === 'number' && childElapsedMs >= 100);
+  assert.ok(isNumberValue(childElapsedMs) && childElapsedMs >= 100);
   const elapsedMs = result.elapsedMs;
-  assert.ok(typeof elapsedMs === 'number' && elapsedMs >= childElapsedMs);
+  assert.ok(isNumberValue(elapsedMs) && elapsedMs >= childElapsedMs);
   assert.equal(commandOutcomeUnknown(result), true);
   assert.throws(() => requireTerminalCommand(result, 'spent cleanup fixture'), /uncertain command outcome/);
 });
@@ -2490,8 +2480,8 @@ test('every public developer script enters the pinned bootstrap without recursio
           readFileSync(path.resolve(import.meta.dirname, '../node_modules', owner, 'package.json'), 'utf8'),
         );
 
-        assert.ok(installed && typeof installed === 'object' && 'name' in installed && installed.name === owner);
-        assert.ok('bin' in installed && installed.bin && typeof installed.bin === 'object');
+        assert.ok(installed && isObjectValue(installed) && 'name' in installed && installed.name === owner);
+        assert.ok('bin' in installed && installed.bin && isObjectValue(installed.bin));
         assert.ok(dependency in installed.bin);
         const dependencyValue: unknown = Object.getOwnPropertyDescriptor(installed.bin, dependency)?.value;
         assert.equal(typeof dependencyValue, 'string');
@@ -2610,12 +2600,12 @@ test('actual uncertain child output is rejected before parsing while completed f
 
   assert.equal(timedOut.timedOut, true);
   assert.equal(commandOutcomeUnknown(timedOut), true);
-  assert.ok(typeof timedOut.stdout === 'string');
+  assert.ok(isStringValue(timedOut.stdout));
   assert.match(timedOut.stdout, /partial/);
   assert.throws(() => {
     const terminal = requireTerminalCommand(timedOut, 'actual incomplete child');
     assert.ok(terminal);
-    assert.ok(typeof terminal.stdout === 'string');
+    assert.ok(isStringValue(terminal.stdout));
     JSON.parse(terminal.stdout);
   }, /uncertain command outcome.*timed_out.*true/);
 
@@ -2932,16 +2922,16 @@ test.each([undefined, 100])('bounded diagnostics retain the original allowance: 
   assert.equal(diagnostic.status, 0);
   const timeout: unknown = diagnostic.timeout_ms;
   const inheritedCeiling: unknown = result.inheritedCeiling;
-  assert.ok(inheritedCeiling === null || (typeof inheritedCeiling === 'number' && Number.isFinite(inheritedCeiling)));
+  assert.ok(inheritedCeiling === null || (isNumberValue(inheritedCeiling) && Number.isFinite(inheritedCeiling)));
   assert.equal(timeout, result.childTimeout);
 
   if (allowance === undefined && inheritedCeiling === null) assert.equal(timeout, null);
   else {
-    assert.ok(typeof timeout === 'number' && Number.isSafeInteger(timeout) && timeout > 0);
+    assert.ok(isNumberValue(timeout) && Number.isSafeInteger(timeout) && timeout > 0);
 
     if (allowance !== undefined) assert.ok(timeout <= allowance);
 
-    if (typeof inheritedCeiling === 'number') assert.ok(timeout <= inheritedCeiling);
+    if (isNumberValue(inheritedCeiling)) assert.ok(timeout <= inheritedCeiling);
   }
 });
 
@@ -3055,7 +3045,7 @@ test.each(['enabled-success', 'enabled-failure', 'disabled-failure', 'unwritable
       assert.equal(diagnostic.stage, 'diagnostic fixture');
       assert.equal(diagnostic.status, status);
       const timeout: unknown = diagnostic.timeout_ms;
-      assert.ok(typeof timeout === 'number' && timeout > 0 && timeout <= 5_000);
+      assert.ok(isNumberValue(timeout) && timeout > 0 && timeout <= 5_000);
       assert.equal(typeof diagnostic.elapsed_ms, 'number');
       assert.equal(typeof diagnostic.child_elapsed_ms, 'number');
     }

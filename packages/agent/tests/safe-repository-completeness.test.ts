@@ -23,6 +23,7 @@ import { __setFsSafeTestHooksForTest } from '@openclaw/fs-safe/test-hooks';
 import * as realFsSafeAdvanced from '@openclaw/fs-safe/advanced';
 import * as realFsSafeFileLock from '@openclaw/fs-safe/file-lock';
 import type { FileLockAcquireOptions } from '@openclaw/fs-safe/file-lock';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 type NativePathArgs = [sourceRootFd: number, sourceRelPath: string, targetRootFd: number, targetRelPath: string];
 
@@ -48,7 +49,7 @@ type LockFailureKind =
 
 function isNativeBinding(value: unknown): value is NativeBinding {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'openBeneath' in value &&
     typeof value.openBeneath === 'function' &&
@@ -58,7 +59,7 @@ function isNativeBinding(value: unknown): value is NativeBinding {
 }
 
 function nativeModuleBinding(moduleValue: unknown): NativeBinding | undefined {
-  if (typeof moduleValue !== 'object' || moduleValue === null || !('getNativeBinding' in moduleValue)) {
+  if (!isObjectValue(moduleValue) || moduleValue === null || !('getNativeBinding' in moduleValue)) {
     throw new TypeError('Native module has an invalid shape');
   }
 

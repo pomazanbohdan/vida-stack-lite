@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { expect, test } from 'bun:test';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -10,7 +11,7 @@ const parsedSchema: unknown = JSON.parse(
   readFileSync(path.resolve(here, '../schemas/config-rebind-operation.v1.schema.json'), 'utf8'),
 );
 
-if (parsedSchema === null || typeof parsedSchema !== 'object' || Array.isArray(parsedSchema))
+if (parsedSchema === null || !isObjectValue(parsedSchema) || Array.isArray(parsedSchema))
   throw new Error('Configuration rebind schema must be a JSON object.');
 
 const validateOperation = new Ajv2020({ strict: true, allErrors: false }).compile(parsedSchema);
@@ -21,7 +22,7 @@ const parsedSourceCorrectionSchema: unknown = JSON.parse(
 
 if (
   parsedSourceCorrectionSchema === null ||
-  typeof parsedSourceCorrectionSchema !== 'object' ||
+  !isObjectValue(parsedSourceCorrectionSchema) ||
   Array.isArray(parsedSourceCorrectionSchema)
 )
   throw new Error('Source correction schema must be a JSON object.');
@@ -31,7 +32,7 @@ const validateSourceCorrection = new Ajv2020({ strict: true, allErrors: false })
 if (
   !('$defs' in parsedSourceCorrectionSchema) ||
   parsedSourceCorrectionSchema.$defs === null ||
-  typeof parsedSourceCorrectionSchema.$defs !== 'object' ||
+  !isObjectValue(parsedSourceCorrectionSchema.$defs) ||
   Array.isArray(parsedSourceCorrectionSchema.$defs)
 )
   throw new Error('Source correction definitions must be a JSON object.');

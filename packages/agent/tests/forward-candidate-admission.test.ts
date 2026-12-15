@@ -11,10 +11,11 @@ import {
   moduleHasValueBinding,
   runtimeBindingNames,
 } from '../bin/runtime-import-bindings.ts';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 function readProperty(target: unknown, property: PropertyKey, receiver: unknown): unknown {
   let current: object | null =
-    (typeof target === 'object' && target !== null) || typeof target === 'function' ? target : null;
+    (isObjectValue(target) && target !== null) || typeof target === 'function' ? target : null;
 
   while (current !== null) {
     const descriptor = Object.getOwnPropertyDescriptor(current, property);
@@ -28,8 +29,7 @@ function readProperty(target: unknown, property: PropertyKey, receiver: unknown)
 
     const prototype: unknown = Object.getPrototypeOf(current);
 
-    current =
-      prototype !== null && (typeof prototype === 'object' || typeof prototype === 'function') ? prototype : null;
+    current = prototype !== null && (isObjectValue(prototype) || typeof prototype === 'function') ? prototype : null;
   }
 
   return undefined;

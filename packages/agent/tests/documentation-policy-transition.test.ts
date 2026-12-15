@@ -14,6 +14,7 @@ import {
   parseDocumentationPolicyTransition,
 } from '../src/documentation/policy-transition.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const target = { ...policy, map_paths: [...policy.map_paths, 'bundle/TESTING.md'] };
 const bytes = JSON.stringify;
@@ -27,7 +28,7 @@ function recordValue(value: unknown): Record<string, unknown> {
 function statusOf(value: unknown): string {
   const result = recordValue(value);
 
-  if (typeof result.status !== 'string') throw new Error('reconcile result status required');
+  if (!isStringValue(result.status)) throw new Error('reconcile result status required');
 
   return result.status;
 }
@@ -138,12 +139,12 @@ test('selected forward policy proof denies an ordinary persisted transition with
   const plan = recordValue(operation.plan);
   const closeout = recordValue(operation.closeout);
 
-  if (typeof closeout.path !== 'string') throw new Error('fixture closeout path required');
+  if (!isStringValue(closeout.path)) throw new Error('fixture closeout path required');
   const baselineBytes = readFileSync(path.join(f.root, baseline.path));
   const closeoutBytes = readFileSync(path.join(f.root, closeout.path));
   const scopeBytes = readFileSync(path.join(f.root, '.agent/work', f.work, 'scope.json'));
 
-  if (typeof plan.bundle_digest !== 'string' || typeof plan.target_policy_bytes !== 'string')
+  if (!isStringValue(plan.bundle_digest) || !isStringValue(plan.target_policy_bytes))
     throw new Error('fixture plan digests required');
   const parentManifestDigest = plan.bundle_digest;
 
@@ -240,13 +241,13 @@ test('public CLEAR rejects forged phase, events and closure references', async (
       if (!Array.isArray(record.events)) throw new Error('fixture events required');
       const event = recordValue(record.events[0]);
 
-      if (typeof event.bytes !== 'string') throw new Error('fixture event bytes required');
+      if (!isStringValue(event.bytes)) throw new Error('fixture event bytes required');
       event.bytes = event.bytes.replace('finalize', 'init');
     },
     (record) => {
       const closeout = recordValue(record.closeout);
 
-      if (typeof closeout.sha256 !== 'string') throw new Error('fixture closeout digest required');
+      if (!isStringValue(closeout.sha256)) throw new Error('fixture closeout digest required');
       closeout.sha256 = '0'.repeat(64);
     },
   ];

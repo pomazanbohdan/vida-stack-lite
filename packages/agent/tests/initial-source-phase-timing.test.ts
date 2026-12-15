@@ -12,6 +12,7 @@ import {
   initialSourcePhases,
   type PhaseFixture,
 } from './helpers/initial-source-phase-timing.js';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 const captureTest = test.skipIf(process.platform !== 'linux');
 
@@ -53,7 +54,7 @@ function events(file: string): Record<string, unknown>[] {
     .map((line) => {
       const value: unknown = JSON.parse(line);
 
-      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid phase record');
+      if (!value || !isObjectValue(value) || Array.isArray(value)) throw new Error('Invalid phase record');
 
       return Object.fromEntries(Object.entries(value));
     });

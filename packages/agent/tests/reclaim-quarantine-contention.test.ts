@@ -13,6 +13,7 @@ import {
 } from '../src/config/safe-repository-access.js';
 import { nativeBinding, type NativeBinding, type NativePathArgs } from './helpers/fs-safe-native-binding.js';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type Identity = { readonly dev: number; readonly ino: number };
 
@@ -58,10 +59,9 @@ async function verifyLockRepairPhase(phase: 'live' | 'fresh' | 'fault'): Promise
   const markerJsonValue = (value: unknown): MarkerJsonValue => {
     if (Array.isArray(value)) return value.map((item) => markerJsonValue(item));
 
-    if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
-      return value;
+    if (value === null || isStringValue(value) || isNumberValue(value) || isBooleanValue(value)) return value;
 
-    if (typeof value === 'object')
+    if (isObjectValue(value))
       return Object.fromEntries(
         Object.entries(value).map(([key, item]): [string, MarkerJsonValue] => [key, markerJsonValue(item)]),
       );
@@ -84,7 +84,7 @@ async function verifyLockRepairPhase(phase: 'live' | 'fresh' | 'fault'): Promise
   };
 
   const markerIdentity = (value: unknown, label: string) => {
-    if (!isRecord(value) || typeof value.dev !== 'string' || typeof value.ino !== 'string')
+    if (!isRecord(value) || !isStringValue(value.dev) || !isStringValue(value.ino))
       throw new Error('lock protocol marker identity is malformed: ' + label);
 
     return { dev: value.dev, ino: value.ino };

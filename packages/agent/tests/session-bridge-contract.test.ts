@@ -11,6 +11,7 @@ import { prepareSessionWorkflowHandoffFromConfig } from '../src/orchestration/se
 import * as contracts from '../src/orchestration/mastra-session-bridge-contract.js';
 import * as bridge from '../src/orchestration/mastra-session-bridge.js';
 import * as contextReader from '../src/orchestration/configured-context.js';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 function fixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-session-contract-'));
@@ -425,7 +426,7 @@ test('cold HostState and pure bridge contracts load without resolving the engine
     expect(child.status, String(child.stdout) + String(child.stderr)).toBe(0);
     expect(child.stdout).toBeTypeOf('string');
 
-    if (typeof child.stdout !== 'string') throw new Error('Cold HostState contract import stdout is not text');
+    if (!isStringValue(child.stdout)) throw new Error('Cold HostState contract import stdout is not text');
     const output: unknown = JSON.parse(child.stdout);
     expect(output).toEqual({
       marker: 'cold-host-contract/v1',

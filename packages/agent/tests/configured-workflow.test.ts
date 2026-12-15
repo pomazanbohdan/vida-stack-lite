@@ -28,6 +28,7 @@ import type { MigrationRebindVerifier, WorkflowAttemptReceipt } from '../src/hos
 import type { EvaluationResult } from '../src/governance/operation-policy.ts';
 import type { ApprovalConsumer, AttemptFixture } from './helpers/configured-workflow-unit-host.ts';
 import type { z } from 'zod';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 type WorkflowWorkItem = z.infer<typeof workflowWorkItemSchema>;
 
@@ -125,7 +126,7 @@ function isUnknownFunction(value: unknown): value is (...args: unknown[]) => voi
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+  return isObjectValue(value) && value !== null;
 }
 
 function selectCorrectiveEvidenceFixture(journal: unknown, workflow: unknown): unknown {
@@ -133,7 +134,7 @@ function selectCorrectiveEvidenceFixture(journal: unknown, workflow: unknown): u
 }
 
 function failedEvidenceItems(value: unknown): readonly unknown[] {
-  if (typeof value !== 'object' || value === null || !('failed' in value) || !Array.isArray(value.failed))
+  if (!isObjectValue(value) || value === null || !('failed' in value) || !Array.isArray(value.failed))
     throw new Error('corrective evidence result has no failed items');
 
   return value.failed;
@@ -182,7 +183,7 @@ function requireWorkflowCapability(host: TrustedHostComposition): WorkflowExecut
 async function dispatchMastraWithUnknownExecution(execution: unknown): Promise<unknown> {
   const graph: unknown = callWithUntrustedArguments(createConfiguredMastra, [root, {}, execution]);
 
-  if (typeof graph !== 'object' || graph === null) throw new Error('configured graph did not return an object');
+  if (!isObjectValue(graph) || graph === null) throw new Error('configured graph did not return an object');
   const dispatch: unknown = readRecordField(graph, 'dispatch');
 
   if (!isUnknownFunction(dispatch)) throw new Error('configured graph has no dispatch function');

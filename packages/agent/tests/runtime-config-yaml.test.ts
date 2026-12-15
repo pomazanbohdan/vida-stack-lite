@@ -78,6 +78,7 @@ import {
   createWorkflowUnitComposition,
 } from './helpers/configured-workflow-unit-host.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const temporaryRoots: string[] = [];
@@ -128,7 +129,7 @@ function configuredBundleFromYaml(yaml: string): string {
   if (!isRecord(runtime)) throw new Error('Configured YAML fixture requires a runtime mapping');
   const bundle: unknown = runtime['bundle'];
 
-  if (typeof bundle !== 'string' || bundle.length === 0)
+  if (!isStringValue(bundle) || bundle.length === 0)
     throw new Error('Configured YAML fixture requires a runtime bundle');
 
   return bundle;
@@ -224,16 +225,10 @@ type FixtureJsonValue =
 function fixtureJsonValue(value: unknown): FixtureJsonValue {
   if (Array.isArray(value)) return value.map((item) => fixtureJsonValue(item));
 
-  if (
-    value === null ||
-    value === undefined ||
-    typeof value === 'string' ||
-    typeof value === 'number' ||
-    typeof value === 'boolean'
-  )
+  if (value === null || value === undefined || isStringValue(value) || isNumberValue(value) || isBooleanValue(value))
     return value;
 
-  if (typeof value === 'object')
+  if (isObjectValue(value))
     return Object.fromEntries(
       Object.entries(value).map(([key, item]): [string, FixtureJsonValue] => [key, fixtureJsonValue(item)]),
     );
@@ -242,11 +237,11 @@ function fixtureJsonValue(value: unknown): FixtureJsonValue {
 }
 
 function replaceRuntimeDirectory(value: unknown, from: string, to: string): FixtureJsonValue {
-  if (typeof value === 'string') return value.replaceAll(from, to);
+  if (isStringValue(value)) return value.replaceAll(from, to);
 
   if (Array.isArray(value)) return value.map((item) => replaceRuntimeDirectory(item, from, to));
 
-  if (value && typeof value === 'object') {
+  if (value && isObjectValue(value)) {
     const entries: [string, unknown][] = Object.entries(value);
 
     return Object.fromEntries(
@@ -254,7 +249,7 @@ function replaceRuntimeDirectory(value: unknown, from: string, to: string): Fixt
     );
   }
 
-  if (value === null || value === undefined || typeof value === 'number' || typeof value === 'boolean') return value;
+  if (value === null || value === undefined || isNumberValue(value) || isBooleanValue(value)) return value;
 
   throw new Error('fixture value is not a JSON value');
 }
@@ -284,7 +279,7 @@ function setMalformedPath(root: unknown, pathParts: readonly (string | number)[]
   let parent: unknown = root;
 
   for (const part of pathParts.slice(0, -1)) {
-    if (typeof part === 'number') {
+    if (isNumberValue(part)) {
       if (!Array.isArray(parent)) throw new Error('fixture path is not an array');
       parent = required(parent[part], `array index ${part}`);
     } else {
@@ -294,7 +289,7 @@ function setMalformedPath(root: unknown, pathParts: readonly (string | number)[]
 
   const key = required(pathParts.at(-1), 'final path segment');
 
-  if (typeof key === 'number') {
+  if (isNumberValue(key)) {
     if (!Array.isArray(parent)) throw new Error('fixture path is not an array');
     parent[key] = value;
   } else {
@@ -316,7 +311,7 @@ function requiredStringArray(value: unknown, label: string): string[] {
   const strings: string[] = [];
 
   for (const item of items) {
-    if (typeof item !== 'string') throw new Error(`fixture field is not a string array: ${label}`);
+    if (!isStringValue(item)) throw new Error(`fixture field is not a string array: ${label}`);
     strings.push(item);
   }
 
@@ -357,7 +352,7 @@ function applyBindingMismatch(
   value: unknown,
   config: AgentRuntimeConfig,
 ): void {
-  if (field === 'team' && typeof value === 'string') setFixtureField(binding, 'team', value);
+  if (field === 'team' && isStringValue(value)) setFixtureField(binding, 'team', value);
   else if (field === 'work_item_kinds' && unknownArray(value, field).every((item) => item === 'feature'))
     setFixtureField(binding, 'work_item_kinds', ['feature']);
   else if (field === 'intents' && unknownArray(value, field).every((item) => item === 'implementation_change'))
@@ -2742,16 +2737,13 @@ async function configuredMastraUnitExecutionFixture(
     dispatchWorkflowAssignment: async (invocation) => {
       dispatchedRoles.push(invocation.assignment.role);
 
-      const targetedFailure =
-        typeof failAssignments === 'object' && failAssignments.role === invocation.assignment.role;
+      const targetedFailure = isObjectValue(failAssignments) && failAssignments.role === invocation.assignment.role;
 
-      if (
-        typeof failAssignments === 'boolean' ? failAssignments : typeof failAssignments === 'string' || targetedFailure
-      ) {
-        throw typeof failAssignments === 'string'
+      if (isBooleanValue(failAssignments) ? failAssignments : isStringValue(failAssignments) || targetedFailure) {
+        throw isStringValue(failAssignments)
           ? failAssignments
           : new Error(
-              typeof failAssignments === 'object' ? failAssignments.message : 'controlled research assignment failure',
+              isObjectValue(failAssignments) ? failAssignments.message : 'controlled research assignment failure',
             );
       }
 
@@ -2974,7 +2966,7 @@ test('a late dependency assignment callback is denied after its workflow finishe
 
     if (
       !result ||
-      typeof result !== 'object' ||
+      !isObjectValue(result) ||
       !('failedAssignments' in result) ||
       !Array.isArray(result.failedAssignments)
     )
@@ -3355,7 +3347,7 @@ async function libSqlSmokeRootExists(root: string): Promise<boolean> {
 
     return true;
   } catch (error) {
-    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return false;
+    if (isObjectValue(error) && error !== null && 'code' in error && error.code === 'ENOENT') return false;
     throw error;
   }
 }

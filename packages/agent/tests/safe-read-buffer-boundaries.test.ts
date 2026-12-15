@@ -21,6 +21,7 @@ import path from 'node:path';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.js';
 import { runBoundedSubprocess, subprocessFailure } from './helpers/bounded-subprocess.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const maximumReadBytes = 8 * 1024 * 1024;
 
@@ -107,10 +108,10 @@ for (const scenario of [
       const opens = spyOn(fs, 'openSync').mockImplementation((...args: Parameters<typeof fs.openSync>) => {
         if (args[0] === root) rootOpens++;
 
-        if (typeof args[0] === 'string' && args[0].endsWith('/' + target)) targetOpens++;
+        if (isStringValue(args[0]) && args[0].endsWith('/' + target)) targetOpens++;
         const fd = originalOpen(...args);
 
-        if (!replaced && typeof args[0] === 'string' && args[0].endsWith('/.' + target + '.cas.lock')) {
+        if (!replaced && isStringValue(args[0]) && args[0].endsWith('/.' + target + '.cas.lock')) {
           replaced = true;
           // Actual directory descriptors retain the moved inode; only pathname consumers see the replacement.
           fs.renameSync(root, retainedRoot);
@@ -174,7 +175,7 @@ function interceptTargetRead(
       position?: fs.ReadPosition | null,
     ): number => {
       const read = (limit?: number): number => {
-        if (typeof offsetOrOptions === 'number')
+        if (isNumberValue(offsetOrOptions))
           return originalRead(
             fd,
             buffer,
@@ -227,7 +228,7 @@ for (const scenario of ['appeared', 'disappeared', 'changed', 'read-error', 'rea
           if (
             scenario === 'appeared' &&
             !faulted &&
-            typeof args[0] === 'string' &&
+            isStringValue(args[0]) &&
             args[0].endsWith('/drift.bin') &&
             errorCode === 'ENOENT'
           ) {
@@ -308,7 +309,7 @@ test.skipIf(process.platform !== 'linux')(
     let reads: ReturnType<typeof interceptTargetRead> | undefined;
 
     const opens = spyOn(fs, 'openSync').mockImplementation((...args: Parameters<typeof fs.openSync>) => {
-      if (typeof args[0] === 'string' && /[.]owned-resource[.]lock[.][0-9a-f-]{36}[.]reclaimed$/.test(args[0]))
+      if (isStringValue(args[0]) && /[.]owned-resource[.]lock[.][0-9a-f-]{36}[.]reclaimed$/.test(args[0]))
         quarantineOpens++;
 
       return originalOpen(...args);
@@ -378,7 +379,7 @@ test.skipIf(process.platform !== 'linux')(
     function changedOwnerLstat(filePath: fs.PathLike, options?: fs.StatOptions): fs.Stats | fs.BigIntStats | undefined {
       if (
         !changed &&
-        typeof filePath === 'string' &&
+        isStringValue(filePath) &&
         /[.]owned-resource[.]lock[.][0-9a-f-]{36}[.]reclaimed$/.test(filePath)
       ) {
         changed = true;
@@ -430,7 +431,7 @@ test.skipIf(process.platform !== 'linux')('stale lock reclamation reuses its pin
   });
 
   const opens = spyOn(fs, 'openSync').mockImplementation((...args: Parameters<typeof fs.openSync>) => {
-    if (typeof args[0] === 'string' && /[.]stale-resource[.]lock[.][0-9a-f-]{36}[.]reclaimed$/.test(args[0]))
+    if (isStringValue(args[0]) && /[.]stale-resource[.]lock[.][0-9a-f-]{36}[.]reclaimed$/.test(args[0]))
       quarantineOpens++;
 
     return originalOpen(...args);
@@ -916,7 +917,7 @@ function withObservedProcState(
       return outcome;
     }
 
-    if (typeof options === 'string') return originalRead(target, options);
+    if (isStringValue(options)) return originalRead(target, options);
 
     if (options == null) return originalRead(target, options);
 

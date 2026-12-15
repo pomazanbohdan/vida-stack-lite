@@ -5,6 +5,7 @@ import { readCliErrorProperty } from '../bin/cli-error-properties.ts';
 import { standaloneDiscoveryFiles } from '../bin/cli-metadata.ts';
 import { pinnedEnvironment } from '../bin/bun.ts';
 import { runBoundedSubprocess } from './helpers/bounded-subprocess.ts';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 test('documentation-clear reports a callable rejection message through its actual CLI entrypoint', async () => {
   const packageRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -137,7 +138,7 @@ test('caught error TS helper is included in the actual package and standalone di
   expect(manifest).toHaveProperty('files');
 
   const files: unknown =
-    typeof manifest === 'object' && manifest !== null
+    isObjectValue(manifest) && manifest !== null
       ? Object.getOwnPropertyDescriptor(manifest, 'files')?.value
       : undefined;
 

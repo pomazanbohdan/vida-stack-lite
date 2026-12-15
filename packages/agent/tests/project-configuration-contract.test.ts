@@ -22,6 +22,7 @@ import {
   splitRuntimeConfig,
 } from '../src/config/project-configuration.js';
 import { LEGACY_RUNTIME_CONFIGURATION_PATH, PROJECT_CONFIGURATION_PATHS } from '../src/config/project-paths.js';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repositoryRoot = path.resolve(packageRoot, '../..');
@@ -382,7 +383,7 @@ function projectSourceInputs(): Readonly<Record<'project' | 'agents' | 'flows', 
 
 /** @param {unknown} value @returns {boolean} */
 function isFrozenTree(value: unknown): boolean {
-  if (value === null || typeof value !== 'object') return true;
+  if (value === null || !isObjectValue(value)) return true;
 
   if (!Object.isFrozen(value)) return false;
 
@@ -394,7 +395,7 @@ function isFrozenTree(value: unknown): boolean {
 }
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+  return isObjectValue(value) && value !== null;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -407,7 +408,7 @@ function setNumericField(root: unknown, pathParts: readonly (string | number)[],
   let current: unknown = root;
 
   for (const segment of pathParts.slice(0, -1)) {
-    if (typeof segment === 'number') {
+    if (isNumberValue(segment)) {
       if (!Array.isArray(current) || current[segment] === undefined) throw new Error('numeric test path is invalid');
       current = current[segment];
     } else {
@@ -418,6 +419,6 @@ function setNumericField(root: unknown, pathParts: readonly (string | number)[],
 
   const leaf = pathParts[pathParts.length - 1];
 
-  if (typeof leaf !== 'string' || !isObjectRecord(current)) throw new Error('numeric test path leaf is invalid');
+  if (!isStringValue(leaf) || !isObjectRecord(current)) throw new Error('numeric test path leaf is invalid');
   current[leaf] = value;
 }

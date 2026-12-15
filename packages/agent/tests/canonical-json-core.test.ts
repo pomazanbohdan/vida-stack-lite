@@ -16,6 +16,7 @@ import {
   isPlainRecord,
 } from '../src/contracts/canonical-json-core.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 function expectCanonicalFailure(operation: () => void): void {
   expect(operation).toThrow();
@@ -64,7 +65,7 @@ function isUnknownFunction(value: unknown): value is (this: unknown, ...args: un
 }
 
 function readTargetProperty(target: unknown, property: string | symbol, receiver: unknown): unknown {
-  if (target === null || (typeof target !== 'object' && typeof target !== 'function')) return undefined;
+  if (target === null || (!isObjectValue(target) && typeof target !== 'function')) return undefined;
 
   let current: object | null = target;
 
@@ -82,7 +83,7 @@ function readTargetProperty(target: unknown, property: string | symbol, receiver
 
     const prototype: unknown = Object.getPrototypeOf(current);
 
-    if (prototype === null || (typeof prototype !== 'object' && typeof prototype !== 'function')) return undefined;
+    if (prototype === null || (!isObjectValue(prototype) && typeof prototype !== 'function')) return undefined;
     current = prototype;
   }
 

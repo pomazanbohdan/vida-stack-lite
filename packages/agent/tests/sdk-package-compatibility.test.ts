@@ -12,25 +12,21 @@ import { sdkCompatibilityManifest, verifySdkPackage } from '../tooling/pack-sdk.
 import { expectRejection } from './helpers/expect-rejection.ts';
 import { expectedJavascriptFiles } from '../tooling/maintained-source-inventory.ts';
 import * as trustedHost from '../src/trusted-host.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function sourceVersions() {
   const source: unknown = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
 
-  if (source === null || typeof source !== 'object' || Array.isArray(source))
+  if (source === null || !isObjectValue(source) || Array.isArray(source))
     throw new Error('Source package manifest must be an object');
   const engines: unknown = 'engines' in source ? source.engines : undefined;
 
-  if (engines === null || typeof engines !== 'object' || Array.isArray(engines))
+  if (engines === null || !isObjectValue(engines) || Array.isArray(engines))
     throw new Error('Source package engines must be an object');
 
-  if (
-    !('node' in engines) ||
-    typeof engines.node !== 'string' ||
-    !('npm' in engines) ||
-    typeof engines.npm !== 'string'
-  )
+  if (!('node' in engines) || !isStringValue(engines.node) || !('npm' in engines) || !isStringValue(engines.npm))
     throw new Error('Source Node and npm engine declarations must be strings');
 
   return { bun: readPin(packageRoot), node: engines.node, npm: engines.npm };
@@ -71,14 +67,14 @@ function packageFixture(npm: unknown, node: string): string {
 test('SDK compatibility manifest keeps only the SDK prepack hook and payload', () => {
   const parsedSource: unknown = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
 
-  if (parsedSource === null || typeof parsedSource !== 'object' || Array.isArray(parsedSource))
+  if (parsedSource === null || !isObjectValue(parsedSource) || Array.isArray(parsedSource))
     throw new Error('Source package manifest must be an object');
 
   const sourceExports: unknown = 'exports' in parsedSource ? parsedSource.exports : undefined;
   const sourceMain: unknown = 'main' in parsedSource ? parsedSource.main : undefined;
   const sourceTypes: unknown = 'types' in parsedSource ? parsedSource.types : undefined;
 
-  if (typeof sourceMain !== 'string' || typeof sourceTypes !== 'string')
+  if (!isStringValue(sourceMain) || !isStringValue(sourceTypes))
     throw new Error('Source package manifest exports, main, and types must be present');
 
   const { value } = sdkCompatibilityManifest({ root: packageRoot });
@@ -339,7 +335,7 @@ test('distributed runtime denies implicit governance even with test process flag
     requireTerminalCommand(result, 'distributed SDK authentication denial');
     requireSynchronousChildSuccess(result, 'distributed authentication denial verified');
 
-    if (typeof result.stdout !== 'string' || typeof result.stderr !== 'string')
+    if (!isStringValue(result.stdout) || !isStringValue(result.stderr))
       throw new Error('SDK child UTF-8 output is unavailable.');
     expect(result.stderr).toBe('');
     expect(result.stdout.trim()).toBe('distributed authentication denial verified');

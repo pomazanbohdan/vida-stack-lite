@@ -6,6 +6,7 @@ import type { NativeNoFollowCapability } from '../src/config/host-capability.ts'
 import * as realSafeAccessNamespace from '../src/config/safe-repository-access.ts';
 import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { fsSafeIntegrity, fsSafeVersion } from '../src/config/fs-safe-attestation.ts';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const realFsExports = { ...fsNamespace };
 const realSafeAccessExports = { ...realSafeAccessNamespace };
@@ -21,16 +22,16 @@ function isUnknownFunction(value: unknown): value is (this: unknown, ...args: un
 
 function isHostCapabilityModule(value: unknown): value is typeof import('../src/config/host-capability.ts') {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'detectNativeNoFollowCapability' in value &&
     typeof value.detectNativeNoFollowCapability === 'function' &&
     'requireNativeNoFollowCapability' in value &&
     typeof value.requireNativeNoFollowCapability === 'function' &&
     'noFollowFlag' in value &&
-    typeof value.noFollowFlag === 'number' &&
+    isNumberValue(value.noFollowFlag) &&
     'nativeNoFollowAvailable' in value &&
-    typeof value.nativeNoFollowAvailable === 'boolean'
+    isBooleanValue(value.nativeNoFollowAvailable)
   );
 }
 
@@ -115,7 +116,7 @@ describe('host capability provider boundary', () => {
   test('returns null and rejects when the provider identity is not recognized', async () => {
     const parsedProvider: unknown = JSON.parse('"unrecognized"');
 
-    if (typeof parsedProvider !== 'string') throw new Error('provider fixture must be a string');
+    if (!isStringValue(parsedProvider)) throw new Error('provider fixture must be a string');
     await mock.module('../src/config/safe-repository-access.ts', () => ({
       ...realSafeAccessExports,
       safeRepositoryProviderAvailable: true,
@@ -178,7 +179,7 @@ describe('host capability provider boundary', () => {
     }));
     const malformedResidualRisks: unknown = JSON.parse('"not-an-array"');
 
-    if (typeof malformedResidualRisks !== 'string') throw new Error('malformed fixture must remain a string');
+    if (!isStringValue(malformedResidualRisks)) throw new Error('malformed fixture must remain a string');
     await mock.module('../src/config/safe-repository-access.ts', () => ({
       ...realSafeAccessExports,
       safeRepositoryProviderAvailable: true,

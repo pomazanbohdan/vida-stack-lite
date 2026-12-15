@@ -142,6 +142,7 @@ import {
 } from '../../src/runtime-kernel.ts';
 import { parseTaskSourceResourceTransitionReceipt } from '../../src/orchestration/task-source-resource-transition.ts';
 import { isCurrentLocalSourceAuthorizationReference } from '../../src/orchestration/local-source-authorization-reference.ts';
+import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 const { repositoryRoot: root, config } = configuredTestContext();
 const workspaceId = 'a'.repeat(64);
@@ -5418,12 +5419,10 @@ test('native source approval refusal observes the retired authorization after re
                   !isPlainRecord(parsedChildResult.result) ||
                   Object.keys(parsedChildResult.result).length !== 7 ||
                   !Array.isArray(parsedChildResult.result.retiredExecutionApprovalIds) ||
-                  !parsedChildResult.result.retiredExecutionApprovalIds.every(
-                    (id: unknown) => typeof id === 'string',
-                  ) ||
+                  !parsedChildResult.result.retiredExecutionApprovalIds.every((id: unknown) => isStringValue(id)) ||
                   parsedChildResult.result.authCount !== 0 ||
                   parsedChildResult.result.runtimeCodeDigest !== beforeimage.current.digest ||
-                  typeof parsedChildResult.result.receiptDigest !== 'string' ||
+                  !isStringValue(parsedChildResult.result.receiptDigest) ||
                   !/^[a-f0-9]{64}$/u.test(parsedChildResult.result.receiptDigest)
                 )
                   throw new Error('Session authorization child completion payload is malformed');
@@ -5434,7 +5433,7 @@ test('native source approval refusal observes the retired authorization after re
                   if (
                     !isPlainRecord(version) ||
                     !Number.isSafeInteger(version.revision) ||
-                    typeof version.digest !== 'string' ||
+                    !isStringValue(version.digest) ||
                     !/^[a-f0-9]{64}$/u.test(version.digest)
                   )
                     throw new Error(`Session authorization child ${field} is malformed`);

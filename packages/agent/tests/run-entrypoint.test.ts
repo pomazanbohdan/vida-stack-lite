@@ -166,7 +166,7 @@ function isUnknownCallable(value: unknown): value is UnknownCallable {
 
 function proxyForwardedValue(target: unknown, key: PropertyKey, receiver: unknown): unknown {
   let current: object | null =
-    (typeof target === 'object' && target !== null) || typeof target === 'function' ? target : null;
+    (isObjectValue(target) && target !== null) || typeof target === 'function' ? target : null;
 
   while (current !== null) {
     const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(current, key);
@@ -185,8 +185,7 @@ function proxyForwardedValue(target: unknown, key: PropertyKey, receiver: unknow
 
     const prototype: unknown = Object.getPrototypeOf(current);
 
-    current =
-      prototype !== null && (typeof prototype === 'object' || typeof prototype === 'function') ? prototype : null;
+    current = prototype !== null && (isObjectValue(prototype) || typeof prototype === 'function') ? prototype : null;
   }
 
   return undefined;
@@ -195,10 +194,10 @@ function proxyForwardedValue(target: unknown, key: PropertyKey, receiver: unknow
 function isStateVersion(value: unknown): value is StateVersion {
   return (
     isRecord(value) &&
-    typeof value.revision === 'number' &&
+    isNumberValue(value.revision) &&
     Number.isSafeInteger(value.revision) &&
     value.revision > 0 &&
-    typeof value.digest === 'string' &&
+    isStringValue(value.digest) &&
     /^[a-f0-9]{64}$/.test(value.digest)
   );
 }
@@ -231,7 +230,7 @@ function isInspectLocalSessionModule(
   value: unknown,
 ): value is typeof import('../src/orchestration/inspect-local-session.ts') {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'inspectLocalSession' in value &&
     typeof value.inspectLocalSession === 'function'
@@ -240,7 +239,7 @@ function isInspectLocalSessionModule(
 
 function isReconcileArtifactsModule(value: unknown): value is typeof import('../bin/reconcile-artifacts.ts') {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'runReconcileArtifacts' in value &&
     typeof value.runReconcileArtifacts === 'function'
@@ -1084,7 +1083,7 @@ test('historical scoped snapshot guard validates ordered entries and readonly ow
   });
 
   const relative = (value: unknown): value is string =>
-    typeof value === 'string' && value.startsWith('src/') && !value.includes('\\');
+    isStringValue(value) && value.startsWith('src/') && !value.includes('\\');
 
   const valid = makeSnapshot([present('src/a.ts'), absent('src/b.ts')]);
   const arraySnapshot: unknown = Object.assign([], valid);
@@ -1187,7 +1186,7 @@ test('readonly release validators preserve plans, unique matches, arrays and CLI
     parseReadonlyReleaseArray(['inspect', 'apply'], (value) => {
       visited.push(value);
 
-      return typeof value === 'string' ? value.toUpperCase() : '';
+      return isStringValue(value) ? value.toUpperCase() : '';
     }),
   ).toEqual(['INSPECT', 'APPLY']);
   expect(visited).toEqual(['inspect', 'apply']);
@@ -1447,7 +1446,7 @@ test('lease recovery eligibility denies repeat advice while retaining expiry, CA
     expect(lines).toHaveLength(1);
     const parsed: unknown = JSON.parse(lines[0]!);
 
-    if (!isPlainRecord(parsed) || typeof parsed.message !== 'string') throw Error('run error result is invalid');
+    if (!isPlainRecord(parsed) || !isStringValue(parsed.message)) throw Error('run error result is invalid');
 
     return { message: parsed.message };
   };
@@ -1506,6 +1505,7 @@ import {
   runSourcePrewriterPublicActions,
 } from './helpers/public-prewriter-fixture.ts';
 import { applyDeliveredWorkContinuationPlan } from '../bin/runtime-code-rebind.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -1585,7 +1585,7 @@ test('unknown prepared group retains native raw output when post-return diagnost
 
   expect(evidenceRoot).toBeTypeOf('string');
 
-  if (typeof evidenceRoot !== 'string') throw Error('diagnostic failure has no evidence root');
+  if (!isStringValue(evidenceRoot)) throw Error('diagnostic failure has no evidence root');
   const evidence: string = evidenceRoot;
   expect(readFileSync(path.join(evidence, 'stdout.log'), 'utf8')).toBe(stdout);
   expect(readFileSync(path.join(evidence, 'stderr.log'), 'utf8')).toBe(stderr);
@@ -1677,15 +1677,15 @@ function parseUnpreparedRecoveryResult(value: unknown): Record<string, unknown> 
   } else {
     const version = (candidate: unknown): boolean =>
       isPlainRecord(candidate) &&
-      typeof candidate.revision === 'number' &&
+      isNumberValue(candidate.revision) &&
       Number.isSafeInteger(candidate.revision) &&
       candidate.revision > 0 &&
-      typeof candidate.digest === 'string' &&
+      isStringValue(candidate.digest) &&
       /^[a-f0-9]{64}$/u.test(candidate.digest);
 
     if (
       record.next_operation !== null ||
-      typeof record.gap !== 'string' ||
+      !isStringValue(record.gap) ||
       !version(record.work_version) ||
       !version(record.ledger_version)
     )
@@ -2480,7 +2480,7 @@ describe('unprepared recovery', () => {
 
           const payload = requireRecord(row, 'ledger database row').payload;
 
-          if (typeof payload !== 'string') throw Error('ledger database payload is invalid');
+          if (!isStringValue(payload)) throw Error('ledger database payload is invalid');
           const ledger = requireRecord(parseJsonUnknown(payload), 'ledger payload');
           const validated = validateCoordinationLedgerV1(ledger);
 
@@ -2489,7 +2489,7 @@ describe('unprepared recovery', () => {
           const nextSequence = ledger.next_sequence;
           const tickets = ledger.tickets;
 
-          if (typeof revision !== 'number' || typeof nextSequence !== 'number' || !Array.isArray(tickets))
+          if (!isNumberValue(revision) || !isNumberValue(nextSequence) || !Array.isArray(tickets))
             throw Error('ledger publication fields are invalid');
           const ticket = requireRecord(tickets[0], 'ledger ticket');
 
@@ -2706,7 +2706,7 @@ describe('unprepared recovery', () => {
         (item) => item.kind === 'release' && item.ticket_id === expectedRequest.originalTicket.ticket_id,
       );
 
-      if (!operation || typeof operation.created_at !== 'string') throw Error('release operation is missing');
+      if (!operation || !isStringValue(operation.created_at)) throw Error('release operation is missing');
       expect(rfc3339TimestampMilliseconds(operation.created_at)).not.toBeNull();
       const releasedClaims = after.ledger.claims.filter((item) => item.ticket_id === operation.ticket_id);
       expect(releasedClaims.length).toBe(expectedRequest.originalClaims.length);
@@ -2760,7 +2760,7 @@ describe('unprepared recovery', () => {
 
       const payload = requireRecord(row, 'ledger database row').payload;
 
-      if (typeof payload !== 'string') throw Error('ledger database payload is invalid');
+      if (!isStringValue(payload)) throw Error('ledger database payload is invalid');
       const ledger = requireRecord(parseJsonUnknown(payload), 'ledger payload');
       const validated = validateCoordinationLedgerV1(ledger);
 
@@ -3345,7 +3345,7 @@ test.serial('durable controller publication preserves cleanup and afterimage fai
             const file = args[0];
             const fd = originalFs.openSync(...args);
 
-            if (typeof file === 'string' && file.startsWith(`${faultTarget}.pending-`)) {
+            if (isStringValue(file) && file.startsWith(`${faultTarget}.pending-`)) {
               pendingPath = file;
               ownedFd = fd;
               events.push('open');
@@ -3356,7 +3356,7 @@ test.serial('durable controller publication preserves cleanup and afterimage fai
           writeFileSync(
             ...args: Parameters<typeof originalFs.writeFileSync>
           ): ReturnType<typeof originalFs.writeFileSync> {
-            if (typeof args[0] === 'number' && args[0] === ownedFd) events.push('write');
+            if (isNumberValue(args[0]) && args[0] === ownedFd) events.push('write');
 
             return originalFs.writeFileSync(...args);
           },
@@ -3433,7 +3433,7 @@ test.serial('durable controller publication preserves cleanup and afterimage fai
           const destination = args[1];
           originalFs.renameSync(...args);
 
-          if (typeof destination === 'string' && destination === afterimageTarget) {
+          if (isStringValue(destination) && destination === afterimageTarget) {
             events.push('rename');
             publishedBytes = originalFs.readFileSync(afterimageTarget);
             originalFs.writeFileSync(afterimageTarget, corruptedBytes);
@@ -3872,7 +3872,7 @@ function invoke(
       sharedRunOutcomeUnknown = true;
 
     const tail = (value: unknown): string => {
-      if (typeof value === 'string') return value.slice(-2048);
+      if (isStringValue(value)) return value.slice(-2048);
 
       if (value instanceof Uint8Array)
         return Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('utf8').slice(-2048);
@@ -3937,8 +3937,8 @@ function invoke(
       Object.assign(terminalEvidence, {
         stdout_available: result.stdout !== undefined && result.stdout !== null,
         stderr_available: result.stderr !== undefined && result.stderr !== null,
-        stdout_encoding: typeof result.stdout === 'string' ? 'utf8' : Buffer.isBuffer(result.stdout) ? 'buffer' : null,
-        stderr_encoding: typeof result.stderr === 'string' ? 'utf8' : Buffer.isBuffer(result.stderr) ? 'buffer' : null,
+        stdout_encoding: isStringValue(result.stdout) ? 'utf8' : Buffer.isBuffer(result.stdout) ? 'buffer' : null,
+        stderr_encoding: isStringValue(result.stderr) ? 'utf8' : Buffer.isBuffer(result.stderr) ? 'buffer' : null,
         capture_encoding: Buffer.isBuffer(result.stdout) || Buffer.isBuffer(result.stderr) ? 'buffer' : 'utf8',
         capture_complete: false,
       });
@@ -4023,7 +4023,7 @@ describe('vida-agent run entrypoint fast checks', () => {
     expect(failure.errors).toEqual([primary, callbackFailure]);
     expect(primary.cause).toBe(observed?.error);
 
-    if (!('evidenceRoot' in primary) || typeof primary.evidenceRoot !== 'string')
+    if (!('evidenceRoot' in primary) || !isStringValue(primary.evidenceRoot))
       throw Error('UNKNOWN child capture directory was not retained');
     const evidence = primary.evidenceRoot;
     expect(requireRecord(parseJsonUnknown(readFileSync(path.join(evidence, 'launch.json'), 'utf8')), 'launch')).toEqual(
@@ -4557,7 +4557,7 @@ if (!mutationMode && !v8CoverageMode && !nativeCoverageMode) {
         'fixture final assurance preparation',
       );
 
-      if (typeof preparation.delivery_manifest_path !== 'string')
+      if (!isStringValue(preparation.delivery_manifest_path))
         throw new Error('Fixture preparation has no declared delivery manifest path.');
       const deliveryManifestPath = preparation.delivery_manifest_path;
       expect(deliveryManifestPath).toBe(`.agent/work/${fixture.identity.work_id}/delivery.json`);
@@ -4639,7 +4639,7 @@ if (!mutationMode && !v8CoverageMode && !nativeCoverageMode) {
       );
 
       const observedRoles = validationStatuses.map(({ validator_role }) => {
-        assert.ok(typeof validator_role === 'string');
+        assert.ok(isStringValue(validator_role));
 
         return validator_role;
       });
@@ -4902,13 +4902,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
     const output = expectedStatus === 0 ? result.stdout : result.stderr;
 
-    if (typeof output !== 'string') throw Error('mutation run output is not UTF-8 text');
+    if (!isStringValue(output)) throw Error('mutation run output is not UTF-8 text');
     const payload = requireRecord(parseJsonUnknown(output.trim()), 'mutation run result');
 
     if (expectedStatus !== 0) {
       expect(payload).toMatchObject({ schema: 'VidaAgentRunResult/v1', status: 'blocked' });
 
-      if (typeof payload.message !== 'string') throw Error('blocked CLI message is missing');
+      if (!isStringValue(payload.message)) throw Error('blocked CLI message is missing');
       expect(payload.message.length).toBeGreaterThan(0);
     }
 
@@ -5702,7 +5702,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           observationBody = (summary: string) => {
             const issuedAction = issuedActions[0];
 
-            if (!issuedAction || typeof issuedAction.issue_id !== 'string')
+            if (!issuedAction || !isStringValue(issuedAction.issue_id))
               throw Error('historical review issuance is missing');
 
             const observation = {
@@ -6740,7 +6740,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const historyIntentBytes = readFileSync(path.join(history.generationRoot, 'forward-intent.v1.json'));
       const successorManifestSha = history.selector.payload_manifest_sha256;
 
-      if (typeof successorManifestSha !== 'string') throw new Error('forward candidate manifest digest is absent');
+      if (!isStringValue(successorManifestSha)) throw new Error('forward candidate manifest digest is absent');
       expect(digestBytes(candidateManifestBytes)).toBe(successorManifestSha);
       writeFileSync(path.join(root, '.agent', 'active-runtime-selector.v1.json'), record(lineage.selector));
       writeFileSync(path.join(lineage.repairRoot, 'maintenance-lock.v1.json'), historyIntentBytes);
@@ -6806,8 +6806,8 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       expect(sourceAdmission.intent_sha256).toBe(digestBytes(historyIntentBytes));
       expect(sourceAdmission.target_path).toBe(f.policyPath);
       expect(sourceAdmission.target_sha256).toBe(digestBytes(Buffer.from(targetPolicy)));
-      assert.ok(typeof closeout.path === 'string');
-      assert.ok(typeof closeout.sha256 === 'string');
+      assert.ok(isStringValue(closeout.path));
+      assert.ok(isStringValue(closeout.sha256));
       const closeoutPath = closeout.path;
       const closeoutBytes = readFileSync(path.join(root, ...closeoutPath.split('/')));
       expect(digestBytes(closeoutBytes)).toBe(closeout.sha256);
@@ -6998,8 +6998,8 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
       if (
         !matchingPolicyEvent ||
-        typeof matchingPolicyEvent.actor !== 'string' ||
-        typeof matchingPolicyEvent.pointer !== 'string'
+        !isStringValue(matchingPolicyEvent.actor) ||
+        !isStringValue(matchingPolicyEvent.pointer)
       )
         throw new Error('applied transition policy event is absent');
 
@@ -9855,7 +9855,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           expect(issuedActions.length).toBeGreaterThan(0);
           const issuedAction = issuedActions[0];
 
-          if (!issuedAction || typeof issuedAction.issue_id !== 'string')
+          if (!issuedAction || !isStringValue(issuedAction.issue_id))
             throw new Error('Configured-frontier issue is missing its retained ID');
           const issuedActionIds = new Set(issuedActions.map((action) => action.request.action_id));
 
@@ -9966,7 +9966,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
           try {
             for (const [index, item] of initial.items.entries()) {
-              if (typeof item.issue_id !== 'string')
+              if (!isStringValue(item.issue_id))
                 throw new Error('Configured-frontier issue is missing its retained ID');
               const summary = `Configured-frontier failed report ${index}`;
 
@@ -10038,7 +10038,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             bridgeOpenSpy.mockRejectedValue(new Error('configured-frontier-resume-sentinel'));
 
             for (const [index, item] of initial.items.entries()) {
-              if (typeof item.issue_id !== 'string')
+              if (!isStringValue(item.issue_id))
                 throw new Error('Configured-frontier issue is missing its retained ID');
 
               const preparation = createPrewriterPreparationObservation(
@@ -10343,7 +10343,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const synthesisActions = requireIssuedActions(parseTestRunPayload(synthesisRaw));
         expect(synthesisActions).toHaveLength(1);
         const synthesisAction = synthesisActions[0]!;
-        assert.ok(typeof synthesisAction.issue_id === 'string');
+        assert.ok(isStringValue(synthesisAction.issue_id));
         expect(synthesisAction.request.stage_id).toBe('synthesize_research');
 
         const issuedActionsValue: unknown = synthesisRaw.issued_actions;
@@ -10414,7 +10414,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(result.delivery_instruction).toBeNull();
         const synthesis = requireRecord(result.research_synthesis, 'Terminal synthesis');
         expect(synthesis.schema).toBe('ResearchSynthesis/v1');
-        assert.ok(typeof synthesis.digest === 'string');
+        assert.ok(isStringValue(synthesis.digest));
         const relativeDatabase = path.relative(root, sessionHandoffDatabasePath(root, config));
         const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
         const before = inspectHostWorkspaceDatabase(root, relativeDatabase, workspaceId);
@@ -11007,7 +11007,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         for (const item of issuedActions) {
           const action = item.action;
 
-          if (typeof item.issue_id !== 'string') throw Error('issued action lacks its issue identity');
+          if (!isStringValue(item.issue_id)) throw Error('issued action lacks its issue identity');
           const sourceId = `fixture-source-${action.action_order}`;
           const summary = researchFixtureSummary(action.action_order, sourceEntry.sha256);
           writeFileSync(
@@ -11192,7 +11192,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
         const originalSummary = submittedObservation.summary;
 
-        if (typeof originalSummary !== 'string') throw new Error('last accepted report summary is invalid');
+        if (!isStringValue(originalSummary)) throw new Error('last accepted report summary is invalid');
         const conflictingSummary = `${originalSummary}!`;
 
         const conflictingReport = {
@@ -11459,7 +11459,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             const actions = requireIssuedActions(issued);
             expect(actions).toHaveLength(1);
             const action = actions[0]!;
-            assert.ok(typeof action.issue_id === 'string');
+            assert.ok(isStringValue(action.issue_id));
             expect(action.request.stage_id).toBe('synthesize_task');
 
             const stage = f.config.workflows.task_execution?.stages.find(
@@ -11522,7 +11522,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
               try {
                 for (const [index, item] of frontierActions.entries()) {
-                  assert.ok(typeof item.issue_id === 'string');
+                  assert.ok(isStringValue(item.issue_id));
                   const work = requireFixtureWorkState(f.store, f.identity);
 
                   const preparationKind =
@@ -11746,7 +11746,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             const result = requireRecord(await runSuccessfully(inspectArgs), 'Readonly release inspection');
             expect(result.status).toBe('readonly_release_inspected');
             expect(result.rights_granted).toBe(false);
-            assert.ok(typeof result.plan_ref === 'string');
+            assert.ok(isStringValue(result.plan_ref));
             expect(existsSync(path.join(f.root, result.plan_ref))).toBe(false);
             expect(readFileSync(requestPath)).toEqual(requestBytes);
             expect(inspectHostWorkspaceDatabase(f.root, databaseRelative, workspaceId)).toEqual(before);
@@ -11760,7 +11760,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
                 const nextWork = requireRecord(await runSuccessfully(inspectArgs), 'Next-work readonly inspection');
                 expect(nextWork.status).toBe('readonly_release_inspected');
                 expect(nextWork.rights_granted).toBe(false);
-                assert.ok(typeof nextWork.plan_ref === 'string');
+                assert.ok(isStringValue(nextWork.plan_ref));
                 expect(existsSync(path.join(f.root, nextWork.plan_ref))).toBe(false);
                 expect(readFileSync(requestPath)).toEqual(nextWorkBytes);
                 expect(inspectHostWorkspaceDatabase(f.root, databaseRelative, workspaceId)).toEqual(before);
@@ -12372,9 +12372,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const issuedDeveloper = issuedActions[0];
         assert.ok(issuedDeveloper);
         const developerIssueId = issuedDeveloper.issue_id;
-        assert.ok(typeof developerIssueId === 'string');
+        assert.ok(isStringValue(developerIssueId));
         const developerHostAttemptId = issuedDeveloper.host_attempt_id;
-        assert.ok(typeof developerHostAttemptId === 'string');
+        assert.ok(isStringValue(developerHostAttemptId));
         expect(issuedDeveloper.request).toEqual(developerItem.request);
         expect(issuedDeveloper.request.schema).toBe('VidaSessionRequest/v1');
         expect(issuedDeveloper.request.run_id).toBe(current.state.run_id);
@@ -12433,9 +12433,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         ]);
         const developerPacket = requireRecord(issuedDeveloper.development_packet, 'Issued DevelopmentTaskPacket');
         const packetId = developerPacket.packet_id;
-        assert.ok(typeof packetId === 'string');
+        assert.ok(isStringValue(packetId));
         const packetDigest = developerPacket.digest;
-        assert.ok(typeof packetDigest === 'string');
+        assert.ok(isStringValue(packetDigest));
         expect(developerPacket.schema).toBe('DevelopmentTaskPacket/v1');
         expect(developerPacket.work_item_id).toBe(sourceFixture.identity.work_id);
         expect(developerPacket.attempt).toBe(1);
@@ -12953,7 +12953,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(issuedRaw.issued_actions).toHaveLength(1);
         const replacement = requireRecord(issuedRaw.issued_actions[0], 'readonly replacement action');
         const replacementRequest = requireRecord(replacement.request, 'readonly replacement request');
-        assert.ok(typeof replacement.issue_id === 'string' && typeof replacementRequest.action_id === 'string');
+        assert.ok(isStringValue(replacement.issue_id) && isStringValue(replacementRequest.action_id));
         const replacementActionId = replacementRequest.action_id;
         const replacementIssueId = replacement.issue_id;
         expect(replacementRequest.action_id).not.toBe(oldActionId);
@@ -13270,7 +13270,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(beforeJournal.state.research_wave_exposure).toBe('preparing');
         expect(beforeJournal.state.items).toHaveLength(2);
         const originalIssueIds = beforeJournal.state.items.map((item) => item.issue_id);
-        expect(originalIssueIds.every((issueId) => typeof issueId === 'string')).toBe(true);
+        expect(originalIssueIds.every((issueId) => isStringValue(issueId))).toBe(true);
         expect(new Set(originalIssueIds).size).toBe(2);
         const firstActivation = beforeJournal.state.items[0]?.research_activation;
         assert.ok(firstActivation);
@@ -13619,7 +13619,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           'fixture final assurance preparation',
         );
 
-        if (typeof preparation.delivery_manifest_path !== 'string')
+        if (!isStringValue(preparation.delivery_manifest_path))
           throw new Error('Fixture preparation has no declared delivery manifest path.');
         const deliveryManifestPath = preparation.delivery_manifest_path;
         expect(deliveryManifestPath).toBe(`.agent/work/${fixture.identity.work_id}/delivery.json`);
@@ -13737,7 +13737,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         assert.ok(beforeStaleEngine);
         const preparationPath = path.join(fixture.root, fixture.preparationPath);
         const preparationBytes = readFileSync(preparationPath);
-        assert.ok(typeof preparation.clear_path === 'string');
+        assert.ok(isStringValue(preparation.clear_path));
 
         const preservedPaths = [
           'docs/agent-instructions/documentation-policy.v1.json',
@@ -13833,7 +13833,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           ['review', 'security'],
           ['review', 'assurance'],
         ]);
-        expect(issuedReviews.every((action) => typeof action.issue_id === 'string')).toBe(true);
+        expect(issuedReviews.every((action) => isStringValue(action.issue_id))).toBe(true);
 
         const reportBody = (
           action: Record<string, unknown>,
@@ -13845,7 +13845,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           const actionId = action.action_id,
             issueId = action.issue_id;
 
-          if (typeof actionId !== 'string' || typeof issueId !== 'string')
+          if (!isStringValue(actionId) || !isStringValue(issueId))
             throw new Error('Issued assurance action lacks its returned IDs.');
 
           let reviewActionId: string | undefined,
@@ -13857,10 +13857,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             const acceptedReview = requireRecord(review, 'accepted review observation');
 
             if (
-              typeof acceptedReview.action_id !== 'string' ||
-              typeof acceptedReview.issue_id !== 'string' ||
-              typeof acceptedReview.agent_id !== 'string' ||
-              typeof acceptedReview.history_id !== 'string'
+              !isStringValue(acceptedReview.action_id) ||
+              !isStringValue(acceptedReview.issue_id) ||
+              !isStringValue(acceptedReview.agent_id) ||
+              !isStringValue(acceptedReview.history_id)
             )
               throw new Error('Accepted review observation lacks its returned bindings.');
             reviewActionId = acceptedReview.action_id;
@@ -14121,7 +14121,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           const observation = action.observation;
           assert.ok(observation);
 
-          if (typeof action.issue_id !== 'string') throw new Error('Persisted assurance issue ID is absent.');
+          if (!isStringValue(action.issue_id)) throw new Error('Persisted assurance issue ID is absent.');
           expect(observation.action_id).toBe(action.action_id);
           expect(observation.issue_id).toBe(action.issue_id);
 
@@ -14133,7 +14133,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               (candidate) => candidate.kind === 'review' && candidate.perspective === action.perspective,
             );
 
-            if (!pairedReview || typeof pairedReview.issue_id !== 'string' || !pairedReview.observation)
+            if (!pairedReview || !isStringValue(pairedReview.issue_id) || !pairedReview.observation)
               throw new Error('Persisted reverse action lacks its accepted review binding.');
             expect(observation.schema).toBe('FinalAssuranceReverse/v1');
             expect(observation.review_action_id).toBe(pairedReview.action_id);
@@ -14151,7 +14151,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         );
 
         assert.ok(deliveryReference);
-        assert.ok(typeof deliveryManifest.path === 'string');
+        assert.ok(isStringValue(deliveryManifest.path));
         expect(deliveryReference.path).toBe(deliveryManifest.path);
         markInitialSourceTimingPhase('case.assurance.complete');
         const witnessHost = fixture.store.readHostStateSnapshot(fixture.identity);
@@ -17652,9 +17652,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       }
 
       await assert.rejects(run(args), (error: unknown) => {
-        assert.ok(error && typeof error === 'object' && 'code' in error && 'path' in error);
+        assert.ok(error && isObjectValue(error) && 'code' in error && 'path' in error);
         assert.equal(error.code, 'ENOENT');
-        assert.ok(typeof error.path === 'string');
+        assert.ok(isStringValue(error.path));
         assert.equal(path.basename(error.path), path.basename(config.control.work_root));
 
         return true;

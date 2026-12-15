@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { runBoundedSubprocess } from './helpers/bounded-subprocess.ts';
 import { captureSourceBeforeimages } from './helpers/source-beforeimage-fixture.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 test('source beforeimage fixture reuses one stable read with canonical ordering and receiver', () => {
   const calls: string[] = [];
@@ -389,7 +390,7 @@ test('fixture case custody retains elapsed and failed bodies while allowing time
     if (!Array.isArray(capture) || capture.length !== 5) throw Error('Fixture custody control is incomplete');
 
     for (const row of capture) {
-      if (!isRecord(row) || typeof row.root !== 'string') throw Error('Fixture custody control row is invalid');
+      if (!isRecord(row) || !isStringValue(row.root)) throw Error('Fixture custody control row is invalid');
       expect(row.retained).toBe(row.mode !== 'timely');
 
       if (row.retained) console.warn(`Retained deadline/failure custody control: ${row.root}`);
@@ -448,8 +449,7 @@ test('native timed-out fixture body retains its root before asynchronous settlem
     expect(child.stderr.toString()).toContain('1 fail');
     const capture: unknown = JSON.parse(readFileSync(resultPath, 'utf8'));
 
-    if (!isRecord(capture) || typeof capture.root !== 'string')
-      throw Error('Native timeout custody control is incomplete');
+    if (!isRecord(capture) || !isStringValue(capture.root)) throw Error('Native timeout custody control is incomplete');
     expect(capture.rootExists).toBe(true);
     expect(capture.bodySettled).toBe(false);
     expect(child.stderr.toString()).toContain(`Retained fixture with an unresolved operation: ${capture.root}`);
@@ -631,7 +631,7 @@ test.each(['reserved', 'commit_unknown'] as const)(
       expect(isRecord(capture)).toBe(true);
 
       if (!isRecord(capture)) throw Error('UNKNOWN-operation child produced an invalid capture record');
-      fixtureRoot = typeof capture.root === 'string' ? capture.root : undefined;
+      fixtureRoot = isStringValue(capture.root) ? capture.root : undefined;
       expect(capture.rootExists).toBe(true);
       expect(capture.expectedOperationBytes).toBeTypeOf('string');
       expect(capture.actualOperationBytes).toBe(capture.expectedOperationBytes);
@@ -1077,7 +1077,7 @@ for (const failedIndex of [0, 1, 2])
       if (!Array.isArray(capture.roots)) throw Error('Tracked-root native-fault control omitted roots');
 
       for (const root of capture.roots) {
-        if (typeof root !== 'string') throw Error('Tracked-root native-fault control captured a malformed root');
+        if (!isStringValue(root)) throw Error('Tracked-root native-fault control captured a malformed root');
         rmSync(root, { recursive: true, force: true });
       }
 
@@ -1156,7 +1156,7 @@ test('tracked filesystem-root cleanup preserves a thrown undefined without retry
     if (!Array.isArray(capture.roots)) throw Error('Tracked-root undefined-fault control omitted roots');
 
     for (const root of capture.roots) {
-      if (typeof root !== 'string') throw Error('Tracked-root undefined-fault control captured a malformed root');
+      if (!isStringValue(root)) throw Error('Tracked-root undefined-fault control captured a malformed root');
       rmSync(root, { recursive: true, force: true });
     }
 

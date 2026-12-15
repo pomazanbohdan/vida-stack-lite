@@ -19,6 +19,7 @@ import { nativeMutationMechanicsWorkerCommand } from '../tooling/mutation-batch-
 import { executeMutationCommand } from '../tooling/mutation-evidence.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { campaignProcessState } from '../tooling/contour-campaign.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const workerSource = `
 import { readFileSync, readlinkSync, writeFileSync } from 'node:fs';
@@ -174,7 +175,7 @@ test.each(
         const output = current.outputs[index]!;
         const observation: unknown = JSON.parse(readFileSync(path.join(output, 'stdout.log'), 'utf8'));
 
-        if (!isRecord(observation) || typeof observation.namespace !== 'string' || typeof observation.pid !== 'number')
+        if (!isRecord(observation) || !isStringValue(observation.namespace) || !isNumberValue(observation.pid))
           throw new Error('Native namespace observation is absent.');
         expect(Number.isSafeInteger(observation.pid)).toBe(true);
         expect(observation.pid).toBeGreaterThan(1);
@@ -340,7 +341,7 @@ async function observedNamespaceInit(stdout: string): Promise<number> {
 
       if (
         !isRecord(info) ||
-        typeof info['child-pid'] !== 'number' ||
+        !isNumberValue(info['child-pid']) ||
         !Number.isSafeInteger(info['child-pid']) ||
         info['child-pid'] <= 0
       )
@@ -391,7 +392,7 @@ test('a worker namespace removes its observed detached descendant after the dire
     expect(readFileSync('/proc/' + init + '/comm', 'utf8').trim()).toBe('tini');
     const armed: unknown = JSON.parse(readFileSync(path.join(current.outputs[0]!, 'descendant-ready'), 'utf8'));
 
-    if (!isRecord(armed) || typeof armed.pid !== 'number' || !Number.isSafeInteger(armed.pid) || armed.pid <= 1)
+    if (!isRecord(armed) || !isNumberValue(armed.pid) || !Number.isSafeInteger(armed.pid) || armed.pid <= 1)
       throw new Error('Armed descendant namespace PID is invalid.');
     const descendant = armed.pid;
     const initStart = nativeStartTime(init);

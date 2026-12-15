@@ -93,6 +93,7 @@ import { configuredContextForStage } from '../src/orchestration/configured-conte
 import { run } from '../bin/run.ts';
 import { fixtureInitializationTemplates } from './helpers/runtime-initialization-fixture.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const workspace = 'a'.repeat(64);
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1056,7 +1057,7 @@ interface RetainedActionResult extends ActionResult {
 }
 
 function isStateVersion(value: unknown): value is StateVersion {
-  return isRecord(value) && Number.isSafeInteger(value.revision) && typeof value.digest === 'string';
+  return isRecord(value) && Number.isSafeInteger(value.revision) && isStringValue(value.digest);
 }
 
 function isCommandArgv(value: unknown): value is readonly (readonly string[])[] {
@@ -1064,7 +1065,7 @@ function isCommandArgv(value: unknown): value is readonly (readonly string[])[] 
 }
 
 function isStringArray(value: unknown): value is readonly string[] {
-  return Array.isArray(value) && value.every((part: unknown) => typeof part === 'string');
+  return Array.isArray(value) && value.every((part: unknown) => isStringValue(part));
 }
 
 function sourceRootFor(requestValue: TaskSourceBindingRequest): string {
@@ -1076,7 +1077,7 @@ function sourceRootFor(requestValue: TaskSourceBindingRequest): string {
 function operationResult(value: Readonly<Record<string, unknown>>): OperationResult {
   if (
     value.schema !== 'TaskSourceBindingOperationResult/v1' ||
-    typeof value.status !== 'string' ||
+    !isStringValue(value.status) ||
     !(value.operation === null || isRecord(value.operation)) ||
     !(value.state_version === null || isStateVersion(value.state_version))
   )
@@ -1094,7 +1095,7 @@ function operationResult(value: Readonly<Record<string, unknown>>): OperationRes
 function actionResult(value: Readonly<Record<string, unknown>>): ActionResult {
   if (
     value.schema !== 'TaskSourceBindingActionResult/v1' ||
-    typeof value.status !== 'string' ||
+    !isStringValue(value.status) ||
     !(value.action === null || isRecord(value.action)) ||
     !(value.state_version === null || isStateVersion(value.state_version)) ||
     !(value.command_argv === null || isCommandArgv(value.command_argv))
@@ -1631,7 +1632,7 @@ describe('persisted TaskSource binding operations', () => {
     const commands = issued.command_argv;
     assert.ok(Array.isArray(commands) && commands.length === 1);
     const argv: unknown = commands[0];
-    assert.ok(Array.isArray(argv) && argv.every((argument) => typeof argument === 'string'));
+    assert.ok(Array.isArray(argv) && argv.every((argument) => isStringValue(argument)));
     git(argv);
     expect(git(['-C', sourceRootFor(request), 'branch', '--show-current']).trim()).toBe('codex/task-source');
   });
@@ -2472,7 +2473,7 @@ test('configured inspect and admitted packet/result read current TaskSource byte
       }),
     );
 
-    if (!isRecord(inspected.source_execution_context) || typeof inspected.source_execution_context.cwd !== 'string')
+    if (!isRecord(inspected.source_execution_context) || !isStringValue(inspected.source_execution_context.cwd))
       throw new Error('TaskSource inspect did not return a valid source execution context.');
     expect(inspected.source_execution_context).toMatchObject({
       schema: 'SourceExecutionContext/v1',

@@ -27,6 +27,7 @@ import {
   registerRuntimeConfigFixtureCleanup,
   withDatabase,
 } from './helpers/runtime-config-rebind-fixture.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 registerRuntimeConfigFixtureCleanup();
 
@@ -473,7 +474,7 @@ function readonlyFixture(status = 'completed', history = false) {
     );
 
   const rewrite = (key: keyof typeof entries, value: unknown) => {
-    const text = typeof value === 'string' ? value : json(value);
+    const text = isStringValue(value) ? value : json(value);
     f.put(entries[key].path, text);
     evidence[key] = { path: entries[key].path, sha256: sha(Buffer.from(text)) };
     f.put('terminal-release.json', json(base));

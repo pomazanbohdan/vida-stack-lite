@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import path from 'node:path';
 import { resolveSetupInput, type SetupPromptPort, type SetupPromptRequest } from '../bin/init-prompt.js';
 import type { SetupInputDraft } from '../bin/init-product-input.js';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 const model = {
   schema: 'ProductModel/v1',
@@ -71,13 +72,13 @@ test('prompt mutation cannot replace explicit values or mutate the caller draft'
       if (request.field !== 'model') throw new Error('Expected model request');
       const value = request.currentValue;
 
-      if (typeof value !== 'object' || value === null || !('repository' in value)) {
+      if (!isObjectValue(value) || value === null || !('repository' in value)) {
         throw new Error('Expected supplied partial model');
       }
 
       const repository = value.repository;
 
-      if (typeof repository !== 'object' || repository === null || !('prefix' in repository)) {
+      if (!isObjectValue(repository) || repository === null || !('prefix' in repository)) {
         throw new Error('Expected supplied repository prefix');
       }
 

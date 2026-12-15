@@ -33,18 +33,19 @@ import {
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH } from '../src/config/project-paths.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
 
 function preparedIntentReceipt(intent: string) {
   const parsed: unknown = JSON.parse(intent);
 
-  if (!isRecord(parsed) || typeof parsed.provenance !== 'string' || !Array.isArray(parsed.templates))
+  if (!isRecord(parsed) || !isStringValue(parsed.provenance) || !Array.isArray(parsed.templates))
     throw new Error('Prepared initialization intent is malformed');
   const templates: Array<{ output: string; output_sha256: string }> = [];
 
   for (const entry of parsed.templates) {
-    if (!isRecord(entry) || typeof entry.output !== 'string' || typeof entry.output_sha256 !== 'string')
+    if (!isRecord(entry) || !isStringValue(entry.output) || !isStringValue(entry.output_sha256))
       throw new Error('Prepared initialization intent template is malformed');
     templates.push({ output: entry.output, output_sha256: entry.output_sha256 });
   }

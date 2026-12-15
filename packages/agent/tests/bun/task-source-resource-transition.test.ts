@@ -19,6 +19,7 @@ import {
   type TaskSourceResourceTransitionReceipt,
 } from '../../src/orchestration/task-source-resource-transition.ts';
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
+import { isNumberValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 async function withResourceTransitionFixture(
   body: (context: {
@@ -84,7 +85,7 @@ async function withResourceTransitionFixture(
       )
       .get(f.store.workspaceId, f.request.operation_id);
 
-    if (!row || typeof row.payload !== 'string') throw new Error('Native prepared row is missing');
+    if (!row || !isStringValue(row.payload)) throw new Error('Native prepared row is missing');
     const operation: unknown = JSON.parse(row.payload);
 
     if (!isPlainRecord(operation)) throw new Error('Native prepared operation is not a record');
@@ -376,7 +377,7 @@ test('TaskSource persisted receipt parser rejects detached schema, ordering and 
 
 test('TaskSource prepared join retains exact row bytes through identity, shape and checksum refusals', async () => {
   await withResourceTransitionFixture(({ f, receipt, row }) => {
-    if (typeof row.revision !== 'number' || typeof row.payload !== 'string')
+    if (!isNumberValue(row.revision) || !isStringValue(row.payload))
       throw new Error('Native prepared row types differ');
 
     const cases: readonly [string, JoinedPreparedOperationRow][] = [
@@ -732,7 +733,7 @@ test('TaskSource resource history rolls back with native Ledger and late action 
     ).toThrow('identity differs');
     const preparedRow: unknown = prepared[0];
 
-    if (!isPlainRecord(preparedRow) || typeof preparedRow.payload !== 'string')
+    if (!isPlainRecord(preparedRow) || !isStringValue(preparedRow.payload))
       throw new Error('Native prepared row is missing');
     const operation: unknown = JSON.parse(preparedRow.payload);
 

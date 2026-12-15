@@ -8,6 +8,7 @@ import { isPlainRecord } from '../src/contracts/public-ingress.ts';
 import { productModelSchema } from '../src/config/product-model.ts';
 import { CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH } from '../src/config/project-paths.ts';
 import type { ReclassifyLocalWorkItemRequest, ReparentLocalWorkItemRequest } from '../src/work-items/store.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const entrypoint = path.join(import.meta.dirname, '../bin/vida-agent.ts');
 const bunConfig = path.join(import.meta.dirname, '../bunfig.toml');
@@ -41,7 +42,7 @@ function cli(root: string, args: string[]) {
 function record(result: Record<string, unknown>) {
   const item = result.item;
 
-  if (!isPlainRecord(item) || typeof item.internal_id !== 'string' || typeof item.key !== 'string')
+  if (!isPlainRecord(item) || !isStringValue(item.internal_id) || !isStringValue(item.key))
     throw new Error('Expected a work item in the CLI result.');
 
   return { ...item, key: item.key, internal_id: item.internal_id };

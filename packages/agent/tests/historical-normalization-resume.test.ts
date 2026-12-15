@@ -20,6 +20,7 @@ import { buildObservedResearchResult } from '../src/orchestration/observed-resea
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../src/config/storage-read-admission.ts';
 import { createHistoricalResearchFixture } from './helpers/historical-research-fixture.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type HistoricalFixture = ReturnType<typeof createHistoricalResearchFixture>;
 
@@ -430,12 +431,12 @@ test('historical normalization restores both existing beforeimages after an obse
 
     if (
       summaryValue === null ||
-      typeof summaryValue !== 'object' ||
+      !isObjectValue(summaryValue) ||
       !('recommendation' in summaryValue) ||
       summaryValue.recommendation === null ||
-      typeof summaryValue.recommendation !== 'object' ||
+      !isObjectValue(summaryValue.recommendation) ||
       !('rationale' in summaryValue.recommendation) ||
-      typeof summaryValue.recommendation.rationale !== 'string'
+      !isStringValue(summaryValue.recommendation.rationale)
     )
       throw new Error('historical observation fixture recommendation is malformed');
     summaryValue.recommendation.rationale = 'The second independently verified observation changes this rationale.';

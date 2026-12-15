@@ -39,6 +39,7 @@ import { readPin } from '../bin/bun.ts';
 import { resumeReleasePreparation } from '../bin/release-preparation.ts';
 import { releaseSourceBinding, withReleaseAdmission } from '../bin/local-release-artifacts.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type CIDeliveryRequest = Parameters<typeof normalizeLegacyReleaseDispatchIntent>[0]['request'];
 
@@ -78,7 +79,7 @@ function yamlStringRecord(value: unknown) {
   const result: Record<string, string> = {};
 
   for (const [key, entry] of Object.entries(record)) {
-    if (typeof entry === 'string') result[key] = entry;
+    if (isStringValue(entry)) result[key] = entry;
   }
 
   return result;
@@ -89,7 +90,7 @@ function yamlOptionalString(record: Record<string, unknown>, key: string): strin
 
   if (value === undefined) return undefined;
 
-  if (typeof value !== 'string') throw new Error('workflow YAML shape is invalid');
+  if (!isStringValue(value)) throw new Error('workflow YAML shape is invalid');
 
   return value;
 }

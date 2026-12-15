@@ -217,6 +217,7 @@ import {
 import { closeWorkspaceDatabaseWithAdmission } from '../../src/config/storage-read-admission.ts';
 import * as persistedRows from '../../src/config/host-persisted-row.ts';
 import { configuredTestContext } from '../configured-context.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 const workspace = 'a'.repeat(64);
 const failedFinalHostCaseTimeoutMs = 20_000;
@@ -301,7 +302,7 @@ function isUnknownRecordArray(value: unknown): value is Record<string, unknown>[
 
 function isRecoveryJournalState(value: unknown): value is RecoveryJournalState {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     !Array.isArray(value) &&
     'items' in value &&
@@ -311,7 +312,7 @@ function isRecoveryJournalState(value: unknown): value is RecoveryJournalState {
     Array.isArray(value.completed) &&
     value.completed.every(
       (wave: unknown) =>
-        typeof wave === 'object' &&
+        isObjectValue(wave) &&
         wave !== null &&
         !Array.isArray(wave) &&
         'items' in wave &&
@@ -345,7 +346,7 @@ function invokeUnknownFunction(target: unknown, receiver: unknown, args: readonl
 function readPropertyValue(target: unknown, key: string | symbol, receiver: unknown): unknown {
   let current: unknown = target;
 
-  while (current !== null && (typeof current === 'object' || typeof current === 'function')) {
+  while (current !== null && (isObjectValue(current) || typeof current === 'function')) {
     const descriptor = Object.getOwnPropertyDescriptor(current, key);
 
     if (descriptor !== undefined) {
@@ -373,10 +374,10 @@ function isHostStateRelease(value: unknown): value is HostStateStore['releaseMai
 
 function isLstatResult(value: unknown): value is { nlink: number | bigint } {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'nlink' in value &&
-    (typeof value.nlink === 'number' || typeof value.nlink === 'bigint')
+    (isNumberValue(value.nlink) || typeof value.nlink === 'bigint')
   );
 }
 
@@ -800,7 +801,7 @@ function withTaskSourceProofCorruption(
     taskSourceBefore = readFixtureTaskSourceRows(db),
     ddl = db.query('SELECT name,sql FROM sqlite_master ORDER BY name').all();
 
-  if (typeof original.payload !== 'string' || typeof original.digest !== 'string')
+  if (!isStringValue(original.payload) || !isStringValue(original.digest))
     throw new Error('TaskSource fixture proof lacks canonical payload/digest strings');
   const changed = parseJsonRecord(original.payload);
   mutate?.(changed);
@@ -882,7 +883,7 @@ function withTaskSourceProofCorruption(
 function parseMaintenanceRow(source: string): MaintenanceSqlRow {
   const parsed = parseJsonRecord(source);
 
-  if (typeof parsed.revision !== 'number' || typeof parsed.payload !== 'string' || typeof parsed.digest !== 'string')
+  if (!isNumberValue(parsed.revision) || !isStringValue(parsed.payload) || !isStringValue(parsed.digest))
     throw new Error('expected maintenance row from Bun fixture');
 
   return { revision: parsed.revision, payload: parsed.payload, digest: parsed.digest };
@@ -1368,7 +1369,7 @@ test(
         const firstNoEffect = requiredValue(noEffectAttempts[0], 'first no-effect retry');
         const secondNoEffect = requiredValue(noEffectAttempts[1], 'second no-effect retry');
         const proofPaths = noEffectAttempts.map((attempt) => attempt.reconciliation?.provider_evidence?.path);
-        expect(proofPaths.every((proofPath) => typeof proofPath === 'string')).toBe(true);
+        expect(proofPaths.every((proofPath) => isStringValue(proofPath))).toBe(true);
         expect(new Set(proofPaths).size).toBe(2);
         expect(firstNoEffect.lease.generation).toBe(beforeReplay.ledger.open_generation);
         expect(secondNoEffect.previous_attempt_id).toBe(firstNoEffect.attempt_id);
@@ -1494,7 +1495,7 @@ test(
       ).toBe(noEffectProviderEvidence.sha256);
       const journalItems = [...journal.state.items, ...journal.state.completed.flatMap((wave) => wave.items)];
 
-      if (typeof noEffectDecision.action_id !== 'string')
+      if (!isStringValue(noEffectDecision.action_id))
         throw new Error('No-effect decision action identity is malformed.');
 
       const retriedSibling = requiredValue(
@@ -4165,8 +4166,8 @@ test.each(['direct', 'recovered-unknown'] as const)(
 
       if (
         !isPlainRecord(issuedVersion) ||
-        typeof issuedVersion.revision !== 'number' ||
-        typeof issuedVersion.digest !== 'string'
+        !isNumberValue(issuedVersion.revision) ||
+        !isStringValue(issuedVersion.digest)
       )
         throw new Error('Expected issued TaskSource CAS.');
       let version = { revision: issuedVersion.revision, digest: issuedVersion.digest };
@@ -11900,7 +11901,7 @@ test('Host and readonly inspection share a lazy WorkState schema without caching
     const isWorkStateSchemaModule = (
       value: unknown,
     ): value is typeof import('../../src/contracts/work-state-schema.ts') =>
-      typeof value === 'object' &&
+      isObjectValue(value) &&
       value !== null &&
       'validateWorkState' in value &&
       typeof value.validateWorkState === 'function';
@@ -11919,10 +11920,7 @@ test('Host and readonly inspection share a lazy WorkState schema without caching
     const loadedHostState: unknown = await import(`../../src/host-state.ts?lazy=${randomUUID()}`);
 
     const isHostStateModule = (value: unknown): value is typeof import('../../src/host-state.ts') =>
-      typeof value === 'object' &&
-      value !== null &&
-      'HostStateStore' in value &&
-      typeof value.HostStateStore === 'function';
+      isObjectValue(value) && value !== null && 'HostStateStore' in value && typeof value.HostStateStore === 'function';
 
     if (!isHostStateModule(loadedHostState)) throw new Error('isolated host-state module shape is invalid');
     const fresh = loadedHostState;
@@ -15062,7 +15060,7 @@ afterEach(async () => {
   if (!relative.startsWith('host-state-') || relative.includes(path.sep)) throw new Error('unsafe scratch cleanup');
 
   if (preserveHostFixtureRoot) {
-    const reason = typeof preserveHostFixtureRoot === 'string' ? preserveHostFixtureRoot : 'setup failed';
+    const reason = isStringValue(preserveHostFixtureRoot) ? preserveHostFixtureRoot : 'setup failed';
     preserveHostFixtureRoot = false;
     console.error(`Host fixture ${reason}; scratch root retained: ${root}`);
 
@@ -16106,7 +16104,7 @@ test.each([
       const actual: unknown = invokeUnknownFunction(originalFsExports.lstatSync, originalFsExports, args);
 
       const bigint =
-        args[1] !== undefined && typeof args[1] === 'object' && readPropertyValue(args[1], 'bigint', args[1]) === true;
+        args[1] !== undefined && isObjectValue(args[1]) && readPropertyValue(args[1], 'bigint', args[1]) === true;
 
       if (actual === undefined || args[0] !== target || !bigint) return actual;
       // The opener's two bigint identity observations are the only such reads for
@@ -16129,7 +16127,7 @@ test.each([
       const loadedFreshHostState: unknown = await import(`../../src/host-state.ts?identity=${randomUUID()}`);
 
       const isOpenableHostStateModule = (value: unknown): value is typeof import('../../src/host-state.ts') =>
-        typeof value === 'object' &&
+        isObjectValue(value) &&
         value !== null &&
         'openHostStateDatabase' in value &&
         typeof value.openHostStateDatabase === 'function';
@@ -16185,7 +16183,7 @@ test('HostState database guard distinguishes adjacent synthetic large inode iden
     Object.setPrototypeOf(exact, actual);
 
     const bigint =
-      args[1] !== undefined && typeof args[1] === 'object' && readPropertyValue(args[1], 'bigint', args[1]) === true;
+      args[1] !== undefined && isObjectValue(args[1]) && readPropertyValue(args[1], 'bigint', args[1]) === true;
 
     Reflect.set(exact, 'dev', bigint ? 17n : 17);
     Reflect.set(exact, 'ino', bigint ? inode : Number(inode));
@@ -16248,7 +16246,7 @@ test.each([
       Object.setPrototypeOf(exact, actual);
 
       const bigint =
-        args[1] !== undefined && typeof args[1] === 'object' && readPropertyValue(args[1], 'bigint', args[1]) === true;
+        args[1] !== undefined && isObjectValue(args[1]) && readPropertyValue(args[1], 'bigint', args[1]) === true;
 
       Reflect.set(exact, 'dev', bigint ? 17n : 17);
       Reflect.set(exact, 'ino', bigint ? inode : Number(inode));
@@ -16688,7 +16686,7 @@ test('TaskSource projection repair rolls back native faults and retries only its
   if (performance.now() >= deadline) throw new Error('TaskSource projection denials exhausted the case deadline.');
   const repaired = checked.repairTaskSourceBindingWorkProjection(receipt);
 
-  if (typeof repaired.identity_digest !== 'string' || typeof repaired.rows_digest !== 'string')
+  if (!isStringValue(repaired.identity_digest) || !isStringValue(repaired.rows_digest))
     throw new Error('Expected projection repair identity and rows digests.');
   expect(repaired).toMatchObject({
     schema: 'TaskSourceBindingWorkProjectionRepair/v1',
@@ -23236,7 +23234,7 @@ async function clearContextFor(workId: string) {
   const closeout = await executeDocumentationClearOperation(input, 'closeout');
   const record = parseJsonRecord(await readFile(path.join(root, closeout.path), 'utf8'));
 
-  if (typeof record.clear_id !== 'string') throw new Error('documentation CLEAR record has no clear_id');
+  if (!isStringValue(record.clear_id)) throw new Error('documentation CLEAR record has no clear_id');
 
   return { context, closeout: { ...closeout, clear_id: record.clear_id } };
 }

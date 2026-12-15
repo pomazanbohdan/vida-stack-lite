@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spyOn, test } from 'bun:test';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { randomUUID } from 'node:crypto';
+import { isBooleanValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 function isAjvCompile(value: unknown): value is Ajv2020['compile'] {
   return typeof value === 'function';
@@ -14,7 +15,7 @@ function isUnknownFunction(value: unknown): value is (this: unknown, ...args: un
 function readPropertyValue(target: unknown, key: string | symbol, receiver: unknown): unknown {
   let current: unknown = target;
 
-  while (current !== null && (typeof current === 'object' || typeof current === 'function')) {
+  while (current !== null && (isObjectValue(current) || typeof current === 'function')) {
     const descriptor = Object.getOwnPropertyDescriptor(current, key);
 
     if (descriptor !== undefined) {
@@ -36,7 +37,7 @@ type PublicIngressModule = typeof import('../src/contracts/public-ingress.ts');
 
 function isPublicIngressModule(value: unknown): value is PublicIngressModule {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'validateAuthorizationRequest' in value &&
     typeof value.validateAuthorizationRequest === 'function' &&
@@ -79,10 +80,10 @@ test('public ingress retains diagnostic fallbacks after a real Ajv rejection', a
         const compiled: unknown = rawTarget.call(receiver, ...args);
 
         if (
-          typeof schema !== 'object' ||
+          !isObjectValue(schema) ||
           schema === null ||
           !('$id' in schema) ||
-          typeof schema.$id !== 'string' ||
+          !isStringValue(schema.$id) ||
           !formatterSchemaIds.has(schema.$id)
         )
           return compiled;
@@ -99,7 +100,7 @@ test('public ingress retains diagnostic fallbacks after a real Ajv rejection', a
             if (!isUnknownFunction(rawValidator)) throw new Error('Ajv validator target is unavailable');
             const valid: unknown = rawValidator.call(validatorReceiver, ...validatorArgs);
 
-            if (typeof valid !== 'boolean') throw new Error('Expected synchronous schema validation');
+            if (!isBooleanValue(valid)) throw new Error('Expected synchronous schema validation');
             rejected = valid === false;
 
             if (rejected) {

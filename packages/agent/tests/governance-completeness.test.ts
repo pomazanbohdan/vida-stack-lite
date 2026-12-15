@@ -43,6 +43,7 @@ import { nativeNoFollowAvailable } from '../src/config/host-capability.ts';
 import { expectAsyncReturned, expectRejection, expectReturned } from './helpers/expect-rejection.ts';
 import { callWithUntrustedArguments } from './helpers/untrusted-call.ts';
 import * as repositoryAccess from '../src/config/safe-repository-access.ts';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 const originalRepositoryAccess = Object.freeze({ ...repositoryAccess });
 const repositoryRoot = await createInitializedRepositoryRoot();
@@ -1066,7 +1067,7 @@ describe('governed write completeness', () => {
       for (const [label, envelopeOverrides] of cases) {
         const fixture = evidence();
         const guard = createTestGovernanceGuard(bindings(fixture));
-        const input = label === null || typeof label === 'object' ? label : wrapped(fixture, envelopeOverrides);
+        const input = label === null || isObjectValue(label) ? label : wrapped(fixture, envelopeOverrides);
         await expectGovernanceDenied(runGovernedWrite(guard, input));
       }
 
@@ -1175,7 +1176,7 @@ describe('governed write completeness', () => {
         const emittedAppliedBytes = readFileSync(invalidDigestTerminalPath, 'utf8');
         const emittedApplied: unknown = JSON.parse(emittedAppliedBytes);
 
-        if (typeof emittedApplied !== 'object' || emittedApplied === null || Array.isArray(emittedApplied))
+        if (!isObjectValue(emittedApplied) || emittedApplied === null || Array.isArray(emittedApplied))
           throw new Error('The emitted terminal must be a record.');
         expect(emittedApplied).toMatchObject({
           operation_key: invalidDigestFixture.operationHash,
@@ -1289,7 +1290,7 @@ describe('governed write completeness', () => {
             const value: unknown = JSON.parse(readFileSync(path.join(temporaryRoot, name), 'utf8'));
 
             return (
-              typeof value === 'object' &&
+              isObjectValue(value) &&
               value !== null &&
               'operation_key' in value &&
               value.operation_key === fixture.operationHash

@@ -24,6 +24,7 @@ import {
   runTaskSynthesisPublicActions,
 } from './helpers/public-prewriter-fixture.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type PublicFailure = { readonly status: string; readonly message: string };
 
@@ -64,7 +65,7 @@ function requireUnknownArray(value: unknown, label: string): unknown[] {
 }
 
 function requireString(value: unknown, label: string): string {
-  if (typeof value !== 'string') throw new Error(`${label} must be a string`);
+  if (!isStringValue(value)) throw new Error(`${label} must be a string`);
 
   return value;
 }
@@ -73,7 +74,7 @@ function requireStringArray(value: unknown, label: string): string[] {
   const values = requireUnknownArray(value, label);
 
   return values.map((entry, index) => {
-    if (typeof entry !== 'string') throw new Error(`${label} item ${index} must be a string`);
+    if (!isStringValue(entry)) throw new Error(`${label} item ${index} must be a string`);
 
     return entry;
   });
@@ -525,7 +526,7 @@ test('audit core preserves risk and labels through resumed prewriter and admits 
     const revision = version.revision;
     const digest = requireString(version.digest, 'state version digest');
 
-    if (typeof revision !== 'number') throw new Error('state version revision must be a number');
+    if (!isNumberValue(revision)) throw new Error('state version revision must be a number');
 
     const stale = parseInvocation(
       invoke('run.ts', [
@@ -848,7 +849,7 @@ test('committed prewriter report returns persisted state when attached preparati
       return request.role === 'source-planner';
     });
 
-    if (!plannerEntry || typeof plannerEntry.issue_id !== 'string')
+    if (!plannerEntry || !isStringValue(plannerEntry.issue_id))
       throw new Error('configured source planner issuance is missing');
     const plannerRequest = parseSessionBridgeRequest(plannerEntry.request);
 

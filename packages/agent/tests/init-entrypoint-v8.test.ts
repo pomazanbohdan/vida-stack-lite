@@ -24,6 +24,7 @@ import { expectReturned, expectRejection, rejectionReason } from './helpers/expe
 import { loadRuntimeConfig } from '../src/config/runtime-config.js';
 import * as safeRepositoryAccess from '../src/config/safe-repository-access.js';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type InitMainOptions = NonNullable<Parameters<typeof main>[0]>;
 
@@ -295,7 +296,7 @@ test.each([
       } else if (variant === 'receipt-time') {
         const value = fixtureRecord(JSON.parse(readFileSync(receipt, 'utf8')));
 
-        if (typeof value.created_at !== 'string') throw new Error('Fixture creation time absent');
+        if (!isStringValue(value.created_at)) throw new Error('Fixture creation time absent');
         value.created_at = new Date(Date.parse(value.created_at) + 1).toISOString();
         writeFileSync(receipt, JSON.stringify(value));
         message = 'Canonical receipt belongs to a different initialization operation';

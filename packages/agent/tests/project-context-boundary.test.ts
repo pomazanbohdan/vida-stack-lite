@@ -46,6 +46,7 @@ import { writeLegacyConfigurationFixture } from './helpers/legacy-configuration-
 import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
 
@@ -792,11 +793,11 @@ describe('project context path boundary', () => {
     expect(
       secondBinding.path_bindings.paths.every(
         (entry) =>
-          typeof entry.kind === 'string' &&
-          typeof entry.relative === 'string' &&
-          typeof entry.resolved === 'string' &&
-          typeof entry.source === 'string' &&
-          typeof entry.source_pointer === 'string',
+          isStringValue(entry.kind) &&
+          isStringValue(entry.relative) &&
+          isStringValue(entry.resolved) &&
+          isStringValue(entry.source) &&
+          isStringValue(entry.source_pointer),
       ),
     ).toBe(true);
 

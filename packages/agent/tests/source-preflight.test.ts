@@ -23,6 +23,7 @@ import {
 } from '../src/orchestration/final-assurance.ts';
 import { configuredTestContext } from './configured-context.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type MutablePreflightInput = { -readonly [K in keyof SourceWritePreflightInput]: SourceWritePreflightInput[K] };
 
@@ -1049,7 +1050,7 @@ test('high-risk preflight accepts only the configured prewriter reviewer observa
     const evidenceRefs = observations.map((item) => {
       const evidenceRef: unknown = item.evidence_ref;
 
-      if (typeof evidenceRef !== 'string') throw new Error('Preparation evidence reference must be a string.');
+      if (!isStringValue(evidenceRef)) throw new Error('Preparation evidence reference must be a string.');
 
       return evidenceRef;
     });

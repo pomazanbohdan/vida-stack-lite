@@ -17,6 +17,7 @@ import { test } from 'bun:test';
 import { expectReturned } from './helpers/expect-rejection.ts';
 import { isUnknownSynchronousChild } from './helpers/synchronous-child-outcome.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 // TEST SETUP ONLY: preserve fixture/cache outputs. No install, Runtime acceptance,
 // native action or measured speed improvement is asserted by these regressions.
@@ -50,17 +51,17 @@ function isUnknownObject(value: unknown): value is object {
 }
 
 function ownStringProperty(value: unknown, key: string): string | undefined {
-  if (typeof value !== 'object' || value === null) return undefined;
+  if (!isObjectValue(value) || value === null) return undefined;
 
   const descriptor = Object.getOwnPropertyDescriptor(value, key);
   const propertyValue: unknown = descriptor === undefined ? undefined : descriptor.value;
 
-  return typeof propertyValue === 'string' ? propertyValue : undefined;
+  return isStringValue(propertyValue) ? propertyValue : undefined;
 }
 
 function isBunCacheApi(value: unknown): value is BunCacheApi {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'pinnedEnvironment' in value &&
     typeof value.pinnedEnvironment === 'function' &&
@@ -109,7 +110,7 @@ interface RunHelpProjection {
 
 function isRunHelp(value: unknown): value is RunHelpProjection {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     !Array.isArray(value) &&
     'schema' in value &&
@@ -120,7 +121,7 @@ function isRunHelp(value: unknown): value is RunHelpProjection {
 
 function isRunFailureProjection(value: unknown): value is RunFailureProjection {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     !Array.isArray(value) &&
     'schema' in value &&
@@ -386,7 +387,7 @@ function capturedChild(label: string, args: string[], options: SpawnSyncOptionsW
           : {
               name: child.error.name,
               message: child.error.message,
-              code: 'code' in child.error && typeof child.error.code === 'string' ? child.error.code : null,
+              code: 'code' in child.error && isStringValue(child.error.code) ? child.error.code : null,
             },
       capture_complete:
         Buffer.isBuffer(child.stdout) && Buffer.isBuffer(child.stderr) && !isUnknownSynchronousChild(child),
@@ -460,7 +461,7 @@ test('actual direct Bun entrypoint terminates with strict public JSON when requi
   assert.equal(result.signal, null);
   assert.equal(result.status, 1);
   assert.equal(result.stdout, '');
-  assert.ok(typeof result.stderr === 'string');
+  assert.ok(isStringValue(result.stderr));
   assert.ok(result.stderr.endsWith('\n'), 'completed CLI failure must include its full newline-terminated output');
   const failure: unknown = JSON.parse(result.stderr.slice(0, -1));
 
@@ -488,7 +489,7 @@ test('actual direct run help completes from its metadata-only closure', () => {
   assert.equal(result.signal, null);
   assert.equal(result.status, 0);
   assert.equal(result.stderr, '');
-  assert.ok(typeof result.stdout === 'string');
+  assert.ok(isStringValue(result.stdout));
   assert.ok(result.stdout.endsWith('\n'), 'completed help must include its full newline-terminated output');
   const help: unknown = JSON.parse(result.stdout.slice(0, -1));
   assert.ok(isRunHelp(help), 'run help must be a typed public metadata record');
@@ -526,7 +527,7 @@ test('actual Bun wrapper routes embedded markers to the selected root and cache 
   assert.equal(result.signal, null);
   assert.equal(result.status, 0);
   assert.equal(result.stderr, '');
-  assert.ok(typeof result.stdout === 'string');
+  assert.ok(isStringValue(result.stdout));
   assert.ok(result.stdout.endsWith('\n'), 'embedded child must complete its JSON output line');
   const child: unknown = JSON.parse(result.stdout.slice(0, -1));
   assert.ok(isRecord(child));
@@ -562,7 +563,7 @@ console.log(JSON.stringify({status:'pass',run_export:typeof run==='function',cac
   assert.equal(result.signal, null);
   assert.equal(result.status, 0);
   assert.equal(result.stderr, '');
-  assert.ok(typeof result.stdout === 'string');
+  assert.ok(isStringValue(result.stdout));
   assert.ok(result.stdout.endsWith('\n'), 'successful child must complete its single JSON output line');
   const payload: unknown = JSON.parse(result.stdout.slice(0, -1));
   assert.deepEqual(payload, { status: 'pass', run_export: true, cache_unchanged: true });

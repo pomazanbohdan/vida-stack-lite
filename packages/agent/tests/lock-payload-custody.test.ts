@@ -2,6 +2,7 @@ import { afterAll, expect, mock, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const isolated = process.env.LOCK_PAYLOAD_CUSTODY_ISOLATED === '1';
@@ -89,7 +90,7 @@ if (!isolated && !underStryker) {
   let postDeleteFsyncCount = 0;
 
   function isWatchedReclaimGuardDirectory(directory: string | Buffer | URL): boolean {
-    if (!watchedReclaimGuardPath || typeof directory !== 'string') return false;
+    if (!watchedReclaimGuardPath || !isStringValue(directory)) return false;
 
     if (path.basename(directory) !== path.basename(watchedReclaimGuardPath)) return false;
     const parent = path.dirname(directory);
@@ -104,7 +105,7 @@ if (!isolated && !underStryker) {
   }
 
   function observeQuarantineRemoval(removedPath: string | Buffer | URL): void {
-    if (!postDeleteFsyncRoot || !postDeleteFsyncQuarantine || typeof removedPath !== 'string') return;
+    if (!postDeleteFsyncRoot || !postDeleteFsyncQuarantine || !isStringValue(removedPath)) return;
     let parentPath = path.dirname(removedPath);
 
     try {
@@ -152,7 +153,7 @@ if (!isolated && !underStryker) {
       if (
         cas &&
         payloadRootPath &&
-        typeof flags === 'number' &&
+        isNumberValue(flags) &&
         (flags & actualFs.constants.O_CREAT) !== 0 &&
         (flags & actualFs.constants.O_EXCL) !== 0 &&
         path.basename(descriptorPath) === 'owner.json' &&
@@ -173,12 +174,12 @@ if (!isolated && !underStryker) {
       if (
         cas &&
         payloadRootPath &&
-        typeof flags === 'number' &&
+        isNumberValue(flags) &&
         (flags & actualFs.constants.O_CREAT) !== 0 &&
         (flags & actualFs.constants.O_EXCL) !== 0 &&
         path.dirname(descriptorPath) === payloadRootPath
       ) {
-        const parentMatch = typeof file === 'string' ? /^\/proc\/self\/fd\/(\d+)\//.exec(file) : null;
+        const parentMatch = isStringValue(file) ? /^\/proc\/self\/fd\/(\d+)\//.exec(file) : null;
 
         if (!parentMatch) throw new Error('CAS O_EXCL lock create did not expose its descriptor-relative parent');
         const parentFd = Number(parentMatch[1]);
@@ -354,7 +355,7 @@ if (!isolated && !underStryker) {
     }
 
     const descriptorErrorCode =
-      typeof descriptorError === 'object' && descriptorError !== null && 'code' in descriptorError
+      isObjectValue(descriptorError) && descriptorError !== null && 'code' in descriptorError
         ? descriptorError.code
         : undefined;
 
@@ -374,7 +375,7 @@ if (!isolated && !underStryker) {
     try {
       actualPath = readlinkSync(`/proc/self/fd/${fd}`);
     } catch (error) {
-      const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+      const code = isObjectValue(error) && error !== null && 'code' in error ? error.code : undefined;
 
       if (code === 'EBADF' || code === 'ENOENT') return;
       throw error;
@@ -475,7 +476,7 @@ if (!isolated && !underStryker) {
     expect(descriptorError).toBeDefined();
 
     const descriptorErrorCode =
-      typeof descriptorError === 'object' && descriptorError !== null && 'code' in descriptorError
+      isObjectValue(descriptorError) && descriptorError !== null && 'code' in descriptorError
         ? descriptorError.code
         : undefined;
 

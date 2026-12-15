@@ -8,6 +8,7 @@ import {
   trustedTaskSourcePolicyDecision as allowedPolicyDecision,
 } from '../helpers/task-source-host-fixture.ts';
 import { isRecord } from '../../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 function deferred<T>() {
   let resolve: (value: T) => void = () => {
@@ -40,7 +41,7 @@ function requireActionResult(value: Readonly<Record<string, unknown>>): asserts 
 function isStringMatrix(value: unknown): value is readonly (readonly string[])[] {
   return (
     Array.isArray(value) &&
-    value.every((row: unknown) => Array.isArray(row) && row.every((item: unknown) => typeof item === 'string'))
+    value.every((row: unknown) => Array.isArray(row) && row.every((item: unknown) => isStringValue(item)))
   );
 }
 

@@ -52,6 +52,7 @@ import { coordinationLedgerJson, coordinationLedgerDigest } from '../src/contrac
 import { createHistoricalResearchFixture } from './helpers/historical-research-fixture.ts';
 import { writeFailedFinalPreparationInputs } from './helpers/failed-final-correction-fixture.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
 
@@ -87,7 +88,7 @@ interface RetiredTurnArtifact extends JsonRecord {
 }
 
 function isJournalVersion(value: unknown): value is { readonly revision: number; readonly digest: string } {
-  return isRecord(value) && typeof value.revision === 'number' && typeof value.digest === 'string';
+  return isRecord(value) && isNumberValue(value.revision) && isStringValue(value.digest);
 }
 
 function isNativeBindingGetter(value: unknown): value is () => Record<string, unknown> {
@@ -507,7 +508,7 @@ function copiedRun(args: string[]): JsonRecord {
   if (!isRecord(result.payload)) throw new Error('Contained run payload is not a JSON object.');
 
   if (result.status !== 0)
-    throw new Error(typeof result.payload.message === 'string' ? result.payload.message : 'Contained run failed.');
+    throw new Error(isStringValue(result.payload.message) ? result.payload.message : 'Contained run failed.');
 
   return result.payload;
 }
@@ -4355,9 +4356,7 @@ test(
 
       const authority: unknown = JSON.parse(authorityBytes);
       expect(
-        typeof authority === 'object' && authority !== null && 'allowed_paths' in authority
-          ? authority.allowed_paths
-          : null,
+        isObjectValue(authority) && authority !== null && 'allowed_paths' in authority ? authority.allowed_paths : null,
       ).toEqual(['AGENT.sidecar.md']);
 
       // Exact retry: full scope differs from the affected grant and denies.
@@ -5561,9 +5560,7 @@ test(
         );
 
       expect(
-        typeof authority === 'object' && authority !== null && 'allowed_paths' in authority
-          ? authority.allowed_paths
-          : null,
+        isObjectValue(authority) && authority !== null && 'allowed_paths' in authority ? authority.allowed_paths : null,
       ).toEqual(['AGENT.sidecar.md']);
 
       // Exact retry: affected subset returns the same execution; full set denies.

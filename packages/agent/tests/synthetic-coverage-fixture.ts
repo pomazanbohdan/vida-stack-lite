@@ -18,6 +18,7 @@ import {
 } from '../tooling/bun-coverage-evidence.ts';
 import { planCoverageShards } from '../tooling/coverage-shard-plan.ts';
 import { coverageAssignmentPlanSha256, coverageOutputPathsSha256 } from '../tooling/coverage-shard-evidence.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type InstrumentedFile = ReturnType<typeof instrumentSource>['fileCoverage'];
 
@@ -339,7 +340,7 @@ export async function createSyntheticCoverageFixture(
       const childPid = child.pid;
       const shardId = child.shard_id;
 
-      if (typeof childPid !== 'number' || !Number.isSafeInteger(childPid) || typeof shardId !== 'string')
+      if (!isNumberValue(childPid) || !Number.isSafeInteger(childPid) || !isStringValue(shardId))
         throw new Error('Synthetic coverage process identity is malformed.');
       const nonce = randomUUID();
       const receiptName = `${runId}.${shardId}.${childPid}.${nonce}.json`;

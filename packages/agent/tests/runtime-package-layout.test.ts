@@ -8,10 +8,11 @@ import { fileURLToPath } from 'node:url';
 import * as runtimeConfig from '../src/config/runtime-config.js';
 import * as safeRepositoryAccess from '../src/config/safe-repository-access.js';
 import * as runtimeInventory from '../tooling/maintained-source-inventory.ts';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 function hasRuntimePackageCodePaths(value: unknown): value is typeof runtimeConfig {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'runtimePackageCodePaths' in value &&
     typeof value.runtimePackageCodePaths === 'function'

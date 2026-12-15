@@ -6,6 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import type { BigIntStats, Mode, OpenMode, PathLike, Stats } from 'node:fs';
 import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type SafeAccessSimulationModule = Pick<
   typeof import('../src/config/safe-repository-access.ts'),
@@ -42,7 +43,7 @@ function isUnknownFunction(value: unknown): value is (this: unknown, ...args: un
 }
 
 function readTargetProperty(target: unknown, property: string | symbol, receiver: unknown): unknown {
-  if (target === null || (typeof target !== 'object' && typeof target !== 'function')) return undefined;
+  if (target === null || (!isObjectValue(target) && typeof target !== 'function')) return undefined;
 
   let current: object | null = target;
 
@@ -60,7 +61,7 @@ function readTargetProperty(target: unknown, property: string | symbol, receiver
 
     const prototype: unknown = Object.getPrototypeOf(current);
 
-    if (prototype === null || (typeof prototype !== 'object' && typeof prototype !== 'function')) return undefined;
+    if (prototype === null || (!isObjectValue(prototype) && typeof prototype !== 'function')) return undefined;
     current = prototype;
   }
 
@@ -68,21 +69,21 @@ function readTargetProperty(target: unknown, property: string | symbol, receiver
 }
 
 function errorCode(error: unknown): string | undefined {
-  if (typeof error !== 'object' || error === null || !('code' in error)) return undefined;
+  if (!isObjectValue(error) || error === null || !('code' in error)) return undefined;
 
-  return typeof error.code === 'string' ? error.code : undefined;
+  return isStringValue(error.code) ? error.code : undefined;
 }
 
 function isSafeAccessSimulationModule(value: unknown): value is SafeAccessSimulationModule {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'requireSafeRepositoryAccess' in value &&
     typeof value.requireSafeRepositoryAccess === 'function' &&
     'detectSafeRepositoryAccess' in value &&
     typeof value.detectSafeRepositoryAccess === 'function' &&
     'safeRepositoryProviderAvailable' in value &&
-    typeof value.safeRepositoryProviderAvailable === 'boolean' &&
+    isBooleanValue(value.safeRepositoryProviderAvailable) &&
     'SafeRepositoryLockContentionError' in value &&
     typeof value.SafeRepositoryLockContentionError === 'function'
   );
@@ -92,7 +93,7 @@ function readObservation(text: string): ReaderObservation {
   const parsed: unknown = JSON.parse(text);
 
   if (
-    typeof parsed !== 'object' ||
+    !isObjectValue(parsed) ||
     parsed === null ||
     !('missing' in parsed) ||
     !('partial' in parsed) ||
@@ -105,19 +106,12 @@ function readObservation(text: string): ReaderObservation {
   const { missing, partial, old, next } = parsed;
 
   if (
-    ![missing, partial, old, next].every(
-      (value) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0,
-    )
+    ![missing, partial, old, next].every((value) => isNumberValue(value) && Number.isSafeInteger(value) && value >= 0)
   ) {
     throw new Error('reader returned an invalid observation');
   }
 
-  if (
-    typeof missing !== 'number' ||
-    typeof partial !== 'number' ||
-    typeof old !== 'number' ||
-    typeof next !== 'number'
-  ) {
+  if (!isNumberValue(missing) || !isNumberValue(partial) || !isNumberValue(old) || !isNumberValue(next)) {
     throw new Error('reader returned an invalid observation');
   }
 
@@ -198,7 +192,7 @@ if (!isolated && !underStryker) {
   let publicationPauseBeforeCopyMs = 0;
 
   function translatedPath(value: PathLike): PathLike {
-    if (typeof value !== 'string') return value;
+    if (!isStringValue(value)) return value;
     const match = /^\/proc\/self\/fd\/(\d+)(?:\/(.*))?$/.exec(value);
 
     if (!match) return value;
@@ -211,16 +205,16 @@ if (!isolated && !underStryker) {
   }
 
   function trackedOpen(file: PathLike, flags: OpenMode, mode?: Mode | null): number {
-    const cleanFlags = typeof flags === 'number' ? flags & ~simulatedNoFollow & ~simulatedDirectory : flags;
+    const cleanFlags = isNumberValue(flags) ? flags & ~simulatedNoFollow & ~simulatedDirectory : flags;
     const resolved = translatedPath(file);
 
-    if (typeof resolved === 'string' && path.basename(resolved).endsWith('.cas.lock')) casLockOpenCount += 1;
+    if (isStringValue(resolved) && path.basename(resolved).endsWith('.cas.lock')) casLockOpenCount += 1;
 
     if (
       removeRaceActive &&
       !removeRaceAttempted &&
       removeRaceAccess &&
-      typeof resolved === 'string' &&
+      isStringValue(resolved) &&
       path.basename(resolved) === 'race.txt'
     ) {
       removeRaceAttempted = true;
@@ -241,7 +235,7 @@ if (!isolated && !underStryker) {
     fdPaths.set(fd, path.resolve(String(resolved)));
     fdAccess.set(fd, cleanFlags);
 
-    if (typeof cleanFlags === 'number' && cleanFlags & realFs.constants.O_CREAT && cleanFlags & realFs.constants.O_RDWR)
+    if (isNumberValue(cleanFlags) && cleanFlags & realFs.constants.O_CREAT && cleanFlags & realFs.constants.O_RDWR)
       copyDescriptors.add(fd);
 
     return fd;
@@ -284,7 +278,7 @@ if (!isolated && !underStryker) {
 
     if (
       originalPlatform === 'win32' &&
-      typeof flags === 'number' &&
+      isNumberValue(flags) &&
       (flags & (realFs.constants.O_WRONLY | realFs.constants.O_RDWR)) === 0
     ) {
       const original = realFs.fstatSync(fd);
@@ -410,7 +404,7 @@ if (!isolated && !underStryker) {
           throw Object.assign(new Error('simulated copy write failure'), { code: 'EIO' });
         }
 
-        if (shortCopyWrites && typeof length === 'number') length = Math.min(length, 2);
+        if (shortCopyWrites && isNumberValue(length)) length = Math.min(length, 2);
       }
 
       return realFs.writeSync(fd, buffer, offset, length, position);
@@ -418,7 +412,7 @@ if (!isolated && !underStryker) {
     fsyncSync: simulatedFsync,
     existsSync(value: PathLike): boolean {
       if (value === '/proc/self/fd') return true;
-      const processMatch = typeof value === 'string' && /^\/proc\/(\d+)$/.exec(value);
+      const processMatch = isStringValue(value) && /^\/proc\/(\d+)$/.exec(value);
 
       if (processMatch) return Number(processMatch[1]) === process.pid;
 
@@ -427,7 +421,7 @@ if (!isolated && !underStryker) {
     realpathSync(value: PathLike): string {
       const resolved = realFs.realpathSync(translatedPath(value));
 
-      if (typeof value === 'string' && value.startsWith('/proc/self/fd/') && rootIdentityMismatchRemaining > 0) {
+      if (isStringValue(value) && value.startsWith('/proc/self/fd/') && rootIdentityMismatchRemaining > 0) {
         rootIdentityMismatchRemaining -= 1;
 
         return resolved + '.changed';
@@ -632,15 +626,15 @@ if (!isolated && !underStryker) {
   const processReport: unknown = process.report?.getReport?.();
 
   const reportHeader: unknown =
-    typeof processReport === 'object' && processReport !== null && 'header' in processReport
+    isObjectValue(processReport) && processReport !== null && 'header' in processReport
       ? processReport.header
       : undefined;
 
   const glibcVersionRuntime =
-    typeof reportHeader === 'object' &&
+    isObjectValue(reportHeader) &&
     reportHeader !== null &&
     'glibcVersionRuntime' in reportHeader &&
-    typeof reportHeader.glibcVersionRuntime === 'string';
+    isStringValue(reportHeader.glibcVersionRuntime);
 
   const nativeLibc = glibcVersionRuntime ? 'gnu' : 'musl';
 
@@ -1173,7 +1167,7 @@ if (!isolated && !underStryker) {
       expect(errorMessage(failure)).toContain('destination identity was not verified');
 
       const failureCause: unknown =
-        failure !== null && typeof failure === 'object' && 'cause' in failure ? failure.cause : undefined;
+        failure !== null && isObjectValue(failure) && 'cause' in failure ? failure.cause : undefined;
 
       expect(errorCode(failureCause)).toBe('EIO');
       expect(realFs.existsSync(path.join(repositoryRoot, 'move/source.bin'))).toBe(false);

@@ -92,6 +92,7 @@ import type { CompletedSourceReportRecoveryVerifyCurrent } from '../src/orchestr
 
 import type { SessionBridgeObservation } from '../src/orchestration/mastra-session-bridge.ts';
 import type { MastraSessionLedger as MastraSessionLedgerType } from '../src/orchestration/persistent-session-handoff.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
 
@@ -219,7 +220,7 @@ async function withInitialWork<T>(callback: (fixture: InitialWorkFixture) => T |
       } catch (error) {
         const outputFile = process.env.VIDA_INITIAL_SOURCE_ENGINE_DIAGNOSTIC_FILE;
 
-        if (typeof outputFile === 'string' && outputFile.length > 0 && f.originalEngine) {
+        if (isStringValue(outputFile) && outputFile.length > 0 && f.originalEngine) {
           try {
             captureInitialSourceEngineDiagnostic({
               repositoryRoot: f.root,
@@ -340,7 +341,7 @@ function requireRecord(value: unknown, label: string) {
 }
 
 function requireString(value: unknown, label: string) {
-  if (typeof value !== 'string') throw new Error(label + ' must be a string');
+  if (!isStringValue(value)) throw new Error(label + ' must be a string');
 
   return value;
 }
@@ -349,10 +350,10 @@ function requireStateVersion(value: unknown, label: string) {
   const version = requireRecord(value, label);
 
   if (
-    typeof version.revision !== 'number' ||
+    !isNumberValue(version.revision) ||
     !Number.isSafeInteger(version.revision) ||
     version.revision < 1 ||
-    typeof version.digest !== 'string' ||
+    !isStringValue(version.digest) ||
     !/^[a-f0-9]{64}$/.test(version.digest)
   )
     throw new Error(label + ' is not a valid state version');
@@ -2617,7 +2618,7 @@ registerFixtureTest(
               input.config_digest = '0'.repeat(64);
               const alteredJson = JSON.stringify(altered);
 
-              if (typeof alteredJson !== 'string')
+              if (!isStringValue(alteredJson))
                 throw new Error('Initial Source altered engine snapshot is not serializable');
               snapshotMayBeChanged = true;
               engineDb

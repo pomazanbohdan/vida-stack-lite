@@ -15,6 +15,7 @@ import {
   verifyCommittedParentPolicyProof,
 } from '../src/documentation/transition-proof.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const schemaIds = {
   scope: 'https://vida-agent.invalid/schemas/implementation-scope.v1.schema.json',
@@ -28,7 +29,7 @@ type TransitionProofModule = typeof import('../src/documentation/transition-proo
 
 function isTransitionProofModule(value: unknown): value is TransitionProofModule {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'parseForwardPolicyIdentity' in value &&
     typeof value.parseForwardPolicyIdentity === 'function' &&
@@ -47,7 +48,7 @@ type ClearCheckpointValidatorModule = {
 
 function isClearCheckpointValidatorModule(value: unknown): value is ClearCheckpointValidatorModule {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'validateDocumentationClearCheckpointSchema' in value &&
     typeof value.validateDocumentationClearCheckpointSchema === 'function'
@@ -134,9 +135,9 @@ function forwardCheckpointFixture() {
 }
 
 function schemaId(schema: unknown): string | undefined {
-  const id = typeof schema === 'object' && schema !== null && '$id' in schema ? schema.$id : undefined;
+  const id = isObjectValue(schema) && schema !== null && '$id' in schema ? schema.$id : undefined;
 
-  return typeof id === 'string' && Object.values(schemaIds).some((expected) => expected === id) ? id : undefined;
+  return isStringValue(id) && Object.values(schemaIds).some((expected) => expected === id) ? id : undefined;
 }
 
 async function expectAsyncReturned<T>(operation: () => Promise<T>): Promise<T> {
@@ -404,7 +405,7 @@ test('committed parent policy proof accepts persisted checkpoint and event bindi
     expect(expectReturned(() => verifyCommittedParentPolicyProof(proof))).toBe(baseline.policy_path);
     const documentEvent: unknown = JSON.parse(proof.documentEventBytes.toString('utf8'));
 
-    if (documentEvent === null || typeof documentEvent !== 'object' || Array.isArray(documentEvent))
+    if (documentEvent === null || !isObjectValue(documentEvent) || Array.isArray(documentEvent))
       throw new Error('Expected a persisted document event object.');
     expect(() =>
       verifyCommittedParentPolicyProof({

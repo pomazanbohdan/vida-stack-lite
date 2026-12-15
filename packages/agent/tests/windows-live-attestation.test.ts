@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fsSafePackageManifest } from '../src/config/fs-safe-attestation.js';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 // Capture concrete functions before mock.module can rebind node:fs exports.
 const realFs = { ...fs };
@@ -21,7 +22,7 @@ function isUnknownFunction(value: unknown): value is (this: unknown, ...args: un
 function readPropertyValue(target: unknown, key: string | symbol, receiver: unknown): unknown {
   let current: unknown = target;
 
-  while (current !== null && (typeof current === 'object' || typeof current === 'function')) {
+  while (current !== null && (isObjectValue(current) || typeof current === 'function')) {
     const descriptor = Object.getOwnPropertyDescriptor(current, key);
 
     if (descriptor !== undefined) {
@@ -105,7 +106,7 @@ type NativeModule = { getNativeBinding: () => NativeBinding | undefined };
 
 function isBinding(value: unknown): value is NativeBinding {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'openBeneath' in value &&
     typeof value.openBeneath === 'function' &&
@@ -124,7 +125,7 @@ function isBinding(value: unknown): value is NativeBinding {
 
 function isNativeModule(value: unknown): value is NativeModule {
   if (
-    typeof value !== 'object' ||
+    !isObjectValue(value) ||
     value === null ||
     !('getNativeBinding' in value) ||
     typeof value.getNativeBinding !== 'function'
@@ -519,7 +520,7 @@ function instrumentAttestation(
   let injected = false;
 
   const isBigStats = (value: unknown): value is BigIntStats =>
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'dev' in value &&
     typeof value.dev === 'bigint' &&
@@ -549,7 +550,7 @@ function instrumentAttestation(
 
       if (
         isBigStats(value) &&
-        typeof args[0] === 'number' &&
+        isNumberValue(args[0]) &&
         directories.some((directory) => directory.dev === value.dev && directory.ino === value.ino)
       ) {
         directoryFds.add(args[0]);
@@ -557,7 +558,7 @@ function instrumentAttestation(
         if (fault === 'parent-identity' && directories[1]?.ino === value.ino) return modify(value, 'ino');
       }
 
-      if (!isBigStats(value) || value.dev !== leaf.dev || value.ino !== leaf.ino || typeof args[0] !== 'number')
+      if (!isBigStats(value) || value.dev !== leaf.dev || value.ino !== leaf.ino || !isNumberValue(args[0]))
         return value;
       leafFd = args[0];
       leafStats++;
@@ -582,7 +583,7 @@ function instrumentAttestation(
     apply(target, receiver, args: unknown[]): unknown {
       const value: unknown = invokeUnknownFunction(target, receiver, args);
 
-      if (leafFd === undefined || !isBigStats(value) || typeof args[0] !== 'string') return value;
+      if (leafFd === undefined || !isBigStats(value) || !isStringValue(args[0])) return value;
 
       if (fault === 'root-identity' && path.resolve(args[0]) === packageRoot) return modify(value, 'ino');
 
@@ -615,10 +616,10 @@ function instrumentAttestation(
         if (
           fault === 'bytes' &&
           !injected &&
-          typeof result === 'number' &&
+          isNumberValue(result) &&
           result > 0 &&
           Buffer.isBuffer(args[1]) &&
-          typeof args[2] === 'number'
+          isNumberValue(args[2])
         ) {
           args[1].writeUInt8(args[1].readUInt8(args[2]) ^ 1, args[2]);
           injected = true;

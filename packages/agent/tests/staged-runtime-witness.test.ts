@@ -21,6 +21,7 @@ import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const bundleRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -34,7 +35,7 @@ const selection: WorkItemSelection = {
 };
 
 function errorCode(error: unknown): string | undefined {
-  return isRecord(error) && typeof error.code === 'string' ? error.code : undefined;
+  return isRecord(error) && isStringValue(error.code) ? error.code : undefined;
 }
 
 async function expectRejected(promise: Promise<unknown>, message: RegExp): Promise<void> {

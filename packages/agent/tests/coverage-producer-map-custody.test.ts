@@ -10,6 +10,7 @@ import { instrumentSource, repositoryTestContextFiles, sha256 } from '../tooling
 import { validateCoverageReport } from '../tooling/bun-coverage-report-validator.ts';
 import { prepareCoverageRunnerInputs, restoreOwnedCoverageDirectoryWrites } from './helpers/coverage-fixture.ts';
 import { isRecord as isFixtureRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -195,7 +196,7 @@ mock.module('./bun-coverage-evidence.ts', () => ({
     const timeoutFor = (index: number): number => {
       const row: unknown = launches[index];
 
-      if (typeof row !== 'object' || row === null) throw new Error('Observed child timeout is missing.');
+      if (!isObjectValue(row) || row === null) throw new Error('Observed child timeout is missing.');
 
       if (
         'phase' in row &&
@@ -205,10 +206,10 @@ mock.module('./bun-coverage-evidence.ts', () => ({
       ) {
         const ownedTimeout: unknown = row.owned_timer_delays_ms[0];
 
-        if (typeof ownedTimeout === 'number') return ownedTimeout;
+        if (isNumberValue(ownedTimeout)) return ownedTimeout;
       }
 
-      if ('timeout_ms' in row && typeof row.timeout_ms === 'number') return row.timeout_ms;
+      if ('timeout_ms' in row && isNumberValue(row.timeout_ms)) return row.timeout_ms;
       throw new Error('Observed child timeout is missing.');
     };
 
@@ -231,7 +232,7 @@ mock.module('./bun-coverage-evidence.ts', () => ({
     const expiry = observedTimers[0],
       terminalBound = observedTimers[1];
 
-    if (typeof expiry !== 'number' || typeof terminalBound !== 'number')
+    if (!isNumberValue(expiry) || !isNumberValue(terminalBound))
       throw new Error('Owned producer timer delays are not numeric.');
     expect(terminalBound).toBeGreaterThan(expiry);
     expect(producer.pid).toBeGreaterThan(0);
@@ -248,7 +249,7 @@ mock.module('./bun-coverage-evidence.ts', () => ({
     for (const value of launches) {
       const row = record(value);
 
-      if (typeof row.finished_ms !== 'number' || typeof row.started_ms !== 'number')
+      if (!isNumberValue(row.finished_ms) || !isNumberValue(row.started_ms))
         throw new Error('Observed child finish time is missing.');
       expect(row.started_ms).toBeGreaterThanOrEqual(priorFinish);
       expect(row.finished_ms).toBeGreaterThan(row.started_ms);
@@ -274,11 +275,11 @@ mock.module('./bun-coverage-evidence.ts', () => ({
     for (const sourceValue of manifestSources) {
       const entry = record(sourceValue);
 
-      if (typeof entry.path !== 'string' || typeof entry.sha256 !== 'string')
+      if (!isStringValue(entry.path) || !isStringValue(entry.sha256))
         throw new Error('Producer manifest source binding is missing.');
       const row = rows.map((value) => record(value)).find((value) => value.path === entry.path);
 
-      if (!row || typeof row.artifact_path !== 'string' || typeof row.artifact_sha256 !== 'string')
+      if (!row || !isStringValue(row.artifact_path) || !isStringValue(row.artifact_sha256))
         throw new Error('Producer instrumented source artifact binding is missing.');
       expect(row.source_sha256).toBe(entry.sha256);
       expect(row.artifact_path).toBe(`__coverage_instrumented__/${entry.path}`);

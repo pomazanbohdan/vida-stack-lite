@@ -10,6 +10,7 @@ import {
 } from '../src/orchestration/admitted-session-execution.js';
 import { assertAdmittedRuntimeWithSingleSnapshot } from './helpers/admitted-runtime-snapshot-observer.js';
 import { createAutomaticWorkAdmissionFixture as fixture } from './helpers/automatic-work-admission-fixture.js';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 test.each(['runtime', 'context'] as const)(
   'admission normalizes a caller runtime subset into one immutable canonical intake without changing raw input: %s',
@@ -43,7 +44,7 @@ test.each(['runtime', 'context'] as const)(
       expect(reference.path).not.toBe(input.intakePath);
       const normalized: unknown = JSON.parse(readFileSync(path.join(f.root, reference.path), 'utf8'));
 
-      if (normalized === null || typeof normalized !== 'object' || !('runtime_code_paths' in normalized))
+      if (normalized === null || !isObjectValue(normalized) || !('runtime_code_paths' in normalized))
         throw new Error('Canonical intake inventory is missing');
       expect(normalized.runtime_code_paths).toEqual(runtimePackageCodePaths(f.config.runtime.bundle));
       expect(normalized.runtime_code_paths).toContain('vida-agent/src/runtime-kernel.ts');
@@ -132,7 +133,7 @@ test('admitted runtime guard denies a stale-inventory intake with no successor o
 
     const intake: unknown = JSON.parse(readFileSync(path.join(f.root, reference.path), 'utf8'));
 
-    if (typeof intake !== 'object' || intake === null || Array.isArray(intake))
+    if (!isObjectValue(intake) || intake === null || Array.isArray(intake))
       throw new Error('Canonical intake is missing');
 
     const rawRuntimeCodePaths: unknown = Object.getOwnPropertyDescriptor(intake, 'runtime_code_paths')?.value;
@@ -142,7 +143,7 @@ test('admitted runtime guard denies a stale-inventory intake with no successor o
     const runtimeCodePaths: string[] = [];
 
     for (const entry of rawRuntimeCodePaths) {
-      if (typeof entry !== 'string') throw new Error('Canonical intake runtime path is invalid');
+      if (!isStringValue(entry)) throw new Error('Canonical intake runtime path is invalid');
       runtimeCodePaths.push(entry);
     }
 
@@ -164,7 +165,7 @@ test('admitted runtime guard denies a stale-inventory intake with no successor o
 
     const stored: unknown = JSON.parse(row.payload);
 
-    if (typeof stored !== 'object' || stored === null || Array.isArray(stored))
+    if (!isObjectValue(stored) || stored === null || Array.isArray(stored))
       throw new Error('Stored work payload is missing');
 
     const artifacts: unknown = Object.getOwnPropertyDescriptor(stored, 'artifacts')?.value;
@@ -172,7 +173,7 @@ test('admitted runtime guard denies a stale-inventory intake with no successor o
     if (!Array.isArray(artifacts)) throw new Error('Stored work artifacts are missing');
 
     for (const artifact of artifacts) {
-      if (typeof artifact !== 'object' || artifact === null || Array.isArray(artifact)) continue;
+      if (!isObjectValue(artifact) || artifact === null || Array.isArray(artifact)) continue;
 
       if (Object.getOwnPropertyDescriptor(artifact, 'artifact_id')?.value === 'local-session-intake')
         Reflect.set(artifact, 'sha256', createHash('sha256').update(bytes).digest('hex'));

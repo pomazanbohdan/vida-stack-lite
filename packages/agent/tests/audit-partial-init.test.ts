@@ -12,6 +12,7 @@ import type { RuntimeInitializationReceipt } from '../src/config/initialization-
 import { runBoundedSubprocess, subprocessFailure, type BoundedSubprocessResult } from './helpers/bounded-subprocess.ts';
 import { fixtureInitializationTemplates } from './helpers/runtime-initialization-fixture.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type InitializationRequest = {
   readonly projectRoot: string;
@@ -134,7 +135,7 @@ test('public partial initialization fails explicitly and preserves all existing 
   expect(stdout).toEqual([]);
   const message = stderr[0];
 
-  if (typeof message !== 'string') throw new Error('Initialization failure did not emit a JSON message');
+  if (!isStringValue(message)) throw new Error('Initialization failure did not emit a JSON message');
   const parsed: unknown = JSON.parse(message);
 
   if (!isRecord(parsed)) throw new Error('Initialization failure did not emit a JSON object');

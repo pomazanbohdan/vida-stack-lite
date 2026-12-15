@@ -120,6 +120,7 @@ import type {
   WorkExecutionContext,
 } from '../src/runtime-kernel.ts';
 import { workflowWorkItemSchema } from '../src/orchestration/workflow-session-reservation-contract.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 afterEach(retainPendingAutomaticWorkAdmissionCase);
 
@@ -583,7 +584,7 @@ function requireStateVersionValue(value: unknown): StateVersion {
     revision = record.revision,
     digest = record.digest;
 
-  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || typeof digest !== 'string')
+  if (!isNumberValue(revision) || !Number.isSafeInteger(revision) || !isStringValue(digest))
     throw new Error('state version fields are invalid');
 
   return { revision, digest };
@@ -601,21 +602,21 @@ function requireCorrectiveExecution(value: unknown): CorrectiveExecution {
 
   if (
     schema !== 'CorrectiveExecution/v1' ||
-    typeof baseRunId !== 'string' ||
-    typeof engineRunId !== 'string' ||
-    typeof generation !== 'number' ||
+    !isStringValue(baseRunId) ||
+    !isStringValue(engineRunId) ||
+    !isNumberValue(generation) ||
     !Number.isSafeInteger(generation) ||
     !Array.isArray(rawStageIds) ||
     !isPlainRecord(authorization) ||
     authorization.schema !== 'CorrectiveAssignmentAuthorization/v1' ||
-    typeof authorization.path !== 'string' ||
-    typeof authorization.sha256 !== 'string'
+    !isStringValue(authorization.path) ||
+    !isStringValue(authorization.sha256)
   )
     throw new Error('corrective execution fields are invalid');
   const stageIds: string[] = [];
 
   for (const stageId of rawStageIds) {
-    if (typeof stageId !== 'string') throw new Error('corrective execution stage id is invalid');
+    if (!isStringValue(stageId)) throw new Error('corrective execution stage id is invalid');
     stageIds.push(stageId);
   }
 
@@ -3953,7 +3954,7 @@ test.each(['started', 'completed'] as const)('explicit correction-generation rep
       const journalRow = requireUnknownRecord(firstJournalChange.row, 'frozen repair Journal row');
       const revision = journalRow.revision;
 
-      if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision <= 0)
+      if (!isNumberValue(revision) || !Number.isSafeInteger(revision) || revision <= 0)
         throw new Error('frozen repair Journal revision is invalid');
       journalRow.revision = revision < Number.MAX_SAFE_INTEGER ? revision + 1 : revision - 1;
       const changedPayload = JSON.stringify(changedPlan);
@@ -4456,7 +4457,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
           const issuedActions = requireUnknownRecordArray(issuedWriter.issued_actions, 'issued writer actions'),
             issuedAction = issuedActions[0];
 
-          if (!issuedAction || typeof issuedAction.host_attempt_id !== 'string')
+          if (!issuedAction || !isStringValue(issuedAction.host_attempt_id))
             throw new Error('issued writer action has no Host attempt id');
           expect(issuedActions).toHaveLength(1);
           journal = sync();
@@ -5407,7 +5408,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
           const resumed = await runRecoverySetup(args);
           const resumedRunId = resumed.mastra_run_id;
 
-          if (typeof resumedRunId !== 'string') throw new Error('corrective resume omitted Mastra run id');
+          if (!isStringValue(resumedRunId)) throw new Error('corrective resume omitted Mastra run id');
           expect(resumedRunId).toBe(authorizedExecution.engine_run_id);
           const resumedActions = requireUnknownRecordArray(resumed.next_actions, 'corrective resume next actions');
           expect(resumedActions.map((action) => requireRecordField(action, 'request').stage_id)).toEqual([
@@ -5486,7 +5487,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
           const correctiveActions = requireUnknownRecordArray(issued.issued_actions, 'corrective issue-wave actions'),
             correctiveAction = correctiveActions[0];
 
-          if (!correctiveAction || typeof correctiveAction.host_attempt_id !== 'string')
+          if (!correctiveAction || !isStringValue(correctiveAction.host_attempt_id))
             throw new Error('corrective issue-wave action is missing its Host attempt id');
           const issuedRequest = requireRecordField(correctiveAction, 'request');
           expect(correctiveActions).toHaveLength(1);

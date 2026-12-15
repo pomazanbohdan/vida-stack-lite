@@ -9,6 +9,7 @@ import { resolveExecutionRoute, type ValidatedRoutingInput } from '../src/config
 import { deriveWorkflowObligations } from '../src/orchestration/workflow-obligations.ts';
 import { sdkCompatibilityManifest } from '../tooling/pack-sdk.ts';
 import { standaloneBuildInputInventory } from '../tooling/maintained-source-inventory.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repositoryRoot = path.resolve(packageRoot, '../..');
@@ -294,7 +295,7 @@ function projectIds(project: unknown): string[] {
     const row = requireRecord(item, 'project manifest product ' + index);
     const id = row.project_id ?? row.id;
 
-    if (typeof id !== 'string') throw new Error('project manifest product ' + index + ' lacks a string id.');
+    if (!isStringValue(id)) throw new Error('project manifest product ' + index + ' lacks a string id.');
 
     return id;
   });

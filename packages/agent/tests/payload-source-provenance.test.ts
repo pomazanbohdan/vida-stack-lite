@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 function findRepositoryRoot(start: string): string {
   let current = path.resolve(start);
@@ -59,21 +60,21 @@ function isUnknownMap(value: unknown): value is Map<unknown, unknown> {
 function isPreparedPayloadEntry(value: unknown): value is PreparedPayloadEntry {
   return (
     isRecord(value) &&
-    typeof value.path === 'string' &&
-    typeof value.size === 'number' &&
+    isStringValue(value.path) &&
+    isNumberValue(value.size) &&
     Number.isSafeInteger(value.size) &&
-    typeof value.sha256 === 'string' &&
+    isStringValue(value.sha256) &&
     /^[a-f0-9]{64}$/.test(value.sha256) &&
-    (value.source_path === undefined || typeof value.source_path === 'string') &&
+    (value.source_path === undefined || isStringValue(value.source_path)) &&
     (value.source_sha256 === undefined ||
-      (typeof value.source_sha256 === 'string' && /^[a-f0-9]{64}$/.test(value.source_sha256)))
+      (isStringValue(value.source_sha256) && /^[a-f0-9]{64}$/.test(value.source_sha256)))
   );
 }
 
 function isVerifiedPayloadManifest(value: unknown): value is VerifiedPayloadManifest {
   if (!isRecord(value) || !isUnknownMap(value.files)) return false;
 
-  for (const [key, entry] of value.files) if (typeof key !== 'string' || !isPreparedPayloadEntry(entry)) return false;
+  for (const [key, entry] of value.files) if (!isStringValue(key) || !isPreparedPayloadEntry(entry)) return false;
 
   return true;
 }

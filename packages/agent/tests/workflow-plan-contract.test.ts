@@ -16,6 +16,7 @@ import type { WorkItemSelection, WorkflowStage } from '../src/config/runtime-con
 import type { CompiledDevelopmentWorkflow as CompiledPlan } from '../src/orchestration/workflow-plan.ts';
 import { isPlainRecord } from '../src/contracts/canonical-json-core.ts';
 import assert from 'node:assert/strict';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type MutableStageFixture = { id: string; risk_flags?: string[] };
 
@@ -35,10 +36,10 @@ function requireMutableWorkflowFixture(value: unknown): asserts value is Mutable
     const stages: unknown[] = workflow.stages;
 
     for (const stage of stages) {
-      assert.ok(isPlainRecord(stage) && typeof stage.id === 'string', 'fixture stage must have a string ID');
+      assert.ok(isPlainRecord(stage) && isStringValue(stage.id), 'fixture stage must have a string ID');
       assert.ok(
         stage.risk_flags === undefined ||
-          (Array.isArray(stage.risk_flags) && stage.risk_flags.every((flag: unknown) => typeof flag === 'string')),
+          (Array.isArray(stage.risk_flags) && stage.risk_flags.every((flag: unknown) => isStringValue(flag))),
         'fixture risk flags must be strings',
       );
     }

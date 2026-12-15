@@ -22,6 +22,7 @@ import { initializeProjectFromBundle } from '../bin/init-core.ts';
 import { expectAsyncReturned, expectRejection, rejectionReason } from './helpers/expect-rejection.ts';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
 import { isRecord as isJsonRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -96,7 +97,7 @@ function parseJsonRecord(text: string, label: string): JsonRecord {
 function stringField(record: JsonRecord, field: string, label: string): string {
   const value = record[field];
 
-  if (typeof value !== 'string') throw new Error(`${label}.${field} must be a string.`);
+  if (!isStringValue(value)) throw new Error(`${label}.${field} must be a string.`);
 
   return value;
 }
@@ -116,7 +117,7 @@ function outputStatus(text: string, label: string): string {
 function assertStringArray(value: unknown, label: string): asserts value is string[] {
   if (!Array.isArray(value)) throw new Error(`${label} must be an array.`);
 
-  for (const entry of value) if (typeof entry !== 'string') throw new Error(`${label} must contain only strings.`);
+  for (const entry of value) if (!isStringValue(entry)) throw new Error(`${label} must contain only strings.`);
 }
 
 async function readInitializationReceipt(file: string): Promise<RuntimeInitializationReceipt> {
@@ -158,9 +159,9 @@ async function run(
   if (commandOutcomeUnknown(result)) initializationOutcomeUnknown = true;
   requireTerminalCommand(result, label);
 
-  if (typeof result.status !== 'number') throw new Error(`${label}: terminal status is unavailable.`);
+  if (!isNumberValue(result.status)) throw new Error(`${label}: terminal status is unavailable.`);
 
-  if (typeof result.stdout !== 'string' || typeof result.stderr !== 'string')
+  if (!isStringValue(result.stdout) || !isStringValue(result.stderr))
     throw new Error(`${label}: UTF-8 child output is unavailable.`);
 
   return { ...result, stdout: result.stdout, stderr: result.stderr, exitCode: result.status };

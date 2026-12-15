@@ -49,6 +49,7 @@ import { cliMetadataResult } from '../bin/cli-metadata.ts';
 import { runOptionDetails } from '../bin/run-cli-options.ts';
 import { isPlainRecord } from '../src/contracts/canonical-json-core.js';
 import { z } from 'zod';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = fileURLToPath(new URL('../', import.meta.url));
 const capturedTools = new Map(coverageToolInputs.map((file) => [file, readFileSync(path.join(packageRoot, file))]));
@@ -116,7 +117,7 @@ function observerLaunchPath(options: unknown): string | undefined {
   if (!isPlainRecord(options) || !isPlainRecord(options.env)) return;
   const launch = options.env.VIDA_BUN_COVERAGE_CLI_LAUNCH;
 
-  return typeof launch === 'string' && launch.length > 0 ? launch : undefined;
+  return isStringValue(launch) && launch.length > 0 ? launch : undefined;
 }
 
 test('prepared CLI writer classification follows action mutation scope', () => {

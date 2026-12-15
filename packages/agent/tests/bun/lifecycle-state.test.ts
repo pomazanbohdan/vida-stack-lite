@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expectAsyncReturned, expectReturned } from '../helpers/expect-rejection.ts';
+import { isObjectValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -108,7 +109,7 @@ const clone = <T>(value: T): T => structuredClone(value);
 function clearRecordId(serialized: string): string {
   const record: unknown = JSON.parse(serialized);
 
-  if (typeof record !== 'object' || record === null || !('clear_id' in record) || typeof record.clear_id !== 'string')
+  if (!isObjectValue(record) || record === null || !('clear_id' in record) || !isStringValue(record.clear_id))
     throw new Error('documentation CLEAR record id missing');
 
   return record.clear_id;

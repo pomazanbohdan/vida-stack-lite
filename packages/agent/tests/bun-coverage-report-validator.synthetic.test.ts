@@ -32,6 +32,7 @@ import {
   type SyntheticFixture,
 } from './synthetic-coverage-fixture.ts';
 import { isRecord as isFixtureRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const expectedFixtureSources = syntheticFixtureSourcePaths;
 
@@ -129,7 +130,7 @@ async function bindSyntheticFocusedReport(fixture: SyntheticFixture): Promise<Fo
     mode: 'focused-diagnostic',
     contour: 'synthetic-validator-contour',
     sources: recordArray(fixture.report.sources, 'synthetic report sources').map((source) => {
-      if (typeof source.path !== 'string') throw new Error('Synthetic report source path is missing.');
+      if (!isStringValue(source.path)) throw new Error('Synthetic report source path is missing.');
 
       return source.path;
     }),
@@ -150,8 +151,7 @@ async function bindSyntheticFocusedReport(fixture: SyntheticFixture): Promise<Fo
 
         for (const [counter, value] of Object.entries(counters)) {
           const isCounterValue =
-            typeof value === 'number' ||
-            (Array.isArray(value) && value.every((entry: unknown) => typeof entry === 'number'));
+            isNumberValue(value) || (Array.isArray(value) && value.every((entry: unknown) => isNumberValue(entry)));
 
           if (!isCounterValue) throw new Error('Synthetic focused counter value is invalid.');
 
@@ -552,7 +552,7 @@ test.each(['relative', 'inside-package'])('rejects a versioned manifest with %s 
     const manifestBytes = Buffer.from(JSON.stringify(fixture.manifest));
     const manifestPath = fixture.report.manifest_path;
 
-    if (typeof manifestPath !== 'string') throw new Error('Synthetic manifest path is malformed.');
+    if (!isStringValue(manifestPath)) throw new Error('Synthetic manifest path is malformed.');
     writeFileSync(path.join(fixture.root, manifestPath), manifestBytes);
     fixture.report.manifest_sha256 = sha256(manifestBytes);
     await rejects(fixture, fixture.reportBytes(), /temporary root must be canonical|outside/u);
@@ -563,7 +563,7 @@ test('rejects a v3 child that claims its sibling test while retaining both shard
   await withVersionedFixture(async (fixture) => {
     const selected = copyUnknownArray(fixture.report.tests);
 
-    if (!selected || selected.length !== 2 || typeof selected[0] !== 'string' || typeof selected[1] !== 'string')
+    if (!selected || selected.length !== 2 || !isStringValue(selected[0]) || !isStringValue(selected[1]))
       throw new Error('Versioned synthetic fixture needs exactly two selected tests.');
 
     const bytes = fixture.rewriteChildAndReceiptHash((child) => {
@@ -572,7 +572,7 @@ test('rejects a v3 child that claims its sibling test while retaining both shard
       const childTest = claimed?.[0];
       const siblingTest = selected.find((test) => test !== childTest);
 
-      if (typeof childTest !== 'string' || !siblingTest || !digestRows)
+      if (!isStringValue(childTest) || !siblingTest || !digestRows)
         throw new Error('Versioned synthetic sibling-claim fixture is malformed.');
       child.assigned_tests = [siblingTest];
       const loaded = copyUnknownArray(child.loaded_inputs);
@@ -596,7 +596,7 @@ test('rejects a v3 child that loads its sibling test while retaining its assigne
   await withVersionedFixture(async (fixture) => {
     const selected = copyUnknownArray(fixture.report.tests);
 
-    if (!selected || selected.length !== 2 || typeof selected[0] !== 'string' || typeof selected[1] !== 'string')
+    if (!selected || selected.length !== 2 || !isStringValue(selected[0]) || !isStringValue(selected[1]))
       throw new Error('Versioned synthetic fixture needs exactly two selected tests.');
 
     const bytes = fixture.rewriteChildAndReceiptHash((child) => {
@@ -610,7 +610,7 @@ test('rejects a v3 child that loads its sibling test while retaining its assigne
         (entry) => record(entry, 'global selected test digest').path === siblingTest,
       );
 
-      if (typeof assignedTest !== 'string' || !siblingTest || !loaded || !siblingDigest)
+      if (!isStringValue(assignedTest) || !siblingTest || !loaded || !siblingDigest)
         throw new Error('Versioned synthetic sibling-load fixture is malformed.');
       loaded.push({ path: siblingTest, sha256: record(siblingDigest, 'sibling digest').sha256 });
       child.loaded_inputs = loaded;
@@ -663,7 +663,7 @@ function instrumentedRows(fixture: SyntheticFixture): Array<Record<string, unkno
 }
 
 function artifactPath(fixture: SyntheticFixture, row: Record<string, unknown>): string {
-  if (typeof row.artifact_path !== 'string') throw new Error('Synthetic artifact path is missing.');
+  if (!isStringValue(row.artifact_path)) throw new Error('Synthetic artifact path is missing.');
 
   return path.join(fixture.root, String(fixture.manifest.snapshot_directory), row.artifact_path);
 }
@@ -677,7 +677,7 @@ test('accepts a coherent UNTRUSTED synthetic report with full coverage disabled'
 
     const expectedRunId = fixture.report.run_id;
 
-    if (typeof expectedRunId !== 'string') throw new Error('Synthetic run identity is missing.');
+    if (!isStringValue(expectedRunId)) throw new Error('Synthetic run identity is missing.');
     expect(result.report.run_id).toBe(expectedRunId);
     expect(result.manifest.schema).toBe('VidaBunCoverageRun/v2');
     expect(result.processes).toBe(1);
@@ -852,7 +852,7 @@ test('rejects live Source changes after the UNTRUSTED synthetic capture', async 
     if (!Array.isArray(sources) || sources.length === 0) throw new Error('Synthetic report sources are missing.');
     const firstSource = record(sources[0], 'first source');
 
-    if (typeof firstSource.path !== 'string') throw new Error('Synthetic source path is missing.');
+    if (!isStringValue(firstSource.path)) throw new Error('Synthetic source path is missing.');
     writeFileSync(path.join(fixture.root, firstSource.path), 'export const changedAfterCapture = true;\n');
     await rejects(fixture, fixture.reportBytes(), /Coverage input changed since collection: sources/u);
   });
@@ -862,7 +862,7 @@ test('rejects snapshot drift for an otherwise unchanged UNTRUSTED synthetic run'
   await withFixture(async (fixture) => {
     const tests = fixture.report.tests;
 
-    if (!Array.isArray(tests) || typeof tests[0] !== 'string') throw new Error('Synthetic selected test is missing.');
+    if (!Array.isArray(tests) || !isStringValue(tests[0])) throw new Error('Synthetic selected test is missing.');
     const selectedTest = tests[0];
     const driftedPath = path.join(fixture.snapshotDirectory, selectedTest);
     mkdirSync(path.dirname(driftedPath), { recursive: true });

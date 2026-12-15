@@ -21,6 +21,7 @@ import {
 import { buildGovernedWriteRequest, computeWriteOperationHash } from '../src/contracts/public-ingress.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
 import { createGovernedEvidenceFixture } from './helpers/governed-evidence-fixture.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 // Synthetic ingress identity fields only: this fixture makes no configured
@@ -46,7 +47,7 @@ function isUnknownCallable(value: unknown): value is UnknownCallable {
 
 function proxyForwardedValue(target: unknown, key: PropertyKey, receiver: unknown): unknown {
   let current: object | null =
-    (typeof target === 'object' && target !== null) || typeof target === 'function' ? target : null;
+    (isObjectValue(target) && target !== null) || typeof target === 'function' ? target : null;
 
   while (current !== null) {
     const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(current, key);
@@ -65,8 +66,7 @@ function proxyForwardedValue(target: unknown, key: PropertyKey, receiver: unknow
 
     const prototype: unknown = Object.getPrototypeOf(current);
 
-    current =
-      prototype !== null && (typeof prototype === 'object' || typeof prototype === 'function') ? prototype : null;
+    current = prototype !== null && (isObjectValue(prototype) || typeof prototype === 'function') ? prototype : null;
   }
 
   return undefined;
@@ -149,7 +149,7 @@ describe('direct maintained-source completeness', () => {
       buildGovernedWriteRequest(fixture.intent, fixture.receipt!, fixture.approval),
     );
 
-    assert.ok(validRequest !== null && typeof validRequest === 'object');
+    assert.ok(validRequest !== null && isObjectValue(validRequest));
     const failedTimestamp = new Date(now - 2_000).toISOString();
 
     const request = {
@@ -492,7 +492,7 @@ describe('direct maintained-source completeness', () => {
 
       if (!isPlainRecord(value)) return;
 
-      if (typeof value.pattern === 'string' && value.pattern.includes('T') && value.pattern.includes(':60')) {
+      if (isStringValue(value.pattern) && value.pattern.includes('T') && value.pattern.includes(':60')) {
         leaves.push({ file, key: path.at(-1) ?? '', pattern: value.pattern });
       }
 
@@ -971,7 +971,7 @@ describe('direct maintained-source completeness', () => {
     const fixture = createGovernedEvidenceFixture(project, Date.now(), expectReturned);
     assert.ok(fixture.receipt);
     const request = expectReturned(() => buildGovernedWriteRequest(fixture.intent, fixture.receipt!, fixture.approval));
-    assert.ok(request !== null && typeof request === 'object', 'governed write builder must return an object');
+    assert.ok(request !== null && isObjectValue(request), 'governed write builder must return an object');
     const authorization = { ...request.authorization, tenant: 'foreign-tenant', resourceTenant: 'another-tenant' };
 
     const operationHash = expectReturned(() =>

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { boundedSpawnSync, executionBudget } from '../bin/bun.ts';
 import { standaloneDiscoveryFiles } from '../bin/cli-metadata.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const bundleRoot = path.resolve(import.meta.dirname, '..');
 
@@ -98,7 +99,7 @@ for (const bundleName of ['npm-package', 'vida agent-\u0454']) {
         `relocated instruction ${bundleName}/${name}`,
       );
 
-      if (typeof result.stdout !== 'string' || typeof result.stderr !== 'string')
+      if (!isStringValue(result.stdout) || !isStringValue(result.stderr))
         throw new Error('Relocated instruction child did not return complete text output');
       expect(result.error).toBeUndefined();
       expect(result.signal).toBeNull();
@@ -106,12 +107,12 @@ for (const bundleName of ['npm-package', 'vida agent-\u0454']) {
       const instruction: unknown = JSON.parse(result.stdout);
 
       if (
-        typeof instruction !== 'object' ||
+        !isObjectValue(instruction) ||
         instruction === null ||
         !('schema' in instruction) ||
         !('package' in instruction) ||
         !('path' in instruction) ||
-        typeof instruction.path !== 'string'
+        !isStringValue(instruction.path)
       )
         throw new Error('Relocated instruction child returned an invalid instruction receipt');
       expect(instruction.schema).toBe('VidaAgentInstruction/v1');

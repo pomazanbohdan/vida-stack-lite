@@ -13,6 +13,7 @@ import { run } from '../bin/run.js';
 import { bindControlledRuntimeInitialization } from './helpers/controlled-runtime-initialization-fixture.js';
 import { createAutomaticWorkAdmissionFixture } from './helpers/automatic-work-admission-fixture.js';
 import { expectRejection } from './helpers/expect-rejection.ts';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 test('one admission operation reuses its checked runtime package access for inventory and Source reads', () => {
   const fixture = createAutomaticWorkAdmissionFixture(false, true);
@@ -431,7 +432,7 @@ test.skipIf(process.platform !== 'linux' || !safeRepositoryAccess.safeRepository
         journal.version.digest,
       ]);
 
-      if (typeof result !== 'object' || result === null || !('status' in result))
+      if (!isObjectValue(result) || result === null || !('status' in result))
         throw new Error('Renewal returned no inspectable status');
       expect(result.status).toBe('inspected');
       expect(verifiedSchemaReads).toHaveLength(1);

@@ -27,6 +27,7 @@ import {
   type SessionBridgeRequest,
 } from '../src/orchestration/mastra-session-bridge-contract.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
 
@@ -449,7 +450,7 @@ test('sole public reconcile CLI plans and applies one paused read-only dispatch 
     expect(Number.isSafeInteger(planValue.maintenance_generation)).toBe(true);
     const planDigest = planValue.digest;
 
-    if (typeof planDigest !== 'string') throw new Error('prepared read-only dispatch plan digest is malformed');
+    if (!isStringValue(planDigest)) throw new Error('prepared read-only dispatch plan digest is malformed');
     const planBody = { ...planValue };
     delete planBody.digest;
     expect(planDigest).toMatch(/^[a-f0-9]{64}$/);
@@ -466,7 +467,7 @@ test('sole public reconcile CLI plans and applies one paused read-only dispatch 
       expect(isRecord(countRow) && countRow.count).toBe(1);
       const oldRow: unknown = db.query('SELECT payload FROM agent_host_mastra_session_ledger').get();
 
-      if (!isRecord(oldRow) || typeof oldRow.payload !== 'string')
+      if (!isRecord(oldRow) || !isStringValue(oldRow.payload))
         throw new Error('persisted session ledger row is malformed');
       const oldLedger: unknown = JSON.parse(oldRow.payload);
 
@@ -676,7 +677,7 @@ test('successor consumer atomically switches issue generation and rejects a late
           )
           .get(value.workspaceId, value.workId, value.attempt, value.actionId);
 
-        if (!isRecord(row) || typeof row.payload !== 'string' || typeof row.digest !== 'string')
+        if (!isRecord(row) || !isStringValue(row.payload) || !isStringValue(row.digest))
           throw new Error('persisted replacement plan row is malformed');
         planPayload = row.payload;
         planDigest = row.digest;
@@ -772,7 +773,7 @@ test('successor consumer atomically switches issue generation and rejects a late
       try {
         const outcomeRow: unknown = out.query('SELECT payload FROM agent_host_readonly_dispatch_outcome').get();
 
-        if (!isRecord(outcomeRow) || typeof outcomeRow.payload !== 'string')
+        if (!isRecord(outcomeRow) || !isStringValue(outcomeRow.payload))
           throw new Error('persisted dispatch outcome row is malformed');
         const outcome: unknown = JSON.parse(outcomeRow.payload);
 
@@ -809,11 +810,11 @@ test('persisted v1 read-only dispatch plans remain readable', async () => {
         )
         .get(value.workspaceId, value.workId, value.attempt, value.actionId);
 
-      if (!isRecord(rowValue) || typeof rowValue.payload !== 'string')
+      if (!isRecord(rowValue) || !isStringValue(rowValue.payload))
         throw new Error('persisted read-only dispatch plan row is malformed');
       const parsedPlan: unknown = JSON.parse(rowValue.payload);
 
-      if (!isRecord(parsedPlan) || typeof parsedPlan.digest !== 'string')
+      if (!isRecord(parsedPlan) || !isStringValue(parsedPlan.digest))
         throw new Error('persisted read-only dispatch plan is malformed');
       const legacyPlan: Record<string, unknown> = { ...parsedPlan, schema: 'VidaReadOnlyDispatchRepairPlan/v1' };
       delete legacyPlan.maintenance_generation;
@@ -977,7 +978,7 @@ test.each(['error', 'undefined'] as const)(
     const openSpy = spyOn(fs, 'openSync').mockImplementation((...args: Parameters<typeof fs.openSync>) => {
       const descriptor = originalOpenSync(...args);
 
-      if (typeof args[0] === 'string' && path.resolve(args[0]) === planPath) {
+      if (isStringValue(args[0]) && path.resolve(args[0]) === planPath) {
         planDescriptor = descriptor;
         planOpenFlags = args[1];
         events.push('open');
@@ -987,7 +988,7 @@ test.each(['error', 'undefined'] as const)(
     });
 
     const writeSpy = spyOn(fs, 'writeFileSync').mockImplementation((...args: Parameters<typeof fs.writeFileSync>) => {
-      if (typeof args[0] === 'number' && args[0] === planDescriptor) {
+      if (isNumberValue(args[0]) && args[0] === planDescriptor) {
         writeAttempts += 1;
         events.push('write');
         throw writeError;
@@ -997,7 +998,7 @@ test.each(['error', 'undefined'] as const)(
     });
 
     const closeSpy = spyOn(fs, 'closeSync').mockImplementation((...args: Parameters<typeof fs.closeSync>) => {
-      if (typeof args[0] === 'number' && args[0] === planDescriptor) {
+      if (isNumberValue(args[0]) && args[0] === planDescriptor) {
         closeAttempts += 1;
         originalCloseSync(...args);
         events.push('close');
@@ -1026,7 +1027,7 @@ test.each(['error', 'undefined'] as const)(
       if (planDescriptor === undefined) throw new Error('public plan writer did not expose its exclusive descriptor');
       const closedDescriptor = planDescriptor;
 
-      if (typeof planOpenFlags !== 'number' || (planOpenFlags & fs.constants.O_EXCL) === 0)
+      if (!isNumberValue(planOpenFlags) || (planOpenFlags & fs.constants.O_EXCL) === 0)
         throw new Error('public plan writer did not use exclusive creation for the observed descriptor');
       expect(writeAttempts).toBe(1);
       expect(closeAttempts).toBe(1);

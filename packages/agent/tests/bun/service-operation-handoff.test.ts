@@ -21,6 +21,7 @@ import { expectAsyncReturned, expectRejection, expectReturned, rejectionReason }
 import { retryPendingWorkspaceDatabaseCloses } from '../../src/config/workspace-database-raw.js';
 import { openCustodyFixture, type ServiceCustodyFixture } from '../helpers/service-custody-fixture.js';
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.js';
+import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 const requestDigest = 'b'.repeat(64);
 const retargetDigest = 'd'.repeat(64);
@@ -2255,7 +2256,7 @@ for (const [column, value] of [
       const setup = openServiceOperationDatabase(fixture.root, fixture.relative, fixture.workspaceId);
 
       try {
-        const literal = typeof value === 'string' ? "'" + value + "'" : String(value);
+        const literal = isStringValue(value) ? "'" + value + "'" : String(value);
         setup.exec(
           'CREATE TRIGGER change_handoff_custody AFTER UPDATE OF owner_kind ON agent_host_service_operation_custody ' +
             "WHEN NEW.owner_kind='release-worker' BEGIN UPDATE agent_host_service_operation_custody SET " +

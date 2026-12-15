@@ -22,6 +22,7 @@ import {
 } from '../tooling/mutation-command-runner.ts';
 import { maintainedSourceInventory } from '../tooling/maintained-source-inventory.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -265,7 +266,7 @@ interface MutationInventory {
 function isMutationInventory(value: unknown): value is MutationInventory {
   if (!isRecord(value) || value.schema !== 'CandidateMutationInventory/v1') return false;
 
-  if (value.test_repository_root !== null && typeof value.test_repository_root !== 'string') return false;
+  if (value.test_repository_root !== null && !isStringValue(value.test_repository_root)) return false;
 
   for (const key of [
     'expected_sources',
@@ -278,7 +279,7 @@ function isMutationInventory(value: unknown): value is MutationInventory {
   ]) {
     const items: unknown = value[key];
 
-    if (!Array.isArray(items) || !items.every((item: unknown) => typeof item === 'string')) return false;
+    if (!Array.isArray(items) || !items.every((item: unknown) => isStringValue(item))) return false;
   }
 
   return (
@@ -287,10 +288,10 @@ function isMutationInventory(value: unknown): value is MutationInventory {
     value.partitions.every(
       (partition: unknown) =>
         isRecord(partition) &&
-        typeof partition.name === 'string' &&
-        typeof partition.status === 'string' &&
+        isStringValue(partition.name) &&
+        isStringValue(partition.status) &&
         Array.isArray(partition.sources) &&
-        partition.sources.every((source: unknown) => typeof source === 'string'),
+        partition.sources.every((source: unknown) => isStringValue(source)),
     )
   );
 }

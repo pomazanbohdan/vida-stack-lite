@@ -13,6 +13,7 @@ import {
 import { safeRepositoryProviderAvailable } from '../src/config/safe-repository-access.js';
 import { runBoundedSubprocess } from './helpers/bounded-subprocess.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 test('package resource bytes prefer a fresh verified observation and preserve its receiver', () => {
   const access = runtimePackageAccess();
@@ -482,7 +483,7 @@ try {
         throw new Error('Unexpected package-reader report protocol');
 
       if (report.failure !== undefined) {
-        if (typeof report.failure !== 'string') throw new Error('Package-reader failure receipt is not text');
+        if (!isStringValue(report.failure)) throw new Error('Package-reader failure receipt is not text');
         throw new Error(`Package-reader orchestrator reported failure: ${report.failure}`);
       }
 
@@ -496,14 +497,14 @@ try {
         throw new Error('Package-reader report is missing required arrays');
 
       const ready = report.ready.map((row) => {
-        if (!isRecord(row) || typeof row.id !== 'string' || typeof row.cwd !== 'string')
+        if (!isRecord(row) || !isStringValue(row.id) || !isStringValue(row.cwd))
           throw new Error('Malformed package-reader readiness receipt');
 
         return { id: row.id, cwd: row.cwd };
       });
 
       const durations = report.durations.map((row) => {
-        if (!isRecord(row) || typeof row.id !== 'string' || typeof row.durationNs !== 'string')
+        if (!isRecord(row) || !isStringValue(row.id) || !isStringValue(row.durationNs))
           throw new Error('Malformed package-reader local duration');
 
         return { id: row.id, durationNs: row.durationNs };
@@ -512,12 +513,12 @@ try {
       const receipts = report.receipts.map((row) => {
         if (
           !isRecord(row) ||
-          typeof row.id !== 'string' ||
-          typeof row.closeObserved !== 'boolean' ||
-          (row.exitCode !== null && typeof row.exitCode !== 'number') ||
-          (row.signal !== null && typeof row.signal !== 'string') ||
-          (row.childError !== null && typeof row.childError !== 'string') ||
-          typeof row.stderr !== 'string'
+          !isStringValue(row.id) ||
+          !isBooleanValue(row.closeObserved) ||
+          (row.exitCode !== null && !isNumberValue(row.exitCode)) ||
+          (row.signal !== null && !isStringValue(row.signal)) ||
+          (row.childError !== null && !isStringValue(row.childError)) ||
+          !isStringValue(row.stderr)
         )
           throw new Error('Malformed package-reader terminal receipt');
 
@@ -527,23 +528,23 @@ try {
       const observations = report.observations.map((row) => {
         if (
           !isRecord(row) ||
-          typeof row.id !== 'string' ||
-          typeof row.cwd !== 'string' ||
-          typeof row.repositoryRoot !== 'string' ||
-          typeof row.packageName !== 'string' ||
+          !isStringValue(row.id) ||
+          !isStringValue(row.cwd) ||
+          !isStringValue(row.repositoryRoot) ||
+          !isStringValue(row.packageName) ||
           !Array.isArray(row.resources) ||
-          typeof row.packageWriteSyncs !== 'number' ||
-          typeof row.packageFsyncs !== 'number'
+          !isNumberValue(row.packageWriteSyncs) ||
+          !isNumberValue(row.packageFsyncs)
         )
           throw new Error('Malformed package-reader observation');
 
         const observedResources = row.resources.map((resource) => {
           if (
             !isRecord(resource) ||
-            typeof resource.path !== 'string' ||
-            typeof resource.bytes !== 'number' ||
-            typeof resource.sha256 !== 'string' ||
-            typeof resource.textSha256 !== 'string'
+            !isStringValue(resource.path) ||
+            !isNumberValue(resource.bytes) ||
+            !isStringValue(resource.sha256) ||
+            !isStringValue(resource.textSha256)
           )
             throw new Error('Malformed package resource observation');
 
@@ -851,7 +852,7 @@ waitForRelease();
           try {
             const value: unknown = JSON.parse(line.slice(marker.length));
 
-            if (isRecord(value) && typeof value.kind === 'string') publish(state, { ...value, kind: value.kind });
+            if (isRecord(value) && isStringValue(value.kind)) publish(state, { ...value, kind: value.kind });
             else state.childError ??= 'malformed child observation';
           } catch {
             state.childError ??= 'malformed child observation JSON';
@@ -882,7 +883,7 @@ waitForRelease();
             try {
               const value: unknown = JSON.parse(stdoutPending.slice(marker.length));
 
-              if (isRecord(value) && typeof value.kind === 'string') publish(state, { ...value, kind: value.kind });
+              if (isRecord(value) && isStringValue(value.kind)) publish(state, { ...value, kind: value.kind });
             } catch {
               state.childError ??= 'malformed final child observation JSON';
             }

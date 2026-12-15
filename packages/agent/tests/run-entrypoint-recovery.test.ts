@@ -34,6 +34,7 @@ import {
   requireRecord,
   requireStateVersion,
 } from './helpers/run-entrypoint-test-support.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mutationMode = process.env.AGENT_RUNTIME_MUTATION_PART === 'bun';
@@ -165,7 +166,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
           const invokeCopy = (args: readonly string[], env: NodeJS.ProcessEnv = {}) => {
             const commandPath = args[0];
 
-            if (typeof commandPath !== 'string') throw Error('recovery command path is missing');
+            if (!isStringValue(commandPath)) throw Error('recovery command path is missing');
 
             const result: unknown = boundedSpawnSync(
               spawnSync,
@@ -307,7 +308,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
             const result = invokeCopy([...args, ...extra]);
             const output = result.status === 0 ? result.stdout : result.stderr;
 
-            if (typeof output !== 'string') throw Error('run output is not UTF-8 text');
+            if (!isStringValue(output)) throw Error('run output is not UTF-8 text');
 
             return {
               ...result,
@@ -448,7 +449,7 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
           for (const item of issuedActions) {
             const action = item.request;
 
-            if (typeof item.issue_id !== 'string') throw Error('issued action lacks its issue identity');
+            if (!isStringValue(item.issue_id)) throw Error('issued action lacks its issue identity');
             const sourceEntry = source.entries[0];
 
             if (!sourceEntry) throw Error('fixture source entry is missing');

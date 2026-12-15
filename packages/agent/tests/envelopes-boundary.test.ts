@@ -16,12 +16,13 @@ import { configuredTestContext } from './configured-context.js';
 import fc from 'fast-check';
 import { assertProperty } from './helpers/assert-property.js';
 import { expectReturned } from './helpers/expect-rejection.ts';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 const requireEnvelopes = createRequire(import.meta.url);
 
 function isEnvelopesModule(value: unknown): value is typeof import('../src/contracts/envelopes.js') {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'validateRuntimeEnvelope' in value &&
     typeof value.validateRuntimeEnvelope === 'function' &&
@@ -40,14 +41,14 @@ function isEnvelopesModule(value: unknown): value is typeof import('../src/contr
     'safeHistoricalWorkflowOwnedPath' in value &&
     typeof value.safeHistoricalWorkflowOwnedPath === 'function' &&
     'localToolEnvelope' in value &&
-    typeof value.localToolEnvelope === 'object'
+    isObjectValue(value.localToolEnvelope)
   );
 }
 
 function readProperty(target: unknown, key: PropertyKey, receiver: unknown): unknown {
   let current: unknown = target;
 
-  while (current !== null && (typeof current === 'object' || typeof current === 'function')) {
+  while (current !== null && (isObjectValue(current) || typeof current === 'function')) {
     const descriptor = Object.getOwnPropertyDescriptor(current, key);
 
     if (descriptor !== undefined) {
@@ -78,7 +79,7 @@ function hasCreateConfiguredProjectAuthorizer(
   value: unknown,
 ): value is typeof import('../src/authorization/cedar-boundary.js') {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'createConfiguredProjectAuthorizer' in value &&
     typeof value.createConfiguredProjectAuthorizer === 'function'
@@ -86,11 +87,11 @@ function hasCreateConfiguredProjectAuthorizer(
 }
 
 function hasValidateRequest(value: unknown): value is { readonly validateRequest: true } {
-  return typeof value === 'object' && value !== null && 'validateRequest' in value && value.validateRequest === true;
+  return isObjectValue(value) && value !== null && 'validateRequest' in value && value.validateRequest === true;
 }
 
 function assertLedgerRejection(result: CoordinationLedgerValidationResult, code: string, pointer: string): void {
-  assert.ok(result !== null && typeof result === 'object');
+  assert.ok(result !== null && isObjectValue(result));
   assert.equal(result.ok, false);
   assert.equal(result.ledger, null);
   const issues = result.issues;
@@ -134,7 +135,7 @@ function assertLedgerRejection(result: CoordinationLedgerValidationResult, code:
 }
 
 function assertLedgerAccepted(result: CoordinationLedgerValidationResult, expected: unknown): void {
-  assert.ok(result !== null && typeof result === 'object');
+  assert.ok(result !== null && isObjectValue(result));
   assert.equal(result.ok, true, JSON.stringify(result.issues));
   assert.deepEqual(result.issues, []);
 
@@ -603,7 +604,7 @@ describe('runtime envelope canonicalization boundary', () => {
     );
 
     for (const issue of result.issues) {
-      assert.ok(issue !== null && typeof issue === 'object');
+      assert.ok(issue !== null && isObjectValue(issue));
       assert.equal(typeof issue.message, 'string');
       assert.match(issue.message, /^ledger record must match current CoordinationLedger\/v1: must /);
       assert.doesNotMatch(issue.message, /undefined|invalid value/);
@@ -716,7 +717,7 @@ describe('runtime envelope canonicalization boundary', () => {
       }),
     );
 
-    assert.ok(result !== null && typeof result === 'object');
+    assert.ok(result !== null && isObjectValue(result));
     assert.equal(result.ok, true);
 
     if (!result.ok) throw new Error('descriptor image should validate');
@@ -3001,7 +3002,7 @@ test('envelopes validate JSON data, revision bindings, and local tool inputs', (
     { tool: 'source.read', tenant: 'tenant', project: 'project', input: [] },
   ]) {
     const result = expectReturned(() => localToolEnvelope.safeParse(invalidInput));
-    assert.ok(result !== null && typeof result === 'object');
+    assert.ok(result !== null && isObjectValue(result));
     assert.equal(result.success, false);
   }
 

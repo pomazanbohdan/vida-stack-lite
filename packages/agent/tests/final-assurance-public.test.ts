@@ -48,6 +48,7 @@ import type {
 } from '../src/orchestration/mastra-session-bridge-contract.ts';
 import { createFailedFinalCorrectionFixture } from './helpers/failed-final-correction-fixture.ts';
 import { nativeDatabaseSnapshotReader } from './helpers/native-database-snapshot.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const bundle = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -301,7 +302,7 @@ test('public final assurance commits three synthetic review reverse pairs at a r
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBeTypeOf('string');
 
-    if (typeof result.stdout !== 'string') throw new Error('Public run succeeded without string stdout.');
+    if (!isStringValue(result.stdout)) throw new Error('Public run succeeded without string stdout.');
     const output: unknown = JSON.parse(result.stdout);
 
     return publicRunResultSchema.parse(output);

@@ -7,6 +7,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { validateCoverageReport } from '../tooling/bun-coverage-report-validator.ts';
 import { createSyntheticCoverageFixture, syntheticFixtureTestPath } from './synthetic-coverage-fixture.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 async function expectValidationDenial<T>(validate: () => Promise<T>, expected: RegExp): Promise<void> {
   let denial: unknown;
@@ -31,7 +32,7 @@ test('current coverage provenance binds test and configuration inputs and retain
     const reportBytes = Buffer.from(fixture.reportBytes());
     const manifestRelative = fixture.report.manifest_path;
 
-    if (typeof manifestRelative !== 'string') throw new Error('Synthetic manifest path is missing.');
+    if (!isStringValue(manifestRelative)) throw new Error('Synthetic manifest path is missing.');
     const manifestPath = path.join(fixture.root, ...manifestRelative.split('/'));
     const manifestBytes = readFileSync(manifestPath);
     const selectedTests = fixture.report.tests;

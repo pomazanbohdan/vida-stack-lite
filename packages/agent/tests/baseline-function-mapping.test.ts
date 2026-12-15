@@ -4,6 +4,7 @@ import path from 'node:path';
 import { functionInventory } from '../tooling/function-inventory.ts';
 import { instrumentSource } from '../tooling/bun-coverage-evidence.ts';
 import { baselineFunctionEvidenceForSource, type BaselineCoverageFunction } from '../tooling/coverage-math.ts';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 const outer: BaselineCoverageFunction = {
   identity: 'src/nested.ts#outer',
@@ -63,7 +64,7 @@ test('actual Babel inventory and Istanbul instrumentation map named, arrow, and 
   for (const row of evidence) {
     assert.notEqual(row.istanbul_key, undefined);
     const mapped = instrumented.fileCoverage.fnMap[row.istanbul_key!];
-    assert.ok(mapped && typeof mapped === 'object' && 'loc' in mapped);
+    assert.ok(mapped && isObjectValue(mapped) && 'loc' in mapped);
     assert.deepEqual(row.body_location, mapped.loc);
   }
 });

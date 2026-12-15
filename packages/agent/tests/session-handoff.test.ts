@@ -28,6 +28,7 @@ import {
 import type { CorrectiveExecution } from '../src/orchestration/final-assurance.js';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let root = '';
@@ -354,7 +355,7 @@ describe('advisory session agent handoff', () => {
 
       const gated = assignments[0];
 
-      if (!isRecord(gated) || typeof gated.role !== 'string' || assignments.length < 2)
+      if (!isRecord(gated) || !isStringValue(gated.role) || assignments.length < 2)
         throw new Error('Research assignments are missing');
       gated.risk_flags = ['security'];
       stages.push(assignmentStage);
@@ -383,7 +384,7 @@ describe('advisory session agent handoff', () => {
       const withoutSecurity = compiled.waves.flat().find((stage) => stage.id === assignmentStage.id);
       expect(withoutSecurity?.assignments.map((assignment) => assignment.role)).toEqual(
         assignments.slice(1).map((assignment) => {
-          if (!isRecord(assignment) || typeof assignment.role !== 'string')
+          if (!isRecord(assignment) || !isStringValue(assignment.role))
             throw new Error('Research assignment role is missing');
 
           return assignment.role;

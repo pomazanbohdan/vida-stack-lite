@@ -12,6 +12,7 @@ import {
 } from './helpers/precommit-repository-fixture.js';
 import { rejectionReason } from './helpers/expect-rejection.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 function parseManifestWithDevDependencies(
   text: string,
@@ -23,7 +24,7 @@ function parseManifestWithDevDependencies(
   const devDependencies: Record<string, string> = {};
 
   for (const [name, version] of Object.entries(parsed.devDependencies)) {
-    if (typeof version !== 'string') throw new Error('fixture manifest devDependency version is invalid');
+    if (!isStringValue(version)) throw new Error('fixture manifest devDependency version is invalid');
     devDependencies[name] = version;
   }
 

@@ -17,6 +17,7 @@ import { resumePausedLocalWork } from '../src/orchestration/resume-paused-local-
 import type { RuntimeInitializationReceipt } from '../src/config/initialization-record.ts';
 import { fixtureInitializationTemplates } from './helpers/runtime-initialization-fixture.ts';
 import { isRecord as isModuleExports } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const record = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
@@ -152,7 +153,7 @@ function requireRecord(value: unknown, label: string): Record<string, unknown> {
 }
 
 function requireString(value: unknown, label: string): string {
-  if (typeof value !== 'string') throw new Error(`${label} is not a string.`);
+  if (!isStringValue(value)) throw new Error(`${label} is not a string.`);
 
   return value;
 }
@@ -172,17 +173,17 @@ function at<T>(items: readonly T[], index: number, label: string): T {
 }
 
 function parseMainRunResult(value: unknown): MainRunResult {
-  if (typeof value !== 'object' || value === null) throw new Error('Launcher returned no result object.');
+  if (!isObjectValue(value) || value === null) throw new Error('Launcher returned no result object.');
 
-  if (!('status' in value) || typeof value.status !== 'string') throw new Error('Launcher result has no status.');
+  if (!('status' in value) || !isStringValue(value.status)) throw new Error('Launcher result has no status.');
 
-  if (!('state_version' in value) || typeof value.state_version !== 'object' || value.state_version === null)
+  if (!('state_version' in value) || !isObjectValue(value.state_version) || value.state_version === null)
     throw new Error('Launcher result has no state version.');
 
-  if (!('revision' in value.state_version) || typeof value.state_version.revision !== 'number')
+  if (!('revision' in value.state_version) || !isNumberValue(value.state_version.revision))
     throw new Error('Launcher result has an invalid state revision.');
 
-  if (!('digest' in value.state_version) || typeof value.state_version.digest !== 'string')
+  if (!('digest' in value.state_version) || !isStringValue(value.state_version.digest))
     throw new Error('Launcher result has an invalid state digest.');
   const rawIssuedActions = 'issued_actions' in value ? value.issued_actions : [];
 
@@ -221,7 +222,7 @@ function parseMainRunResult(value: unknown): MainRunResult {
 
   const resumeStatus = 'resume_status' in value ? value.resume_status : undefined;
 
-  if (resumeStatus !== undefined && typeof resumeStatus !== 'string')
+  if (resumeStatus !== undefined && !isStringValue(resumeStatus))
     throw new Error('Launcher result has an invalid resume status.');
 
   const mainRunResult: MainRunResult = {
@@ -230,22 +231,22 @@ function parseMainRunResult(value: unknown): MainRunResult {
     issued_actions: issuedActions,
   };
 
-  if (typeof resumeStatus === 'string') Object.assign(mainRunResult, { resume_status: resumeStatus });
+  if (isStringValue(resumeStatus)) Object.assign(mainRunResult, { resume_status: resumeStatus });
 
   return mainRunResult;
 }
 
 function parseReconcileResult(value: unknown): ReconcileResult {
-  if (typeof value !== 'object' || value === null || !('status' in value) || typeof value.status !== 'string')
+  if (!isObjectValue(value) || value === null || !('status' in value) || !isStringValue(value.status))
     throw new Error('Reconciliation returned no status.');
   const retainedIssueId = 'retained_issue_id' in value ? value.retained_issue_id : undefined;
 
-  if (retainedIssueId !== undefined && typeof retainedIssueId !== 'string')
+  if (retainedIssueId !== undefined && !isStringValue(retainedIssueId))
     throw new Error('Reconciliation returned an invalid retained issue ID.');
 
   const reconcileResult: ReconcileResult = { status: value.status };
 
-  if (typeof retainedIssueId === 'string') Object.assign(reconcileResult, { retained_issue_id: retainedIssueId });
+  if (isStringValue(retainedIssueId)) Object.assign(reconcileResult, { retained_issue_id: retainedIssueId });
 
   return reconcileResult;
 }

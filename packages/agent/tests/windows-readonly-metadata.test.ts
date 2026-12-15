@@ -4,6 +4,7 @@ import fs, { linkSync, mkdtempSync, readFileSync, realpathSync, renameSync, writ
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 // Run this file in a fresh Bun process: mock.module changes process-wide exports.
 const realFs = { ...fs };
@@ -22,11 +23,7 @@ function isUnknownFunction(value: unknown): value is (...args: unknown[]) => unk
 
 const routedLstat = new Proxy(realLstat, {
   apply(target, receiver, args): unknown {
-    if (
-      gate.denied &&
-      typeof args[0] === 'string' &&
-      path.resolve(args[0]).toLowerCase() === packageRoot.toLowerCase()
-    ) {
+    if (gate.denied && isStringValue(args[0]) && path.resolve(args[0]).toLowerCase() === packageRoot.toLowerCase()) {
       gate.calls++;
       throw new Error('Injected package attestation root refusal');
     }
@@ -92,7 +89,7 @@ type Binding = {
 
 function isBinding(value: unknown): value is Binding {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'openBeneath' in value &&
     typeof value.openBeneath === 'function' &&
@@ -125,7 +122,7 @@ function nativeModule() {
 
 function isNativeModule(value: unknown): value is { getNativeBinding: () => Binding | undefined } {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'getNativeBinding' in value &&
     typeof value.getNativeBinding === 'function'

@@ -53,6 +53,7 @@ import type { Database } from 'bun:sqlite';
 import type { AgentRuntimeConfig, WorkItemSelection } from '../src/config/runtime-config.ts';
 import type { LocalWorkAdmissionInput } from '../src/orchestration/local-work-admission.ts';
 import type { SessionBridgeObservation } from '../src/orchestration/mastra-session-bridge-contract.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type MastraSessionBridgeInstance = Awaited<ReturnType<typeof MastraSessionBridge.open>>;
 
@@ -125,7 +126,7 @@ function withoutCorrectionFields(attempt: AssignmentAttempt) {
 }
 
 function requireString(value: unknown, label: string): string {
-  if (typeof value !== 'string') throw new Error(`Invalid ${label} in synthetic fixture`);
+  if (!isStringValue(value)) throw new Error(`Invalid ${label} in synthetic fixture`);
 
   return value;
 }
@@ -139,11 +140,7 @@ function requireStrings(value: unknown, label: string): string[] {
 function requireStateVersion(value: unknown, label: string): StateVersion {
   const version = requireRecord(value, label);
 
-  if (
-    typeof version.revision !== 'number' ||
-    !Number.isSafeInteger(version.revision) ||
-    typeof version.digest !== 'string'
-  )
+  if (!isNumberValue(version.revision) || !Number.isSafeInteger(version.revision) || !isStringValue(version.digest))
     throw new Error(`Invalid ${label} in synthetic fixture`);
 
   return { revision: version.revision, digest: version.digest };
@@ -157,9 +154,9 @@ function requireRetirementInspection(value: unknown) {
 
   if (
     result.status !== 'interrupted_source_retirement_inspected' ||
-    typeof request.attempt !== 'number' ||
+    !isNumberValue(request.attempt) ||
     !Number.isSafeInteger(request.attempt) ||
-    typeof request.expectedMaintenanceGeneration !== 'number' ||
+    !isNumberValue(request.expectedMaintenanceGeneration) ||
     !Number.isSafeInteger(request.expectedMaintenanceGeneration)
   )
     throw new Error('Invalid retirement inspection in synthetic fixture');

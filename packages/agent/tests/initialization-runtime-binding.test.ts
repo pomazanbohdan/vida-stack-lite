@@ -10,6 +10,7 @@ import * as safeAccess from '../src/config/safe-repository-access.ts';
 import { withExclusiveInitConfigAdmission } from '../src/config/storage-read-admission.ts';
 import { CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH } from '../src/config/project-paths.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -19,7 +20,7 @@ function isUnknownFunction(value: unknown): value is (this: unknown, ...args: un
 }
 
 function readTargetProperty(target: unknown, property: string | symbol, receiver: unknown): unknown {
-  if (target === null || (typeof target !== 'object' && typeof target !== 'function')) return undefined;
+  if (target === null || (!isObjectValue(target) && typeof target !== 'function')) return undefined;
 
   let current: object | null = target;
 
@@ -37,7 +38,7 @@ function readTargetProperty(target: unknown, property: string | symbol, receiver
 
     const prototype: unknown = Object.getPrototypeOf(current);
 
-    if (prototype === null || (typeof prototype !== 'object' && typeof prototype !== 'function')) return undefined;
+    if (prototype === null || (!isObjectValue(prototype) && typeof prototype !== 'function')) return undefined;
     current = prototype;
   }
 
@@ -129,7 +130,7 @@ test.each(['templates/AGENTS.template.md', 'package.json'])(
 
       return new Proxy(access, {
         get(object, property, receiver) {
-          if (typeof property === 'string' && unsafe.has(property))
+          if (isStringValue(property) && unsafe.has(property))
             return () => {
               unsafeCalls++;
               throw new Error('unsafe test call');

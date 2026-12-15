@@ -18,6 +18,7 @@ import type { ProductDefinition } from '../src/config/product-model.js';
 import { readRepositoryTextImage, type SafeRepositoryAccess } from '../src/config/safe-repository-access.js';
 import { createLocalWorkItemFixture, localWorkItemTest } from './helpers/local-work-item-fixture.js';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const counterPath = 'work/.local-work-item-counter.v1.json';
 const ownerPath = 'work/.local-work-item-owner.v1.json';
@@ -48,7 +49,7 @@ function journalItemId(access: SafeRepositoryAccess, operationId: string): strin
   const raw = access.readText(journalPath(operationId), 'recovery test journal witness');
   const value = objectFromJson(raw).item_id;
 
-  if (typeof value !== 'string') throw new TypeError('journal item_id witness is missing');
+  if (!isStringValue(value)) throw new TypeError('journal item_id witness is missing');
 
   return value;
 }
@@ -723,7 +724,7 @@ localWorkItemTest(
     const journal = objectFromJson(pending);
     expect(journal).toMatchObject({ status: 'pending', phase: 'publishing' });
 
-    if (typeof journal.item_id !== 'string') throw new Error('Missing pending WorkItem identity');
+    if (!isStringValue(journal.item_id)) throw new Error('Missing pending WorkItem identity');
     const recordPath = `work/items/${journal.item_id}.md`;
     const indexPath = 'work/index.md';
     expect(access.fileExists(indexPath, 'index is still missing')).toBe(false);
@@ -1062,7 +1063,7 @@ localWorkItemTest(
     expect(native.readText(counterPath, 'C13 preserved counter')).toBe(counterBefore);
     expectRecordAbsent(native, id);
 
-    if (typeof recordText !== 'string') throw new Error('persisted body witness is missing');
+    if (!isStringValue(recordText)) throw new Error('persisted body witness is missing');
     expect(recordText).toContain('preserved pending body');
   },
   { timeout_ms: 30_000, instrument: true },
@@ -1397,7 +1398,7 @@ localWorkItemTest(
     const journal = objectFromJson(raw);
     expect(journal).toMatchObject({ status: 'pending', phase: 'reserved', before_hash: digest(before) });
 
-    if (typeof journal.record_text !== 'string') throw new Error('C31 reserved postimage is missing');
+    if (!isStringValue(journal.record_text)) throw new Error('C31 reserved postimage is missing');
     const recordText = journal.record_text + '\nUnexpected description edit.';
     const recomputed = JSON.stringify({ ...journal, record_text: recordText, after_hash: digest(recordText) }) + '\n';
     await access.replaceAtomicAsync(saved, digest(raw), recomputed, 'C31 recomputed postimage digest');
@@ -1545,7 +1546,7 @@ localWorkItemTest(
     const original = access.readText(saved, 'C21 reserved journal');
     const journal = objectFromJson(original);
 
-    if (typeof journal.record_text !== 'string') throw new Error('C21 reserved record text is missing');
+    if (!isStringValue(journal.record_text)) throw new Error('C21 reserved record text is missing');
     expect(journal.phase).toBe('reserved');
 
     const changed =
@@ -1745,10 +1746,10 @@ localWorkItemTest(
       async writeExclusiveAtomicAsync(target, contents, label) {
         if (target !== saved) return access.writeExclusiveAtomicAsync(target, contents, label);
 
-        if (typeof contents !== 'string') throw new Error('C24 expected a text journal');
+        if (!isStringValue(contents)) throw new Error('C24 expected a text journal');
         const journal = objectFromJson(contents);
 
-        if (typeof journal.record_text !== 'string') throw new Error('C24 expected record text');
+        if (!isStringValue(journal.record_text)) throw new Error('C24 expected record text');
         changed =
           JSON.stringify({ ...journal, record_text: journal.record_text + '\nChanged before readback.' }) + '\n';
         await access.writeExclusiveAtomicAsync(target, changed, label);
@@ -1803,7 +1804,7 @@ localWorkItemTest(
 
         if (target !== saved) return;
 
-        if (typeof contents !== 'string') throw new Error('C25 expected a text journal');
+        if (!isStringValue(contents)) throw new Error('C25 expected a text journal');
         writtenJournal = contents;
         await access.replaceAtomicAsync(counterPath, digest(counter), drifted, 'C25 controlled counter byte drift');
       },
@@ -1821,7 +1822,7 @@ localWorkItemTest(
     expect(access.readText(saved, 'C25 retained journal')).toBe(writtenJournal);
     const reservation = objectFromJson(writtenJournal);
 
-    if (typeof reservation.item_id !== 'string' || typeof reservation.record_text !== 'string')
+    if (!isStringValue(reservation.item_id) || !isStringValue(reservation.record_text))
       throw new Error('C25 reserved record witness is missing');
     expectRecordAbsent(access, reservation.item_id);
 
@@ -1854,7 +1855,7 @@ localWorkItemTest(
     const binding = withAccess(fixture.binding, {
       writeExclusiveAtomicAsync: async (target, contents, label) => {
         if (target === journalPath('c15-create') && rewrittenRaw === undefined) {
-          if (typeof contents !== 'string') throw new TypeError('C15 journal fixture requires text');
+          if (!isStringValue(contents)) throw new TypeError('C15 journal fixture requires text');
           journalWrites += 1;
           rewrittenRaw = reorderJson(contents);
           expect(rewrittenRaw).not.toBe(contents);
@@ -2057,7 +2058,7 @@ localWorkItemTest(
           );
           const itemId = objectFromJson(journalBeforeReleaseFailure).item_id;
 
-          if (typeof itemId !== 'string') throw new Error('completed callback has no item identity');
+          if (!isStringValue(itemId)) throw new Error('completed callback has no item identity');
           recordBeforeReleaseFailure = native.readText(`work/items/${itemId}.md`, 'C18 applied record before failure');
           loseReleaseAck = false;
           throw new Error('injected lost acknowledgment after real lock callback and release');

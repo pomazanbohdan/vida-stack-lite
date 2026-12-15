@@ -36,6 +36,7 @@ import * as controllerInstall from '../bin/install.ts';
 import { initializeProject } from '../bin/init.ts';
 import { initializeProjectFromBundle } from '../bin/init-core.ts';
 import { isRecord as isRecordValue } from '../src/contracts/forward-controller-values.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 
@@ -302,8 +303,8 @@ test('controller construction rejects real private copy corruption before instal
 
       if (
         copiedInputs.length === 0 &&
-        typeof source === 'string' &&
-        typeof destination === 'string' &&
+        isStringValue(source) &&
+        isStringValue(destination) &&
         destination.startsWith(path.join(controllerRoot, 'package') + path.sep)
       ) {
         copiedInputs.push({ file: source, bytes: readFileSync(source) });
@@ -867,7 +868,7 @@ test('qualified development controller preserves Source identity and accepts a s
 
     const qualification: unknown = ready.qualification;
 
-    if (typeof qualification !== 'object' || qualification === null || !('runtime_acceptance' in qualification)) {
+    if (!isObjectValue(qualification) || qualification === null || !('runtime_acceptance' in qualification)) {
       throw new TypeError('controller qualification is missing runtime acceptance status');
     }
 
@@ -944,7 +945,7 @@ test('qualified development controller preserves Source identity and accepts a s
     const invokedOutput: unknown = JSON.parse(invoked.stdout);
 
     if (
-      typeof invokedOutput !== 'object' ||
+      !isObjectValue(invokedOutput) ||
       invokedOutput === null ||
       Array.isArray(invokedOutput) ||
       !('schema' in invokedOutput)
@@ -976,7 +977,7 @@ test('qualified development controller preserves Source identity and accepts a s
     const manifest = readFileSync(manifestFile);
     const manifestValue: unknown = JSON.parse(manifest.toString());
 
-    if (typeof manifestValue !== 'object' || manifestValue === null || Array.isArray(manifestValue)) {
+    if (!isObjectValue(manifestValue) || manifestValue === null || Array.isArray(manifestValue)) {
       throw new TypeError('controller manifest must be an object');
     }
 

@@ -73,6 +73,7 @@ import {
   type MutableFixture,
 } from '../helpers/runtime-config-rebind-fixture.ts';
 import { isRecord } from '../../src/contracts/forward-controller-values.ts';
+import { isObjectValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 registerRuntimeConfigFixtureCleanup();
 
@@ -88,7 +89,7 @@ function record(value: unknown): Record<string, unknown> {
 
 function isMutableFixtureCopy<T>(value: unknown): value is MutableFixture<T> {
   // structuredClone returns a detached, unfrozen deep copy carrying the source shape.
-  return typeof value === 'object' && value !== null;
+  return isObjectValue(value) && value !== null;
 }
 
 function mutableFixtureCopy<T>(value: T): MutableFixture<T> {
@@ -117,18 +118,18 @@ function isPacketWorkItem(value: unknown): value is PacketWorkItem {
   return (
     isRecord(value) &&
     value.schema === 'WorkItem/v1' &&
-    typeof value.id === 'string' &&
-    typeof value.canonical_kind === 'string' &&
-    typeof value.intent === 'string' &&
-    typeof value.project_id === 'string' &&
-    typeof value.title === 'string' &&
-    typeof value.description === 'string' &&
-    typeof value.provider === 'string' &&
-    typeof value.provider_type === 'string' &&
+    isStringValue(value.id) &&
+    isStringValue(value.canonical_kind) &&
+    isStringValue(value.intent) &&
+    isStringValue(value.project_id) &&
+    isStringValue(value.title) &&
+    isStringValue(value.description) &&
+    isStringValue(value.provider) &&
+    isStringValue(value.provider_type) &&
     Array.isArray(value.risk_flags) &&
-    value.risk_flags.every((entry: unknown) => typeof entry === 'string') &&
+    value.risk_flags.every((entry: unknown) => isStringValue(entry)) &&
     Array.isArray(value.labels) &&
-    value.labels.every((entry: unknown) => typeof entry === 'string')
+    value.labels.every((entry: unknown) => isStringValue(entry))
   );
 }
 

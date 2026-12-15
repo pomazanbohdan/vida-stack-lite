@@ -124,6 +124,7 @@ import { withWorkspaceDatabaseClose } from '../src/config/workspace-database-raw
 import { standaloneBuildInputInventory } from '../tooling/maintained-source-inventory.ts';
 import { sdkCompatibilityManifest } from '../tooling/pack-sdk.ts';
 import { readBunPackMetadata } from '../tooling/bun-pack-metadata.ts';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const roots = new Set<string>(),
   operation = 'local-original',
@@ -213,7 +214,7 @@ type FetchOptions = Parameters<typeof fetch>[1];
 type FetchObservation = { url: string; options: FetchOptions | undefined };
 
 function fetchURL(input: FetchInput): string {
-  if (typeof input === 'string') return input;
+  if (isStringValue(input)) return input;
 
   if (input instanceof URL) return input.href;
 
@@ -333,7 +334,7 @@ type FixtureLstatResult = { ino: number | bigint; isSymbolicLink: () => boolean 
 function isFixtureLstatResult(value: unknown): value is FixtureLstatResult {
   return (
     isFixtureRecord(value) &&
-    (typeof value.ino === 'number' || typeof value.ino === 'bigint') &&
+    (isNumberValue(value.ino) || typeof value.ino === 'bigint') &&
     typeof value.isSymbolicLink === 'function'
   );
 }
@@ -360,7 +361,7 @@ const obj = (root: string, file: string): Record<string, unknown> =>
   typedFixtureIO(read(root, file).toString('utf8'), fixtureRecord);
 
 function isStringRecord(value: unknown): value is Record<string, string> {
-  return isFixtureRecord(value) && Object.values(value).every((entry) => typeof entry === 'string');
+  return isFixtureRecord(value) && Object.values(value).every((entry) => isStringValue(entry));
 }
 
 function hasFixtureKeys(value: Record<string, unknown>, required: readonly string[], optional: readonly string[] = []) {
@@ -384,9 +385,9 @@ function isCandidateAsset(value: unknown): value is CIDeliveryCandidate['manifes
   return (
     isFixtureRecord(value) &&
     hasFixtureKeys(value, ['file', 'bytes', 'sha256']) &&
-    typeof value.file === 'string' &&
-    typeof value.bytes === 'number' &&
-    typeof value.sha256 === 'string'
+    isStringValue(value.file) &&
+    isNumberValue(value.bytes) &&
+    isStringValue(value.sha256)
   );
 }
 
@@ -398,19 +399,19 @@ function isCandidateManifest(value: unknown): value is CIDeliveryCandidate['mani
     return false;
 
   return (
-    typeof value.schema === 'string' &&
-    typeof value.version === 'string' &&
-    typeof value.pin === 'string' &&
-    typeof value.target === 'string' &&
-    typeof value.payloadId === 'string' &&
+    isStringValue(value.schema) &&
+    isStringValue(value.version) &&
+    isStringValue(value.pin) &&
+    isStringValue(value.target) &&
+    isStringValue(value.payloadId) &&
     Array.isArray(value.inputs) &&
     value.inputs.every(
       (input: unknown) =>
         isFixtureRecord(input) &&
         hasFixtureKeys(input, ['path', 'bytes', 'sha256']) &&
-        typeof input.path === 'string' &&
-        typeof input.bytes === 'number' &&
-        typeof input.sha256 === 'string',
+        isStringValue(input.path) &&
+        isNumberValue(input.bytes) &&
+        isStringValue(input.sha256),
     ) &&
     isCandidateAsset(value.asset)
   );
@@ -422,13 +423,13 @@ function isPackMetadata(value: unknown): value is CIDeliveryCandidate['pack_meta
     value.every(
       (entry: unknown) =>
         isFixtureRecord(entry) &&
-        typeof entry.filename === 'string' &&
+        isStringValue(entry.filename) &&
         Array.isArray(entry.files) &&
         entry.files.every(
-          (file: unknown) => isFixtureRecord(file) && typeof file.path === 'string' && typeof file.size === 'number',
+          (file: unknown) => isFixtureRecord(file) && isStringValue(file.path) && isNumberValue(file.size),
         ) &&
-        (entry.name === undefined || typeof entry.name === 'string') &&
-        (entry.version === undefined || typeof entry.version === 'string'),
+        (entry.name === undefined || isStringValue(entry.name)) &&
+        (entry.version === undefined || isStringValue(entry.version)),
     )
   );
 }
@@ -441,13 +442,13 @@ function isCandidate(value: unknown): value is CIDeliveryCandidate {
       ['operation_id', 'version', 'source_binding', 'pack_metadata', 'archive_sha256', 'manifest_sha256', 'manifest'],
       ['candidate_digest', 'asset'],
     ) &&
-    (!Object.hasOwn(value, 'candidate_digest') || typeof value.candidate_digest === 'string') &&
+    (!Object.hasOwn(value, 'candidate_digest') || isStringValue(value.candidate_digest)) &&
     (!Object.hasOwn(value, 'asset') || isCandidateAsset(value.asset)) &&
-    typeof value.operation_id === 'string' &&
-    typeof value.version === 'string' &&
-    typeof value.source_binding === 'string' &&
-    typeof value.archive_sha256 === 'string' &&
-    typeof value.manifest_sha256 === 'string' &&
+    isStringValue(value.operation_id) &&
+    isStringValue(value.version) &&
+    isStringValue(value.source_binding) &&
+    isStringValue(value.archive_sha256) &&
+    isStringValue(value.manifest_sha256) &&
     isCandidateManifest(value.manifest) &&
     isPackMetadata(value.pack_metadata)
   );
@@ -478,7 +479,7 @@ function packMetadata(value: unknown): CIDeliveryCandidate['pack_metadata'] {
 }
 
 function isFormationResult(value: unknown): value is { schema: string; targets: unknown[] } {
-  return isFixtureRecord(value) && typeof value.schema === 'string' && Array.isArray(value.targets);
+  return isFixtureRecord(value) && isStringValue(value.schema) && Array.isArray(value.targets);
 }
 
 function requireFormationResult(value: unknown): { schema: string; targets: unknown[] } {
@@ -499,12 +500,12 @@ function isNativePairIssueResult(value: unknown): value is NativePairIssueResult
     isFixtureRecord(value) &&
     isCIRequest(value.linux) &&
     isCIRequest(value.windows) &&
-    typeof value.publication_admission === 'string' &&
+    isStringValue(value.publication_admission) &&
     isFixtureRecord(value.publication_inputs) &&
-    typeof value.publication_inputs.source_commit === 'string' &&
-    typeof value.publication_inputs.request === 'string' &&
-    typeof value.publication_inputs.request_linux === 'string' &&
-    typeof value.publication_inputs.publish === 'boolean'
+    isStringValue(value.publication_inputs.source_commit) &&
+    isStringValue(value.publication_inputs.request) &&
+    isStringValue(value.publication_inputs.request_linux) &&
+    isBooleanValue(value.publication_inputs.publish)
   );
 }
 
@@ -870,7 +871,7 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
   assert.ok(isFixtureRecord(running));
   assert.equal(running.status, 'running');
   assert.equal(running.launch_source_status, 'awaiting_assurance');
-  assert.ok(typeof running.pid === 'number' && running.pid > 0);
+  assert.ok(isNumberValue(running.pid) && running.pid > 0);
   const readback = parseReleaseState(running);
   assert.equal(readback.launch_source_status, 'awaiting_assurance');
   let exited = false;
@@ -931,7 +932,7 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
       assert.equal(journal.tarball_sha256, sha(archiveBytes));
       assert.ok(archiveBytes.length > 0);
       const packLog: unknown = JSON.parse(read(root, `.tmp/releases/${operationId}/pack.json`).toString('utf8'));
-      assert.ok(isFixtureRecord(packLog) && packLog.code === 0 && typeof packLog.elapsed_ms === 'number');
+      assert.ok(isFixtureRecord(packLog) && packLog.code === 0 && isNumberValue(packLog.elapsed_ms));
       console.error('FIXTURE_PACK ' + JSON.stringify({ elapsed_ms: packLog.elapsed_ms, code: packLog.code }));
       assert.equal(
         row.evidence_digest,
@@ -1135,11 +1136,8 @@ function isRetargetPlanFixture(value: unknown): value is RetargetPlanFixture {
   return (
     value.custody.every(
       (entry) =>
-        isFixtureRecord(entry) &&
-        typeof entry.copy === 'string' &&
-        typeof entry.path === 'string' &&
-        typeof entry.sha256 === 'string',
-    ) && typeof value.digest === 'string'
+        isFixtureRecord(entry) && isStringValue(entry.copy) && isStringValue(entry.path) && isStringValue(entry.sha256),
+    ) && isStringValue(value.digest)
   );
 }
 
@@ -1251,8 +1249,8 @@ function write<Value extends object>(
 ) {
   mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
 
-  if (typeof value === 'object' && !Buffer.isBuffer(value)) writeFileSync(path.join(root, file), json(value));
-  else if (typeof value === 'string' || Buffer.isBuffer(value) || ArrayBuffer.isView(value))
+  if (isObjectValue(value) && !Buffer.isBuffer(value)) writeFileSync(path.join(root, file), json(value));
+  else if (isStringValue(value) || Buffer.isBuffer(value) || ArrayBuffer.isView(value))
     writeFileSync(path.join(root, file), value);
   else writeFileSync(path.join(root, file), json(value));
 }
@@ -1317,12 +1315,12 @@ function isCommandReceipt(value: unknown): value is CommandReceipt {
   const signal: unknown = value.signal;
 
   return (
-    typeof command === 'string' &&
+    isStringValue(command) &&
     Array.isArray(args) &&
     Number.isFinite(elapsedMs) &&
-    typeof stdout === 'string' &&
-    typeof stderr === 'string' &&
-    ((Number.isInteger(code) && signal === null) || (code === null && typeof signal === 'string' && signal.length > 0))
+    isStringValue(stdout) &&
+    isStringValue(stderr) &&
+    ((Number.isInteger(code) && signal === null) || (code === null && isStringValue(signal) && signal.length > 0))
   );
 }
 
@@ -1950,7 +1948,7 @@ test('CI emission requires all seven exact ordered terminal receipts and known d
 
       if (!outcome) throw new Error('Unexpected synthetic command.');
 
-      if (options.cwd !== value.root || typeof options.log !== 'string')
+      if (options.cwd !== value.root || !isStringValue(options.log))
         throw new Error('Synthetic native CI command options are incomplete.');
 
       const receipt = {
@@ -2140,7 +2138,7 @@ test('CI emission requires all seven exact ordered terminal receipts and known d
   assert.match(diagnostics, /^command: "inert-diagnostic-child"\nargs: \["--diagnostic"\]\nexit code: 1\nsignal: null/);
   const tails = diagnostics.match(/stdout tail:\n([\s\S]*?)\nstderr tail:\n([\s\S]*)$/);
 
-  if (!tails || typeof tails[1] !== 'string' || typeof tails[2] !== 'string')
+  if (!tails || !isStringValue(tails[1]) || !isStringValue(tails[2]))
     throw new Error('Native CI diagnostic tails are missing.');
   const stdoutTail = tails[1];
   const stderrTail = tails[2];
@@ -3510,7 +3508,7 @@ test('release Source scan rejects a same-content replacement during file capture
       apply(target, receiver: unknown, args: unknown[]) {
         const bytes: unknown = invokeFixtureFunction(target, receiver, args);
 
-        if (!replaced && typeof args[0] === 'string' && path.resolve(args[0]) === file && Buffer.isBuffer(bytes)) {
+        if (!replaced && isStringValue(args[0]) && path.resolve(args[0]) === file && Buffer.isBuffer(bytes)) {
           renameSync(file, path.join(root, 'old-input.ts'));
           writeFileSync(file, bytes);
           replaced = true;
@@ -3845,7 +3843,7 @@ test('owned committed Source binds canonical inputs and reads every materialized
       apply(target, receiver, args: unknown[]) {
         const file = args[0];
 
-        if (typeof file === 'string' && file.includes('vida-committed-source-')) directReads.push(file);
+        if (isStringValue(file) && file.includes('vida-committed-source-')) directReads.push(file);
 
         return invokeFixtureFunction(target, receiver, args);
       },
@@ -3885,7 +3883,7 @@ test('owned native pair Source rejects byte drift and preserves a substituted pa
     new Proxy(originalWrite, {
       apply(target, receiver, args: unknown[]) {
         if (
-          typeof args[0] === 'string' &&
+          isStringValue(args[0]) &&
           args[0].includes('vida-committed-source-') &&
           args[0].endsWith(installerPath) &&
           Buffer.isBuffer(args[1])
@@ -3929,7 +3927,7 @@ test('owned native pair Source rejects byte drift and preserves a substituted pa
         apply(target, receiver, args: unknown[]) {
           const result = invokeFixtureFunction(target, receiver, args);
 
-          if (typeof result !== 'number' || !Number.isInteger(result) || result < 0)
+          if (!isNumberValue(result) || !Number.isInteger(result) || result < 0)
             throw new Error('fixture open returned an invalid descriptor');
           const descriptor = result;
           selected = args[0] === file ? descriptor : undefined;
@@ -3944,12 +3942,12 @@ test('owned native pair Source rejects byte drift and preserves a substituted pa
         apply(target, receiver, args: unknown[]) {
           const result = invokeFixtureFunction(target, receiver, args);
 
-          if (typeof result !== 'number' || !Number.isInteger(result) || result < 0)
+          if (!isNumberValue(result) || !Number.isInteger(result) || result < 0)
             throw new Error('fixture read returned an invalid byte count');
           const count = result;
           const [, buffer, offset] = args;
 
-          if (args[0] === selected && count > 0 && Buffer.isBuffer(buffer) && typeof offset === 'number') {
+          if (args[0] === selected && count > 0 && Buffer.isBuffer(buffer) && isNumberValue(offset)) {
             buffer[offset] = buffer[offset]! ^ 1;
             alteredRead = true;
           }
@@ -4474,7 +4472,7 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
   for (const [index, target] of (['bun-linux-x64', 'bun-windows-x64'] as const).entries()) {
     const item = await targetCandidateFixture(value.root, target);
     const descriptor: unknown = JSON.parse(read(value.root, item.candidatePath).toString());
-    assert.ok(isFixtureRecord(descriptor) && typeof descriptor.archive === 'string');
+    assert.ok(isFixtureRecord(descriptor) && isStringValue(descriptor.archive));
     write(value.root, item.candidatePath, { ...descriptor, source_binding: committedBinding });
 
     const manifestBytes = await archiveReader.readArchiveEntry(
@@ -4898,9 +4896,7 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'negative')
     assert.ok(isFixtureRecord(intent) && isFixtureRecord(intent.binding) && Array.isArray(intent.binding.producers));
 
     const pair = intent.binding.producers.map((entry: unknown, index: number) => {
-      assert.ok(
-        isFixtureRecord(entry) && typeof entry.request_id === 'string' && typeof entry.transport_sha256 === 'string',
-      );
+      assert.ok(isFixtureRecord(entry) && isStringValue(entry.request_id) && isStringValue(entry.transport_sha256));
 
       return {
         request_id: entry.request_id,
@@ -5027,9 +5023,9 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === '1')
 
 export function readFixtureManifest(bytes: Buffer) {
   const manifest: unknown = JSON.parse(bytes.toString('utf8'));
-  assert.ok(isFixtureRecord(manifest) && typeof manifest.pin === 'string' && typeof manifest.payloadId === 'string');
+  assert.ok(isFixtureRecord(manifest) && isStringValue(manifest.pin) && isStringValue(manifest.payloadId));
   const asset = manifest.asset;
-  assert.ok(isFixtureRecord(asset) && typeof asset.sha256 === 'string' && typeof asset.bytes === 'number');
+  assert.ok(isFixtureRecord(asset) && isStringValue(asset.sha256) && isNumberValue(asset.bytes));
 
   return {
     ...manifest,
@@ -5233,7 +5229,7 @@ async function withPairProvider(
         );
 
     const descriptor: unknown = JSON.parse(read(value.root, item.candidatePath).toString());
-    assert.ok(isFixtureRecord(descriptor) && typeof descriptor.archive === 'string');
+    assert.ok(isFixtureRecord(descriptor) && isStringValue(descriptor.archive));
 
     const manifest =
       'manifestBytes' in item
@@ -5306,10 +5302,10 @@ async function withPairProvider(
     else zip.file('install-windows.ps1', read(value.root, 'packages/agent/tooling/install-windows.ps1'));
     const savedProducer: unknown = boundProducers?.[index];
 
-    if (boundProducers) assert.ok(isFixtureRecord(savedProducer) && typeof savedProducer.transport_sha256 === 'string');
+    if (boundProducers) assert.ok(isFixtureRecord(savedProducer) && isStringValue(savedProducer.transport_sha256));
 
     const transport =
-      boundProducers && isFixtureRecord(savedProducer) && typeof savedProducer.transport_sha256 === 'string'
+      boundProducers && isFixtureRecord(savedProducer) && isStringValue(savedProducer.transport_sha256)
         ? await retainedZip(
             zip,
             savedProducer.transport_sha256,
@@ -5539,16 +5535,14 @@ async function withPairProvider(
 
       if (boundProducers)
         assert.ok(
-          isFixtureRecord(publisher) &&
-            isFixtureRecord(publisher.artifact) &&
-            typeof publisher.artifact.digest === 'string',
+          isFixtureRecord(publisher) && isFixtureRecord(publisher.artifact) && isStringValue(publisher.artifact.digest),
         );
 
       const receiptZip =
         boundProducers &&
         isFixtureRecord(publisher) &&
         isFixtureRecord(publisher.artifact) &&
-        typeof publisher.artifact.digest === 'string'
+        isStringValue(publisher.artifact.digest)
           ? await retainedZip(
               publicationZip,
               publisher.artifact.digest.replace(/^sha256:/, ''),
@@ -6732,7 +6726,7 @@ for (const [driftGuard, testName] of [
 
       const stager = spyOn(retargetOwner, 'stageNativeRetargetCandidate').mockImplementation((options) => {
         const sourceRoot = options.sourceRoot;
-        assert.ok(typeof sourceRoot === 'string' && sourceRoot.includes('vida-committed-source-'));
+        assert.ok(isStringValue(sourceRoot) && sourceRoot.includes('vida-committed-source-'));
         protectedBefore = protectedPaths.map((file) => read(value.root, file));
         const bound = options.boundSource;
         assert.ok(bound);
@@ -7024,7 +7018,7 @@ test(
       const archiveWitness = spyOn(nodeFs, 'readFileSync').mockImplementation(
         new Proxy(originalRead, {
           apply(target, receiver, args: unknown[]) {
-            if (typeof args[0] === 'string' && path.resolve(args[0]) === archive) rawArchiveReads++;
+            if (isStringValue(args[0]) && path.resolve(args[0]) === archive) rawArchiveReads++;
 
             return invokeFixtureFunction(target, receiver, args);
           },
@@ -7941,7 +7935,7 @@ test('public fixed kind is read-only and missing initial ACK resumes only unchan
     operation,
   ]);
 
-  if (typeof result !== 'object' || result === null || !('status' in result))
+  if (!isObjectValue(result) || result === null || !('status' in result))
     throw new Error('Fixed reconcile inspect result has no status.');
   assert.equal(result.status, 'requires_staged_candidate');
   assert.equal(existsSync(path.join(value.root, folder + '/retarget')), false);
@@ -8842,7 +8836,7 @@ test('the native producer emits candidate beside the formation result and archiv
   write(value.root, 'packages/agent/.bun-version', Bun.version + '\n');
   const item = await targetCandidateFixture(value.root, 'bun-linux-x64');
   const descriptor: unknown = JSON.parse(read(value.root, item.candidatePath).toString());
-  assert.ok(isFixtureRecord(descriptor) && typeof descriptor.archive === 'string');
+  assert.ok(isFixtureRecord(descriptor) && isStringValue(descriptor.archive));
   const sourceRoot = path.resolve(import.meta.dir, '../../..');
 
   const readerEntry = createRequire(path.join(sourceRoot, 'packages/agent/package.json')).resolve(
@@ -8859,7 +8853,7 @@ test('the native producer emits candidate beside the formation result and archiv
   });
 
   const manifest: unknown = JSON.parse(manifestBytes.toString());
-  assert.ok(isFixtureRecord(manifest) && isFixtureRecord(manifest.asset) && typeof manifest.asset.file === 'string');
+  assert.ok(isFixtureRecord(manifest) && isFixtureRecord(manifest.asset) && isStringValue(manifest.asset.file));
 
   const asset = await reader.readArchiveEntry(tar, 'package/dist/standalone/' + manifest.asset.file, {
     kind: 'tar',
@@ -9045,7 +9039,7 @@ test('the approved pair stages provider-bound targets before retarget and format
   for (const [index, target] of (['bun-linux-x64', 'bun-windows-x64'] as const).entries()) {
     const item = await targetCandidateFixture(value.root, target);
     const descriptor: unknown = JSON.parse(read(value.root, item.candidatePath).toString());
-    assert.ok(isFixtureRecord(descriptor) && typeof descriptor.archive === 'string');
+    assert.ok(isFixtureRecord(descriptor) && isStringValue(descriptor.archive));
 
     const manifestBytes = await archiveReader.readArchiveEntry(
       path.join(value.root, descriptor.archive),
@@ -9363,7 +9357,7 @@ test('staging rejects invalid member sizes at metadata parsing before reservatio
   try {
     const selected = await targetCandidateFixture(value.root, 'bun-linux-x64');
     const candidate: unknown = JSON.parse(read(value.root, selected.candidatePath).toString('utf8'));
-    assert.ok(typeof candidate === 'object' && candidate !== null);
+    assert.ok(isObjectValue(candidate) && candidate !== null);
     assert.ok('pack_metadata' in candidate);
     const [entry] = releaseBoundary.parseReleasePackMetadata(candidate.pack_metadata);
     const journal = read(value.root, folder + '/release.json');
@@ -9587,11 +9581,11 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
     let packCalls = 0;
 
     const command: typeof runCommand = async (_command, args, options) => {
-      if (typeof args[0] === 'string' && args[0].endsWith('build-package.ts')) {
+      if (isStringValue(args[0]) && args[0].endsWith('build-package.ts')) {
         buildCalls++;
         assert.equal(existsSync(path.join(root, sdkPackage)), false);
         const packageRoot = options?.cwd;
-        assert.ok(typeof packageRoot === 'string');
+        assert.ok(isStringValue(packageRoot));
         const distFile = path.join(packageRoot, 'dist', 'src', 'index.js');
         mkdirSync(path.dirname(distFile), { recursive: true });
         writeFileSync(distFile, 'export {};\n');
@@ -9629,7 +9623,7 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
       assert.ok(args.includes('--pack'));
       packCalls++;
       const packRoot = options?.cwd;
-      assert.ok(typeof packRoot === 'string');
+      assert.ok(isStringValue(packRoot));
       assert.equal(packRoot, path.join(root, sdkPackage));
 
       const contents = {
@@ -9708,7 +9702,7 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
     assert.equal(result.status, 'awaiting_assurance');
     const journalBytes = read(root, journalFile);
     const journal: unknown = JSON.parse(journalBytes.toString('utf8'));
-    assert.ok(typeof journal === 'object' && journal !== null && 'source_binding' in journal);
+    assert.ok(isObjectValue(journal) && journal !== null && 'source_binding' in journal);
     assert.equal(journal.source_binding, value.recipe.expected_source_binding);
     assert.deepEqual(read(root, pending), pendingBefore);
     assert.ok(existsSync(path.join(root, tarballPath)));
@@ -9920,7 +9914,7 @@ test('sealed committed successor refuses unavailable inputs and incomplete SDK p
         env: process.env,
         command: async (_command, args, options) => {
           assert.ok(args[0]?.endsWith('build-package.ts'));
-          assert.ok(typeof options?.cwd === 'string');
+          assert.ok(isStringValue(options?.cwd));
           write(options.cwd, 'fixture.txt', 'changed unpackaged Source\n');
 
           return '{}';
@@ -9950,7 +9944,7 @@ test('sealed committed successor refuses unavailable inputs and incomplete SDK p
     );
     assert.deepEqual(read(root, pending), pendingBefore);
     const journal: unknown = JSON.parse(read(root, journalFile).toString('utf8'));
-    assert.ok(typeof journal === 'object' && journal !== null && 'error' in journal);
+    assert.ok(isObjectValue(journal) && journal !== null && 'error' in journal);
     assert.match(String(journal.error), /dependency inputs are unavailable/);
     assert.equal(existsSync(path.join(root, '.tmp/releases', input.operation, 'sdk-package')), false);
     assert.equal(existsSync(path.join(root, '.tmp/releases', input.operation, 'pack.json')), false);
@@ -9995,9 +9989,7 @@ async function formationPairCase(
     assert.ok(isFixtureRecord(originalManifest));
     const sourceRoot = path.resolve(import.meta.dir, '../../..');
     const maintainedManifest: unknown = JSON.parse(read(sourceRoot, 'packages/agent/package.json').toString('utf8'));
-    assert.ok(
-      typeof maintainedManifest === 'object' && maintainedManifest !== null && 'dependencies' in maintainedManifest,
-    );
+    assert.ok(isObjectValue(maintainedManifest) && maintainedManifest !== null && 'dependencies' in maintainedManifest);
     const maintainedDependenciesValue: unknown = maintainedManifest.dependencies;
 
     if (!isStringRecord(maintainedDependenciesValue)) throw new Error('maintained manifest dependencies are malformed');
@@ -10038,7 +10030,7 @@ async function formationPairCase(
       'tar/package.json',
     );
 
-    assert.ok(typeof installedTar === 'object' && installedTar !== null && 'version' in installedTar);
+    assert.ok(isObjectValue(installedTar) && installedTar !== null && 'version' in installedTar);
     assert.equal(installedTar.version, maintainedDevDependencies.tar);
 
     const prepared =

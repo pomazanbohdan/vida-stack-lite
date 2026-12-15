@@ -44,6 +44,7 @@ import { configuredTestContext } from './configured-context.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
 import { writeControlledRuntimeInitializationReceipt } from './helpers/controlled-runtime-initialization-fixture.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const bundle = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repository = path.resolve(bundle, '../..');
@@ -69,7 +70,7 @@ let repairOutcomeUnknown = false;
 let caseName: string | undefined;
 
 function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((entry: unknown) => typeof entry === 'string');
+  return Array.isArray(value) && value.every((entry: unknown) => isStringValue(entry));
 }
 
 function expectStringArray(actual: unknown, expected: readonly string[]): void {
@@ -98,13 +99,13 @@ function valueField(value: unknown, key: string, description: string): unknown {
 }
 
 function stringField(value: unknown, key: string, description: string): string {
-  if (!isRecord(value) || typeof value[key] !== 'string') throw new Error(`${description}.${key} must be a string`);
+  if (!isRecord(value) || !isStringValue(value[key])) throw new Error(`${description}.${key} must be a string`);
 
   return value[key];
 }
 
 function numberField(value: unknown, key: string, description: string): number {
-  if (!isRecord(value) || typeof value[key] !== 'number' || !Number.isSafeInteger(value[key]))
+  if (!isRecord(value) || !isNumberValue(value[key]) || !Number.isSafeInteger(value[key]))
     throw new Error(`${description}.${key} must be a safe integer`);
 
   return value[key];
@@ -129,7 +130,7 @@ function maintenanceStatus(store: HostStateStore): string {
 function childStderr(value: unknown): string {
   if (!isRecord(value)) throw new Error('child result is missing');
 
-  if (typeof value.stderr === 'string') return value.stderr;
+  if (isStringValue(value.stderr)) return value.stderr;
 
   if (Buffer.isBuffer(value.stderr)) return value.stderr.toString('utf8');
   throw new Error('child stderr is missing or malformed');
@@ -194,7 +195,7 @@ interface ObservationCorrectionPlan {
 }
 
 function checkedObservation(value: unknown, description: string): ObservationWithDigest {
-  if (!isRecord(value) || typeof value.summary !== 'string' || typeof value.output_digest !== 'string')
+  if (!isRecord(value) || !isStringValue(value.summary) || !isStringValue(value.output_digest))
     throw new Error(`${description} summary or output digest is missing`);
   expect(value.output_digest).toBe(canonicalJsonDigest(value.summary));
 
@@ -208,10 +209,10 @@ function researchPlan(value: unknown): ResearchPlan {
   const changes = rawChanges.map((change) => {
     if (
       !isRecord(change) ||
-      typeof change.new_source_id !== 'string' ||
-      typeof change.after !== 'string' ||
-      typeof change.before !== 'string' ||
-      typeof change.path !== 'string'
+      !isStringValue(change.new_source_id) ||
+      !isStringValue(change.after) ||
+      !isStringValue(change.before) ||
+      !isStringValue(change.path)
     )
       throw new Error('research repair change shape invalid');
 
@@ -238,17 +239,17 @@ function synthesisPlan(value: unknown): SynthesisPlan {
     const journalRow = target.journal_row;
 
     if (
-      typeof target.after_record !== 'string' ||
-      typeof target.path !== 'string' ||
-      typeof target.before_sha256 !== 'string' ||
-      typeof target.after_sha256 !== 'string' ||
-      typeof target.before_record !== 'string' ||
-      typeof observation.issue_id !== 'string' ||
+      !isStringValue(target.after_record) ||
+      !isStringValue(target.path) ||
+      !isStringValue(target.before_sha256) ||
+      !isStringValue(target.after_sha256) ||
+      !isStringValue(target.before_record) ||
+      !isStringValue(observation.issue_id) ||
       !isStringArray(evidenceRefs) ||
       !isRecord(workRow) ||
-      typeof workRow.payload !== 'string' ||
+      !isStringValue(workRow.payload) ||
       !isRecord(journalRow) ||
-      typeof journalRow.payload !== 'string'
+      !isStringValue(journalRow.payload)
     )
       throw new Error('synthesis repair target shape invalid');
 
@@ -270,7 +271,7 @@ function synthesisPlan(value: unknown): SynthesisPlan {
     };
   });
 
-  if (typeof value.changelog_after !== 'string' || typeof value.changelog_before !== 'string')
+  if (!isStringValue(value.changelog_after) || !isStringValue(value.changelog_before))
     throw new Error('synthesis repair changelog shape invalid');
 
   return { targets, changelog_after: value.changelog_after, changelog_before: value.changelog_before };
@@ -293,7 +294,7 @@ function observationCorrectionPlan(value: unknown): ObservationCorrectionPlan {
   const rawPredecessorRefs: unknown[] = value.predecessor_refs;
 
   const predecessorRefs = rawPredecessorRefs.map((entry) => {
-    if (!isRecord(entry) || typeof entry.result_id !== 'string' || typeof entry.digest !== 'string')
+    if (!isRecord(entry) || !isStringValue(entry.result_id) || !isStringValue(entry.digest))
       throw new Error('synthesis observation predecessor shape invalid');
 
     return { result_id: entry.result_id, digest: entry.digest };
@@ -420,7 +421,7 @@ async function injectRepairFilesystemFaults(
       return fd;
     },
     writeFileSync: (...args: Parameters<typeof fs.writeFileSync>) => {
-      const target = typeof args[0] === 'number' ? descriptors.get(args[0]) : undefined;
+      const target = isNumberValue(args[0]) ? descriptors.get(args[0]) : undefined;
 
       if (target && fileOwner(target, root) === faults.owner && faults.write) {
         events.push('write');

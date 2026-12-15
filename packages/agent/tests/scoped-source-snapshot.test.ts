@@ -20,6 +20,7 @@ import {
 import * as snapshots from '../src/orchestration/scoped-source-snapshot.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { expectAsyncReturned, expectRejection } from './helpers/expect-rejection.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type SnapshotReader = Parameters<typeof snapshotDeclaredSources>[0];
 
@@ -30,7 +31,7 @@ type FixtureManifestInput = { path: string; bytes: number; sha256: string };
 type FixtureManifest = { schema: 'VidaStandaloneBuild/v1'; inputs: FixtureManifestInput[] };
 
 function manifestInput(entry: SnapshotEntry): FixtureManifestInput {
-  if (!entry.exists || typeof entry.bytes !== 'number' || typeof entry.sha256 !== 'string')
+  if (!entry.exists || !isNumberValue(entry.bytes) || !isStringValue(entry.sha256))
     throw new Error(`Manifest fixture source is absent or malformed: ${entry.path}`);
 
   return { path: entry.path, bytes: entry.bytes, sha256: entry.sha256 };
@@ -53,7 +54,7 @@ function stringField(value: unknown, key: string): string {
   if (!isRecord(value)) throw new Error(`Expected string field ${key}`);
   const field = value[key];
 
-  if (typeof field !== 'string') throw new Error(`Expected string field ${key}`);
+  if (!isStringValue(field)) throw new Error(`Expected string field ${key}`);
 
   return field;
 }

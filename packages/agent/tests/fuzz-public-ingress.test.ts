@@ -11,6 +11,7 @@ import {
   validateGovernedWriteIntent,
   validateGovernedWriteRequest,
 } from '../src/contracts/public-ingress.ts';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 describe('deterministic public-ingress fuzz boundaries', () => {
   test('authorization validation rejects individually malformed required fields', () => {
@@ -104,14 +105,11 @@ describe('deterministic public-ingress fuzz boundaries', () => {
         const result = outcome(() => validators[index]!(value));
 
         if (result.returned) {
-          assert.ok(
-            result.value !== null && typeof result.value === 'object',
-            'successful validator must return an object',
-          );
+          assert.ok(result.value !== null && isObjectValue(result.value), 'successful validator must return an object');
           const wireValue: unknown = result.value;
           expect(wireValue).toEqual(value);
 
-          if (value !== null && typeof value === 'object') expect(result.value).not.toBe(value);
+          if (value !== null && isObjectValue(value)) expect(result.value).not.toBe(value);
         }
       }),
       parameters,
