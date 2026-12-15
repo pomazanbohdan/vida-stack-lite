@@ -113,6 +113,7 @@ const {
   writeCompletedReadonlyReleasePlan,
   isReadonlyReleasePlan: boundaryIsReadonlyReleasePlan,
   readonlyReleaseThreadId: boundaryReadonlyReleaseThreadId,
+  readonlyReleaseOriginalOwnerDiffers,
   writeDurableFile,
   projectInterruptedSourceOwnerReleasedResult,
   projectUnpreparedWorkReleaseResult,
@@ -5127,8 +5128,7 @@ async function releaseCompletedReadonly(args: string[]) {
 
       if (
         intake.native_session_handle !== request.nativeSessionHandle ||
-        (readonlyReleaseThreadId(work.binding) !== request.identity.thread_id &&
-          request.identity.thread_id !== undefined)
+        readonlyReleaseOriginalOwnerDiffers(readonlyReleaseThreadId(work.binding), request.identity.thread_id)
       )
         throw Error('Readonly release original owner differs');
 
@@ -5153,7 +5153,7 @@ async function releaseCompletedReadonly(args: string[]) {
 
     if (
       intake.native_session_handle !== request.nativeSessionHandle ||
-      (readonlyReleaseThreadId(work.binding) !== request.identity.thread_id && request.identity.thread_id !== undefined)
+      readonlyReleaseOriginalOwnerDiffers(readonlyReleaseThreadId(work.binding), request.identity.thread_id)
     )
       throw Error('Readonly release original owner differs');
 

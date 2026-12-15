@@ -3129,6 +3129,36 @@ export function readonlyReleaseThreadId(value: unknown): string | undefined {
   return typeof threadId === 'string' ? threadId : undefined;
 }
 
+/**
+ * Legacy bin readonly-release original-owner comparison verbatim, extracted
+ * from the readonly-release original-owner binding checks in
+ * releaseCompletedReadonly in anti-slop campaign B-E20bi (the B-E20bf
+ * residual 'intake-handle comparison' item): the comparison of the derived
+ * work-binding thread id against the frozen request's identity.thread_id -
+ * drift exists when the derived id differs from the requested id and the
+ * requested id is defined, in legacy evaluation order. The comparison is
+ * pure validation: it introduces no message, no throw and no ordering risk,
+ * and both bin consumers keep their 'Readonly release original owner
+ * differs' throws beside the migrated call. The readonlyReleaseThreadId
+ * derivation call on the work binding, the intake native-session-handle
+ * comparison and the argv derivations stay in bin/run.ts (the B-E20bi
+ * scope).
+ *
+ * Schema decision: schemas/ carries no readonly-release binding schema and
+ * the comparison stamps no schema label, so the comparison stays code-only
+ * per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no
+ * mirror schema is authored.
+ */
+
+/** Legacy bin readonly-release original-owner comparison verbatim: the derived-thread-id-vs-requested-thread-id drift check behind the two 'Readonly release original owner differs' throws. */
+export function readonlyReleaseOriginalOwnerDiffers(
+  ownerThreadId: string | undefined,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the requested thread id arrives from the parsed frozen request identity typed unknown (CompletedReadonlyReleaseIdentity.thread_id?: unknown); the comparison is the boundary validation itself.
+  requestedThreadId: unknown,
+): boolean {
+  return ownerThreadId !== requestedThreadId && requestedThreadId !== undefined;
+}
+
 /** The legacy bin completed-readonly release exclusive-create plan file write verbatim: the caller-serialized plan record written to the readonly-release plan path under the wx exclusive-create flag. */
 export function writeCompletedReadonlyReleasePlan(planPath: string, planJson: string): void {
   writeFileSync(planPath, planJson, { flag: 'wx' });
