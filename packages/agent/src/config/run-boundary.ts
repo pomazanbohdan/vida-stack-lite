@@ -3291,11 +3291,12 @@ export type StoppedSourceCaptureReviewReference = {
  * id are parameters. The bin consumer captureStoppedSource passes the shape-
  * guarded authorization record, the development-controller candidate binding,
  * the owner handle, the request digest and the terminal record source turn id
- * after the unchanged terminal record validation; the authorization file path
- * containment, size bounds and read, the terminal record read and validation,
- * the review reference and receipt gates' callers and the database
- * open/close wiring stay in bin/run.ts (the B-E20as residual inventory; the
- * verifyCurrent closure migrated by B-E20ax).
+ * after the unchanged terminal record validation; the terminal record read
+ * and validation, the review reference and receipt gates' callers and the
+ * database open/close wiring stay in bin/run.ts (the B-E20as residual
+ * inventory; the verifyCurrent closure migrated by B-E20ax; the authorization
+ * file path containment, size bounds and read migrated by B-E20be into
+ * readStoppedSourceCaptureBoundedFile).
  *
  * Schema decision: schemas/ carries no stopped-source capture authorization
  * record schema and the gate stamps no schema label, so the gate stays code-
@@ -3346,8 +3347,9 @@ export function requireStoppedSourceCaptureManifestAuthorization(
  * terminal evidence native_actor) is a parameter. The bin consumer
  * captureStoppedSource passes the manifest authorization's review array, the
  * development-controller candidate binding and the native actor after the
- * unchanged manifest gate call; the review receipt reads, path containment and
- * size bounds stay in bin/run.ts (the B-E20as residual inventory).
+ * unchanged manifest gate call; the review receipt reads, path containment
+ * and size bounds migrated by B-E20be into readStoppedSourceCaptureBoundedFile
+ * (the B-E20as residual inventory item taken by B-E20be).
  *
  * Schema decision: schemas/ carries no stopped-source capture review record
  * schema and the gate stamps no schema label, so the gate stays code-only per
@@ -3393,8 +3395,9 @@ export function requireStoppedSourceCaptureReviewReferences(
  * the parsed receipt value, the matching manifest review reference, the
  * development-controller candidate binding and the manifest request digest at
  * the unchanged position after the receipt read and parse and before the
- * approved-file push; the receipt path containment, size bounds and read stay
- * in bin/run.ts (the B-E20as residual inventory).
+ * approved-file push; the receipt path containment, size bounds and read
+ * migrated by B-E20be into readStoppedSourceCaptureBoundedFile (the B-E20as
+ * residual inventory item taken by B-E20be).
  *
  * Schema decision: schemas/ carries no stopped-source capture review receipt
  * schema and the gate stamps no schema label, so the gate stays code-only per
@@ -3424,6 +3427,70 @@ export function requireStoppedSourceCaptureReviewReceipt(
 }
 
 /**
+ * Legacy bin inline stopped-source capture bounded file read verbatim,
+ * extracted from the captureStoppedSource verifyAuthorization closure in
+ * anti-slop campaign B-E20be: the reference path resolution with the
+ * escape/absolute/realpath identity containment gate, the pre-read stat size
+ * bound, the file-byte read and the post-read byte bound, in legacy check
+ * order, followed by the caller-side JSON parse of the read bytes. The
+ * helper keeps its byte-exact accept/reject behavior: the containment gate
+ * throws the caller-provided path-differs message and both bound gates the
+ * caller-provided exceeds-bound message (the legacy authorization call passes
+ * 'Capture authorization path differs' and 'Capture authorization exceeds
+ * bound' and the legacy review receipt loop passes 'Capture review receipt
+ * path differs' and 'Capture review receipt exceeds bound'); the two fixed
+ * 65536-byte bounds stay inline at the identical legacy positions; the fs
+ * and path dependencies reuse the module single owners (byte-identical to
+ * the legacy bin module imports) and the guard shape follows the migrated
+ * retired-source request-path guards readRetiredSourceRequestBytes (B-E20q).
+ * The verifyAuthorization assembly itself stays in bin/run.ts: it still
+ * drags the fixture short-circuit, the authorization and terminal-record
+ * shape guards, the development-controller dynamic import and candidate
+ * binding, the observation record read, the manifest and review gates' call
+ * sequence, the approved-file reset/push and the verifyCurrent re-check, so
+ * only the containment/bounds/read/parse core migrates (the B-E20as
+ * residual inventory item 'verifyAuthorization closure ... receipt reads,
+ * path containment and size bounds', taken by B-E20be). The output shape is
+ * owned by the named contract below rather than an anonymous return type
+ * (the no-known-value-widening rule fix).
+ *
+ * Schema decision: schemas/ carries no stopped-source capture bounded-file
+ * shape schema, so the guards stay code-only per the B-E9/B-E4g/B-E11/
+ * B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror schema is authored.
+ */
+
+/** One bounded stopped-source capture file read result verbatim: the resolved file path, the verified bytes and the caller-side JSON parse of those bytes. */
+export type StoppedSourceCaptureBoundedFile = {
+  readonly file: string;
+  readonly bytes: Buffer;
+  readonly parsed: unknown;
+};
+
+/** Legacy bin inline stopped-source capture bounded file read verbatim: the reference path resolution, the escape/absolute/realpath identity containment gate, the pre-read stat size bound, the file-byte read, the post-read byte bound and the JSON parse, in legacy check order; returns the resolved file path, the verified bytes and the parsed value. */
+export function readStoppedSourceCaptureBoundedFile(
+  root: string,
+  reference: string,
+  pathDiffersMessage: string,
+  exceedsBoundMessage: string,
+): StoppedSourceCaptureBoundedFile {
+  const file = path.resolve(root, reference),
+    relative = path.relative(root, file);
+
+  if (relative.startsWith('..') || path.isAbsolute(relative) || realpathSync(file) !== file)
+    throw Error(pathDiffersMessage);
+  const fileStat = lstatSync(file);
+
+  if (fileStat.isFile() && fileStat.size > 65536) throw Error(exceedsBoundMessage);
+  const bytes = readFileSync(file);
+
+  if (bytes.length > 65536) throw Error(exceedsBoundMessage);
+  /** @type {unknown} */
+  const parsed: unknown = JSON.parse(bytes.toString('utf8'));
+
+  return { file, bytes, parsed };
+}
+
+/**
  * Legacy bin inline stopped-source capture plan CAS guard verbatim,
  * extracted from the captureStoppedSource inspect/plan branch assembly in
  * anti-slop campaign B-E20av (the B-E20aq residual inventory item 'CAS
@@ -3445,7 +3512,7 @@ export function requireStoppedSourceCaptureReviewReceipt(
  * anti-slop campaign B-E20ay, and the plan construction, the database
  * open/close wiring, the verifyAuthorization closure and the argv
  * derivations stay in bin/run.ts (the B-E20aq residual inventory, narrowed
- * by B-E20av, B-E20ax and B-E20ay).
+ * by B-E20av, B-E20ax, B-E20ay and B-E20be).
  *
  * Schema decision: schemas/ carries no stopped-source capture plan CAS
  * record schema and the gate stamps no schema label, so the gate stays

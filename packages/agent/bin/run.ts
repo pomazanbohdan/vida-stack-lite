@@ -106,6 +106,7 @@ const {
   requireStoppedSourceCaptureReviewReceipt,
   requireStoppedSourceCapturePlanCas,
   verifyStoppedSourceCaptureCurrent,
+  readStoppedSourceCaptureBoundedFile,
   writeStoppedSourceCapturePlan,
   buildCompletedReadonlyReleasePlan,
   writeCompletedReadonlyReleasePlan,
@@ -4171,20 +4172,17 @@ async function captureStoppedSource(args: string[]) {
   async function verifyAuthorization() {
     if (fixture) return;
 
-    const authorizationPath = path.resolve(root, operation.terminalEvidence.owner_decision_ref),
-      relative = path.relative(root, authorizationPath);
+    const {
+      file: authorizationPath,
+      bytes,
+      parsed: decodedAuthorization,
+    } = readStoppedSourceCaptureBoundedFile(
+      root,
+      operation.terminalEvidence.owner_decision_ref,
+      'Capture authorization path differs',
+      'Capture authorization exceeds bound',
+    );
 
-    if (relative.startsWith('..') || path.isAbsolute(relative) || realpathSync(authorizationPath) !== authorizationPath)
-      throw Error('Capture authorization path differs');
-    const authorizationStat = lstatSync(authorizationPath);
-
-    if (authorizationStat.isFile() && authorizationStat.size > 65536)
-      throw Error('Capture authorization exceeds bound');
-    const bytes = readFileSync(authorizationPath);
-
-    if (bytes.length > 65536) throw Error('Capture authorization exceeds bound');
-    /** @type {unknown} */
-    const decodedAuthorization: unknown = JSON.parse(bytes.toString('utf8'));
     const authorization = requireStoppedSourceCaptureAuthorization(decodedAuthorization);
     const { developmentControllerBinding } = await import('./development-controller.ts');
     const candidateBinding = developmentControllerBinding(bundleRoot);
@@ -4209,23 +4207,16 @@ async function captureStoppedSource(args: string[]) {
     approvedFiles = [[authorizationPath, bytes]];
 
     for (const review of reviews) {
-      const receiptPath = path.resolve(root, review.receipt_ref),
-        receiptRelative = path.relative(root, receiptPath);
-
-      if (
-        receiptRelative.startsWith('..') ||
-        path.isAbsolute(receiptRelative) ||
-        realpathSync(receiptPath) !== receiptPath
-      )
-        throw Error('Capture review receipt path differs');
-      const receiptStat = lstatSync(receiptPath);
-
-      if (receiptStat.isFile() && receiptStat.size > 65536) throw Error('Capture review receipt exceeds bound');
-      const receiptBytes = readFileSync(receiptPath);
-
-      if (receiptBytes.length > 65536) throw Error('Capture review receipt exceeds bound');
-      /** @type {unknown} */
-      const receipt: unknown = JSON.parse(receiptBytes.toString('utf8'));
+      const {
+        file: receiptPath,
+        bytes: receiptBytes,
+        parsed: receipt,
+      } = readStoppedSourceCaptureBoundedFile(
+        root,
+        review.receipt_ref,
+        'Capture review receipt path differs',
+        'Capture review receipt exceeds bound',
+      );
 
       requireStoppedSourceCaptureReviewReceipt(receipt, review, candidateBinding, authorization.request_digest);
       approvedFiles.push([receiptPath, receiptBytes]);
