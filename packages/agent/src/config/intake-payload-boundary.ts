@@ -79,7 +79,11 @@ import { createHash } from 'node:crypto';
  * inline gates until their lanes migrate them. The legacy host-state
  * requireState and this module's requireIntakeBoundaryState are the same
  * check (throw HostStateError when the condition is false), so the error
- * class, message and evaluation order are unchanged.
+ * class, message and evaluation order are unchanged. The first migrated
+ * site outside host-state is the historical corrective transition intake
+ * reader (B-E18ak): its three units keep the site's plain-Error legacy
+ * semantics (failTransition throws, not requireState), so they throw plain
+ * Errors byte-exact instead of routing through requireIntakeBoundaryState.
  */
 
 function requireIntakeBoundaryState(condition: boolean, message: string): asserts condition {
@@ -449,4 +453,97 @@ export function assertConfiguredFrontierRepairOriginalWorkflow(
     selectWorkflow(config, selection).workflow_id === originalWorkflowId && requestWorkflowId === originalWorkflowId,
     'configured-frontier repair original workflow differs',
   );
+}
+
+/**
+ * B-E18ak verbatim migration of the historical corrective transition intake
+ * reference-match gate of historical-corrective-rebind
+ * #rebuildHistoricalTransitionProof: the requireTransition conjunction
+ * intakeRef !== undefined && transition.original_intake_ref ===
+ * intakeRef.path && transition.original_intake_sha256 === intakeRef.sha256
+ * moved verbatim in legacy operand order under the legacy message
+ * 'transition intake record differs from the admitted work intake'. Unlike
+ * the host-state sites above, this site's legacy gates throw plain Errors
+ * (the failTransition helper), not HostStateErrors: the three B-E18ak units
+ * preserve that plain-Error semantics byte-exact and are deliberately not
+ * routed through requireIntakeBoundaryState. The caller keeps the
+ * artifact_id-only reference find (no schema filter - the legacy find
+ * matches artifact_id 'local-session-intake' alone) at its original
+ * position before this gate; the found reference or undefined, the
+ * transition original-intake reference and the transition original-intake
+ * sha256 are passed in as explicit parameters - a minimal structural
+ * projection of WorkArtifactReference (path and sha256), so this boundary
+ * imports no host-state types. Consumer count: one call site.
+ */
+export function assertHistoricalCorrectiveTransitionIntakeRefMatched(
+  intakeRef: { readonly path: string; readonly sha256: string } | undefined,
+  originalIntakeRef: string,
+  originalIntakeSha256: string,
+): void {
+  if (!(intakeRef !== undefined && originalIntakeRef === intakeRef.path && originalIntakeSha256 === intakeRef.sha256))
+    throw new Error('transition intake record differs from the admitted work intake');
+}
+
+/**
+ * B-E18ak verbatim migration of the historical corrective transition intake
+ * bytes sha256 gate of historical-corrective-rebind
+ * #rebuildHistoricalTransitionProof: the requireTransition comparison
+ * createHash('sha256').update(intakeBytes).digest('hex') ===
+ * intakeRef!.sha256 moved verbatim in legacy operand order under the legacy
+ * message 'transition intake record differs from the admitted work intake',
+ * thrown as the same plain Error (the site's failTransition semantics, not a
+ * HostStateError). The caller keeps the artifact reference find, the
+ * reference-match gate and the readRetainedBytes call at their original
+ * positions before this gate; the retained bytes and the compared expected
+ * sha256 are passed in as explicit parameters. Consumer count: one call
+ * site.
+ */
+export function assertHistoricalCorrectiveTransitionIntakeBytesUnchanged(bytes: Buffer, expectedSha256: string): void {
+  if (!(createHash('sha256').update(bytes).digest('hex') === expectedSha256))
+    throw new Error('transition intake record differs from the admitted work intake');
+}
+
+/**
+ * B-E18ak verbatim migration of the historical corrective transition intake
+ * path derivation of historical-corrective-rebind
+ * #rebuildHistoricalTransitionProof: the try/catch derivation moved verbatim
+ * - the raw JSON.parse of the intake bytes with the legacy non-fatal
+ * bytes.toString('utf8') decode (not the fatal TextDecoder of the file's
+ * readRetainedJson helper), the isPlainRecord silent record guard, the
+ * runtime_code_paths array gate, the string-entry filter and the length
+ * check - with the same structure: every failed check inside the try and
+ * any parse throw map to the single legacy message 'transition intake
+ * record content differs from the admitted work intake' thrown as a plain
+ * Error (the site's failTransition semantics, not a HostStateError). The
+ * caller keeps the artifact reference find, the reference-match gate and
+ * the readRetainedBytes call at their original positions before this
+ * derivation; the retained bytes are passed in as an explicit parameter.
+ * The derived runtime-code paths are returned for the caller's parent
+ * manifest snapshot consumption. Consumer count: one call site.
+ */
+export function deriveHistoricalCorrectiveTransitionIntakePaths(bytes: Buffer): readonly string[] {
+  let intakePaths: readonly string[];
+
+  try {
+    const intake: unknown = JSON.parse(bytes.toString('utf8'));
+
+    if (!isPlainRecord(intake))
+      throw new Error('transition intake record content differs from the admitted work intake');
+    const runtimeCodePaths: unknown = intake.runtime_code_paths;
+
+    if (!Array.isArray(runtimeCodePaths))
+      throw new Error('transition intake record content differs from the admitted work intake');
+    const entries: readonly unknown[] = runtimeCodePaths;
+    // oxlint-disable anti-slop/no-runtime-typeof -- verbatim typeof conjunct migrated byte-exact from the legacy entries filter (B-E18ak): the same typeof condition in the same position as the legacy filter.
+    const paths = entries.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0);
+    // oxlint-enable anti-slop/no-runtime-typeof
+
+    if (paths.length === 0 || paths.length !== entries.length)
+      throw new Error('transition intake record content differs from the admitted work intake');
+    intakePaths = paths;
+  } catch {
+    throw new Error('transition intake record content differs from the admitted work intake');
+  }
+
+  return intakePaths;
 }

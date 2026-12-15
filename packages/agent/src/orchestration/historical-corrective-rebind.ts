@@ -4,6 +4,11 @@ import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../contracts/
 import { validateWorkState } from '../contracts/work-state-schema.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import {
+  assertHistoricalCorrectiveTransitionIntakeBytesUnchanged,
+  assertHistoricalCorrectiveTransitionIntakeRefMatched,
+  deriveHistoricalCorrectiveTransitionIntakePaths,
+} from '../config/intake-payload-boundary.js';
+import {
   loadRuntimeConfig,
   runtimeConfigDigest,
   runtimePackageAccess,
@@ -551,11 +556,10 @@ function rebuildHistoricalTransitionProof(input: {
       initializationSchemaDigest: planInitializationSchemaDigest(plan),
     });
     const intakeRef = work!.artifacts.find((artifact) => artifact.artifact_id === 'local-session-intake');
-    requireTransition(
-      intakeRef !== undefined &&
-        transition.original_intake_ref === intakeRef.path &&
-        transition.original_intake_sha256 === intakeRef.sha256,
-      'transition intake record differs from the admitted work intake',
+    assertHistoricalCorrectiveTransitionIntakeRefMatched(
+      intakeRef,
+      transition.original_intake_ref,
+      transition.original_intake_sha256,
     );
 
     const intakeBytes = readRetainedBytes(
@@ -564,30 +568,8 @@ function rebuildHistoricalTransitionProof(input: {
       'transition intake record differs from the admitted work intake',
     );
 
-    requireTransition(
-      createHash('sha256').update(intakeBytes).digest('hex') === intakeRef!.sha256,
-      'transition intake record differs from the admitted work intake',
-    );
-    let intakePaths: readonly string[];
-
-    try {
-      const intake: unknown = JSON.parse(intakeBytes.toString('utf8'));
-
-      if (!isPlainRecord(intake))
-        failTransition('transition intake record content differs from the admitted work intake');
-      const runtimeCodePaths: unknown = intake.runtime_code_paths;
-
-      if (!Array.isArray(runtimeCodePaths))
-        failTransition('transition intake record content differs from the admitted work intake');
-      const entries: readonly unknown[] = runtimeCodePaths;
-      const paths = entries.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0);
-
-      if (paths.length === 0 || paths.length !== entries.length)
-        failTransition('transition intake record content differs from the admitted work intake');
-      intakePaths = paths;
-    } catch {
-      return failTransition('transition intake record content differs from the admitted work intake');
-    }
+    assertHistoricalCorrectiveTransitionIntakeBytesUnchanged(intakeBytes, intakeRef!.sha256);
+    const intakePaths = deriveHistoricalCorrectiveTransitionIntakePaths(intakeBytes);
 
     const readManifestSnapshot = (
       path: string,
@@ -608,7 +590,7 @@ function rebuildHistoricalTransitionProof(input: {
     const parentSnapshot = readManifestSnapshot(
       transition.parent_manifest_ref,
       transition.parent_manifest_digest,
-      intakePaths!,
+      intakePaths,
       'transition parent manifest record differs from its retained bytes',
       'transition parent manifest record content differs from the retained manifest',
     );
