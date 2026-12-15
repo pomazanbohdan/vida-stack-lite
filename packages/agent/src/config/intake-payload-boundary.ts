@@ -1,6 +1,7 @@
 // oxlint-disable-next-line import/no-cycle -- HostStateError is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
 import { HostStateError } from '../orchestration/mastra-session-ledger.js';
-import { canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-core.js';
+import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-core.js';
+import type { WorkItemSelection } from './runtime-config.js';
 import { createHash } from 'node:crypto';
 
 /**
@@ -34,8 +35,15 @@ import { createHash } from 'node:crypto';
  *   gate (rg-verified: its only uses are the four gate conjunctions), so
  *   the gate takes the parsed value as an explicit parameter and the parse
  *   stays at its original position. Consumer count: one call site.
- * - Site B (stays inline for a later lane): the session producer original
- *   intake reader (host-state, 'session producer original intake changed').
+ * - Site B (migrated here, B-E18z): the session producer original intake
+ *   reader of host-state #assertSessionProducerContext, both of its gates:
+ *   the size/sha256 conjunction under 'session producer original intake
+ *   changed' and the schema/id/digest/sameJson selection-projection
+ *   conjunction under 'session producer selection differs from original
+ *   admitted item'. The raw JSON.parse silent-null fallback derivation
+ *   (parsedIntake, admittedItemValue, admittedItem) stays caller-side per
+ *   the assignment; the second gate receives the derived admitted item as
+ *   an explicit parameter. Consumer count: one call site per gate.
  * - Site C (reference-only): the initial Source continuation retained
  *   intake path/bytes check (host-state, 'initial Source continuation
  *   retained intake path or bytes changed'); reference-only for this
@@ -85,5 +93,80 @@ export function assertUnpreparedRecoveryOriginalIntake(
       intake.work_item.id === workId &&
       canonicalJsonDigest(intake.work_item) === workItemDigest,
     'unprepared recovery original intake differs',
+  );
+}
+
+// Verbatim local copy of the host-state sameJson comparison helper (B-E18z):
+// the identical canonical-encoding comparison with the same default encoder
+// the host-state session producer selection gate relied on. host-state keeps
+// its helper for its remaining callers; repair-payload-boundary carries the
+// identical B-E18m mirror. The canonical owner does not export the helper,
+// so this documented verbatim mirror follows the established precedent.
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim mirror of the host-state sameJson comparison helper: the canonical encoders and operands are unknown by design at this boundary (B-E18z byte-exact scope).
+function sameJson(left: unknown, right: unknown, encode = canonicalJson): boolean {
+  return encode(left) === encode(right);
+}
+
+/**
+ * B-E18z verbatim migration of site B gate 1 of the B-E18x intake
+ * inventory: the session producer original intake size and sha256 gate of
+ * host-state #assertSessionProducerContext. The two-conjunction requireState
+ * moved verbatim under the legacy message 'session producer original intake
+ * changed', thrown as the same HostStateError. The caller keeps the artifact
+ * reference find, the missing-reference throw and the readBytes call at
+ * their original positions before this gate; the parse and the admitted-item
+ * derivation follow it at their original positions. Consumer count: one
+ * call site.
+ */
+export function assertSessionProducerOriginalIntakeUnchanged(bytes: Buffer, expectedSha256: string): void {
+  requireIntakeBoundaryState(
+    bytes.length <= 32768 && createHash('sha256').update(bytes).digest('hex') === expectedSha256,
+    'session producer original intake changed',
+  );
+}
+
+/**
+ * B-E18z verbatim migration of site B gate 2 of the B-E18x intake
+ * inventory: the session producer selection-projection gate of host-state
+ * #assertSessionProducerContext. The four-conjunction requireState - schema
+ * 'WorkItem/v1', work-item id against the context work id, canonical digest
+ * against the binding work_item_digest, and the canonical-encoding sameJson
+ * comparison of the five-field selection projection - moved verbatim in
+ * legacy order under the legacy message 'session producer selection differs
+ * from original admitted item', thrown as the same HostStateError. The raw
+ * JSON.parse silent-null fallback semantics (the parsedIntake,
+ * admittedItemValue and admittedItem derivation) stay caller-side per the
+ * assignment; the derived admitted item is passed in as an explicit
+ * parameter because it is not consumed after the gate (rg-verified).
+ * Consumer count: one call site.
+ */
+export function assertSessionProducerSelectionMatchesOriginalAdmittedItem(
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the caller's derived admitted-item value is the unknown-valued record shape the legacy conjunctions read field by field (B-E18z byte-exact scope).
+  admittedItem: Readonly<Record<string, unknown>> | null,
+  workId: string,
+  workItemDigest: string,
+  selection: WorkItemSelection,
+): void {
+  requireIntakeBoundaryState(
+    admittedItem?.schema === 'WorkItem/v1' &&
+      admittedItem.id === workId &&
+      canonicalJsonDigest(admittedItem) === workItemDigest &&
+      sameJson(
+        {
+          kind: admittedItem.canonical_kind,
+          intent: admittedItem.intent,
+          project: admittedItem.project_id,
+          risk_flags: admittedItem.risk_flags,
+          labels: admittedItem.labels,
+        },
+        {
+          kind: selection.kind,
+          intent: selection.intent,
+          project: selection.project,
+          risk_flags: selection.risk_flags,
+          labels: selection.labels,
+        },
+      ),
+    'session producer selection differs from original admitted item',
   );
 }

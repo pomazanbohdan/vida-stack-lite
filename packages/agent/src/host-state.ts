@@ -361,8 +361,13 @@ import {
 } from './config/repair-payload-boundary.js';
 // oxlint-disable-next-line import/no-cycle -- boundary import mirrors the receipt/task-source boundary edges: the boundary re-throws the identical HostStateError class from mastra-session-ledger, which must keep its class identity for byte-exact error behavior.
 import { assertGovernanceInspectionRow } from './config/governance-payload-boundary.js';
-// oxlint-disable-next-line import/no-cycle -- boundary import mirrors the receipt/task-source boundary edges: the boundary re-throws the identical HostStateError class from mastra-session-ledger, which must keep its class identity for byte-exact error behavior.
-import { assertUnpreparedRecoveryOriginalIntake } from './config/intake-payload-boundary.js';
+// oxlint-disable import/no-cycle -- boundary import mirrors the receipt/task-source boundary edges: the boundary re-throws the identical HostStateError class from mastra-session-ledger, which must keep its class identity for byte-exact error behavior.
+import {
+  assertSessionProducerOriginalIntakeUnchanged,
+  assertSessionProducerSelectionMatchesOriginalAdmittedItem,
+  assertUnpreparedRecoveryOriginalIntake,
+} from './config/intake-payload-boundary.js';
+// oxlint-enable import/no-cycle
 import type {
   MastraLedgerItem,
   MastraSessionLedgerState,
@@ -7754,10 +7759,7 @@ export class HostStateStore {
       'session producer original intake',
     );
 
-    requireState(
-      intakeBytes.length <= 32768 && createHash('sha256').update(intakeBytes).digest('hex') === intakeRef.sha256,
-      'session producer original intake changed',
-    );
+    assertSessionProducerOriginalIntakeUnchanged(intakeBytes, intakeRef.sha256);
 
     const parsedIntake: unknown = JSON.parse(intakeBytes.toString('utf8'));
     const admittedItemValue: unknown = isPlainRecord(parsedIntake) ? parsedIntake.work_item : undefined;
@@ -7766,27 +7768,11 @@ export class HostStateStore {
       ? admittedItemValue
       : null;
 
-    requireState(
-      admittedItem?.schema === 'WorkItem/v1' &&
-        admittedItem.id === input.context.work_id &&
-        canonicalJsonDigest(admittedItem) === work.binding.work_item_digest &&
-        sameJson(
-          {
-            kind: admittedItem.canonical_kind,
-            intent: admittedItem.intent,
-            project: admittedItem.project_id,
-            risk_flags: admittedItem.risk_flags,
-            labels: admittedItem.labels,
-          },
-          {
-            kind: input.selection.kind,
-            intent: input.selection.intent,
-            project: input.selection.project,
-            risk_flags: input.selection.risk_flags,
-            labels: input.selection.labels,
-          },
-        ),
-      'session producer selection differs from original admitted item',
+    assertSessionProducerSelectionMatchesOriginalAdmittedItem(
+      admittedItem,
+      input.context.work_id,
+      work.binding.work_item_digest,
+      input.selection,
     );
 
     if (
