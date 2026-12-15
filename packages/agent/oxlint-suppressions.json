@@ -693,7 +693,7 @@
       "count": 42
     },
     "import/no-cycle": {
-      "count": 7
+      "count": 6
     },
     "no-unused-vars": {
       "count": 1
@@ -718,7 +718,7 @@
       "count": 10
     },
     "import/no-cycle": {
-      "count": 3
+      "count": 2
     }
   },
   "src/orchestration/admitted-session-execution.ts": {
@@ -890,9 +890,6 @@
   "src/orchestration/read-only-dispatch-repair.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
-    },
-    "import/no-cycle": {
-      "count": 1
     }
   },
   "src/orchestration/resume-paused-local-work.ts": {
@@ -995,9 +992,6 @@
   "src/research-decision.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 8
-    },
-    "import/no-cycle": {
-      "count": 1
     }
   },
   "src/research-journal-contract.ts": {
