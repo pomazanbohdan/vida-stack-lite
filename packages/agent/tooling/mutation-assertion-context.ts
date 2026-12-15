@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { writeFileSync } from 'node:fs';
 import type { InstrumenterContext, MutantCoverage } from '@stryker-mutator/api/core';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isNumberValue, isObjectValue } from '../src/contracts/predicate-primitives.js';
 
 export interface MutationBodyState {
   id: number;
@@ -17,11 +18,11 @@ export interface MutationBodyState {
 export const bodyContext = new AsyncLocalStorage<MutationBodyState>();
 
 function isStrykerGlobal(value: unknown): value is { __stryker__?: unknown } {
-  return typeof value === 'object' && value !== null;
+  return isObjectValue(value) && value !== null;
 }
 
 function isInstrumenterGlobal(value: unknown): value is { __stryker__?: InstrumenterContext } {
-  return typeof value === 'object' && value !== null;
+  return isObjectValue(value) && value !== null;
 }
 
 /** Keep the instrumenter's process counter while attributing each hit to its active body. */
@@ -35,7 +36,7 @@ export function installMutationActivationTracking(): void {
   const state = namespace;
   const initial = state.hitCount;
 
-  if (typeof initial !== 'number' || !Number.isSafeInteger(initial) || initial < 0)
+  if (!isNumberValue(initial) || !Number.isSafeInteger(initial) || initial < 0)
     throw new Error('Mutation activation counter is invalid.');
   let total = initial;
   Object.defineProperty(state, 'hitCount', {
@@ -43,7 +44,7 @@ export function installMutationActivationTracking(): void {
     configurable: false,
     get: () => total,
     set(next: unknown) {
-      if (typeof next !== 'number' || !Number.isSafeInteger(next) || (next !== total && next !== total + 1))
+      if (!isNumberValue(next) || !Number.isSafeInteger(next) || (next !== total && next !== total + 1))
         throw new Error('Mutation activation counter did not advance by one hit.');
 
       if (next === total) return;
@@ -85,7 +86,7 @@ export type MutationPerTestCapture = {
 const captureFile: string | undefined = undefined;
 
 function coverageCounters(value: unknown): value is Record<string, number> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (value === null || !isObjectValue(value) || Array.isArray(value)) return false;
 
   return Object.values(Object.getOwnPropertyDescriptors(value)).every(
     (descriptor) => 'value' in descriptor && Number.isSafeInteger(descriptor.value) && descriptor.value >= 0,
@@ -259,11 +260,11 @@ class MutationCoverageCapture {
 
     if (
       !coverage ||
-      typeof coverage !== 'object' ||
+      !isObjectValue(coverage) ||
       Array.isArray(coverage) ||
       !coverageCounters(coverage.static) ||
       !coverage.perTest ||
-      typeof coverage.perTest !== 'object' ||
+      !isObjectValue(coverage.perTest) ||
       Array.isArray(coverage.perTest)
     )
       throw new Error('Mutation coverage map shape is invalid.');

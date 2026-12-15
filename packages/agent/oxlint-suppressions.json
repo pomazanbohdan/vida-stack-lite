@@ -2692,7 +2692,7 @@
   },
   "tooling/mutation-assertion-context.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 9
+      "count": 2
     },
     "anti-slop/no-unknown-parameters": {
       "count": 1
