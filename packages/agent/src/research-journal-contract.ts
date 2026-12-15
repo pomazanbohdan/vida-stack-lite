@@ -358,71 +358,224 @@ interface ActivationUseSchemaReference {
   $schema?: string;
 }
 
+const activationUseSchema = z.strictObject({
+  $schema: z.string().optional(),
+  schema: z.literal('InstructionActivationUse/v1'),
+  use_id: z.string().regex(USE_ID),
+  work_item_id: z
+    .string()
+    .max(256)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  source_revision: z
+    .string()
+    .max(2048)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  scope_id: z
+    .string()
+    .max(512)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  risk: z.enum(['low', 'medium', 'high']),
+  phase: z.enum(ACTIVATION_PHASES),
+  lane: z
+    .string()
+    .max(128)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  trigger: z.enum([...RESEARCH_ACTIVATION_TRIGGERS, ...DECISION_ACTIVATION_TRIGGERS]),
+  required_instruction_ids: z
+    .array(
+      z
+        .string()
+        .max(128)
+        .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+    )
+    .max(64),
+  instruction_ids: z
+    .array(
+      z
+        .string()
+        .max(128)
+        .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+    )
+    .min(1)
+    .max(64),
+  registry_digest: z.string().regex(DIGEST),
+  source_digests: z
+    .array(
+      z.strictObject({
+        instruction_id: z.string().regex(RESULT_ID),
+        source_sha256: z.string().regex(DIGEST),
+      }),
+    )
+    .min(1)
+    .max(64),
+  cache_status: z.enum(CACHE_STATUSES),
+  actor: z
+    .string()
+    .max(256)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  pointer: z
+    .string()
+    .max(512)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  timestamp: z
+    .string()
+    .max(64)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  digest: z.string().regex(DIGEST),
+});
+
+function activationTextBasicValid(value: unknown, maximum: number): value is string {
+  return isStringValue(value) && value.trim().length > 0 && value.length <= maximum && !/[\r\n]/u.test(value);
+}
+
+function failActivationTextField(name: string, secret: boolean): never {
+  if (secret) fail(name + ' contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
+
+  fail(name + ' invalid');
+}
+
 export function validateActivationUse(input: unknown): ActivationUse {
   const value = asRecord(input, 'InstructionActivationUse');
 
   if (value.schema !== 'InstructionActivationUse/v1') fail('InstructionActivationUse schema invalid');
   exactKeys(value, ACTIVATION_USE_KEYS, 'InstructionActivationUse');
   optionalSchema(value.$schema, 'InstructionActivationUse');
-  const useId = id(value.use_id, 'use_id', USE_ID);
-  const workItemId = text(value.work_item_id, 'use work_item_id', 256);
-  const sourceRevision = text(value.source_revision, 'use source_revision', 2048);
-  const scopeId = text(value.scope_id, 'use scope_id', 512);
-  const risk = enumValue(value.risk, ['low', 'medium', 'high'], 'use risk');
-  const phase = enumValue(value.phase, ACTIVATION_PHASES, 'use phase', 'GAP-INSTRUCTION-USE-001');
-  const lane = text(value.lane, 'use lane', 128);
 
-  const trigger = enumValue(
-    value.trigger,
-    [...RESEARCH_ACTIVATION_TRIGGERS, ...DECISION_ACTIVATION_TRIGGERS],
-    'use trigger',
-  );
+  const parsed = activationUseSchema.safeParse(value);
 
-  const requiredInstructionIds = strings(value.required_instruction_ids, 'use required_instruction_ids', 64, 0, 128);
+  if (!parsed.success) {
+    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
 
-  requiredInstructionIds.forEach((item) => {
+    // first issue by legacy field order maps to the legacy message and code
+    if (failed.has('use_id')) fail('use_id invalid');
+
+    const workItemSecret = activationTextBasicValid(value.work_item_id, 256) && sensitiveMaterial(value.work_item_id);
+
+    if (failed.has('work_item_id') || workItemSecret) failActivationTextField('use work_item_id', workItemSecret);
+
+    const sourceRevisionSecret =
+      activationTextBasicValid(value.source_revision, 2048) && sensitiveMaterial(value.source_revision);
+
+    if (failed.has('source_revision') || sourceRevisionSecret)
+      failActivationTextField('use source_revision', sourceRevisionSecret);
+
+    const scopeIdSecret = activationTextBasicValid(value.scope_id, 512) && sensitiveMaterial(value.scope_id);
+
+    if (failed.has('scope_id') || scopeIdSecret) failActivationTextField('use scope_id', scopeIdSecret);
+
+    if (failed.has('risk')) fail('use risk invalid');
+
+    if (failed.has('phase')) fail('use phase invalid', 'GAP-INSTRUCTION-USE-001');
+
+    const laneSecret = activationTextBasicValid(value.lane, 128) && sensitiveMaterial(value.lane);
+
+    if (failed.has('lane') || laneSecret) failActivationTextField('use lane', laneSecret);
+
+    if (failed.has('trigger')) fail('use trigger invalid');
+
+    if (failed.has('required_instruction_ids')) fail('use required_instruction_ids invalid');
+
+    const requiredInstructionIds = strings(value.required_instruction_ids, 'use required_instruction_ids', 64, 0, 128);
+
+    requiredInstructionIds.forEach((item) => {
+      id(item, 'use required instruction_id');
+    });
+
+    if (failed.has('instruction_ids')) fail('use instruction_ids invalid');
+
+    const instructionIds = strings(value.instruction_ids, 'use instruction_ids', 64, 1, 128);
+
+    if (failed.has('registry_digest')) fail('use registry_digest invalid');
+
+    if (!Array.isArray(value.source_digests)) fail('use source_digests invalid');
+    const sourceDigestValues: readonly unknown[] = value.source_digests;
+
+    if (
+      sourceDigestValues.length < 1 ||
+      sourceDigestValues.length > 64 ||
+      Array.from({ length: sourceDigestValues.length }, (_, index) => index).some(
+        (index) => !Object.hasOwn(sourceDigestValues, index),
+      )
+    )
+      fail('use source_digests invalid');
+    const sourceIds = new Set<string>();
+
+    sourceDigestValues.forEach((item) => {
+      const source = asRecord(item, 'use source digest');
+      exactKeys(source, new Set(['instruction_id', 'source_sha256']), 'use source digest');
+      const instructionId = id(source.instruction_id, 'use source instruction_id');
+
+      if (sourceIds.has(instructionId)) fail('use source_digests contains duplicates');
+
+      if (!instructionIds.includes(instructionId))
+        fail('use source_digests contains an unselected instruction', 'GAP-INSTRUCTION-USE-BINDING-001');
+      sourceIds.add(instructionId);
+      hash(source.source_sha256, 'use source_sha256');
+    });
+
+    if (sourceIds.size !== instructionIds.length)
+      fail('use source_digests are incomplete', 'GAP-INSTRUCTION-USE-BINDING-001');
+
+    if (failed.has('cache_status')) fail('use cache_status invalid');
+
+    safeActor(value.actor, 'use actor');
+
+    safePointer(value.pointer, 'use pointer');
+
+    date(value.timestamp, 'use timestamp');
+
+    assertDigest(value, 'InstructionActivationUse');
+
+    // every schema issue maps above; this guard keeps the branch total
+    fail('InstructionActivationUse schema invalid');
+  }
+
+  const data = parsed.data;
+
+  // imperative checks the schema cannot express, in legacy field order
+  if (sensitiveMaterial(data.work_item_id))
+    fail('use work_item_id contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
+
+  if (sensitiveMaterial(data.source_revision))
+    fail('use source_revision contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
+
+  if (sensitiveMaterial(data.scope_id))
+    fail('use scope_id contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
+
+  if (sensitiveMaterial(data.lane)) fail('use lane contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
+
+  if (data.required_instruction_ids.some((item) => sensitiveMaterial(item)))
+    fail('use required_instruction_ids invalid');
+
+  if (new Set(data.required_instruction_ids).size !== data.required_instruction_ids.length)
+    fail('use required_instruction_ids contains duplicates');
+
+  data.required_instruction_ids.forEach((item) => {
     id(item, 'use required instruction_id');
   });
-  const instructionIds = strings(value.instruction_ids, 'use instruction_ids', 64, 1, 128);
-  const registryDigest = hash(value.registry_digest, 'use registry_digest');
 
-  if (!Array.isArray(value.source_digests)) fail('use source_digests invalid');
-  const sourceDigestValues: readonly unknown[] = value.source_digests;
+  if (data.instruction_ids.some((item) => sensitiveMaterial(item))) fail('use instruction_ids invalid');
 
-  if (
-    sourceDigestValues.length < 1 ||
-    sourceDigestValues.length > 64 ||
-    Array.from({ length: sourceDigestValues.length }, (_, index) => index).some(
-      (index) => !Object.hasOwn(sourceDigestValues, index),
-    )
-  )
-    fail('use source_digests invalid');
+  if (new Set(data.instruction_ids).size !== data.instruction_ids.length)
+    fail('use instruction_ids contains duplicates');
+
   const sourceIds = new Set<string>();
-  const sourceDigests: { readonly instruction_id: string; readonly source_sha256: string }[] = [];
 
-  sourceDigestValues.forEach((item) => {
-    const source = asRecord(item, 'use source digest');
-    exactKeys(source, new Set(['instruction_id', 'source_sha256']), 'use source digest');
-    const instructionId = id(source.instruction_id, 'use source instruction_id');
+  for (const source of data.source_digests) {
+    if (sourceIds.has(source.instruction_id)) fail('use source_digests contains duplicates');
 
-    if (sourceIds.has(instructionId)) fail('use source_digests contains duplicates');
-
-    if (!instructionIds.includes(instructionId))
+    if (!data.instruction_ids.includes(source.instruction_id))
       fail('use source_digests contains an unselected instruction', 'GAP-INSTRUCTION-USE-BINDING-001');
-    sourceIds.add(instructionId);
-    const sourceSha256 = hash(source.source_sha256, 'use source_sha256');
 
-    sourceDigests.push({ instruction_id: instructionId, source_sha256: sourceSha256 });
-  });
+    sourceIds.add(source.instruction_id);
+  }
 
-  if (sourceIds.size !== instructionIds.length)
+  if (sourceIds.size !== data.instruction_ids.length)
     fail('use source_digests are incomplete', 'GAP-INSTRUCTION-USE-BINDING-001');
-  const cacheStatus = enumValue(value.cache_status, CACHE_STATUSES, 'use cache_status');
-  const actor = safeActor(value.actor, 'use actor');
-  const pointer = safePointer(value.pointer, 'use pointer');
-  const timestamp = date(value.timestamp, 'use timestamp');
-  const digestValue = hash(value.digest, 'InstructionActivationUse digest');
 
+  safeActor(data.actor, 'use actor');
+  safePointer(data.pointer, 'use pointer');
+  date(data.timestamp, 'use timestamp');
   assertDigest(value, 'InstructionActivationUse');
 
   const schemaReference: ActivationUseSchemaReference = {};
@@ -432,23 +585,23 @@ export function validateActivationUse(input: unknown): ActivationUse {
   return {
     ...schemaReference,
     schema: 'InstructionActivationUse/v1',
-    use_id: useId,
-    work_item_id: workItemId,
-    source_revision: sourceRevision,
-    scope_id: scopeId,
-    risk,
-    phase,
-    lane,
-    trigger,
-    required_instruction_ids: requiredInstructionIds,
-    instruction_ids: instructionIds,
-    registry_digest: registryDigest,
-    source_digests: sourceDigests,
-    cache_status: cacheStatus,
-    actor,
-    pointer,
-    timestamp,
-    digest: digestValue,
+    use_id: data.use_id,
+    work_item_id: data.work_item_id,
+    source_revision: data.source_revision,
+    scope_id: data.scope_id,
+    risk: data.risk,
+    phase: data.phase,
+    lane: data.lane,
+    trigger: data.trigger,
+    required_instruction_ids: data.required_instruction_ids,
+    instruction_ids: data.instruction_ids,
+    registry_digest: data.registry_digest,
+    source_digests: data.source_digests,
+    cache_status: data.cache_status,
+    actor: data.actor,
+    pointer: data.pointer,
+    timestamp: data.timestamp,
+    digest: data.digest,
   };
 }
 
