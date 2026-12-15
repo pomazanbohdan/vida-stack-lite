@@ -49,19 +49,19 @@ import { createHash } from 'node:crypto';
  *   intake path/bytes check (host-state, 'initial Source continuation
  *   retained intake path or bytes changed'); reference-only for this
  *   campaign family, not migrated by this lane.
- * - Site D (migrated here across B-E18aa, B-E18ab and B-E18ac): the
- *   configured-frontier repair original intake gates of host-state
+ * - Site D (migrated here across B-E18aa, B-E18ab, B-E18ac and B-E18ad):
+ *   the configured-frontier repair original intake gates of host-state
  *   #configuredFrontierRepairBinding - the length===1 uniqueness gate
  *   ('configured-frontier repair requires the original accepted intake')
  *   and the size/sha256 bytes gate ('configured-frontier repair original
  *   intake bytes differ', B-E18aa), the assertIntakeItem assertion
  *   helper's type gate ('configured-frontier repair original task or
- *   attribution differs', B-E18ab) and the twelve-conjunction main gate
- *   under the same legacy message (B-E18ac), moved verbatim. The caller
+ *   attribution differs', B-E18ab), the twelve-conjunction main gate
+ *   under the same legacy message (B-E18ac) and the pure
+ *   WorkItemSelection construction (B-E18ad), moved verbatim. The caller
  *   keeps the artifact reference filter, the reference selection, the
- *   readBytes call, the parsed-intake silent-null derivation and the
- *   selection construction inline per the assignments. Consumer count: one
- *   call site per gate.
+ *   readBytes call and the parsed-intake silent-null derivation inline
+ *   per the assignments. Consumer count: one call site per gate.
  *
  * Single-owner decision: this module owns the intake inspection gates
  * migrated verbatim from host-state; the remaining intake sites keep their
@@ -205,9 +205,11 @@ export function assertConfiguredFrontierRepairOriginalIntakeAccepted(intakes: re
  * 'configured-frontier repair original intake bytes differ', thrown as the
  * same HostStateError. The caller keeps the artifact reference filter, the
  * reference selection and the readBytes call at their original positions
- * before this gate; the parsed-intake silent-null derivation, the
- * twelve-conjunction main gate and the selection construction stay
- * caller-side per the assignments. Consumer count: one call site.
+ * before this gate; the parsed-intake silent-null derivation and the
+ * twelve-conjunction main gate stay caller-side per the assignments (the
+ * main gate migrated in B-E18ac; the selection construction moved to
+ * buildConfiguredFrontierRepairSelection in B-E18ad). Consumer count: one
+ * call site.
  */
 export function assertConfiguredFrontierRepairOriginalIntakeBytesUnchanged(
   bytes: Buffer,
@@ -230,8 +232,9 @@ export function assertConfiguredFrontierRepairOriginalIntakeBytesUnchanged(
  * 'configured-frontier repair original task or attribution differs', thrown
  * as the same HostStateError, with the same assertion type predicate the
  * legacy helper carried. The caller keeps the parsed-intake silent-null
- * derivation and the selection construction inline per the assignment; the
- * twelve-conjunction main gate migrated to this module in B-E18ac.
+ * derivation inline per the assignment; the twelve-conjunction main gate
+ * migrated to this module in B-E18ac and the selection construction to
+ * buildConfiguredFrontierRepairSelection in B-E18ad.
  * Consumer count: one call site.
  */
 export function assertConfiguredFrontierRepairOriginalIntakeItem(value: unknown): asserts value is {
@@ -273,8 +276,9 @@ export function assertConfiguredFrontierRepairOriginalIntakeItem(value: unknown)
  * verbatim in legacy order under the legacy message 'configured-frontier
  * repair original task or attribution differs', thrown as the same
  * HostStateError. The caller keeps the artifact reference filter, the
- * reference selection, the readBytes call, the parsed-intake silent-null
- * derivation and the selection construction at their original positions;
+ * reference selection, the readBytes call and the parsed-intake silent-null
+ * derivation at their original positions; the selection construction
+ * downstream migrated to buildConfiguredFrontierRepairSelection in B-E18ad;
  * the derived intake and work item values and the compared receipt/binding
  * scalars are passed in as explicit parameters because the intake value is
  * not consumed after the gate (rg-verified) and the work item value is
@@ -309,4 +313,43 @@ export function assertConfiguredFrontierRepairOriginalTaskOrAttribution(
     'configured-frontier repair original task or attribution differs',
   );
   // oxlint-enable anti-slop/no-runtime-typeof
+}
+
+/**
+ * B-E18ad verbatim migration of site D of the B-E18x intake inventory:
+ * the WorkItemSelection construction after the configured-frontier repair
+ * original intake gates of host-state #configuredFrontierRepairBinding.
+ * The six-field selection projection - team from the receipt's prior work
+ * binding team id, then the kind, intent and project fields and the
+ * copied risk_flags and labels arrays from the asserted intake item -
+ * moved verbatim: the same object literal fields in the same order with
+ * the same defensive array copies ([...item.risk_flags],
+ * [...item.labels]). The construction is pure - no throw, no side effect
+ * and no reads beyond its parameters - so the migration cannot change
+ * evaluation order, message or error behavior. The parameters are minimal
+ * structural projections of the caller's types (the prior-work binding
+ * and the asserted item record), so this boundary imports no receipt or
+ * work-state types; the caller keeps the gate sequence and the
+ * construction call after the twelve-conjunction main gate and the item
+ * type assertion at their original positions. Consumer count: one call
+ * site.
+ */
+export function buildConfiguredFrontierRepairSelection(
+  original: { readonly binding: { readonly team_id: string } },
+  item: {
+    readonly canonical_kind: WorkItemSelection['kind'];
+    readonly intent: WorkItemSelection['intent'];
+    readonly project_id: string;
+    readonly risk_flags: readonly string[];
+    readonly labels: readonly string[];
+  },
+): WorkItemSelection {
+  return {
+    team: original.binding.team_id,
+    kind: item.canonical_kind,
+    intent: item.intent,
+    project: item.project_id,
+    risk_flags: [...item.risk_flags],
+    labels: [...item.labels],
+  };
 }

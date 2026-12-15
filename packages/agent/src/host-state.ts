@@ -143,12 +143,7 @@ import {
   buildReadOnlyDispatchRepairPlan,
   type ReadOnlyDispatchRepairPlan,
 } from './orchestration/read-only-dispatch-repair.js';
-import {
-  loadRuntimeConfig,
-  runtimeConfigDigest,
-  selectWorkflow,
-  type WorkItemSelection,
-} from './config/runtime-config.js';
+import { loadRuntimeConfig, runtimeConfigDigest, selectWorkflow } from './config/runtime-config.js';
 import { loadProjectSetContext } from './config/project-context.js';
 import {
   readSessionEngineSnapshot,
@@ -370,6 +365,7 @@ import {
   assertSessionProducerOriginalIntakeUnchanged,
   assertSessionProducerSelectionMatchesOriginalAdmittedItem,
   assertUnpreparedRecoveryOriginalIntake,
+  buildConfiguredFrontierRepairSelection,
 } from './config/intake-payload-boundary.js';
 // oxlint-enable import/no-cycle
 import type {
@@ -15400,14 +15396,7 @@ export class HostStateStore {
     assertConfiguredFrontierRepairOriginalIntakeItem(itemValue);
     const item = itemValue;
 
-    const selection: WorkItemSelection = {
-      team: original.binding.team_id,
-      kind: item.canonical_kind,
-      intent: item.intent,
-      project: item.project_id,
-      risk_flags: [...item.risk_flags],
-      labels: [...item.labels],
-    };
+    const selection = buildConfiguredFrontierRepairSelection(original, item);
 
     requireState(
       selectWorkflow(config, selection).workflow_id === original.binding.workflow_id &&
