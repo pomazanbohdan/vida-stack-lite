@@ -313,14 +313,19 @@ import type {
 } from './host-state-types.js';
 import {
   HostStateError,
-  checkedMaintenanceBinding,
-  checkedMaintenanceFence,
-  maintenanceIdPattern,
   MastraSessionLedger,
   mastraLedgerStatus,
   isRegisteredHostStateStore,
   registerHostStateStoreInstance,
 } from './orchestration/mastra-session-ledger.js';
+// Maintenance-fence contracts and checked parsers moved verbatim to the
+// maintenance-fence leaf (B-E20bz4 SCC segment); import them without the
+// ledger value edge.
+import {
+  checkedMaintenanceBinding,
+  checkedMaintenanceFence,
+  maintenanceIdPattern,
+} from './orchestration/maintenance-fence.js';
 import { isStringArrayValue as isStringArray } from './contracts/predicate-primitives.js';
 import { hashPattern } from './orchestration/host-state-error.js';
 import {
@@ -374,10 +379,6 @@ import { assertConfiguredFrontierRepairCurrentConfigurationOrProject } from './c
 import type {
   MastraLedgerItem,
   MastraSessionLedgerState,
-  MaintenanceFence,
-  MaintenanceFenceBinding,
-  MaintenanceFenceReceipt,
-  MaintenanceReleaseVerifier,
   WorkflowAttemptReceipt,
   HistoricalTerminalSynthesisProvenance,
   HistoricalTerminalSynthesisCaptureRequest,
@@ -394,6 +395,12 @@ import type {
   ReconciliationGate,
   ReconciliationGateBinding,
 } from './orchestration/mastra-session-ledger.js';
+import type {
+  MaintenanceFence,
+  MaintenanceFenceBinding,
+  MaintenanceFenceReceipt,
+  MaintenanceReleaseVerifier,
+} from './orchestration/maintenance-fence.js';
 import {
   assertTaskSourceActionRow,
   assertTaskSourceOperationRow,
@@ -427,16 +434,22 @@ function sameJson(left: unknown, right: unknown, encode = canonicalJson): boolea
 
 export { HostStateError } from './orchestration/host-state-error.js';
 
-export { checkedMaintenanceFence } from './orchestration/mastra-session-ledger.js';
+export { checkedMaintenanceFence } from './orchestration/maintenance-fence.js';
 
 export { completedSourceJournalObservationMatches };
 
+// Maintenance-fence contract types moved verbatim to the maintenance-fence
+// leaf (B-E20bz4 SCC segment); re-export them from the leaf for existing
+// consumers.
 export type {
   MaintenanceFence,
   MaintenanceFenceBinding,
   MaintenanceFenceReceipt,
   MaintenanceReleaseAuthorization,
   MaintenanceReleaseVerifier,
+} from './orchestration/maintenance-fence.js';
+
+export type {
   WorkflowAttemptReceipt,
   HistoricalTerminalSynthesisProvenance,
   HistoricalTerminalSynthesisCaptureRequest,

@@ -828,6 +828,11 @@
       "count": 1
     }
   },
+  "src/orchestration/maintenance-fence.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
   "src/orchestration/mastra-boundary.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 16
@@ -851,7 +856,7 @@
   },
   "src/orchestration/mastra-session-ledger.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 12
+      "count": 10
     },
     "anti-slop/no-unknown-returns": {
       "count": 7

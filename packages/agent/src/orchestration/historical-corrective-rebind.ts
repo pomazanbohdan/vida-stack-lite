@@ -23,7 +23,7 @@ import {
   type DeliveredContinuationProof,
 } from './delivered-work-continuation.js';
 import type { HostStateSnapshot, StateVersion, WorkIdentity, WorkState } from '../host-state-types.js';
-import type { MaintenanceFence } from './mastra-session-ledger.js';
+import type { MaintenanceFence } from './maintenance-fence.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 /**

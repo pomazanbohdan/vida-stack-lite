@@ -10,11 +10,8 @@ import { isRecord as isObjectRecord } from '../contracts/forward-controller-valu
 import { validateWorkState } from '../contracts/work-state-schema.js';
 import type { StateVersion, WorkState } from '../host-state-types.js';
 import type { LifecycleArtifactReference } from '../lifecycle/lifecycle-state.js';
-import type {
-  MaintenanceFenceBinding,
-  MastraLedgerItem,
-  MastraSessionLedgerState,
-} from '../orchestration/mastra-session-ledger.js';
+import type { MaintenanceFenceBinding } from '../orchestration/maintenance-fence.js';
+import type { MastraLedgerItem, MastraSessionLedgerState } from '../orchestration/mastra-session-ledger.js';
 import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 /**

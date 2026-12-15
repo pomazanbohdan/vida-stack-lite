@@ -34,8 +34,8 @@ import { compileDevelopmentWorkflow, type WorkflowLifecycleRisk } from './workfl
 import type {
   DeliveredWorkContinuationAuthorization,
   DeliveredWorkContinuationRequest,
-  MaintenanceFence,
 } from './mastra-session-ledger.js';
+import type { MaintenanceFence } from './maintenance-fence.js';
 import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 export type {

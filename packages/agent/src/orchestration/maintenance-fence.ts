@@ -1,0 +1,129 @@
+/**
+ * Leaf owner for the maintenance-fence contract cluster: the fence binding,
+ * fence, receipt and release-authorization/verifier contracts, the
+ * maintenance id pattern, and their checked parsers. All definitions moved
+ * verbatim from mastra-session-ledger.ts (B-E20bz4 SCC-segment leaf
+ * extraction) so host-state, the payload boundaries and the continuation
+ * cluster can import them without the ledger value edge; the ledger keeps
+ * its own fence call sites by importing checkedMaintenanceFence from this
+ * module. This module is a leaf: its only imports are the host-state-error
+ * leaf and the contract record/predicate primitives, none of which import
+ * the ledger.
+ */
+import { HostStateError, hashPattern } from './host-state-error.js';
+import { isRecord } from '../contracts/forward-controller-values.js';
+import {
+  isNumberValue,
+  isStringArrayValue as isStringArray,
+  isStringValue,
+} from '../contracts/predicate-primitives.js';
+
+function requireFence(condition: boolean, message: string): asserts condition {
+  if (!condition) throw new HostStateError(message);
+}
+
+export const maintenanceIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+export interface MaintenanceFenceBinding {
+  readonly schema: 'MaintenanceFenceBinding/v1';
+  readonly project_ids: readonly string[];
+  readonly operation_id: string;
+  readonly manifest_digest: string;
+  readonly request_digest: string;
+  readonly bindings_digest: string;
+  readonly closure_digest: string;
+  readonly bundle_digest: string;
+}
+
+export interface MaintenanceFence {
+  readonly schema: 'MaintenanceFence/v1';
+  readonly workspace_id: string;
+  readonly revision: number;
+  readonly generation: number;
+  readonly status: 'held' | 'released';
+  readonly binding: MaintenanceFenceBinding;
+  readonly token_digest: string;
+}
+
+export interface MaintenanceFenceReceipt {
+  readonly fence: MaintenanceFence;
+  readonly token: string;
+}
+
+export interface MaintenanceReleaseAuthorization {
+  readonly schema: 'MaintenanceReleaseAuthorization/v1';
+  readonly principal: string;
+  readonly fence_digest: string;
+  readonly closure_digest: string;
+  readonly bundle_digest: string;
+}
+
+export interface MaintenanceReleaseVerifier {
+  readonly principal: string;
+  readonly projectIds: readonly string[];
+  readonly verify: (
+    fence: MaintenanceFence,
+  ) => MaintenanceReleaseAuthorization | null | Promise<MaintenanceReleaseAuthorization | null>;
+  /** Trusted operation owner; called synchronously on this connection inside acquisition's immediate transaction. */
+  readonly verifyAcquisition?: (binding: MaintenanceFenceBinding, prior: MaintenanceFence | null) => void;
+}
+
+function assertMaintenanceBinding(value: unknown): asserts value is MaintenanceFenceBinding {
+  requireFence(isRecord(value), 'maintenance binding invalid');
+  const candidate = value;
+  const projectIds: unknown = candidate.project_ids;
+
+  requireFence(
+    Object.keys(candidate).length === 8 &&
+      candidate.schema === 'MaintenanceFenceBinding/v1' &&
+      isStringArray(projectIds) &&
+      projectIds.length > 0 &&
+      projectIds.every((id) => maintenanceIdPattern.test(id)) &&
+      projectIds.every((id, index) => index === 0 || projectIds[index - 1]! < id) &&
+      isStringValue(candidate.operation_id) &&
+      maintenanceIdPattern.test(candidate.operation_id) &&
+      [
+        candidate.manifest_digest,
+        candidate.request_digest,
+        candidate.bindings_digest,
+        candidate.closure_digest,
+        candidate.bundle_digest,
+      ].every((digest) => isStringValue(digest) && hashPattern.test(digest)),
+    'maintenance binding invalid',
+  );
+}
+
+export function checkedMaintenanceBinding(value: unknown): MaintenanceFenceBinding {
+  assertMaintenanceBinding(value);
+
+  return value;
+}
+
+function assertMaintenanceFence(value: unknown): asserts value is MaintenanceFence {
+  requireFence(isRecord(value), 'maintenance fence invalid');
+  const fence = value;
+
+  checkedMaintenanceBinding(fence.binding);
+  requireFence(
+    Object.keys(fence).length === 7 &&
+      fence.schema === 'MaintenanceFence/v1' &&
+      isStringValue(fence.workspace_id) &&
+      hashPattern.test(fence.workspace_id) &&
+      isNumberValue(fence.revision) &&
+      Number.isSafeInteger(fence.revision) &&
+      fence.revision > 0 &&
+      isNumberValue(fence.generation) &&
+      Number.isSafeInteger(fence.generation) &&
+      fence.generation > 0 &&
+      (fence.status === 'held' || fence.status === 'released') &&
+      isStringValue(fence.token_digest) &&
+      hashPattern.test(fence.token_digest),
+    'maintenance fence invalid',
+  );
+}
+
+export function checkedMaintenanceFence(value: unknown): MaintenanceFence {
+  assertMaintenanceFence(value);
+
+  return value;
+}

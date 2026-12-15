@@ -800,6 +800,9 @@
     "src/orchestration/initial-source-frontier-code-rebind.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
+    "src/orchestration/maintenance-fence.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
     "src/orchestration/mastra-boundary.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 16
     },
@@ -822,7 +825,7 @@
       "count": 5
     },
     "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
-      "count": 5
+      "count": 3
     },
     "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unknown-returns)|19114fc4510b": {
       "count": 7
