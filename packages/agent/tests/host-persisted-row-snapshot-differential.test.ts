@@ -2,14 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { snapshotWorkspaceSqlProjection } from '../src/config/host-persisted-row.ts';
 
 /* oxlint-disable anti-slop/no-unsafe-dictionary-type -- golden fixture rows are deliberately corruptible shape carriers */
-/* oxlint-disable anti-slop/no-unknown-parameters -- snapshot fixtures accept arbitrary payloads by design (corrupter cases) */
 
 const TABLE = 'agent_host_state';
 
 const PROJECTION = ['workspace_id', 'revision', 'payload', 'digest', 'raw_payload_bytes'] as const;
 
-function makeInput(override?: (row: Record<string, unknown>) => void): Record<string, unknown> {
-  const row: Record<string, unknown> = {
+function makeInput(override?: (row: Record<string, unknown>) => void) {
+  const row = {
     workspace_id: 'ws-1',
     revision: 1,
     payload: '{"a":1}',
@@ -22,7 +21,7 @@ function makeInput(override?: (row: Record<string, unknown>) => void): Record<st
   return row;
 }
 
-function throwsMessage(fn: () => unknown): string {
+function throwsMessage<T>(fn: () => T): string {
   try {
     fn();
   } catch (e) {
@@ -54,6 +53,7 @@ describe('snapshotWorkspaceSqlProjection legacy golden behaviors', () => {
       revision: 2,
       workspace_id: 'w',
     };
+
     const row = snapshotWorkspaceSqlProjection(shuffled, PROJECTION, TABLE);
 
     expect(row.workspace_id).toBe('w');
@@ -134,6 +134,7 @@ describe('snapshotWorkspaceSqlProjection legacy golden behaviors', () => {
       row.digest = { nested: true };
       row.workspace_id = undefined;
     });
+
     const row = snapshotWorkspaceSqlProjection(corrupted, PROJECTION, TABLE);
 
     expect(row.revision).toBe('not-a-number');
@@ -150,13 +151,14 @@ describe('snapshotWorkspaceSqlProjection legacy golden behaviors', () => {
   });
 
   test('null-prototype plain records are accepted', () => {
-    const input = Object.assign(Object.create(null), {
+    const input: unknown = Object.assign(Object.create(null), {
       workspace_id: 'w',
       revision: 1,
       payload: 'p',
       digest: 'd',
       raw_payload_bytes: new Uint8Array(),
     });
+
     const row = snapshotWorkspaceSqlProjection(input, PROJECTION, TABLE);
 
     expect(row.workspace_id).toBe('w');
