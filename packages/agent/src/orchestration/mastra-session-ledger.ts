@@ -16,7 +16,7 @@ import { canonicalJson, canonicalJsonDigest, freezeJsonValue } from '../contract
 import { validateWorkState, validateWorkState as validWork } from '../contracts/work-state-schema.js';
 import { Database } from 'bun:sqlite';
 import { Ajv2020 } from 'ajv/dist/2020.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { z } from 'zod';
 import {
@@ -96,6 +96,16 @@ import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.
 // call sites by importing the parser from the leaf.
 import { checkedMaintenanceFence } from './maintenance-fence.js';
 
+// Corrective-authority cluster moved verbatim to the corrective-authority leaf
+// (B-E20bz8 SCC segment 2a); the ledger keeps its binding-validation call sites by
+// importing the moved names from the leaf.
+import {
+  correctiveAssignmentAuthorizationSchema,
+  readCorrectiveAuthorizationArtifact,
+  verifyCorrectiveScope,
+  type CorrectiveAuthorization,
+} from './corrective-authority.js';
+
 // Host-state brand registry: definitions moved verbatim to research-journal-contract
 // (B-D16-retry) so the moved research validator cluster can brand-check stores without a
 // ledger value edge; this module re-exports both names for their existing consumers
@@ -111,104 +121,16 @@ export { HostStateError, hashPattern };
 // Work-session binding validation and local session inspection clusters, moved verbatim
 // from final-assurance.ts and inspect-local-session.ts to break the ledger ->
 // inspect-local-session -> final-assurance import cycle (B-D2b edge A). Both source
-// modules import and re-export the moved names for their existing callers. The four
-// private primitives below (text, digest, requireAssurance, sha256) are ledger-local
-// copies; final-assurance.ts keeps its own identical copies for its remaining code.
-
-const text = z.string().min(1).max(512);
-const digest = z.string().regex(/^[a-f0-9]{64}$/);
+// modules import and re-export the moved names for their existing callers. The
+// corrective-authority cluster (authorization schema, implementation-path
+// selection, scope verification and artifact reader) moved verbatim to the
+// corrective-authority leaf (B-E20bz8 SCC segment 2a) together with its
+// text/digest/sha256 primitive copies; the requireAssurance primitive below
+// remains a ledger-local copy; final-assurance.ts keeps its own identical
+// copies for its remaining code.
 
 function requireAssurance(value: {} | null | undefined, message: string): asserts value {
   if (!value) throw new Error('GAP-FINAL-ASSURANCE-001: ' + message);
-}
-
-const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-
-export const correctiveAssignmentAuthorizationSchema = z
-  .object({
-    schema: z.literal('CorrectiveAssignmentAuthorization/v1'),
-    work_id: text,
-    attempt: z.number().int().positive(),
-    run_id: text,
-    correction_generation: z.number().int().positive(),
-    source_revision: text,
-    scope_id: text,
-    config_digest: digest,
-    implementation_fingerprint: digest,
-    ac_ids: z.array(text).min(1),
-    allowed_paths: z.array(text).min(1),
-    stage_ids: z.array(text).min(1),
-    predecessor_attempt_ids: z.array(digest),
-    failed_action_ids: z.array(digest).min(1),
-    user_instruction_ref: text,
-    issued_at: z.string().datetime(),
-    work_version: z.object({ revision: z.number().int().positive(), digest }).strict(),
-    ledger_version: z.object({ revision: z.number().int().positive(), digest }).strict(),
-    journal_version: z.object({ revision: z.number().int().positive(), digest }).strict(),
-    engine_run_id: z.string().uuid(),
-    base_run_id: text,
-  })
-  .strict();
-
-type CorrectiveAuthorization = z.infer<typeof correctiveAssignmentAuthorizationSchema>;
-
-export function selectCorrectiveImplementationPaths(work: WorkState, requested: readonly string[]): readonly string[] {
-  const selection = new Set(requested);
-  const paths = work.binding.implementation_paths.filter((path) => selection.has(path));
-  requireAssurance(
-    paths.length > 0 && paths.length === requested.length,
-    'corrective implementation paths exceed admitted Source scope or contain duplicates',
-  );
-
-  return paths;
-}
-
-/** Retain the complete fingerprint scope. The authorization may restrict the writable subset. */
-export function correctiveImplementationPaths(work: WorkState, authorized: readonly string[]): readonly string[] {
-  const original = work.lifecycle.scope.allowed_paths;
-
-  return original.length === authorized.length && original.every((path, index) => path === authorized[index])
-    ? work.binding.implementation_paths
-    : selectCorrectiveImplementationPaths(work, authorized);
-}
-
-export function verifyCorrectiveScope(
-  work: WorkState,
-  root: string,
-  authorized: readonly string[],
-  capturedScope?: Buffer,
-): readonly string[] {
-  const paths = correctiveImplementationPaths(work, authorized);
-
-  if (paths === work.binding.implementation_paths) return paths;
-  const reference = work.contracts.scope;
-
-  const bytes =
-    capturedScope ?? requireSafeRepositoryAccess(root).readBytes(reference.path, 'admitted corrective scope');
-
-  requireAssurance(
-    sha256(bytes) === reference.sha256 && reference.sha256 === work.binding.scope_contract_digest,
-    'corrective authority contract differs',
-  );
-  const scope: unknown = JSON.parse(bytes.toString('utf8'));
-  requireAssurance(
-    isPlainRecord(scope) &&
-      Array.isArray(scope.allowed_paths) &&
-      canonicalJson(scope.allowed_paths) === canonicalJson(work.lifecycle.scope.allowed_paths),
-    'corrective authority contract differs',
-  );
-
-  return paths;
-}
-
-export function readCorrectiveAuthorizationArtifact(
-  root: string,
-  ref: Pick<LifecycleArtifactReference, 'path' | 'sha256'>,
-): CorrectiveAuthorization {
-  const bytes = requireSafeRepositoryAccess(root).readBytes(ref.path, 'current corrective binding');
-  requireAssurance(bytes.length <= 64 * 1024 && sha256(bytes) === ref.sha256, 'corrective authority bytes differ');
-
-  return correctiveAssignmentAuthorizationSchema.parse(JSON.parse(bytes.toString('utf8')));
 }
 
 type WorkSessionRunBinding = {

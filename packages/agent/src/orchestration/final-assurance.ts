@@ -10,10 +10,12 @@ import {
   correctiveAssignmentAuthorizationSchema,
   correctiveImplementationPaths,
   readCorrectiveAuthorizationArtifact,
+  verifyCorrectiveScope,
+} from './corrective-authority.js';
+import {
   validateWorkSessionBinding,
   validateWorkSessionBindingAndReturnCorrectiveAuthority,
   validateWorkSessionRunBinding,
-  verifyCorrectiveScope,
 } from './mastra-session-ledger.js';
 import { completedSourceJournalObservationMatches } from './completed-source-journal.js';
 import { validateWorkState } from '../contracts/work-state-schema.js';
@@ -108,6 +110,9 @@ export {
   selectCorrectiveImplementationPaths,
   correctiveImplementationPaths,
   readCorrectiveAuthorizationArtifact,
+} from './corrective-authority.js';
+
+export {
   validateWorkSessionRunBinding,
   validateWorkSessionBindingAndReturnCorrectiveAuthority,
   validateWorkSessionBinding,
