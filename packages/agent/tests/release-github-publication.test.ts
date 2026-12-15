@@ -18,13 +18,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runBoundedSubprocess } from './helpers/bounded-subprocess.ts';
 import * as releaseArtifacts from '../bin/local-release-artifacts.ts';
-import {
-  getReleaseSourceRoots,
-  releaseDigest,
-  releaseJSON,
-  releaseState,
-  withReleaseAdmission,
-} from '../bin/local-release-artifacts.ts';
+import { getReleaseSourceRoots, releaseState, withReleaseAdmission } from '../bin/local-release-artifacts.ts';
+import { releaseDigest, releaseJSON } from '../src/config/local-release-artifacts-boundary.ts';
 import {
   publishReleasePreparation,
   readCommittedReleaseRecipe,

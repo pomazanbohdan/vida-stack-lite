@@ -1,7 +1,8 @@
 import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { releaseDigest, releasePath, releaseSourceBinding } from '../../packages/agent/bin/local-release-artifacts.ts';
+import { releasePath, releaseSourceBinding } from '../../packages/agent/bin/local-release-artifacts.ts';
+import { releaseDigest } from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
 import { executionBudget, pinnedEnvironment, readPin } from '../../packages/agent/bin/bun.ts';
 import {
   executeMutationCommand,

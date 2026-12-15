@@ -9,7 +9,7 @@ import {
   type CIDeliveryRequest,
   type ProducerDownloadEvent,
 } from '../../../tooling/agent/release-ci-evidence.ts';
-import { releaseDigest, releaseJSON } from '../bin/local-release-artifacts.ts';
+import { releaseDigest, releaseJSON } from '../src/config/local-release-artifacts-boundary.ts';
 
 const sourceCommit = 'a'.repeat(40);
 const workflowBytes = Buffer.from('workflow definition fixture');

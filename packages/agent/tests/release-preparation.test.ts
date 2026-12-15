@@ -15,7 +15,8 @@ import {
   resumeReleasePreparation,
   runReleasePreparation,
 } from '../bin/release-preparation.ts';
-import { releaseJSON, withReleaseAdmission } from '../bin/local-release-artifacts.ts';
+import { withReleaseAdmission } from '../bin/local-release-artifacts.ts';
+import { releaseJSON } from '../src/config/local-release-artifacts-boundary.ts';
 import {
   prepareReleaseAfterPublication,
   runAfterReleaseWorkerAdmission,

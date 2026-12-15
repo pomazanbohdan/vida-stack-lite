@@ -19,11 +19,11 @@ import {
   admissionMutex,
   createRepairSourcePass,
   operationMutex,
-  releaseJSON as json,
   releaseSourceBinding,
   parseReleaseSourceObservation,
   withReleaseRepairLocks,
 } from '../bin/local-release-artifacts.ts';
+import { releaseJSON as json } from '../src/config/local-release-artifacts-boundary.ts';
 import { runReconcileArtifacts } from '../bin/reconcile-artifacts.ts';
 import { verifyForwardReviewSet } from '../bin/forward-review-proof.ts';
 import {

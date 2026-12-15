@@ -9,8 +9,6 @@ import { root as safeRoot } from '@openclaw/fs-safe/root';
 import {
   withReleaseRepairLocks,
   createRepairSourcePass,
-  releaseDigest as sha,
-  releaseJSON as json,
   releasePath,
   registerRepairSourcePath,
   releaseDirectory,
@@ -24,7 +22,12 @@ import {
   releaseSourceInputs,
   selectedTarball,
 } from './local-release-artifacts.ts';
-import { requireRelease as require, releaseRelative } from '../src/config/local-release-artifacts-boundary.ts';
+import {
+  requireRelease as require,
+  releaseDigest as sha,
+  releaseJSON as json,
+  releaseRelative,
+} from '../src/config/local-release-artifacts-boundary.ts';
 import { verifyForwardReviewSet } from './forward-review-proof.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import {

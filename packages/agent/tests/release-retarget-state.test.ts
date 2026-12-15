@@ -47,8 +47,6 @@ import * as releaseArtifacts from '../bin/local-release-artifacts.ts';
 import * as ownedStaging from '../tooling/owned-staging.ts';
 import * as retargetOwner from '../bin/repair-release-retarget.ts';
 import {
-  releaseDigest as sha,
-  releaseJSON as json,
   parseReleaseState,
   saveReleaseState,
   releaseSourceBinding,
@@ -59,6 +57,7 @@ import {
   getReleaseSourceRoots,
   withCommittedReleaseSource,
 } from '../bin/local-release-artifacts.ts';
+import { releaseDigest as sha, releaseJSON as json } from '../src/config/local-release-artifacts-boundary.ts';
 import {
   stageNativeRetargetCandidate,
   planReleaseRetarget,

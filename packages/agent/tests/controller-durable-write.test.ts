@@ -3,7 +3,8 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { writeDurable } from '../bin/run.ts';
-import { readReleaseBytes, releaseJSON, saveReleaseState } from '../bin/local-release-artifacts.ts';
+import { readReleaseBytes, saveReleaseState } from '../bin/local-release-artifacts.ts';
+import { releaseJSON } from '../src/config/local-release-artifacts-boundary.ts';
 
 // Bun updates imported module namespaces when a module mock is registered.
 const originalFs = Object.freeze({ ...fs });

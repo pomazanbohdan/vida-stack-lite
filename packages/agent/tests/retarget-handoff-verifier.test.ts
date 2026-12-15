@@ -5,7 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'bun:test';
-import { releaseJSON, releaseSourceBinding } from '../bin/local-release-artifacts.ts';
+import { releaseSourceBinding } from '../bin/local-release-artifacts.ts';
+import { releaseJSON } from '../src/config/local-release-artifacts-boundary.ts';
 import {
   expectedJavascriptFiles,
   standaloneBuildInputInventory,

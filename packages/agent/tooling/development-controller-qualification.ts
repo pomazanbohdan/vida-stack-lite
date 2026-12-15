@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { releaseDigest as sha, getReleaseSourceRoots } from '../bin/local-release-artifacts.ts';
+import { getReleaseSourceRoots } from '../bin/local-release-artifacts.ts';
+import { releaseDigest as sha } from '../src/config/local-release-artifacts-boundary.ts';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { invokeNestedObservedControllerChild } from '../bin/development-controller-observation.ts';

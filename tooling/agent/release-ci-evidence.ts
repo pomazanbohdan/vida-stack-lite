@@ -27,8 +27,6 @@ import type {
 } from '../../packages/agent/tooling/release-dependency-types.js';
 import {
   readReleaseBytes,
-  releaseDigest as digest,
-  releaseJSON as canonicalJSON,
   releasePath,
   releaseDirectory,
   releaseState,
@@ -42,7 +40,11 @@ import {
   withReleaseAdmission,
   type BoundCommittedReleaseSource,
 } from '../../packages/agent/bin/local-release-artifacts.ts';
-import { parseReleaseVersion } from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
+import {
+  parseReleaseVersion,
+  releaseDigest as digest,
+  releaseJSON as canonicalJSON,
+} from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
 import {
   readNativeRetargetCandidate,
   recheckNativeRetargetCandidate,

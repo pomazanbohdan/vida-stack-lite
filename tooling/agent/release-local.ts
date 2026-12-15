@@ -8,7 +8,6 @@ import {
   operationMutex,
   withReleaseAdmission,
   withReleaseRepairLocks,
-  releaseJSON,
   readSelectedTarball,
   selectedTarball,
   packedDistribution,
@@ -24,6 +23,7 @@ import {
 } from '../../packages/agent/bin/local-release-artifacts.ts';
 import {
   parseReleaseVersion,
+  releaseJSON,
   releaseRelative,
 } from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
 export {

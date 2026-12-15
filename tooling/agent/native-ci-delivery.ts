@@ -5,12 +5,14 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSy
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  releaseDigest as sha,
-  releaseJSON as json,
   releasePath,
   releaseDirectory,
   releaseSourceBinding,
 } from '../../packages/agent/bin/local-release-artifacts.ts';
+import {
+  releaseDigest as sha,
+  releaseJSON as json,
+} from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
 import { runCommand } from './release-local.ts';
 import { executeMutationCommand } from '../../packages/agent/tooling/mutation-evidence.ts';
 import { discoveryResourceIdentity } from '../../packages/agent/bin/standalone-resources.ts';

@@ -1,15 +1,18 @@
 /**
  * Boundary for the local-release-artifacts path helpers migrated verbatim
- * from bin/local-release-artifacts.ts (pilot B-E20bp). Each symbol keeps its
- * legacy body, rejection message, and declaration order byte-for-byte; the
- * bin and its repair/preparation consumers import them single-owner from
- * here. The moved set is effect-free: version parsing, the release
- * assertion, the unknown-array predicate, the release file identity number
- * guard, and the relative-path validator. The FS-effectful releasePath
- * observer stays with its bin-owned observeReleasePath dependency (later
- * lane); the pack-integrity family stays until its bin-private helper layer
- * moves (B-E20bn STOP).
+ * from bin/local-release-artifacts.ts (pilots B-E20bp, B-E20br). Each symbol
+ * keeps its legacy body, rejection message, and declaration order
+ * byte-for-byte; the bin and its repair/preparation consumers import them
+ * single-owner from here. The moved set is effect-free: version parsing, the
+ * release assertion, the unknown-array predicate, the release file identity
+ * number guard, the relative-path validator, the stable release JSON
+ * serializer, and the SHA-256 digest helper. The FS-effectful releasePath
+ * observer and readReleaseBytes stay with their bin-owned observeReleasePath
+ * and bin-private byte-read dependencies (FS-observer lane); the
+ * pack-integrity family stays until its bin-private helper layer moves
+ * (B-E20bn STOP).
  */
+import { createHash } from 'node:crypto';
 
 type ReleaseAssertion = (value: unknown, message: string) => asserts value;
 
@@ -61,3 +64,8 @@ export function releaseRelative(value: unknown): string {
 
   return value;
 }
+
+export const releaseJSON = (value: unknown): string => JSON.stringify(value, null, 2) + '\n';
+
+export const releaseDigest = (bytes: Parameters<ReturnType<typeof createHash>['update']>[0]): string =>
+  createHash('sha256').update(bytes).digest('hex');

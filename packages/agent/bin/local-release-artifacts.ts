@@ -32,6 +32,8 @@ import {
   finiteReleaseIdentityNumber,
   isUnknownArray,
   parseReleaseVersion,
+  releaseDigest,
+  releaseJSON,
   releaseRelative,
   requireRelease,
 } from '../src/config/local-release-artifacts-boundary.ts';
@@ -137,10 +139,6 @@ type ArchiveMetadataEntry = {
 type SqliteConnection = import('bun:sqlite').Database | import('node:sqlite').DatabaseSync;
 
 export const releaseIdPattern = /^[a-z0-9][a-z0-9-]{0,95}$/;
-export const releaseJSON = (value: unknown): string => JSON.stringify(value, null, 2) + '\n';
-
-export const releaseDigest = (bytes: Parameters<ReturnType<typeof createHash>['update']>[0]): string =>
-  createHash('sha256').update(bytes).digest('hex');
 
 export const releaseRootDefault = fileURLToPath(new URL('../../../', import.meta.url));
 

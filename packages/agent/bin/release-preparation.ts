@@ -8,15 +8,18 @@ import {
   parseReleaseState,
   readReleaseBytes,
   releaseDirectory,
-  releaseDigest,
-  releaseJSON,
   releasePath,
   releaseSourceBinding,
   saveReleaseState,
   withCommittedReleaseSource,
   withReleaseAdmission,
 } from './local-release-artifacts.ts';
-import { parseReleaseVersion, requireRelease } from '../src/config/local-release-artifacts-boundary.ts';
+import {
+  parseReleaseVersion,
+  releaseDigest,
+  releaseJSON,
+  requireRelease,
+} from '../src/config/local-release-artifacts-boundary.ts';
 import {
   assertReconcileOptionKeys,
   reconcileAllowedOptions,

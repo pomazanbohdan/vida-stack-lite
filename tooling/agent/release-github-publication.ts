@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { releaseDigest, releaseJSON } from '../../packages/agent/bin/local-release-artifacts.ts';
+import { releaseDigest, releaseJSON } from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
 import { nextReleasePatch, type NativePairRetirement } from '../../packages/agent/bin/release-preparation.ts';
 import type { CIDeliveryRequest } from './release-ci-evidence.ts';
 import { validateCIDeliveryRequest } from './release-ci-evidence.ts';
