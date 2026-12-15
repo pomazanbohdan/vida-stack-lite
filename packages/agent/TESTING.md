@@ -4671,6 +4671,9 @@ Consumer sweep for moved symbols: exhaustive repo-wide rg (bin/,
   tooling/agent/* at repo root, packages/agent/tooling/, tests/) — truncated
   listings miss import sites; root tooling/agent/* sits outside every
   check:fast project (B-E20bp/br lesson)
+Baseline A/B compares: commit WIP on the lane branch (preferred) or ONE
+  stash push/pop; never repeated stash/reset cycles (B-E20bu wip3 thrash) —
+  the worktree must retain the lane diff or an explicitly named stash
 Diff self-check before reporting: every moved legacy assert must remain
   BEFORE its tier parse (backstop position); if that is impossible without
   lint cost, STOP and report instead of shipping a reorder (B-E7/B-E16f
