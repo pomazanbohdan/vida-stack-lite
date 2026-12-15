@@ -3037,17 +3037,70 @@ export function writeStoppedSourceCapturePlan<TRequest>(
  * serialized bytes as a parameter and introduces no message, no guard and no
  * ordering risk. The write keeps its legacy position inside the bin consumer
  * releaseCompletedReadonly plan-mode branch between the plan construction and
- * the planned-status projection, and the plan construction, the plan path
- * derivation, the database open/close wiring and the argv derivations stay in
- * bin/run.ts.
+ * the planned-status projection, and the plan path derivation, the database
+ * open/close wiring and the argv derivations stay in bin/run.ts (the plan
+ * construction migrated verbatim to the buildCompletedReadonlyReleasePlan
+ * helper beside this helper in anti-slop campaign B-E20bd).
  *
  * Schema decision: schemas/ carries no completed-readonly release plan write
  * schema and the write stamps no schema label, so the write stays code-only
  * per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no
- * mirror schema is authored. The plan record shape is owned by the bin-local
- * plan literal and the isReadonlyReleasePlan apply-path gate rather than a
- * boundary type (the B-E20ba inventory).
+ * mirror schema is authored. The plan record shape is owned by the
+ * CompletedReadonlyReleasePlanRecord boundary type above (migrated verbatim
+ * in anti-slop campaign B-E20bd) and the bin-local isReadonlyReleasePlan
+ * apply-path gate.
  */
+
+/**
+ * Legacy bin inline completed-readonly release plan construction verbatim,
+ * extracted from the releaseCompletedReadonly plan-mode branch assembly in
+ * anti-slop campaign B-E20bd (the B-E20ba residual inventory item 'readonly-
+ * release plan literal construction'): the plan record construction - the
+ * fixed CompletedReadonlyReleasePlan/v1 schema label, the canonical request
+ * digest of the frozen release request, the embedded request and the two
+ * false rights and acceptance flags - in legacy key order and byte-exact.
+ * The construction is pure: it introduces no message, no guard and no
+ * ordering risk, and the request digest keeps the legacy canonical digest of
+ * the frozen request (the same module canonicalJsonDigest single owner the
+ * legacy bin public-ingress digest re-export resolves to). The bin consumer
+ * releaseCompletedReadonly passes the frozen request after the migrated
+ * work/ledger CAS gate inside its plan-mode branch and feeds the built
+ * record to the caller-side controllerJson serialization and the migrated
+ * writeCompletedReadonlyReleasePlan helper beside this helper; the
+ * serialization stays caller-side because controllerJson is a bin-local
+ * helper with thirty other bin consumers (the B-E20ba inventory), and the
+ * plan path derivation, the database open/close wiring and the argv
+ * derivations stay in bin/run.ts (the B-E20ba residual inventory, narrowed
+ * by B-E20bd).
+ *
+ * Schema decision: schemas/ carries no completed-readonly release plan
+ * record schema, so the record stays code-only per the
+ * B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror
+ * schema is authored. The request payload type is generic so the caller's
+ * exact bounded-request type is preserved without duplication or widening
+ * (the no-known-value-widening rule fix).
+ */
+
+/** The legacy bin completed-readonly release plan record verbatim: the fixed CompletedReadonlyReleasePlan/v1 schema label, the canonical request digest, the embedded frozen release request, the two false rights and acceptance flags the readonly-release plan resolves with. */
+export type CompletedReadonlyReleasePlanRecord<TRequest> = {
+  readonly schema: 'CompletedReadonlyReleasePlan/v1';
+  readonly request_digest: string;
+  readonly request: TRequest;
+  readonly rights_granted: false;
+  readonly canonical_acceptance: false;
+};
+
+export function buildCompletedReadonlyReleasePlan<TRequest>(
+  request: TRequest,
+): CompletedReadonlyReleasePlanRecord<TRequest> {
+  return {
+    schema: 'CompletedReadonlyReleasePlan/v1',
+    request_digest: canonicalJsonDigest(request),
+    request,
+    rights_granted: false,
+    canonical_acceptance: false,
+  };
+}
 
 /** The legacy bin completed-readonly release exclusive-create plan file write verbatim: the caller-serialized plan record written to the readonly-release plan path under the wx exclusive-create flag. */
 export function writeCompletedReadonlyReleasePlan(planPath: string, planJson: string): void {

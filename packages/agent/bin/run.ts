@@ -107,6 +107,7 @@ const {
   requireStoppedSourceCapturePlanCas,
   verifyStoppedSourceCaptureCurrent,
   writeStoppedSourceCapturePlan,
+  buildCompletedReadonlyReleasePlan,
   writeCompletedReadonlyReleasePlan,
   isReadonlyReleasePlan: boundaryIsReadonlyReleasePlan,
   writeDurableFile,
@@ -5168,13 +5169,7 @@ async function releaseCompletedReadonly(args: string[]) {
       if (!equal(selected.version, request.expectedWork) || !equal(workspace.ledger_version, request.expectedLedger))
         throw Error('Readonly release work/ledger CAS differs');
 
-      const plan = {
-        schema: 'CompletedReadonlyReleasePlan/v1',
-        request_digest: canonicalJsonDigest(request),
-        request,
-        rights_granted: false,
-        canonical_acceptance: false,
-      };
+      const plan = buildCompletedReadonlyReleasePlan(request);
 
       writeCompletedReadonlyReleasePlan(planPath, controllerJson(plan));
 
