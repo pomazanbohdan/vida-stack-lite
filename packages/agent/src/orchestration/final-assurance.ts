@@ -16,7 +16,7 @@ import {
   validateWorkSessionBinding,
   validateWorkSessionBindingAndReturnCorrectiveAuthority,
   validateWorkSessionRunBinding,
-} from './mastra-session-ledger.js';
+} from './work-session-binding.js';
 import { completedSourceJournalObservationMatches } from './completed-source-journal.js';
 import { validateWorkState } from '../contracts/work-state-schema.js';
 import { type LifecycleArtifactReference } from '../lifecycle/lifecycle-state.js';
@@ -116,7 +116,7 @@ export {
   validateWorkSessionRunBinding,
   validateWorkSessionBindingAndReturnCorrectiveAuthority,
   validateWorkSessionBinding,
-} from './mastra-session-ledger.js';
+} from './work-session-binding.js';
 
 import type { CorrectiveExecution } from './corrective-execution-contract.js';
 import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';

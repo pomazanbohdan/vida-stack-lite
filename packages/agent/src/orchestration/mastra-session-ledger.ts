@@ -87,7 +87,6 @@ import type {
   WorkflowAttemptApprovalRequest,
 } from '../host-state-types.js';
 import type { DeliveredContinuationProof, DeliveredWorkContinuationAction } from './delivered-work-continuation.js';
-import type { CorrectiveAuthorityLineage } from './historical-corrective-rebind.js';
 import type { SessionBridgeSnapshot } from './mastra-session-bridge.js';
 import { HostStateError, hashPattern, hashPattern as digestPattern } from './host-state-error.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
@@ -96,15 +95,10 @@ import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.
 // call sites by importing the parser from the leaf.
 import { checkedMaintenanceFence } from './maintenance-fence.js';
 
-// Corrective-authority cluster moved verbatim to the corrective-authority leaf
-// (B-E20bz8 SCC segment 2a); the ledger keeps its binding-validation call sites by
-// importing the moved names from the leaf.
-import {
-  correctiveAssignmentAuthorizationSchema,
-  readCorrectiveAuthorizationArtifact,
-  verifyCorrectiveScope,
-  type CorrectiveAuthorization,
-} from './corrective-authority.js';
+// Work-session binding validation cluster moved verbatim to the work-session-binding
+// leaf (B-E20bz10 SCC segment 2b, strategy v4 Track 3); the ledger keeps its
+// local-session-inspection call sites by importing the validator from the leaf.
+import { validateWorkSessionBinding } from './work-session-binding.js';
 
 // Host-state brand registry: definitions moved verbatim to research-journal-contract
 // (B-D16-retry) so the moved research validator cluster can brand-check stores without a
@@ -117,164 +111,6 @@ export { isRegisteredHostStateStore, registerHostStateStoreInstance } from '../r
 // ledger value edge; this module re-exports both names for their existing consumers
 // (host-state and this file's own fence/digest gates keep identical identity).
 export { HostStateError, hashPattern };
-
-// Work-session binding validation and local session inspection clusters, moved verbatim
-// from final-assurance.ts and inspect-local-session.ts to break the ledger ->
-// inspect-local-session -> final-assurance import cycle (B-D2b edge A). Both source
-// modules import and re-export the moved names for their existing callers. The
-// corrective-authority cluster (authorization schema, implementation-path
-// selection, scope verification and artifact reader) moved verbatim to the
-// corrective-authority leaf (B-E20bz8 SCC segment 2a) together with its
-// text/digest/sha256 primitive copies; the requireAssurance primitive below
-// remains a ledger-local copy; final-assurance.ts keeps its own identical
-// copies for its remaining code.
-
-function requireAssurance(value: {} | null | undefined, message: string): asserts value {
-  if (!value) throw new Error('GAP-FINAL-ASSURANCE-001: ' + message);
-}
-
-type WorkSessionRunBinding = {
-  attempt: number;
-  run_id: string;
-  corrective_execution?: CorrectiveExecution | null;
-};
-
-/** Pure base/engine identity check; current authorization bytes are checked separately. */
-export function validateWorkSessionRunBinding(work: WorkState, state: WorkSessionRunBinding): void {
-  const execution = state.corrective_execution;
-
-  if (!execution) {
-    requireAssurance(
-      state.run_id === work.execution.run_id && work.lifecycle.assurance.correction_count === 0,
-      'base session binding differs',
-    );
-
-    return;
-  }
-
-  correctiveExecutionSchema.parse(execution);
-  requireAssurance(
-    state.run_id === execution.engine_run_id &&
-      execution.base_run_id === work.execution.run_id &&
-      execution.correction_generation === work.lifecycle.assurance.correction_count,
-    'corrective session binding differs',
-  );
-}
-
-/** One current Host binding for the base run and explicitly authorized engine subrun. */
-export function validateWorkSessionBindingAndReturnCorrectiveAuthority(
-  work: WorkState,
-  state: WorkSessionRunBinding,
-  root?: string,
-  capturedScope?: Buffer,
-  lineage?: CorrectiveAuthorityLineage,
-): CorrectiveAuthorization | null {
-  validateWorkSessionRunBinding(work, state);
-  const execution = state.corrective_execution;
-
-  if (!execution) return null;
-
-  return readValidatedCorrectiveAuthority(work, state, execution, root, capturedScope, lineage);
-}
-
-type CorrectiveAuthorityContract = Pick<
-  ReturnType<typeof correctiveAssignmentAuthorizationSchema.parse>,
-  | 'attempt'
-  | 'work_id'
-  | 'run_id'
-  | 'base_run_id'
-  | 'engine_run_id'
-  | 'correction_generation'
-  | 'source_revision'
-  | 'scope_id'
-  | 'config_digest'
-> & {
-  readonly ac_ids: readonly string[];
-  readonly stage_ids: readonly string[];
-};
-
-function readValidatedCorrectiveAuthority(
-  work: WorkState,
-  state: WorkSessionRunBinding,
-  execution: CorrectiveExecution,
-  root?: string,
-  capturedScope?: Buffer,
-  lineage?: CorrectiveAuthorityLineage,
-): CorrectiveAuthorization {
-  requireAssurance(root, 'corrective session binding differs');
-  requireAssurance(
-    work.lifecycle.references.some(
-      (ref) =>
-        ref.kind === 'correction_authorization' &&
-        ref.decision === 'approved' &&
-        ref.artifact_schema === execution.authorization.schema &&
-        ref.path === execution.authorization.path &&
-        ref.sha256 === execution.authorization.sha256,
-    ),
-    'consumed Host correction authority missing',
-  );
-  const authority = readCorrectiveAuthorizationArtifact(root, execution.authorization);
-
-  const authorityBinding: CorrectiveAuthorityContract = {
-      attempt: authority.attempt,
-      work_id: authority.work_id,
-      run_id: authority.run_id,
-      base_run_id: authority.base_run_id,
-      engine_run_id: authority.engine_run_id,
-      correction_generation: authority.correction_generation,
-      source_revision: authority.source_revision,
-      scope_id: authority.scope_id,
-      config_digest: authority.config_digest,
-      ac_ids: authority.ac_ids,
-      stage_ids: authority.stage_ids,
-    },
-    expectedBinding: CorrectiveAuthorityContract = {
-      attempt: state.attempt,
-      work_id: work.binding.lifecycle_work_id,
-      run_id: execution.base_run_id,
-      base_run_id: execution.base_run_id,
-      engine_run_id: execution.engine_run_id,
-      correction_generation: execution.correction_generation,
-      source_revision: work.binding.work_source_revision,
-      scope_id: work.binding.scope_id,
-      config_digest: work.binding.config_digest,
-      ac_ids: work.binding.ac_ids,
-      stage_ids: execution.stage_ids,
-    },
-    authorityBindingJson = canonicalJson(authorityBinding),
-    expectedBindingJson = canonicalJson(expectedBinding);
-  // Authority-lineage join (S-D2): the consumed gen-N authority names the
-  // retained A binding; it validates against the successor B binding only
-  // when A is the retained per-attempt binding joined A→B for this attempt
-  // and every other contract field is equal.
-
-  const lineageJoined =
-    lineage !== undefined &&
-    authority.config_digest === lineage.priorBinding.config_digest &&
-    canonicalJson(work.binding) === canonicalJson(lineage.successorBinding) &&
-    canonicalJson({ ...authorityBinding, config_digest: lineage.successorBinding.config_digest }) ===
-      expectedBindingJson;
-
-  requireAssurance(
-    Buffer.byteLength(authorityBindingJson, 'utf8') <= 64 * 1024 &&
-      Buffer.byteLength(expectedBindingJson, 'utf8') <= 64 * 1024 &&
-      (authorityBindingJson === expectedBindingJson || lineageJoined),
-    'corrective authority contract differs',
-  );
-  verifyCorrectiveScope(work, root, authority.allowed_paths, capturedScope);
-
-  return authority;
-}
-/** One current Host binding for the base run and explicitly authorized engine subrun. */
-
-export function validateWorkSessionBinding(
-  work: WorkState,
-  state: WorkSessionRunBinding,
-  root?: string,
-  lineage?: CorrectiveAuthorityLineage,
-): void {
-  validateWorkSessionBindingAndReturnCorrectiveAuthority(work, state, root, undefined, lineage);
-}
 
 type Row = { revision: number; payload: string; digest: string; value: unknown };
 
