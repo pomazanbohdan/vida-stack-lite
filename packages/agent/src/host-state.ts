@@ -332,6 +332,7 @@ import {
   isRegisteredHostStateStore,
   registerHostStateStoreInstance,
 } from './orchestration/mastra-session-ledger.js';
+import { decodeRepairWorkRow } from './config/repair-payload-boundary.js';
 import type {
   MastraLedgerItem,
   MastraSessionLedgerState,
@@ -13327,23 +13328,6 @@ export class HostStateStore {
         return candidate;
       };
 
-      const decodeRow = (candidate: unknown): Row => {
-        requireState(
-          exactJsonKeys(candidate, ['id', 'revision', 'payload', 'digest']) &&
-            isPlainRecord(candidate) &&
-            typeof candidate.id === 'string' &&
-            typeof candidate.payload === 'string' &&
-            typeof candidate.digest === 'string' &&
-            hashPattern.test(candidate.digest) &&
-            typeof candidate.revision === 'number' &&
-            Number.isSafeInteger(candidate.revision) &&
-            candidate.revision > 0,
-          'repair Work row is invalid',
-        );
-
-        return { id: candidate.id, revision: candidate.revision, payload: candidate.payload, digest: candidate.digest };
-      };
-
       let operation: Operation | null = null;
 
       if (rawOperation) {
@@ -13404,7 +13388,7 @@ export class HostStateStore {
 
           const row =
             kind === 'correction-generation'
-              ? decodeRow(candidate.row)
+              ? decodeRepairWorkRow(candidate.row)
               : {
                   id: identityKey(workIdentity(before)),
                   revision: before.revision,
