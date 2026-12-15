@@ -41,6 +41,14 @@ import {
   readReleaseBytes as read,
   parseReleaseVersion,
 } from '../src/config/local-release-artifacts-boundary.ts';
+import {
+  keys,
+  jsonValue,
+  object,
+  unseal,
+  type JsonRecord,
+  type JsonValue,
+} from '../src/config/repair-release-retarget-boundary.ts';
 
 type FileIdentity = readonly [number, number, number, number, number];
 
@@ -53,8 +61,6 @@ type ReadObservation = {
 };
 
 type InventoryCapture = Map<string, { bytes: Buffer; sha256: string } | null>;
-
-type JsonRecord = Record<string, unknown>;
 
 type EligibleRelease = {
   operation_id: string;
@@ -144,38 +150,6 @@ const repair = (operation: string): string => base(operation) + '/retarget';
 const archivePath = (operation: string, name: string): string => '.tmp/releases/' + operation + '/' + name;
 
 const sealed = <T extends object>(body: T): T & { digest: string } => ({ ...body, digest: sha(json(body)) });
-
-function keys(value: unknown, expected: readonly string[]): asserts value is JsonRecord {
-  require(value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    Object.keys(value).sort().join() === expected.slice().sort().join(), 'repair contract fields differ');
-}
-
-type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
-
-function jsonValue(value: unknown): JsonValue {
-  if (Array.isArray(value)) return value.map((item) => jsonValue(item));
-
-  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
-    return value;
-
-  if (typeof value === 'object')
-    return Object.fromEntries(Object.entries(value).map(([key, item]): [string, JsonValue] => [key, jsonValue(item)]));
-
-  throw new Error('repair JSON value is invalid');
-}
-
-const object = (root: string, relative: string): JsonValue =>
-  jsonValue(JSON.parse(read(root, relative).toString('utf8')));
-
-function unseal(value: unknown, schema: string, expected: readonly string[]): JsonRecord {
-  keys(value, [...expected, 'digest']);
-  const { digest, ...body } = value;
-  require(value.schema === schema && digest === sha(json(body)), 'repair seal differs');
-
-  return value;
-}
 
 const identityOf = (stat: Stats): FileIdentity => [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs];
 
