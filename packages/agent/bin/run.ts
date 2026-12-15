@@ -66,8 +66,8 @@ const {
   isPreparedDigest: boundaryIsPreparedDigest,
   isRetiredSourceCaptureTerminal: boundaryIsRetiredSourceCaptureTerminal,
   isRetiredSourceCommandStatus: boundaryIsRetiredSourceCommandStatus,
-  isInterruptedSourceRetirementInspection: boundaryIsInterruptedSourceRetirementInspection,
-  isInterruptedSourceRetirementInput: boundaryIsInterruptedSourceRetirementInput,
+  isInterruptedSourceRetirementModeInput: boundaryIsInterruptedSourceRetirementModeInput,
+  assertInterruptedSourceRetirementInput: boundaryAssertInterruptedSourceRetirementInput,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -385,9 +385,6 @@ type ForwardUpdatePlan = import('../src/config/run-boundary.ts').ForwardUpdatePl
 type ForwardUpdateAuthorization = import('../src/config/run-boundary.ts').ForwardUpdateAuthorization;
 
 // Anti-slop campaign B-E20: the boundary module owns the interrupted source retirement request shapes.
-type InterruptedSourceRetirementInspection =
-  import('../src/config/run-boundary.ts').InterruptedSourceRetirementInspection;
-
 type InterruptedSourceRetirementInput = import('../src/config/run-boundary.ts').InterruptedSourceRetirementInput;
 
 // Anti-slop campaign B-E14: the boundary module owns the cutover evidence shape and the forward parent selector gate.
@@ -5508,20 +5505,9 @@ async function captureRetiredSource(args: string[]) {
   }
 }
 
-/** @param {string} mode @param {unknown} value @returns {value is InterruptedSourceRetirementInspection | InterruptedSourceRetirementInput} */
-function isInterruptedSourceRetirementModeInput(
-  mode: string,
-  value: unknown,
-): value is InterruptedSourceRetirementInspection | InterruptedSourceRetirementInput {
-  return mode === 'inspect'
-    ? boundaryIsInterruptedSourceRetirementInspection(value)
-    : boundaryIsInterruptedSourceRetirementInput(value);
-}
-
 /** @param {unknown} value @returns {asserts value is InterruptedSourceRetirementInput} */
 function assertInterruptedSourceRetirementInput(value: unknown): asserts value is InterruptedSourceRetirementInput {
-  if (!boundaryIsInterruptedSourceRetirementInput(value))
-    throw Error('Interrupted Source retirement apply request shape differs');
+  boundaryAssertInterruptedSourceRetirementInput(value);
 }
 
 /** @param {string[]} args */
@@ -5560,7 +5546,7 @@ async function retireInterruptedSourceOwner(args: string[]) {
   if (!isRecord(parsedInput)) throw Error('Interrupted Source retirement request shape differs');
   const input = parsedInput;
 
-  if (!isInterruptedSourceRetirementModeInput(mode, input))
+  if (!boundaryIsInterruptedSourceRetirementModeInput(mode, input))
     throw Error('Interrupted Source retirement request shape differs');
 
   if (

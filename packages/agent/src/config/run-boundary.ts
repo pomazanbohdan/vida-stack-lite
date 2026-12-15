@@ -1040,3 +1040,29 @@ export function isInterruptedSourceRetirementInput(value: unknown): value is Int
     isInterruptedSourceRetirementCas(value)
   );
 }
+
+/** Legacy isInterruptedSourceRetirementModeInput verbatim: the inspect discriminator selects the inspection guard, otherwise the apply-input guard. */
+export function isInterruptedSourceRetirementModeInput(
+  mode: string,
+  value: unknown,
+): value is InterruptedSourceRetirementInspection | InterruptedSourceRetirementInput {
+  return mode === 'inspect'
+    ? isInterruptedSourceRetirementInspection(value)
+    : isInterruptedSourceRetirementInput(value);
+}
+
+/**
+ * Legacy assertInterruptedSourceRetirementInput verbatim: the apply-input
+ * gate, then the fixed apply-request shape error. The return type is void
+ * rather than an assertion signature because the bin wrapper calls it
+ * through a dynamic-import binding, which TypeScript rejects for assertion
+ * calls without a per-name explicit annotation (TS2775); the bin wrapper
+ * re-establishes the local asserts contract. The narrowing is sound because
+ * the throw leaves no normal return, so a normal return proves the record
+ * passed the predicate.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the value arrives unvalidated from caller data; the predicate gate validates before the throw.
+export function assertInterruptedSourceRetirementInput(value: unknown): void {
+  if (!isInterruptedSourceRetirementInput(value))
+    throw Error('Interrupted Source retirement apply request shape differs');
+}
