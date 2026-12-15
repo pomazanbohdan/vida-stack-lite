@@ -3491,6 +3491,43 @@ export function readStoppedSourceCaptureBoundedFile(
 }
 
 /**
+ * Legacy bin inline stopped-source capture observation record read verbatim,
+ * extracted from the captureStoppedSource verifyAuthorization closure in
+ * anti-slop campaign B-E20bg (the B-E20be residual inventory item 'the
+ * observation record read' left in bin when the authorization and review
+ * receipt containment/bounds/read/parse core migrated into
+ * readStoppedSourceCaptureBoundedFile): the observation reference path
+ * resolution followed by the caller-side JSON parse of the file read as utf8
+ * text, in legacy order. Unlike the bounded-file helper the legacy read
+ * carries NO path containment gate and NO size bound, so the helper
+ * preserves the unbounded read exactly and adds no bounds, no gate and no
+ * message: the fs read throws the legacy Node fs errors unchanged and the
+ * JSON parse throws the legacy parse errors unchanged. The authorization
+ * read and review receipt reads stay with B-E20be; the fixture
+ * short-circuit, the authorization and terminal-record shape guards, the
+ * development-controller dynamic import and candidate binding, the manifest
+ * and review gates' call sequence, the approved-file reset/push and the
+ * verifyCurrent re-check all stay in bin/run.ts. The parsed value is the
+ * unknown terminal record the bin consumer feeds to
+ * requireStoppedSourceTerminalRecord at the unchanged call site; the fs and
+ * path dependencies reuse the module single owners (byte-identical to the
+ * legacy bin module imports).
+ *
+ * Schema decision: schemas/ carries no stopped-source capture observation
+ * record schema, so the read stays code-only per the B-E9/B-E4g/B-E11/
+ * B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror schema is authored.
+ */
+
+/** Legacy bin inline stopped-source capture observation record read verbatim: the observation reference path resolution and the unbounded utf8 file read with caller-side JSON parse, in legacy order; returns the parsed unknown terminal record value. */
+// oxlint-disable-next-line anti-slop/no-unknown-returns -- boundary entry: the observation record arrives unvalidated from caller data; the terminal-record shape guard validates the parsed value at the unchanged call site, and callers narrow the returned value at their existing assertions.
+export function readStoppedSourceCaptureObservation(root: string, observationRef: string): unknown {
+  /** @type {unknown} */
+  const parsed: unknown = JSON.parse(readFileSync(path.resolve(root, observationRef), 'utf8'));
+
+  return parsed;
+}
+
+/**
  * Legacy bin inline stopped-source capture plan CAS guard verbatim,
  * extracted from the captureStoppedSource inspect/plan branch assembly in
  * anti-slop campaign B-E20av (the B-E20aq residual inventory item 'CAS

@@ -107,6 +107,7 @@ const {
   requireStoppedSourceCapturePlanCas,
   verifyStoppedSourceCaptureCurrent,
   readStoppedSourceCaptureBoundedFile,
+  readStoppedSourceCaptureObservation,
   writeStoppedSourceCapturePlan,
   buildCompletedReadonlyReleasePlan,
   writeCompletedReadonlyReleasePlan,
@@ -4188,8 +4189,9 @@ async function captureStoppedSource(args: string[]) {
     const candidateBinding = developmentControllerBinding(bundleRoot);
     /** @type {unknown} */
 
-    const currentTerminal: unknown = JSON.parse(
-      readFileSync(path.resolve(root, operation.terminalEvidence.observation_ref), 'utf8'),
+    const currentTerminal: unknown = readStoppedSourceCaptureObservation(
+      root,
+      operation.terminalEvidence.observation_ref,
     );
 
     const checkedCurrentTerminal = requireStoppedSourceTerminalRecord(currentTerminal);
