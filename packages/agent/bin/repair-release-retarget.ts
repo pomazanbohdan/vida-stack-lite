@@ -43,6 +43,7 @@ import {
 } from '../src/config/local-release-artifacts-boundary.ts';
 import {
   assertCandidateSealFields,
+  assertRepairPhase,
   candidateFields,
   candidateSealFields,
   keys,
@@ -50,21 +51,15 @@ import {
   nativeManifest,
   object,
   observationPath,
+  retainedCustodyEntry,
   unseal,
+  type CustodyEntry,
+  type FileIdentity,
   type JsonRecord,
   type JsonValue,
+  type ReadObservation,
   type StandaloneManifest,
 } from '../src/config/repair-release-retarget-boundary.ts';
-
-type FileIdentity = readonly [number, number, number, number, number];
-
-type ReadObservation = {
-  path: string;
-  sha256?: string | null;
-  identity: FileIdentity | null;
-  kind?: 'directory';
-  sourceRoot?: string | undefined;
-};
 
 type InventoryCapture = Map<string, { bytes: Buffer; sha256: string } | null>;
 
@@ -103,8 +98,6 @@ type RetargetSeal = {
   entries: Array<{ path: string; sha256: string }>;
   digest: string;
 } & Record<string, unknown>;
-
-type CustodyEntry = { path: string; sha256: string; copy: string };
 
 type RetargetPlan = {
   schema: 'VidaReleaseRetargetPlan/v1';
@@ -1002,26 +995,6 @@ function assertPlanClosure(plan: JsonRecord, operation: string): asserts plan is
     Array.isArray(plan.custody) &&
     plan.custody.length > 0 &&
     plan.custody.length <= 4096, 'repair plan identity or closure differs');
-}
-
-function retainedCustodyEntry(entry: ReadObservation, copy: string): CustodyEntry {
-  require(typeof entry.sha256 === 'string' && /^[a-f0-9]{64}$/.test(entry.sha256), 'retained custody source missing');
-
-  return { path: entry.path, sha256: entry.sha256, copy };
-}
-
-function assertRepairPhase(
-  state: JsonRecord | null,
-  operation: string,
-  planDigest: string,
-  afterHash: string,
-): asserts state is (JsonRecord & { phase: string }) | null {
-  require(state === null ||
-    (state.operation_id === operation &&
-      state.plan_digest === planDigest &&
-      typeof state.phase === 'string' &&
-      ['planning', 'custody', 'archive', 'release', 'complete'].includes(state.phase) &&
-      state.release_after_sha256 === afterHash), 'repair phase UNKNOWN');
 }
 
 function assertRetargetPlan(plan: JsonRecord): asserts plan is RetargetPlan {

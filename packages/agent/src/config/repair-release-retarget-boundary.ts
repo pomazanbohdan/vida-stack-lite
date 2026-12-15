@@ -21,11 +21,19 @@
  * extends the moved set with the native candidate manifest parsing family
  * (nativeString, nativeBytes, nativeAsset, nativeInput, nativeInputs,
  * nativeManifest, and the StandaloneManifest type). The adjacent
- * assertNativeBuildInputs stays in the bin: its PackFile, ReadObservation,
- * and standaloneBuildInputInventory dependencies are bin-local until the
- * pack-input layer moves. Only nativeManifest and StandaloneManifest are
- * exported — they are the bin's remaining consumers; the five field gates
- * stay module-private exactly as they were module-private in the bin.
+ * assertNativeBuildInputs stays in the bin: its PackFile and
+ * standaloneBuildInputInventory dependencies are bin-local until the
+ * pack-input layer moves. Within that family only nativeManifest and
+ * StandaloneManifest are exported — they are the bin's remaining
+ * consumers; the five field gates stay module-private exactly as they
+ * were module-private in the bin. Pilot B-E20cb extends the moved set
+ * with the custody/phase gate family (retainedCustodyEntry,
+ * assertRepairPhase, and their direct types CustodyEntry, ReadObservation,
+ * FileIdentity); the bin consumes all five, so all five are exported
+ * single-owner. The plan-shape gates (planFields, stateFields,
+ * assertPlanAttribution, assertPlanClosure) stay in the bin for a later
+ * lane: their releaseIdPattern and base dependencies are bin-side shared
+ * owners, not boundary-owned.
  */
 import {
   requireRelease as require,
@@ -204,4 +212,38 @@ export function nativeManifest(value: unknown, version: string, pin: string): St
       (manifest.target.startsWith('bun-windows-') ? '.exe' : ''), 'candidate target asset name differs');
 
   return manifest;
+}
+
+export type FileIdentity = readonly [number, number, number, number, number];
+
+export type ReadObservation = {
+  path: string;
+  sha256?: string | null;
+  identity: FileIdentity | null;
+  kind?: 'directory';
+  sourceRoot?: string | undefined;
+};
+
+export type CustodyEntry = { path: string; sha256: string; copy: string };
+
+export function retainedCustodyEntry(entry: ReadObservation, copy: string): CustodyEntry {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20cb): the retained custody source form check is the validation itself.
+  require(typeof entry.sha256 === 'string' && /^[a-f0-9]{64}$/.test(entry.sha256), 'retained custody source missing');
+
+  return { path: entry.path, sha256: entry.sha256, copy };
+}
+
+export function assertRepairPhase(
+  state: JsonRecord | null,
+  operation: string,
+  planDigest: string,
+  afterHash: string,
+): asserts state is (JsonRecord & { phase: string }) | null {
+  require(state === null ||
+    (state.operation_id === operation &&
+      state.plan_digest === planDigest &&
+      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20cb): the persisted phase form check is the validation itself.
+      typeof state.phase === 'string' &&
+      ['planning', 'custody', 'archive', 'release', 'complete'].includes(state.phase) &&
+      state.release_after_sha256 === afterHash), 'repair phase UNKNOWN');
 }
