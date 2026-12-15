@@ -43,6 +43,7 @@ import { pathToFileURL } from 'node:url';
 import type { Database } from 'bun:sqlite';
 import type { HostStateSnapshot, HostStateStore, StateVersion, WorkState } from '../src/host-state.js';
 import type { CoordinationLedger } from '../src/contracts/envelopes.js';
+import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import type {
   MastraLedgerItem,
   MastraSessionLedgerSnapshot,
@@ -85,23 +86,23 @@ function isCaptureRequest(value: unknown): value is CaptureRequest {
     hasCaptureRequestKeys(value) && hasCaptureIdentity(value) && hasCaptureVersions(value) && hasCaptureReports(value)
   );
 }
-/** @param {unknown} value @returns {value is Record<string, unknown>} */
+/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue>} */
 
-function hasCaptureRequestKeys(value: unknown): value is Record<string, unknown> {
+function hasCaptureRequestKeys(value: unknown): value is Record<string, CanonicalJsonValue> {
   return (
     isRecord(value) &&
     Object.keys(value).sort().join(',') ===
       'attempt,expected_journal,expected_ledger,expected_work,native_session_handle,project_ids,reports,user_request_pointer,work_id'
   );
 }
-/** @param {Record<string, unknown>} value */
+/** @param {Record<string, CanonicalJsonValue>} value */
 
-function hasCaptureIdentity(value: Record<string, unknown>): boolean {
+function hasCaptureIdentity(value: Record<string, CanonicalJsonValue>): boolean {
   return hasCaptureWorkIdentity(value) && hasCaptureAttribution(value);
 }
-/** @param {Record<string, unknown>} value */
+/** @param {Record<string, CanonicalJsonValue>} value */
 
-function hasCaptureWorkIdentity(value: Record<string, unknown>): boolean {
+function hasCaptureWorkIdentity(value: Record<string, CanonicalJsonValue>): boolean {
   return (
     isStringValue(value.work_id) &&
     /^[a-z0-9][a-z0-9._-]{0,79}$/.test(value.work_id) &&
@@ -112,9 +113,9 @@ function hasCaptureWorkIdentity(value: Record<string, unknown>): boolean {
     Number(value.attempt) > 0
   );
 }
-/** @param {Record<string, unknown>} value */
+/** @param {Record<string, CanonicalJsonValue>} value */
 
-function hasCaptureAttribution(value: Record<string, unknown>): boolean {
+function hasCaptureAttribution(value: Record<string, CanonicalJsonValue>): boolean {
   return (
     isStringValue(value.native_session_handle) &&
     value.native_session_handle.trim().length > 0 &&
@@ -122,18 +123,18 @@ function hasCaptureAttribution(value: Record<string, unknown>): boolean {
     value.user_request_pointer.trim().length > 0
   );
 }
-/** @param {Record<string, unknown>} value */
+/** @param {Record<string, CanonicalJsonValue>} value */
 
-function hasCaptureVersions(value: Record<string, unknown>): boolean {
+function hasCaptureVersions(value: Record<string, CanonicalJsonValue>): boolean {
   return (
     isStateVersion(value.expected_work) &&
     isStateVersion(value.expected_ledger) &&
     isStateVersion(value.expected_journal)
   );
 }
-/** @param {Record<string, unknown>} value */
+/** @param {Record<string, CanonicalJsonValue>} value */
 
-function hasCaptureReports(value: Record<string, unknown>): boolean {
+function hasCaptureReports(value: Record<string, CanonicalJsonValue>): boolean {
   return (
     isUnknownArray(value.reports) &&
     value.reports.length > 0 &&
@@ -160,9 +161,12 @@ function snapshotRequests(value: unknown, maximum: number): unknown[] {
 
   return value.suspendPayload.requests;
 }
-/** @param {Record<string, unknown>} context @param {readonly MastraLedgerItem[]} items */
+/** @param {Record<string, CanonicalJsonValue>} context @param {readonly MastraLedgerItem[]} items */
 
-function requireCurrentSnapshotFrontier(context: Record<string, unknown>, items: readonly MastraLedgerItem[]) {
+function requireCurrentSnapshotFrontier(
+  context: Record<string, CanonicalJsonValue>,
+  items: readonly MastraLedgerItem[],
+) {
   const current = new Map(items.map((item) => [item.request.action_id, item.request]));
   requireCapture(
     current.size > 0 && current.size === items.length,
@@ -233,11 +237,11 @@ function requireSuccessfulSnapshotStep(
   waveIndex: number,
   key: string,
   completed: readonly { step_id: string; items: readonly MastraLedgerItem[] }[],
-): Record<string, unknown> {
+): Record<string, CanonicalJsonValue> {
   requireCapture(
     key === `wave-${waveIndex}` &&
       completed.some((step) => step.step_id === key) &&
-      isRecord(value) &&
+      isCanonicalRecord(value) &&
       Object.hasOwn(value, 'payload') &&
       Object.hasOwn(value, 'resumePayload') &&
       Object.hasOwn(value, 'output') &&
@@ -276,9 +280,9 @@ function requireSnapshotWaveInput(
 
   return input;
 }
-/** @param {Record<string, unknown>} step */
+/** @param {Record<string, CanonicalJsonValue>} step */
 
-function requireSnapshotResumePayload(step: Record<string, unknown>) {
+function requireSnapshotResumePayload(step: Record<string, CanonicalJsonValue>) {
   const resume = step.resumePayload;
   requireCapture(
     isRecord(resume) && Object.keys(resume).sort().join(',') === 'observations' && isUnknownArray(resume.observations),
@@ -454,10 +458,10 @@ function assertExecutableSnapshotPrefix(
     'snapshot omits an executable configured workflow step',
   );
 }
-/** @param {Record<string, unknown>} context @param {{waveIndex: number}} frontier @param {readonly {waveIndex: number}[]} successful @param {unknown} prior @param {readonly ReturnType<typeof parseSessionBridgeRequest>[]} requests @param {readonly MastraLedgerItem[]} currentItems @param {{runId: string, workflowId: string, configDigest: string, scopeDigest: string, workId: string, attempt: number, selection: unknown, correctiveExecution: import('../src/orchestration/mastra-session-bridge.js').SessionBridgeRequest['corrective_execution'], config: ReturnType<typeof loadRuntimeConfig>, root: string, lifecycleRisk: WorkState['lifecycle']['risk'], actionProjector: ReturnType<typeof createSessionActionProjector>}} binding */
+/** @param {Record<string, CanonicalJsonValue>} context @param {{waveIndex: number}} frontier @param {readonly {waveIndex: number}[]} successful @param {unknown} prior @param {readonly ReturnType<typeof parseSessionBridgeRequest>[]} requests @param {readonly MastraLedgerItem[]} currentItems @param {{runId: string, workflowId: string, configDigest: string, scopeDigest: string, workId: string, attempt: number, selection: unknown, correctiveExecution: import('../src/orchestration/mastra-session-bridge.js').SessionBridgeRequest['corrective_execution'], config: ReturnType<typeof loadRuntimeConfig>, root: string, lifecycleRisk: WorkState['lifecycle']['risk'], actionProjector: ReturnType<typeof createSessionActionProjector>}} binding */
 
 function assertSnapshotFrontierFollowsCompleted(
-  context: Record<string, unknown>,
+  context: Record<string, CanonicalJsonValue>,
   frontier: { waveIndex: number },
   successful: readonly { waveIndex: number }[],
   prior: unknown,
@@ -505,10 +509,10 @@ function assertSnapshotFrontierFollowsCompleted(
     currentItems.map((item) => parseSessionBridgeRequest(item.request)),
   );
 }
-/** @param {Record<string, unknown>} context @param {readonly MastraLedgerItem[]} currentItems @param {readonly {step_id: string, items: readonly MastraLedgerItem[]}[]} completed @param {{runId: string, workflowId: string, configDigest: string, scopeDigest: string, workId: string, attempt: number, selection: ReturnType<typeof parseSessionBridgeRunState>['selection'], correctiveExecution: import('../src/orchestration/mastra-session-bridge.js').SessionBridgeRequest['corrective_execution'], config: ReturnType<typeof loadRuntimeConfig>, root: string, lifecycleRisk: WorkState['lifecycle']['risk']}} binding */
+/** @param {Record<string, CanonicalJsonValue>} context @param {readonly MastraLedgerItem[]} currentItems @param {readonly {step_id: string, items: readonly MastraLedgerItem[]}[]} completed @param {{runId: string, workflowId: string, configDigest: string, scopeDigest: string, workId: string, attempt: number, selection: ReturnType<typeof parseSessionBridgeRunState>['selection'], correctiveExecution: import('../src/orchestration/mastra-session-bridge.js').SessionBridgeRequest['corrective_execution'], config: ReturnType<typeof loadRuntimeConfig>, root: string, lifecycleRisk: WorkState['lifecycle']['risk']}} binding */
 
 function assertSnapshotJournalRequestClosure(
-  context: Record<string, unknown>,
+  context: Record<string, CanonicalJsonValue>,
   currentItems: readonly MastraLedgerItem[],
   completed: readonly { step_id: string; items: readonly MastraLedgerItem[] }[],
   binding: {
@@ -583,9 +587,9 @@ function isForwardFileChange(value: unknown): value is { path: string; old_sha25
     isRecord(value) && isStringValue(value.path) && isStringValue(value.old_sha256) && isStringValue(value.new_sha256)
   );
 }
-/** @param {unknown} value @returns {value is Record<string, unknown>} */
+/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue>} */
 
-function isForwardUpdateEvent(value: unknown): value is Record<string, unknown> {
+function isForwardUpdateEvent(value: unknown): value is Record<string, CanonicalJsonValue> {
   return (
     isRecord(value) &&
     isStringValue(value.schema) &&
@@ -615,6 +619,11 @@ function isWorkflowInput(value: unknown): value is {
     isStringValue(value.workflow_id)
   );
 }
+/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue>} */
+
+function isCanonicalRecord(value: unknown): value is Record<string, CanonicalJsonValue> {
+  return isRecord(value);
+}
 /** @template T @param {T | null | undefined} value @param {string} message @returns {T} */
 
 function requireCaptureValue<T>(value: T | null | undefined, message: string): T {
@@ -630,20 +639,20 @@ function requireStringArray(value: unknown): string[] {
 
   return value;
 }
-/** @param {unknown} value @returns {Record<string, unknown> & {changed: Array<{path: string, old_sha256: string, new_sha256: string}>}} */
+/** @param {unknown} value @returns {Record<string, CanonicalJsonValue> & {changed: Array<{path: string, old_sha256: string, new_sha256: string}>}} */
 
 function requireForwardIntent(
   value: unknown,
-): Record<string, unknown> & { changed: Array<{ path: string; old_sha256: string; new_sha256: string }> } {
-  if (!isRecord(value) || !Array.isArray(value.changed) || !value.changed.every(isForwardFileChange))
+): Record<string, CanonicalJsonValue> & { changed: Array<{ path: string; old_sha256: string; new_sha256: string }> } {
+  if (!isCanonicalRecord(value) || !Array.isArray(value.changed) || !value.changed.every(isForwardFileChange))
     throw new Error('completed readonly capture: terminal forward intent is invalid');
 
   return { ...value, changed: value.changed.filter(isForwardFileChange) };
 }
-/** @param {unknown} snapshot @returns {{snapshot: Record<string, unknown>, context: Record<string, unknown>, input: {work_id: string, attempt: number, config_digest: string, scope_digest: string, workflow_id: string, selection: ReturnType<typeof parseSessionBridgeRunState>['selection']}}} */
+/** @param {unknown} snapshot @returns {{snapshot: Record<string, unknown>, context: Record<string, CanonicalJsonValue>, input: {work_id: string, attempt: number, config_digest: string, scope_digest: string, workflow_id: string, selection: ReturnType<typeof parseSessionBridgeRunState>['selection']}}} */
 
 function requireWorkflowSnapshot(snapshot: unknown) {
-  if (!isRecord(snapshot) || !isRecord(snapshot.context) || !isWorkflowInput(snapshot.context.input))
+  if (!isRecord(snapshot) || !isCanonicalRecord(snapshot.context) || !isWorkflowInput(snapshot.context.input))
     throw new Error('completed readonly capture: original workflow input is invalid');
 
   return { snapshot, context: snapshot.context, input: snapshot.context.input };

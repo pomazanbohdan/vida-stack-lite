@@ -12,7 +12,7 @@
       "count": 14
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 16
+      "count": 3
     }
   },
   "bin/cli-command-contracts.ts": {
