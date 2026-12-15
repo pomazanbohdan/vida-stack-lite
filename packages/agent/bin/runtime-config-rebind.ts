@@ -25,7 +25,12 @@ import {
 } from '../src/config/runtime-config.ts';
 import { loadProjectSetContext } from '../src/config/project-context.ts';
 import {
+  MAX_CONFIGURED_CONTEXT_EXCERPT_CHARS,
+  MAX_CONFIGURED_CONTEXT_FILE_BYTES,
+  MAX_CONFIGURED_CONTEXT_REFERENCES,
+  MAX_CONFIGURED_CONTEXT_TOTAL_BYTES,
   isCanonicalHistoricalProvenanceReference,
+  isConfiguredContextByteCount,
   isHistoricalTerminalCaptureRequest,
   parseActiveRuntimeSelector,
   parseFrozenOperationBinding,
@@ -43,6 +48,8 @@ import {
   parseTerminalSynthesisBodyCustody,
   parseTerminalSynthesisDenial,
   parseTerminalSynthesisSummary,
+  requireRebind,
+  sha,
 } from '../src/config/runtime-config-rebind-boundary.ts';
 import { repositoryReadOnlyObservation, requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { HostStateStore } from '../src/host-state.ts';
@@ -90,8 +97,6 @@ type RebindAgentRuntimeConfig = import('../src/config/runtime-config.ts').AgentR
 type RebindConfiguredContext = import('../src/orchestration/configured-context.ts').ConfiguredContext;
 
 type RebindInitializationReceipt = import('../src/config/initialization-record.ts').RuntimeInitializationReceipt;
-
-type RebindHashInput = string | NodeJS.ArrayBufferView;
 
 function configPrefix(value: string): string {
   const cleaned = value.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -534,22 +539,13 @@ export type ConfigureProfileRebindRequest = {
   | { readonly mode: 'apply' | 'resume'; readonly approval: string }
 );
 
-const requireRebind: (valid: unknown, message: string) => asserts valid = (valid, message) => {
-  if (!valid) throw new Error(`vida runtime-config rebind: ${message}`);
-};
-
 function assertFencePresent(
   fence: import('../src/host-state.ts').MaintenanceFence | null,
 ): asserts fence is import('../src/host-state.ts').MaintenanceFence {
   requireRebind(fence !== null, 'maintenance fence is missing');
 }
 
-const sha = (bytes: RebindHashInput): string => createHash('sha256').update(bytes).digest('hex');
 const MAX_ORIGINAL_CONTEXT_EXPORT_BYTES = 262144;
-const MAX_CONFIGURED_CONTEXT_REFERENCES = 16;
-const MAX_CONFIGURED_CONTEXT_FILE_BYTES = 65536;
-const MAX_CONFIGURED_CONTEXT_TOTAL_BYTES = 262144;
-const MAX_CONFIGURED_CONTEXT_EXCERPT_CHARS = 8192;
 const MAX_NATIVE_ASSET_BYTES = 1024 * 1024 * 1024;
 const json = (value: unknown): string => JSON.stringify(value, null, 2) + '\n';
 const receiptPath = '.agent/runtime-initialization.v1.json';
@@ -773,10 +769,6 @@ function validateOriginalContextCollection(value: unknown): Map<string, Original
   }
 
   return byAction;
-}
-
-function isConfiguredContextByteCount(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value);
 }
 
 function historicalConfiguredContext(

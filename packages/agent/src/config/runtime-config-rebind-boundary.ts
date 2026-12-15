@@ -1173,3 +1173,45 @@ export function isCanonicalHistoricalProvenanceReference(value: unknown): boolea
     value.split('/').every((part) => part && part !== '.' && part !== '..')
   );
 }
+
+/**
+ * Legacy bin configured-context family foundations verbatim (anti-slop
+ * campaign B-E20bs, runtime-config-rebind family 2 residual subset): the
+ * requireRebind error channel, the sha256 digest helper with its direct
+ * parameter type, the four family-2 bound constants and the
+ * isConfiguredContextByteCount safe-integer byte-count guard, in legacy
+ * declaration order. The requireRebind message prefix
+ * 'vida runtime-config rebind: ' is preserved exactly; the guard throws the
+ * legacy plain Error under that prefix with an unknown operand and is
+ * distinct from this module's requireRebindBoundaryState (HostStateError,
+ * boolean condition). The bin consumers (the remaining family-2
+ * configured-context validators and the other bin families sharing these
+ * primitives) import the moved symbols single-owner; RebindHashInput stays
+ * private to this module because the moved sha helper is its only
+ * consumer. The remaining family-2 validators stay bin-side in this lane:
+ * their value dependencies hasExactKeys, isUnknownArray and isStringArray
+ * are shared with bin families that do not move here and keep bin
+ * ownership, and moving them would exceed the lane's symbol cap.
+ */
+
+type RebindHashInput = string | NodeJS.ArrayBufferView;
+
+/** The legacy bin error-channel helper verbatim: the truthiness gate throwing the prefixed 'vida runtime-config rebind: ' message under the legacy plain Error class. */
+export const requireRebind: (valid: unknown, message: string) => asserts valid = (valid, message) => {
+  if (!valid) throw new Error(`vida runtime-config rebind: ${message}`);
+};
+
+/** The legacy bin sha256 digest helper verbatim: the hex digest of the string or buffer-view bytes over the module single-owner createHash import. */
+export const sha = (bytes: RebindHashInput): string => createHash('sha256').update(bytes).digest('hex');
+
+/** The legacy bin configured-context bound constants verbatim: the entry reference cap, the per-entry file byte bound, the aggregate byte bound and the excerpt character bound, in legacy declaration order. */
+export const MAX_CONFIGURED_CONTEXT_REFERENCES = 16;
+export const MAX_CONFIGURED_CONTEXT_FILE_BYTES = 65536;
+export const MAX_CONFIGURED_CONTEXT_TOTAL_BYTES = 262144;
+export const MAX_CONFIGURED_CONTEXT_EXCERPT_CHARS = 8192;
+
+/** The legacy bin safe-integer byte-count guard verbatim: the number form check plus the safe-integer check for the unparsed entry byte count. */
+export function isConfiguredContextByteCount(value: unknown): value is number {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the entry byte count arrives as an unvalidated unknown from the configured-context entry chain; the number form check plus the safe-integer check establish the domain contract the bound constants above compare against.
+  return typeof value === 'number' && Number.isSafeInteger(value);
+}
