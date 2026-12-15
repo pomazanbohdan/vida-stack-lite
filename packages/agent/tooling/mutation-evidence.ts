@@ -14,6 +14,7 @@ import {
 } from './windows-owned-process.ts';
 import { isRecord as evidenceRecord } from '../src/contracts/forward-controller-values.ts';
 import { isBooleanValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.js';
 
 export type MutationBodyEvent =
   | {
@@ -38,7 +39,7 @@ export type MutationPerTestCaptureReceipt = {
 
 type CaseObserver = (testcase: MutationJUnitCase) => void;
 
-export type MutationEvidenceReceipt = Record<string, unknown> & {
+export type MutationEvidenceReceipt = Record<string, CanonicalJsonValue> & {
   junit_file: string;
   junit_sha256: string;
   junit_bytes: number;
@@ -750,7 +751,7 @@ export function mutationReceiptMatches(
     stderrFile: string;
     command: string[];
     sandboxRoot: string;
-    executionIdentity: Record<string, unknown>;
+    executionIdentity: Record<string, CanonicalJsonValue>;
     testContext?: { root: string; inputs: { path: string; sha256: string }[] } | null;
     perTestCapture?: MutationPerTestCaptureReceipt;
   },

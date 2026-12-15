@@ -2720,7 +2720,7 @@
       "count": 11
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 20
+      "count": 18
     }
   },
   "tooling/mutation-gate.ts": {
