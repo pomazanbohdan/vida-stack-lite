@@ -25,6 +25,7 @@ import {
 } from '../tooling/owned-staging.ts';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
 import { standaloneDiscoveryFiles } from './cli-metadata.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 export interface ResourceIndexEntry {
   readonly path: string;
@@ -61,7 +62,7 @@ export const resourceEntryExists = (file: string) => lstatSync(file, { throwIfNo
 const unsafeResourceComponents = Object.freeze(['', '.', '..']);
 
 export function resourcePath(value: string) {
-  assert.ok(typeof value === 'string' && value.length > 0 && !path.isAbsolute(value), 'Resource path must be relative');
+  assert.ok(isStringValue(value) && value.length > 0 && !path.isAbsolute(value), 'Resource path must be relative');
   assert.ok(value.split('/').every(isSafeResourceComponent), 'Resource path is unsafe');
 
   return value;
@@ -194,14 +195,14 @@ function readResourceAt(file: string, relative: string, expectedBytes?: number) 
 
 function isResourceIndexEntry(value: unknown): value is ResourceIndexEntry {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'path' in value &&
-    typeof value.path === 'string' &&
+    isStringValue(value.path) &&
     'sha256' in value &&
-    typeof value.sha256 === 'string' &&
+    isStringValue(value.sha256) &&
     'bytes' in value &&
-    typeof value.bytes === 'number'
+    isNumberValue(value.bytes)
   );
 }
 
@@ -210,15 +211,15 @@ function isResourceIndex(value: unknown): value is readonly ResourceIndexEntry[]
 }
 
 function isEmbeddedResourceFiles(value: unknown): value is EmbeddedResourceFiles {
-  return value instanceof Map && [...value].every(([name, blob]) => typeof name === 'string' && blob instanceof Blob);
+  return value instanceof Map && [...value].every(([name, blob]) => isStringValue(name) && blob instanceof Blob);
 }
 
 function isResourceDirectoryEntry(value: unknown): value is ResourceDirectoryEntry {
   return (
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     value !== null &&
     'name' in value &&
-    typeof value.name === 'string' &&
+    isStringValue(value.name) &&
     'isSymbolicLink' in value &&
     typeof value.isSymbolicLink === 'function' &&
     'isDirectory' in value &&

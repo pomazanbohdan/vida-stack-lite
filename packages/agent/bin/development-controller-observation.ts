@@ -16,6 +16,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync, type SpawnSyncOptionsWithBufferEncoding } from 'node:child_process';
 import { Buffer } from 'node:buffer';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const OBSERVATION_SCHEMA = 'DevelopmentControllerChildObservation/v1';
 const RESERVATION_SCHEMA = 'DevelopmentControllerObservationReservation/v1';
@@ -148,7 +149,7 @@ export interface NestedObservedControllerChildInvocation {
 
 /** @param {unknown} value */
 function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((entry: unknown) => typeof entry === 'string');
+  return Array.isArray(value) && value.every((entry: unknown) => isStringValue(entry));
 }
 
 /** @param {unknown} value */
@@ -157,11 +158,11 @@ function isObservationReservation(value: unknown): value is ObservationReservati
     isRecord(value) &&
     value.schema === RESERVATION_SCHEMA &&
     value.status === 'active' &&
-    typeof value.run_id === 'string' &&
-    typeof value.token === 'string' &&
-    typeof value.observations_root === 'string' &&
+    isStringValue(value.run_id) &&
+    isStringValue(value.token) &&
+    isStringValue(value.observations_root) &&
     isStringArray(value.expected_nested) &&
-    typeof value.created_at === 'string'
+    isStringValue(value.created_at)
   );
 }
 
@@ -172,18 +173,15 @@ function isChildError(error: unknown): error is ChildError {
 
 function validErrorCodeFields(error: Error): boolean {
   return (
-    (!('code' in error) || error.code === undefined || typeof error.code === 'string') &&
-    (!('errno' in error) ||
-      error.errno === undefined ||
-      typeof error.errno === 'number' ||
-      typeof error.errno === 'string')
+    (!('code' in error) || error.code === undefined || isStringValue(error.code)) &&
+    (!('errno' in error) || error.errno === undefined || isNumberValue(error.errno) || isStringValue(error.errno))
   );
 }
 
 function validErrorLocationFields(error: Error): boolean {
   return (
-    (!('syscall' in error) || error.syscall === undefined || typeof error.syscall === 'string') &&
-    (!('path' in error) || error.path === undefined || typeof error.path === 'string')
+    (!('syscall' in error) || error.syscall === undefined || isStringValue(error.syscall)) &&
+    (!('path' in error) || error.path === undefined || isStringValue(error.path))
   );
 }
 
@@ -200,7 +198,7 @@ function isNestedRole(value: unknown): value is NestedRole {
 
 /** @param {unknown} value */
 function isNestedReceipt(value: unknown): value is { readonly capture_status: string; readonly role: string } {
-  return isRecord(value) && typeof value.capture_status === 'string' && typeof value.role === 'string';
+  return isRecord(value) && isStringValue(value.capture_status) && isStringValue(value.role);
 }
 
 function fail(message: string): never {
@@ -300,7 +298,7 @@ function unrecognizedErrorRecord(error: unknown): SerializedChildError {
   let message = 'Unrecognized child error';
 
   try {
-    message = typeof error === 'string' ? error : (JSON.stringify(error) ?? message);
+    message = isStringValue(error) ? error : (JSON.stringify(error) ?? message);
   } catch {
     // Preserve a bounded fallback if an unknown error value cannot be serialized.
   }
@@ -313,7 +311,7 @@ function capturedBytes(value: Buffer | Uint8Array | string | null | undefined): 
 
   if (value instanceof Uint8Array) return Buffer.from(value);
 
-  if (typeof value === 'string') return Buffer.from(value);
+  if (isStringValue(value)) return Buffer.from(value);
 
   return Buffer.alloc(0);
 }

@@ -10,6 +10,7 @@ import { lstatSync, readFileSync, type Stats } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkManifest, findNpmCli, positiveExitStatus, readPin, runPinnedBun, standaloneRuntime } from './bun.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const bundleRoot = fileURLToPath(new URL('../', import.meta.url));
 const [manifestPath, ...protectedPaths] = installerProtectedFiles;
@@ -112,7 +113,7 @@ interface InstallManifest {
 
 /** @param {unknown} value @returns {value is Record<string, string>} */
 function isStringRecord(value: unknown): value is Record<string, string> {
-  return isRecord(value) && Object.values(value).every((entry) => typeof entry === 'string');
+  return isRecord(value) && Object.values(value).every((entry) => isStringValue(entry));
 }
 
 /** @param {Record<string, unknown>} value @returns {InstallEngines|undefined} */
@@ -124,7 +125,7 @@ function readManifestEngines(value: Record<string, unknown>): InstallEngines | u
   if (!isRecord(rawEngines)) throw new Error('package.json engines must contain an object.');
   const { node, npm } = rawEngines;
 
-  if ((node !== undefined && typeof node !== 'string') || (npm !== undefined && typeof npm !== 'string')) {
+  if ((node !== undefined && !isStringValue(node)) || (npm !== undefined && !isStringValue(npm))) {
     throw new Error('package.json engines.node and engines.npm must be strings.');
   }
 
@@ -564,7 +565,7 @@ export async function main({
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     const exitCode = error instanceof Error && 'exitCode' in error ? error.exitCode : undefined;
-    exit.exitCode = typeof exitCode === 'number' ? exitCode : 1;
+    exit.exitCode = isNumberValue(exitCode) ? exitCode : 1;
   }
 }
 

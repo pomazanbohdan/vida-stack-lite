@@ -10,6 +10,7 @@ import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.
 import type { HostStateSnapshot, WorkIdentity, WorkState } from '../src/host-state.ts';
 import type { ObservedResearchRecordPlan } from '../src/research-decision.ts';
 import { isRecord } from './run-request-fields.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const OPERATION = 'historical-normalization-resume';
 
@@ -53,7 +54,7 @@ function exactKeys(
   if (
     !value ||
     Array.isArray(value) ||
-    typeof value !== 'object' ||
+    !isObjectValue(value) ||
     Object.keys(value).sort().join('|') !== [...expected].sort().join('|')
   )
     fail(`${label} shape invalid`);
@@ -61,13 +62,13 @@ function exactKeys(
 
 /** @param {unknown} value @param {string} label */
 function requireRecord(value: unknown, label: string): asserts value is Record<string, unknown> {
-  if (!value || Array.isArray(value) || typeof value !== 'object') fail(`${label} must be an object`);
+  if (!value || Array.isArray(value) || !isObjectValue(value)) fail(`${label} must be an object`);
 }
 
 /** @param {string} value */
 function repositoryRelative(value: string): value is string {
   return (
-    typeof value === 'string' &&
+    isStringValue(value) &&
     value.length > 0 &&
     value.length <= 2048 &&
     !value.includes('\\') &&
@@ -189,12 +190,12 @@ function validateResumeArgs(values: Record<string, string>): ResumeArgs {
 
   if (
     !isResumeMode(mode) ||
-    typeof projectRoot !== 'string' ||
+    !isStringValue(projectRoot) ||
     !isAbsoluteProjectRoot(projectRoot) ||
-    typeof nativeSessionHandle !== 'string' ||
+    !isStringValue(nativeSessionHandle) ||
     !isSafeNativeSessionHandle(nativeSessionHandle) ||
-    typeof baselineConfig !== 'string' ||
-    typeof request !== 'string' ||
+    !isStringValue(baselineConfig) ||
+    !isStringValue(request) ||
     !areRepositoryRequests(baselineConfig, request)
   )
     fail('argument values missing');
@@ -308,11 +309,11 @@ function requireHistoricalIdentity(value: unknown): WorkIdentity {
   exactKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id'], 'identity');
 
   if (
-    typeof value.repository_id !== 'string' ||
-    typeof value.integrations_digest !== 'string' ||
-    typeof value.work_id !== 'string' ||
+    !isStringValue(value.repository_id) ||
+    !isStringValue(value.integrations_digest) ||
+    !isStringValue(value.work_id) ||
     !Array.isArray(value.project_ids) ||
-    !value.project_ids.every((projectId) => typeof projectId === 'string')
+    !value.project_ids.every((projectId) => isStringValue(projectId))
   )
     fail('request identity values are invalid');
 
@@ -335,10 +336,10 @@ function requireHistoricalBase(
 
   if (
     rawBase.schema !== 'HistoricalNormalizationResumeRequest/v1' ||
-    typeof actionId !== 'string' ||
+    !isStringValue(actionId) ||
     actionId.length > 256 ||
     /\p{Cc}/u.test(actionId) ||
-    typeof attempt !== 'number' ||
+    !isNumberValue(attempt) ||
     !Number.isSafeInteger(attempt) ||
     attempt < 1 ||
     (mode === 'inspect' ? suppliedInspection !== undefined : !suppliedInspection)
@@ -482,7 +483,7 @@ export async function resumeHistoricalNormalization(args: string[]): Promise<Rec
       const attribution = acceptedScopeValue.attribution;
       requireRecord(attribution, 'accepted Source scope attribution');
 
-      if (typeof attribution.pointer !== 'string') fail('accepted Source operation reference is missing');
+      if (!isStringValue(attribution.pointer)) fail('accepted Source operation reference is missing');
       const originalOperationReference = attribution.pointer;
 
       const recordBytes = access.fileExists(plan.record_path, 'reserved research record')

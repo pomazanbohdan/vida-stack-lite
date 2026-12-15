@@ -23,66 +23,67 @@ import {
   applyReadOnlyDispatchRepair,
   isActivationEvidence,
 } from './read-only-dispatch-repair.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type ReadOnlyDispatchPlan = ReturnType<typeof planReadOnlyDispatchRepair>;
 
 function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+  return Array.isArray(value) && value.every((entry) => isStringValue(entry));
 }
 
 function isStateVersion(value: unknown): value is { revision: number; digest: string } {
   return (
     isRecord(value) &&
-    typeof value.revision === 'number' &&
+    isNumberValue(value.revision) &&
     Number.isSafeInteger(value.revision) &&
-    typeof value.digest === 'string'
+    isStringValue(value.digest)
   );
 }
 
 function hasPlanIdentity(value: Record<string, unknown>): boolean {
   return (
-    typeof value.repair_id === 'string' &&
-    typeof value.actor === 'string' &&
-    typeof value.timestamp === 'string' &&
-    typeof value.workspace_id === 'string' &&
-    typeof value.repository_id === 'string' &&
+    isStringValue(value.repair_id) &&
+    isStringValue(value.actor) &&
+    isStringValue(value.timestamp) &&
+    isStringValue(value.workspace_id) &&
+    isStringValue(value.repository_id) &&
     isStringArray(value.project_ids) &&
-    typeof value.integrations_digest === 'string' &&
-    typeof value.work_id === 'string' &&
-    typeof value.attempt === 'number' &&
+    isStringValue(value.integrations_digest) &&
+    isStringValue(value.work_id) &&
+    isNumberValue(value.attempt) &&
     Number.isSafeInteger(value.attempt)
   );
 }
 
 function hasPlanRequest(value: Record<string, unknown>): boolean {
   return (
-    typeof value.logical_action_id === 'string' &&
-    typeof value.prior_issue_id === 'string' &&
-    typeof value.prior_native_handle === 'string' &&
+    isStringValue(value.logical_action_id) &&
+    isStringValue(value.prior_issue_id) &&
+    isStringValue(value.prior_native_handle) &&
     value.prior_outcome === 'unknown' &&
     (value.prior_activation === null || isActivationEvidence(value.prior_activation)) &&
-    typeof value.request_digest === 'string' &&
-    typeof value.scope_digest === 'string' &&
-    typeof value.config_digest === 'string' &&
-    typeof value.source_digest === 'string'
+    isStringValue(value.request_digest) &&
+    isStringValue(value.scope_digest) &&
+    isStringValue(value.config_digest) &&
+    isStringValue(value.source_digest)
   );
 }
 
 function isMaintenanceGeneration(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  return isNumberValue(value) && Number.isSafeInteger(value) && value >= 0;
 }
 
 function hasPlanResult(value: Record<string, unknown>): boolean {
   return (
     value.replacement_generation === 1 &&
-    typeof value.dispatch_action_id === 'string' &&
-    typeof value.replacement_issue_id === 'string' &&
+    isStringValue(value.dispatch_action_id) &&
+    isStringValue(value.replacement_issue_id) &&
     isStateVersion(value.work_version) &&
     isStateVersion(value.ledger_version) &&
     isStateVersion(value.mastra_version) &&
     isMaintenanceGeneration(value.maintenance_generation) &&
     value.status === 'prepared' &&
-    typeof value.digest === 'string'
+    isStringValue(value.digest)
   );
 }
 
@@ -135,7 +136,7 @@ const requireCommand: (condition: unknown, message: string) => asserts condition
 
 function requiredOption(values: Record<string, string>, key: string): string {
   const value = values[key];
-  requireCommand(typeof value === 'string', `required option ${key} is missing`);
+  requireCommand(isStringValue(value), `required option ${key} is missing`);
 
   return value;
 }
@@ -150,9 +151,9 @@ function argsObject(args: string[]) {
     const key = args[index];
     const value = args[index + 1];
     requireCommand(
-      typeof key === 'string' &&
+      isStringValue(key) &&
         key.startsWith('--') &&
-        typeof value === 'string' &&
+        isStringValue(value) &&
         value.length > 0 &&
         !Object.hasOwn(values, key),
       'read-only dispatch arguments invalid',

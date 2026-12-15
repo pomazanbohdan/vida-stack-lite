@@ -81,6 +81,7 @@ import {
   assertRuntimeCodeRebindIntake,
   assertRuntimeCodeRebindPlanFields,
 } from '../src/config/runtime-code-rebind-boundary.ts';
+import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type AgentRuntimeConfig = import('../src/config/runtime-config.ts').AgentRuntimeConfig;
 
@@ -230,8 +231,7 @@ function rebindRecord(value: unknown, message: string): Record<string, unknown> 
 }
 
 function stringArray(value: unknown): value is string[] {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- string-form check for caller-supplied project lists without an owning schema.
-  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+  return Array.isArray(value) && value.every((entry) => isStringValue(entry));
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- runtime-path validation for historical intake values without an owning schema.
@@ -245,8 +245,7 @@ function requiredStringArray(value: unknown, message: string): string[] {
 function sqlitePayloadRow(value: unknown, label: string): { payload: string; digest: string } | null {
   if (value === null || value === undefined) return null;
   const row = rebindRecord(value, `${label} row is invalid`);
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- string-form check on unvalidated sqlite row fields.
-  requireRebind(typeof row.payload === 'string' && typeof row.digest === 'string', `${label} row fields are invalid`);
+  requireRebind(isStringValue(row.payload) && isStringValue(row.digest), `${label} row fields are invalid`);
 
   return { payload: row.payload, digest: row.digest };
 }
@@ -259,8 +258,7 @@ function parsedRecord(payload: string, label: string): Record<string, unknown> {
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- field gate over generic records without an owning schema.
 function requiredStringField(value: Record<string, unknown>, key: string, label: string) {
   const field = value[key];
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- string-form check on unvalidated record fields.
-  requireRebind(typeof field === 'string', `${label} is invalid`);
+  requireRebind(isStringValue(field), `${label} is invalid`);
 
   return field;
 }
@@ -430,11 +428,11 @@ function validCommittedChangeList(changes: unknown): boolean {
 
 function validCommittedEndpoint(entry: ScopedSourceEntry) {
   return entry.exists
-    ? typeof entry.bytes === 'number' &&
+    ? isNumberValue(entry.bytes) &&
         Number.isSafeInteger(entry.bytes) &&
         entry.bytes >= 0 &&
         entry.bytes <= 8 * 1024 * 1024 &&
-        typeof entry.sha256 === 'string' &&
+        isStringValue(entry.sha256) &&
         hash.test(entry.sha256)
     : entry.bytes === null && entry.sha256 === null;
 }
@@ -460,7 +458,7 @@ export function assertCommittedSourceChanges(root: string, commit: string, chang
     const entry = change?.after;
     requireRebind(
       entry &&
-        typeof change.path === 'string' &&
+        isStringValue(change.path) &&
         change.path === entry.path &&
         change.path.length > 0 &&
         change.path.length <= 512 &&
@@ -468,7 +466,7 @@ export function assertCommittedSourceChanges(root: string, commit: string, chang
         !/^[A-Za-z]:/.test(change.path) &&
         !/[\\\p{Cc}]/u.test(change.path) &&
         change.path.split('/').every((part) => part && part !== '.' && part !== '..') &&
-        typeof entry.exists === 'boolean' &&
+        isBooleanValue(entry.exists) &&
         validCommittedEndpoint(entry),
       'committed Source entry is invalid',
     );
@@ -590,9 +588,9 @@ function forwardManifestEntries(manifest: { value: unknown }, paths: readonly st
     requireRebind(
       matches.length === 1 &&
         isPlainRecord(entry) &&
-        typeof entry.size === 'number' &&
+        isNumberValue(entry.size) &&
         Number.isSafeInteger(entry.size) &&
-        typeof entry.sha256 === 'string' &&
+        isStringValue(entry.sha256) &&
         hash.test(entry.sha256),
       'runtime path missing from exact forward manifest',
     );
@@ -755,7 +753,7 @@ function validFocusedRuntimeCodePointer(
   correctionId: string | undefined,
 ) {
   return (
-    typeof ownerCorrectionPointer === 'string' &&
+    isStringValue(ownerCorrectionPointer) &&
     ownerCorrectionPointer.trim().length > 0 &&
     ownerCorrectionPointer.length <= 2048 &&
     ownerNoCallPointer === undefined &&
@@ -770,7 +768,7 @@ function validSynthesisRuntimeCodePointer(
 ) {
   return (
     identifier.test(correctionId ?? '') &&
-    typeof ownerCorrectionPointer === 'string' &&
+    isStringValue(ownerCorrectionPointer) &&
     ownerCorrectionPointer.length > 0 &&
     ownerCorrectionPointer.length <= 2048 &&
     !/\p{Cc}/u.test(ownerCorrectionPointer) &&
@@ -783,7 +781,7 @@ function validNoCallRuntimeCodePointer(
   ownerNoCallPointer: string | undefined,
 ) {
   return (
-    typeof ownerNoCallPointer === 'string' &&
+    isStringValue(ownerNoCallPointer) &&
     ownerNoCallPointer.length > 0 &&
     ownerNoCallPointer.length <= 2048 &&
     !/\p{Cc}/u.test(ownerNoCallPointer) &&
@@ -829,28 +827,28 @@ function planRuntimeCodeRebind({
 }: RuntimeCodeRebindPlanInput) {
   requireRebind(
     identifier.test(repairId) &&
-      typeof forwardOperationId === 'string' &&
+      isStringValue(forwardOperationId) &&
       Number.isSafeInteger(attempt) &&
       attempt > 0 &&
       hash.test(actionId) &&
-      typeof issueId === 'string' &&
+      isStringValue(issueId) &&
       issueId.length > 0 &&
       issueId.length <= 256 &&
-      typeof nativeHandle === 'string' &&
+      isStringValue(nativeHandle) &&
       nativeHandle.length > 0 &&
       nativeHandle.length <= 256 &&
       validRuntimeCodePointer(focusedFailureCorrection, ownerCorrectionPointer, correctionId, ownerNoCallPointer) &&
-      typeof actor === 'string' &&
+      isStringValue(actor) &&
       actor.trim() === actor &&
       actor.length > 0 &&
-      typeof timestamp === 'string' &&
+      isStringValue(timestamp) &&
       !Number.isNaN(Date.parse(timestamp)),
     'attribution or action identity invalid',
   );
   requireRebind(
     Array.isArray(projectIds) &&
       projectIds.length > 0 &&
-      projectIds.every((id, index) => typeof id === 'string' && (index === 0 || projectIds[index - 1] < id)),
+      projectIds.every((id, index) => isStringValue(id) && (index === 0 || projectIds[index - 1] < id)),
     'project set not sorted and unique',
   );
   const project = loadProjectSetContext(root, config, config.repository.repository_id, projectIds);
@@ -897,7 +895,7 @@ function planRuntimeCodeRebind({
   const dispatch = dispatchRow === null ? null : parsedRecord(dispatchRow.payload, 'read-only dispatch activation');
 
   const dispatchGeneration =
-    dispatch && typeof dispatch.generation === 'number' && Number.isSafeInteger(dispatch.generation)
+    dispatch && isNumberValue(dispatch.generation) && Number.isSafeInteger(dispatch.generation)
       ? dispatch.generation
       : undefined;
 
@@ -1056,7 +1054,7 @@ function planRuntimeCodeRebind({
               repair &&
               (repair.schema === 'VidaReadOnlyDispatchRepairPlan/v1' ||
                 (repair.schema === 'VidaReadOnlyDispatchRepairPlan/v2' &&
-                  typeof repair.maintenance_generation === 'number' &&
+                  isNumberValue(repair.maintenance_generation) &&
                   Number.isSafeInteger(repair.maintenance_generation) &&
                   repair.maintenance_generation >= 0)) &&
               repairRow &&
@@ -1234,7 +1232,7 @@ function exactSourceCorrectionChanges(request: Record<string, unknown>): readonl
       Array.isArray(accepted) &&
       canonicalJsonDigest(accepted) === canonicalJsonDigest(changes) &&
       Array.isArray(allowedPaths) &&
-      allowedPaths.every((entry) => typeof entry === 'string') &&
+      allowedPaths.every((entry) => isStringValue(entry)) &&
       changes.every((change) => allowedPaths.includes(change.path)),
     'closed Source correction changes differ from their exact endpoint images',
   );
@@ -1280,7 +1278,7 @@ function sourceTransitionAuthorizedChanges(
 
 function isSafePublishedSourcePath(value: unknown): value is string {
   return (
-    typeof value === 'string' &&
+    isStringValue(value) &&
     value.length > 0 &&
     value.length <= 512 &&
     !value.startsWith('/') &&
@@ -1296,7 +1294,7 @@ function addPublishedSourceEntry(candidate: unknown, published: Map<string, stri
     entry &&
       Object.keys(entry).sort().join(',') === 'path,sha256' &&
       isSafePublishedSourcePath(entry.path) &&
-      typeof entry.sha256 === 'string' &&
+      isStringValue(entry.sha256) &&
       hash.test(entry.sha256) &&
       !published.has(entry.path),
     'published Source correction entry is invalid',
@@ -1313,7 +1311,7 @@ function requirePublishedSourceInventory(
   const entries = source.entries;
   const commit = publicationValue.commit;
   requireRebind(
-    typeof commit === 'string' &&
+    isStringValue(commit) &&
       /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit) &&
       isPlainRecord(publicationValue.project) &&
       publicationValue.project.repository_id === identity.repository_id &&
@@ -1324,7 +1322,7 @@ function requirePublishedSourceInventory(
       source.source_binding === sha(Buffer.from(JSON.stringify(entries))),
     'published Source correction is invalid',
   );
-  requireRebind(typeof commit === 'string', 'published Source commit is invalid');
+  requireRebind(isStringValue(commit), 'published Source commit is invalid');
   requireRebind(Array.isArray(entries), 'published Source entries are invalid');
 
   return { ...source, entries };
@@ -1454,20 +1452,20 @@ export function verifyConfiguredNativeEndpoint({
       nativeAsset.sha256 === self.executable_sha256 &&
       nativeAsset.bytes === self.executable_bytes &&
       updateValue.status === 'CURRENT_SYSTEM_REPAIR_CHECKPOINT_UPDATED' &&
-      typeof updateValue.operation_id === 'string' &&
+      isStringValue(updateValue.operation_id) &&
       identifier.test(updateValue.operation_id) &&
       installation.schema === 'VidaNativeInstallationResult/v1' &&
-      typeof installation.action === 'string' &&
+      isStringValue(installation.action) &&
       ['install', 'update'].includes(installation.action) &&
       installation.runtime_accepted === false &&
       installation.cleanup_complete === true &&
-      typeof installation.sha256 === 'string' &&
+      isStringValue(installation.sha256) &&
       installation.sha256.toLowerCase() === self.executable_sha256 &&
       installation.bytes === self.executable_bytes &&
       installation.version === self.package_version &&
-      typeof installation.path === 'string' &&
+      isStringValue(installation.path) &&
       path.resolve(installation.path) === path.resolve(self.executable_path) &&
-      typeof updateValue.entry === 'string' &&
+      isStringValue(updateValue.entry) &&
       path.resolve(updateValue.entry) === path.resolve(self.executable_path) &&
       updateValue.version === self.package_version &&
       updateValue.runtime_accepted === false &&
@@ -1590,17 +1588,17 @@ function planConfiguredFrontierContinuation({
       identifier.test(sourceTransitionId) &&
       Number.isSafeInteger(attempt) &&
       attempt > 0 &&
-      typeof nativeHandle === 'string' &&
+      isStringValue(nativeHandle) &&
       nativeHandle.trim() === nativeHandle &&
       nativeHandle.length > 0 &&
       nativeHandle.length <= 256 &&
-      typeof actor === 'string' &&
+      isStringValue(actor) &&
       actor.trim() === actor &&
       actor.length > 0 &&
       actor.length <= 256 &&
-      typeof timestamp === 'string' &&
+      isStringValue(timestamp) &&
       !Number.isNaN(Date.parse(timestamp)) &&
-      typeof ownerNoCallPointer === 'string' &&
+      isStringValue(ownerNoCallPointer) &&
       ownerNoCallPointer.trim() === ownerNoCallPointer &&
       ownerNoCallPointer.length > 0 &&
       ownerNoCallPointer.length <= 2048 &&
@@ -1807,18 +1805,18 @@ async function planDeliveredWorkContinuation({
       Number.isSafeInteger(attempt) &&
       attempt > 0 &&
       hash.test(actionId) &&
-      typeof issueId === 'string' &&
+      isStringValue(issueId) &&
       issueId.length > 0 &&
       issueId.length <= 256 &&
-      typeof nativeHandle === 'string' &&
+      isStringValue(nativeHandle) &&
       nativeHandle.length > 0 &&
       nativeHandle.length <= 256 &&
-      typeof actor === 'string' &&
+      isStringValue(actor) &&
       actor.trim() === actor &&
       actor.length > 0 &&
-      typeof timestamp === 'string' &&
+      isStringValue(timestamp) &&
       !Number.isNaN(Date.parse(timestamp)) &&
-      typeof ownerNoCallPointer === 'string' &&
+      isStringValue(ownerNoCallPointer) &&
       ownerNoCallPointer.trim() === ownerNoCallPointer &&
       ownerNoCallPointer.length > 0 &&
       ownerNoCallPointer.length <= 2048 &&
@@ -2223,7 +2221,7 @@ function initialSourceFrontierKeySet(value: unknown, keys: readonly string[]): b
   return (
     isPlainRecord(value) &&
     Reflect.ownKeys(value).length === keys.length &&
-    Reflect.ownKeys(value).every((key) => typeof key === 'string' && keys.includes(key))
+    Reflect.ownKeys(value).every((key) => isStringValue(key) && keys.includes(key))
   );
 }
 
@@ -2259,19 +2257,19 @@ function isInitialSourceFrontierJournal(
 
   if (
     !isPlainRecord(value) ||
-    !Reflect.ownKeys(value).every((key) => typeof key === 'string' && allowedKeys.includes(key)) ||
+    !Reflect.ownKeys(value).every((key) => isStringValue(key) && allowedKeys.includes(key)) ||
     value.schema !== 'MastraSessionLedger/v1' ||
     value.workspace_id !== workspaceId ||
     value.work_id !== workId ||
     value.attempt !== attempt ||
-    typeof value.run_id !== 'string' ||
+    !isStringValue(value.run_id) ||
     value.run_id.length === 0 ||
     value.corrective_execution != null ||
     value.research_wave_exposure !== undefined ||
-    (value.step_id !== null && typeof value.step_id !== 'string') ||
+    (value.step_id !== null && !isStringValue(value.step_id)) ||
     !isPlainRecord(value.source_scope) ||
     value.source_scope.schema !== 'ScopedSourceSnapshot/v1' ||
-    typeof value.source_scope.digest !== 'string' ||
+    !isStringValue(value.source_scope.digest) ||
     !Array.isArray(value.items) ||
     !Array.isArray(value.completed)
   )
@@ -2309,7 +2307,7 @@ function readInitialSourceFrontierPlan(root: string, repairId: string): InitialS
     initialSourceFrontierExactKeys(parsed, ['schema', 'repair_id', 'request', 'endpoint_proof', 'digest']) &&
       parsed.schema === 'InitialSourceFrontierCodeRebindPlan/v1' &&
       parsed.repair_id === repairId &&
-      typeof parsed.digest === 'string' &&
+      isStringValue(parsed.digest) &&
       hash.test(parsed.digest),
     'initial-source frontier plan identity or digest differs',
   );
@@ -2364,7 +2362,7 @@ function frontierManifestPaths(manifest: unknown, bundle: string): string[] {
   const paths = inputs
     .map((entry) => {
       requireRebind(
-        isPlainRecord(entry) && typeof entry.path === 'string' && entry.path.length > 0 && entry.path.length <= 512,
+        isPlainRecord(entry) && isStringValue(entry.path) && entry.path.length > 0 && entry.path.length <= 512,
         'native runtime manifest path is invalid',
       );
 
@@ -2458,7 +2456,7 @@ function readInitialSourceFrontierNativeEndpoint({
       ticket.thread_id === request.nativeSessionHandle &&
       ticket.work_id === request.identity.work_id &&
       claim &&
-      typeof ticket.expires_at === 'string' &&
+      isStringValue(ticket.expires_at) &&
       Number.isFinite(Date.parse(ticket.expires_at)) &&
       ticket.expires_at === claim.lease_expires_at &&
       canonicalJsonDigest(ticket.active_resources) === canonicalJsonDigest(['execution:' + request.identity.work_id]) &&
@@ -2623,20 +2621,20 @@ function readInitialSourceFrontierNativeEndpoint({
       asset.sha256 === self.executable_sha256 &&
       asset.bytes === self.executable_bytes &&
       updateValue.status === 'CURRENT_SYSTEM_REPAIR_CHECKPOINT_UPDATED' &&
-      typeof updateValue.operation_id === 'string' &&
+      isStringValue(updateValue.operation_id) &&
       identifier.test(updateValue.operation_id) &&
       installation?.schema === 'VidaNativeInstallationResult/v1' &&
-      typeof installation.action === 'string' &&
+      isStringValue(installation.action) &&
       ['install', 'update'].includes(installation.action) &&
       installation.runtime_accepted === false &&
       installation.cleanup_complete === true &&
-      typeof installation.sha256 === 'string' &&
+      isStringValue(installation.sha256) &&
       installation.sha256.toLowerCase() === self.executable_sha256 &&
-      typeof installation.path === 'string' &&
+      isStringValue(installation.path) &&
       installation.bytes === self.executable_bytes &&
       installation.version === self.package_version &&
       path.resolve(installation.path) === path.resolve(self.executable_path) &&
-      typeof updateValue.entry === 'string' &&
+      isStringValue(updateValue.entry) &&
       path.resolve(updateValue.entry) === path.resolve(self.executable_path) &&
       updateValue.version === self.package_version &&
       updateValue.runtime_accepted === false &&
@@ -2652,11 +2650,11 @@ function readInitialSourceFrontierNativeEndpoint({
       isPlainRecord(pendingUpdate) &&
       registeredUpdate.operation_id === updateValue.operation_id &&
       pendingUpdate.operation_id === registeredUpdate.operation_id &&
-      typeof registeredUpdate.version === 'string' &&
-      typeof pendingUpdate.version === 'string' &&
+      isStringValue(registeredUpdate.version) &&
+      isStringValue(pendingUpdate.version) &&
       registeredUpdate.version === self.package_version &&
       pendingUpdate.version === registeredUpdate.version &&
-      typeof registeredUpdate.status === 'string' &&
+      isStringValue(registeredUpdate.status) &&
       ['awaiting_assurance', 'qualified', 'packed', 'installing', 'successful'].includes(registeredUpdate.status),
     'native system update is not the current release-owner operation',
   );
@@ -2754,7 +2752,7 @@ function planInitialSourceFrontierCodeRebind({
       }) &&
       [parentManifestRef, successorManifestRef, systemUpdateRef].every(
         (reference) =>
-          typeof reference === 'string' &&
+          isStringValue(reference) &&
           reference.length > 0 &&
           reference.length <= 512 &&
           !reference.startsWith('/') &&
@@ -2801,11 +2799,7 @@ function planInitialSourceFrontierCodeRebind({
     oldRuntimeCodeDigest = host.work?.binding.runtime_code_digest;
 
   requireRebind(
-    lease &&
-      expectedWork &&
-      expectedLedger &&
-      typeof sourceScopeDigest === 'string' &&
-      typeof oldRuntimeCodeDigest === 'string',
+    lease && expectedWork && expectedLedger && isStringValue(sourceScopeDigest) && isStringValue(oldRuntimeCodeDigest),
     'initial-source frontier request owner, scope or CAS state is incomplete',
   );
 
@@ -2919,10 +2913,7 @@ async function runInitialSourceFrontierCodeRebind({
   const mode = values['--mode'],
     repairId = values['--repair-id'];
 
-  requireRebind(
-    typeof mode === 'string' && typeof repairId === 'string',
-    'initial-source frontier CLI arguments are incomplete',
-  );
+  requireRebind(isStringValue(mode) && isStringValue(repairId), 'initial-source frontier CLI arguments are incomplete');
   const database = trustedDatabase(root, config, workspaceId, ['inspect', 'plan'].includes(mode));
 
   try {
@@ -2936,13 +2927,13 @@ async function runInitialSourceFrontierCodeRebind({
         systemUpdateRef = values['--system-update'];
 
       requireRebind(
-        typeof projectIds === 'string' &&
-          typeof workId === 'string' &&
-          typeof attempt === 'string' &&
-          typeof actionId === 'string' &&
-          typeof parentManifestRef === 'string' &&
-          typeof successorManifestRef === 'string' &&
-          typeof systemUpdateRef === 'string',
+        isStringValue(projectIds) &&
+          isStringValue(workId) &&
+          isStringValue(attempt) &&
+          isStringValue(actionId) &&
+          isStringValue(parentManifestRef) &&
+          isStringValue(successorManifestRef) &&
+          isStringValue(systemUpdateRef),
         'initial-source frontier planning arguments are incomplete',
       );
 
@@ -3450,7 +3441,7 @@ export async function runRuntimeCodeRebind(args: readonly string[]) {
           };
         }
 
-        requireRebind(typeof request.ownerNoCallPointer === 'string', 'runtime rebind owner no-call proof is missing');
+        requireRebind(isStringValue(request.ownerNoCallPointer), 'runtime rebind owner no-call proof is missing');
 
         return {
           schema: 'VidaRuntimeCodeRebindAuthorization/v1',

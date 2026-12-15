@@ -38,6 +38,7 @@ import { decodeWorkspaceSqlRow } from '../src/config/host-persisted-row.ts';
 import { parseMastraSessionLedgerState } from '../src/orchestration/mastra-session-ledger-codec.ts';
 import { validateWorkSessionBinding } from '../src/orchestration/final-assurance.ts';
 import { parseSessionBridgeObservation } from '../src/orchestration/mastra-session-bridge-contract.ts';
+import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type HostStateStore = import('../src/host-state.ts').HostStateStore;
 
@@ -206,14 +207,14 @@ function exactRecord(value: unknown, keys: readonly string[]): value is Record<s
   return (
     isPlainRecord(value) &&
     Reflect.ownKeys(value).length === keys.length &&
-    Reflect.ownKeys(value).every((key) => typeof key === 'string' && keys.includes(key))
+    Reflect.ownKeys(value).every((key) => isStringValue(key) && keys.includes(key))
   );
 }
 
 function decodePayloadDigestRow(value: unknown): PayloadDigestRow | null {
   if (value === null || value === undefined) return null;
 
-  if (!exactRecord(value, ['payload', 'digest']) || typeof value.payload !== 'string' || !isDigest(value.digest))
+  if (!exactRecord(value, ['payload', 'digest']) || !isStringValue(value.payload) || !isDigest(value.digest))
     throw new Error('vida synthesis qualification repair: SQL payload row invalid');
 
   return { payload: value.payload, digest: value.digest };
@@ -224,10 +225,10 @@ function decodeStateRevisionRow(value: unknown): StateRevisionRow | null {
 
   if (
     !exactRecord(value, ['revision', 'payload', 'digest']) ||
-    typeof value.revision !== 'number' ||
+    !isNumberValue(value.revision) ||
     !Number.isSafeInteger(value.revision) ||
     value.revision < 1 ||
-    typeof value.payload !== 'string' ||
+    !isStringValue(value.payload) ||
     !isDigest(value.digest)
   )
     throw new Error('vida synthesis qualification repair: SQL state row invalid');
@@ -243,9 +244,9 @@ function isSortedProjectIds(value: unknown): value is string[] {
     const previous = index === 0 ? undefined : values[index - 1];
 
     return (
-      typeof projectId === 'string' &&
+      isStringValue(projectId) &&
       projectId.length > 0 &&
-      (index === 0 || (typeof previous === 'string' && previous < projectId))
+      (index === 0 || (isStringValue(previous) && previous < projectId))
     );
   });
 }
@@ -264,14 +265,13 @@ function isWorkIdentityKeyTuple(value: unknown): value is [string, string[], str
 }
 
 function isNonemptyString(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0;
+  return isStringValue(value) && value.length > 0;
 }
 
 type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
 
 function isJsonValue(value: unknown): value is JsonValue {
-  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
-    return true;
+  if (value === null || isStringValue(value) || isNumberValue(value) || isBooleanValue(value)) return true;
 
   if (Array.isArray(value)) return value.every((item) => isJsonValue(item));
 
@@ -305,12 +305,12 @@ function isRepairPhase(value: unknown): value is RepairPhase {
     value === 'changelog' ||
     value === 'database' ||
     value === 'complete' ||
-    (typeof value === 'string' && /^record_(0|[1-9][0-9]*)$/.test(value))
+    (isStringValue(value) && /^record_(0|[1-9][0-9]*)$/.test(value))
   );
 }
 
 function isDigest(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  return isStringValue(value) && /^[a-f0-9]{64}$/.test(value);
 }
 
 function isRepairWorkRow(
@@ -318,10 +318,10 @@ function isRepairWorkRow(
 ): value is { readonly id: string; readonly revision: number; readonly digest: string; readonly payload: string } {
   return (
     exactRecord(value, ['id', 'revision', 'digest', 'payload']) &&
-    typeof value.id === 'string' &&
+    isStringValue(value.id) &&
     isPositiveInteger(value.revision) &&
     isDigest(value.digest) &&
-    typeof value.payload === 'string'
+    isStringValue(value.payload)
   );
 }
 
@@ -332,12 +332,12 @@ function isRepairJournalRow(
     exactRecord(value, ['revision', 'digest', 'payload']) &&
     isPositiveInteger(value.revision) &&
     isDigest(value.digest) &&
-    typeof value.payload === 'string'
+    isStringValue(value.payload)
   );
 }
 
 function isPositiveInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+  return isNumberValue(value) && Number.isSafeInteger(value) && value > 0;
 }
 
 const synthesisTargetKeys = [
@@ -373,12 +373,12 @@ function isSynthesisRepairTargetFields(value: unknown): value is SynthesisRepair
 
 function isSynthesisRepairTargetTextFields(value: Record<string, unknown>) {
   return (
-    typeof value.path === 'string' &&
-    typeof value.artifact_id === 'string' &&
-    typeof value.issue_id === 'string' &&
-    typeof value.work_id === 'string' &&
-    typeof value.before_record === 'string' &&
-    typeof value.after_record === 'string' &&
+    isStringValue(value.path) &&
+    isStringValue(value.artifact_id) &&
+    isStringValue(value.issue_id) &&
+    isStringValue(value.work_id) &&
+    isStringValue(value.before_record) &&
+    isStringValue(value.after_record) &&
     isPositiveInteger(value.attempt)
   );
 }
@@ -447,9 +447,9 @@ function isSynthesisRepairPlanFields(value: unknown): value is SynthesisRepairPl
 
 function isSynthesisRepairPlanIdentity(value: Record<string, unknown>) {
   return (
-    typeof value.repair_id === 'string' &&
+    isStringValue(value.repair_id) &&
     /^[a-z0-9][a-z0-9._-]{0,79}$/.test(value.repair_id) &&
-    typeof value.workspace_id === 'string' &&
+    isStringValue(value.workspace_id) &&
     value.workspace_id.length > 0 &&
     isDigest(value.config_digest) &&
     isDigest(value.selector_sha256) &&
@@ -467,18 +467,16 @@ function isSynthesisRepairPlanContent(value: Record<string, unknown>) {
 
 function isSynthesisRepairPlanAttribution(value: Record<string, unknown>) {
   return (
-    typeof value.actor === 'string' &&
+    isStringValue(value.actor) &&
     value.actor.length > 0 &&
-    typeof value.timestamp === 'string' &&
+    isStringValue(value.timestamp) &&
     !Number.isNaN(Date.parse(value.timestamp))
   );
 }
 
 function isSynthesisRepairPlanText(value: Record<string, unknown>) {
   return (
-    typeof value.changelog_path === 'string' &&
-    typeof value.changelog_before === 'string' &&
-    typeof value.changelog_after === 'string'
+    isStringValue(value.changelog_path) && isStringValue(value.changelog_before) && isStringValue(value.changelog_after)
   );
 }
 
@@ -531,7 +529,7 @@ const recordBytes: (value: unknown) => string = (value) =>
   `${JSON.stringify(parseJsonValue(canonicalJson(value)), null, 2)}\n`;
 
 function workIdentityFromKey(value: unknown): WorkIdentity | null {
-  if (typeof value !== 'string') return null;
+  if (!isStringValue(value)) return null;
   let decoded: unknown;
 
   try {
@@ -614,7 +612,7 @@ function observedSources(
 
 function normalizeObservation(observation: SessionBridgeObservation, catalog: readonly QualifiedResearchSource[]) {
   required(
-    observation?.status === 'reported_complete' && typeof observation.summary === 'string',
+    observation?.status === 'reported_complete' && isStringValue(observation.summary),
     'native synthesis observation is not complete',
   );
   const original: ResearchSynthesis = validateResearchSynthesis(parseJsonValue(observation.summary));
@@ -958,7 +956,7 @@ function synthesisQualificationChangeEvents({
 function sourceRevisionForTarget(target: SynthesisRepairTarget): string {
   const after = parseSynthesisQualificationJsonUnknown(target.after_record, '$.research_synthesis_record');
 
-  if (!isPlainRecord(after) || typeof after.source_revision !== 'string')
+  if (!isPlainRecord(after) || !isStringValue(after.source_revision))
     throw new Error('vida synthesis qualification repair: repaired record source revision invalid');
 
   return after.source_revision;
@@ -1753,12 +1751,12 @@ function validateSynthesisCliValues(values: Record<string, string>) {
   required(contract, 'synthesis qualification CLI contract is missing');
   required(
     values['--kind'] === 'synthesis-qualification' &&
-      typeof mode === 'string' &&
+      isStringValue(mode) &&
       contract.modes.includes(mode) &&
-      typeof projectRoot === 'string' &&
+      isStringValue(projectRoot) &&
       path.isAbsolute(projectRoot) &&
       path.resolve(projectRoot) === projectRoot &&
-      typeof repairId === 'string' &&
+      isStringValue(repairId) &&
       /^[a-z0-9][a-z0-9._-]{0,79}$/.test(repairId),
     'kind, mode, root or repair ID invalid',
   );
@@ -1779,7 +1777,7 @@ function parsedArgs(args: readonly string[]) {
 
 function requiredArgument(values: Record<string, string>, key: string): string {
   const value = values[key];
-  required(typeof value === 'string' && value.length > 0, `required argument ${key} is missing`);
+  required(isStringValue(value) && value.length > 0, `required argument ${key} is missing`);
 
   return value;
 }
@@ -1791,7 +1789,7 @@ function parseFenceToken(value: unknown, repairId: string): string {
     !exactRecord(value, ['schema', 'repair_id', 'token']) ||
     value.schema !== 'VidaSynthesisRepairFenceToken/v1' ||
     value.repair_id !== repairId ||
-    typeof value.token !== 'string' ||
+    !isStringValue(value.token) ||
     value.token.length === 0
   )
     throw new Error('vida synthesis qualification repair: saved fence token differs');
@@ -1865,10 +1863,7 @@ function completedReceiptReleased(database: SqliteDatabase, plan: SynthesisRepai
 
   required(maintenance, 'completed synthesis maintenance state is missing');
   const value = parseSynthesisQualificationJsonUnknown(maintenance.payload, '$.maintenance_state');
-  required(
-    isPlainRecord(value) && typeof value.status === 'string',
-    'completed synthesis maintenance state is invalid',
-  );
+  required(isPlainRecord(value) && isStringValue(value.status), 'completed synthesis maintenance state is invalid');
   required(maintenance.digest === canonicalJsonDigest(value), 'completed synthesis repair maintenance state differs');
 
   return value.status !== 'held';
@@ -2065,7 +2060,7 @@ function activeSelectorDigest(access: SafeRepositoryAccess): string {
   );
 
   required(
-    isPlainRecord(selector) && typeof selector.payload_manifest_sha256 === 'string',
+    isPlainRecord(selector) && isStringValue(selector.payload_manifest_sha256),
     'active runtime selector invalid',
   );
   required(/^[a-f0-9]{64}$/.test(selector.payload_manifest_sha256), 'active bundle digest unavailable');
@@ -2076,7 +2071,7 @@ function activeSelectorDigest(access: SafeRepositoryAccess): string {
 function canonicalRepairRoot(values: ReturnType<typeof parsedArgs>): string {
   const root = requiredArgument(values, '--project-root');
   required(
-    typeof root === 'string' && path.isAbsolute(root) && path.resolve(root) === root,
+    isStringValue(root) && path.isAbsolute(root) && path.resolve(root) === root,
     'project root must be canonical',
   );
 
@@ -2161,7 +2156,7 @@ export async function runSynthesisQualificationRepair(
     );
   }
 
-  required(typeof plan.workspace_id === 'string', 'repair workspace identity is missing');
+  required(isStringValue(plan.workspace_id), 'repair workspace identity is missing');
   const database = openCliWorkspaceDatabase(root, file, plan.workspace_id, false);
 
   try {

@@ -1,30 +1,12 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-15 errors=4711",
+  "generatedFrom": "oxlint json 2026-12-15 errors=3948",
   "entries": {
-    "bin/bun.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 9
-    },
-    "bin/bun.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 1
-    },
-    "bin/bun.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
-      "count": 2
-    },
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
     },
     "bin/bun.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 6
-    },
-    "bin/capture-completed-readonly.ts|anti-slop(no-runtime-typeof)|21f69493c85b": {
-      "count": 1
-    },
-    "bin/capture-completed-readonly.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 7
-    },
-    "bin/capture-completed-readonly.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 21
     },
     "bin/capture-completed-readonly.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 14
@@ -44,44 +26,23 @@
     "bin/cli-error-properties.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
       "count": 2
     },
-    "bin/cli-metadata.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
-    },
     "bin/cli-metadata.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
     },
     "bin/configure.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
-    "bin/consumer-clean-initialization-capture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 3
-    },
     "bin/consumer-clean-initialization-operation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 26
-    },
-    "bin/consumer-clean-initialization-operation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 3
+      "count": 1
     },
     "bin/consumer-clean-initialization-operation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 3
     },
-    "bin/consumer-clean-initialization-v2.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
-    },
     "bin/consumer-clean-initialization-v2.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 4
     },
-    "bin/consumer-clean-initialization.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
-    },
     "bin/consumer-clean-initialization.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 3
-    },
-    "bin/consumer-configuration-operation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
-    },
-    "bin/consumer-configuration-operation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 4
     },
     "bin/consumer-configuration-operation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
@@ -89,38 +50,17 @@
     "bin/consumer-configuration-operation.ts|import(no-cycle)|39f8c4856cdf": {
       "count": 1
     },
-    "bin/consumer-project-relocation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
-    },
-    "bin/consumer-project-relocation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 5
-    },
-    "bin/continue-initial-source.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 13
-    },
-    "bin/continue-initial-source.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 17
-    },
     "bin/continue-initial-source.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 9
     },
     "bin/continue-initial-source.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 3
     },
-    "bin/development-controller-observation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 3
-    },
-    "bin/development-controller-observation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 11
-    },
     "bin/development-controller-observation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 7
     },
-    "bin/development-controller.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 8
-    },
     "bin/development-controller.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 25
+      "count": 1
     },
     "bin/development-controller.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 9
@@ -128,23 +68,8 @@
     "bin/development-controller.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 3
     },
-    "bin/documentation-clear.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
-    },
     "bin/documentation-clear.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
-    },
-    "bin/documentation-policy-transition.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 9
-    },
-    "bin/documentation-policy-transition.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 39
-    },
-    "bin/documentation-policy-transition.ts|anti-slop(no-runtime-typeof)|a23954658552": {
-      "count": 3
-    },
-    "bin/documentation-policy-transition.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
-      "count": 4
     },
     "bin/documentation-policy-transition.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
@@ -152,23 +77,14 @@
     "bin/documentation-policy-transition.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 10
     },
-    "bin/forward-candidate-admission.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 9
-    },
     "bin/forward-candidate-admission.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 5
+      "count": 1
     },
     "bin/forward-candidate-admission.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 4
     },
     "bin/forward-candidate-admission.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
-    },
-    "bin/forward-review-proof.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
-    },
-    "bin/forward-review-proof.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 8
     },
     "bin/forward-review-proof.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 7
@@ -179,35 +95,17 @@
     "bin/forward-review-proof.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 3
     },
-    "bin/fs-safe-native-import-boundary.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 1
-    },
     "bin/fs-safe-native-import-boundary.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 3
     },
     "bin/fs-safe-native-import-boundary.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
       "count": 2
     },
-    "bin/historical-normalization-resume.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 10
-    },
-    "bin/historical-normalization-resume.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 4
-    },
     "bin/historical-normalization-resume.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 11
     },
     "bin/historical-normalization-resume.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 5
-    },
-    "bin/historical-terminal-synthesis-capture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 11
-    },
-    "bin/historical-terminal-synthesis-capture.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 21
-    },
-    "bin/historical-terminal-synthesis-capture.ts|anti-slop(no-runtime-typeof)|a23954658552": {
-      "count": 3
     },
     "bin/historical-terminal-synthesis-capture.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 7
@@ -218,44 +116,14 @@
     "bin/init-cli-input.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
-    "bin/init-configuration.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 4
-    },
-    "bin/init-configuration.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 1
-    },
     "bin/init-configuration.ts|import(no-cycle)|2761fb8f96f1": {
       "count": 1
-    },
-    "bin/init-core.ts|anti-slop(no-runtime-typeof)|20a82f3bc09b": {
-      "count": 2
-    },
-    "bin/init-core.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
-    },
-    "bin/init-core.ts|anti-slop(no-runtime-typeof)|a2d79e83fa8b": {
-      "count": 1
-    },
-    "bin/init-core.ts|anti-slop(no-runtime-typeof)|cca9874a12cb": {
-      "count": 2
-    },
-    "bin/init-core.ts|anti-slop(no-runtime-typeof)|d38c899cf47d": {
-      "count": 1
-    },
-    "bin/init-core.ts|anti-slop(no-runtime-typeof)|e89e851a8fab": {
-      "count": 2
     },
     "bin/init-core.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
       "count": 1
     },
     "bin/init-core.ts|anti-slop(no-unsafe-dictionary-type)|735f0c19cde7": {
       "count": 1
-    },
-    "bin/init-product-input.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
-    },
-    "bin/init-product-input.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 2
     },
     "bin/init-product-input.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
@@ -267,7 +135,7 @@
       "count": 1
     },
     "bin/init-terminal.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
+      "count": 1
     },
     "bin/init-terminal.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
@@ -275,34 +143,16 @@
     "bin/init-terminal.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 6
     },
-    "bin/init.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
-    },
     "bin/init.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 3
-    },
-    "bin/install.ts|anti-slop(no-runtime-typeof)|20a82f3bc09b": {
-      "count": 1
-    },
-    "bin/install.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 3
     },
     "bin/install.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 2
     },
     "bin/local-release-artifacts.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 11
-    },
-    "bin/local-release-artifacts.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 20
-    },
-    "bin/local-release-artifacts.ts|anti-slop(no-runtime-typeof)|84af89856037": {
       "count": 1
     },
-    "bin/local-release-artifacts.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
-      "count": 3
-    },
-    "bin/local-release-artifacts.ts|anti-slop(no-runtime-typeof)|ac2af1ed03f4": {
+    "bin/local-release-artifacts.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
       "count": 3
     },
     "bin/local-release-artifacts.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
@@ -311,29 +161,14 @@
     "bin/local-release-artifacts.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 14
     },
-    "bin/project-mapping-contract.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
-    },
-    "bin/project-mapping-contract.ts|anti-slop(no-runtime-typeof)|e89e851a8fab": {
-      "count": 1
-    },
     "bin/project-mapping-contract.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
       "count": 3
     },
     "bin/project-mapping-contract.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
-    "bin/qualified-runtime-code-continuation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
-    },
-    "bin/qualified-runtime-code-continuation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 1
-    },
     "bin/qualified-runtime-code-continuation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 5
-    },
-    "bin/reconcile-artifacts.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
     },
     "bin/reconcile-artifacts.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
@@ -344,20 +179,8 @@
     "bin/reconcile-artifacts.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "bin/reconcile-readonly-dispatch.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 5
-    },
-    "bin/reconcile-readonly-dispatch.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 20
-    },
     "bin/reconcile-readonly-dispatch.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 3
-    },
-    "bin/reconcile-synthesis-qualification.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 16
-    },
-    "bin/reconcile-synthesis-qualification.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 25
     },
     "bin/reconcile-synthesis-qualification.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 8
@@ -365,23 +188,11 @@
     "bin/reconcile-synthesis-qualification.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 10
     },
-    "bin/recover-completed-source-report.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 10
-    },
-    "bin/recover-completed-source-report.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 26
-    },
     "bin/recover-completed-source-report.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 6
     },
     "bin/recover-completed-source-report.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 10
-    },
-    "bin/recover-failed-prewriter-owner.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 3
-    },
-    "bin/recover-failed-prewriter-owner.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 5
     },
     "bin/recover-failed-prewriter-owner.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 5
@@ -389,31 +200,16 @@
     "bin/recover-failed-prewriter-owner.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 6
     },
-    "bin/recover-issued-source-report.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 3
-    },
-    "bin/recover-issued-source-report.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 10
-    },
     "bin/recover-issued-source-report.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 4
     },
     "bin/recover-issued-source-report.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 6
     },
-    "bin/release-preparation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 15
-    },
-    "bin/release-preparation.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 17
-    },
     "bin/release-preparation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 14
     },
     "bin/release-preparation.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 4
-    },
-    "bin/repair-delivered-work-continuation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 4
     },
     "bin/repair-delivered-work-continuation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
@@ -422,12 +218,6 @@
     "bin/repair-delivered-work-continuation.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "bin/repair-release-retarget.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 10
-    },
-    "bin/repair-release-retarget.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 18
-    },
     "bin/repair-release-retarget.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 7
     },
@@ -435,10 +225,10 @@
       "count": 11
     },
     "bin/repair-research-records.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 7
+      "count": 1
     },
     "bin/repair-research-records.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 3
+      "count": 2
     },
     "bin/repair-research-records.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 8
@@ -449,26 +239,8 @@
     "bin/repair-research-records.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 4
     },
-    "bin/run-request-fields.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
-    },
-    "bin/run-request-fields.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 4
-    },
     "bin/run-request-fields.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 2
-    },
-    "bin/run.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 15
-    },
-    "bin/run.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 32
-    },
-    "bin/run.ts|anti-slop(no-runtime-typeof)|a23954658552": {
-      "count": 1
-    },
-    "bin/run.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
-      "count": 1
     },
     "bin/run.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 33
@@ -483,12 +255,6 @@
       "count": 1
     },
     "bin/runtime-code-rebind.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 37
-    },
-    "bin/runtime-code-rebind.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 28
-    },
-    "bin/runtime-code-rebind.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
       "count": 1
     },
     "bin/runtime-code-rebind.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
@@ -500,37 +266,16 @@
     "bin/runtime-config-rebind.ts|anti-slop(no-known-value-widening)|d2e2adf7177b": {
       "count": 1
     },
-    "bin/runtime-config-rebind.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 10
-    },
-    "bin/runtime-config-rebind.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 34
-    },
-    "bin/runtime-config-rebind.ts|anti-slop(no-runtime-typeof)|a90b1ec7c39b": {
-      "count": 2
-    },
     "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 25
     },
     "bin/runtime-config-rebind.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 10
     },
-    "bin/standalone-resources.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+    "bin/standalone-resources.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
       "count": 4
     },
-    "bin/standalone-resources.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 8
-    },
     "bin/standalone-resources.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 1
-    },
-    "bin/synthesis-observation-correction.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 9
-    },
-    "bin/synthesis-observation-correction.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 8
-    },
-    "bin/synthesis-observation-correction.ts|anti-slop(no-runtime-typeof)|a23954658552": {
       "count": 1
     },
     "bin/synthesis-observation-correction.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
@@ -539,21 +284,6 @@
     "bin/synthesis-observation-correction.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 4
     },
-    "bin/terminal-owner-release-request.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
-    },
-    "bin/terminal-owner-release-request.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 2
-    },
-    "bin/transition-failed-prewriter.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 4
-    },
-    "bin/transition-failed-prewriter.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 1
-    },
-    "bin/transition-failed-prewriter.ts|anti-slop(no-runtime-typeof)|a23954658552": {
-      "count": 1
-    },
     "bin/transition-failed-prewriter.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 4
     },
@@ -561,19 +291,13 @@
       "count": 2
     },
     "bin/vida-agent.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 6
-    },
-    "bin/vida-agent.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 2
+      "count": 1
     },
     "bin/vida-agent.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
     "bin/work-item.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
-    },
-    "bin/workspace-database-cli.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
     },
     "docs/research/bun-1.4.4-api/audit-catalog.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 2

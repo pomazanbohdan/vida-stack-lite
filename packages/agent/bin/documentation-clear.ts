@@ -3,6 +3,7 @@ import { cliCommandContracts } from './cli-command-contracts.ts';
 import { readCliErrorProperty } from './cli-error-properties.ts';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type DocumentationClearMode = Parameters<
   typeof import('../src/documentation/clear.ts').executeDocumentationClearFromWork
@@ -25,7 +26,7 @@ function requiredOption(values: Record<string, string>, key: string): string {
 function isDocumentationClearMode(value: unknown): value is DocumentationClearMode {
   const option = cliCommandContracts['documentation-clear'].options.find((entry) => entry.name === '--mode');
 
-  return typeof value === 'string' && option?.values?.includes(value) === true;
+  return isStringValue(value) && option?.values?.includes(value) === true;
 }
 
 function recordDocumentationArgument(

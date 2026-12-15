@@ -22,6 +22,7 @@ import { homedir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readCliErrorProperty as errorProperty } from './cli-error-properties.ts';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const bundleRoot = fileURLToPath(new URL('../', import.meta.url));
 
@@ -102,7 +103,7 @@ interface BunOptions {
 function errorCode(error: unknown): string | undefined {
   const code = errorProperty(error, 'code');
 
-  return typeof code === 'string' ? code : undefined;
+  return isStringValue(code) ? code : undefined;
 }
 
 function manifestRecord(value: unknown): Record<string, unknown> {
@@ -130,12 +131,12 @@ export function readStandalonePackage(
   const invalidMarkers = 'Embedded runtime markers do not match the executing pinned Bun payload.';
 
   if (
-    typeof process.versions.bun !== 'string' ||
+    !isStringValue(process.versions.bun) ||
     env.BUN_BE_BUN !== '1' ||
-    typeof root !== 'string' ||
+    !isStringValue(root) ||
     !path.isAbsolute(root) ||
     path.resolve(root) !== root ||
-    typeof executable !== 'string' ||
+    !isStringValue(executable) ||
     !path.isAbsolute(executable)
   )
     throw new Error(invalidMarkers);
@@ -328,15 +329,15 @@ export function findNpmCli(node: string = process.execPath): string {
 }
 
 export function positiveExitStatus(status: number | null): number {
-  return typeof status === 'number' && Number.isInteger(status) && status > 0 ? status : 1;
+  return isNumberValue(status) && Number.isInteger(status) && status > 0 ? status : 1;
 }
 
 function nonzeroIntegerStatus(status: number | null | undefined): boolean {
-  return typeof status === 'number' && Number.isInteger(status) && status !== 0;
+  return isNumberValue(status) && Number.isInteger(status) && status !== 0;
 }
 
 function unknownExitStatus(status: number | null | undefined): boolean {
-  return typeof status !== 'number' || !Number.isSafeInteger(status) || status < 0;
+  return !isNumberValue(status) || !Number.isSafeInteger(status) || status < 0;
 }
 
 function succeeded(result: TrackedCommandResult, label: string): string {
@@ -626,7 +627,7 @@ export function pinnedEnvironment(
   // supported empty and "0" disable settings remain caller-selected; no cache is cleared.
 
   const inheritedDefault =
-    typeof inheritedCache === 'string' &&
+    isStringValue(inheritedCache) &&
     /[\\/]\.tmp[\\/]vida-bun-cache[\\/][^\\/]+[\\/]\d+\.\d+\.\d+$/.test(inheritedCache);
 
   if (inheritedCache === undefined || inheritedDefault) {
@@ -756,7 +757,7 @@ export function resolvePinnedBun(options: BunOptions = {}): string {
   const cleanup = options.cleanup ?? defaultTimeoutCleanup;
   const resolution = { root, env, spawn, cleanup };
 
-  if (!options.executable && options.node === undefined && typeof process.versions.bun === 'string') {
+  if (!options.executable && options.node === undefined && isStringValue(process.versions.bun)) {
     const version = probeBunVersion(process.execPath, 'Bun host version check', resolution, options.budget);
 
     if (version !== pin) throw new Error(`Bun host is ${version}; .bun-version requires ${pin}.`);
@@ -936,7 +937,7 @@ export function runPinnedBun(args: readonly string[], options: BunOptions = {}):
   }
   // The existing terminal boundary above rejects a non-integer status.
 
-  if (typeof result.status !== 'number') throw new Error('Pinned Bun returned no terminal status.');
+  if (!isNumberValue(result.status)) throw new Error('Pinned Bun returned no terminal status.');
 
   return result.status;
 }
@@ -958,9 +959,9 @@ export function main({
     }
   } catch (error: unknown) {
     const message = errorProperty(error, 'message');
-    console.error(typeof message === 'string' ? message : String(error));
+    console.error(isStringValue(message) ? message : String(error));
     const exitCode = errorProperty(error, 'exitCode');
-    exit.exitCode = typeof exitCode === 'number' ? exitCode : 1;
+    exit.exitCode = isNumberValue(exitCode) ? exitCode : 1;
   }
 }
 

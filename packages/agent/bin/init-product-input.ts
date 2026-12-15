@@ -2,6 +2,7 @@ import { isRecord } from './run-request-fields.ts';
 import { isAbsolute } from 'node:path';
 import type { ZodIssue } from 'zod';
 import { productModelSchema, type ProductModelDefinition } from '../src/config/product-model.js';
+import { isBooleanValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 export type LegacyProjectIdMap = Readonly<Record<string, string>>;
 
@@ -80,7 +81,7 @@ function validateLegacyProjectIdMap(
       continue;
     }
 
-    if (typeof projectId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(projectId)) {
+    if (!isStringValue(projectId) || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(projectId)) {
       issues.push({ pointer, message: 'mapped project id must be a valid identifier' });
       continue;
     }
@@ -112,11 +113,7 @@ export function validateSetupInput(draft: SetupInputDraft): SetupInputValidation
 
   if (draft.projectRoot === undefined) {
     missing.add('/projectRoot');
-  } else if (
-    typeof draft.projectRoot !== 'string' ||
-    !isAbsolute(draft.projectRoot) ||
-    /\p{Cc}/u.test(draft.projectRoot)
-  ) {
+  } else if (!isStringValue(draft.projectRoot) || !isAbsolute(draft.projectRoot) || /\p{Cc}/u.test(draft.projectRoot)) {
     return {
       status: 'refused',
       reason: 'invalid_project_root',
@@ -162,7 +159,7 @@ export function validateSetupInput(draft: SetupInputDraft): SetupInputValidation
 
   if (draft.reconcile === undefined) {
     missing.add('/reconcile');
-  } else if (typeof draft.reconcile !== 'boolean') {
+  } else if (!isBooleanValue(draft.reconcile)) {
     return {
       status: 'refused',
       reason: 'invalid_model',

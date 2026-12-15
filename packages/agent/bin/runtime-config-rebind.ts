@@ -81,6 +81,7 @@ import { admittedResearchResultsForSynthesis } from '../src/orchestration/observ
 import { parseMastraSessionLedgerState } from '../src/orchestration/mastra-session-ledger-codec.js';
 import { standaloneRuntime } from './bun.ts';
 import { decodeWorkspaceSqlRow } from '../src/config/host-persisted-row.js';
+import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 /** Closed set at the dynamic SQL identifier boundary. */
 
 type RebindSqlTable = 'agent_host_state' | 'agent_host_mastra_session_ledger' | 'agent_host_governance';
@@ -182,7 +183,7 @@ function isCheckedCoordinationLedger(value: unknown): value is RebindCoordinatio
 }
 
 function isCheckedGovernanceValue(value: unknown): value is Record<string, unknown> & { readonly status: string } {
-  return isPlainRecord(value) && typeof value.status === 'string';
+  return isPlainRecord(value) && isStringValue(value.status);
 }
 
 function isCheckedWorkRow(row: CheckedHostStateRow): row is CheckedWorkStateRow {
@@ -198,9 +199,9 @@ function isSynthesisInputEvidence(
 ): value is Record<string, unknown> & { status: string; agent_id: string; tool_call_ref: string } {
   return (
     isPlainRecord(value) &&
-    typeof value.status === 'string' &&
-    typeof value.agent_id === 'string' &&
-    typeof value.tool_call_ref === 'string'
+    isStringValue(value.status) &&
+    isStringValue(value.agent_id) &&
+    isStringValue(value.tool_call_ref)
   );
 }
 
@@ -212,9 +213,9 @@ function synthesisPredecessorResultIds(value: unknown): string[] {
   for (const reference of value) {
     requireRebind(
       hasExactKeys(reference, ['result_id', 'digest']) &&
-        typeof reference.result_id === 'string' &&
+        isStringValue(reference.result_id) &&
         reference.result_id.length > 0 &&
-        typeof reference.digest === 'string' &&
+        isStringValue(reference.digest) &&
         /^[a-f0-9]{64}$/.test(reference.digest),
       'synthesis predecessor reference is malformed',
     );
@@ -232,10 +233,10 @@ function isSynthesisReportEvidence(value: unknown): value is Record<string, unkn
 } {
   return (
     isPlainRecord(value) &&
-    typeof value.exit_code === 'number' &&
-    typeof value.input_path === 'string' &&
+    isNumberValue(value.exit_code) &&
+    isStringValue(value.input_path) &&
     Array.isArray(value.command) &&
-    typeof value.stderr === 'string'
+    isStringValue(value.stderr)
   );
 }
 
@@ -247,8 +248,8 @@ function isSynthesisOutputSummary(value: unknown): value is Record<string, unkno
 } {
   return (
     isPlainRecord(value) &&
-    typeof value.schema === 'string' &&
-    typeof value.readiness === 'string' &&
+    isStringValue(value.schema) &&
+    isStringValue(value.readiness) &&
     (!Object.hasOwn(value, 'material_gaps') || Array.isArray(value.material_gaps)) &&
     (!Object.hasOwn(value, 'completeness') || isPlainRecord(value.completeness))
   );
@@ -611,7 +612,7 @@ const reportProperties = sourceCorrectionReportSchema.properties;
 
 requireRebind(
   Array.isArray(requiredReportFields) &&
-    requiredReportFields.every((field) => typeof field === 'string') &&
+    requiredReportFields.every((field) => isStringValue(field)) &&
     isPlainRecord(reportProperties),
   'source correction report schema fields are malformed',
 );
@@ -620,7 +621,7 @@ requireRebind(
 const externalReportRequired = [];
 
 for (const field of requiredReportFields) {
-  if (typeof field === 'string' && field !== 'native_self_attestation') externalReportRequired.push(field);
+  if (isStringValue(field) && field !== 'native_self_attestation') externalReportRequired.push(field);
 }
 
 const externalSourceCorrectionReportSchemaBase = {
@@ -631,7 +632,7 @@ const externalSourceCorrectionReportSchemaBase = {
   ),
 };
 
-if (typeof sourceCorrectionSchema.$schema === 'string')
+if (isStringValue(sourceCorrectionSchema.$schema))
   Object.assign(externalSourceCorrectionReportSchemaBase, { $schema: sourceCorrectionSchema.$schema });
 
 const externalSourceCorrectionReportSchema = Object.assign(externalSourceCorrectionReportSchemaBase, {
@@ -685,17 +686,14 @@ type RebindMastraRunSnapshot = {
 
 function isMastraRunSnapshot(value: unknown): value is RebindMastraRunSnapshot {
   return (
-    isPlainRecord(value) &&
-    typeof value.runId === 'string' &&
-    typeof value.status === 'string' &&
-    isPlainRecord(value.context)
+    isPlainRecord(value) && isStringValue(value.runId) && isStringValue(value.status) && isPlainRecord(value.context)
   );
 }
 
 type OriginalContextAction = import('../src/config/runtime-config-rebind-boundary.ts').OriginalContextActionBinding;
 
 function stableVersionParts(value: unknown): [number, number, number] | null {
-  if (typeof value !== 'string' || !stableVersion.test(value)) return null;
+  if (!isStringValue(value) || !stableVersion.test(value)) return null;
   const parts = value.split('.').map(Number);
   const [major, minor, patch] = parts;
 
@@ -1194,10 +1192,7 @@ export function inspectHistoricalOwnerContext(
   const access = requireSafeRepositoryAccess(root),
     current = loadRuntimeConfig(root);
 
-  requireRebind(
-    typeof baselinePath === 'string' && baselinePath.length <= 2048,
-    'historical baseline reference invalid',
-  );
+  requireRebind(isStringValue(baselinePath) && baselinePath.length <= 2048, 'historical baseline reference invalid');
   const baselineBytes = access.readBytes(baselinePath, 'original configuration');
   requireRebind(baselineBytes.length <= 1024 * 1024, 'historical baseline exceeds bound');
 
@@ -2016,8 +2011,8 @@ function readonlyBookkeepingUnknown(
         operation.work_id !== state.work_id ||
         operation.thread_id !== nativeSessionHandle ||
         operation.decided_by !== nativeSessionHandle ||
-        typeof operation.operation_id !== 'string' ||
-        typeof operation.decision_pointer !== 'string' ||
+        !isStringValue(operation.operation_id) ||
+        !isStringValue(operation.decision_pointer) ||
         operation.decision_pointer.length === 0 ||
         operation.decision_pointer.length > 2048 ||
         /\p{Cc}/u.test(operation.decision_pointer)
@@ -2049,11 +2044,11 @@ function readonlyBookkeepingUnknown(
   const { operation: release, matchingIntents } = releaseCandidate;
   requireRebind(matchingIntents.length === 1, 'readonly bookkeeping original release intent is ambiguous');
   requireRebind(
-    typeof release.from_ledger_revision === 'number' &&
-      typeof release.to_ledger_revision === 'number' &&
-      typeof release.created_at === 'string' &&
-      typeof release.decision_pointer === 'string' &&
-      typeof release.ticket_id === 'string' &&
+    isNumberValue(release.from_ledger_revision) &&
+      isNumberValue(release.to_ledger_revision) &&
+      isStringValue(release.created_at) &&
+      isStringValue(release.decision_pointer) &&
+      isStringValue(release.ticket_id) &&
       Array.isArray(release.resources) &&
       snapshot.ledgerVersion !== null,
     'readonly bookkeeping original release operation fields are invalid',
@@ -2075,7 +2070,7 @@ function readonlyBookkeepingUnknown(
       'created_at',
     ],
     validPointer =
-      typeof release.decision_pointer === 'string' &&
+      isStringValue(release.decision_pointer) &&
       release.decision_pointer.length > 0 &&
       release.decision_pointer.length <= 2048 &&
       !/\p{Cc}/u.test(release.decision_pointer);
@@ -2084,7 +2079,7 @@ function readonlyBookkeepingUnknown(
     hasExactKeys(release, releaseKeys) &&
       release.schema === 'CoordinationOperation/v1' &&
       release.kind === 'release' &&
-      typeof release.operation_id === 'string' &&
+      isStringValue(release.operation_id) &&
       release.source_revision === owner.binding.work_source_revision &&
       release.thread_id === nativeSessionHandle &&
       release.decided_by === nativeSessionHandle &&
@@ -2272,7 +2267,7 @@ function isReadonlyBookkeepingClaim(
     claim.work_id === state.work_id &&
     claim.thread_id === nativeSessionHandle &&
     claim.generation === ticket.generation &&
-    typeof claim.lease_expires_at === 'string' &&
+    isStringValue(claim.lease_expires_at) &&
     Number.isFinite(Date.parse(claim.lease_expires_at)) &&
     canonicalJsonDigest([...claim.resources].sort()) === canonicalJsonDigest(resources)
   );
@@ -2474,7 +2469,7 @@ function readonlyKnownTerminal(
 
   const ticket = tickets[0];
   requireRebind(
-    ticket && Array.isArray(release.resources) && release.resources.every((resource) => typeof resource === 'string'),
+    ticket && Array.isArray(release.resources) && release.resources.every((resource) => isStringValue(resource)),
     'known terminal synthesis ticket or resources are invalid',
   );
   requireRebind(
@@ -2523,17 +2518,17 @@ function readonlyKnownTerminal(
       [provenance.body_ref, provenance.input_ref, provenance.report_ref].every(
         isCanonicalHistoricalProvenanceReference,
       ) &&
-      typeof provenance.followup_ref === 'string' &&
+      isStringValue(provenance.followup_ref) &&
       provenance.followup_ref.length > 0 &&
       provenance.followup_ref.length <= 2048 &&
       !/\p{Cc}/u.test(provenance.followup_ref) &&
       provenance.denial_status === 'blocked' &&
       provenance.denial_code === 'GAP-VIDA-RUN-EXECUTION-001' &&
       provenance.denial_reason_gap === 'GAP-VIDA-RUN-EXECUTION-001' &&
-      typeof provenance.denial_message === 'string' &&
+      isStringValue(provenance.denial_message) &&
       provenance.denial_message.length > 0 &&
       provenance.denial_message.length <= 2048 &&
-      typeof provenance.original_actor_id === 'string' &&
+      isStringValue(provenance.original_actor_id) &&
       provenance.original_actor_id === body.agent_id &&
       body.schema === 'VidaSessionObservation/v1' &&
       body.status === 'reported_complete' &&
@@ -2545,10 +2540,10 @@ function readonlyKnownTerminal(
       input.agent_id === body.agent_id &&
       input.tool_call_ref === body.tool_call_ref &&
       report.exit_code === 1 &&
-      typeof report.input_path === 'string' &&
+      isStringValue(report.input_path) &&
       path.resolve(root, provenance.input_ref) === report.input_path &&
       Array.isArray(report.command) &&
-      typeof report.stderr === 'string' &&
+      isStringValue(report.stderr) &&
       isSynthesisOutputSummary(summary) &&
       summary.schema === 'VidaSynthesisObservationOutput/v1' &&
       summary.readiness === 'blocked' &&
@@ -2810,7 +2805,7 @@ function selector(access: RebindSafeRepositoryAccess) {
 }
 
 function isSha256Text(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  return isStringValue(value) && /^[a-f0-9]{64}$/.test(value);
 }
 
 function assertSourceRuntimeInventory(inventory: readonly string[]) {
@@ -2890,7 +2885,7 @@ function runtimeBinding(access: RebindSafeRepositoryAccess, config: RebindAgentR
 
   requireRebind(selectedExists, 'selector absence is supported only for the Source project');
   const selected = selector(access);
-  requireRebind(typeof selected.value.payload_manifest_sha256 === 'string', 'selector payload digest invalid');
+  requireRebind(isStringValue(selected.value.payload_manifest_sha256), 'selector payload digest invalid');
 
   return { selector_digest: sha(selected.bytes), bundle_digest: selected.value.payload_manifest_sha256 };
 }
@@ -3084,7 +3079,7 @@ export function readAppliedRuntimeConfigRebind(root: string, config: RebindAgent
 
 function readRootBoundBytes(file: string, maximum: number, label: string, root: string): Buffer {
   requireRebind(
-    typeof file === 'string' &&
+    isStringValue(file) &&
       file.length > 0 &&
       file.length <= 4096 &&
       path.isAbsolute(file) &&
@@ -3172,7 +3167,7 @@ function validSourceSnapshot(value: unknown): RebindScopedSourceSnapshot {
       isUnknownArray(value.entries) &&
       value.entries.length > 0 &&
       value.entries.length <= 512 &&
-      typeof value.digest === 'string' &&
+      isStringValue(value.digest) &&
       /^[a-f0-9]{64}$/.test(value.digest) &&
       value.digest === canonicalJsonDigest({ schema: value.schema, entries: value.entries }),
     'source snapshot shape or digest differs',
@@ -3198,14 +3193,14 @@ function isValidSourceSnapshotEntry(
   return (
     isCanonicalSnapshotPath(value.path) &&
     value.path > prior &&
-    typeof value.exists === 'boolean' &&
+    isBooleanValue(value.exists) &&
     (value.exists ? isPresentSnapshotFile(value.bytes, value.sha256) : value.bytes === null && value.sha256 === null)
   );
 }
 
 function isCanonicalSnapshotPath<Value>(value: Value): value is Value & string {
   return (
-    typeof value === 'string' &&
+    isStringValue(value) &&
     value.length > 0 &&
     value.length <= 512 &&
     !value.includes('\\') &&
@@ -3218,7 +3213,7 @@ function isCanonicalSnapshotPath<Value>(value: Value): value is Value & string {
 
 function isPresentSnapshotFile(bytes: unknown, digest: unknown): boolean {
   return (
-    typeof bytes === 'number' &&
+    isNumberValue(bytes) &&
     Number.isSafeInteger(bytes) &&
     bytes >= 0 &&
     bytes <= 8 * 1024 * 1024 &&
@@ -3247,13 +3242,13 @@ function sourceBeforeimageSnapshot(
       value.operation_id === operationId &&
       value.operation_ref === operationPath &&
       value.effects_issued === false &&
-      typeof value.recorded_at === 'string' &&
+      isStringValue(value.recorded_at) &&
       /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value.recorded_at) &&
       Number.isFinite(Date.parse(value.recorded_at)),
     'retained source custody identity differs',
   );
   requireRebind(
-    typeof value.operation_bytes_base64 === 'string' && value.operation_bytes_base64.length <= 2 * 1024 * 1024,
+    isStringValue(value.operation_bytes_base64) && value.operation_bytes_base64.length <= 2 * 1024 * 1024,
     'retained source custody operation bytes are invalid',
   );
   const originalBytes = Buffer.from(value.operation_bytes_base64, 'base64');
@@ -3278,7 +3273,7 @@ function sourceBeforeimageSnapshot(
     requireRebind(
       hasExactKeys(beforeimage, ['path', 'bytes_base64']) &&
         beforeimage.path === entry.path &&
-        typeof beforeimage.bytes_base64 === 'string' &&
+        isStringValue(beforeimage.bytes_base64) &&
         beforeimage.bytes_base64.length <= 12 * 1024 * 1024,
       'retained source beforeimage order or shape differs',
     );
@@ -3301,7 +3296,7 @@ export function currentNativeSelfAttestation() {
 
   if (!runtime) return null;
   requireRebind(
-    typeof process.versions.bun === 'string' &&
+    isStringValue(process.versions.bun) &&
       path.isAbsolute(runtime.root) &&
       path.resolve(runtime.root) === runtime.root &&
       path.isAbsolute(runtime.executable) &&
@@ -3617,7 +3612,7 @@ function isCanonicalNativeManifestInputPath(value: string, previous: string): bo
 
 function isCurrentNativeInstallationSourcePath(value: unknown, access: RebindSafeRepositoryAccess): value is string {
   return (
-    typeof value === 'string' &&
+    isStringValue(value) &&
     !value.includes('\\') &&
     !value.startsWith('/') &&
     !/^[A-Za-z]:/.test(value) &&

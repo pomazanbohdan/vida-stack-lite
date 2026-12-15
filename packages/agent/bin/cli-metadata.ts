@@ -29,6 +29,7 @@ import {
   configureModes,
   developmentControllerContract,
 } from './cli-command-contracts.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 export interface CliManifest {
   name?: string;
@@ -454,7 +455,7 @@ export const cliErrorResult = (error: unknown) => {
   const result = {
     schema: 'VidaAgentCommandResult/v1',
     status: 'blocked',
-    code: typeof code === 'string' && code === 'INSTRUCTION_NOT_FOUND' ? code : 'GAP-VIDA-CLI-001',
+    code: isStringValue(code) && code === 'INSTRUCTION_NOT_FOUND' ? code : 'GAP-VIDA-CLI-001',
     message: cliErrorMessage(error),
   };
 

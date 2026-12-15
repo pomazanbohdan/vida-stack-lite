@@ -8,6 +8,7 @@ import {
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const OPERATION = 'historical-terminal-synthesis-capture';
 
@@ -124,7 +125,7 @@ type HistoricalOwnerContext = {
 };
 
 function isString(value: unknown): value is string {
-  return typeof value === 'string';
+  return isStringValue(value);
 }
 
 function isStringArray(value: unknown): value is string[] {
@@ -180,11 +181,11 @@ function checkedCliMode(value: string): CliArguments['mode'] {
 }
 
 function isNullableString(value: unknown): value is string | null {
-  return value === null || typeof value === 'string';
+  return value === null || isStringValue(value);
 }
 
 function isNullableSafeInteger(value: unknown): value is number | null {
-  return value === null || (typeof value === 'number' && Number.isSafeInteger(value));
+  return value === null || (isNumberValue(value) && Number.isSafeInteger(value));
 }
 
 function isConfiguredContextKind(value: unknown): value is 'official' | 'local' | 'skill' {
@@ -207,7 +208,7 @@ function exactKeys(
   if (
     !value ||
     Array.isArray(value) ||
-    typeof value !== 'object' ||
+    !isObjectValue(value) ||
     Object.keys(value).sort().join('|') !== [...expected].sort().join('|')
   )
     fail(`${label} shape invalid`);
@@ -215,7 +216,7 @@ function exactKeys(
 
 function repositoryRelative<Value>(value: Value): value is Value & string {
   return (
-    typeof value === 'string' &&
+    isStringValue(value) &&
     value.length > 0 &&
     value.length <= 2048 &&
     !value.includes('\\') &&
@@ -231,8 +232,8 @@ function isConfiguredContextEntry(
   if (!isRecord(entry) || Object.keys(entry).length !== 9) return false;
 
   return (
-    ['id', 'location', 'title'].every((key) => typeof entry[key] === 'string') &&
-    typeof entry.truncated === 'boolean' &&
+    ['id', 'location', 'title'].every((key) => isStringValue(entry[key])) &&
+    isBooleanValue(entry.truncated) &&
     isConfiguredContextKind(entry.kind) &&
     isConfiguredContextStatus(entry.status) &&
     isNullableString(entry.sha256) &&
@@ -250,9 +251,9 @@ function isConfiguredContext(value: unknown): value is ConfiguredContext {
 
   return (
     value.schema === 'ConfiguredContext/v1' &&
-    typeof value.work_id === 'string' &&
+    isStringValue(value.work_id) &&
     Number.isSafeInteger(value.attempt) &&
-    typeof value.digest === 'string' &&
+    isStringValue(value.digest) &&
     Array.isArray(value.entries) &&
     value.entries.every(isConfiguredContextEntry)
   );
@@ -280,22 +281,22 @@ function isAdmittedWorkItem(value: unknown): value is AdmittedWorkItem {
   return (
     isRecord(value) &&
     value.schema === 'WorkItem/v1' &&
-    ['id', 'canonical_kind', 'intent', 'project_id', 'title', 'description', 'provider', 'provider_type'].every(
-      (key) => typeof value[key] === 'string',
+    ['id', 'canonical_kind', 'intent', 'project_id', 'title', 'description', 'provider', 'provider_type'].every((key) =>
+      isStringValue(value[key]),
     ) &&
     Array.isArray(value.risk_flags) &&
-    value.risk_flags.every((flag) => typeof flag === 'string') &&
+    value.risk_flags.every((flag) => isStringValue(flag)) &&
     Array.isArray(value.labels) &&
-    value.labels.every((label) => typeof label === 'string')
+    value.labels.every((label) => isStringValue(label))
   );
 }
 
 function isHistoricalReport(value: unknown): value is HistoricalReport {
   return (
     isRecord(value) &&
-    typeof value.exit_code === 'number' &&
-    typeof value.stderr === 'string' &&
-    typeof value.input_path === 'string' &&
+    isNumberValue(value.exit_code) &&
+    isStringValue(value.stderr) &&
+    isStringValue(value.input_path) &&
     isStringArray(value.command)
   );
 }
@@ -406,11 +407,11 @@ function validateIdentity(identity: unknown): asserts identity is WorkIdentity {
   exactKeys(identity, ['repository_id', 'project_ids', 'integrations_digest', 'work_id'], 'identity');
 
   if (
-    typeof identity.repository_id !== 'string' ||
+    !isStringValue(identity.repository_id) ||
     !isStringArray(identity.project_ids) ||
     identity.project_ids.length !== 1 ||
-    typeof identity.integrations_digest !== 'string' ||
-    typeof identity.work_id !== 'string'
+    !isStringValue(identity.integrations_digest) ||
+    !isStringValue(identity.work_id)
   )
     fail('identity invalid');
 }
@@ -419,8 +420,8 @@ function isStateVersion(value: unknown): value is StateVersion {
   return (
     isRecord(value) &&
     Object.keys(value).sort().join('|') === 'digest|revision' &&
-    typeof value.digest === 'string' &&
-    typeof value.revision === 'number' &&
+    isStringValue(value.digest) &&
+    isNumberValue(value.revision) &&
     Number.isSafeInteger(value.revision)
   );
 }
@@ -430,7 +431,7 @@ function isValidRequestReferences(value: Record<string, unknown>): boolean {
     repositoryRelative(value.body_ref) &&
     repositoryRelative(value.input_ref) &&
     repositoryRelative(value.report_ref) &&
-    typeof value.followup_ref === 'string' &&
+    isStringValue(value.followup_ref) &&
     value.followup_ref.length > 0 &&
     value.followup_ref.length <= 2048
   );
@@ -438,11 +439,11 @@ function isValidRequestReferences(value: Record<string, unknown>): boolean {
 
 function isValidRequestLabels(value: Record<string, unknown>): boolean {
   return (
-    typeof value.action_id === 'string' &&
+    isStringValue(value.action_id) &&
     value.action_id.length <= 256 &&
-    typeof value.issue_id === 'string' &&
+    isStringValue(value.issue_id) &&
     value.issue_id.length <= 256 &&
-    typeof value.userRequestPointer === 'string' &&
+    isStringValue(value.userRequestPointer) &&
     value.userRequestPointer.length > 0 &&
     value.userRequestPointer.length <= 2048 &&
     (value.requestIntent === 'next_work' || value.requestIntent === 'linked_correction')
@@ -471,7 +472,7 @@ function validateRequestBase(value: unknown): asserts value is HistoricalTermina
 
   if (
     value.schema !== 'HistoricalTerminalSynthesisCaptureRequest/v1' ||
-    typeof value.attempt !== 'number' ||
+    !isNumberValue(value.attempt) ||
     !Number.isSafeInteger(value.attempt) ||
     value.attempt < 1 ||
     !isValidRequestReferences(value) ||
@@ -510,10 +511,10 @@ function validateInspection(value: unknown): asserts value is HistoricalTerminal
     fail('inspection state version is invalid');
 
   if (
-    typeof value.expectedMaintenanceGeneration !== 'number' ||
+    !isNumberValue(value.expectedMaintenanceGeneration) ||
     !Number.isSafeInteger(value.expectedMaintenanceGeneration) ||
-    typeof value.original_operation_reference !== 'string' ||
-    typeof value.nativeSessionHandle !== 'string' ||
+    !isStringValue(value.original_operation_reference) ||
+    !isStringValue(value.nativeSessionHandle) ||
     ![
       'baseline_binding',
       'receipt_binding',
@@ -523,7 +524,7 @@ function validateInspection(value: unknown): asserts value is HistoricalTerminal
       'body_binding',
       'provenance_binding',
       'accepted_scope_binding',
-    ].every((key) => typeof value[key] === 'string')
+    ].every((key) => isStringValue(value[key]))
   )
     fail('inspection fields are invalid');
 }
@@ -539,7 +540,7 @@ function receiptInspectionVersions(receipt: HistoricalTerminalSynthesisCaptureRe
     !isStateVersion(expectedWork) ||
     !isStateVersion(expectedLedger) ||
     !isStateVersion(expectedJournal) ||
-    typeof expectedMaintenanceGeneration !== 'number' ||
+    !isNumberValue(expectedMaintenanceGeneration) ||
     !Number.isSafeInteger(expectedMaintenanceGeneration)
   )
     fail('historical terminal custody receipt inspection versions are invalid');
@@ -610,7 +611,7 @@ function uniqueHistoricalContextRequest(
 }
 
 function asAbsoluteInsideRoot(root: string, value: unknown, label: string): string {
-  if (typeof value !== 'string' || !path.isAbsolute(value)) fail(`${label} is not absolute`);
+  if (!isStringValue(value) || !path.isAbsolute(value)) fail(`${label} is not absolute`);
   const relative = path.relative(root, value);
 
   if (relative.startsWith('..') || path.isAbsolute(relative) || realpathSync(value) !== value)
@@ -624,7 +625,7 @@ function originalScopeOperationReference(scopeBytes: Buffer): string {
   const attribution = isRecord(scope) ? scope.attribution : undefined;
   const reference = isRecord(attribution) ? attribution.pointer : undefined;
 
-  if (typeof reference !== 'string' || reference.length === 0 || reference.length > 2048 || /\p{Cc}/u.test(reference))
+  if (!isStringValue(reference) || reference.length === 0 || reference.length > 2048 || /\p{Cc}/u.test(reference))
     fail('accepted original scope operation reference is invalid');
 
   return reference;
@@ -671,8 +672,8 @@ function validateTerminalBody<BodyValue>(
 
   if (
     report.exit_code !== 1 ||
-    typeof report.stderr !== 'string' ||
-    typeof report.input_path !== 'string' ||
+    !isStringValue(report.stderr) ||
+    !isStringValue(report.input_path) ||
     !Array.isArray(report.command)
   )
     fail('original report denial is missing');
@@ -827,7 +828,7 @@ export async function captureHistoricalTerminalSynthesis(args: readonly string[]
     reportIndex = report.command.indexOf('--report'),
     reportBodyAbsolute = reportIndex >= 0 ? report.command[reportIndex + 1] : null;
 
-  if (report.input_path !== reportInputPath || typeof reportBodyAbsolute !== 'string')
+  if (report.input_path !== reportInputPath || !isStringValue(reportBodyAbsolute))
     fail('original report output does not bind the retained input and body');
 
   const reportBodyRef = asAbsoluteInsideRoot(root, reportBodyAbsolute, 'original report body reference'),

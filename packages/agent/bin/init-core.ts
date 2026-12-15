@@ -2,6 +2,7 @@ import { projectMappings } from './project-mapping-contract.ts';
 import { readCliErrorProperty } from './cli-error-properties.ts';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const isBunRuntime = typeof Bun !== 'undefined';
 const executingPackageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -222,7 +223,7 @@ function render(raw: string, values: Record<string, string>): string {
   const replaceTemplateValue = (_match: string, key: string): string => {
     const descriptor = Object.getOwnPropertyDescriptor(values, key);
 
-    if (typeof descriptor?.value !== 'string') throw new Error('Unknown template parameter: ' + key);
+    if (!isStringValue(descriptor?.value)) throw new Error('Unknown template parameter: ' + key);
 
     return descriptor.value;
   };
@@ -351,19 +352,19 @@ function seedArchivedProjectConfiguration(
 
 /** @param {unknown} value @param {string} label */
 function requireCanonicalAbsolute(value: unknown, label: string): asserts value is string {
-  if (typeof value !== 'string' || !path.isAbsolute(value) || path.resolve(value) !== value)
+  if (!isStringValue(value) || !path.isAbsolute(value) || path.resolve(value) !== value)
     throw new Error(`Initialization requires an explicit canonical absolute ${label}`);
 }
 
 /** @param {unknown} repository */
 function requireRepositorySlug(repository: unknown): asserts repository is string {
-  if (typeof repository !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(repository))
+  if (!isStringValue(repository) || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(repository))
     throw new Error('Repository must be a lowercase slug of 1–64 characters');
 }
 
 /** @param {unknown} value @returns {value is { readonly name: string }} */
 function isPackageManifest(value: unknown): value is { readonly name: string } {
-  return typeof value === 'object' && value !== null && 'name' in value && typeof value.name === 'string';
+  return isObjectValue(value) && value !== null && 'name' in value && isStringValue(value.name);
 }
 
 /** @param {string} projectRoot @param {string} bundleRoot */
@@ -694,7 +695,7 @@ function projectDocumentationPolicySchema(packageAccess: SafeRepositoryAccess): 
     packageAccess.readText('schemas/documentation-policy.v1.schema.json', 'documentation policy schema'),
   );
 
-  if (typeof schema !== 'object' || schema === null || Array.isArray(schema))
+  if (!isObjectValue(schema) || schema === null || Array.isArray(schema))
     throw new Error('Documentation policy schema is invalid');
 
   return schema;
@@ -1036,7 +1037,7 @@ function preparePendingInitialization(
   const parsedIntent: unknown = JSON.parse(pendingBytes.toString('utf8'));
 
   if (
-    typeof parsedIntent === 'object' &&
+    isObjectValue(parsedIntent) &&
     parsedIntent !== null &&
     'schema' in parsedIntent &&
     (parsedIntent.schema === 'ConsumerConfigurationOperation/v1' ||
@@ -1725,7 +1726,7 @@ export function captureInitializationRuntimeBinding(): Readonly<{
     !isPackageManifest(manifest) ||
     manifest.name !== 'vida-agent' ||
     !('version' in manifest) ||
-    typeof manifest.version !== 'string' ||
+    !isStringValue(manifest.version) ||
     !manifest.version
   )
     throw new Error('Executing initialization package version is invalid');
@@ -1969,12 +1970,7 @@ export async function finishPreparedInitializationUnderAdmission(
   const prepared = snapshotPreparedInitialization(inputPrepared);
   const parsed: unknown = JSON.parse(prepared.intent);
 
-  if (
-    typeof parsed !== 'object' ||
-    parsed === null ||
-    !('created_at' in parsed) ||
-    typeof parsed.created_at !== 'string'
-  )
+  if (!isObjectValue(parsed) || parsed === null || !('created_at' in parsed) || !isStringValue(parsed.created_at))
     throw new Error('Invalid prepared initialization intent');
   const createdAt = parsed.created_at;
 

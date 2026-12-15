@@ -4,6 +4,7 @@ import { isPlainRecord } from '../src/contracts/public-ingress.ts';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { WORK_ITEM_TYPES } from '../src/work-items/catalog.ts';
 import type { SetupPromptPort, SetupPromptRequest, SetupPromptResponse } from './init-prompt.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type Question = (label: string) => Promise<string | undefined>;
 
@@ -49,7 +50,7 @@ function valueAt(
     value = value[part];
   }
 
-  if (typeof value === 'string' || isPlainRecord(value)) return value;
+  if (isStringValue(value) || isPlainRecord(value)) return value;
 
   return undefined;
 }

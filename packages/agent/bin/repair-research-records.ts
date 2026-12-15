@@ -20,6 +20,7 @@ import { validateResearchResult, validateResearchSynthesis } from '../src/resear
 import type { ResearchResult, ResearchSynthesis } from '../src/research-decision.ts';
 import type { AnySchema } from 'ajv';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
+import { isBooleanValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 interface ResearchRepairChange {
   path: string;
@@ -131,7 +132,7 @@ function bytes(file: string): Buffer {
 
 function at(root: string, relative: string): string {
   if (
-    typeof relative !== 'string' ||
+    !isStringValue(relative) ||
     !relative ||
     relative.includes('\\') ||
     relative.startsWith('/') ||
@@ -179,14 +180,14 @@ function isCanonicalResearchRecord(value: unknown, raw: Buffer, schema: string):
   return (
     isRecord(value) &&
     value.schema === schema &&
-    typeof value.digest === 'string' &&
+    isStringValue(value.digest) &&
     /^[a-f0-9]{64}$/.test(value.digest) &&
     raw.equals(json(value))
   );
 }
 
 function isString(value: unknown): value is string {
-  return typeof value === 'string';
+  return isStringValue(value);
 }
 
 function isResearchRepairChange(value: unknown): value is ResearchRepairChange {
@@ -284,7 +285,7 @@ function isAjv2020Module(value: unknown): value is { default: Ajv2020Constructor
 }
 
 function isAjvSchema(value: unknown): value is AnySchema {
-  return typeof value === 'boolean' || isRecord(value);
+  return isBooleanValue(value) || isRecord(value);
 }
 
 function isYamlModule(value: unknown): value is { parse: (source: string) => unknown } {
@@ -319,8 +320,7 @@ function configuredPaths(project: string, runtimeRoot: string) {
   const researchRecords = paths.research_records;
   const changelog = paths.changelog;
 
-  if (typeof researchRecords !== 'string' || typeof changelog !== 'string')
-    fail('configured research paths unavailable');
+  if (!isStringValue(researchRecords) || !isStringValue(changelog)) fail('configured research paths unavailable');
   at(project, researchRecords);
   at(project, changelog);
 
@@ -399,7 +399,7 @@ function deriveRepairPlan({
 
   if (
     !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(repairId) ||
-    typeof actor !== 'string' ||
+    !isStringValue(actor) ||
     !actor.trim() ||
     !/^\d{4}-\d{2}-\d{2}T/.test(timestamp) ||
     firstInput.path === secondInput.path

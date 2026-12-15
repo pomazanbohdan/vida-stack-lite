@@ -1,11 +1,12 @@
 import path from 'node:path';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type ProjectMapping = { readonly id: string; readonly root: string };
 
 type ParsedProjectMapping = { readonly id: string; readonly root: string | null };
 
 function requireRelativeProjectRoot(value: unknown): asserts value is string {
-  if (typeof value !== 'string' || !value)
+  if (!isStringValue(value) || !value)
     throw new Error('Project root must be a non-empty safe repository-relative path');
 }
 
@@ -32,7 +33,7 @@ function normalizeProjectRoot(value: unknown): string {
 }
 
 function requireMappingText(entry: unknown): asserts entry is string {
-  if (typeof entry !== 'string' || !entry) throw new Error('Project mapping must be PROJECT_ID=RELATIVE_ROOT');
+  if (!isStringValue(entry) || !entry) throw new Error('Project mapping must be PROJECT_ID=RELATIVE_ROOT');
 }
 
 function splitProjectMapping(entry: string): ParsedProjectMapping {
@@ -86,7 +87,7 @@ function mappingTexts(value: unknown): string[] {
   for (let index = 0; index < value.length; index += 1) {
     const entry: unknown = Object.getOwnPropertyDescriptor(value, index)?.value;
 
-    if (typeof entry !== 'string') throw new Error('Projects must be a non-empty explicit project mapping set');
+    if (!isStringValue(entry)) throw new Error('Projects must be a non-empty explicit project mapping set');
     texts.push(entry);
   }
 

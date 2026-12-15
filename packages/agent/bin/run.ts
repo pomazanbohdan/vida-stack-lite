@@ -30,6 +30,7 @@ import {
   runSpecialModeOptions,
   runTaskSourceOperations,
 } from './run-cli-options.ts';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const isRunMain = Boolean(process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url);
 // Informational help must complete before loading operation-only runtime modules.
@@ -208,7 +209,7 @@ export function pathExists(file: string): boolean {
 
 /** @param {unknown} error */
 function nodeErrorCode(error: unknown): string | undefined {
-  return error !== null && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+  return error !== null && isObjectValue(error) && 'code' in error && isStringValue(error.code)
     ? error.code
     : undefined;
 }
@@ -305,7 +306,7 @@ function exactStringFields<K extends string, S extends K>(
   keys: readonly K[],
   stringFields: readonly S[],
 ): value is Record<K, unknown> & Record<S, string> {
-  return exactKeys(value, keys) && stringFields.every((key) => typeof value[key] === 'string');
+  return exactKeys(value, keys) && stringFields.every((key) => isStringValue(value[key]));
 }
 
 /** @param {Record<string, unknown>} parentLock @param {Record<string, unknown>} parent @returns {boolean} */
@@ -689,7 +690,7 @@ export function repairAuthority(
       !exactStringFields(entry, ['kind', 'path', 'sha256', 'status'], ['kind', 'path', 'sha256', 'status']) ||
       entry.status !== 'passed' ||
       !hash.test(entry.sha256) ||
-      typeof entry.path !== 'string' ||
+      !isStringValue(entry.path) ||
       !entry.path.startsWith(`.agent/cutover/${selector.generation}/`) ||
       entry.path.includes('\\') ||
       entry.path.split('/').some((part) => !part || part === '.' || part === '..' || part.includes(':')) ||
@@ -927,7 +928,7 @@ export function repairAuthority(
       !hash.test(item.sha256) ||
       !item.actor ||
       !item.pointer ||
-      typeof item.path !== 'string' ||
+      !isStringValue(item.path) ||
       !item.path.startsWith(`.agent/cutover/${parent.generation}/`) ||
       item.path.includes('\\') ||
       item.path.split('/').some((part) => !part || part === '.' || part === '..' || part.includes(':')) ||
@@ -1007,7 +1008,7 @@ export function repairAuthority(
     cutoff.selector_sha256 !== selectorSha ||
     !(
       cutoff.first_admitted_work_attempt === null ||
-      (typeof cutoff.first_admitted_work_attempt === 'string' && cutoff.first_admitted_work_attempt.length > 0)
+      (isStringValue(cutoff.first_admitted_work_attempt) && cutoff.first_admitted_work_attempt.length > 0)
     ) ||
     pathExists(path.join(generationRoot, 'cutoff-witness.lock')) ||
     lock.repair_id !== selector.generation ||
@@ -1026,7 +1027,7 @@ export function repairAuthority(
 /** @param {string} projectRoot @param {string} relative @returns {Buffer} */
 function readForwardDocumentationEvidence(projectRoot: string, relative: string): Buffer {
   if (
-    typeof relative !== 'string' ||
+    !isStringValue(relative) ||
     relative.includes('\\') ||
     path.isAbsolute(relative) ||
     relative.split('/').some((part) => !part || part === '.' || part === '..' || part.includes(':'))
@@ -1096,7 +1097,7 @@ function readCurrentForwardDocumentationAuthority(
   const receipt = readControllerRecord(path.join(projectRoot, receiptPath), 'VidaForwardLifecycleClearBinding/v1');
   const baselinePath = receipt.baseline_path;
 
-  if (typeof baselinePath !== 'string') throw Error('leaf baseline path is invalid');
+  if (!isStringValue(baselinePath)) throw Error('leaf baseline path is invalid');
 
   const baselineBytes = read(baselinePath),
     baseline = parseForwardClearCheckpoint(baselineBytes);
@@ -1128,7 +1129,7 @@ function readCurrentForwardDocumentationAuthority(
 
 /** @param {unknown} value @param {string} message @returns {string} */
 function requireRunString(value: unknown, message: string): string {
-  if (typeof value !== 'string') throw Error(message);
+  if (!isStringValue(value)) throw Error(message);
 
   return value;
 }
@@ -1146,10 +1147,7 @@ function assertForwardDocumentationBaselinePath(baselinePath: string, workId: st
 function readForwardDocumentationCloseoutPath(closeout: unknown, workId: string): string {
   const closeoutPath = isRecord(closeout) ? closeout.path : undefined;
 
-  if (
-    typeof closeoutPath !== 'string' ||
-    !closeoutPath.startsWith('.agent/work/' + workId + '/documentation-closeout-')
-  )
+  if (!isStringValue(closeoutPath) || !closeoutPath.startsWith('.agent/work/' + workId + '/documentation-closeout-'))
     throw Error('leaf closeout work path differs');
 
   return closeoutPath;
@@ -1253,7 +1251,7 @@ function forwardPolicyAuthority(
 
     const identity = parseForwardPolicyIdentity(read(relative), relative);
 
-    if (typeof identity.changelog_path !== 'string') throw Error('committed policy changelog path is invalid');
+    if (!isStringValue(identity.changelog_path)) throw Error('committed policy changelog path is invalid');
     const lines = read(identity.changelog_path).toString('utf8').trim().split('\n');
 
     const parsed = lines.map((line) => ({
@@ -1280,7 +1278,7 @@ function forwardPolicyAuthority(
     if (!policy) throw Error('committed policy event missing');
     const policyWork = policy.event.work_id;
 
-    if (typeof policyWork !== 'string') throw Error('committed event work is invalid');
+    if (!isStringValue(policyWork)) throw Error('committed event work is invalid');
     const work = policyWork;
 
     if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(work)) throw Error('committed event work invalid');
@@ -1904,7 +1902,7 @@ function activeSelector(projectRoot: string): ActiveSelectorState | null {
         !hash.test(item.sha256) ||
         !item.actor ||
         !item.pointer ||
-        typeof item.path !== 'string' ||
+        !isStringValue(item.path) ||
         !item.path.startsWith(`.agent/cutover/${selector.generation}/`) ||
         item.path.includes('\\') ||
         item.path.split('/').some((part) => !part || part === '.' || part === '..' || part.includes(':')) ||
@@ -2083,7 +2081,7 @@ function advanceLockedCutoff(
     fail('GAP-VIDA-RUN-CUTOFF-001', 'Cutoff witness is bound to another selector.');
 
   if (witness.first_admitted_work_attempt !== null) {
-    if (typeof witness.first_admitted_work_attempt !== 'string' || witness.first_admitted_work_attempt.length === 0)
+    if (!isStringValue(witness.first_admitted_work_attempt) || witness.first_admitted_work_attempt.length === 0)
       fail('GAP-VIDA-RUN-CUTOFF-001', 'Cutoff witness identity is invalid.');
 
     return;
@@ -2169,7 +2167,7 @@ function isValidatedRenewalScope(value: unknown, validate: (value: unknown) => b
 
 /** @param {unknown} revision @param {unknown} digest @returns {import('../src/host-state.ts').StateVersion | undefined} */
 function readExpectedStateVersion(revision: unknown, digest: unknown) {
-  if (typeof revision !== 'string' || typeof digest !== 'string') return undefined;
+  if (!isStringValue(revision) || !isStringValue(digest)) return undefined;
 
   return { revision: Number(revision), digest };
 }
@@ -2254,7 +2252,7 @@ export function requireNoCompletedReadonlyRelease(operations: readonly unknown[]
         isRecord(operation) &&
         operation.work_id === workId &&
         operation.kind === 'release' &&
-        typeof operation.operation_id === 'string' &&
+        isStringValue(operation.operation_id) &&
         operation.operation_id.startsWith('completed-readonly-release-'),
     )
   )
@@ -2433,7 +2431,7 @@ type RunIssuedAction = {
 
 /** @param {unknown} value @returns {value is TaskSourceOperation} */
 function isTaskSourceOperation(value: unknown): value is TaskSourceOperation {
-  return typeof value === 'string' && runTaskSourceOperations.includes(value);
+  return isStringValue(value) && runTaskSourceOperations.includes(value);
 }
 
 /** @param {ParsedRunOptions} value @returns {asserts value is StandardRunOptions} */
@@ -2458,7 +2456,7 @@ function isLifecycleRisk(value: unknown): value is 'low' | 'medium' | 'high' {
 }
 
 export function isResearchSourceReference(value: unknown): value is { source_id: string } {
-  return isRecord(value) && typeof value.source_id === 'string';
+  return isRecord(value) && isStringValue(value.source_id);
 }
 
 type RenewalScope = Record<string, unknown> & {
@@ -2476,11 +2474,11 @@ function isRenewalScope(value: unknown): value is RenewalScope {
   return (
     isRecord(value) &&
     value.schema === 'ImplementationScope/v1' &&
-    typeof value.work_id === 'string' &&
-    typeof value.scope_id === 'string' &&
-    typeof value.source_revision === 'string' &&
+    isStringValue(value.work_id) &&
+    isStringValue(value.scope_id) &&
+    isStringValue(value.source_revision) &&
     isRecord(value.attribution) &&
-    typeof value.attribution.thread_id === 'string' &&
+    isStringValue(value.attribution.thread_id) &&
     isStringArray(value.allowed_paths) &&
     isStringArray(value.ac_ids) &&
     isStringArray(value.implementation_paths)
@@ -2506,7 +2504,7 @@ function runOptionKey(value: string | undefined): string {
 
 /** @param {unknown} value @returns {value is string} */
 function isNonEmptyString(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0;
+  return isStringValue(value) && value.length > 0;
 }
 
 /**
@@ -2526,9 +2524,9 @@ function isUnpreparedRecoveryEnvelope(
   return (
     exactKeys(value, keys) &&
     isWorkIdentity(value.identity) &&
-    typeof value.attempt === 'number' &&
-    typeof value.baselinePath === 'string' &&
-    typeof value.decisionPointer === 'string'
+    isNumberValue(value.attempt) &&
+    isStringValue(value.baselinePath) &&
+    isStringValue(value.decisionPointer)
   );
 }
 
@@ -2559,8 +2557,8 @@ function isScopedSourceEntry(value: unknown): value is ScopedSourceSnapshot['ent
   return (
     exactKeys(value, ['path', 'exists', 'bytes', 'sha256']) &&
     isString(value.path) &&
-    typeof value.exists === 'boolean' &&
-    (value.bytes === null || typeof value.bytes === 'number') &&
+    isBooleanValue(value.exists) &&
+    (value.bytes === null || isNumberValue(value.bytes)) &&
     (value.sha256 === null || isString(value.sha256))
   );
 }
@@ -2594,10 +2592,10 @@ function isRecoveryReviewBinding(value: unknown): value is RecoveryReviewBinding
       'context',
     ]) &&
     isWorkIdentity(value.identity) &&
-    typeof value.attempt === 'number' &&
+    isNumberValue(value.attempt) &&
     isRecoveryReviewOwner(value) &&
     isRecoveryReviewVersions(value) &&
-    typeof value.maintenanceGeneration === 'number' &&
+    isNumberValue(value.maintenanceGeneration) &&
     isScopedSourceSnapshot(value.source) &&
     isRecord(value.context)
   );
@@ -2655,7 +2653,7 @@ function isRecoveryReviewOptionalFields(
 function isRecoveryReviewExportIdentity(value: Record<string, unknown>): boolean {
   return (
     isWorkIdentity(value.identity) &&
-    typeof value.attempt === 'number' &&
+    isNumberValue(value.attempt) &&
     isString(value.baselinePath) &&
     isString(value.callerSession) &&
     isString(value.controllerId) &&
@@ -2685,7 +2683,7 @@ function isHistoricalOwnerReleaseInspectionVersions(value: unknown): value is Re
     isStateVersion(value.expectedWork) &&
     isStateVersion(value.expectedLedger) &&
     isStateVersion(value.expectedJournal) &&
-    typeof value.expectedMaintenanceGeneration === 'number'
+    isNumberValue(value.expectedMaintenanceGeneration)
   );
 }
 
@@ -2713,7 +2711,7 @@ function isHistoricalOwnerReleaseHeaderIdentity(value: unknown): value is Record
   return (
     isRecord(value) &&
     isWorkIdentity(value.identity) &&
-    typeof value.attempt === 'number' &&
+    isNumberValue(value.attempt) &&
     isString(value.userRequestPointer)
   );
 }
@@ -3136,14 +3134,14 @@ function isHistoricalScopedEntryPath(
     relative(value.path) &&
     value.path.length <= 512 &&
     (prior === undefined || prior < value.path) &&
-    typeof value.exists === 'boolean'
+    isBooleanValue(value.exists)
   );
 }
 
 /** @param {Record<string, unknown>} value @returns {boolean} */
 function isHistoricalPresentScopedEntry(value: Record<string, unknown>): boolean {
   return (
-    typeof value.bytes === 'number' &&
+    isNumberValue(value.bytes) &&
     Number.isSafeInteger(value.bytes) &&
     value.bytes >= 0 &&
     isString(value.sha256) &&
@@ -3183,7 +3181,7 @@ function isCompletedReadonlyReleaseContext(
     isRecord(value) &&
     value.schema === 'CompletedReadonlyReleaseRequest/v1' &&
     isString(value.workspace_id) &&
-    typeof value.attempt === 'number'
+    isNumberValue(value.attempt)
   );
 }
 
@@ -3350,7 +3348,7 @@ function isReadonlyReleaseEngineSnapshot(
 
 /** @param {unknown} value @returns {value is ReadonlyReleaseEngineWave} */
 function isReadonlyReleaseEngineWave(value: unknown): value is ReadonlyReleaseEngineWave {
-  return isRecord(value) && typeof value.waveIndex === 'number';
+  return isRecord(value) && isNumberValue(value.waveIndex);
 }
 
 /** @param {ReadonlyReleaseEngineWave} value @returns {value is ReadonlyReleaseEngineStepWave} */
@@ -3384,7 +3382,7 @@ function isReadonlyReleaseFrontierStep(
 
 /** @param {unknown} value @param {string} flag @returns {string} */
 function requireOption(value: unknown, flag: string) {
-  if (typeof value !== 'string' || value.length === 0)
+  if (!isStringValue(value) || value.length === 0)
     fail('GAP-VIDA-RUN-CLI-001', `Required launcher option ${flag} is missing.`);
 
   return value;
@@ -3607,7 +3605,7 @@ const publicCodes = new Set(Object.keys(publicMessages));
 /** @param {unknown} error */
 /** @param {unknown} error @returns {string} */
 function publicErrorMessage(error: unknown): string {
-  return error !== null && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
+  return error !== null && isObjectValue(error) && 'message' in error && isStringValue(error.message)
     ? error.message
     : '';
 }
@@ -4064,12 +4062,12 @@ async function recoverUnpreparedWork(args: string[]) {
     const isRetainedRequest = (value: unknown): value is UnpreparedWorkRecoveryRequest =>
       isRecord(value) &&
       isWorkIdentity(value.identity) &&
-      typeof value.attempt === 'number' &&
-      typeof value.operatorHandle === 'string' &&
-      typeof value.decisionPointer === 'string' &&
+      isNumberValue(value.attempt) &&
+      isStringValue(value.operatorHandle) &&
+      isStringValue(value.decisionPointer) &&
       isStateVersion(value.expectedWork) &&
       isStateVersion(value.expectedLedger) &&
-      typeof value.expectedMaintenanceGeneration === 'number' &&
+      isNumberValue(value.expectedMaintenanceGeneration) &&
       isRecord(value.originalWork) &&
       isRecord(value.originalTicket) &&
       Array.isArray(value.originalClaims);
@@ -5566,7 +5564,7 @@ async function releaseHistoricalOwner(
   /** @param {unknown} value @returns {value is string} */
 
   const relative = (value: unknown): value is string =>
-    typeof value === 'string' &&
+    isStringValue(value) &&
     value.length > 0 &&
     value.length <= 2048 &&
     !value.includes('\\') &&
@@ -5896,7 +5894,7 @@ function assertInitializationIntegrations(
 function hasRunSpecialSelector(args: readonly string[], selectorIndex: number): boolean {
   const selector = runSpecialSelectors[selectorIndex];
 
-  return typeof selector === 'string' && args.includes(selector);
+  return isStringValue(selector) && args.includes(selector);
 }
 
 export function hasCompletedTerminalStage(
@@ -8253,7 +8251,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
         const planTransitionDigest =
           successorPlan === null
             ? null
-            : isRecord(successorTransition) && typeof successorTransition.transition_digest === 'string'
+            : isRecord(successorTransition) && isStringValue(successorTransition.transition_digest)
               ? successorTransition.transition_digest
               : undefined;
 
@@ -10749,7 +10747,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
 /** @param {Partial<Pick<NodeJS.Process, 'exitCode'>>} exit @param {unknown} result @returns {boolean} */
 function applyIntegerExitResult(exit: Partial<Pick<NodeJS.Process, 'exitCode'>>, result: unknown): boolean {
-  if (typeof result !== 'number' || !Number.isInteger(result)) return false;
+  if (!isNumberValue(result) || !Number.isInteger(result)) return false;
   exit.exitCode = result;
 
   return true;

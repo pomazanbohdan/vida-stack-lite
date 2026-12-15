@@ -13,22 +13,23 @@ import {
   type CliManifest,
 } from './cli-metadata.ts';
 import { cliCommandContracts } from './cli-command-contracts.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 function isStringMap(value: unknown): value is Record<string, string> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (value === null || !isObjectValue(value) || Array.isArray(value)) return false;
 
-  return Object.values(value).every((entry) => typeof entry === 'string');
+  return Object.values(value).every((entry) => isStringValue(entry));
 }
 
 function isCliPackageManifest(value: unknown): value is CliManifest & { name: string; version: string } {
   return (
     value !== null &&
-    typeof value === 'object' &&
+    isObjectValue(value) &&
     !Array.isArray(value) &&
     'name' in value &&
-    typeof value.name === 'string' &&
+    isStringValue(value.name) &&
     'version' in value &&
-    typeof value.version === 'string' &&
+    isStringValue(value.version) &&
     (!('bin' in value) || isStringMap(value.bin))
   );
 }
@@ -132,7 +133,7 @@ function instructionResult({ packageRoot, manifest }: ReturnType<typeof cliConte
     throw new Error('instructions requires its declared option');
   const name = args[1];
 
-  if (typeof name !== 'string' || !/^[a-z][a-z0-9-]*(?:\.md)?$/.test(name)) throw new Error('invalid instruction name');
+  if (!isStringValue(name) || !/^[a-z][a-z0-9-]*(?:\.md)?$/.test(name)) throw new Error('invalid instruction name');
   const bare = name.endsWith('.md') ? name.slice(0, -3) : name;
   const target = path.join(packageRoot, 'instructions', name.endsWith('.md') ? name : name + '.md');
   let stat;
@@ -140,7 +141,7 @@ function instructionResult({ packageRoot, manifest }: ReturnType<typeof cliConte
   try {
     stat = lstatSync(target);
   } catch (error) {
-    if ((typeof error !== 'object' || error === null) && typeof error !== 'function') throw error;
+    if ((!isObjectValue(error) || error === null) && typeof error !== 'function') throw error;
 
     if (!('code' in error) || error.code !== 'ENOENT') throw error;
 

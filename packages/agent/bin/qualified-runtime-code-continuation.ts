@@ -50,6 +50,7 @@ import { currentNativeSelfAttestation } from './runtime-config-rebind.ts';
 import { verifyQualifiedRuntimeCodeEndpoints } from './recover-completed-source-report.ts';
 import { runtimeManifestExecutableInventory } from '../tooling/maintained-source-inventory.js';
 import { parseWorkItemSelection } from './continue-initial-source.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const requireContinuation: (value: unknown, message: string) => asserts value = (value, message) => {
   if (!value) throw new Error('qualified runtime code continuation: ' + message);
@@ -60,7 +61,7 @@ const sha = (bytes: string | Uint8Array) => new Bun.CryptoHasher('sha256').updat
 
 function requiredOption(values: Record<string, string>, key: string): string {
   const value = values[key];
-  requireContinuation(typeof value === 'string' && value.length > 0, `missing ${key}`);
+  requireContinuation(isStringValue(value) && value.length > 0, `missing ${key}`);
 
   return value;
 }
@@ -84,7 +85,7 @@ function nativeManifestInputs(value: unknown): readonly unknown[] {
 
 function systemUpdateOperationId(value: unknown): string {
   requireContinuation(
-    isPlainRecord(value) && typeof value.operation_id === 'string',
+    isPlainRecord(value) && isStringValue(value.operation_id),
     'system update operation ID is invalid',
   );
 
@@ -498,7 +499,7 @@ async function runQualifiedRuntimeCodeContinuationLocked(values: Record<string, 
         item = parseWorkItemSelection(intake.work_item, work.binding.team_id);
 
       const runId = work.execution.run_id;
-      requireContinuation(typeof runId === 'string' && runId.length > 0, 'original workflow run ID unavailable');
+      requireContinuation(isStringValue(runId) && runId.length > 0, 'original workflow run ID unavailable');
 
       const binding = {
         repositoryRoot: root,

@@ -22,6 +22,7 @@ import {
   validateFailedPrewriterTransitionRequest,
 } from '../src/orchestration/failed-prewriter-transition.ts';
 import { verifyConfiguredNativeEndpoint } from './runtime-code-rebind.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 /** @type {(condition: unknown, message: string) => asserts condition} */
 const requireTransition: (condition: unknown, message: string) => asserts condition = (condition, message) => {
@@ -137,7 +138,7 @@ function transitionOptions(args: readonly string[]): TransitionOptions {
 
 /** @param {unknown} value @returns {value is string[]} */
 function transitionProjectIds(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+  return Array.isArray(value) && value.every((item) => isStringValue(item));
 }
 
 /** @param {unknown} value @returns {WorkIdentity} */
@@ -149,10 +150,10 @@ function transitionIdentity(value: unknown): WorkIdentity {
   );
   const { repository_id, project_ids, integrations_digest, work_id } = value;
   requireTransition(
-    typeof repository_id === 'string' &&
+    isStringValue(repository_id) &&
       transitionProjectIds(project_ids) &&
-      typeof integrations_digest === 'string' &&
-      typeof work_id === 'string',
+      isStringValue(integrations_digest) &&
+      isStringValue(work_id),
     'project identity invalid',
   );
 
@@ -166,7 +167,7 @@ function transitionStringFields<K extends string>(
   value: Record<string, unknown>,
   keys: readonly K[],
 ): value is Record<string, unknown> & Record<K, string> {
-  return keys.every((key) => typeof value[key] === 'string');
+  return keys.every((key) => isStringValue(value[key]));
 }
 
 /** @param {unknown} value @param {boolean} inspecting @returns {TransitionInput} */
@@ -204,7 +205,7 @@ function transitionInput(value: unknown, inspecting: boolean): TransitionInput {
     'input fields invalid',
   );
   requireTransition(
-    typeof value.attempt === 'number' && Number.isSafeInteger(value.attempt) && value.attempt > 0,
+    isNumberValue(value.attempt) && Number.isSafeInteger(value.attempt) && value.attempt > 0,
     'input attempt invalid',
   );
 

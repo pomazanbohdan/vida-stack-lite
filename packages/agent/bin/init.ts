@@ -12,6 +12,7 @@ import {
   setupExitCode,
 } from './init-cli-input.ts';
 import type { SetupPromptPort } from './init-prompt.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type InitializationRequest = Parameters<typeof initializeProjectFromBundle>[0];
 
@@ -55,7 +56,7 @@ function legacyInitializationRequest(values: InitOptions): InitializationRequest
 }
 
 function requiredInitOption(value: unknown): string {
-  if (typeof value !== 'string') throw new Error(initUsage);
+  if (!isStringValue(value)) throw new Error(initUsage);
 
   return value;
 }
@@ -63,7 +64,7 @@ function requiredInitOption(value: unknown): string {
 function reportInitFailure(error: unknown, io: InitIo, exit: InitExit, preserveExitCode: boolean): void {
   io.error(readCliErrorProperty(error, 'message'));
   const code = preserveExitCode ? readCliErrorProperty(error, 'exitCode') : 1;
-  exit.exitCode = preserveExitCode && typeof code === 'number' ? code : 1;
+  exit.exitCode = preserveExitCode && isNumberValue(code) ? code : 1;
 }
 
 interface RunCliOptions {

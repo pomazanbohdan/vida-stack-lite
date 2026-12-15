@@ -36,7 +36,7 @@ export function rebaseDocumentationPolicy(text: string, moves: readonly Consumer
   for (const key of ['canonical_roots', 'map_paths', 'excluded_roots'] as const) {
     const values = object[key];
 
-    if (!Array.isArray(values) || values.some((entry) => typeof entry !== 'string'))
+    if (!Array.isArray(values) || values.some((entry) => !isStringValue(entry)))
       throw new Error('Unsupported documentation policy paths');
     object[key] = values.map((entry: string) => {
       const next = rebaseProjectPath(entry, moves);
@@ -46,10 +46,10 @@ export function rebaseDocumentationPolicy(text: string, moves: readonly Consumer
     });
   }
 
-  if (object.changelog_path !== null && typeof object.changelog_path !== 'string')
+  if (object.changelog_path !== null && !isStringValue(object.changelog_path))
     throw new Error('Unsupported documentation changelog path');
 
-  if (typeof object.changelog_path === 'string') {
+  if (isStringValue(object.changelog_path)) {
     const next = rebaseProjectPath(object.changelog_path, moves);
     changed ||= next !== object.changelog_path;
     object.changelog_path = next;
@@ -95,7 +95,7 @@ export function parseConsumerProjectMoves(
   if (input !== undefined && !Array.isArray(input)) throw new Error('Project moves must be an array');
 
   const moves = (input ?? []).map((value): ConsumerProjectMove => {
-    if (typeof value !== 'string') throw new Error('Invalid project move');
+    if (!isStringValue(value)) throw new Error('Invalid project move');
     const match = /^([^=]+)=([^:]+):([^:]+)$/.exec(value);
     const id = match?.[1];
     const oldRoot = match?.[2];
@@ -158,6 +158,7 @@ export function parseConsumerProjectMoves(
 import { createHash } from 'node:crypto';
 import { repositoryReadOnlyObservation, requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import type { ConsumerConfigurationOperation } from './consumer-configuration-operation.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 interface InventoryFile {
   readonly source: string;
@@ -193,13 +194,13 @@ function inventoryDevice(identity: string): string {
   if (!isIdentityRecord(value)) throw new Error('Native relocation identity is unavailable');
 
   if (
-    typeof value.dev !== 'string' ||
+    !isStringValue(value.dev) ||
     !value.dev ||
     value.dev === '0' ||
-    typeof value.ino !== 'string' ||
+    !isStringValue(value.ino) ||
     !value.ino ||
     value.ino === '0' ||
-    typeof value.birthtime_ns !== 'string' ||
+    !isStringValue(value.birthtime_ns) ||
     !value.birthtime_ns ||
     value.birthtime_ns === '0'
   )

@@ -11,6 +11,7 @@ import type { ModuleDeclarationFacts } from './runtime-import-bindings.ts';
 import { moduleDirectoryAnchorCalls } from './module-directory-anchors.ts';
 import { isImportMetaProperty, isNamedIdentifier, matchModuleRelativeUrl } from './module-url-resource-shape.ts';
 import type { Node as BabelNode, Program, VariableDeclarator as BabelVariableDeclarator } from '@babel/types';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -50,7 +51,7 @@ const requireAdmission: (condition: unknown, message: string) => asserts conditi
 };
 
 const relative = (value: string): value is string =>
-  typeof value === 'string' &&
+  isStringValue(value) &&
   value.length > 0 &&
   !value.includes('\\') &&
   !value.startsWith('/') &&
@@ -86,7 +87,7 @@ function isCanonicalRecord(value: unknown, bytes: Buffer): value is JsonRecord {
 }
 
 function isBabelNode(value: unknown): value is BabelNode {
-  return value !== null && typeof value === 'object' && 'type' in value && typeof value.type === 'string';
+  return value !== null && isObjectValue(value) && 'type' in value && isStringValue(value.type);
 }
 
 function visitBabelChildren(node: BabelNode, visit: (child: BabelNode) => void): void {
@@ -291,7 +292,7 @@ function isUnknownArray(value: unknown): value is unknown[] {
 
 function requireString(value: JsonRecord, key: string, label: string): string {
   const result = value[key];
-  requireAdmission(typeof result === 'string' && result.length > 0, label);
+  requireAdmission(isStringValue(result) && result.length > 0, label);
 
   return result;
 }
@@ -299,10 +300,10 @@ function requireString(value: JsonRecord, key: string, label: string): string {
 function isSealedPayloadFile(value: unknown): value is SealedPayloadFile {
   return (
     isRecord(value) &&
-    typeof value.path === 'string' &&
-    typeof value.sha256 === 'string' &&
+    isStringValue(value.path) &&
+    isStringValue(value.sha256) &&
     /^[a-f0-9]{64}$/.test(value.sha256) &&
-    typeof value.size === 'number' &&
+    isNumberValue(value.size) &&
     Number.isSafeInteger(value.size) &&
     value.size >= 0
   );
@@ -326,7 +327,7 @@ function hasValidForwardDigestTuple(
 }
 
 function hasNonEmptyPointer(value: unknown): boolean {
-  return typeof value === 'string' && value.trim().length > 0;
+  return isStringValue(value) && value.trim().length > 0;
 }
 
 function isDeclaredExternalPackage(manifest: JsonRecord, packageName: string): boolean {
@@ -337,20 +338,20 @@ function isDeclaredExternalPackage(manifest: JsonRecord, packageName: string): b
 }
 
 function requireTargetPath(value: string | undefined): string {
-  requireAdmission(typeof value === 'string', 'target policy path is missing');
+  requireAdmission(isStringValue(value), 'target policy path is missing');
 
   return value;
 }
 
 function requireQueuedModule(queue: string[]): string {
   const file = queue.shift();
-  requireAdmission(typeof file === 'string', 'module queue entry is missing');
+  requireAdmission(isStringValue(file), 'module queue entry is missing');
 
   return file;
 }
 
 function isMissingAdmissionFile(error: unknown): boolean {
-  return error !== null && typeof error === 'object' && 'code' in error && error.code === 'ENOENT';
+  return error !== null && isObjectValue(error) && 'code' in error && error.code === 'ENOENT';
 }
 
 export function verifyForwardCandidateAdmission({
@@ -554,7 +555,7 @@ export function verifyForwardCandidateAdmission({
         requireAdmission(
           imported.startsWith('node:') ||
             imported.startsWith('bun:') ||
-            (typeof packageName === 'string' && isDeclaredExternalPackage(sourcePackage, packageName)),
+            (isStringValue(packageName) && isDeclaredExternalPackage(sourcePackage, packageName)),
           'external dependency is not declared and locked',
         );
         continue;
@@ -599,7 +600,7 @@ export function verifyForwardCandidateAdmission({
 }
 
 function isBabelParser(value: unknown): value is BabelParserModule {
-  return value !== null && typeof value === 'object' && 'parse' in value && typeof value.parse === 'function';
+  return value !== null && isObjectValue(value) && 'parse' in value && typeof value.parse === 'function';
 }
 
 export function hasForwardOverlay(root: string): boolean {

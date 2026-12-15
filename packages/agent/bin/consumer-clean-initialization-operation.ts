@@ -65,6 +65,7 @@ import {
   type ConsumerCleanInitializationOperationV2,
 } from './consumer-clean-initialization-v2.ts';
 import { projectMappings } from './project-mapping-contract.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const label = 'Clean initialization operation';
 const maxPendingBytes = 8 * 1024 * 1024;
@@ -124,25 +125,25 @@ function captureRequest(value: unknown): CleanInitializationRequest {
       Object.keys(image).every((key) =>
         ['projectRoot', 'repository', 'projectMappings', 'executorModel'].includes(key),
       ) &&
-      typeof projectRootValue === 'string' &&
-      typeof repositoryValue === 'string' &&
+      isStringValue(projectRootValue) &&
+      isStringValue(repositoryValue) &&
       Array.isArray(projectMappingsValue) &&
-      projectMappingsValue.every((mapping) => typeof mapping === 'string') &&
+      projectMappingsValue.every((mapping) => isStringValue(mapping)) &&
       (executorModelValue === undefined ||
-        (typeof executorModelValue === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/u.test(executorModelValue))),
+        (isStringValue(executorModelValue) && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/u.test(executorModelValue))),
     'request shape is invalid',
   );
 
   const request: CleanInitializationRequest = {
-    projectRoot: typeof projectRootValue === 'string' ? projectRootValue : '',
-    repository: typeof repositoryValue === 'string' ? repositoryValue : '',
+    projectRoot: isStringValue(projectRootValue) ? projectRootValue : '',
+    repository: isStringValue(repositoryValue) ? repositoryValue : '',
     projectMappings: Array.isArray(projectMappingsValue)
-      ? projectMappingsValue.filter((mapping): mapping is string => typeof mapping === 'string')
+      ? projectMappingsValue.filter((mapping): mapping is string => isStringValue(mapping))
       : [],
   };
 
   return freezeJsonValue(
-    typeof executorModelValue === 'string' ? { ...request, executorModel: executorModelValue } : request,
+    isStringValue(executorModelValue) ? { ...request, executorModel: executorModelValue } : request,
   );
 }
 
@@ -648,9 +649,7 @@ export function planConsumerCleanInitialization(
 /** Current native pending bytes and immutable binding; no recovery or Host mutation. */
 export function inspectConsumerCleanInitialization(repositoryRoot: string): ConsumerCleanInitializationInspection {
   requireOperation(
-    typeof repositoryRoot === 'string' &&
-      path.isAbsolute(repositoryRoot) &&
-      path.resolve(repositoryRoot) === repositoryRoot,
+    isStringValue(repositoryRoot) && path.isAbsolute(repositoryRoot) && path.resolve(repositoryRoot) === repositoryRoot,
     'inspection root must be canonical',
   );
   const pending = readPending(repositoryRoot);
@@ -768,17 +767,17 @@ export async function withAcquiredConsumerCleanInitialization<T>(
   requireOperation(
     isPlainRecord(image) &&
       Object.keys(image).length === 2 &&
-      typeof repositoryRootValue === 'string' &&
+      isStringValue(repositoryRootValue) &&
       path.isAbsolute(repositoryRootValue) &&
       path.resolve(repositoryRootValue) === repositoryRootValue &&
-      typeof operationIdValue === 'string' &&
+      isStringValue(operationIdValue) &&
       operationIdPattern.test(operationIdValue),
     'acquisition request is invalid',
   );
 
   const request: AcquiredOperationInput = {
-    repositoryRoot: typeof repositoryRootValue === 'string' ? repositoryRootValue : '',
-    operationId: typeof operationIdValue === 'string' ? operationIdValue : '',
+    repositoryRoot: isStringValue(repositoryRootValue) ? repositoryRootValue : '',
+    operationId: isStringValue(operationIdValue) ? operationIdValue : '',
   };
 
   requireOperation(typeof operationCallback === 'function', 'callback is required');
@@ -1237,9 +1236,7 @@ async function advanceInitialization(
 
     reportCleanInitializationPhase('initializer-finish', startedAt);
     requireOperation(
-      typeof result.status === 'string' &&
-        typeof result.receipt === 'string' &&
-        typeof result.config_digest === 'string',
+      isStringValue(result.status) && isStringValue(result.receipt) && isStringValue(result.config_digest),
       'initializer completion receipt is incomplete',
     );
     requireOperation(
@@ -1367,16 +1364,16 @@ function strictMutationRequest(
   requireOperation(
     isPlainRecord(image) &&
       Object.keys(image).length === 5 &&
-      typeof repositoryRootValue === 'string' &&
+      isStringValue(repositoryRootValue) &&
       path.isAbsolute(repositoryRootValue) &&
       path.resolve(repositoryRootValue) === repositoryRootValue &&
-      typeof operationIdValue === 'string' &&
-      typeof planBindingValue === 'string' &&
+      isStringValue(operationIdValue) &&
+      isStringValue(planBindingValue) &&
       /^[a-f0-9]{64}$/u.test(planBindingValue) &&
       isPlainRecord(expectedStateValue) &&
       Object.keys(expectedStateValue).length === 1 &&
       (pendingSha256Value === null ||
-        (typeof pendingSha256Value === 'string' && /^[a-f0-9]{64}$/u.test(pendingSha256Value))) &&
+        (isStringValue(pendingSha256Value) && /^[a-f0-9]{64}$/u.test(pendingSha256Value))) &&
       ((action !== 'resume' && action !== 'retire') || pendingSha256Value !== null) &&
       isPlainRecord(authorizationValue) &&
       Object.keys(authorizationValue).length === 3 &&
@@ -1387,16 +1384,16 @@ function strictMutationRequest(
   );
 
   const mutationInput: MutationInput = {
-    repositoryRoot: typeof repositoryRootValue === 'string' ? repositoryRootValue : '',
-    operationId: typeof operationIdValue === 'string' ? operationIdValue : '',
-    planBinding: typeof planBindingValue === 'string' ? planBindingValue : '',
+    repositoryRoot: isStringValue(repositoryRootValue) ? repositoryRootValue : '',
+    operationId: isStringValue(operationIdValue) ? operationIdValue : '',
+    planBinding: isStringValue(planBindingValue) ? planBindingValue : '',
     expectedState: {
-      pending_sha256: typeof pendingSha256Value === 'string' ? pendingSha256Value : null,
+      pending_sha256: isStringValue(pendingSha256Value) ? pendingSha256Value : null,
     },
     authorization: {
       action,
-      operation_id: typeof operationIdValue === 'string' ? operationIdValue : '',
-      plan_binding: typeof planBindingValue === 'string' ? planBindingValue : '',
+      operation_id: isStringValue(operationIdValue) ? operationIdValue : '',
+      plan_binding: isStringValue(planBindingValue) ? planBindingValue : '',
     },
   };
 
@@ -1547,8 +1544,8 @@ export async function applyConsumerCleanInitialization(input: {
 
   const authorization: ConsumerCleanInitializationAuthorization = {
     action: 'apply',
-    operation_id: typeof authorizationOperationIdValue === 'string' ? authorizationOperationIdValue : '',
-    plan_binding: typeof authorizationPlanBindingValue === 'string' ? authorizationPlanBindingValue : '',
+    operation_id: isStringValue(authorizationOperationIdValue) ? authorizationOperationIdValue : '',
+    plan_binding: isStringValue(authorizationPlanBindingValue) ? authorizationPlanBindingValue : '',
   };
 
   const repositoryRoot = operation.root;

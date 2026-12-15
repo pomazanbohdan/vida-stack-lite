@@ -29,6 +29,7 @@ import {
 import { currentNativeSelfAttestation } from './runtime-config-rebind.ts';
 import { releaseState, releaseJournalFile, readUniquePublicationQualification } from './local-release-artifacts.ts';
 import { releasePath } from '../src/config/local-release-artifacts-boundary.ts';
+import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type RecoveryRequest =
   import('../src/orchestration/completed-source-report-recovery.ts').CompletedSourceReportRecoveryRequest;
@@ -121,7 +122,7 @@ function requireRecord(value: unknown, label: string): asserts value is Record<s
 }
 
 function requiredRecoveryString(value: unknown, label: string): string {
-  requireRecovery(typeof value === 'string', label);
+  requireRecovery(isStringValue(value), label);
 
   return value;
 }
@@ -138,8 +139,8 @@ const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes)
 const hashPattern = /^[a-f0-9]{64}$/;
 
 function addRecoveryArgument(values: Record<string, string>, flag: string | undefined, value: string | undefined) {
-  requireRecovery(typeof flag === 'string' && flag.startsWith('--'), 'argument flag invalid');
-  requireRecovery(typeof value === 'string' && value.length > 0, 'argument value missing');
+  requireRecovery(isStringValue(flag) && flag.startsWith('--'), 'argument flag invalid');
+  requireRecovery(isStringValue(value) && value.length > 0, 'argument value missing');
   requireRecovery(!Object.hasOwn(values, flag), 'argument is duplicated');
   values[flag] = value;
 }
@@ -149,9 +150,9 @@ function recoveryArgsFromValues(values: Record<string, string>): RecoveryArgs {
   const root = values['--project-root'];
   const requestPath = values['--request'];
   requireRecovery(mode === 'inspect' || mode === 'plan' || mode === 'apply', 'mode invalid');
-  requireRecovery(typeof root === 'string' && path.isAbsolute(root), 'project root must be absolute');
+  requireRecovery(isStringValue(root) && path.isAbsolute(root), 'project root must be absolute');
   requireRecovery(path.resolve(root) === root, 'project root must be canonical');
-  requireRecovery(typeof requestPath === 'string', 'request path is missing');
+  requireRecovery(isStringValue(requestPath), 'request path is missing');
 
   return { mode, root, requestPath };
 }
@@ -183,10 +184,9 @@ type RecoveryJsonValue =
 function recoveryJsonValue(value: unknown): RecoveryJsonValue {
   if (Array.isArray(value)) return value.map((item) => recoveryJsonValue(item));
 
-  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
-    return value;
+  if (value === null || isStringValue(value) || isNumberValue(value) || isBooleanValue(value)) return value;
 
-  if (typeof value === 'object')
+  if (isObjectValue(value))
     return Object.fromEntries(
       Object.entries(value).map(([key, item]): [string, RecoveryJsonValue] => [key, recoveryJsonValue(item)]),
     );
@@ -209,7 +209,7 @@ function readStrictJson(
   limit: number = 1024 * 1024,
   kind: 'object' | 'array' = 'object',
 ) {
-  requireRecovery(typeof reference === 'string', `${label} reference must be text`);
+  requireRecovery(isStringValue(reference), `${label} reference must be text`);
   requireRecovery(reference.length > 0 && reference.length <= 2048, `${label} reference length invalid`);
   const bytes = access.readBytes(reference, label);
   requireRecovery(bytes.length > 0, `${label} is empty`);
@@ -249,42 +249,36 @@ function readControllerCommand(root: string, access: SafeRepositoryAccess, reque
   requireRecord(command, 'controller command observation');
   requireRecovery(receipt.schema === 'ObservedControllerCommand/v1', 'controller command receipt schema differs');
   requireRecovery(
-    typeof receipt.source === 'string' &&
+    isStringValue(receipt.source) &&
       receipt.source.length > 0 &&
       receipt.source.length <= 256 &&
       receipt.source.trim() === receipt.source &&
       !/\p{Cc}/u.test(receipt.source),
     'controller provenance is invalid',
   );
-  requireRecovery(
-    typeof receipt.thread_id === 'string' && receipt.thread_id.length > 0,
-    'controller thread ID is missing',
-  );
-  requireRecovery(typeof receipt.turn_id === 'string' && receipt.turn_id.length > 0, 'controller turn ID is missing');
+  requireRecovery(isStringValue(receipt.thread_id) && receipt.thread_id.length > 0, 'controller thread ID is missing');
+  requireRecovery(isStringValue(receipt.turn_id) && receipt.turn_id.length > 0, 'controller turn ID is missing');
   requireRecovery(
     receipt.caller_observation_ref === request.terminalCallerObservationRef,
     'controller caller reference differs',
   );
   requireRecovery(
-    typeof receipt.report_tool_ref === 'string' &&
+    isStringValue(receipt.report_tool_ref) &&
       receipt.report_tool_ref.length > 0 &&
       receipt.report_tool_ref.length <= 256,
     'controller report-tool mapping is missing',
   );
   requireRecovery(
-    typeof receipt.attribution === 'string' && receipt.attribution.length <= 512,
+    isStringValue(receipt.attribution) && receipt.attribution.length <= 512,
     'controller attribution is invalid',
   );
   requireRecovery(
-    typeof command.id === 'string' && command.id.length > 0,
+    isStringValue(command.id) && command.id.length > 0,
     'controller command execution identity is invalid',
   );
+  requireRecovery(isStringValue(command.command) && command.command.length > 0, 'controller command text is missing');
   requireRecovery(
-    typeof command.command === 'string' && command.command.length > 0,
-    'controller command text is missing',
-  );
-  requireRecovery(
-    typeof command.cwd === 'string' && path.resolve(command.cwd) === path.resolve(root),
+    isStringValue(command.cwd) && path.resolve(command.cwd) === path.resolve(root),
     'writer command cwd differs',
   );
   requireRecovery(
@@ -526,15 +520,15 @@ function validateNativeManifestFields(value: Record<string, unknown>, label: str
   const inputs = requireArray(value.inputs, `${label} inputs`);
   const assetValue = value.asset;
   requireRecord(assetValue, `${label} asset`);
-  requireRecovery(typeof assetValue.file === 'string' && assetValue.file.length > 0, `${label} asset file is invalid`);
-  requireRecovery(typeof assetValue.sha256 === 'string', `${label} asset digest is invalid`);
+  requireRecovery(isStringValue(assetValue.file) && assetValue.file.length > 0, `${label} asset file is invalid`);
+  requireRecovery(isStringValue(assetValue.sha256), `${label} asset digest is invalid`);
   requireRecovery(
-    typeof assetValue.bytes === 'number' && Number.isSafeInteger(assetValue.bytes) && assetValue.bytes > 0,
+    isNumberValue(assetValue.bytes) && Number.isSafeInteger(assetValue.bytes) && assetValue.bytes > 0,
     `${label} asset byte count is invalid`,
   );
-  requireRecovery(typeof value.version === 'string', `${label} version is invalid`);
-  requireRecovery(typeof value.pin === 'string', `${label} pin is invalid`);
-  requireRecovery(typeof value.payloadId === 'string', `${label} payload identity is invalid`);
+  requireRecovery(isStringValue(value.version), `${label} version is invalid`);
+  requireRecovery(isStringValue(value.pin), `${label} pin is invalid`);
+  requireRecovery(isStringValue(value.payloadId), `${label} payload identity is invalid`);
 
   return {
     inputs,
@@ -578,10 +572,10 @@ function readNativeInstall(
     installValue.runtime_accepted === false && installValue.cleanup_complete === true,
     `${label} acceptance flags differ`,
   );
-  requireRecovery(typeof installValue.version === 'string', `${label} version is invalid`);
-  requireRecovery(typeof installValue.sha256 === 'string', `${label} digest is invalid`);
-  requireRecovery(typeof installValue.bytes === 'number', `${label} byte count is invalid`);
-  requireRecovery(typeof installValue.path === 'string', `${label} executable path is invalid`);
+  requireRecovery(isStringValue(installValue.version), `${label} version is invalid`);
+  requireRecovery(isStringValue(installValue.sha256), `${label} digest is invalid`);
+  requireRecovery(isNumberValue(installValue.bytes), `${label} byte count is invalid`);
+  requireRecovery(isStringValue(installValue.path), `${label} executable path is invalid`);
   requireRecovery(installValue.version === manifest.version, `${label} version differs from its manifest`);
   requireRecovery(
     hashPattern.test(installValue.sha256.toLowerCase()) &&
@@ -652,7 +646,7 @@ function verifyPairedNativeEndpoint(input: {
   const target = process.platform === 'win32' ? 'bun-windows-x64' : process.platform === 'linux' ? 'bun-linux-x64' : '';
   const row = qualification.producers.find((item) => item.target === target);
   const diagnostic = 'paired qualification, selected target or installed executable differs';
-  requireRecovery(row && typeof registered.path_command === 'string', diagnostic);
+  requireRecovery(row && isStringValue(registered.path_command), diagnostic);
   requireRecovery(
     isDeepStrictEqual(
       {
@@ -721,12 +715,12 @@ export function verifyQualifiedRuntimeCodeEndpoints(
     self = currentNativeSelfAttestation();
 
   requireRecord(updateValue, 'native system update');
-  requireRecovery(typeof updateValue.status === 'string', 'native update status is invalid');
-  requireRecovery(typeof updateValue.operation_id === 'string', 'native update operation ID is invalid');
-  requireRecovery(typeof updateValue.entry === 'string', 'native update entry path is invalid');
-  requireRecovery(typeof updateValue.version === 'string', 'native update version is invalid');
-  requireRecovery(typeof updateValue.run_id === 'string', 'native update run ID is invalid');
-  requireRecovery(typeof updateValue.artifact_id === 'string', 'native update artifact ID is invalid');
+  requireRecovery(isStringValue(updateValue.status), 'native update status is invalid');
+  requireRecovery(isStringValue(updateValue.operation_id), 'native update operation ID is invalid');
+  requireRecovery(isStringValue(updateValue.entry), 'native update entry path is invalid');
+  requireRecovery(isStringValue(updateValue.version), 'native update version is invalid');
+  requireRecovery(isStringValue(updateValue.run_id), 'native update run ID is invalid');
+  requireRecovery(isStringValue(updateValue.artifact_id), 'native update artifact ID is invalid');
   requireRecovery(updateValue.runtime_accepted === false, 'native update runtime acceptance is invalid');
   requireRecovery(updateValue.developer_unblocked === false, 'native update developer acceptance is invalid');
 
@@ -826,7 +820,7 @@ export function verifyQualifiedRuntimeCodeEndpoints(
         formed.version === self.package_version &&
         formed.run_id === update.run_id &&
         formed.artifact_id === update.artifact_id &&
-        typeof formed.request_id === 'string' &&
+        isStringValue(formed.request_id) &&
         hashPattern.test(formed.request_id),
       'current formation owner differs',
     );

@@ -17,6 +17,7 @@ import { validateFailedPrewriterRecoveryBasis } from '../src/orchestration/faile
 import type { StateVersion, WorkIdentity, WorkState } from '../src/host-state.ts';
 import type { MastraSessionLedgerState } from '../src/orchestration/persistent-session-handoff.ts';
 import type { ConfiguredFrontierReceipt } from '../src/orchestration/delivered-work-continuation-repair.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type RecoveryBase = {
   readonly schema: 'FailedPrewriterOwnerRecoveryRequest/v1';
@@ -57,11 +58,11 @@ function isWorkIdentity(value: unknown): value is WorkIdentity {
   return (
     isPlainRecord(value) &&
     keys(value) === 'integrations_digest,project_ids,repository_id,work_id' &&
-    typeof value.repository_id === 'string' &&
+    isStringValue(value.repository_id) &&
     Array.isArray(value.project_ids) &&
-    value.project_ids.every((item: unknown) => typeof item === 'string') &&
-    typeof value.integrations_digest === 'string' &&
-    typeof value.work_id === 'string'
+    value.project_ids.every((item: unknown) => isStringValue(item)) &&
+    isStringValue(value.integrations_digest) &&
+    isStringValue(value.work_id)
   );
 }
 
@@ -70,7 +71,7 @@ function isStateVersion(value: unknown): value is StateVersion {
     isPlainRecord(value) &&
     keys(value) === 'digest,revision' &&
     Number.isSafeInteger(value.revision) &&
-    typeof value.digest === 'string' &&
+    isStringValue(value.digest) &&
     /^[a-f0-9]{64}$/.test(value.digest)
   );
 }
@@ -85,7 +86,7 @@ function hasRecoveryBaseFields(value: Record<string, unknown>): value is Record<
     Number.isSafeInteger(value.attempt) &&
     Number(value.attempt) > 0 &&
     isWorkIdentity(value.identity) &&
-    typeof value.nativeSessionHandle === 'string' &&
+    isStringValue(value.nativeSessionHandle) &&
     value.nativeSessionHandle.length > 0 &&
     value.nativeSessionHandle.length <= 256
   );
@@ -170,7 +171,7 @@ export function recoverFailedPrewriterOwner(args: readonly string[]) {
     const key = args[index];
     const value = args[index + 1];
     requireRecovery(
-      typeof key === 'string' && typeof value === 'string' && value.length > 0 && !values.has(key),
+      isStringValue(key) && isStringValue(value) && value.length > 0 && !values.has(key),
       'arguments invalid',
     );
     values.set(key, value);

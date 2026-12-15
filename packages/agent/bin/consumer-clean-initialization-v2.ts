@@ -5,6 +5,7 @@ import schema from '../schemas/consumer-clean-initialization-operation.v2.schema
 import { canonicalJsonImageWithNodeLimit } from '../src/contracts/canonical-json-core.js';
 import { freezeJsonValue } from '../src/contracts/public-ingress.js';
 import { projectMappings } from './project-mapping-contract.ts';
+import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 type EffectState = 'not-started' | 'issued' | 'completed';
 
@@ -356,7 +357,7 @@ export function validateCleanInitializationOperationV2(value: unknown): Consumer
 export function sealCleanInitializationOperationV2(value: unknown): ConsumerCleanInitializationOperationV2 {
   const { image } = capture(value);
 
-  if (image === null || typeof image !== 'object' || Array.isArray(image) || Object.hasOwn(image, 'binding'))
+  if (image === null || !isObjectValue(image) || Array.isArray(image) || Object.hasOwn(image, 'binding'))
     fail('draft shape');
   const candidate = { ...image, binding: '0'.repeat(64) };
 

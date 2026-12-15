@@ -19,6 +19,7 @@ import {
   sealCleanInitializationOperationV2,
   type ConsumerCleanInitializationOperationV2,
 } from './consumer-clean-initialization-v2.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const maxFileBytes = 8 * 1024 * 1024;
 
@@ -96,7 +97,7 @@ function fileObservation(root: string, relative: string, access: ReturnType<type
 function configuredProjectPaths(config: AgentRuntimeConfig): string[] {
   return config.projects.flatMap((project) => [
     ...productDefinitionPaths(project).map((value) => value.split(/[?*]/, 1)[0]!.replace(/\/+$/, '') || '.'),
-    ...Object.values(project.path_overrides ?? {}).filter((value): value is string => typeof value === 'string'),
+    ...Object.values(project.path_overrides ?? {}).filter((value): value is string => isStringValue(value)),
   ]);
 }
 
@@ -129,7 +130,7 @@ function protectedPaths(config: AgentRuntimeConfig, projectRoots: readonly strin
 
   for (const item of result) {
     if (
-      typeof item !== 'string' ||
+      !isStringValue(item) ||
       !item ||
       item.includes('\\') ||
       item.includes(':') ||
@@ -188,7 +189,7 @@ export function captureConsumerCleanInitializationV2(
     if (exactPathExists(target, access, view)) fail('an initialization operation is already pending');
 
   if (
-    typeof operationId !== 'string' ||
+    !isStringValue(operationId) ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(operationId)
   )
     fail('operation identity is invalid');

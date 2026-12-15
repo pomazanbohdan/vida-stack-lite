@@ -11,6 +11,7 @@ import {
   HostStateStore,
 } from '../src/host-state.ts';
 import { assertWorkspaceDatabaseRelativePath } from '../src/config/workspace-database-raw.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type HostStateContext =
   ConstructorParameters<typeof HostStateStore> extends [Database, string, ...infer Context] ? Context : never;
@@ -18,7 +19,7 @@ type HostStateContext =
 const connectionReadOnlyModes = new WeakMap<Database, boolean>();
 
 function assertCanonicalAbsolutePath(value: string, label: string): void {
-  if (typeof value !== 'string') throw new Error(`CLI ${label} must be a string`);
+  if (!isStringValue(value)) throw new Error(`CLI ${label} must be a string`);
 
   if (!path.isAbsolute(value)) throw new Error(`CLI ${label} must be absolute`);
 

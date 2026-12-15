@@ -1,8 +1,5 @@
 {
   "bin/bun.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 12
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     },
@@ -11,9 +8,6 @@
     }
   },
   "bin/capture-completed-readonly.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 29
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 14
     },
@@ -38,9 +32,6 @@
     }
   },
   "bin/cli-metadata.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 2
     }
@@ -50,39 +41,25 @@
       "count": 1
     }
   },
-  "bin/consumer-clean-initialization-capture.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    }
-  },
   "bin/consumer-clean-initialization-operation.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 29
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 3
     }
   },
   "bin/consumer-clean-initialization-v2.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 4
     }
   },
   "bin/consumer-clean-initialization.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 3
     }
   },
   "bin/consumer-configuration-operation.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 6
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     },
@@ -90,15 +67,7 @@
       "count": 1
     }
   },
-  "bin/consumer-project-relocation.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 7
-    }
-  },
   "bin/continue-initial-source.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 30
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 9
     },
@@ -107,16 +76,13 @@
     }
   },
   "bin/development-controller-observation.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 14
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 7
     }
   },
   "bin/development-controller.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 33
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 9
@@ -126,17 +92,11 @@
     }
   },
   "bin/documentation-clear.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },
   "bin/documentation-policy-transition.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 55
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     },
@@ -146,7 +106,7 @@
   },
   "bin/forward-candidate-admission.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 14
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 4
@@ -156,9 +116,6 @@
     }
   },
   "bin/forward-review-proof.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 9
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 7
     },
@@ -167,9 +124,6 @@
     }
   },
   "bin/fs-safe-native-import-boundary.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 3
     },
@@ -178,9 +132,6 @@
     }
   },
   "bin/historical-normalization-resume.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 14
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 11
     },
@@ -189,9 +140,6 @@
     }
   },
   "bin/historical-terminal-synthesis-capture.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 35
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 7
     },
@@ -205,17 +153,11 @@
     }
   },
   "bin/init-configuration.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 5
-    },
     "import/no-cycle": {
       "count": 1
     }
   },
   "bin/init-core.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 10
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     },
@@ -224,9 +166,6 @@
     }
   },
   "bin/init-product-input.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }
@@ -241,7 +180,7 @@
   },
   "bin/init-terminal.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 2
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -251,24 +190,18 @@
     }
   },
   "bin/init.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 3
     }
   },
   "bin/install.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2
     }
   },
   "bin/local-release-artifacts.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 38
+      "count": 4
     },
     "anti-slop/no-unknown-parameters": {
       "count": 12
@@ -278,25 +211,16 @@
     }
   },
   "bin/project-mapping-contract.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 4
     }
   },
   "bin/qualified-runtime-code-continuation.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 5
     }
   },
   "bin/reconcile-artifacts.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     },
@@ -308,17 +232,11 @@
     }
   },
   "bin/reconcile-readonly-dispatch.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 25
-    },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 3
     }
   },
   "bin/reconcile-synthesis-qualification.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 41
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 8
     },
@@ -327,9 +245,6 @@
     }
   },
   "bin/recover-completed-source-report.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 36
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 6
     },
@@ -338,9 +253,6 @@
     }
   },
   "bin/recover-failed-prewriter-owner.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 8
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 5
     },
@@ -349,9 +261,6 @@
     }
   },
   "bin/recover-issued-source-report.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 13
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 4
     },
@@ -360,9 +269,6 @@
     }
   },
   "bin/release-preparation.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 32
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 14
     },
@@ -371,9 +277,6 @@
     }
   },
   "bin/repair-delivered-work-continuation.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 5
     },
@@ -382,9 +285,6 @@
     }
   },
   "bin/repair-release-retarget.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 28
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 7
     },
@@ -394,7 +294,7 @@
   },
   "bin/repair-research-records.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 10
+      "count": 3
     },
     "anti-slop/no-unknown-parameters": {
       "count": 8
@@ -407,17 +307,11 @@
     }
   },
   "bin/run-request-fields.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 6
-    },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2
     }
   },
   "bin/run.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 49
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 33
     },
@@ -433,7 +327,7 @@
   },
   "bin/runtime-code-rebind.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 66
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 4
@@ -446,9 +340,6 @@
     "anti-slop/no-known-value-widening": {
       "count": 1
     },
-    "anti-slop/no-runtime-typeof": {
-      "count": 46
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 25
     },
@@ -458,16 +349,13 @@
   },
   "bin/standalone-resources.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 12
+      "count": 4
     },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },
   "bin/synthesis-observation-correction.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 18
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 5
     },
@@ -475,15 +363,7 @@
       "count": 4
     }
   },
-  "bin/terminal-owner-release-request.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    }
-  },
   "bin/transition-failed-prewriter.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 6
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 4
     },
@@ -493,7 +373,7 @@
   },
   "bin/vida-agent.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 8
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -502,11 +382,6 @@
   "bin/work-item.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 2
-    }
-  },
-  "bin/workspace-database-cli.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
     }
   },
   "docs/research/bun-1.4.4-api/audit-catalog.ts": {

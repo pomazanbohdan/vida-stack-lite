@@ -29,7 +29,7 @@ type CliValues = Readonly<Record<string, string>>;
 
 function value(values: CliValues, key: string): string {
   const found = values[key];
-  required(typeof found === 'string', `missing ${key}`);
+  required(isStringValue(found), `missing ${key}`);
 
   return found;
 }
@@ -83,9 +83,9 @@ function parse(args: readonly string[]) {
     const key = args[i];
     const argument = args[i + 1];
     required(
-      typeof key === 'string' &&
+      isStringValue(key) &&
         key.startsWith('--') &&
-        typeof argument === 'string' &&
+        isStringValue(argument) &&
         argument.length > 0 &&
         !Object.hasOwn(values, key),
       'invalid arguments',
@@ -170,7 +170,7 @@ function validatePlan(planValue: unknown, workspaceId: string): Record<string, u
   required(plan.schema === 'DeliveredWorkContinuationIntegrityRepairPlan/v1', 'repair plan schema differs');
   const digest = plan.digest;
   const { digest: _digest, ...body } = plan;
-  required(typeof digest === 'string', 'frozen repair plan digest differs');
+  required(isStringValue(digest), 'frozen repair plan digest differs');
   required(digestPattern.test(digest), 'frozen repair plan digest differs');
   required(canonicalJsonDigest(body) === digest, 'frozen repair plan digest differs');
   const inspection = plan.inspection;
@@ -193,6 +193,7 @@ export {
 } from '../src/orchestration/delivered-work-continuation-repair.ts';
 
 import { assertApplicableRepairBranch } from '../src/orchestration/delivered-work-continuation-repair.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 export async function runDeliveredWorkContinuationRepair(
   args: Parameters<typeof parse>[0],

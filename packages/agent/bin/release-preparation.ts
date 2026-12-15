@@ -25,6 +25,7 @@ import {
   reconcileAllowedOptions,
   reconcileCliContracts,
 } from './reconcile-cli-contracts.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const releaseRoot = '.agent/work/agent-local-release';
 const intentPath = `${releaseRoot}/preparation.json`;
@@ -106,13 +107,13 @@ function parseNativePairRetirement(value: unknown): NativePairRetirement | null 
   if (value === undefined) return null;
   requireRelease(
     exactKeys(value, ['operation_id', 'version', 'pair_digest', 'ruleset_id']) &&
-      typeof value.operation_id === 'string' &&
+      isStringValue(value.operation_id) &&
       /^[a-z0-9][a-z0-9-]{0,95}$/.test(value.operation_id) &&
-      typeof value.version === 'string' &&
+      isStringValue(value.version) &&
       nextReleasePatch(value.version) !== null &&
-      typeof value.pair_digest === 'string' &&
+      isStringValue(value.pair_digest) &&
       /^[a-f0-9]{64}$/.test(value.pair_digest) &&
-      typeof value.ruleset_id === 'number' &&
+      isNumberValue(value.ruleset_id) &&
       Number.isSafeInteger(value.ruleset_id) &&
       value.ruleset_id > 0,
     'native pair retirement witness invalid',
@@ -130,8 +131,8 @@ function isPreparedRelease(value: unknown): value is PreparedRelease {
   return (
     exactKeys(value, ['schema', 'operation_id', 'version', 'status']) &&
     value.schema === 'VidaLocalReleaseState/v1' &&
-    typeof value.operation_id === 'string' &&
-    typeof value.version === 'string' &&
+    isStringValue(value.operation_id) &&
+    isStringValue(value.version) &&
     value.status === 'awaiting_assurance'
   );
 }
@@ -152,7 +153,7 @@ function readImage(root: string, relative: string): string | null {
 }
 
 function decodeImage(image: unknown): Buffer {
-  requireRelease(typeof image === 'string' && image.length <= byteLimit * 2, 'preparation image invalid');
+  requireRelease(isStringValue(image) && image.length <= byteLimit * 2, 'preparation image invalid');
   const bytes = Buffer.from(image, 'base64');
   requireRelease(bytes.length <= byteLimit && bytes.toString('base64') === image, 'preparation image encoding differs');
 
@@ -188,21 +189,18 @@ function parseCommittedRecipe(value: unknown, prepared: PreparedRelease): Commit
     'committed release recipe binding differs',
   );
   requireRelease(
-    typeof predecessor === 'string' && /^[a-z0-9][a-z0-9-]{0,95}$/.test(predecessor),
+    isStringValue(predecessor) && /^[a-z0-9][a-z0-9-]{0,95}$/.test(predecessor),
     'committed release recipe binding differs',
   );
-  requireRelease(
-    typeof commit === 'string' && /^[0-9a-f]{40}$/.test(commit),
-    'committed release recipe binding differs',
-  );
+  requireRelease(isStringValue(commit) && /^[0-9a-f]{40}$/.test(commit), 'committed release recipe binding differs');
   requireRelease(
     value.version === prepared.version && value.manifest_path === manifestPath,
     'committed release recipe binding differs',
   );
   requireRelease(
-    typeof manifestBefore === 'string' &&
-      typeof manifestAfter === 'string' &&
-      typeof expected === 'string' &&
+    isStringValue(manifestBefore) &&
+      isStringValue(manifestAfter) &&
+      isStringValue(expected) &&
       /^[a-f0-9]{64}$/.test(expected),
     'committed release recipe binding differs',
   );
@@ -213,7 +211,7 @@ function parseCommittedRecipe(value: unknown, prepared: PreparedRelease): Commit
   requireRelease(
     isRecord(beforeValue) &&
       beforeValue.name === 'vida-agent' &&
-      typeof beforeValue.version === 'string' &&
+      isStringValue(beforeValue.version) &&
       parseReleaseVersion(beforeValue.version) !== null &&
       afterBytes.equals(
         beforeValue.version === prepared.version
@@ -316,12 +314,12 @@ function validatePreparationTarget(
 
   if (value.before !== null) decodeImage(value.before);
   const before = value.before;
-  requireRelease(before === null || typeof before === 'string', 'preparation image invalid');
+  requireRelease(before === null || isStringValue(before), 'preparation image invalid');
   const afterImage = value.after;
   const after = decodeImage(afterImage);
-  requireRelease(typeof afterImage === 'string', 'preparation image invalid');
+  requireRelease(isStringValue(afterImage), 'preparation image invalid');
   const targetPath = value.path;
-  requireRelease(typeof targetPath === 'string', 'preparation target path or shape differs');
+  requireRelease(isStringValue(targetPath), 'preparation target path or shape differs');
   const afterJson: unknown = JSON.parse(after.toString('utf8'));
   requireRelease(
     targetPath === manifestPath || Buffer.from(releaseJSON(afterJson)).equals(after),
@@ -431,17 +429,17 @@ function validateIntent(value: unknown): PreparationIntent {
           ...(retirement ? ['retired_native_pair'] : []),
         ]) &&
           witness.role === 'baseline-only' &&
-          typeof witness.operation_id === 'string' &&
+          isStringValue(witness.operation_id) &&
           /^[a-z0-9][a-z0-9-]{0,95}$/.test(witness.operation_id) &&
           (replacesPreparation
-            ? typeof supersededDigest === 'string' &&
+            ? isStringValue(supersededDigest) &&
               /^[a-f0-9]{64}$/.test(supersededDigest) &&
               committedRecipe !== null &&
               committedRecipe.expected_source_binding === witness.current_source_binding
             : witness.version === priorVersion) &&
-          typeof witness.tag_sha === 'string' &&
+          isStringValue(witness.tag_sha) &&
           /^[a-f0-9]{40}$/.test(witness.tag_sha) &&
-          typeof witness.release_id === 'number' &&
+          isNumberValue(witness.release_id) &&
           Number.isSafeInteger(witness.release_id) &&
           witness.release_id > 0 &&
           [
@@ -454,15 +452,15 @@ function validateIntent(value: unknown): PreparationIntent {
           ].every((key) => {
             const digest = witness[key];
 
-            return typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest);
+            return isStringValue(digest) && /^[a-f0-9]{64}$/.test(digest);
           }) &&
           Array.isArray(witness.requests) &&
           witness.requests.length === 2 &&
           witness.requests.every(
             (request: unknown) =>
               exactKeys(request, ['request_id', 'digest']) &&
-              typeof request.request_id === 'string' &&
-              typeof request.digest === 'string' &&
+              isStringValue(request.request_id) &&
+              isStringValue(request.digest) &&
               /^[a-f0-9]{64}$/.test(request.digest),
           ) &&
           new Set(witness.requests.map((request: unknown) => (isRecord(request) ? request.request_id : undefined)))
@@ -495,7 +493,7 @@ function validateIntent(value: unknown): PreparationIntent {
       requireRelease(
         parseReleaseVersion(witness.version) !== null &&
           (!retirement ||
-            (typeof witness.version === 'string' &&
+            (isStringValue(witness.version) &&
               retirement.operation_id !== witness.operation_id &&
               retirement.operation_id !== prepared.operation_id &&
               Bun.semver.order(retirement.version, witness.version) > 0)) &&
@@ -622,7 +620,7 @@ export function resumeReleasePreparation(root: string, successor?: PreparationSu
     const witness: unknown = JSON.parse(decodeImage(metadata.after).toString('utf8'));
 
     if (isRecord(witness) && witness.schema === 'VidaPublishedVersionBaseline/v1') {
-      if (typeof witness.superseded_preparation_digest === 'string') verifySupersededPreparation(root, intent, witness);
+      if (isStringValue(witness.superseded_preparation_digest)) verifySupersededPreparation(root, intent, witness);
       else verifyPublishedBaselineJournal(root, witness);
     }
   }
@@ -840,9 +838,9 @@ function readSupersededCommittedPreparation(
     const state: unknown = JSON.parse(decodeImage(image).toString('utf8'));
     requireRelease(
       isRecord(state) &&
-        typeof state.operation_id === 'string' &&
+        isStringValue(state.operation_id) &&
         state.operation_id !== prepared.operation_id &&
-        typeof state.version === 'string' &&
+        isStringValue(state.version) &&
         parseReleaseVersion(state.version) !== null &&
         Bun.semver.order(state.version, prepared.version) < 0,
       'superseded preparation already has local release evidence; preserve UNKNOWN',
@@ -915,7 +913,7 @@ export function inspectIssuedNativePairPreparation(
 
 function verifyPublishedBaselineJournal(root: string, witness: Record<string, unknown>): void {
   const operation = witness.operation_id;
-  requireRelease(typeof operation === 'string', 'published baseline operation missing');
+  requireRelease(isStringValue(operation), 'published baseline operation missing');
   const journal = readReleaseBytes(root, `${releaseRoot}/${operation}/release.json`, byteLimit);
   requireRelease(
     releaseDigest(journal) === witness.journal_digest,
@@ -992,7 +990,7 @@ function referencedRevision(intent: PreparationIntent, predecessor: string, comm
     superseded.operation_id === predecessor &&
       recipe.commit === commit &&
       isRecord(witness) &&
-      typeof witness.superseded_preparation_digest === 'string',
+      isStringValue(witness.superseded_preparation_digest),
     'unissued preparation retry differs; preserve UNKNOWN',
   );
 
@@ -1104,7 +1102,7 @@ export function runReleasePreparation(args: readonly string[]): Promise<Prepared
   requireRelease(
     options.get('--kind') === 'release-preparation' &&
       contract.modes.includes(selectedMode) &&
-      typeof projectRoot === 'string' &&
+      isStringValue(projectRoot) &&
       path.isAbsolute(projectRoot),
     'release preparation supports exact resume only',
   );
@@ -1124,7 +1122,7 @@ function preparationOptions(args: readonly string[], allowedOptions: readonly st
     const key = args[index];
     const value = args[index + 1];
     requireRelease(
-      typeof key === 'string' && allowedOptions.includes(key) && !options.has(key) && typeof value === 'string',
+      isStringValue(key) && allowedOptions.includes(key) && !options.has(key) && isStringValue(value),
       'release preparation arguments differ',
     );
     options.set(key, value);

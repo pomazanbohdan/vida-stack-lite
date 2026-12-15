@@ -8,6 +8,7 @@ import { reconcileCliContracts, reconcileExpectedOptions } from './reconcile-cli
 import type { DatabaseWorkOutcome } from '../src/config/workspace-database-raw.js';
 import type { MaintenanceFence, MaintenanceFenceBinding, MaintenanceReleaseVerifier } from '../src/host-state.ts';
 import type { planResearchSourceIdentityRepair } from './repair-research-records.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type OptionValues = Record<string, string>;
 
@@ -35,7 +36,7 @@ function required(condition: boolean, message: string): asserts condition {
 }
 
 function isString(value: unknown): value is string {
-  return typeof value === 'string';
+  return isStringValue(value);
 }
 
 function isStringArray(value: unknown): value is string[] {
@@ -211,7 +212,7 @@ export async function runReconcileArtifacts(args: string[], { onPhase }: Reconci
     };
 
     const handlerName = contract.handler;
-    required(typeof handlerName === 'string', 'artifact repair handler is unavailable');
+    required(isStringValue(handlerName), 'artifact repair handler is unavailable');
     const handler = handlerTable[handlerName];
     required(handler !== undefined, 'artifact repair handler is unavailable');
 

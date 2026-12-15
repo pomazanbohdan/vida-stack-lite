@@ -1,5 +1,6 @@
 import type { StateVersion, WorkIdentity } from '../src/host-state.ts';
 import { exactKeys, isRecord, isStateVersion, isString, isWorkIdentity } from './run-request-fields.ts';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 export type TerminalOwnerSuspension = Parameters<
   typeof import('../src/orchestration/suspend-local-work.ts').suspendTerminalOwnerWork
@@ -53,7 +54,7 @@ function isTerminalOwnerEvidenceReference(value: unknown): value is TerminalOwne
     !/^(?:\/|[A-Za-z]:)/.test(value.path) &&
     !/\p{Cc}/u.test(value.path) &&
     value.path.split('/').every((part) => part && part !== '.' && part !== '..') &&
-    typeof value.sha256 === 'string' &&
+    isStringValue(value.sha256) &&
     /^[a-f0-9]{64}$/.test(value.sha256)
   );
 }
@@ -107,11 +108,11 @@ function isTerminalOwnerReleaseInspection(value: unknown): value is TerminalOwne
 }
 
 function isSha256(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  return isStringValue(value) && /^[a-f0-9]{64}$/.test(value);
 }
 
 function isBoundedIdentifier(value: unknown, max: number): value is string {
-  return typeof value === 'string' && value.length > 0 && value.length <= max && !/\p{Cc}/u.test(value);
+  return isStringValue(value) && value.length > 0 && value.length <= max && !/\p{Cc}/u.test(value);
 }
 
 export function isTerminalOwnerReleaseRequest(
@@ -132,7 +133,7 @@ export function isTerminalOwnerReleaseRequest(
     value.identity.work_id.length === 0 ||
     value.identity.work_id.length > 128 ||
     !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value.identity.work_id) ||
-    typeof value.attempt !== 'number' ||
+    !isNumberValue(value.attempt) ||
     !Number.isSafeInteger(value.attempt) ||
     value.attempt <= 0 ||
     !isString(value.userRequestPointer) ||

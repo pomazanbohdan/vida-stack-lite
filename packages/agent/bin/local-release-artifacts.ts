@@ -46,6 +46,7 @@ import {
   sameReleaseFileImage,
   scratch,
 } from '../src/config/local-release-artifacts-boundary.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type ReleaseStatus =
   | 'awaiting_assurance'
@@ -173,7 +174,7 @@ export function parseReleaseSourceObservation(value: unknown): SourceObservation
 
   requireRelease(
     Object.keys(value).sort().join() === ['path', 'identity', 'sha256'].sort().join() &&
-      typeof value.sha256 === 'string' &&
+      isStringValue(value.sha256) &&
       /^[a-f0-9]{64}$/.test(value.sha256),
     'release Source file fields differ',
   );
@@ -217,7 +218,7 @@ function isReleaseState(value: unknown): value is ReleaseState {
   return (
     isRecord(value) &&
     value.schema === 'VidaLocalReleaseState/v1' &&
-    typeof value.operation_id === 'string' &&
+    isStringValue(value.operation_id) &&
     releaseIdPattern.test(value.operation_id) &&
     parseReleaseVersion(value.version) !== null &&
     isReleaseStatus(value.status) &&
@@ -259,7 +260,7 @@ export function isPreparedReleaseSourceStatus(
 
 function isReleaseStatus(value: unknown): value is ReleaseStatus {
   return (
-    typeof value === 'string' &&
+    isStringValue(value) &&
     ['awaiting_assurance', 'running', 'qualified', 'packing', 'packed', 'installing', 'successful', 'failed'].includes(
       value,
     )
@@ -338,7 +339,7 @@ function isNodeSqliteModule(value: unknown): value is typeof import('node:sqlite
 export function isSqliteBusy(error: unknown): boolean {
   return (
     error !== null &&
-    typeof error === 'object' &&
+    isObjectValue(error) &&
     (('errcode' in error && error.errcode === 5) || ('code' in error && error.code === 'SQLITE_BUSY'))
   );
 }
@@ -389,7 +390,7 @@ function assertPreparationSettled(root: string): void {
 function isThenable(value: unknown): value is PromiseLike<unknown> {
   return (
     value !== null &&
-    (typeof value === 'object' || typeof value === 'function') &&
+    (isObjectValue(value) || typeof value === 'function') &&
     'then' in value &&
     typeof value.then === 'function'
   );
@@ -491,7 +492,7 @@ export function readSelectedTarball(
   requireRelease(
     item.name === 'vida-agent' &&
       item.version === version &&
-      typeof item.filename === 'string' &&
+      isStringValue(item.filename) &&
       path.basename(item.filename) === item.filename &&
       parseReleaseVersion(version) !== null &&
       item.filename === 'vida-agent-' + version + '.tgz' &&
@@ -537,7 +538,7 @@ function registerRepairSourceNode(state: RepairSourceState, relative: string, fi
 
   if (previous !== undefined) {
     if (previous === physicalKey) return;
-    requireRelease(typeof previous === 'object', 'Source changed during scan');
+    requireRelease(isObjectValue(previous), 'Source changed during scan');
     state.physicalNodes.delete(previous);
 
     if (!state.physicalNodes.has(physicalKey)) state.physicalNodes.add(physicalKey);
@@ -569,7 +570,7 @@ function verifySourceDirectories(directories: readonly SourceDirectoryIdentity[]
 }
 
 function isRepairSourcePass(value: unknown): value is RepairSourcePass {
-  return typeof value === 'object' && value !== null && '__repairSourcePass' in value;
+  return isObjectValue(value) && value !== null && '__repairSourcePass' in value;
 }
 
 export function createRepairSourcePass(): RepairSourcePass {
@@ -935,7 +936,7 @@ function committedSourceEntries(root: string, commit: string, linuxInstaller: bo
       metadata.length === 3 &&
         metadata[1] === 'blob' &&
         (modeValue === '100644' || modeValue === '100755') &&
-        typeof metadata[2] === 'string' &&
+        isStringValue(metadata[2]) &&
         /^[0-9a-f]{40}$/.test(metadata[2]),
       'committed Source entry is not a regular blob',
     );
@@ -981,7 +982,7 @@ function committedSourceBlobs(root: string, oids: readonly string[]): Map<string
       header.length === 3 &&
         header[0] === oid &&
         header[1] === 'blob' &&
-        typeof header[2] === 'string' &&
+        isStringValue(header[2]) &&
         /^[0-9]+$/.test(header[2]) &&
         Number.isSafeInteger(size) &&
         size >= 0,
@@ -1219,7 +1220,7 @@ function readCommittedReleaseTree(root: string, commit: string, linuxInstaller: 
     .split(/\r?\n/);
 
   requireRelease(
-    typeof top === 'string' && path.isAbsolute(top) && extra.length === 0,
+    isStringValue(top) && path.isAbsolute(top) && extra.length === 0,
     'committed Source repository root differs',
   );
   const toplevel = path.resolve(top);
@@ -1457,15 +1458,15 @@ function qualificationKeys(value: unknown, fields: readonly string[]): value is 
 }
 
 function qualificationHash(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  return isStringValue(value) && /^[a-f0-9]{64}$/.test(value);
 }
 
 function qualificationNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+  return isNumberValue(value) && Number.isSafeInteger(value) && value > 0;
 }
 
 function qualificationProviderId(value: unknown): value is string {
-  return typeof value === 'string' && /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value));
+  return isStringValue(value) && /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value));
 }
 
 function qualificationFields(value: unknown, expected: Record<string, unknown>): value is Record<string, unknown> {
@@ -1598,8 +1599,7 @@ function qualificationClaimAsset(assets: unknown[], file: string, bytes: number,
 }
 
 function qualificationJobStep(job: Record<string, unknown>, name: string): boolean {
-  if (!isUnknownArray(job.steps) || typeof job.started_at !== 'string' || typeof job.completed_at !== 'string')
-    return false;
+  if (!isUnknownArray(job.steps) || !isStringValue(job.started_at) || !isStringValue(job.completed_at)) return false;
   const matches = job.steps.filter((step: unknown) => isRecord(step) && step.name === name);
 
   if (matches.length !== 1 || !isRecord(matches[0])) return false;
@@ -1608,8 +1608,8 @@ function qualificationJobStep(job: Record<string, unknown>, name: string): boole
   if (
     !qualificationFields(step, { status: 'completed', conclusion: 'success' }) ||
     !qualificationNumber(step.number) ||
-    typeof step.started_at !== 'string' ||
-    typeof step.completed_at !== 'string'
+    !isStringValue(step.started_at) ||
+    !isStringValue(step.completed_at)
   )
     return false;
 
@@ -1628,11 +1628,7 @@ function qualificationJobStep(job: Record<string, unknown>, name: string): boole
 }
 
 function qualificationArtifactInterval(job: Record<string, unknown>, artifact: Record<string, unknown>): boolean {
-  if (
-    typeof job.started_at !== 'string' ||
-    typeof job.completed_at !== 'string' ||
-    typeof artifact.created_at !== 'string'
-  )
+  if (!isStringValue(job.started_at) || !isStringValue(job.completed_at) || !isStringValue(artifact.created_at))
     return false;
 
   const start = Date.parse(job.started_at),
@@ -1643,7 +1639,7 @@ function qualificationArtifactInterval(job: Record<string, unknown>, artifact: R
 }
 
 function qualificationPublisherOrder(job: Record<string, unknown>, artifact: Record<string, unknown>): boolean {
-  if (!isUnknownArray(job.steps) || typeof artifact.created_at !== 'string') return false;
+  if (!isUnknownArray(job.steps) || !isStringValue(artifact.created_at)) return false;
   const publish = job.steps.find((step: unknown) => isRecord(step) && step.name === 'publish-release');
   const upload = job.steps.find((step: unknown) => isRecord(step) && step.name === 'upload-publication-receipt');
 
@@ -1652,8 +1648,8 @@ function qualificationPublisherOrder(job: Record<string, unknown>, artifact: Rec
     !isRecord(upload) ||
     !qualificationNumber(publish.number) ||
     !qualificationNumber(upload.number) ||
-    typeof publish.completed_at !== 'string' ||
-    typeof upload.started_at !== 'string'
+    !isStringValue(publish.completed_at) ||
+    !isStringValue(upload.started_at)
   )
     return false;
 
@@ -1700,11 +1696,11 @@ function qualificationValue(value: unknown): value is PublicationQualification {
 
   return (
     value.schema === 'VidaPublicationQualification/v1' &&
-    typeof value.operation_id === 'string' &&
+    isStringValue(value.operation_id) &&
     releaseIdPattern.test(value.operation_id) &&
-    typeof value.version === 'string' &&
+    isStringValue(value.version) &&
     parseReleaseVersion(value.version) !== null &&
-    typeof value.source_commit === 'string' &&
+    isStringValue(value.source_commit) &&
     /^[a-f0-9]{40}$/.test(value.source_commit) &&
     [
       value.source_binding,
@@ -1716,7 +1712,7 @@ function qualificationValue(value: unknown): value is PublicationQualification {
     ].every(qualificationHash) &&
     qualificationProviderId(pub.run_id) &&
     [pub.run_attempt, pub.job_id, pub.artifact_id, pub.release_id].every(qualificationNumber) &&
-    typeof pub.tag_sha === 'string' &&
+    isStringValue(pub.tag_sha) &&
     /^[a-f0-9]{40}$/.test(pub.tag_sha) &&
     ['transport_sha256', 'receipt_sha256', 'claim_sha256', 'assets_sha256', 'provider_sha256', 'workflow_sha256'].every(
       (key) => qualificationHash(pub[key]),
@@ -1876,7 +1872,7 @@ export function readPublicationQualification(
 
   const selection: unknown = JSON.parse(selectionBytes.toString('utf8'));
   requireRelease(
-    typeof intentDigest === 'string' &&
+    isStringValue(intentDigest) &&
       intentDigest === releaseDigest(releaseJSON(intentBody)) &&
       isRecord(intent.binding) &&
       intent.binding.selection_sha256 === selectionHash &&
@@ -2103,8 +2099,8 @@ export function readPublicationQualification(
           ? row.quality_job_id !== null &&
             qualificationJob(proof.quality_job, row.quality_job_id, 'release-assurance', row.run_id, row.run_attempt) &&
             qualificationJobStep(proof.quality_job, 'release-assurance') &&
-            typeof proof.quality_job.completed_at === 'string' &&
-            typeof proof.job.started_at === 'string' &&
+            isStringValue(proof.quality_job.completed_at) &&
+            isStringValue(proof.job.started_at) &&
             Date.parse(proof.quality_job.completed_at) <= Date.parse(proof.job.started_at) &&
             proof.quality_job.id !== proof.job.id
           : proof.quality_job === null) &&
@@ -2151,7 +2147,7 @@ export function readPublicationQualification(
         isRecord(manifestValue.asset) &&
         qualificationNumber(manifestValue.asset.bytes) &&
         qualificationHash(manifestValue.asset.sha256) &&
-        typeof manifestValue.asset.file === 'string' &&
+        isStringValue(manifestValue.asset.file) &&
         qualificationHash(manifestValue.payloadId),
       'retained producer manifest identity differs',
     );
@@ -2239,8 +2235,8 @@ export function readUniquePublicationQualification(root: string, operation: stri
   const match = /^([1-9][0-9]*)-([1-9][0-9]*)$/.exec(entry.name);
   requireRelease(
     match &&
-      typeof match[1] === 'string' &&
-      typeof match[2] === 'string' &&
+      isStringValue(match[1]) &&
+      isStringValue(match[2]) &&
       Number.isSafeInteger(Number(match[1])) &&
       Number.isSafeInteger(Number(match[2])),
     'publication qualification directory invalid',

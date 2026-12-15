@@ -28,6 +28,7 @@ import {
 } from './consumer-project-relocation.ts';
 import type { ConsumerProjectMove, ConsumerProjectMoveInventory } from './consumer-project-relocation.ts';
 import { validateConsumerConfigurationOperation } from './consumer-configuration-operation.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 export interface ConsumerConfigurationRequestV1 {
   readonly schema?: never;
@@ -361,7 +362,7 @@ function capture(
   const grants: string[] = [];
 
   for (const grant of request.teamProjectGrants ?? []) {
-    if (typeof grant !== 'string') throw new Error('Team grants must be unique TEAM=PROJECT mappings');
+    if (!isStringValue(grant)) throw new Error('Team grants must be unique TEAM=PROJECT mappings');
     grants.push(grant);
   }
 
@@ -473,7 +474,7 @@ function capture(
       throw new Error('Executor model is not a supported scalar');
     const modelNode = document.getIn(['agents', 'profiles', 'executor', 'model'], true);
 
-    if (!isScalar(modelNode) || typeof modelNode.value !== 'string' || modelNode.anchor || modelNode.tag)
+    if (!isScalar(modelNode) || !isStringValue(modelNode.value) || modelNode.anchor || modelNode.tag)
       throw new Error('Executor model is not a plain configuration scalar');
 
     if (modelNode.value === executorModel) throw new Error('Executor model is unchanged');
@@ -530,7 +531,7 @@ function capture(
     ];
 
     for (const [field, value] of productPaths) {
-      if (typeof value !== 'string') throw new Error('Project path is invalid');
+      if (!isStringValue(value)) throw new Error('Project path is invalid');
       document.setIn(['projects', index, ...field], rebaseProjectPath(value, [move]));
     }
 
@@ -544,7 +545,7 @@ function capture(
 
     if (overrides)
       for (const [key, value] of Object.entries(overrides)) {
-        if (typeof value !== 'string') throw new Error('Project path override is invalid');
+        if (!isStringValue(value)) throw new Error('Project path override is invalid');
         document.setIn(['projects', index, 'path_overrides', key], rebaseProjectPath(value, [move]));
       }
   }
@@ -629,7 +630,7 @@ function capture(
           if (isRecord(profiles)) {
             const executor: unknown = profiles.executor;
 
-            if (executor !== null && typeof executor === 'object') Object.assign(executor, { model: null });
+            if (executor !== null && isObjectValue(executor)) Object.assign(executor, { model: null });
           }
         }
       }

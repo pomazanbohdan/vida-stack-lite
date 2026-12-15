@@ -32,6 +32,7 @@ import {
 } from '../src/documentation/policy-transition.ts';
 import type { Database as SqliteDatabase } from 'bun:sqlite';
 import type { MaintenanceFenceBinding as FenceBinding } from '../src/host-state.ts';
+import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type CliValues = Record<string, string> & {
   '--mode': string;
@@ -153,13 +154,13 @@ type PolicyEvidence = {
 type ActiveSelectorEvidence = { readonly schema: 'ActiveRuntimeSelector/v1'; readonly payload_manifest_sha256: string };
 
 function isCliValues(value: Record<string, string>): value is CliValues {
-  return ['--mode', '--project-root', '--repair-id', '--kind', '--work-id', '--repository', '--project'].every(
-    (key) => typeof value[key] === 'string',
+  return ['--mode', '--project-root', '--repair-id', '--kind', '--work-id', '--repository', '--project'].every((key) =>
+    isStringValue(value[key]),
   );
 }
 
 function isPlanningCliValues(value: CliValues): value is PlanningCliValues {
-  return ['--actor', '--instruction-ref', '--baseline', '--timestamp'].every((key) => typeof value[key] === 'string');
+  return ['--actor', '--instruction-ref', '--baseline', '--timestamp'].every((key) => isStringValue(value[key]));
 }
 
 function checkedCliValues(value: Record<string, string>): CliValues {
@@ -171,9 +172,9 @@ function checkedCliValues(value: Record<string, string>): CliValues {
 function isForwardAdmission(value: unknown): value is VerifiedForwardAdmission {
   return (
     isRecord(value) &&
-    typeof value.payload_root === 'string' &&
-    typeof value.target_path === 'string' &&
-    typeof value.operation_id === 'string'
+    isStringValue(value.payload_root) &&
+    isStringValue(value.target_path) &&
+    isStringValue(value.operation_id)
   );
 }
 
@@ -182,25 +183,24 @@ function isFenceBinding(value: unknown): value is FenceBinding {
     isRecord(value) &&
     value.schema === 'MaintenanceFenceBinding/v1' &&
     Array.isArray(value.project_ids) &&
-    value.project_ids.every((entry) => typeof entry === 'string') &&
-    typeof value.operation_id === 'string' &&
-    typeof value.manifest_digest === 'string' &&
-    typeof value.request_digest === 'string' &&
-    typeof value.bindings_digest === 'string' &&
-    typeof value.closure_digest === 'string' &&
-    typeof value.bundle_digest === 'string'
+    value.project_ids.every((entry) => isStringValue(entry)) &&
+    isStringValue(value.operation_id) &&
+    isStringValue(value.manifest_digest) &&
+    isStringValue(value.request_digest) &&
+    isStringValue(value.bindings_digest) &&
+    isStringValue(value.closure_digest) &&
+    isStringValue(value.bundle_digest)
   );
 }
 
 function requiredTargetPath(value: string | undefined): string {
-  if (typeof value !== 'string' || !value)
-    throw Error('documentation policy transition: target policy path is required');
+  if (!isStringValue(value) || !value) throw Error('documentation policy transition: target policy path is required');
 
   return value;
 }
 
 function requiredAdmissionString(value: string | undefined, field: string): string {
-  requireTransition(typeof value === 'string' && value.length > 0, 'forward admission ' + field + ' is required');
+  requireTransition(isStringValue(value) && value.length > 0, 'forward admission ' + field + ' is required');
 
   return value;
 }
@@ -208,15 +208,15 @@ function requiredAdmissionString(value: string | undefined, field: string): stri
 function isScopeEvidence(value: unknown): value is ScopeEvidence {
   return (
     isRecord(value) &&
-    typeof value.work_id === 'string' &&
-    typeof value.owner === 'string' &&
+    isStringValue(value.work_id) &&
+    isStringValue(value.owner) &&
     isRecord(value.attribution) &&
-    typeof value.attribution.pointer === 'string' &&
+    isStringValue(value.attribution.pointer) &&
     Array.isArray(value.allowed_paths) &&
-    value.allowed_paths.every((entry) => typeof entry === 'string') &&
+    value.allowed_paths.every((entry) => isStringValue(entry)) &&
     Array.isArray(value.documentation_paths) &&
-    value.documentation_paths.every((entry) => typeof entry === 'string') &&
-    typeof value.source_revision === 'string'
+    value.documentation_paths.every((entry) => isStringValue(entry)) &&
+    isStringValue(value.source_revision)
   );
 }
 
@@ -230,47 +230,41 @@ function hasBaselineIdentity(value: Record<string, unknown>): boolean {
 
 function hasBaselineDigestFields(value: Record<string, unknown>): boolean {
   return (
-    typeof value.digest === 'string' &&
-    typeof value.phase === 'string' &&
-    typeof value.status === 'string' &&
-    typeof value.work_id === 'string'
+    isStringValue(value.digest) &&
+    isStringValue(value.phase) &&
+    isStringValue(value.status) &&
+    isStringValue(value.work_id)
   );
 }
 
 function hasBaselineScopeFields(value: Record<string, unknown>): boolean {
   return (
-    typeof value.source_revision === 'string' &&
-    typeof value.scope_digest === 'string' &&
-    typeof value.config_digest === 'string' &&
-    typeof value.project_context_digest === 'string'
+    isStringValue(value.source_revision) &&
+    isStringValue(value.scope_digest) &&
+    isStringValue(value.config_digest) &&
+    isStringValue(value.project_context_digest)
   );
 }
 
 function hasBaselinePolicyFields(value: Record<string, unknown>): boolean {
-  return (
-    typeof value.policy_path === 'string' &&
-    typeof value.policy_digest === 'string' &&
-    typeof value.created_at === 'string'
-  );
+  return isStringValue(value.policy_path) && isStringValue(value.policy_digest) && isStringValue(value.created_at);
 }
 
 function hasBaselineDocuments(value: Record<string, unknown>): boolean {
   return (
     Array.isArray(value.documents) &&
-    value.documents.every(
-      (entry) => isRecord(entry) && typeof entry.path === 'string' && typeof entry.sha256 === 'string',
-    )
+    value.documents.every((entry) => isRecord(entry) && isStringValue(entry.path) && isStringValue(entry.sha256))
   );
 }
 
 function isPolicyEvidence(value: unknown): value is PolicyEvidence {
   return (
     isRecord(value) &&
-    typeof value.source_path === 'string' &&
-    typeof value.changelog_required === 'boolean' &&
-    typeof value.changelog_path === 'string' &&
+    isStringValue(value.source_path) &&
+    isBooleanValue(value.changelog_required) &&
+    isStringValue(value.changelog_path) &&
     Array.isArray(value.excluded_roots) &&
-    value.excluded_roots.every((entry) => typeof entry === 'string')
+    value.excluded_roots.every((entry) => isStringValue(entry))
   );
 }
 
@@ -305,7 +299,7 @@ function isActiveSelector(value: unknown): value is ActiveSelectorEvidence {
   return (
     isRecord(value) &&
     value.schema === 'ActiveRuntimeSelector/v1' &&
-    typeof value.payload_manifest_sha256 === 'string' &&
+    isStringValue(value.payload_manifest_sha256) &&
     /^[a-f0-9]{64}$/.test(value.payload_manifest_sha256)
   );
 }
@@ -350,17 +344,17 @@ function isTransitionPlan(value: unknown): value is TransitionPlan {
 
   return (
     isRecord(value) &&
-    strings.every((key) => typeof value[key] === 'string') &&
+    strings.every((key) => isStringValue(value[key])) &&
     Array.isArray(value.project_ids) &&
-    value.project_ids.every((entry) => typeof entry === 'string') &&
+    value.project_ids.every((entry) => isStringValue(entry)) &&
     Array.isArray(value.added_maps) &&
     value.added_maps.every(
       (entry) =>
         isRecord(entry) &&
-        typeof entry.path === 'string' &&
-        typeof entry.sha256 === 'string' &&
-        typeof entry.bytes === 'string' &&
-        typeof entry.size === 'number',
+        isStringValue(entry.path) &&
+        isStringValue(entry.sha256) &&
+        isStringValue(entry.bytes) &&
+        isNumberValue(entry.size),
     ) &&
     (value.source_admission === null || isForwardAdmission(value.source_admission)) &&
     isFenceBinding(value.fence_binding)
@@ -380,18 +374,18 @@ function isTransitionOperation(value: unknown): value is TransitionOperation {
 function hasTransitionOperationFields(value: Record<string, unknown>): boolean {
   return (
     value.schema === 'DocumentationPolicyTransition/v1' &&
-    typeof value.revision === 'number' &&
+    isNumberValue(value.revision) &&
     Number.isSafeInteger(value.revision) &&
-    typeof value.phase === 'string' &&
-    typeof value.maintenance_released === 'boolean' &&
-    typeof value.plan_digest === 'string'
+    isStringValue(value.phase) &&
+    isBooleanValue(value.maintenance_released) &&
+    isStringValue(value.plan_digest)
   );
 }
 
 function hasTransitionEvents(value: Record<string, unknown>): boolean {
   return (
     Array.isArray(value.events) &&
-    value.events.every((event) => isRecord(event) && typeof event.path === 'string' && typeof event.bytes === 'string')
+    value.events.every((event) => isRecord(event) && isStringValue(event.path) && isStringValue(event.bytes))
   );
 }
 
@@ -399,9 +393,9 @@ function hasTransitionCloseout(value: Record<string, unknown>): boolean {
   return (
     value.closeout === null ||
     (isRecord(value.closeout) &&
-      typeof value.closeout.path === 'string' &&
-      typeof value.closeout.sha256 === 'string' &&
-      typeof value.closeout.checkpoint_digest === 'string')
+      isStringValue(value.closeout.path) &&
+      isStringValue(value.closeout.sha256) &&
+      isStringValue(value.closeout.checkpoint_digest))
   );
 }
 
@@ -442,9 +436,9 @@ function parse(args: string[]): CliValues {
       value = args[i + 1];
 
     requireTransition(
-      typeof key === 'string' &&
+      isStringValue(key) &&
         key.startsWith('--') &&
-        typeof value === 'string' &&
+        isStringValue(value) &&
         value.length > 0 &&
         !Object.hasOwn(values, key),
       'invalid arguments',

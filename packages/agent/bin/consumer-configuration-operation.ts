@@ -24,6 +24,7 @@ import { derivePendingConfigurationReceipt } from './init-core.ts';
 import { parseConsumerProjectMoves, rebaseDocumentationPolicy } from './consumer-project-relocation.ts';
 import { parseRuntimeConfigYaml } from '../src/config/runtime-config.ts';
 import { projectMappings } from './project-mapping-contract.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 interface Bytes {
   readonly base64: string;
@@ -284,18 +285,18 @@ function validateFrozenRelocation(record: RelocationValidationInput): void {
 
     if (
       !id ||
-      typeof id !== 'object' ||
+      !isObjectValue(id) ||
       Array.isArray(id) ||
       !('birthtime_ns' in id) ||
       !('dev' in id) ||
       !('ino' in id) ||
-      typeof id.birthtime_ns !== 'string' ||
-      typeof id.dev !== 'string' ||
-      typeof id.ino !== 'string' ||
+      !isStringValue(id.birthtime_ns) ||
+      !isStringValue(id.dev) ||
+      !isStringValue(id.ino) ||
       !/^[1-9][0-9]*$/.test(id.birthtime_ns) ||
       !/^[1-9][0-9]*$/.test(id.dev) ||
       !/^[1-9][0-9]*$/.test(id.ino) ||
-      (directory ? !('mode' in id) || typeof id.mode !== 'string' || !/^[1-9][0-9]*$/.test(id.mode) : 'mode' in id) ||
+      (directory ? !('mode' in id) || !isStringValue(id.mode) || !/^[1-9][0-9]*$/.test(id.mode) : 'mode' in id) ||
       Object.keys(id).length !== (directory ? 4 : 3) ||
       identity !==
         (directory && 'mode' in id
@@ -538,7 +539,7 @@ export async function resumeConsumerConfiguration(
   operationId: string,
   executorModel?: string,
 ): Promise<Completion> {
-  if (typeof operationId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(operationId))
+  if (!isStringValue(operationId) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(operationId))
     throw new Error('Invalid operation identity');
   const frozenRequest = structuredClone(request);
   const root = frozenRequest.projectRoot;

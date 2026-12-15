@@ -23,6 +23,7 @@ import { invokeObservedControllerChild } from './development-controller-observat
 import { readPortableLock } from './install.ts';
 import { withOwnedHandle } from '../tooling/owned-cleanup-completion.ts';
 import { assertRuntimePackageExports, runtimeExecutableInventory } from '../tooling/maintained-source-inventory.ts';
+import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type FileEntry = { readonly path: string; readonly bytes: number; readonly sha256: string };
 
@@ -93,16 +94,16 @@ function requireRuntimeConfigModule(value: unknown): asserts value is RuntimeCon
 function isFileEntry(value: unknown): value is FileEntry {
   return (
     isRecord(value) &&
-    typeof value.path === 'string' &&
-    typeof value.bytes === 'number' &&
+    isStringValue(value.path) &&
+    isNumberValue(value.bytes) &&
     Number.isSafeInteger(value.bytes) &&
     value.bytes >= 0 &&
-    typeof value.sha256 === 'string'
+    isStringValue(value.sha256)
   );
 }
 
 function isLinkEntry(value: unknown): value is LinkEntry {
-  return isRecord(value) && typeof value.path === 'string' && typeof value.target === 'string';
+  return isRecord(value) && isStringValue(value.path) && isStringValue(value.target);
 }
 
 function isPackageBinding(value: unknown): value is PackageBinding {
@@ -112,10 +113,10 @@ function isPackageBinding(value: unknown): value is PackageBinding {
     value.files.every(isFileEntry) &&
     Array.isArray(value.links) &&
     value.links.every(isLinkEntry) &&
-    typeof value.digest === 'string' &&
+    isStringValue(value.digest) &&
     /^[a-f0-9]{64}$/.test(value.digest) &&
     Array.isArray(value.runtime_paths) &&
-    value.runtime_paths.every((entry) => typeof entry === 'string')
+    value.runtime_paths.every((entry) => isStringValue(entry))
   );
 }
 
@@ -123,9 +124,9 @@ function isQualification(value: unknown): value is Qualification {
   return (
     isRecord(value) &&
     value.schema === 'DevelopmentControllerQualification/v1' &&
-    typeof value.status === 'string' &&
-    typeof value.package_binding === 'string' &&
-    typeof value.fixture_root === 'string' &&
+    isStringValue(value.status) &&
+    isStringValue(value.package_binding) &&
+    isStringValue(value.fixture_root) &&
     Array.isArray(value.checks)
   );
 }
@@ -133,19 +134,19 @@ function isQualification(value: unknown): value is Qualification {
 function isControllerInvocation(value: unknown): value is ControllerState['invocation'] {
   return (
     isRecord(value) &&
-    typeof value.executable === 'string' &&
+    isStringValue(value.executable) &&
     Array.isArray(value.args) &&
-    value.args.every((arg) => typeof arg === 'string')
+    value.args.every((arg) => isStringValue(arg))
   );
 }
 
 function isControllerIdentity(value: unknown): value is ControllerState['identity'] {
   return (
     isRecord(value) &&
-    typeof value.repository_id === 'string' &&
+    isStringValue(value.repository_id) &&
     Array.isArray(value.project_ids) &&
-    value.project_ids.every((id) => typeof id === 'string') &&
-    typeof value.bundle === 'string'
+    value.project_ids.every((id) => isStringValue(id)) &&
+    isStringValue(value.bundle)
   );
 }
 
@@ -156,20 +157,20 @@ function hasControllerStateFields(value: Record<string, unknown>) {
 function hasControllerOperationalFields(value: Record<string, unknown>) {
   return (
     value.schema === 'VidaDevelopmentController/v1' &&
-    typeof value.controller_root === 'string' &&
-    typeof value.entrypoint === 'string' &&
+    isStringValue(value.controller_root) &&
+    isStringValue(value.entrypoint) &&
     (value.status === 'prepared' || value.status === 'ready') &&
-    typeof value.target === 'string'
+    isStringValue(value.target)
   );
 }
 
 function hasControllerRuntimeFields(value: Record<string, unknown>) {
   return (
-    typeof value.package_root === 'string' &&
-    typeof value.engine === 'string' &&
-    typeof value.engine_sha256 === 'string' &&
+    isStringValue(value.package_root) &&
+    isStringValue(value.engine) &&
+    isStringValue(value.engine_sha256) &&
     isPackageBinding(value.package_binding) &&
-    typeof value.elapsed_ms === 'number' &&
+    isNumberValue(value.elapsed_ms) &&
     Number.isFinite(value.elapsed_ms) &&
     (value.qualification === undefined || isQualification(value.qualification))
   );
@@ -199,8 +200,8 @@ function requiredOption(options: Record<string, string>, key: string) {
 function isPackageManifest(value: unknown): value is PackageManifest {
   return (
     isRecord(value) &&
-    (value.name === undefined || typeof value.name === 'string') &&
-    (value.version === undefined || typeof value.version === 'string')
+    (value.name === undefined || isStringValue(value.name)) &&
+    (value.version === undefined || isStringValue(value.version))
   );
 }
 
@@ -241,7 +242,7 @@ function requireReadyQualification(state: ControllerState): void {
 }
 
 function errorMessage(value: unknown) {
-  return value instanceof Error ? value.message : typeof value === 'string' ? value : 'Unknown failure';
+  return value instanceof Error ? value.message : isStringValue(value) ? value : 'Unknown failure';
 }
 
 const executingRoot = realpathSync(path.resolve(import.meta.dirname, '..'));
@@ -315,7 +316,7 @@ function readPackageManifest(root: string): PackageManifest {
 function packageIdentityMatches(candidate: PackageManifest, manifest: PackageManifest): boolean {
   return (
     candidate.name === 'vida-agent' &&
-    typeof candidate.version === 'string' &&
+    isStringValue(candidate.version) &&
     /^\d+\.\d+\.\d+$/.test(candidate.version) &&
     manifest.name === candidate.name &&
     manifest.version === candidate.version
@@ -382,15 +383,15 @@ export function developmentControllerChildDiagnostic(result: ChildResult, elapse
 function childErrorDiagnostic(error: unknown, sanitize: (value: unknown) => { text: string; truncated: boolean }) {
   if (!error) return null;
 
-  return sanitize(isRecord(error) && typeof error.message === 'string' ? error.message : error);
+  return sanitize(isRecord(error) && isStringValue(error.message) ? error.message : error);
 }
 
 function renderDiagnosticValue(value: unknown) {
   if (Buffer.isBuffer(value) || value instanceof Uint8Array) return capturedOutputText(value);
 
-  if (typeof value === 'string') return value;
+  if (isStringValue(value)) return value;
 
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (isNumberValue(value) || isBooleanValue(value)) return String(value);
 
   return '';
 }
@@ -398,7 +399,7 @@ function renderDiagnosticValue(value: unknown) {
 function capturedOutputText(value: Buffer | Uint8Array | string | null) {
   if (Buffer.isBuffer(value)) return value.toString('utf8');
 
-  if (typeof value === 'string') return value;
+  if (isStringValue(value)) return value;
 
   return value ? Buffer.from(value).toString('utf8') : '';
 }
@@ -773,7 +774,7 @@ export async function verifyDevelopmentController({ controllerRoot }: { readonly
   await inspectDevelopmentController({ controllerRoot });
 
   if (
-    typeof qualification.fixture_root !== 'string' ||
+    !isStringValue(qualification.fixture_root) ||
     path.dirname(qualification.fixture_root) !== controllerRoot ||
     !path.basename(qualification.fixture_root).startsWith('qualification-')
   )

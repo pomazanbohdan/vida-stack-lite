@@ -60,6 +60,7 @@ import {
   type ReadObservation,
   type StandaloneManifest,
 } from '../src/config/repair-release-retarget-boundary.ts';
+import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type InventoryCapture = Map<string, { bytes: Buffer; sha256: string } | null>;
 
@@ -181,7 +182,7 @@ function observeMovedArchive(root: string, archive: string, publication: ReadObs
   const before = publication.identity;
   const after = identity(root, archive);
   // The pinned rename retains the file, size and mtime. Record the new ctime for later checks.
-  require(typeof publication.sha256 === 'string' &&
+  require(isStringValue(publication.sha256) &&
     before &&
     after &&
     before.slice(0, 4).every((value, index) => value === after[index]), 'published archive identity differs');
@@ -412,9 +413,9 @@ function assertEligibleMetadata(state: ReturnType<typeof releaseState>): asserts
   pack_metadata: unknown[];
 } {
   require(Array.isArray(state.pack_metadata) &&
-    typeof state.source_binding === 'string' &&
+    isStringValue(state.source_binding) &&
     /^[a-f0-9]{64}$/.test(state.source_binding) &&
-    typeof state.tarball_sha256 === 'string' &&
+    isStringValue(state.tarball_sha256) &&
     /^[a-f0-9]{64}$/.test(state.tarball_sha256), 'original operation is not eligible');
 }
 
@@ -685,10 +686,10 @@ function nativeCandidate(candidateValue: unknown, operation: string): NativeCand
     (candidateValue.schema === 'VidaNativeRetargetCandidate/v2' &&
       (target === 'bun-linux-x64' || target === 'bun-windows-x64'))) &&
     candidateValue.operation_id === operation &&
-    typeof candidateValue.version === 'string' &&
-    typeof candidateValue.source_binding === 'string' &&
+    isStringValue(candidateValue.version) &&
+    isStringValue(candidateValue.source_binding) &&
     /^[a-f0-9]{64}$/.test(candidateValue.source_binding) &&
-    typeof candidateValue.archive === 'string', 'candidate identity differs');
+    isStringValue(candidateValue.archive), 'candidate identity differs');
 
   const candidate: NativeCandidate = {
     ...candidateValue,
@@ -722,7 +723,7 @@ export async function stageNativeRetargetCandidate({
   boundSource?: BoundCommittedReleaseSource | undefined;
   guard?: (() => void) | undefined;
 }): Promise<{ status: 'staged'; operation_id: string; version: string }> {
-  require(typeof candidateFile === 'string' &&
+  require(isStringValue(candidateFile) &&
     !path.isAbsolute(candidateFile), 'candidate input must be repository relative');
   const candidateValue = object(root, releaseRelative(candidateFile));
   const candidate = nativeCandidate(candidateValue, operation);
@@ -924,16 +925,16 @@ function retainedFiles(root: string, operation: string, original: EligibleReleas
   }
 
   const visit = (value: unknown) => {
-    if (!value || typeof value !== 'object') return;
+    if (!value || !isObjectValue(value)) return;
 
     for (const [key, child] of Object.entries(value)) {
-      if (['path', 'reverse_path', 'scope_path', 'clear_path'].includes(key) && typeof child === 'string') {
+      if (['path', 'reverse_path', 'scope_path', 'clear_path'].includes(key) && isStringValue(child)) {
         releaseRelative(child);
         require(!child.startsWith(repair(operation) + '/'), 'receipt cannot reference repair staging');
         files.add(child);
       } else if (key === 'inputs' && Array.isArray(child)) {
         for (const input of child)
-          if (typeof input === 'string' && input.startsWith('.tmp/')) {
+          if (isStringValue(input) && input.startsWith('.tmp/')) {
             releaseRelative(input);
             const info = lstatSync(releasePath(root, input));
 
@@ -978,7 +979,7 @@ const stateFields = ['schema', 'operation_id', 'plan_digest', 'phase', 'release_
 function assertPlanAttribution(plan: JsonRecord, operation: string) {
   require(plan.operation_id === operation &&
     releaseIdPattern.test(operation) &&
-    typeof plan.actor === 'string' &&
+    isStringValue(plan.actor) &&
     plan.actor.trim() &&
     plan.actor.length <= 256, 'repair plan identity or closure differs');
 }
@@ -998,12 +999,12 @@ function assertPlanClosure(plan: JsonRecord, operation: string): asserts plan is
 }
 
 function assertRetargetPlan(plan: JsonRecord): asserts plan is RetargetPlan {
-  require(typeof plan.version === 'string' &&
-    typeof plan.source_binding === 'string' &&
-    typeof plan.candidate_digest === 'string' &&
-    typeof plan.archive_before === 'string' &&
-    typeof plan.archive_after === 'string' &&
-    typeof plan.digest === 'string' &&
+  require(isStringValue(plan.version) &&
+    isStringValue(plan.source_binding) &&
+    isStringValue(plan.candidate_digest) &&
+    isStringValue(plan.archive_before) &&
+    isStringValue(plan.archive_after) &&
+    isStringValue(plan.digest) &&
     isRecord(plan.release_after) &&
     Array.isArray(plan.before) &&
     Array.isArray(plan.custody), 'repair plan fields invalid');
@@ -1016,9 +1017,9 @@ function loadPlan(root: string, operation: string): RetargetPlan {
 
   for (const [index, entry] of plan.custody.entries()) {
     keys(entry, ['path', 'sha256', 'copy']);
-    require(typeof entry.path === 'string' &&
-      typeof entry.sha256 === 'string' &&
-      typeof entry.copy === 'string', 'custody fields invalid');
+    require(isStringValue(entry.path) &&
+      isStringValue(entry.sha256) &&
+      isStringValue(entry.copy), 'custody fields invalid');
     releaseRelative(entry.path);
     require(entry.copy === repair(operation) + '/custody/files/' + index &&
       /^[a-f0-9]{64}$/.test(entry.sha256), 'custody entry differs');
@@ -1221,7 +1222,7 @@ export async function planReleaseRetarget(
   }: { root: string; operation: string; actor: unknown; sourceRoot?: string | undefined },
   { onPhase, guard, boundSource }: RetargetPhaseOptions = {},
 ): Promise<Record<string, unknown>> {
-  require(typeof actor === 'string' && actor.trim() && actor.length <= 256, 'repair actor missing');
+  require(isStringValue(actor) && actor.trim() && actor.length <= 256, 'repair actor missing');
   const existing = repair(operation) + '/plan.json';
 
   if (identity(root, existing)) {
@@ -1684,9 +1685,9 @@ function ordinarySuccessorObservations(
   const results = formation.targets.map((row, index) => {
     keys(row, ['target', 'request_id', 'run_id', 'run_attempt', 'artifact_id', 'result_sha256']);
     require(row.target === (index === 0 ? 'bun-linux-x64' : 'bun-windows-x64') &&
-      typeof row.request_id === 'string' &&
+      isStringValue(row.request_id) &&
       /^[0-9a-f]{64}$/.test(row.request_id) &&
-      typeof row.result_sha256 === 'string' &&
+      isStringValue(row.result_sha256) &&
       /^[0-9a-f]{64}$/.test(row.result_sha256), 'completed retarget ordinary install target differs');
     const target = base(current.operation_id) + '/ci/' + row.request_id;
     require(plan.custody.some(
@@ -1789,8 +1790,8 @@ function freezeReleaseImage<T extends Pick<EligibleRelease, 'pack_metadata'>>(im
 }
 
 function retargetArgument(key: unknown, value: unknown, values: Record<string, string>, allowedOptions: string[]) {
-  require(typeof key === 'string' &&
-    typeof value === 'string' &&
+  require(isStringValue(key) &&
+    isStringValue(value) &&
     value.length > 0 &&
     allowedOptions.includes(key) &&
     !Object.hasOwn(values, key), 'retarget arguments invalid');
@@ -1820,9 +1821,9 @@ export async function runReleaseRetarget(
   const contract = reconcileCliContracts['release-retarget'];
   require(contract, 'retarget command declaration missing');
   require(values['--kind'] === 'release-retarget' &&
-    typeof rootArg === 'string' &&
-    typeof operationArg === 'string' &&
-    typeof modeArg === 'string' &&
+    isStringValue(rootArg) &&
+    isStringValue(operationArg) &&
+    isStringValue(modeArg) &&
     path.isAbsolute(rootArg) &&
     releaseIdPattern.test(operationArg) &&
     contract.modes.includes(modeArg), 'retarget operation arguments invalid');

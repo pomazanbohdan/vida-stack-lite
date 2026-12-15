@@ -56,6 +56,7 @@ import {
   validateInitialSourceContinuationReceipt,
   validateInitialSourceContinuationRequest,
 } from '../src/orchestration/initial-source-continuation.ts';
+import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const requireInitial: (condition: unknown, message: string) => asserts condition = (condition, message) => {
   if (!condition) throw Error('initial source continuation: ' + message);
@@ -93,7 +94,7 @@ function parsePlainJson(bytes: Buffer, label: string): Record<string, unknown> {
 
 function validateRelativeRequestPath(value: unknown): string {
   requireInitial(
-    typeof value === 'string' &&
+    isStringValue(value) &&
       value.length > 0 &&
       value.length <= 512 &&
       !path.isAbsolute(value) &&
@@ -109,7 +110,7 @@ function validateRelativeRequestPath(value: unknown): string {
 
 function validateRoot(root: string): void {
   requireInitial(
-    typeof root === 'string' && path.isAbsolute(root) && path.resolve(root) === root,
+    isStringValue(root) && path.isAbsolute(root) && path.resolve(root) === root,
     'project root must be an absolute canonical path',
   );
   let stat: ReturnType<typeof lstatSync>;
@@ -127,16 +128,16 @@ function validateRoot(root: string): void {
 }
 
 function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
+  return Array.isArray(value) && value.every((item: unknown) => isStringValue(item));
 }
 
 function isWorkItemKind(value: unknown): value is WorkItemSelection['kind'] {
-  return typeof value === 'string' && ['epic', 'feature', 'pbi', 'story', 'bug', 'task', 'research'].includes(value);
+  return isStringValue(value) && ['epic', 'feature', 'pbi', 'story', 'bug', 'task', 'research'].includes(value);
 }
 
 function isFlowIntent(value: unknown): value is WorkItemSelection['intent'] {
   return (
-    typeof value === 'string' &&
+    isStringValue(value) &&
     ['information_research', 'implementation_new', 'implementation_change', 'bug_fix', 'task_execution'].includes(value)
   );
 }
@@ -145,7 +146,7 @@ function isTextList(value: unknown): value is string[] {
   return (
     Array.isArray(value) &&
     value.length <= 64 &&
-    value.every((entry: unknown) => typeof entry === 'string' && entry.length > 0)
+    value.every((entry: unknown) => isStringValue(entry) && entry.length > 0)
   );
 }
 
@@ -174,19 +175,19 @@ export function parseWorkItemSelection(value: unknown, team: string): WorkItemSe
 
   if (
     value.schema !== 'WorkItem/v1' ||
-    typeof value.id !== 'string' ||
+    !isStringValue(value.id) ||
     value.id.length === 0 ||
-    typeof value.provider !== 'string' ||
+    !isStringValue(value.provider) ||
     value.provider.length === 0 ||
-    typeof value.provider_type !== 'string' ||
+    !isStringValue(value.provider_type) ||
     value.provider_type.length === 0 ||
     !isWorkItemKind(canonicalKind) ||
     !isFlowIntent(intent) ||
-    typeof project !== 'string' ||
+    !isStringValue(project) ||
     project.length === 0 ||
-    typeof value.title !== 'string' ||
+    !isStringValue(value.title) ||
     value.title.length === 0 ||
-    typeof value.description !== 'string' ||
+    !isStringValue(value.description) ||
     !isTextList(labels) ||
     !isTextList(riskFlags)
   )
@@ -200,15 +201,15 @@ function isWorkIdentity(value: unknown): value is WorkIdentity {
   const projectIds = value.project_ids;
 
   return (
-    typeof value.repository_id === 'string' &&
+    isStringValue(value.repository_id) &&
     /^[a-z0-9][a-z0-9-]{0,127}$/.test(value.repository_id) &&
     isStringArray(projectIds) &&
     projectIds.length > 0 &&
     projectIds.every((item) => /^[a-z0-9][a-z0-9-]{0,127}$/.test(item)) &&
     same(projectIds, [...new Set(projectIds)].sort(compareText)) &&
-    typeof value.integrations_digest === 'string' &&
+    isStringValue(value.integrations_digest) &&
     /^[a-f0-9]{64}$/.test(value.integrations_digest) &&
-    typeof value.work_id === 'string' &&
+    isStringValue(value.work_id) &&
     /^[a-z0-9][a-z0-9-]{0,127}$/.test(value.work_id)
   );
 }
@@ -216,11 +217,11 @@ function isWorkIdentity(value: unknown): value is WorkIdentity {
 function validateIdentity(identity: unknown, attempt: unknown, nativeSessionHandle: unknown) {
   if (!isWorkIdentity(identity)) throw new Error('initial source continuation: identity is invalid');
 
-  if (typeof attempt !== 'number' || !Number.isSafeInteger(attempt) || attempt <= 0)
+  if (!isNumberValue(attempt) || !Number.isSafeInteger(attempt) || attempt <= 0)
     throw new Error('initial source continuation: attempt is invalid');
 
   if (
-    typeof nativeSessionHandle !== 'string' ||
+    !isStringValue(nativeSessionHandle) ||
     nativeSessionHandle.length === 0 ||
     nativeSessionHandle.length > 256 ||
     nativeSessionHandle.trim() !== nativeSessionHandle ||
@@ -263,21 +264,21 @@ function isScopedSourceEntries(value: unknown): value is ScopedSourceSnapshot['e
 
     if (
       !exactKeys(entry, ['path', 'exists', 'bytes', 'sha256']) ||
-      typeof entry.path !== 'string' ||
+      !isStringValue(entry.path) ||
       entry.path.includes('\\') ||
       entry.path.startsWith('/') ||
       !entry.path.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..') ||
-      typeof entry.exists !== 'boolean' ||
+      !isBooleanValue(entry.exists) ||
       (priorPath !== null && priorPath >= entry.path)
     )
       return false;
 
     if (entry.exists) {
       if (
-        typeof entry.bytes !== 'number' ||
+        !isNumberValue(entry.bytes) ||
         !Number.isSafeInteger(entry.bytes) ||
         entry.bytes < 0 ||
-        typeof entry.sha256 !== 'string' ||
+        !isStringValue(entry.sha256) ||
         !/^[a-f0-9]{64}$/.test(entry.sha256)
       )
         return false;
@@ -295,7 +296,7 @@ function isScopedSourceSnapshot(value: unknown): value is ScopedSourceSnapshot {
   if (
     !exactKeys(value, ['schema', 'entries', 'digest']) ||
     value.schema !== 'ScopedSourceSnapshot/v1' ||
-    typeof value.digest !== 'string' ||
+    !isStringValue(value.digest) ||
     !/^[a-f0-9]{64}$/.test(value.digest) ||
     !isScopedSourceEntries(value.entries)
   )
@@ -313,12 +314,12 @@ function isInitialUnissuedJournal(value: unknown): value is MastraSessionLedgerS
     !required.every((key) => Object.hasOwn(value, key)) ||
     !Object.keys(value).every((key) => allowed.includes(key)) ||
     value.schema !== 'MastraSessionLedger/v1' ||
-    typeof value.workspace_id !== 'string' ||
-    typeof value.work_id !== 'string' ||
-    typeof value.attempt !== 'number' ||
+    !isStringValue(value.workspace_id) ||
+    !isStringValue(value.work_id) ||
+    !isNumberValue(value.attempt) ||
     !Number.isSafeInteger(value.attempt) ||
     value.attempt <= 0 ||
-    typeof value.run_id !== 'string' ||
+    !isStringValue(value.run_id) ||
     value.run_id.length === 0 ||
     value.step_id !== 'wave-0' ||
     !Array.isArray(value.items) ||
@@ -525,7 +526,7 @@ function observeVerifiedCurrent({
   const lifecycleRisk = work.lifecycle.risk;
   const runId = work.execution.run_id;
 
-  if (typeof runId !== 'string' || runId.length === 0)
+  if (!isStringValue(runId) || runId.length === 0)
     throw new Error('initial source continuation: original run ID is unavailable');
 
   if (lifecycleRisk !== 'low' && lifecycleRisk !== 'medium' && lifecycleRisk !== 'high')
@@ -636,9 +637,9 @@ export function continueInitialSource(args: readonly string[]) {
     args[0] !== '--mode' ||
     args[2] !== '--project-root' ||
     args[4] !== '--request' ||
-    typeof mode !== 'string' ||
-    typeof root !== 'string' ||
-    typeof requestArgument !== 'string'
+    !isStringValue(mode) ||
+    !isStringValue(root) ||
+    !isStringValue(requestArgument)
   )
     throw new Error('initial source continuation: usage: --mode inspect|apply --project-root ABS --request REL');
   const inspecting = mode === 'inspect';

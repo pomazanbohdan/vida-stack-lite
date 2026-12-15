@@ -1,6 +1,7 @@
 import { isRecord } from './run-request-fields.ts';
 import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 interface ReviewItem {
   kind: string;
@@ -38,7 +39,7 @@ function keys(value: unknown, expected: readonly string[]): value is Record<stri
 
 function read(root: string, relative: unknown, operationId: string, receiptRoot: string): ReviewFile {
   if (
-    typeof relative !== 'string' ||
+    !isStringValue(relative) ||
     !relative.startsWith(`${receiptRoot}/${operationId}/`) ||
     relative.includes('\\') ||
     relative.split('/').some((part) => !part || part === '.' || part === '..' || part.includes(':'))
@@ -64,8 +65,7 @@ function read(root: string, relative: unknown, operationId: string, receiptRoot:
 }
 
 function reviewKind(item: unknown): string {
-  return keys(item, ['kind', 'path', 'sha256', 'reverse_path', 'reverse_sha256', 'status']) &&
-    typeof item.kind === 'string'
+  return keys(item, ['kind', 'path', 'sha256', 'reverse_path', 'reverse_sha256', 'status']) && isStringValue(item.kind)
     ? item.kind
     : '';
 }
@@ -73,10 +73,10 @@ function reviewKind(item: unknown): string {
 function isReviewItem(item: unknown): item is ReviewItem {
   return (
     keys(item, ['kind', 'path', 'sha256', 'reverse_path', 'reverse_sha256', 'status']) &&
-    typeof item.path === 'string' &&
-    typeof item.reverse_path === 'string' &&
-    typeof item.sha256 === 'string' &&
-    typeof item.reverse_sha256 === 'string' &&
+    isStringValue(item.path) &&
+    isStringValue(item.reverse_path) &&
+    isStringValue(item.sha256) &&
+    isStringValue(item.reverse_sha256) &&
     item.status === 'passed' &&
     hex.test(item.sha256) &&
     hex.test(item.reverse_sha256)
@@ -102,11 +102,11 @@ function validReviewBinding(
 
 function validReviewAttribution(review: Record<string, unknown>): boolean {
   return (
-    typeof review.actor === 'string' &&
+    isStringValue(review.actor) &&
     !!review.actor.trim() &&
-    typeof review.history_id === 'string' &&
+    isStringValue(review.history_id) &&
     !!review.history_id.trim() &&
-    typeof review.native_tool_ref === 'string' &&
+    isStringValue(review.native_tool_ref) &&
     !!review.native_tool_ref.trim()
   );
 }

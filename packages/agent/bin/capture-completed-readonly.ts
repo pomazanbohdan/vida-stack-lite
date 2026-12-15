@@ -48,6 +48,7 @@ import type {
   MastraSessionLedgerSnapshot,
   MastraSessionLedgerState,
 } from '../src/orchestration/persistent-session-handoff.js';
+import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const requireCapture: (value: unknown, message: string) => asserts value = (value, message) => {
   if (!value) throw Error('completed readonly capture: ' + message);
@@ -74,7 +75,7 @@ function isStateVersion(value: unknown): value is StateVersion {
     Object.keys(value).sort().join(',') === 'digest,revision' &&
     Number.isSafeInteger(value.revision) &&
     Number(value.revision) >= 0 &&
-    typeof value.digest === 'string'
+    isStringValue(value.digest)
   );
 }
 /** @param {unknown} value @returns {value is CaptureRequest} */
@@ -102,11 +103,11 @@ function hasCaptureIdentity(value: Record<string, unknown>): boolean {
 
 function hasCaptureWorkIdentity(value: Record<string, unknown>): boolean {
   return (
-    typeof value.work_id === 'string' &&
+    isStringValue(value.work_id) &&
     /^[a-z0-9][a-z0-9._-]{0,79}$/.test(value.work_id) &&
     isUnknownArray(value.project_ids) &&
     value.project_ids.length === 1 &&
-    typeof value.project_ids[0] === 'string' &&
+    isStringValue(value.project_ids[0]) &&
     Number.isSafeInteger(value.attempt) &&
     Number(value.attempt) > 0
   );
@@ -115,9 +116,9 @@ function hasCaptureWorkIdentity(value: Record<string, unknown>): boolean {
 
 function hasCaptureAttribution(value: Record<string, unknown>): boolean {
   return (
-    typeof value.native_session_handle === 'string' &&
+    isStringValue(value.native_session_handle) &&
     value.native_session_handle.trim().length > 0 &&
-    typeof value.user_request_pointer === 'string' &&
+    isStringValue(value.user_request_pointer) &&
     value.user_request_pointer.trim().length > 0
   );
 }
@@ -137,7 +138,7 @@ function hasCaptureReports(value: Record<string, unknown>): boolean {
     isUnknownArray(value.reports) &&
     value.reports.length > 0 &&
     value.reports.length <= 32 &&
-    value.reports.every((entry) => typeof entry === 'string')
+    value.reports.every((entry) => isStringValue(entry))
   );
 }
 /** @param {HostStateSnapshot} snapshot @returns {asserts snapshot is HostStateSnapshot & {work: WorkState, ledger: CoordinationLedger, workVersion: StateVersion, ledgerVersion: StateVersion}} */
@@ -579,10 +580,7 @@ function assertSnapshotJournalRequestClosure(
 
 function isForwardFileChange(value: unknown): value is { path: string; old_sha256: string; new_sha256: string } {
   return (
-    isRecord(value) &&
-    typeof value.path === 'string' &&
-    typeof value.old_sha256 === 'string' &&
-    typeof value.new_sha256 === 'string'
+    isRecord(value) && isStringValue(value.path) && isStringValue(value.old_sha256) && isStringValue(value.new_sha256)
   );
 }
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
@@ -590,11 +588,11 @@ function isForwardFileChange(value: unknown): value is { path: string; old_sha25
 function isForwardUpdateEvent(value: unknown): value is Record<string, unknown> {
   return (
     isRecord(value) &&
-    typeof value.schema === 'string' &&
-    typeof value.operation_id === 'string' &&
-    typeof value.lock_sha256 === 'string' &&
-    typeof value.phase === 'string' &&
-    typeof value.path === 'string'
+    isStringValue(value.schema) &&
+    isStringValue(value.operation_id) &&
+    isStringValue(value.lock_sha256) &&
+    isStringValue(value.phase) &&
+    isStringValue(value.path)
   );
 }
 /** @param {unknown} value @returns {value is {work_id: string, attempt: number, config_digest: string, scope_digest: string, workflow_id: string, selection: ReturnType<typeof parseSessionBridgeRunState>['selection']}} */
@@ -609,12 +607,12 @@ function isWorkflowInput(value: unknown): value is {
 } {
   return (
     isRecord(value) &&
-    typeof value.work_id === 'string' &&
-    typeof value.attempt === 'number' &&
+    isStringValue(value.work_id) &&
+    isNumberValue(value.attempt) &&
     Number.isSafeInteger(value.attempt) &&
-    typeof value.config_digest === 'string' &&
-    typeof value.scope_digest === 'string' &&
-    typeof value.workflow_id === 'string'
+    isStringValue(value.config_digest) &&
+    isStringValue(value.scope_digest) &&
+    isStringValue(value.workflow_id)
   );
 }
 /** @template T @param {T | null | undefined} value @param {string} message @returns {T} */
@@ -627,7 +625,7 @@ function requireCaptureValue<T>(value: T | null | undefined, message: string): T
 /** @param {unknown} value @returns {string[]} */
 
 function requireStringArray(value: unknown): string[] {
-  if (!isUnknownArray(value) || !value.every((entry) => typeof entry === 'string'))
+  if (!isUnknownArray(value) || !value.every((entry) => isStringValue(entry)))
     throw new Error('completed readonly capture: owner release resources are invalid');
 
   return value;
@@ -1341,10 +1339,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     const operationId = values['--forward-operation'];
     const requestPath = values['--capture-request'];
     requireCapture(
-      typeof root === 'string' &&
-        typeof payloadRoot === 'string' &&
-        typeof operationId === 'string' &&
-        typeof requestPath === 'string',
+      isStringValue(root) && isStringValue(payloadRoot) && isStringValue(operationId) && isStringValue(requestPath),
       'capture arguments are incomplete',
     );
 
@@ -1369,8 +1364,8 @@ function isMaintenanceFenceRow(value: unknown): value is { revision: number; pay
   return (
     isRecord(value) &&
     Number.isSafeInteger(value.revision) &&
-    typeof value.payload === 'string' &&
-    typeof value.digest === 'string'
+    isStringValue(value.payload) &&
+    isStringValue(value.digest)
   );
 }
 /** @param {unknown} value @returns {value is {revision: number, payload: string, digest: string}} */
@@ -1381,12 +1376,12 @@ function isPositiveRevisionPayloadRow(value: unknown): value is { revision: numb
 /** @param {unknown} value @returns {value is {workflow_name: string, snapshot: string}} */
 
 function isWorkflowSnapshotRow(value: unknown): value is { workflow_name: string; snapshot: string } {
-  return isRecord(value) && typeof value.workflow_name === 'string' && typeof value.snapshot === 'string';
+  return isRecord(value) && isStringValue(value.workflow_name) && isStringValue(value.snapshot);
 }
 /** @param {unknown} value @returns {value is Record<string, string>} */
 
 function isStringRecord(value: unknown): value is Record<string, string> {
-  return isRecord(value) && Object.values(value).every((entry) => typeof entry === 'string');
+  return isRecord(value) && Object.values(value).every((entry) => isStringValue(entry));
 }
 /** @param {MastraSessionLedgerState} value @returns {boolean} */
 

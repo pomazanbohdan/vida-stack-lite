@@ -38,6 +38,7 @@ import type {
   SynthesisObservationCorrectionPlan,
 } from '../src/orchestration/persistent-session-handoff.ts';
 import type { ResearchSynthesis } from '../src/research-decision.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type SqliteQueryBinding = SQLQueryBindings;
 
@@ -94,11 +95,11 @@ const checked = (
 function checkedCorrectionRow(row: unknown, table: string): CorrectionRow {
   requireCorrection(
     isPlainRecord(row) &&
-      typeof row.revision === 'number' &&
+      isNumberValue(row.revision) &&
       Number.isSafeInteger(row.revision) &&
       row.revision > 0 &&
-      typeof row.payload === 'string' &&
-      typeof row.digest === 'string',
+      isStringValue(row.payload) &&
+      isStringValue(row.digest),
     `${table} row is missing or malformed`,
   );
 
@@ -126,16 +127,16 @@ function planSynthesisObservationCorrection({
     Number.isSafeInteger(attempt) &&
       attempt > 0 &&
       /^[a-z0-9][a-z0-9._-]{0,79}$/.test(correctionId) &&
-      typeof nativeHandle === 'string' &&
+      isStringValue(nativeHandle) &&
       nativeHandle.length > 0 &&
       nativeHandle.length <= 256 &&
-      typeof ownerCorrectionPointer === 'string' &&
+      isStringValue(ownerCorrectionPointer) &&
       ownerCorrectionPointer.length > 0 &&
       ownerCorrectionPointer.length <= 2048 &&
-      typeof actor === 'string' &&
+      isStringValue(actor) &&
       actor.trim() === actor &&
       actor.length > 0 &&
-      typeof timestamp === 'string' &&
+      isStringValue(timestamp) &&
       !Number.isNaN(Date.parse(timestamp)) &&
       isSortedProjectIds(projectIds),
     'correction identity or owner attribution invalid',
@@ -374,7 +375,7 @@ function isSortedProjectIds(value: unknown): value is readonly string[] {
   return (
     Array.isArray(value) &&
     value.length > 0 &&
-    value.every((id: unknown, index: number) => typeof id === 'string' && (index === 0 || value[index - 1] < id))
+    value.every((id: unknown, index: number) => isStringValue(id) && (index === 0 || value[index - 1] < id))
   );
 }
 
@@ -383,7 +384,7 @@ function isStateVersion(value: unknown): value is StateVersion {
     isRecord(value) &&
     Number.isSafeInteger(value.revision) &&
     Number(value.revision) > 0 &&
-    typeof value.digest === 'string' &&
+    isStringValue(value.digest) &&
     /^[a-f0-9]{64}$/.test(value.digest)
   );
 }
@@ -407,16 +408,16 @@ function hasCorrectionPlanIdentity(value: Record<string, unknown>): boolean {
     'digest',
   ];
 
-  return strings.every((key) => typeof value[key] === 'string');
+  return strings.every((key) => isStringValue(value[key]));
 }
 
 function hasCorrectionPlanVersions(value: Record<string, unknown>): boolean {
   return (
-    typeof value.attempt === 'number' &&
+    isNumberValue(value.attempt) &&
     Number.isSafeInteger(value.attempt) &&
     Number(value.attempt) > 0 &&
     Array.isArray(value.project_ids) &&
-    value.project_ids.every((id: unknown) => typeof id === 'string') &&
+    value.project_ids.every((id: unknown) => isStringValue(id)) &&
     isStateVersion(value.expected_work) &&
     isStateVersion(value.expected_ledger) &&
     isStateVersion(value.expected_journal)
@@ -427,7 +428,7 @@ function hasCorrectionPlanLineage(value: Record<string, unknown>): boolean {
   return (
     Array.isArray(value.predecessor_refs) &&
     value.predecessor_refs.every(
-      (ref: unknown) => isRecord(ref) && typeof ref.result_id === 'string' && typeof ref.digest === 'string',
+      (ref: unknown) => isRecord(ref) && isStringValue(ref.result_id) && isStringValue(ref.digest),
     )
   );
 }
@@ -445,7 +446,7 @@ function hasCorrectionPlanItem(value: Record<string, unknown>): boolean {
       completed: [],
     });
 
-    return parsed.items.length === 1 && typeof value.original_item === 'object' && value.original_item !== null;
+    return parsed.items.length === 1 && isObjectValue(value.original_item) && value.original_item !== null;
   } catch {
     return false;
   }
@@ -482,9 +483,9 @@ function argumentsForCorrection(args: readonly string[]) {
       value = args[index + 1];
 
     requireCorrection(
-      typeof key === 'string' &&
+      isStringValue(key) &&
         key.startsWith('--') &&
-        typeof value === 'string' &&
+        isStringValue(value) &&
         value.length > 0 &&
         !Object.hasOwn(values, key),
       'arguments are missing or duplicate',
@@ -514,7 +515,7 @@ function argumentsForCorrection(args: readonly string[]) {
 
 function requiredArgument(values: Record<string, string>, key: string): string {
   const value = values[key];
-  requireCorrection(typeof value === 'string' && value.length > 0, `required argument ${key} is missing`);
+  requireCorrection(isStringValue(value) && value.length > 0, `required argument ${key} is missing`);
 
   return value;
 }

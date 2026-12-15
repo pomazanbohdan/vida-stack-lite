@@ -12,6 +12,7 @@ import type {
 } from '@babel/types';
 import { runtimeBindingNames } from './runtime-import-bindings.ts';
 import { isRecord as object } from './run-request-fields.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type Pattern = string | number | boolean | null | readonly Pattern[] | { readonly [key: string]: Pattern };
 
@@ -62,7 +63,7 @@ function isCallExpression(value: unknown): value is CallExpression {
 }
 
 function isIdentifierNode(value: unknown): value is Identifier {
-  return object(value) && value.type === 'Identifier' && typeof value.name === 'string';
+  return object(value) && value.type === 'Identifier' && isStringValue(value.name);
 }
 
 function erased(value: unknown): unknown {
