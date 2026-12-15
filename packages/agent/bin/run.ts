@@ -112,6 +112,7 @@ const {
   projectUnpreparedWorkReleaseResult,
   projectInterruptedSourceRetirementExpectedProjection,
   projectInterruptedSourceRetirementInspectedResult,
+  assertInterruptedSourceRetirementProjectionCasMatch,
   projectUnpreparedWorkInspectResult,
 } = await import('../src/config/run-boundary.ts');
 
@@ -4836,25 +4837,8 @@ async function retireInterruptedSourceOwner(args: string[]) {
         host.ledger?.operations.some(
           (entry) => entry.operation_id === 'interrupted-source-release-' + canonicalJsonDigest(request),
         ) ?? false;
-    /** @type {Array<keyof typeof projection>} */
 
-    const projectionKeys: Array<keyof typeof projection> = [
-      'identity',
-      'attempt',
-      'actionId',
-      'issueId',
-      'expectedWork',
-      'expectedLedger',
-      'expectedJournal',
-      'expectedMaintenanceGeneration',
-    ];
-
-    for (const key of projectionKeys) {
-      if (priorRelease && ['expectedWork', 'expectedLedger'].includes(key)) continue;
-
-      if (canonicalJsonDigest(input[key]) !== canonicalJsonDigest(projection[key]))
-        throw Error('Interrupted Source retirement Work/Ledger/Journal/maintenance CAS differs');
-    }
+    assertInterruptedSourceRetirementProjectionCasMatch(projection, input, priorRelease);
 
     if (
       !item ||

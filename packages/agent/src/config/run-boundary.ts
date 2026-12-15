@@ -3328,6 +3328,54 @@ export function projectInterruptedSourceRetirementExpectedProjection(
 }
 
 /**
+ * Legacy bin inline interrupted Source retirement CAS guard loop verbatim,
+ * extracted from the retireInterruptedSourceOwner CAS assembly in anti-slop
+ * campaign B-E20au (the B-E20ar residual inventory): the fixed projection
+ * key list and the per-key canonical digest comparison of the expected
+ * projection against the caller's inspected request values - the first
+ * mismatch throws 'Interrupted Source retirement Work/Ledger/Journal/
+ * maintenance CAS differs' in fixed key order, with the prior-release skip
+ * set ('expectedWork', 'expectedLedger') applied only when the caller
+ * reports a prior release. The guard is pure validation: it introduces no
+ * message beyond the fixed one and no ordering risk, and the digest
+ * comparison takes the same canonicalJsonDigest owner the legacy loop
+ * called inline. The bin consumer retireInterruptedSourceOwner passes the
+ * built expected projection, the asserted input record and the caller-
+ * derived prior-release flag at the unchanged position inside its try
+ * block; the prior-release derivation from the ledger operations, the lease
+ * guard, the store retirement call, the database open/close wiring and the
+ * argv derivations stay in bin/run.ts (the B-E20au residual inventory).
+ *
+ * Schema decision: schemas/ carries no retirement CAS record schema and
+ * this guard stamps no schema label, so the guard stays code-only per the
+ * B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror
+ * schema is authored.
+ */
+export function assertInterruptedSourceRetirementProjectionCasMatch(
+  projection: InterruptedSourceRetirementExpectedProjection,
+  input: InterruptedSourceRetirementInput,
+  priorRelease: boolean,
+): void {
+  const projectionKeys: Array<keyof typeof projection> = [
+    'identity',
+    'attempt',
+    'actionId',
+    'issueId',
+    'expectedWork',
+    'expectedLedger',
+    'expectedJournal',
+    'expectedMaintenanceGeneration',
+  ];
+
+  for (const key of projectionKeys) {
+    if (priorRelease && ['expectedWork', 'expectedLedger'].includes(key)) continue;
+
+    if (canonicalJsonDigest(input[key]) !== canonicalJsonDigest(projection[key]))
+      throw Error('Interrupted Source retirement Work/Ledger/Journal/maintenance CAS differs');
+  }
+}
+
+/**
  * Legacy bin inline unprepared-work release result projection verbatim,
  * extracted from the recoverUnpreparedWork apply assembly in anti-slop
  * campaign B-E20am: the CLI output record construction from the host-state
