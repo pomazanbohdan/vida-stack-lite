@@ -773,6 +773,9 @@
     "src/orchestration/initial-source-continuation.ts|import(no-cycle)|a3df3a2be13f": {
       "count": 1
     },
+    "src/orchestration/initial-source-envelope-schema.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
     "src/orchestration/initial-source-frontier-code-rebind.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 4
     },
@@ -807,7 +810,7 @@
       "count": 2
     },
     "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 2
+      "count": 1
     },
     "src/orchestration/mastra-session-ledger.ts|import(no-cycle)|8cb9794411e9": {
       "count": 1

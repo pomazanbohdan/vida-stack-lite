@@ -799,6 +799,11 @@
       "count": 1
     }
   },
+  "src/orchestration/initial-source-envelope-schema.ts": {
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
   "src/orchestration/initial-source-frontier-code-rebind.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 4
@@ -841,7 +846,7 @@
       "count": 7
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 4
+      "count": 3
     },
     "import/no-cycle": {
       "count": 1
