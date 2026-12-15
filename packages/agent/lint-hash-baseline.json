@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-15 errors=2982",
+  "generatedFrom": "oxlint json 2026-12-15 errors=2979",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -2433,7 +2433,7 @@
       "count": 14
     },
     "tooling/bun-coverage-report-validator.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 12
+      "count": 9
     },
     "tooling/captured-json-module.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1

@@ -6,6 +6,7 @@ import {
 } from './published-baseline-reference.js';
 import coverageApi from 'istanbul-lib-coverage';
 import z from 'zod';
+import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.js';
 import { validateIstanbulFileCoverage as validateFileCoverage } from './coverage-counters.js';
 import {
   cliCoverageChildMaps,
@@ -125,9 +126,9 @@ type DecodedReport = Record<string, unknown> & {
   processes: unknown[];
 };
 
-type DecodedManifest = Record<string, unknown> &
+type DecodedManifest = Record<string, CanonicalJsonValue> &
   Pick<RunManifest, 'schema' | 'run_id' | 'snapshot_directory' | 'runtime_executable_sha256'> & {
-    sources: unknown[];
+    sources: CanonicalJsonValue[];
     source_maps: object;
   };
 
@@ -160,7 +161,19 @@ const stringSchema = z.string();
 const booleanSchema = z.boolean();
 const numberSchema = z.number();
 const stringArraySchema = z.array(stringSchema);
-const unknownArraySchema = z.array(z.unknown());
+
+const canonicalJsonSchema: z.ZodType<CanonicalJsonValue> = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.array(canonicalJsonSchema),
+    z.record(z.string(), canonicalJsonSchema),
+  ]),
+);
+
+const unknownArraySchema = z.array(canonicalJsonSchema);
 const runIdSchema = z.string().regex(/^[0-9a-f-]{36}$/u);
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/u);
 
@@ -237,10 +250,13 @@ function requireSameTestSelection(actual: unknown, expected: unknown) {
   if (!sameTestSelection(actual, expected)) throw new Error('Coverage process belongs to another test selection.');
 }
 
-function record(value: unknown, label: string): Record<string, unknown> {
+function record(value: unknown, label: string): Record<string, CanonicalJsonValue> {
   if (!isObject(value)) throw new Error(`Invalid record: ${label}`);
+  const canonical = structuredJsonValue(value);
 
-  return value;
+  if (!isObject(canonical)) throw new Error(`Invalid record: ${label}`);
+
+  return canonical;
 }
 
 function requireFull(
@@ -325,7 +341,7 @@ function decodeCoverageReport(value: unknown, allowFocused = false) {
   if (!shardRows.success) throw new Error('Coverage report shards are missing.');
 
   if (!processRows.success) throw new Error('Coverage report processes are missing.');
-  let coverage: Record<string, unknown> | undefined;
+  let coverage: Record<string, CanonicalJsonValue> | undefined;
 
   if (schema === 'VidaBunCoverageReport/v1' || focused) {
     coverage = record(report.coverage, 'coverage report counters');

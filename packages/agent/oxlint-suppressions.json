@@ -2466,7 +2466,7 @@
       "count": 14
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 12
+      "count": 9
     }
   },
   "tooling/captured-json-module.ts": {
