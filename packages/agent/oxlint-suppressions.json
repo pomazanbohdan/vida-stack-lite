@@ -144,7 +144,7 @@
       "count": 7
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 10
+      "count": 6
     }
   },
   "bin/init-cli-input.ts": {

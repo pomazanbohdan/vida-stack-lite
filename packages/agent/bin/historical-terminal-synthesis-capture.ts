@@ -88,22 +88,28 @@ type HistoricalOriginalContext = {
   context: ConfiguredContext;
 };
 
-type HistoricalRunResultWithActions = Record<string, unknown> & { next_actions: unknown[] };
+type HistoricalRunResultWithActions = Record<string, CanonicalJsonValue> & {
+  next_actions: readonly CanonicalJsonValue[];
+};
 
 type SessionBridgeObservation = import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeObservation;
 
 type AdmittedWorkItem = import('../src/orchestration/local-work-admission.ts').LocalWorkAdmissionInput['workItem'];
 
-type HistoricalReport = Record<string, unknown> & {
+type HistoricalReport = Record<string, CanonicalJsonValue> & {
   exit_code: number;
   stderr: string;
   input_path: string;
   command: string[];
 };
 
-type HistoricalFollowup = Record<string, unknown> & { status: string; agent_id: string; tool_call_ref: string };
+type HistoricalFollowup = Record<string, CanonicalJsonValue> & {
+  status: string;
+  agent_id: string;
+  tool_call_ref: string;
+};
 
-type HistoricalReportBody = Record<string, unknown> & { output_digest: string; summary: string };
+type HistoricalReportBody = Record<string, CanonicalJsonValue> & { output_digest: string; summary: string };
 
 type HistoricalTerminalEvidence = {
   body: SessionBridgeObservation;
