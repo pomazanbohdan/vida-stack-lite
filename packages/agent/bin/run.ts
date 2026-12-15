@@ -102,6 +102,7 @@ const {
   assembleRetiredSourceCaptureOperationWithEvidence,
   projectRetiredSourceCaptureResult,
   projectStoppedSourceCaptureResult,
+  projectInterruptedSourceOwnerReleasedResult,
   projectUnpreparedWorkReleaseResult,
 } = await import('../src/config/run-boundary.ts');
 
@@ -4937,17 +4938,7 @@ async function retireInterruptedSourceOwner(args: string[]) {
     if (!after || canonicalJsonDigest(after.version) !== canonicalJsonDigest(input.expectedJournal))
       throw Error('Interrupted Source retirement unexpectedly changed the session journal');
 
-    return {
-      status: 'interrupted_source_owner_released',
-      operation_id: result.operation_id,
-      request_digest: result.request_digest,
-      work_version: result.snapshot.workVersion,
-      ledger_version: result.snapshot.ledgerVersion,
-      attempt_status: result.attempt_receipt.attempt.status,
-      rights_granted: false,
-      attempt_outcome_resolved: false,
-      journal_version: after.version,
-    };
+    return projectInterruptedSourceOwnerReleasedResult(result, after);
   } catch (error) {
     retirementCloseOutcome = { ok: false, error };
     throw error;

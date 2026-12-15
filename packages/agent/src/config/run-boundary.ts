@@ -21,8 +21,10 @@ import {
 } from '../contracts/canonical-json-core.js';
 import { isRecord } from '../contracts/forward-controller-values.js';
 import type {
+  AssignmentAttempt,
   HostStateSnapshot,
   InterruptedSourceRetirementEvidence,
+  InterruptedSourceRetirementResult,
   RetiredSourceCaptureChange,
   RetiredSourceCaptureRequest,
   RetiredSourceCaptureResult,
@@ -30,6 +32,7 @@ import type {
   RetiredSourceNativeReadResult,
   StateVersion,
   WorkIdentity,
+  WorkSessionJournalSnapshot,
 } from '../host-state.js';
 import { deriveWorkspaceId } from '../workspace-identity.js';
 import { loadRuntimeConfig, runtimeConfigDigest, type AgentRuntimeConfig } from './runtime-config.js';
@@ -2861,6 +2864,61 @@ export function projectStoppedSourceCaptureResult(result: HostStateSnapshot): St
     ledger_version: result.ledgerVersion,
     rights_granted: false,
     canonical_acceptance: false,
+  };
+}
+
+/**
+ * Legacy bin inline interrupted Source owner retirement result projection verbatim,
+ * extracted from the retireInterruptedSourceOwner assembly in anti-slop
+ * campaign B-E20al (the B-E20y residual inventory): the CLI output record
+ * construction from the host-state retirement result - the fixed
+ * interrupted_source_owner_released status, the operation id and request
+ * digest, the work and ledger snapshot versions, the attempt receipt status
+ * and the post-retirement journal version - in legacy key order and
+ * byte-exact. The projection is pure construction: it introduces no
+ * message, no guard and no ordering risk, and the property reads keep the
+ * legacy left-to-right order. The bin consumer retireInterruptedSourceOwner
+ * passes the store retirement result and the after-retirement journal
+ * snapshot inside its try block; the expected-values projection object, the
+ * CAS guard loop, the inspect-mode return record, the database open/close
+ * wiring and the argv derivations stay in bin/run.ts (the B-E20al residual
+ * inventory).
+ *
+ * Schema decision: schemas/ carries no retirement output record schema and
+ * this projection stamps no schema label, so the projection stays code-only
+ * per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no
+ * mirror schema is authored. The output shape is owned by the named
+ * contract below rather than an anonymous return type (the
+ * no-known-value-widening rule fix).
+ */
+
+/** The legacy bin interrupted Source owner retirement CLI output record verbatim: the fixed interrupted_source_owner_released status, the released operation id and request digest, the work and ledger snapshot versions, the attempt receipt status and the post-retirement journal version, plus the two false rights and acceptance-resolution flags the retirement command resolves with. */
+export type InterruptedSourceOwnerReleasedOutput = {
+  readonly status: 'interrupted_source_owner_released';
+  readonly operation_id: string;
+  readonly request_digest: string;
+  readonly work_version: StateVersion | null;
+  readonly ledger_version: StateVersion | null;
+  readonly attempt_status: AssignmentAttempt['status'];
+  readonly rights_granted: false;
+  readonly attempt_outcome_resolved: false;
+  readonly journal_version: StateVersion;
+};
+
+export function projectInterruptedSourceOwnerReleasedResult(
+  result: InterruptedSourceRetirementResult,
+  journal: WorkSessionJournalSnapshot,
+): InterruptedSourceOwnerReleasedOutput {
+  return {
+    status: 'interrupted_source_owner_released',
+    operation_id: result.operation_id,
+    request_digest: result.request_digest,
+    work_version: result.snapshot.workVersion,
+    ledger_version: result.snapshot.ledgerVersion,
+    attempt_status: result.attempt_receipt.attempt.status,
+    rights_granted: false,
+    attempt_outcome_resolved: false,
+    journal_version: journal.version,
   };
 }
 
