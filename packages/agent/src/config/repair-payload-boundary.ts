@@ -78,9 +78,10 @@ import type { MastraLedgerItem, MastraSessionLedgerState } from '../orchestratio
  * gate, the per-table beforeimage array gate and the two row payload gates -
  * migrated verbatim in the legacy order under the legacy messages (below).
  * The restore-plan row decode stays in host-state with its migrationRowValues
- * wiring; the baseline retry gate and the workflow-run status gate remain
- * inline for the later parts of this inventory item (the baseline retry gate
- * keeps its readRows()/admissions() short-circuit positions in host-state).
+ * wiring; the workflow-run status gate migrated verbatim in B-E18u (below);
+ * the baseline retry gate remains inline for the later part of this inventory
+ * item (the baseline retry gate keeps its readRows()/admissions()
+ * short-circuit positions in host-state).
  *
  * B-E18r extension (host-state corrective recovery archive writer, B-E18k
  * inventory site 2): this module also owns the verbatim
@@ -790,4 +791,35 @@ export function assertConsumerMigrationRowPayload(
 ): asserts value is string {
   requireRepairBoundaryState(typeof value === 'string', 'consumer migration row payload invalid');
   // oxlint-enable anti-slop/no-runtime-typeof
+}
+
+/**
+ * B-E18u verbatim migration of the workflow-run status gate of the host-
+ * state consumer migration workflow-store inspection (the verifyWorkflowStore
+ * closure inside runConsumerMigrationState, B-E18s inventory deferred row):
+ * the per-row terminal-status conjunction over every mastra_workflow_snapshot
+ * row - the snapshot JSON parse, the plain-record status read and the
+ * suspended/success/failed/canceled status set membership - in the same order
+ * under the single message 'consumer workflow run remains unknown or
+ * inflight', thrown as the same HostStateError. Parse-error semantics stay
+ * verbatim: the legacy gate does not catch JSON.parse throws, so a malformed
+ * snapshot SyntaxError propagates out of the every() short-circuit and the
+ * surrounding finally blocks unchanged; the extracted gate keeps the same
+ * un-caught propagation. The legacy host-state requireState and this module's
+ * requireRepairBoundaryState are the same check (throw HostStateError when
+ * the condition is false), so the error class, message and evaluation order
+ * are unchanged. The caller keeps the snapshot query at its original position
+ * around this gate; the per-row parse stays inside the gate verbatim.
+ * Consumer count: one call site.
+ */
+export function assertConsumerWorkflowRunStatuses(runs: readonly { readonly snapshot: string }[]): void {
+  requireRepairBoundaryState(
+    runs.every((row) => {
+      const parsed: unknown = JSON.parse(row.snapshot);
+      const status: unknown = isPlainRecord(parsed) ? parsed.status : undefined;
+
+      return status === 'suspended' || status === 'success' || status === 'failed' || status === 'canceled';
+    }),
+    'consumer workflow run remains unknown or inflight',
+  );
 }

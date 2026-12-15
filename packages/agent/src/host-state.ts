@@ -337,6 +337,7 @@ import {
   assertConsumerMigrationBeforeImageTables,
   assertConsumerMigrationRowPayload,
   assertConsumerMigrationRowRecord,
+  assertConsumerWorkflowRunStatuses,
   assertCorrectiveRecoveryArchiveIntegrity,
   assertCorrectiveRecoveryOriginalJournal,
   assertCorrectiveWriterAuthorityUnique,
@@ -6324,15 +6325,7 @@ export async function runConsumerMigrationState<T>(
             .query<{ snapshot: string }, []>('SELECT json(snapshot) AS snapshot FROM mastra_workflow_snapshot')
             .all();
 
-          requireState(
-            runs.every((row) => {
-              const parsed: unknown = JSON.parse(row.snapshot);
-              const status: unknown = isPlainRecord(parsed) ? parsed.status : undefined;
-
-              return status === 'suspended' || status === 'success' || status === 'failed' || status === 'canceled';
-            }),
-            'consumer workflow run remains unknown or inflight',
-          );
+          assertConsumerWorkflowRunStatuses(runs);
         } finally {
           workflow.close(true);
         }
