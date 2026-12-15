@@ -25,15 +25,11 @@ import {
 } from '../src/config/runtime-config.ts';
 import { loadProjectSetContext } from '../src/config/project-context.ts';
 import {
-  MAX_CONFIGURED_CONTEXT_EXCERPT_CHARS,
-  MAX_CONFIGURED_CONTEXT_FILE_BYTES,
-  MAX_CONFIGURED_CONTEXT_REFERENCES,
-  MAX_CONFIGURED_CONTEXT_TOTAL_BYTES,
   hasExactKeys,
   isCanonicalHistoricalProvenanceReference,
-  isConfiguredContextByteCount,
   isHistoricalTerminalCaptureRequest,
   isStringArray,
+  isUnknownArray,
   parseActiveRuntimeSelector,
   parseFrozenOperationBinding,
   parseHistoricalEngineSnapshot,
@@ -52,6 +48,7 @@ import {
   parseTerminalSynthesisSummary,
   requireRebind,
   sha,
+  validateOriginalConfiguredContext,
 } from '../src/config/runtime-config-rebind-boundary.ts';
 import { repositoryReadOnlyObservation, requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { HostStateStore } from '../src/host-state.ts';
@@ -95,8 +92,6 @@ type RebindCoordinationLedger = import('../src/contracts/envelopes.ts').Coordina
 type RebindSafeRepositoryAccess = import('../src/config/safe-repository-access.ts').SafeRepositoryAccess;
 
 type RebindAgentRuntimeConfig = import('../src/config/runtime-config.ts').AgentRuntimeConfig;
-
-type RebindConfiguredContext = import('../src/orchestration/configured-context.ts').ConfiguredContext;
 
 type RebindInitializationReceipt = import('../src/config/initialization-record.ts').RuntimeInitializationReceipt;
 
@@ -664,10 +659,6 @@ const operationDigest = (operation: { readonly schema: string; readonly plan: un
 
 const validateReadonlyOwner = ajv.compile(workSchema);
 
-function isUnknownArray(value: unknown): value is unknown[] {
-  return Array.isArray(value);
-}
-
 function sortedTextValues(value: unknown): string[] {
   requireRebind(isStringArray(value), 'Host resource list is malformed');
 
@@ -702,13 +693,6 @@ function isMastraRunSnapshot(value: unknown): value is RebindMastraRunSnapshot {
 }
 
 type OriginalContextAction = import('../src/config/runtime-config-rebind-boundary.ts').OriginalContextActionBinding;
-
-type OriginalContextEntry = {
-  readonly id: string;
-  readonly kind: 'official' | 'local' | 'skill';
-  readonly location: string;
-  readonly title: string;
-};
 
 function stableVersionParts(value: unknown): [number, number, number] | null {
   if (typeof value !== 'string' || !stableVersion.test(value)) return null;
@@ -872,185 +856,6 @@ function assertHistoricalInputBindings(
       input.selection.project === identity.project_ids[0],
     'historical original engine input differs',
   );
-}
-
-function expectedOriginalContextEntries(
-  config: RebindAgentRuntimeConfig,
-  workflowId: string,
-  stageId: string,
-): OriginalContextEntry[] {
-  const stage = config.workflows[workflowId]?.stages.find((candidate) => candidate.id === stageId);
-  requireRebind(stage, 'original context stage is missing');
-
-  const sourceIds = stage.context_source_ids ?? [],
-    skillRefs = stage.context_skill_refs ?? [];
-
-  requireRebind(
-    isStringArray(sourceIds) &&
-      isStringArray(skillRefs) &&
-      sourceIds.length + skillRefs.length > 0 &&
-      sourceIds.length + skillRefs.length <= MAX_CONFIGURED_CONTEXT_REFERENCES,
-    'original context selection is invalid',
-  );
-  const expected: OriginalContextEntry[] = [];
-
-  for (const id of sourceIds) {
-    const matches = config.knowledge.sources.filter((candidate) => candidate.id === id);
-    const source = uniqueOriginalContextSource(matches);
-    expected.push({
-      id,
-      kind: source.kind,
-      location: source.location,
-      title: source.title,
-    });
-  }
-
-  for (const location of skillRefs) {
-    requireRebind(
-      typeof location === 'string' && /^\.codex\/skills\/[A-Za-z0-9._-]+\/SKILL\.md$/.test(location),
-      'original context skill selection is invalid',
-    );
-    expected.push({ id: location, kind: 'skill', location, title: path.basename(path.dirname(location)) });
-  }
-
-  return expected.sort((left, right) =>
-    left.kind < right.kind ? -1 : left.kind > right.kind ? 1 : left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
-  );
-}
-
-function uniqueOriginalContextSource(
-  matches: RebindAgentRuntimeConfig['knowledge']['sources'],
-): RebindAgentRuntimeConfig['knowledge']['sources'][number] {
-  requireRebind(matches.length === 1, 'original context source selection is not unique');
-  const source = matches[0];
-  requireRebind(source !== undefined, 'original context source selection is not unique');
-
-  return source;
-}
-
-function isRebindConfiguredContextEntry(value: unknown): value is RebindConfiguredContext['entries'][number] {
-  return (
-    hasExactKeys(value, ['id', 'kind', 'location', 'title', 'status', 'sha256', 'bytes', 'content', 'truncated']) &&
-    typeof value.id === 'string' &&
-    (value.kind === 'official' || value.kind === 'local' || value.kind === 'skill') &&
-    typeof value.location === 'string' &&
-    typeof value.title === 'string' &&
-    (value.status === 'unfetched_reference' || value.status === 'local_excerpt') &&
-    (typeof value.sha256 === 'string' || value.sha256 === null) &&
-    (typeof value.bytes === 'number' || value.bytes === null) &&
-    (typeof value.content === 'string' || value.content === null) &&
-    typeof value.truncated === 'boolean'
-  );
-}
-
-function isRebindConfiguredContext(value: unknown): value is RebindConfiguredContext {
-  return (
-    hasExactKeys(value, ['schema', 'work_id', 'attempt', 'entries', 'digest']) &&
-    value.schema === 'ConfiguredContext/v1' &&
-    typeof value.work_id === 'string' &&
-    typeof value.attempt === 'number' &&
-    typeof value.digest === 'string' &&
-    Array.isArray(value.entries) &&
-    value.entries.every((entry: unknown) => isRebindConfiguredContextEntry(entry))
-  );
-}
-
-function validateOriginalConfiguredContext(
-  value: unknown,
-  config: RebindAgentRuntimeConfig,
-  workflowId: string,
-  stageId: string,
-  workId: string,
-  attempt: number,
-): RebindConfiguredContext {
-  requireRebind(
-    hasExactKeys(value, ['schema', 'work_id', 'attempt', 'entries', 'digest']) &&
-      value.schema === 'ConfiguredContext/v1' &&
-      value.work_id === workId &&
-      value.attempt === attempt &&
-      isUnknownArray(value.entries) &&
-      typeof value.digest === 'string' &&
-      /^[a-f0-9]{64}$/.test(value.digest),
-    'original configured context body shape or identity invalid',
-  );
-  const entries = value.entries;
-  const expected = expectedOriginalContextEntries(config, workflowId, stageId);
-  requireRebind(entries.length === expected.length, 'original configured context selection differs');
-  let totalBytes = 0;
-
-  for (let index = 0; index < expected.length; index++) {
-    const { entry, selected } = originalContextEntryPair(entries, expected, index);
-    requireRebind(
-      hasExactKeys(entry, ['id', 'kind', 'location', 'title', 'status', 'sha256', 'bytes', 'content', 'truncated']) &&
-        entry.id === selected.id &&
-        entry.kind === selected.kind &&
-        entry.location === selected.location &&
-        entry.title === selected.title,
-      'original configured context entry selection differs',
-    );
-
-    if (selected.kind === 'official') {
-      requireRebind(
-        entry.status === 'unfetched_reference' &&
-          entry.sha256 === null &&
-          entry.bytes === null &&
-          entry.content === null &&
-          entry.truncated === false,
-        'original configured context official reference differs',
-      );
-      continue;
-    }
-
-    requireRebind(
-      entry.status === 'local_excerpt' &&
-        typeof entry.sha256 === 'string' &&
-        /^[a-f0-9]{64}$/.test(entry.sha256) &&
-        isConfiguredContextByteCount(entry.bytes) &&
-        entry.bytes >= 0 &&
-        entry.bytes <= MAX_CONFIGURED_CONTEXT_FILE_BYTES &&
-        typeof entry.content === 'string' &&
-        entry.content.length <= MAX_CONFIGURED_CONTEXT_EXCERPT_CHARS &&
-        typeof entry.truncated === 'boolean',
-      'original configured context local entry is invalid',
-    );
-    totalBytes += entry.bytes;
-    requireRebind(
-      totalBytes <= MAX_CONFIGURED_CONTEXT_TOTAL_BYTES,
-      'original configured context exceeds aggregate limit',
-    );
-    const encoded = Buffer.from(entry.content, 'utf8');
-    requireRebind(encoded.toString('utf8') === entry.content, 'original configured context text is invalid UTF-8');
-
-    if (!entry.truncated) {
-      requireRebind(
-        encoded.length === entry.bytes && sha(encoded) === entry.sha256,
-        'original configured context complete source binding differs',
-      );
-    }
-  }
-
-  const { digest, ...body } = value;
-  requireRebind(digest === canonicalJsonDigest(body), 'original configured context self binding differs');
-  // The guards above validate the entire context; preserve the retained body.
-
-  const cloned: unknown = structuredClone<unknown>(value);
-
-  if (!isRebindConfiguredContext(cloned)) throw new Error('original configured context clone is invalid');
-
-  return cloned;
-}
-
-function originalContextEntryPair(
-  entries: readonly unknown[],
-  expected: readonly OriginalContextEntry[],
-  index: number,
-) {
-  const entry = entries[index],
-    selected = expected[index];
-
-  requireRebind(entry !== undefined && selected !== undefined, 'original configured context entry is missing');
-
-  return { entry, selected };
 }
 
 function readReceipt(access: RebindSafeRepositoryAccess) {

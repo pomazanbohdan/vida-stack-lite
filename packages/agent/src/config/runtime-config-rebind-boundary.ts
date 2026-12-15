@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
 import originalContextActionBindingSchema from '../../schemas/original-context-action-binding.v1.schema.json' with { type: 'json' };
 import activeRuntimeSelectorSchema from '../../schemas/active-runtime-selector.v1.schema.json' with { type: 'json' };
 import sourceWorkspaceIdentitySchema from '../../schemas/source-workspace-identity.v1.schema.json' with { type: 'json' };
 import sourcePackageIdentitySchema from '../../schemas/source-package-identity.v1.schema.json' with { type: 'json' };
-import { canonicalJson, isPlainRecord } from '../contracts/public-ingress.js';
+import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
 import type { StateVersion, WorkIdentity } from '../host-state.js';
 import {
   parseSessionBridgeObservation,
@@ -14,6 +15,7 @@ import {
 } from '../orchestration/mastra-session-bridge-contract.js';
 // oxlint-disable-next-line import/no-cycle -- HostStateError is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
 import { HostStateError } from '../orchestration/mastra-session-ledger.js';
+import type { ConfiguredContext } from '../orchestration/configured-context.js';
 import type { RuntimeInitializationReceipt } from './initialization-record.js';
 import {
   readRuntimePackageResourceBytes,
@@ -1193,7 +1195,9 @@ export function isCanonicalHistoricalProvenanceReference(value: unknown): boolea
  * were shared with bin families that did not move here, and moving the
  * validators would exceed the lane's symbol cap. B-E20bv subsequently
  * moved hasExactKeys and isStringArray into this module (see the block
- * below); isUnknownArray remains bin-side pending the family-2 lane.
+ * below); B-E20bx subsequently moved isUnknownArray and the configured-context
+ * validators into this module (see the block below); historicalConfiguredContext
+ * remains bin-side.
  */
 
 type RebindHashInput = string | NodeJS.ArrayBufferView;
@@ -1225,8 +1229,9 @@ export function isConfiguredContextByteCount(value: unknown): value is number {
  * legacy declaration order. Both were bin-local non-exported definitions
  * in bin/runtime-config-rebind.ts serving its intake validators; the bin
  * consumers import the moved symbols single-owner and keep working
- * unchanged. The remaining shared value dependencies (isUnknownArray,
- * sortedTextValues and the control-character guards) stay bin-side.
+ * unchanged. The remaining shared value dependencies (sortedTextValues and
+ * the control-character guards) stay bin-side; B-E20bx subsequently moved
+ * isUnknownArray with the configured-context validators (see the block below).
  */
 
 /** The legacy bin exact-key-shape guard verbatim: the non-null object form check, the array exclusion and the sorted key-set equality against the caller-supplied key list, preserved byte-exact for the intake validators. */
@@ -1245,4 +1250,238 @@ export function hasExactKeys(value: unknown, keys: readonly string[]): value is 
 export function isStringArray(value: unknown): value is string[] {
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the element string form check is the whole guard for the unparsed array value.
   return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+}
+
+/**
+ * Legacy bin configured-context validators verbatim (anti-slop campaign
+ * B-E20bx, runtime-config-rebind family-2 validator lane): the
+ * unknown-array form guard, the expected-entry projection type and the six
+ * configured-context validators, in legacy declaration order. The remaining
+ * family-2 member historicalConfiguredContext stays bin-side: with the moved
+ * validators included its stage-slot wrapper exceeds the lane's symbol cap,
+ * and its value dependency configuredContextForStage is already bin-imported
+ * from src/orchestration/configured-context.ts. The bin consumers (the
+ * historicalConfiguredContext wrapper and the remaining bin families sharing
+ * isUnknownArray) import the moved symbols single-owner; OriginalContextEntry
+ * stays private to this module because the moved validators are its only
+ * consumers. The moved signatures reference the owner types
+ * AgentRuntimeConfig and ConfiguredContext directly instead of the bin-side
+ * Rebind* aliases; both aliases are definitional re-exports of these same
+ * owner types, so the guard semantics and rejection messages stay byte-exact.
+ */
+
+/** The legacy bin unknown-array form guard verbatim: the Array.isArray form check for the unparsed intake value, preserved byte-exact for the configured-context validators and the remaining bin families. */
+export function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+/** The legacy bin expected-entry projection type verbatim: the stage-selected source/skill projection fields the configured-context validators compare retained entries against. */
+type OriginalContextEntry = {
+  readonly id: string;
+  readonly kind: 'official' | 'local' | 'skill';
+  readonly location: string;
+  readonly title: string;
+};
+
+/** The legacy bin expected-entry projection validator verbatim: the stage lookup, the bounded source/skill selection conjunction, the unique-source projection and the sorted projection order, in legacy declaration order. */
+export function expectedOriginalContextEntries(
+  config: AgentRuntimeConfig,
+  workflowId: string,
+  stageId: string,
+): OriginalContextEntry[] {
+  const stage = config.workflows[workflowId]?.stages.find((candidate) => candidate.id === stageId);
+  requireRebind(stage, 'original context stage is missing');
+
+  const sourceIds = stage.context_source_ids ?? [],
+    skillRefs = stage.context_skill_refs ?? [];
+
+  requireRebind(
+    isStringArray(sourceIds) &&
+      isStringArray(skillRefs) &&
+      sourceIds.length + skillRefs.length > 0 &&
+      sourceIds.length + skillRefs.length <= MAX_CONFIGURED_CONTEXT_REFERENCES,
+    'original context selection is invalid',
+  );
+
+  const expected: OriginalContextEntry[] = [];
+
+  for (const id of sourceIds) {
+    const matches = config.knowledge.sources.filter((candidate) => candidate.id === id);
+    const source = uniqueOriginalContextSource(matches);
+    expected.push({
+      id,
+      kind: source.kind,
+      location: source.location,
+      title: source.title,
+    });
+  }
+
+  for (const location of skillRefs) {
+    requireRebind(
+      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the skill selection location arrives as an unvalidated unknown from the stage context selection; the string form check plus the fixed skill path pattern establish the location contract before the basename projection.
+      typeof location === 'string' && /^\.codex\/skills\/[A-Za-z0-9._-]+\/SKILL\.md$/.test(location),
+      'original context skill selection is invalid',
+    );
+    expected.push({ id: location, kind: 'skill', location, title: path.basename(path.dirname(location)) });
+  }
+
+  return expected.sort((left, right) =>
+    left.kind < right.kind ? -1 : left.kind > right.kind ? 1 : left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+  );
+}
+
+/** The legacy bin unique-source selection guard verbatim: the single-match length gate and the non-undefined selection check for the source projection. */
+export function uniqueOriginalContextSource(
+  matches: AgentRuntimeConfig['knowledge']['sources'],
+): AgentRuntimeConfig['knowledge']['sources'][number] {
+  requireRebind(matches.length === 1, 'original context source selection is not unique');
+  const source = matches[0];
+  requireRebind(source !== undefined, 'original context source selection is not unique');
+
+  return source;
+}
+
+/** The legacy bin configured-context entry guard verbatim: the exact key shape plus the field form conjunctions for the unparsed retained entry. */
+export function isRebindConfiguredContextEntry(value: unknown): value is ConfiguredContext['entries'][number] {
+  return (
+    hasExactKeys(value, ['id', 'kind', 'location', 'title', 'status', 'sha256', 'bytes', 'content', 'truncated']) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the entry id arrives as an unvalidated unknown from the retained configured-context entries; the string form check is part of the legacy entry-shape guard chain.
+    typeof value.id === 'string' &&
+    (value.kind === 'official' || value.kind === 'local' || value.kind === 'skill') &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the entry location arrives as an unvalidated unknown from the retained configured-context entries; the string form check is part of the legacy entry-shape guard chain.
+    typeof value.location === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the entry title arrives as an unvalidated unknown from the retained configured-context entries; the string form check is part of the legacy entry-shape guard chain.
+    typeof value.title === 'string' &&
+    (value.status === 'unfetched_reference' || value.status === 'local_excerpt') &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the entry digest arrives as an unvalidated unknown from the retained configured-context entries; the string-or-null form check is part of the legacy entry-shape guard chain.
+    (typeof value.sha256 === 'string' || value.sha256 === null) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the entry byte count arrives as an unvalidated unknown from the retained configured-context entries; the number-or-null form check is part of the legacy entry-shape guard chain.
+    (typeof value.bytes === 'number' || value.bytes === null) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the entry excerpt arrives as an unvalidated unknown from the retained configured-context entries; the string-or-null form check is part of the legacy entry-shape guard chain.
+    (typeof value.content === 'string' || value.content === null) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the entry truncation flag arrives as an unvalidated unknown from the retained configured-context entries; the boolean form check is part of the legacy entry-shape guard chain.
+    typeof value.truncated === 'boolean'
+  );
+}
+
+/** The legacy bin configured-context body guard verbatim: the exact key shape, the schema label, the field form conjunctions and the every-entry gate for the unparsed retained body. */
+export function isRebindConfiguredContext(value: unknown): value is ConfiguredContext {
+  return (
+    hasExactKeys(value, ['schema', 'work_id', 'attempt', 'entries', 'digest']) &&
+    value.schema === 'ConfiguredContext/v1' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the context work id arrives as an unvalidated unknown from the retained configured-context body; the string form check is part of the legacy context-shape guard chain.
+    typeof value.work_id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the context attempt arrives as an unvalidated unknown from the retained configured-context body; the number form check is part of the legacy context-shape guard chain.
+    typeof value.attempt === 'number' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the context digest arrives as an unvalidated unknown from the retained configured-context body; the string form check is part of the legacy context-shape guard chain.
+    typeof value.digest === 'string' &&
+    Array.isArray(value.entries) &&
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: each configured-context entry arrives as an unvalidated unknown element of the retained body entries array; the every-entry predicate validates the exact entry shape before callers gate on the boolean result.
+    value.entries.every((entry: unknown) => isRebindConfiguredContextEntry(entry))
+  );
+}
+
+/** The legacy bin configured-context validator verbatim: the body-shape and identity gate, the selection projection comparison, the per-entry official-reference and local-excerpt gates, the aggregate byte bound, the UTF-8 round trip, the complete-source digest binding, the self-binding digest check and the validated clone return, in legacy declaration order. */
+export function validateOriginalConfiguredContext(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the retained configured-context body arrives as an unvalidated unknown from the retained action slot; the body-shape gate, the selection projection comparison and the digest binding validate it before typed field use.
+  value: unknown,
+  config: AgentRuntimeConfig,
+  workflowId: string,
+  stageId: string,
+  workId: string,
+  attempt: number,
+): ConfiguredContext {
+  requireRebind(
+    hasExactKeys(value, ['schema', 'work_id', 'attempt', 'entries', 'digest']) &&
+      value.schema === 'ConfiguredContext/v1' &&
+      value.work_id === workId &&
+      value.attempt === attempt &&
+      isUnknownArray(value.entries) &&
+      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the body digest arrives as an unvalidated unknown from the retained configured-context body; the string form check plus the fixed 64-hex pattern establish the digest contract before the self-binding comparison.
+      typeof value.digest === 'string' &&
+      /^[a-f0-9]{64}$/.test(value.digest),
+    'original configured context body shape or identity invalid',
+  );
+  const entries = value.entries;
+  const expected = expectedOriginalContextEntries(config, workflowId, stageId);
+  requireRebind(entries.length === expected.length, 'original configured context selection differs');
+  let totalBytes = 0;
+
+  for (let index = 0; index < expected.length; index++) {
+    const { entry, selected } = originalContextEntryPair(entries, expected, index);
+    requireRebind(
+      hasExactKeys(entry, ['id', 'kind', 'location', 'title', 'status', 'sha256', 'bytes', 'content', 'truncated']) &&
+        entry.id === selected.id &&
+        entry.kind === selected.kind &&
+        entry.location === selected.location &&
+        entry.title === selected.title,
+      'original configured context entry selection differs',
+    );
+
+    if (selected.kind === 'official') {
+      requireRebind(
+        entry.status === 'unfetched_reference' &&
+          entry.sha256 === null &&
+          entry.bytes === null &&
+          entry.content === null &&
+          entry.truncated === false,
+        'original configured context official reference differs',
+      );
+      continue;
+    }
+
+    requireRebind(
+      entry.status === 'local_excerpt' &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the local entry digest arrives as an unvalidated unknown from the entry pair; the string form check plus the fixed 64-hex pattern establish the digest contract before the byte-count and excerpt bounds.
+        typeof entry.sha256 === 'string' &&
+        /^[a-f0-9]{64}$/.test(entry.sha256) &&
+        isConfiguredContextByteCount(entry.bytes) &&
+        entry.bytes >= 0 &&
+        entry.bytes <= MAX_CONFIGURED_CONTEXT_FILE_BYTES &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the local entry excerpt arrives as an unvalidated unknown from the entry pair; the string form check is part of the legacy local-entry guard chain before the excerpt character bound.
+        typeof entry.content === 'string' &&
+        entry.content.length <= MAX_CONFIGURED_CONTEXT_EXCERPT_CHARS &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the local entry truncation flag arrives as an unvalidated unknown from the entry pair; the boolean form check is part of the legacy local-entry guard chain before the aggregate byte bound.
+        typeof entry.truncated === 'boolean',
+      'original configured context local entry is invalid',
+    );
+    totalBytes += entry.bytes;
+    requireRebind(
+      totalBytes <= MAX_CONFIGURED_CONTEXT_TOTAL_BYTES,
+      'original configured context exceeds aggregate limit',
+    );
+    const encoded = Buffer.from(entry.content, 'utf8');
+    requireRebind(encoded.toString('utf8') === entry.content, 'original configured context text is invalid UTF-8');
+
+    if (!entry.truncated) {
+      requireRebind(
+        encoded.length === entry.bytes && sha(encoded) === entry.sha256,
+        'original configured context complete source binding differs',
+      );
+    }
+  }
+
+  const { digest, ...body } = value;
+  requireRebind(digest === canonicalJsonDigest(body), 'original configured context self binding differs');
+  // The guards above validate the entire context; preserve the retained body.
+
+  const cloned: unknown = structuredClone<unknown>(value);
+
+  if (!isRebindConfiguredContext(cloned)) throw new Error('original configured context clone is invalid');
+
+  return cloned;
+}
+
+/** The legacy bin entry-pair selector verbatim: the missing-entry gate and the paired retained/expected entry selection for the configured-context validator loop. */
+export function originalContextEntryPair(
+  entries: readonly unknown[],
+  expected: readonly OriginalContextEntry[],
+  index: number,
+) {
+  const entry = entries[index],
+    selected = expected[index];
+
+  requireRebind(entry !== undefined && selected !== undefined, 'original configured context entry is missing');
+
+  return { entry, selected };
 }
