@@ -332,7 +332,11 @@ import {
   isRegisteredHostStateStore,
   registerHostStateStoreInstance,
 } from './orchestration/mastra-session-ledger.js';
-import { decodeRepairWorkRow } from './config/repair-payload-boundary.js';
+import {
+  assertRepairStoredOperation,
+  decodeRepairOperationSnapshot,
+  decodeRepairWorkRow,
+} from './config/repair-payload-boundary.js';
 import type {
   MastraLedgerItem,
   MastraSessionLedgerState,
@@ -13276,9 +13280,6 @@ export class HostStateStore {
 
       const operationPayload = (value: Operation): string => JSON.stringify(serialize(value));
 
-      const operationSnapshot = (payload: string): Readonly<Record<string, unknown>> =>
-        freezeJsonValue(parseStoredRecord(payload, 'repair operation snapshot'));
-
       const storedArray = (candidate: unknown, label: string): readonly unknown[] => {
         requireState(Array.isArray(candidate), label + ' must be an array');
 
@@ -13289,34 +13290,7 @@ export class HostStateStore {
 
       if (rawOperation) {
         const status = rawOperation.status;
-        requireState(
-          exactJsonKeys(rawOperation, [
-            'schema',
-            'operation_id',
-            'workspace_id',
-            'actor',
-            'status',
-            'bindings',
-            ...(kind === 'correction-generation' ? ['work_changes', 'journal_changes'] : ['changes']),
-            ...(kind === 'correction-generation' && Object.hasOwn(rawOperation, 'post_bindings')
-              ? ['post_bindings']
-              : []),
-            ...(kind === 'request-transition' && Object.hasOwn(rawOperation, 'restored') ? ['restored'] : []),
-          ]),
-          'repair operation contains unexpected fields',
-        );
-        requireState(
-          rawOperation.schema ===
-            (kind === 'correction-generation'
-              ? 'CorrectionGenerationRepairOperation/v1'
-              : 'WorkStateRepairOperation/v1') &&
-            rawOperation.operation_id === input.operationId &&
-            rawOperation.workspace_id === this.#workspaceId &&
-            typeof rawOperation.actor === 'string' &&
-            rawOperation.actor.trim().length > 0 &&
-            !/\p{Cc}/u.test(rawOperation.actor),
-          'repair operation integrity differs',
-        );
+        assertRepairStoredOperation(rawOperation, kind, input.operationId, this.#workspaceId);
         requireState(status === 'planned' || status === 'applied' || status === 'restored', 'repair status is invalid');
         requireState(
           kind === 'correction-generation'
@@ -13479,7 +13453,7 @@ export class HostStateStore {
         if (operation) {
           requireState(operation.actor === input.actor, 'repair attribution differs');
 
-          return operationSnapshot(operationPayload(operation));
+          return decodeRepairOperationSnapshot(operationPayload(operation));
         }
 
         operation = {
@@ -13498,7 +13472,7 @@ export class HostStateStore {
           .query('INSERT INTO agent_host_work_state_repair VALUES(?,?,?,?)')
           .run(this.#workspaceId, input.operationId, payload, payloadDigest(payload));
 
-        return operationSnapshot(payload);
+        return decodeRepairOperationSnapshot(payload);
       }
 
       if (!(operation && rawOperation)) throw new HostStateError('correction repair frozen plan unavailable');
@@ -13518,7 +13492,7 @@ export class HostStateStore {
           'restored repair changed',
         );
 
-        return operationSnapshot(operationPayload(operation));
+        return decodeRepairOperationSnapshot(operationPayload(operation));
       }
 
       if (operation.status === 'applied' && !restoring) {
@@ -13535,7 +13509,7 @@ export class HostStateStore {
           'applied repair changed',
         );
 
-        return operationSnapshot(operationPayload(operation));
+        return decodeRepairOperationSnapshot(operationPayload(operation));
       }
 
       requireState(
@@ -13693,7 +13667,7 @@ export class HostStateStore {
 
       requireState(saved.changes === 1, 'repair operation CAS conflict');
 
-      return operationSnapshot(payload);
+      return decodeRepairOperationSnapshot(payload);
     }).immediate();
   }
 

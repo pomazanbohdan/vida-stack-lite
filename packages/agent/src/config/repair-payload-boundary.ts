@@ -1,6 +1,6 @@
 // oxlint-disable-next-line import/no-cycle -- HostStateError is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
 import { HostStateError } from '../orchestration/mastra-session-ledger.js';
-import { canonicalJson } from '../contracts/public-ingress.js';
+import { canonicalJson, freezeJsonValue } from '../contracts/public-ingress.js';
 import { isPlainRecord } from '../contracts/canonical-json-core.js';
 
 /**
@@ -12,6 +12,40 @@ import { isPlainRecord } from '../contracts/canonical-json-core.js';
  * Payload shape is deliberately not enforced here (B-E18 seam analysis:
  * per-consumer order/messages bind payload checks to their decoders); this
  * boundary owns only the row-level column gate migrated verbatim.
+ *
+ * B-E18e extraction record (Seam B rows 12-13, the repair operation
+ * payload family of the B-E18 inventory; this module is the existing
+ * repair-family boundary created by B-E18c-retry at the same HEAD, so the
+ * rows extend it instead of a parallel module):
+ *
+ * - Row 12 (repair stored operation): the two consecutive requireState
+ *   gates inside host-state #repairWorkAuthority validated the parsed
+ *   stored repair operation before any payload decode. The first gate is
+ *   the exactJsonKeys call with the kind-dependent key set (base keys plus
+ *   work_changes/journal_changes or changes, plus post_bindings for
+ *   correction-generation when present, plus restored for
+ *   request-transition when present) under 'repair operation contains
+ *   unexpected fields'. The second gate is the integrity conjunction -
+ *   schema literal selection by kind, operation_id and workspace_id
+ *   identity comparison against the caller inputs, then the actor string
+ *   checks - under 'repair operation integrity differs'. The caller keeps
+ *   the stored-record parse (label 'stored repair operation') and the
+ *   status gates at their original positions around the migrated pair;
+ *   the pair moves verbatim in legacy order under the legacy messages.
+ *   Consumer count: one call site.
+ * - Row 13 (repair operation snapshot, freeze only): the legacy
+ *   operationSnapshot closure parsed the payload with parseStoredRecord
+ *   under the label 'repair operation snapshot', then applied the
+ *   canonical freezeJsonValue freeze and returned the frozen record.
+ *   Parse and freeze move together verbatim; the five repair call sites
+ *   keep the same evaluation position. Consumer count: five call sites.
+ *
+ * Single-owner decision: this module owns the repair-family stored-record
+ * parse mirror and exact-key gate (verbatim host-state mirrors, following
+ * the receipt-boundary self-contained mirror pattern - no cross-boundary
+ * import precedent exists). host-state keeps its parseStoredRecord and
+ * exactJsonKeys helpers only for the remaining non-repair sites (the
+ * intake parse and the exact-key gates owned by other campaign rows).
  */
 export type RepairWorkRow = { id: string; revision: number; payload: string; digest: string };
 
@@ -54,4 +88,90 @@ export function decodeRepairWorkRow(
   // oxlint-enable anti-slop/no-runtime-typeof
 
   return { id: candidate.id, revision: candidate.revision, payload: candidate.payload, digest: candidate.digest };
+}
+
+function requireRepairBoundaryState(condition: boolean, message: string): asserts condition {
+  if (!condition) throw new HostStateError(message);
+}
+
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: parseStoredRecord mirrors the host-state parse helper whose unknown-valued record the repair snapshot decoder consumed (B-E18e byte-exact scope).
+function parseStoredRecord(payload: string, label: string): Record<string, unknown> {
+  const value: unknown = JSON.parse(payload);
+  requireRepairBoundaryState(isPlainRecord(value), label + ' must be a JSON record');
+
+  return value;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim mirror of the host-state exactJsonKeys comparison helper: the candidate arrives unvalidated from the stored-operation seam; the sorted own-key canonical comparison is the legacy gate (B-E18e byte-exact scope).
+function exactRepairJsonKeys(value: unknown, keys: readonly string[]): boolean {
+  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim exactJsonKeys objectness conjunct (B-E18e): the same null/object/array conditions in the same order as the legacy host-state helper.
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    canonicalJson(Object.keys(value).sort()) === canonicalJson([...keys].sort())
+  );
+  // oxlint-enable anti-slop/no-runtime-typeof
+}
+
+/**
+ * Seam B row 12 (repair stored operation): the legacy stored-operation shape
+ * validation migrated verbatim from host-state #repairWorkAuthority - the
+ * exact-key gate with the kind-dependent key set under 'repair operation
+ * contains unexpected fields', then the integrity conjunction (schema
+ * literal selection by kind, operation_id and workspace_id identity against
+ * the caller inputs, then the actor string checks) under 'repair operation
+ * integrity differs', in the legacy order under the legacy messages. The
+ * caller keeps the stored-record parse and the status gates at their
+ * original positions around this pair. The asserts return type restores
+ * the actor string narrowing the legacy conjunction gave the caller via
+ * the asserted-expression mechanism (the only caller-visible narrowing the
+ * migrated conjunction carried).
+ */
+export function assertRepairStoredOperation(
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the parsed stored operation stays an unknown-valued record read field by field exactly as the legacy requireState conjunction did (B-E18e byte-exact scope).
+  rawOperation: Record<string, unknown>,
+  kind: 'request-transition' | 'correction-generation',
+  operationId: string,
+  workspaceId: string,
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the asserted narrowing keeps the legacy unknown-valued record shape with the actor string the legacy conjunction narrowed at the caller (B-E18e byte-exact scope).
+): asserts rawOperation is Record<string, unknown> & { readonly actor: string } {
+  requireRepairBoundaryState(
+    exactRepairJsonKeys(rawOperation, [
+      'schema',
+      'operation_id',
+      'workspace_id',
+      'actor',
+      'status',
+      'bindings',
+      ...(kind === 'correction-generation' ? ['work_changes', 'journal_changes'] : ['changes']),
+      ...(kind === 'correction-generation' && Object.hasOwn(rawOperation, 'post_bindings') ? ['post_bindings'] : []),
+      ...(kind === 'request-transition' && Object.hasOwn(rawOperation, 'restored') ? ['restored'] : []),
+    ]),
+    'repair operation contains unexpected fields',
+  );
+  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim actor conjunct migrated byte-exact from the legacy integrity conjunction (B-E18e): the same typeof condition in the same position of the same conjunction.
+  requireRepairBoundaryState(
+    rawOperation.schema ===
+      (kind === 'correction-generation' ? 'CorrectionGenerationRepairOperation/v1' : 'WorkStateRepairOperation/v1') &&
+      rawOperation.operation_id === operationId &&
+      rawOperation.workspace_id === workspaceId &&
+      typeof rawOperation.actor === 'string' &&
+      rawOperation.actor.trim().length > 0 &&
+      !/\p{Cc}/u.test(rawOperation.actor),
+    'repair operation integrity differs',
+  );
+  // oxlint-enable anti-slop/no-runtime-typeof
+}
+
+/**
+ * Seam B row 13 (repair operation snapshot, freeze only): the legacy
+ * operationSnapshot closure migrated verbatim - parseStoredRecord under the
+ * legacy label 'repair operation snapshot' ('... must be a JSON record' on
+ * failure), then the canonical freezeJsonValue freeze, returned frozen
+ * exactly where the closure returned it.
+ */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the snapshot keeps the legacy closure's unknown-valued frozen record shape (B-E18e byte-exact scope).
+export function decodeRepairOperationSnapshot(payload: string): Readonly<Record<string, unknown>> {
+  return freezeJsonValue(parseStoredRecord(payload, 'repair operation snapshot'));
 }
