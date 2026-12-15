@@ -118,6 +118,7 @@ import {
   rfc3339TimestampMilliseconds,
 } from './contracts/public-ingress.js';
 import { isStringValue } from './contracts/predicate-primitives.js';
+import { structuredJsonValue } from './contracts/canonical-json-core.js';
 
 export {
   COMPLETENESS_STATUSES,
@@ -1940,9 +1941,10 @@ function observedResearchChangelogExtension(bytes: string | null, plan: Observed
       if (!validObservedResearchChangeEvent(entry))
         fail('research changelog event is invalid', 'GAP-RESEARCH-DECISION-CAS-001');
 
-      const item: JsonRecord = isPlainRecord(entry)
-        ? entry
-        : fail('research changelog event is invalid', 'GAP-RESEARCH-DECISION-CAS-001');
+      if (!isPlainRecord(entry)) fail('research changelog event is invalid', 'GAP-RESEARCH-DECISION-CAS-001');
+      structuredJsonValue(entry);
+      // SAFETY: structuredJsonValue proved the changelog entry canonical-JSON; claimed JsonRecord below.
+      const item = entry as JsonRecord;
 
       if (item.event_id === event.event_id) {
         if (present || canonicalJson(item) !== canonicalJson(event))

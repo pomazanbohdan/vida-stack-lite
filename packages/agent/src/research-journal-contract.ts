@@ -20,6 +20,7 @@ import { requireSafeRepositoryAccess, type SafeRepositoryAccess } from './config
 import { qualifiedResearchSourceCatalog, resolveQualifiedResearchSource } from './research-source-catalog.js';
 import type { HostStateStore } from './host-state.js';
 import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from './contracts/predicate-primitives.js';
+import { structuredJsonValue, type CanonicalJsonValue } from './contracts/canonical-json-core.js';
 import { z } from 'zod';
 
 export const DIGEST = /^[a-f0-9]{64}$/;
@@ -121,7 +122,7 @@ const ACTIVATION_WRITE_PLAN_KEYS = new Set([
   'digest',
 ]);
 
-export type JsonRecord = Record<string, unknown>;
+export type JsonRecord = Record<string, CanonicalJsonValue>;
 
 export class ResearchDecisionError extends Error {
   readonly code: string;
@@ -139,8 +140,10 @@ export function fail(message: string, code = 'GAP-RESEARCH-DECISION-001'): never
 
 export function asRecord(value: unknown, name: string): JsonRecord {
   if (!isPlainRecord(value)) fail(name + ' must be a plain object', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+  structuredJsonValue(value);
 
-  return value;
+  // SAFETY: structuredJsonValue proved the record canonical-JSON; the narrowed return type is exactly JsonRecord.
+  return value as JsonRecord;
 }
 
 function sensitiveMaterial(value: string): boolean {

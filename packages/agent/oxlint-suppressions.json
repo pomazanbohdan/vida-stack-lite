@@ -1016,9 +1016,6 @@
     },
     "anti-slop/no-unknown-parameters": {
       "count": 37
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
     }
   },
   "src/runtime-initialization.ts": {
