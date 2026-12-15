@@ -642,11 +642,8 @@
     }
   },
   "src/governance/edictum-boundary.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 13
-    },
     "anti-slop/no-unknown-parameters": {
-      "count": 12
+      "count": 11
     },
     "anti-slop/no-unknown-returns": {
       "count": 4

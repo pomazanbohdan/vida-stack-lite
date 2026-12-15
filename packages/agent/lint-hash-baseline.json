@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-15 errors=2875",
+  "generatedFrom": "oxlint json 2026-12-15 errors=2861",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -368,14 +368,26 @@
     "src/config/clean-initialization-admission.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
       "count": 3
     },
-    "src/config/host-persisted-row.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+    "src/config/host-persisted-row.ts|anti-slop(no-runtime-typeof)|20a82f3bc09b": {
+      "count": 1
+    },
+    "src/config/host-persisted-row.ts|anti-slop(no-unknown-parameters)|4a64cd0c6505": {
+      "count": 10
+    },
+    "src/config/host-persisted-row.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
       "count": 1
     },
     "src/config/host-persisted-row.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 12
+      "count": 1
     },
-    "src/config/host-persisted-row.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 6
+    "src/config/host-persisted-row.ts|anti-slop(no-unsafe-dictionary-type)|440004acdd8c": {
+      "count": 3
+    },
+    "src/config/host-persisted-row.ts|anti-slop(no-unsafe-dictionary-type)|735f0c19cde7": {
+      "count": 2
+    },
+    "src/config/host-persisted-row.ts|anti-slop(no-unsafe-dictionary-type)|7584555a8a3e": {
+      "count": 1
     },
     "src/config/initialization-record.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 1
@@ -575,14 +587,8 @@
     "src/documentation/transition-proof.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "src/governance/edictum-boundary.ts|anti-slop(no-runtime-typeof)|2855707e36fb": {
-      "count": 5
-    },
-    "src/governance/edictum-boundary.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 8
-    },
     "src/governance/edictum-boundary.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 12
+      "count": 11
     },
     "src/governance/edictum-boundary.ts|anti-slop(no-unknown-returns)|b4bb3fec5c95": {
       "count": 3
