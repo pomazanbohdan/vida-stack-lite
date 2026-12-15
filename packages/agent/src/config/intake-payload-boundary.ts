@@ -48,9 +48,16 @@ import { createHash } from 'node:crypto';
  *   intake path/bytes check (host-state, 'initial Source continuation
  *   retained intake path or bytes changed'); reference-only for this
  *   campaign family, not migrated by this lane.
- * - Site D (stays inline for a later lane): the configured-frontier repair
- *   original intake bytes gate (host-state, 'configured-frontier repair
- *   original intake bytes differ').
+ * - Site D (first cohesive part migrated here, B-E18aa): the
+ *   configured-frontier repair original intake gates of host-state
+ *   #configuredFrontierRepairBinding - the length===1 uniqueness gate
+ *   ('configured-frontier repair requires the original accepted intake')
+ *   and the size/sha256 bytes gate ('configured-frontier repair original
+ *   intake bytes differ') moved verbatim. The caller keeps the artifact
+ *   reference filter, the reference selection and the readBytes call, and
+ *   the parsed-intake silent-null derivation, the assertIntakeItem helper,
+ *   the twelve-conjunction main gate and the selection construction stay
+ *   inline for the later lane. Consumer count: one call site per gate.
  *
  * Single-owner decision: this module owns the intake inspection gates
  * migrated verbatim from host-state; the remaining intake sites keep their
@@ -168,5 +175,43 @@ export function assertSessionProducerSelectionMatchesOriginalAdmittedItem(
         },
       ),
     'session producer selection differs from original admitted item',
+  );
+}
+
+/**
+ * B-E18aa verbatim migration of site D gate 1 of the B-E18x intake
+ * inventory: the configured-frontier repair original intake uniqueness gate
+ * of host-state #configuredFrontierRepairBinding. The single-conjunction
+ * requireState moved verbatim under the legacy message 'configured-frontier
+ * repair requires the original accepted intake', thrown as the same
+ * HostStateError. The caller keeps the artifact reference filter, the
+ * reference selection and the readBytes call at their original positions
+ * around this gate; the filtered intake reference array is passed in as an
+ * explicit parameter. Consumer count: one call site.
+ */
+export function assertConfiguredFrontierRepairOriginalIntakeAccepted(intakes: readonly unknown[]): void {
+  requireIntakeBoundaryState(intakes.length === 1, 'configured-frontier repair requires the original accepted intake');
+}
+
+/**
+ * B-E18aa verbatim migration of site D gate 2 of the B-E18x intake
+ * inventory: the configured-frontier repair original intake bytes
+ * size/sha256 gate of host-state #configuredFrontierRepairBinding. The
+ * two-conjunction requireState moved verbatim under the legacy message
+ * 'configured-frontier repair original intake bytes differ', thrown as the
+ * same HostStateError. The caller keeps the artifact reference filter, the
+ * reference selection and the readBytes call at their original positions
+ * before this gate; the parsed-intake silent-null derivation, the
+ * assertIntakeItem helper, the twelve-conjunction main gate and the
+ * selection construction stay caller-side per the assignment. Consumer
+ * count: one call site.
+ */
+export function assertConfiguredFrontierRepairOriginalIntakeBytesUnchanged(
+  bytes: Buffer,
+  expectedSha256: string,
+): void {
+  requireIntakeBoundaryState(
+    bytes.length <= 32768 && createHash('sha256').update(bytes).digest('hex') === expectedSha256,
+    'configured-frontier repair original intake bytes differ',
   );
 }

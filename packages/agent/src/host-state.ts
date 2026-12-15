@@ -363,6 +363,8 @@ import {
 import { assertGovernanceInspectionRow } from './config/governance-payload-boundary.js';
 // oxlint-disable import/no-cycle -- boundary import mirrors the receipt/task-source boundary edges: the boundary re-throws the identical HostStateError class from mastra-session-ledger, which must keep its class identity for byte-exact error behavior.
 import {
+  assertConfiguredFrontierRepairOriginalIntakeAccepted,
+  assertConfiguredFrontierRepairOriginalIntakeBytesUnchanged,
   assertSessionProducerOriginalIntakeUnchanged,
   assertSessionProducerSelectionMatchesOriginalAdmittedItem,
   assertUnpreparedRecoveryOriginalIntake,
@@ -15373,15 +15375,12 @@ export class HostStateStore {
       (entry) => entry.artifact_id === 'local-session-intake' && entry.schema === 'VidaLocalSessionIntake/v1',
     );
 
-    requireState(intakes.length === 1, 'configured-frontier repair requires the original accepted intake');
+    assertConfiguredFrontierRepairOriginalIntakeAccepted(intakes);
 
     const reference = intakes[0]!,
       bytes = requireSafeRepositoryAccess(root).readBytes(reference.path, 'configured-frontier accepted intake');
 
-    requireState(
-      bytes.length <= 32768 && createHash('sha256').update(bytes).digest('hex') === reference.sha256,
-      'configured-frontier repair original intake bytes differ',
-    );
+    assertConfiguredFrontierRepairOriginalIntakeBytesUnchanged(bytes, reference.sha256);
 
     const assertIntakeItem: (value: unknown) => asserts value is {
       schema: string;
