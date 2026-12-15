@@ -137,7 +137,7 @@ describe('host-persisted-row legacy golden behaviors', () => {
       ),
     ).toBe('workspace SQL agent_host_state row belongs to another workspace');
 
-    for (const bad of [0, -1, 1.5, Number.NaN, '3']) {
+    for (const bad of [0, -0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53, '3']) {
       expect(
         throwsMessage(() =>
           decodeWorkspaceSqlRow(

@@ -4,6 +4,13 @@ import { coordinationLedgerDigest } from '../contracts/envelopes.js';
 import { canonicalJsonDigest, isPlainRecord, MAX_CANONICAL_BYTES } from '../contracts/public-ingress.js';
 import { MAX_CANONICAL_DEPTH, MAX_CANONICAL_NODES } from '../contracts/canonical-json-core.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { z } from 'zod';
+
+const sqlTextSchema = z.string();
+
+// Legacy sqlPositiveInteger semantics: typeof number + safe integer + >= 1.
+// z.number() already rejects NaN; refine adds the safe-integer/bound checks.
+const sqlPositiveIntSchema = z.number().refine((n) => Number.isSafeInteger(n) && n >= 1);
 
 export type WorkspaceSqlTable = 'agent_host_state' | 'agent_host_mastra_session_ledger' | 'agent_host_governance';
 
@@ -51,19 +58,6 @@ interface DecodedPayload {
   readonly payload: string;
   readonly payloadBytes: Uint8Array;
   readonly value: unknown;
-}
-
-function sqlText(value: unknown, label: string): string {
-  if (!isStringValue(value)) throw new Error(`workspace SQL ${label} must be text`);
-
-  return value;
-}
-
-function sqlPositiveInteger(value: unknown, label: string): number {
-  if (!isNumberValue(value) || !Number.isSafeInteger(value) || value < 1)
-    throw new Error(`workspace SQL ${label} must be a positive safe integer`);
-
-  return value;
 }
 
 function expectedProjection(table: WorkspaceSqlTable): readonly string[] {
@@ -140,7 +134,10 @@ function decodePayload(
   database?: Database,
   maxNodes = MAX_CANONICAL_NODES,
 ): DecodedPayload {
-  const payload = sqlText(payloadValue, `${table}.payload`);
+  const payloadParsed = sqlTextSchema.safeParse(payloadValue);
+
+  if (!payloadParsed.success) throw new Error(`workspace SQL ${table}.payload must be text`);
+  const payload = payloadParsed.data;
 
   if (payload.length > MAX_CANONICAL_BYTES) throw new Error(`workspace SQL ${table} payload text is oversized`);
 
@@ -194,25 +191,38 @@ function sqlColumns(
 function sqlColumns(table: WorkspaceSqlTable, row: Record<string, unknown>): WorkspaceSqlColumns;
 function sqlColumns(table: WorkspaceSqlTable, row: Record<string, unknown>): WorkspaceSqlColumns {
   if (table === 'agent_host_state') {
-    if (row.kind !== 'work' && row.kind !== 'ledger') throw new Error('workspace SQL Host state kind is invalid');
+    const kindParsed = z.enum(['work', 'ledger']).safeParse(row.kind);
 
-    return { table, kind: row.kind, id: sqlText(row.id, `${table}.id`) };
+    if (!kindParsed.success) throw new Error('workspace SQL Host state kind is invalid');
+    const idParsed = sqlTextSchema.safeParse(row.id);
+
+    if (!idParsed.success) throw new Error(`workspace SQL ${table}.id must be text`);
+
+    return { table, kind: kindParsed.data, id: idParsed.data };
   }
 
   if (table === 'agent_host_mastra_session_ledger') {
-    return {
-      table,
-      work_id: sqlText(row.work_id, `${table}.work_id`),
-      attempt: sqlPositiveInteger(row.attempt, `${table}.attempt`),
-    };
+    const workIdParsed = sqlTextSchema.safeParse(row.work_id);
+
+    if (!workIdParsed.success) throw new Error(`workspace SQL ${table}.work_id must be text`);
+    const attemptParsed = sqlPositiveIntSchema.safeParse(row.attempt);
+
+    if (!attemptParsed.success) throw new Error(`workspace SQL ${table}.attempt must be a positive safe integer`);
+
+    return { table, work_id: workIdParsed.data, attempt: attemptParsed.data };
   }
 
-  return {
-    table,
-    store_id: sqlText(row.store_id, `${table}.store_id`),
-    kind: sqlText(row.kind, `${table}.kind`),
-    record_key: sqlText(row.record_key, `${table}.record_key`),
-  };
+  const storeIdParsed = sqlTextSchema.safeParse(row.store_id);
+
+  if (!storeIdParsed.success) throw new Error(`workspace SQL ${table}.store_id must be text`);
+  const kindParsed = sqlTextSchema.safeParse(row.kind);
+
+  if (!kindParsed.success) throw new Error(`workspace SQL ${table}.kind must be text`);
+  const recordKeyParsed = sqlTextSchema.safeParse(row.record_key);
+
+  if (!recordKeyParsed.success) throw new Error(`workspace SQL ${table}.record_key must be text`);
+
+  return { table, store_id: storeIdParsed.data, kind: kindParsed.data, record_key: recordKeyParsed.data };
 }
 
 function integrityDigest(columns: WorkspaceSqlColumns, revision: number, workspaceId: string, value: unknown): string {
@@ -267,13 +277,22 @@ export function decodeWorkspaceSqlRow(
   database?: Database,
 ): WorkspaceSqlRow {
   const row = snapshotWorkspaceSqlProjection(input, expectedProjection(table), table);
-  const workspaceId = sqlText(row.workspace_id, `${table}.workspace_id`);
+  const workspaceIdParsed = sqlTextSchema.safeParse(row.workspace_id);
+
+  if (!workspaceIdParsed.success) throw new Error(`workspace SQL ${table}.workspace_id must be text`);
+  const workspaceId = workspaceIdParsed.data;
 
   if (workspaceId !== expectedWorkspace) throw new Error(`workspace SQL ${table} row belongs to another workspace`);
-  const revision = sqlPositiveInteger(row.revision, `${table}.revision`);
+  const revisionParsed = sqlPositiveIntSchema.safeParse(row.revision);
+
+  if (!revisionParsed.success) throw new Error(`workspace SQL ${table}.revision must be a positive safe integer`);
+  const revision = revisionParsed.data;
   const columns = sqlColumns(table, row);
   const payload = decodePayload(row.payload, row.raw_payload_bytes, table, database, persistedNodeLimit(columns));
-  const digest = sqlText(row.digest, `${table}.digest`);
+  const digestParsed = sqlTextSchema.safeParse(row.digest);
+
+  if (!digestParsed.success) throw new Error(`workspace SQL ${table}.digest must be text`);
+  const digest = digestParsed.data;
 
   if (digest !== integrityDigest(columns, revision, workspaceId, payload.value))
     throw new Error(`workspace SQL ${table} row integrity differs`);
