@@ -371,6 +371,8 @@ import {
   assertTaskSourceOperationRecordForInspection,
   assertTaskSourcePreparedOperationRowColumns,
   assertTaskSourceOperationRecordForIssue,
+  assertTaskSourcePreparedOperationRowRevision,
+  assertTaskSourcePreparedOperationRowDigest,
 } from './config/task-source-payload-boundary.js';
 // oxlint-enable import/no-cycle
 // oxlint-disable import/no-cycle -- cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline; the boundary re-throws the identical HostStateError class, which must keep its class identity for byte-exact error behavior.
@@ -11893,10 +11895,8 @@ export class HostStateStore {
         const rowRevision: unknown = row.revision;
         const rowDigest: unknown = row.digest;
 
-        requireState(
-          typeof rowRevision === 'number' && typeof rowDigest === 'string',
-          'task source prepared operation is stale or changed',
-        );
+        assertTaskSourcePreparedOperationRowRevision(rowRevision);
+        assertTaskSourcePreparedOperationRowDigest(rowDigest);
 
         return { operation, state_version: { revision: rowRevision, digest: rowDigest }, hostSnapshot: before };
       })

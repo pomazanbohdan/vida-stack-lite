@@ -332,6 +332,33 @@ export function assertTaskSourceOperationRecordForIssue(
 }
 
 /**
+ * Seam B row 10 trailing post-validation re-check, first gate (issueTaskSourceBindingOperation
+ * prepared transaction return, ~:11893 pre-B-E18g): the left operand of the legacy
+ * requireState conjunction 'typeof rowRevision === number && typeof rowDigest ===
+ * string', verbatim under the single message 'task source prepared operation is
+ * stale or changed'. The digest gate follows beside it in legacy operand order; the
+ * caller's two asserts forms preserve the narrowing the legacy pair performed for the
+ * transaction return exactly.
+ */
+export function assertTaskSourcePreparedOperationRowRevision(rowRevision: unknown): asserts rowRevision is number {
+  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim trailing re-check migrated byte-exact from host-state issue path (B-E18g): the same typeof condition in the same order, one message.
+  if (typeof rowRevision !== 'number') throw new HostStateError('task source prepared operation is stale or changed');
+  // oxlint-enable anti-slop/no-runtime-typeof
+}
+
+/**
+ * Seam B row 10 trailing post-validation re-check, second gate (same legacy gate as
+ * the revision gate above): the right operand of the legacy requireState conjunction,
+ * evaluated after the revision gate exactly as the legacy && did, under the same
+ * single message 'task source prepared operation is stale or changed'.
+ */
+export function assertTaskSourcePreparedOperationRowDigest(rowDigest: unknown): asserts rowDigest is string {
+  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim trailing re-check migrated byte-exact from host-state issue path (B-E18g): the same typeof condition in the same order, one message.
+  if (typeof rowDigest !== 'string') throw new HostStateError('task source prepared operation is stale or changed');
+  // oxlint-enable anti-slop/no-runtime-typeof
+}
+
+/**
  * Operation column guard plus eager owner-shape enforcement for the pair
  * consumers, mapped to the legacy preparation message in legacy order
  * (columns first, then payload shape). `preparationMessage` is the caller's
