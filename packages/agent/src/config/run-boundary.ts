@@ -3039,8 +3039,9 @@ export function assertReadonlyBookkeepingReleaseSignal(args: readonly string[], 
  * conflict options - both run-cli-options contracts declare conflicts -
  * in legacy order and rejects with the legacy signal message exactly as
  * legacy did. The outer dispatcher assembly (the hasRunSpecialSelector
- * block and the dispatch) stays in bin, and hasRunSpecialConflict keeps
- * its bin ownership for the guards that stay inline. The selector
+ * block and the dispatch) stays in bin; with guards 16-17 migrated the
+ * family is complete (0-17) and the bin hasRunSpecialConflict helper was
+ * contract-deleted as dead. The selector
  * constant and the conflict option list keep their bin ownership per the
  * B-E20z requireOption precedent: the dispatcher reads them from the
  * run-cli-options declarations at the legacy position and passes them as
