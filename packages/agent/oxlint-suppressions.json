@@ -689,9 +689,6 @@
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 42
     },
-    "import/no-cycle": {
-      "count": 6
-    },
     "no-unused-vars": {
       "count": 1
     }
@@ -916,9 +913,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 5
-    },
-    "import/no-cycle": {
-      "count": 3
     }
   },
   "src/orchestration/session-handoff.ts": {
@@ -931,7 +925,7 @@
       "count": 1
     },
     "import/no-cycle": {
-      "count": 4
+      "count": 3
     }
   },
   "src/orchestration/source-preflight.ts": {
@@ -963,11 +957,6 @@
       "count": 5
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 2
-    }
-  },
-  "src/orchestration/terminal-assurance-evidence.ts": {
-    "import/no-cycle": {
       "count": 2
     }
   },

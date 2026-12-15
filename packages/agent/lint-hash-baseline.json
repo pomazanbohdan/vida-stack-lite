@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-15 errors=2805",
+  "generatedFrom": "oxlint json 2026-12-15 errors=2793",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -653,24 +653,6 @@
     "src/host-state.ts|eslint(no-unused-vars)|d2e2adf7177b": {
       "count": 1
     },
-    "src/host-state.ts|import(no-cycle)|12c070be132a": {
-      "count": 1
-    },
-    "src/host-state.ts|import(no-cycle)|37db738913a5": {
-      "count": 1
-    },
-    "src/host-state.ts|import(no-cycle)|422f6283d795": {
-      "count": 1
-    },
-    "src/host-state.ts|import(no-cycle)|4cdaded538a1": {
-      "count": 1
-    },
-    "src/host-state.ts|import(no-cycle)|5f205061867d": {
-      "count": 1
-    },
-    "src/host-state.ts|import(no-cycle)|ef5c986ae7c9": {
-      "count": 1
-    },
     "src/lifecycle/runtime-facade.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 11
     },
@@ -878,15 +860,6 @@
     "src/orchestration/session-engine-snapshot.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 5
     },
-    "src/orchestration/session-engine-snapshot.ts|import(no-cycle)|42d39a94f282": {
-      "count": 1
-    },
-    "src/orchestration/session-engine-snapshot.ts|import(no-cycle)|50608ccdcd46": {
-      "count": 1
-    },
-    "src/orchestration/session-engine-snapshot.ts|import(no-cycle)|a3df3a2be13f": {
-      "count": 1
-    },
     "src/orchestration/session-handoff.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
@@ -897,9 +870,6 @@
       "count": 1
     },
     "src/orchestration/source-preflight-operations.ts|import(no-cycle)|42d39a94f282": {
-      "count": 1
-    },
-    "src/orchestration/source-preflight-operations.ts|import(no-cycle)|a6c3737a77ec": {
       "count": 1
     },
     "src/orchestration/source-preflight-operations.ts|import(no-cycle)|b43c43c9d4e7": {
@@ -933,12 +903,6 @@
       "count": 1
     },
     "src/orchestration/task-source-resource-transition.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 1
-    },
-    "src/orchestration/terminal-assurance-evidence.ts|import(no-cycle)|b43c43c9d4e7": {
-      "count": 1
-    },
-    "src/orchestration/terminal-assurance-evidence.ts|import(no-cycle)|e7b630c294ba": {
       "count": 1
     },
     "src/orchestration/test-plan.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
