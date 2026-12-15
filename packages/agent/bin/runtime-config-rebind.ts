@@ -29,9 +29,11 @@ import {
   MAX_CONFIGURED_CONTEXT_FILE_BYTES,
   MAX_CONFIGURED_CONTEXT_REFERENCES,
   MAX_CONFIGURED_CONTEXT_TOTAL_BYTES,
+  hasExactKeys,
   isCanonicalHistoricalProvenanceReference,
   isConfiguredContextByteCount,
   isHistoricalTerminalCaptureRequest,
+  isStringArray,
   parseActiveRuntimeSelector,
   parseFrozenOperationBinding,
   parseHistoricalEngineSnapshot,
@@ -662,15 +664,6 @@ const operationDigest = (operation: { readonly schema: string; readonly plan: un
 
 const validateReadonlyOwner = ajv.compile(workSchema);
 
-function hasExactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
-  return (
-    value !== null &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    Object.keys(value).sort().join('|') === [...keys].sort().join('|')
-  );
-}
-
 function isUnknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value);
 }
@@ -691,10 +684,6 @@ function hasControlCharacter(value: string) {
   }
 
   return false;
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
 }
 
 type RebindMastraRunSnapshot = {

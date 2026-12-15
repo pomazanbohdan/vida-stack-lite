@@ -1190,8 +1190,10 @@ export function isCanonicalHistoricalProvenanceReference(value: unknown): boolea
  * private to this module because the moved sha helper is its only
  * consumer. The remaining family-2 validators stay bin-side in this lane:
  * their value dependencies hasExactKeys, isUnknownArray and isStringArray
- * are shared with bin families that do not move here and keep bin
- * ownership, and moving them would exceed the lane's symbol cap.
+ * were shared with bin families that did not move here, and moving the
+ * validators would exceed the lane's symbol cap. B-E20bv subsequently
+ * moved hasExactKeys and isStringArray into this module (see the block
+ * below); isUnknownArray remains bin-side pending the family-2 lane.
  */
 
 type RebindHashInput = string | NodeJS.ArrayBufferView;
@@ -1214,4 +1216,33 @@ export const MAX_CONFIGURED_CONTEXT_EXCERPT_CHARS = 8192;
 export function isConfiguredContextByteCount(value: unknown): value is number {
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the entry byte count arrives as an unvalidated unknown from the configured-context entry chain; the number form check plus the safe-integer check establish the domain contract the bound constants above compare against.
   return typeof value === 'number' && Number.isSafeInteger(value);
+}
+
+/**
+ * Legacy bin shared generic helpers verbatim (anti-slop campaign B-E20bv,
+ * runtime-config-rebind shared-helper rebind): the hasExactKeys
+ * exact-key-shape guard and the isStringArray string-array guard, in
+ * legacy declaration order. Both were bin-local non-exported definitions
+ * in bin/runtime-config-rebind.ts serving its intake validators; the bin
+ * consumers import the moved symbols single-owner and keep working
+ * unchanged. The remaining shared value dependencies (isUnknownArray,
+ * sortedTextValues and the control-character guards) stay bin-side.
+ */
+
+/** The legacy bin exact-key-shape guard verbatim: the non-null object form check, the array exclusion and the sorted key-set equality against the caller-supplied key list, preserved byte-exact for the intake validators. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary gate for records without an owning schema: the guard narrows unknown intake values to a keyed record; each call site supplies its own expected key set.
+export function hasExactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+  return (
+    value !== null &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the object form check is part of the legacy compound guard for the unparsed intake value.
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.keys(value).sort().join('|') === [...keys].sort().join('|')
+  );
+}
+
+/** The legacy bin string-array guard verbatim: the array form check plus the every-element string check, preserved byte-exact for the intake validators. */
+export function isStringArray(value: unknown): value is string[] {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the element string form check is the whole guard for the unparsed array value.
+  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
 }
