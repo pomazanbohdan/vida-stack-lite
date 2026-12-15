@@ -104,6 +104,7 @@ const {
   projectStoppedSourceCaptureResult,
   buildStoppedSourceCapturePlan,
   projectStoppedSourceCaptureInspectPlanResult,
+  requireStoppedSourceCaptureFrozenPlan,
   projectInterruptedSourceOwnerReleasedResult,
   projectUnpreparedWorkReleaseResult,
   projectInterruptedSourceRetirementInspectedResult,
@@ -4127,11 +4128,6 @@ function isStoppedSourceReviewArray(value: unknown): value is StoppedSourceCandi
   return Array.isArray(value) && value.every(isStoppedSourceCandidateReview);
 }
 
-/** @param {unknown} value @returns {value is {schema: string, request_digest: string}} */
-function isStoppedSourceCapturePlan(value: unknown): value is { schema: string; request_digest: string } {
-  return isRecord(value) && isString(value.schema) && isString(value.request_digest);
-}
-
 /** @param {string[]} args */
 async function captureStoppedSource(args: string[]) {
   const { readFileSync, writeFileSync, realpathSync } = await import('node:fs');
@@ -4452,12 +4448,7 @@ async function captureStoppedSource(args: string[]) {
     const plan: unknown = JSON.parse(readFileSync(planPath, 'utf8'));
     await verifyAuthorization();
 
-    if (
-      !isStoppedSourceCapturePlan(plan) ||
-      plan.schema !== 'StoppedSourceCapturePlan/v1' ||
-      plan.request_digest !== canonicalJsonDigest(operation)
-    )
-      throw Error('frozen capture plan differs');
+    requireStoppedSourceCaptureFrozenPlan(plan, canonicalJsonDigest(operation));
     const database = openCliHostStateDatabase(root, databasePath, expectedWorkspace);
 
     try {

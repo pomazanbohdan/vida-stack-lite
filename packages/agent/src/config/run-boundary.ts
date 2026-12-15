@@ -2966,6 +2966,47 @@ export function projectStoppedSourceCaptureInspectPlanResult(
 }
 
 /**
+ * Legacy bin inline apply/resume frozen capture plan validation verbatim,
+ * extracted from the captureStoppedSource apply/resume branch assembly in
+ * anti-slop campaign B-E20as (the B-E20aq residual inventory item 'apply/
+ * resume frozen-plan validation'): the frozen plan gate - the two string-
+ * shape field guard, the fixed StoppedSourceCapturePlan/v1 schema label
+ * check and the canonical request digest comparison - which throws 'frozen
+ * capture plan differs' on any mismatch. The gate is pure validation: it
+ * introduces no message beyond the fixed one and no ordering risk, and the
+ * digest comparison takes the caller-computed canonical digest of the
+ * workspace-id-stripped frozen request as a parameter (the same
+ * canonicalJsonDigest call the legacy gate made inline). The bin consumer
+ * captureStoppedSource passes the plan value parsed from the plan file and
+ * the canonical request digest after the unchanged verifyAuthorization
+ * await inside its apply/resume branch; the plan file read and JSON parse,
+ * the verifyCurrent and verifyAuthorization closures, the database
+ * open/close wiring and the argv derivations stay in bin/run.ts (the
+ * B-E20aq residual inventory).
+ *
+ * Schema decision: schemas/ carries no stopped-source capture plan record
+ * schema and the gate stamps no schema label, so the gate stays code-only
+ * per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no
+ * mirror schema is authored.
+ */
+
+/** Legacy bin isStoppedSourceCapturePlan verbatim: the two string-shape fields of the frozen capture plan record. */
+function isStoppedSourceCapturePlan(value: unknown): value is { schema: string; request_digest: string } {
+  return isRecord(value) && isString(value.schema) && isString(value.request_digest);
+}
+
+/** The legacy bin apply/resume frozen capture plan gate verbatim: the shape guard, the fixed schema label check and the canonical request digest comparison throw 'frozen capture plan differs' on any mismatch. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the plan arrives unvalidated from caller data; the guard validates before the field reads.
+export function requireStoppedSourceCaptureFrozenPlan(plan: unknown, expectedRequestDigest: string): void {
+  if (
+    !isStoppedSourceCapturePlan(plan) ||
+    plan.schema !== 'StoppedSourceCapturePlan/v1' ||
+    plan.request_digest !== expectedRequestDigest
+  )
+    throw Error('frozen capture plan differs');
+}
+
+/**
  * Legacy bin inline interrupted Source owner retirement result projection verbatim,
  * extracted from the retireInterruptedSourceOwner assembly in anti-slop
  * campaign B-E20al (the B-E20y residual inventory): the CLI output record
