@@ -2107,3 +2107,46 @@ export function readRetiredSourceNativeEvidenceBytes(root: string, reference: st
 
   return bytes;
 }
+
+/**
+ * Legacy bin inline retired-source request-path guards, extracted from the
+ * captureRetiredSource assembly in anti-slop campaign B-E20q (the B-E20o
+ * residual inventory): the request path escape/absolute/realpath identity
+ * guard, the pre-read stat size bound and the post-read byte bound, in
+ * legacy check order. The helper keeps its byte-exact accept/reject
+ * behavior: the path gate rejects with 'Retired-source request path
+ * differs' and both bound gates with 'Retired-source request exceeds
+ * bound'; the fs and path dependencies reuse the module single owners
+ * (byte-identical to the legacy bin module imports) and the guard shape
+ * follows the migrated evidence-file reader readRetiredSourceNativeEvidenceBytes
+ * (B-E20o). No existing exported predicate matches the three-condition
+ * path-identity gate exactly - the closest migrated gate adds the isFile/
+ * symlink/nlink conditions and a different message - so the gate stays
+ * inline here, byte-exact. The capture assembly itself does not reduce to
+ * pure delegation: it still drags the argv-shape guard, requireOption, the
+ * runtime config and workspace derivations, the envelope and binding
+ * guards, the observation parse, the native-turn read, the terminal-
+ * evidence and tool-record assembly, the verifyCurrent closure and the
+ * database wiring, so only the request-path guard cluster migrates (the
+ * B-E20q residual inventory).
+ *
+ * Schema decision: schemas/ carries no retired-source request shape schema,
+ * so the guards stay code-only per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/
+ * B-E19/B-E20d precedent and no mirror schema is authored.
+ */
+
+/** Legacy bin inline retired-source request-path guards and read, extracted verbatim in anti-slop campaign B-E20q: the path relative computation, the escape/absolute/realpath identity guard, the pre-read stat size bound, the request-byte read and the post-read byte bound, in legacy stat-call order; returns the verified request bytes. */
+export function readRetiredSourceRequestBytes(root: string, requestPath: string): Buffer {
+  const relative = path.relative(root, requestPath);
+
+  if (relative.startsWith('..') || path.isAbsolute(relative) || realpathSync(requestPath) !== requestPath)
+    throw Error('Retired-source request path differs');
+  const requestStat = lstatSync(requestPath);
+
+  if (requestStat.isFile() && requestStat.size > 1048576) throw Error('Retired-source request exceeds bound');
+  const requestBytes = readFileSync(requestPath);
+
+  if (requestBytes.length > 1048576) throw Error('Retired-source request exceeds bound');
+
+  return requestBytes;
+}

@@ -77,6 +77,7 @@ const {
   readRetiredSourceFileChange: boundaryReadRetiredSourceFileChange,
   retiredSourceEffects,
   readRetiredSourceNativeEvidenceBytes,
+  readRetiredSourceRequestBytes,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -4719,17 +4720,10 @@ async function captureRetiredSource(args: string[]) {
     operatorHandle = requireOption(args[3], '--native-session-handle'),
     config = loadRuntimeConfig(root),
     workspaceId = deriveWorkspaceId(config.repository.repository_id, root),
-    requestPath = path.resolve(root, requireOption(args[5], '--request')),
-    requestRelative = path.relative(root, requestPath);
+    requestPath = path.resolve(root, requireOption(args[5], '--request'));
 
-  if (requestRelative.startsWith('..') || path.isAbsolute(requestRelative) || realpathSync(requestPath) !== requestPath)
-    throw Error('Retired-source request path differs');
-  const requestStat = lstatSync(requestPath);
+  const requestBytes = readRetiredSourceRequestBytes(root, requestPath);
 
-  if (requestStat.isFile() && requestStat.size > 1048576) throw Error('Retired-source request exceeds bound');
-  const requestBytes = readFileSync(requestPath);
-
-  if (requestBytes.length > 1048576) throw Error('Retired-source request exceeds bound');
   /** @type {unknown} */
   const parsedInput: unknown = JSON.parse(requestBytes.toString('utf8'));
 
