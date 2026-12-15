@@ -106,11 +106,7 @@ const {
   requireStoppedSourceCaptureReviewReceipt,
   requireStoppedSourceTerminalRecord,
   requireStoppedSourceCaptureAuthorization,
-  isCaptureStoppedSourceIdentity,
-  isCaptureStoppedSourceVersion,
-  isCaptureStoppedSourceObservation,
-  isStoppedSourceCaptureTerminalEvidence,
-  isStoppedSourceCaptureSnapshot,
+  requireStoppedSourceCaptureRequest,
   requireStoppedSourceCapturePlanCas,
   verifyStoppedSourceCaptureCurrent,
   readStoppedSourceCaptureBoundedFile,
@@ -2354,17 +2350,6 @@ interface RunWorkflowSessionReservations {
   [actionId: string]: import('../src/runtime-kernel.ts').WorkflowSessionReservation;
 }
 
-type HostStoppedSourceCaptureInput = Parameters<
-  import('../src/host-state.ts').HostStateStore['captureStoppedSourceObservation']
->[0];
-
-type StoppedSourceCaptureRequest = Omit<HostStoppedSourceCaptureInput, 'verifyCurrent' | 'observation'> & {
-  workspace_id: string;
-  observation: StoppedSourceCaptureObservation;
-};
-
-type StoppedSourceCaptureObservation = NonNullable<HostStoppedSourceCaptureInput['observation']>;
-
 interface RunOptionValues {
   projects: string[];
   scope_paths: string[];
@@ -3815,51 +3800,6 @@ function readBoundedReport(file: string): CanonicalJsonValue {
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
-}
-
-/** @param {unknown} value @returns {value is StoppedSourceCaptureRequest} */
-function isStoppedSourceCaptureRequest(value: unknown): value is StoppedSourceCaptureRequest {
-  return isStoppedSourceCaptureRequestContext(value) && isStoppedSourceCaptureRequestEvidence(value);
-}
-
-/** @param {unknown} value @returns {value is Record<string, unknown> & {workspace_id: string, identity: WorkIdentity, attempt: number, expectedWork: StateVersion, expectedLedger: StateVersion, expectedJournal: StateVersion, nativeSessionHandle: string}} */
-function isStoppedSourceCaptureRequestContext(value: unknown): value is Record<string, unknown> & {
-  workspace_id: string;
-  identity: WorkIdentity;
-  attempt: number;
-  expectedWork: StateVersion;
-  expectedLedger: StateVersion;
-  expectedJournal: StateVersion;
-  nativeSessionHandle: string;
-} {
-  return (
-    isRecord(value) &&
-    isString(value.workspace_id) &&
-    isCaptureStoppedSourceIdentity(value.identity) &&
-    typeof value.attempt === 'number' &&
-    isCaptureStoppedSourceVersion(value.expectedWork) &&
-    isCaptureStoppedSourceVersion(value.expectedLedger) &&
-    isCaptureStoppedSourceVersion(value.expectedJournal) &&
-    isString(value.nativeSessionHandle)
-  );
-}
-
-/** @param {unknown} value @returns {value is StoppedSourceCaptureRequest} */
-function isStoppedSourceCaptureRequestEvidence(value: unknown): value is StoppedSourceCaptureRequest {
-  return (
-    isRecord(value) &&
-    isCaptureStoppedSourceObservation(value.observation) &&
-    isStoppedSourceCaptureTerminalEvidence(value.terminalEvidence) &&
-    isStoppedSourceCaptureSnapshot(value.candidateSnapshot)
-  );
-}
-
-/** @param {unknown} value @param {string} expectedWorkspace @returns {StoppedSourceCaptureRequest} */
-function requireStoppedSourceCaptureRequest(value: unknown, expectedWorkspace: string): StoppedSourceCaptureRequest {
-  if (!isStoppedSourceCaptureRequest(value) || value.workspace_id !== expectedWorkspace)
-    throw Error('Capture workspace/root binding differs');
-
-  return value;
 }
 
 /** @param {string[]} args */

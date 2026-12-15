@@ -4040,6 +4040,86 @@ export function isStoppedSourceCaptureSnapshot(value: unknown): value is Stopped
 }
 
 /**
+ * Legacy bin inline stopped-source capture request guards verbatim,
+ * extracted from the bin/run.ts guard cluster in anti-slop campaign
+ * B-E20bk3-fix (the mislabeled B-E20bk3 remainder: commit a1f577051
+ * migrated the snapshot combinator in anti-slop campaign B-E20bk2b, not
+ * these outer request guards): the request, context, evidence and require
+ * guards in legacy declaration order. The guards are pure validation: the
+ * only message is requireStoppedSourceCaptureRequest's fixed 'Capture
+ * workspace/root binding differs' throw, preserved byte-exactly. The
+ * guards reuse the module single owners: the isRecord/isString gates
+ * (byte-identical to the legacy bin run-request-fields guards), the
+ * migrated B-E20bk1 evidence predicates (isCaptureStoppedSourceIdentity,
+ * isCaptureStoppedSourceVersion and isCaptureStoppedSourceObservation),
+ * the migrated B-E20bk2 terminal evidence predicate
+ * (isStoppedSourceCaptureTerminalEvidence) and the migrated B-E20bk2b
+ * snapshot combinator (isStoppedSourceCaptureSnapshot) as same-module
+ * siblings. The request contract reuses the module request derivation
+ * (StoppedSourceCaptureBoundaryRequest, the legacy bin
+ * StoppedSourceCaptureRequest derivation verbatim) as the single-owner
+ * named contract; the bin consumer captureStoppedSource passes the decoded
+ * request through the boundary import and the capture flow stays in
+ * bin/run.ts.
+ *
+ * Schema decision: schemas/ carries no stopped-source capture request
+ * schema and the guards stamp no schema label of their own, so the guards
+ * stay code-only per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d
+ * precedent and no mirror schema is authored.
+ */
+
+/** @param {unknown} value @returns {value is StoppedSourceCaptureBoundaryRequest} */
+export function isStoppedSourceCaptureRequest(value: unknown): value is StoppedSourceCaptureBoundaryRequest {
+  return isStoppedSourceCaptureRequestContext(value) && isStoppedSourceCaptureRequestEvidence(value);
+}
+
+/** @param {unknown} value @returns {value is Record<string, unknown> & {workspace_id: string, identity: WorkIdentity, attempt: number, expectedWork: StateVersion, expectedLedger: StateVersion, expectedJournal: StateVersion, nativeSessionHandle: string}} */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- legacy bin guard verbatim: the migrated context predicate narrows to the legacy record intersection without a schema owner; the byte-exact migration preserves the legacy narrowing.
+export function isStoppedSourceCaptureRequestContext(value: unknown): value is Record<string, unknown> & {
+  workspace_id: string;
+  identity: WorkIdentity;
+  attempt: number;
+  expectedWork: StateVersion;
+  expectedLedger: StateVersion;
+  expectedJournal: StateVersion;
+  nativeSessionHandle: string;
+} {
+  return (
+    isRecord(value) &&
+    isString(value.workspace_id) &&
+    isCaptureStoppedSourceIdentity(value.identity) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy bin shape gate verbatim: the loose bin variant checks the numeric attempt representation without a schema owner; the byte-exact migration preserves the legacy check.
+    typeof value.attempt === 'number' &&
+    isCaptureStoppedSourceVersion(value.expectedWork) &&
+    isCaptureStoppedSourceVersion(value.expectedLedger) &&
+    isCaptureStoppedSourceVersion(value.expectedJournal) &&
+    isString(value.nativeSessionHandle)
+  );
+}
+
+/** @param {unknown} value @returns {value is StoppedSourceCaptureBoundaryRequest} */
+export function isStoppedSourceCaptureRequestEvidence(value: unknown): value is StoppedSourceCaptureBoundaryRequest {
+  return (
+    isRecord(value) &&
+    isCaptureStoppedSourceObservation(value.observation) &&
+    isStoppedSourceCaptureTerminalEvidence(value.terminalEvidence) &&
+    isStoppedSourceCaptureSnapshot(value.candidateSnapshot)
+  );
+}
+
+/** @param {unknown} value @param {string} expectedWorkspace @returns {StoppedSourceCaptureBoundaryRequest} */
+export function requireStoppedSourceCaptureRequest(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the decoded request arrives unvalidated from caller file data; the guard gates every field and the workspace binding before returning.
+  value: unknown,
+  expectedWorkspace: string,
+): StoppedSourceCaptureBoundaryRequest {
+  if (!isStoppedSourceCaptureRequest(value) || value.workspace_id !== expectedWorkspace)
+    throw Error('Capture workspace/root binding differs');
+
+  return value;
+}
+
+/**
  * Legacy bin inline stopped-source capture plan CAS guard verbatim,
  * extracted from the captureStoppedSource inspect/plan branch assembly in
  * anti-slop campaign B-E20av (the B-E20aq residual inventory item 'CAS
