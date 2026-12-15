@@ -1,20 +1,16 @@
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {
   constants,
   closeSync,
   fstatSync,
-  fsyncSync,
   lstatSync,
   openSync,
   readFileSync,
   readSync,
   readdirSync,
   realpathSync,
-  renameSync,
-  unlinkSync,
-  writeFileSync,
 } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { standaloneRuntime } from './bun.ts';
@@ -112,6 +108,7 @@ const {
   verifyStoppedSourceCaptureCurrent,
   writeStoppedSourceCapturePlan,
   writeCompletedReadonlyReleasePlan,
+  writeDurableFile,
   projectInterruptedSourceOwnerReleasedResult,
   projectUnpreparedWorkReleaseResult,
   projectInterruptedSourceRetirementExpectedProjection,
@@ -1990,32 +1987,7 @@ export function assertNoActiveCutoverMaintenance(selector: ActiveSelectorState |
 /** @param {string} file @param {unknown} value @returns {void} */
 export function writeDurable(file: string, value: unknown): void {
   const bytes = Buffer.from(controllerJson(value));
-  const target = `${file}.pending-${randomUUID()}`;
-  const fd = openSync(target, 'wx', 0o600);
-
-  try {
-    withWorkspaceDatabaseClose(
-      fd,
-      () => {
-        writeFileSync(fd, bytes);
-        fsyncSync(fd);
-      },
-      closeSync,
-      'Cutoff write and descriptor close failed.',
-    );
-    renameSync(target, file);
-  } catch (error) {
-    try {
-      unlinkSync(target);
-    } catch (cleanupError) {
-      if (nodeErrorCode(cleanupError) !== 'ENOENT')
-        throw new AggregateError([error, cleanupError], 'Cutoff publication and temporary cleanup failed.', {
-          cause: cleanupError,
-        });
-    }
-
-    throw error;
-  }
+  writeDurableFile(file, bytes);
 
   if (!regularFile(file).equals(bytes)) fail('GAP-VIDA-RUN-CUTOFF-001', 'Cutoff witness publication failed.');
 }

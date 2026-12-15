@@ -9,8 +9,18 @@
  * bin/reconcile-synthesis-qualification.ts is a dynamically imported repair
  * entrypoint without a help fast path and imports this module statically.
  */
-import { createHash } from 'node:crypto';
-import { lstatSync, realpathSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  closeSync,
+  fsyncSync,
+  lstatSync,
+  openSync,
+  realpathSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -45,6 +55,7 @@ import type { WorkflowSessionReservation } from '../runtime-kernel.js';
 import { deriveWorkspaceId } from '../workspace-identity.js';
 import { loadRuntimeConfig, runtimeConfigDigest, type AgentRuntimeConfig } from './runtime-config.js';
 import { requireSafeRepositoryAccess, type SafeRepositoryAccess } from './safe-repository-access.js';
+import { withWorkspaceDatabaseClose } from './workspace-database-raw.js';
 
 /** Legacy parseJsonUnknown: JSON.parse, then structuredJsonValue; parse failures propagate unchanged. */
 export function parseRunJsonUnknown(text: string): CanonicalJsonValue {
@@ -3041,6 +3052,92 @@ export function writeStoppedSourceCapturePlan<TRequest>(
 /** The legacy bin completed-readonly release exclusive-create plan file write verbatim: the caller-serialized plan record written to the readonly-release plan path under the wx exclusive-create flag. */
 export function writeCompletedReadonlyReleasePlan(planPath: string, planJson: string): void {
   writeFileSync(planPath, planJson, { flag: 'wx' });
+}
+
+/**
+ * Legacy bin nodeErrorCode predicate verbatim for the migrated durable cutoff
+ * cleanup path (anti-slop campaign B-E20bb): the structural error-code
+ * discrimination - any non-null object carrying a string `code` property
+ * yields that code, anything else yields undefined - byte-exact. The
+ * predicate mirrors the legacy bin helper instead of reusing an existing
+ * boundary helper: the safe-repository-access errnoCode requires an Error
+ * instance and the edictum-boundary hasErrorCode traverses error.cause, so
+ * neither preserves the legacy top-level-only object discrimination
+ * byte-exact.
+ */
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- error classification: cleanup errors arrive as unknown from catch blocks; the discrimination is structural, not parseable input.
+function cleanupErrorCode(error: unknown): string | undefined {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- error classification: thrown cleanup values are heterogeneous (fs errors); the code check is structural and no owner schema exists for error objects; the predicate mirrors the legacy bin nodeErrorCode byte-exact.
+  return error !== null && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+    ? error.code
+    : undefined;
+}
+
+/**
+ * Legacy bin inline durable cutoff publication write verbatim, extracted from
+ * the writeDurable cutoff writer in anti-slop campaign B-E20bb (the B-E20ay
+ * residual inventory item 'durable cutoff wx write', the bin/run.ts
+ * writeDurable residual): the pending-temporary exclusive-create publication
+ * write - the UUID-suffixed pending target opened under the wx
+ * exclusive-create flag at mode 0o600, the caller-supplied serialized bytes
+ * written to the owned descriptor and fsynced under the
+ * withWorkspaceDatabaseClose close-guarded work pair with closeSync as the
+ * close owner, the rename publication and the ENOENT-tolerant temporary
+ * cleanup whose non-ENOENT cleanup failure aggregates with the original
+ * failure - byte-exact. The open flags, the write-then-fsync order inside
+ * the guarded work pair, the close-guarded descriptor lifecycle, the rename
+ * after close, the cleanup discrimination and the rethrow of the original
+ * error keep their legacy shape, and both legacy messages ('Cutoff write and
+ * descriptor close failed.' and 'Cutoff publication and temporary cleanup
+ * failed.') stay verbatim. The cleanup error-code discrimination mirrors the
+ * legacy bin nodeErrorCode predicate byte-exact (the cleanupErrorCode helper
+ * above).
+ *
+ * The caller-serialized bytes are a parameter because the legacy
+ * serialization helper controllerJson is a bin-local helper with thirty bin
+ * consumers and the post-publication witness read-back (regularFile plus
+ * GAP-VIDA-RUN-CUTOFF-001) is bin-owned, so the helper introduces no message
+ * beyond the two preserved failure messages, no guard and no ordering risk.
+ * The serialization, the witness read-back and the callers (the cutoff
+ * witness writer and the durable controller publication consumers) stay in
+ * bin/run.ts.
+ *
+ * Schema decision: the publication stamps no schema label - the caller's
+ * record carries its own schema - so the write stays code-only per the
+ * B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror
+ * schema is authored. The bytes parameter is the caller-owned serialization
+ * rather than a boundary type (the no-known-value-widening rule fix).
+ */
+
+/** The legacy bin durable cutoff publication write verbatim: the caller-serialized bytes published to the target file through the UUID-suffixed pending temporary under the wx exclusive-create flag at mode 0o600, with the close-guarded descriptor write, the fsync, the rename publication and the ENOENT-tolerant cleanup. */
+export function writeDurableFile(file: string, bytes: Uint8Array): void {
+  const target = `${file}.pending-${randomUUID()}`;
+  const fd = openSync(target, 'wx', 0o600);
+
+  try {
+    withWorkspaceDatabaseClose(
+      fd,
+      () => {
+        writeFileSync(fd, bytes);
+        fsyncSync(fd);
+      },
+      closeSync,
+      'Cutoff write and descriptor close failed.',
+    );
+    renameSync(target, file);
+  } catch (error) {
+    try {
+      unlinkSync(target);
+    } catch (cleanupError) {
+      if (cleanupErrorCode(cleanupError) !== 'ENOENT')
+        throw new AggregateError([error, cleanupError], 'Cutoff publication and temporary cleanup failed.', {
+          cause: cleanupError,
+        });
+    }
+
+    throw error;
+  }
 }
 
 /**
