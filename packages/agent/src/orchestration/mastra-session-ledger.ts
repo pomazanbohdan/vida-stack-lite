@@ -42,6 +42,15 @@ import {
 } from '../config/host-persisted-row.js';
 import { loadProjectSetContext } from '../config/project-context.js';
 import { sameJson } from './completed-source-journal.js';
+import {
+  digestSchema,
+  hasEnvelopeKeys,
+  rawEnvelope,
+  receiptKeys,
+  requestKeys,
+  stateVersionSchema,
+  workIdentitySchema,
+} from './initial-source-envelope-schema.js';
 import { correctiveExecutionSchema, type CorrectiveExecution } from './corrective-execution-contract.js';
 import { allowsSharedInvocationForConfiguredSlots, type SessionHandoffContext } from './session-handoff.js';
 import {
@@ -804,90 +813,7 @@ export function requireInitial(condition: boolean, message: string): asserts con
   if (!condition) throw new Error('initial source continuation: ' + message);
 }
 
-function hasEnvelopeKeys(value: Record<string, unknown>, expectedKeys: readonly string[]): boolean {
-  return (
-    Reflect.ownKeys(value).length === expectedKeys.length &&
-    expectedKeys.every((key) => {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-
-      return descriptor?.enumerable === true && Object.hasOwn(descriptor, 'value');
-    })
-  );
-}
-
-function rawEnvelope<T extends object>(schema: z.ZodType<T>, keys: readonly string[]): z.ZodType<T> {
-  return z.custom<T>((candidate) => {
-    try {
-      return isPlainRecord(candidate) && hasEnvelopeKeys(candidate, keys) && schema.safeParse(candidate).success;
-    } catch {
-      return false;
-    }
-  });
-}
-
-const digestSchema = z.string().regex(digestPattern);
-
-const receiptKeys = Object.freeze([
-  'schema',
-  'continuation_id',
-  'request_digest',
-  'request',
-  'prior_work',
-  'prior_ledger',
-  'prior_journal',
-  'prior_work_version',
-  'prior_ledger_version',
-  'prior_journal_version',
-  'successor_work',
-  'successor_ledger',
-  'successor_journal',
-  'work_version',
-  'ledger_version',
-  'journal_version',
-  'rights_granted',
-  'accepted_result',
-  'runtime_acceptance',
-  'status',
-]);
-
-const requestKeys = Object.freeze([
-  'schema',
-  'identity',
-  'attempt',
-  'nativeSessionHandle',
-  'expectedWork',
-  'expectedLedger',
-  'expectedJournal',
-  'expectedMaintenanceGeneration',
-  'configDigest',
-  'priorRuntimeCodeDigest',
-  'currentRuntimeCodeDigest',
-  'currentSourceScope',
-  'authorizedSourceChanges',
-  'sourceAuthorizationReference',
-  'sourceAuthorizationSha256',
-  'priorEngineSnapshot',
-  'currentInitialRequest',
-]);
-
 const sourceEntryKeys = Object.freeze(['path', 'exists', 'bytes', 'sha256']);
-
-const stateVersionSchema = rawEnvelope(
-  z.object({ revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), digest: digestSchema }).strict(),
-  ['revision', 'digest'],
-);
-
-const workIdentitySchema = rawEnvelope(
-  z
-    .object({
-      repository_id: z.string(),
-      project_ids: z.array(z.string()),
-      integrations_digest: digestSchema,
-      work_id: z.string(),
-    })
-    .strict(),
-  ['repository_id', 'project_ids', 'integrations_digest', 'work_id'],
-);
 
 const scopedPathSchema = z
   .string()
