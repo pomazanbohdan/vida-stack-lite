@@ -74,12 +74,9 @@ const {
   assertInterruptedSourceRetirementInput: boundaryAssertInterruptedSourceRetirementInput,
   parseRetiredSourceNativeTurnPayload: boundaryParseRetiredSourceNativeTurnPayload,
   readRetiredSourceCommand: boundaryReadRetiredSourceCommand,
-  retiredSourceDeclaredEditPaths: boundaryRetiredSourceDeclaredEditPaths,
   readRetiredSourceFileChange: boundaryReadRetiredSourceFileChange,
-  hasRetiredSourceWriteSyntax,
-  extractRetiredSourceWritePaths,
-  hasRetiredSourceEditHelper,
   addRetiredSourcePatchEffects,
+  addRetiredSourceCommandEffects,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -4673,31 +4670,6 @@ function retiredSourceEffects(root: string, items: RetiredSourceItem[], sourcePa
   }
 
   return { effects, retained };
-}
-
-/** @param {RetiredSourceItem} event @param {string} command @param {(event: RetiredSourceItem, sourcePath: string, kind: 'command' | 'patch' | 'file_change', body: string, patchRef: string | undefined) => void} add @returns {void} */
-function addRetiredSourceCommandEffects(
-  event: RetiredSourceItem,
-  command: string,
-  add: (
-    event: RetiredSourceItem,
-    sourcePath: string,
-    kind: 'command' | 'patch' | 'file_change',
-    body: string,
-    patchRef: string | undefined,
-  ) => void,
-): void {
-  if (!hasRetiredSourceWriteSyntax(command)) return;
-  const paths = extractRetiredSourceWritePaths(command);
-
-  if (hasRetiredSourceEditHelper(command)) paths.push(...boundaryRetiredSourceDeclaredEditPaths(event, command));
-
-  if (!paths.length && /(?:packages\/agent|docs)\//.test(command))
-    throw Error('Retired-source command mutation paths are unresolved: ' + event.id);
-
-  if (paths.length && event.exitCode !== 0) throw Error('Retired-source command effect is unresolved');
-
-  for (const value of new Set(paths)) add(event, value, 'command', command, undefined);
 }
 
 /**

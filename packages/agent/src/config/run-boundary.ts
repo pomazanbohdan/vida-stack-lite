@@ -1659,7 +1659,7 @@ function assertRetiredSourceCommandOutputIsSafe(truncated: boolean, command: str
  */
 
 /** Legacy bin retiredSourceDeclaredEditPaths verbatim: the declared-path extraction, the output-record gate, the JSON parse with the unresolved rejection and the updated-paths reconciliation, in legacy order. */
-export function retiredSourceDeclaredEditPaths(event: RetiredSourceItem, command: string): string[] {
+function retiredSourceDeclaredEditPaths(event: RetiredSourceItem, command: string): string[] {
   const declared = [...command.matchAll(/\bedit\(['"]((?:packages\/agent|docs)\/[A-Za-z0-9_./-]+)['"]/g)].flatMap(
     (match) => (match[1] ? [match[1]] : []),
   );
@@ -1702,8 +1702,9 @@ export function readRetiredSourceFileChange(root: string, item: RetiredSourceIte
  * the byte-exact 'Retired-source file-change event is invalid' rejection.
  * The change predicate reuses the module isRetiredSourceChange binding
  * (byte-identical to the legacy bin boundaryIsRetiredSourceChange alias).
- * The retiredSourceEffects assembly and the patch/command effect adders stay
- * in bin/run.ts for this campaign (B-E20j residual inventory).
+ * The retiredSourceEffects assembly stays in bin/run.ts for this campaign
+ * (B-E20j residual inventory; the patch/command adders migrated in
+ * B-E20m/B-E20l).
  */
 export function addRetiredSourceFileEffects(
   event: RetiredSourceItem,
@@ -1724,6 +1725,41 @@ export function addRetiredSourceFileEffects(
 }
 
 /**
+ * Legacy addRetiredSourceCommandEffects verbatim, migrated from bin/run.ts
+ * in anti-slop campaign B-E20l (the B-E20h closure inventory): the write-
+ * syntax gate, the ordered write-path extraction (with the declared-edit
+ * paths appended for edit-helper commands), the unresolved-mutation and
+ * failed-effect rejections and the deduped add walk, in legacy order. The
+ * write-syntax trio (B-E20k) and retiredSourceDeclaredEditPaths (B-E20i)
+ * are module-local single owners here (the B-E20l lane's injection seam
+ * collapsed at port once B-E20k landed) and are consumed only internally,
+ * so they stay unexported. The retiredSourceEffects assembly stays in bin.
+ */
+export function addRetiredSourceCommandEffects(
+  event: RetiredSourceItem,
+  command: string,
+  add: (
+    event: RetiredSourceItem,
+    sourcePath: string,
+    kind: 'command' | 'patch' | 'file_change',
+    body: string,
+    patchRef: string | undefined,
+  ) => void,
+): void {
+  if (!hasRetiredSourceWriteSyntax(command)) return;
+  const paths = extractRetiredSourceWritePaths(command);
+
+  if (hasRetiredSourceEditHelper(command)) paths.push(...retiredSourceDeclaredEditPaths(event, command));
+
+  if (!paths.length && /(?:packages\/agent|docs)\//.test(command))
+    throw Error('Retired-source command mutation paths are unresolved: ' + event.id);
+
+  if (paths.length && event.exitCode !== 0) throw Error('Retired-source command effect is unresolved');
+
+  for (const value of new Set(paths)) add(event, value, 'command', command, undefined);
+}
+
+/**
  * Legacy retired-source write-syntax trio, migrated from bin/run.ts in
  * anti-slop campaign B-E20k (the B-E20h closure inventory): the writer-
  * syntax predicate, the ordered write-path extractor and the edit-helper
@@ -1740,7 +1776,7 @@ export function addRetiredSourceFileEffects(
  */
 
 /** Legacy bin hasRetiredSourceWriteSyntax verbatim: the writer-token disjunction then the append/write open-mode check. */
-export function hasRetiredSourceWriteSyntax(command: string): boolean {
+function hasRetiredSourceWriteSyntax(command: string): boolean {
   return (
     /\b(?:write_text|write_bytes|writeFileSync|Set-Content|Add-Content|Out-File)\b/.test(command) ||
     /\.open\(['"](?:a|w)/.test(command)
@@ -1748,7 +1784,7 @@ export function hasRetiredSourceWriteSyntax(command: string): boolean {
 }
 
 /** Legacy bin extractRetiredSourceWritePaths verbatim: the four-pattern ordered extraction with the assignment-target write guard on the first pattern. */
-export function extractRetiredSourceWritePaths(command: string): string[] {
+function extractRetiredSourceWritePaths(command: string): string[] {
   /** @type {string[]} */
   const paths: string[] = [];
 
@@ -1774,7 +1810,7 @@ export function extractRetiredSourceWritePaths(command: string): string[] {
 }
 
 /** Legacy bin hasRetiredSourceEditHelper verbatim: the edit-helper definition, the root-file binding and the write call in legacy order. */
-export function hasRetiredSourceEditHelper(command: string): boolean {
+function hasRetiredSourceEditHelper(command: string): boolean {
   return (
     /def edit\(file,transform\):/.test(command) && /p=root\/file/.test(command) && /p\.write_bytes\(/.test(command)
   );
@@ -1846,7 +1882,7 @@ export function addRetiredSourcePatchEffects(
 }
 
 /** Legacy bin readRetiredSourcePatchBytes verbatim: the realpath/isFile/symlink/nlink/size guards then the patch-byte read. */
-export function readRetiredSourcePatchBytes(absolute: string): Buffer {
+function readRetiredSourcePatchBytes(absolute: string): Buffer {
   const metadata = lstatSync(absolute);
 
   if (
@@ -1862,6 +1898,6 @@ export function readRetiredSourcePatchBytes(absolute: string): Buffer {
 }
 
 /** Legacy bin retiredSourcePatchPaths verbatim: the diff --git header path extraction. */
-export function retiredSourcePatchPaths(body: string): string[] {
+function retiredSourcePatchPaths(body: string): string[] {
   return [...body.matchAll(/^diff --git a\/(\S+) b\/\1\r?$/gm)].flatMap((value) => (value[1] ? [value[1]] : []));
 }
