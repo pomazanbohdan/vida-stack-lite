@@ -1,0 +1,1039 @@
+{
+  "version": 1,
+  "generated": "2026-12-15",
+  "method": "AST literal collection from new Error/HostStateError sites in bin/run.ts + src/host-state.ts via typescript/unstable/sync; exact-substring consumer search over tests/** and src/**+bin/** (excluding the two origin files). Regex-assert variants NOT covered: Tier2 candidates require regex-sweep before any demotion.",
+  "scope": {
+    "files": [
+      "bin/run.ts",
+      "src/host-state.ts"
+    ],
+    "distinctLiteralMessages": 224,
+    "templatedSites": 2
+  },
+  "tier1Protected": [
+    {
+      "message": "configured-frontier engine snapshot is not an object",
+      "sites": 1,
+      "testHits": 0,
+      "srcHits": 1
+    },
+    {
+      "message": "configured-frontier engine snapshot run_id is invalid",
+      "sites": 1,
+      "testHits": 0,
+      "srcHits": 1
+    },
+    {
+      "message": "configured-frontier engine snapshot status is invalid",
+      "sites": 1,
+      "testHits": 0,
+      "srcHits": 1
+    },
+    {
+      "message": "configured-frontier engine snapshot step_id is invalid",
+      "sites": 1,
+      "testHits": 0,
+      "srcHits": 1
+    },
+    {
+      "message": "configured-frontier engine snapshot requests are invalid",
+      "sites": 1,
+      "testHits": 0,
+      "srcHits": 1
+    },
+    {
+      "message": "configured-frontier engine snapshot observations are invalid",
+      "sites": 1,
+      "testHits": 0,
+      "srcHits": 1
+    },
+    {
+      "message": "host governance requires an opaque SQLite capability",
+      "sites": 1,
+      "testHits": 0,
+      "srcHits": 1
+    },
+    {
+      "message": "qualified code terminal assignment history differs",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "configured-frontier terminal assignment history differs",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "unprepared recovery owner missing",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "session producer owner claim/FIFO/expiry differs",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "recovery original context unavailable",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "recovery original journal missing",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "recovery historical owner differs",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "recovery handle is foreign",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "trusted maintenance planning and release verifiers required",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "historical normalization Journal CAS conflict",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "qualified code adoption root unavailable",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "terminal assurance expired execution owner differs",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "journal work is unavailable",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "task source preparation Host work is missing",
+      "sites": 1,
+      "testHits": 2,
+      "srcHits": 0
+    },
+    {
+      "message": "task source inspection Host work is missing",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "task source writer report differs from the open authorized issuance",
+      "sites": 1,
+      "testHits": 2,
+      "srcHits": 0
+    },
+    {
+      "message": "historical task source original owner differs",
+      "sites": 1,
+      "testHits": 2,
+      "srcHits": 0
+    },
+    {
+      "message": "historical task source original journal is missing or changed",
+      "sites": 1,
+      "testHits": 2,
+      "srcHits": 0
+    },
+    {
+      "message": "task source operation must be prepared before issue",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "repair reservation is not an exact terminal or retained unknown Host attempt",
+      "sites": 1,
+      "testHits": 2,
+      "srcHits": 0
+    },
+    {
+      "message": "predecessor authority or active source effect prevents absorption",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "trusted migration rebind verifier required",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "runtime-code rebind issued read-only action changed",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "original unissued frontier Work, Journal or owner differs; denied at creation without any CAS write",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "original known-terminal work, captured body, owner or current review action changed; denied at creation without any CAS write",
+      "sites": 1,
+      "testHits": 2,
+      "srcHits": 0
+    },
+    {
+      "message": "delivered-work continuation repair reservation is missing",
+      "sites": 2,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "applied delivered-work continuation repair afterimage differs",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "Host, Journal or original Source continuation is missing",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "delivered-work continuation original owner lease or FIFO position is no longer current",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "archived failed prewriter report retry differs",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "archived terminal report retry differs",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "attributable corrective authorization missing",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "corrective lease is not live",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "corrective journal CAS conflict",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "corrective workflow configuration differs",
+      "sites": 1,
+      "testHits": 2,
+      "srcHits": 0
+    },
+    {
+      "message": "trusted historical corrective successor verifier required",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "corrective execution work unavailable",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "current corrective assignment authority unavailable",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "trusted workflow approval verifier required",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "retired-source pending issue, protected reservation or scope differs",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "lease renewal owner, fencing identity or live expiry differs",
+      "sites": 1,
+      "testHits": 2,
+      "srcHits": 0
+    },
+    {
+      "message": "lease renewal journal CAS changed",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "failed prewriter transition Journal CAS changed",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "failed prewriter recovery Journal CAS changed",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "expired lease recovery owner, fencing identity or live expiry differs",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "expired lease recovery journal CAS changed",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "interrupted Source retirement journal CAS changed",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "completed writer lease is stale or an effect remains uncertain",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "new source report snapshot changed before atomic acceptance",
+      "sites": 1,
+      "testHits": 2,
+      "srcHits": 1
+    },
+    {
+      "message": "historical synthesis custody retry follows dependent Host or Journal write",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "historical synthesis custody requires one exact active original owner release",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "historical synthesis custody Journal CAS differs",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "final assurance lease expired",
+      "sites": 2,
+      "testHits": 2,
+      "srcHits": 0
+    },
+    {
+      "message": "review reference differs from issued report",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    },
+    {
+      "message": "session journal CAS changed",
+      "sites": 1,
+      "testHits": 2,
+      "srcHits": 0
+    },
+    {
+      "message": "terminal writer journal transition differs from completed host outcome",
+      "sites": 1,
+      "testHits": 1,
+      "srcHits": 0
+    }
+  ],
+  "tier2Candidates": [
+    {
+      "message": "captured research continuation requires its bound repository",
+      "sites": 1
+    },
+    {
+      "message": "snapshot encoder is unavailable",
+      "sites": 1
+    },
+    {
+      "message": "retry requires a decision and newer same-ticket fence",
+      "sites": 1
+    },
+    {
+      "message": "captured qualified runtime code history is unavailable",
+      "sites": 1
+    },
+    {
+      "message": "TaskSource resource history statistics unavailable",
+      "sites": 1
+    },
+    {
+      "message": "TaskSource resource preparation is missing",
+      "sites": 1
+    },
+    {
+      "message": "TaskSource resource commit preparation is missing",
+      "sites": 1
+    },
+    {
+      "message": "expired lease runtime binding history identity differs",
+      "sites": 1
+    },
+    {
+      "message": "failed prewriter binding history is not continuous",
+      "sites": 1
+    },
+    {
+      "message": "completed Source report recovery assignment transition changed",
+      "sites": 1
+    },
+    {
+      "message": "delivered-work terminal assignment result changed",
+      "sites": 1
+    },
+    {
+      "message": "runtime binding history original issue differs",
+      "sites": 1
+    },
+    {
+      "message": "runtime binding history terminal result changed",
+      "sites": 1
+    },
+    {
+      "message": "work requires its workspace ledger",
+      "sites": 1
+    },
+    {
+      "message": "work lease reference is stale or foreign",
+      "sites": 1
+    },
+    {
+      "message": "contour traversal failed",
+      "sites": 1
+    },
+    {
+      "message": "retirement progress predecessor is unavailable",
+      "sites": 1
+    },
+    {
+      "message": "retirement progress does not retain the exact uncertain attempt and ownership",
+      "sites": 1
+    },
+    {
+      "message": "unresolved attempt has no retained ownership ticket",
+      "sites": 1
+    },
+    {
+      "message": "new claim ownership invalid",
+      "sites": 1
+    },
+    {
+      "message": "tickets cannot be deleted; revoke with a new generation",
+      "sites": 1
+    },
+    {
+      "message": "workspace inspection statistics are unavailable",
+      "sites": 1
+    },
+    {
+      "message": "workspace inspection coordination unavailable",
+      "sites": 1
+    },
+    {
+      "message": "workspace inspection journal integrity differs",
+      "sites": 1
+    },
+    {
+      "message": "consumer baseline admission metadata missing",
+      "sites": 1
+    },
+    {
+      "message": "host state requires a file-backed database",
+      "sites": 1
+    },
+    {
+      "message": "consumer migration baseline missing or corrupt",
+      "sites": 1
+    },
+    {
+      "message": "consumer migration baseline corrupt",
+      "sites": 1
+    },
+    {
+      "message": "consumer migration row value invalid",
+      "sites": 1
+    },
+    {
+      "message": "unprepared recovery caller or intent invalid",
+      "sites": 1
+    },
+    {
+      "message": "unprepared recovery original intake missing",
+      "sites": 1
+    },
+    {
+      "message": "unprepared recovery work unavailable",
+      "sites": 1
+    },
+    {
+      "message": "session producer original intake is unavailable",
+      "sites": 1
+    },
+    {
+      "message": "session producer admitted work binding or live owner unavailable",
+      "sites": 1
+    },
+    {
+      "message": "initial-source producer requires its current noncorrective Journal",
+      "sites": 1
+    },
+    {
+      "message": "initial-source producer current Journal is missing or corrective",
+      "sites": 1
+    },
+    {
+      "message": "initial-source producer current Work is missing",
+      "sites": 1
+    },
+    {
+      "message": "initial-source producer requires complete reported observations before resume",
+      "sites": 1
+    },
+    {
+      "message": "session producer run already exists",
+      "sites": 1
+    },
+    {
+      "message": "session producer initialization lacks matching persisted journal",
+      "sites": 1
+    },
+    {
+      "message": "producer engine absence differs from journal",
+      "sites": 1
+    },
+    {
+      "message": "actual engine and journal do not settle producer",
+      "sites": 1
+    },
+    {
+      "message": "recovery reservation missing",
+      "sites": 2
+    },
+    {
+      "message": "trusted maintenance release verifier required",
+      "sites": 2
+    },
+    {
+      "message": "recorded maintenance token or release verifier invalid",
+      "sites": 1
+    },
+    {
+      "message": "qualified plan refresh root unavailable",
+      "sites": 1
+    },
+    {
+      "message": "qualified plan refresh Journal integrity differs",
+      "sites": 1
+    },
+    {
+      "message": "workflow attempt is not quiescent for reconciliation",
+      "sites": 1
+    },
+    {
+      "message": "imported work lease expired",
+      "sites": 1
+    },
+    {
+      "message": "restore gate binding mismatch",
+      "sites": 1
+    },
+    {
+      "message": "restore reservation fencing conflict",
+      "sites": 1
+    },
+    {
+      "message": "work is outside the open reconciliation gate",
+      "sites": 1
+    },
+    {
+      "message": "coordination ticket references missing work state",
+      "sites": 1
+    },
+    {
+      "message": "qualified code adoption Journal invalid",
+      "sites": 1
+    },
+    {
+      "message": "read-only dispatch repair requires its configured repository",
+      "sites": 1
+    },
+    {
+      "message": "terminal assurance inspection requires an original Host transaction and attempt",
+      "sites": 1
+    },
+    {
+      "message": "terminal assurance original state disappeared",
+      "sites": 1
+    },
+    {
+      "message": "expired terminal assurance requires a configured canonical Host root",
+      "sites": 1
+    },
+    {
+      "message": "expired terminal assurance requires its own Host transaction",
+      "sites": 1
+    },
+    {
+      "message": "task source preparation has no matching active Host owner",
+      "sites": 1
+    },
+    {
+      "message": "task source owner ticket, claim, lease expiry or journal scope is stale",
+      "sites": 1
+    },
+    {
+      "message": "task source preparation requires the current Host journal",
+      "sites": 1
+    },
+    {
+      "message": "task source preparation Host work or ledger is missing",
+      "sites": 1
+    },
+    {
+      "message": "task source inspection requires the current Host journal",
+      "sites": 1
+    },
+    {
+      "message": "task source inspection has no matching active Host owner",
+      "sites": 1
+    },
+    {
+      "message": "task source recovery action has no prepared operation",
+      "sites": 1
+    },
+    {
+      "message": "task source writer report has no Host owner",
+      "sites": 1
+    },
+    {
+      "message": "task source binding has no matching current Host owner",
+      "sites": 1
+    },
+    {
+      "message": "task source action has no preparation storage",
+      "sites": 1
+    },
+    {
+      "message": "reserved task source ticket has no effect storage",
+      "sites": 1
+    },
+    {
+      "message": "task source binding Host journal attempt differs",
+      "sites": 1
+    },
+    {
+      "message": "task source action has no prepared operation",
+      "sites": 1
+    },
+    {
+      "message": "task source issue has no matching active Host owner or scope",
+      "sites": 1
+    },
+    {
+      "message": "task source issue journal compare-and-swap changed",
+      "sites": 1
+    },
+    {
+      "message": "task source owner changed during policy evaluation",
+      "sites": 1
+    },
+    {
+      "message": "task source issue requires the current Host journal",
+      "sites": 1
+    },
+    {
+      "message": "task source prepared record changed during policy evaluation",
+      "sites": 1
+    },
+    {
+      "message": "pending TaskSource action preparation is missing",
+      "sites": 1
+    },
+    {
+      "message": "TaskSource reservation has no current active predecessor ticket",
+      "sites": 1
+    },
+    {
+      "message": "task source report has no issued Host action",
+      "sites": 1
+    },
+    {
+      "message": "task source report has no prepared operation",
+      "sites": 1
+    },
+    {
+      "message": "observed task source report has no current Host owner",
+      "sites": 1
+    },
+    {
+      "message": "observed task source report journal CAS changed",
+      "sites": 1
+    },
+    {
+      "message": "observed task source binding differs from its original Work authorization or working root",
+      "sites": 1
+    },
+    {
+      "message": "interrupted repair owner is ambiguous",
+      "sites": 1
+    },
+    {
+      "message": "interrupted repair source owner claim differs",
+      "sites": 1
+    },
+    {
+      "message": "repair journal/Host identity differs",
+      "sites": 2
+    },
+    {
+      "message": "correction repair frozen plan unavailable",
+      "sites": 1
+    },
+    {
+      "message": "predecessor journal CAS changed",
+      "sites": 1
+    },
+    {
+      "message": "migration rebind source binding invalid",
+      "sites": 1
+    },
+    {
+      "message": "trusted runtime-code rebind verifier required",
+      "sites": 1
+    },
+    {
+      "message": "runtime-code rebind lease or owner changed",
+      "sites": 1
+    },
+    {
+      "message": "VERIFY rebind has unresolved Host effects",
+      "sites": 1
+    },
+    {
+      "message": "trusted delivered-work continuation verifier required",
+      "sites": 1
+    },
+    {
+      "message": "original continuation state is missing",
+      "sites": 1
+    },
+    {
+      "message": "configured-frontier repair requires the configured repository root",
+      "sites": 1
+    },
+    {
+      "message": "delivered-work continuation repair row is missing",
+      "sites": 1
+    },
+    {
+      "message": "delivered-work continuation repair row identity or digest invalid",
+      "sites": 1
+    },
+    {
+      "message": "delivered-work continuation repair Journal is missing",
+      "sites": 1
+    },
+    {
+      "message": "configured-frontier repair dependency or action identity differs",
+      "sites": 1
+    },
+    {
+      "message": "delivered-work continuation repair dependency, transition or unissued action differs",
+      "sites": 1
+    },
+    {
+      "message": "delivered-work continuation repair changed linked state",
+      "sites": 1
+    },
+    {
+      "message": "completed Source lineage requires its current Journal",
+      "sites": 1
+    },
+    {
+      "message": "delivered-work continuation has no retained original-attempt Journal",
+      "sites": 1
+    },
+    {
+      "message": "configured continuation current prewriter history is incomplete or changed",
+      "sites": 1
+    },
+    {
+      "message": "current corrective journal repository binding unavailable",
+      "sites": 1
+    },
+    {
+      "message": "corrective authorization requires truthfully prepared verification or a reacquired writer EXECUTE lifecycle",
+      "sites": 1
+    },
+    {
+      "message": "writer correction requires the stopped-source capture receipt for the exact action",
+      "sites": 1
+    },
+    {
+      "message": "writer correction capture receipt is foreign or inconsistent",
+      "sites": 1
+    },
+    {
+      "message": "writer correction reacquisition requires a bound repository",
+      "sites": 1
+    },
+    {
+      "message": "writer correction reacquisition work unavailable",
+      "sites": 1
+    },
+    {
+      "message": "writer correction journal unavailable",
+      "sites": 1
+    },
+    {
+      "message": "writer correction workflow unavailable",
+      "sites": 1
+    },
+    {
+      "message": "writer correction released claim missing",
+      "sites": 1
+    },
+    {
+      "message": "historical corrective successor requires a bound repository",
+      "sites": 1
+    },
+    {
+      "message": "corrective execution authority payload unavailable",
+      "sites": 1
+    },
+    {
+      "message": "corrective execution authority differs",
+      "sites": 1
+    },
+    {
+      "message": "corrective assignment requires bound repository",
+      "sites": 1
+    },
+    {
+      "message": "active leased work required",
+      "sites": 3
+    },
+    {
+      "message": "assignment work binding differs from persisted state",
+      "sites": 1
+    },
+    {
+      "message": "attempt work missing",
+      "sites": 1
+    },
+    {
+      "message": "trusted reconciliation verifier required",
+      "sites": 1
+    },
+    {
+      "message": "reconciliation requires unresolved attempt",
+      "sites": 1
+    },
+    {
+      "message": "reconciliation authority denied",
+      "sites": 1
+    },
+    {
+      "message": "stopped-source partial observation required",
+      "sites": 1
+    },
+    {
+      "message": "stopped-source capture retry follows journal change",
+      "sites": 1
+    },
+    {
+      "message": "stopped-source capture retry released lineage changed",
+      "sites": 1
+    },
+    {
+      "message": "stopped-source capture original release scope is invalid",
+      "sites": 1
+    },
+    {
+      "message": "stopped-source original owner differs",
+      "sites": 1
+    },
+    {
+      "message": "stopped-source journal CAS differs",
+      "sites": 1
+    },
+    {
+      "message": "stopped-source exact issued reservation required",
+      "sites": 1
+    },
+    {
+      "message": "candidate inventory path differs from original scope",
+      "sites": 1
+    },
+    {
+      "message": "candidate inventory invalid",
+      "sites": 1
+    },
+    {
+      "message": "terminal inventory path differs from original scope",
+      "sites": 1
+    },
+    {
+      "message": "bound local source approval required",
+      "sites": 1
+    },
+    {
+      "message": "retired-source capture retry follows dependent Host or Journal write",
+      "sites": 1
+    },
+    {
+      "message": "retired-source capture requires suspended Work with no lease",
+      "sites": 1
+    },
+    {
+      "message": "exact original retired ticket, claim or release operation differs",
+      "sites": 1
+    },
+    {
+      "message": "retired-source Journal CAS differs",
+      "sites": 1
+    },
+    {
+      "message": "retired-source commit-unknown approval fence differs",
+      "sites": 1
+    },
+    {
+      "message": "expired corrective recovery validation proof unavailable",
+      "sites": 1
+    },
+    {
+      "message": "retirement work unavailable",
+      "sites": 1
+    },
+    {
+      "message": "interrupted Source retirement owner, lease, ticket, or claim differs",
+      "sites": 1
+    },
+    {
+      "message": "interrupted Source retirement issue or commit-unknown approval differs",
+      "sites": 1
+    },
+    {
+      "message": "interrupted Source retirement approval fence changed",
+      "sites": 1
+    },
+    {
+      "message": "interrupted Source retirement attempt changed",
+      "sites": 1
+    },
+    {
+      "message": "completed writer work ownership unavailable",
+      "sites": 1
+    },
+    {
+      "message": "completed writer report identity or host outcome differs",
+      "sites": 1
+    },
+    {
+      "message": "completed Source report recovery retry follows dependent Work, Ledger, or Journal progress",
+      "sites": 1
+    },
+    {
+      "message": "completed Source report recovery requires the original active Work and Source lease",
+      "sites": 1
+    },
+    {
+      "message": "expired issued Source report recovery requires the original active Work and same-owner Source lease",
+      "sites": 1
+    },
+    {
+      "message": "final assurance preparation requires its original Host transaction and repository",
+      "sites": 1
+    },
+    {
+      "message": "current final assurance work is missing",
+      "sites": 1
+    },
+    {
+      "message": "current review packet reference missing",
+      "sites": 1
+    },
+    {
+      "message": "current assurance requires repository binding",
+      "sites": 1
+    },
+    {
+      "message": "current final assurance lease missing",
+      "sites": 1
+    },
+    {
+      "message": "three matching review/reverse pairs required",
+      "sites": 1
+    },
+    {
+      "message": "assurance delivery lease expired",
+      "sites": 1
+    },
+    {
+      "message": "assurance delivery repository missing",
+      "sites": 1
+    },
+    {
+      "message": "retirement progress requires its fenced journal transaction",
+      "sites": 1
+    },
+    {
+      "message": "terminal writer journal CAS is required",
+      "sites": 1
+    }
+  ]
+}
