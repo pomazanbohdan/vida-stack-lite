@@ -311,7 +311,7 @@ function isRecoveryJournalState(value: unknown): value is RecoveryJournalState {
     'completed' in value &&
     Array.isArray(value.completed) &&
     value.completed.every(
-      (wave: unknown) =>
+      (wave) =>
         isObjectValue(wave) &&
         wave !== null &&
         !Array.isArray(wave) &&

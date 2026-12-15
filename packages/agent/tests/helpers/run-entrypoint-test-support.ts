@@ -120,7 +120,7 @@ export function requireIssuedActions(payload: TestRunPayload): readonly TestRunA
 }
 
 export function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item: unknown) => isStringValue(item));
+  return Array.isArray(value) && value.every((item) => isStringValue(item));
 }
 
 function isConfiguredContextEntry(value: unknown): value is ConfiguredContextEntry {
@@ -367,7 +367,7 @@ export function parseTestRunPayload(value: unknown): TestRunPayload {
   if (rawStatuses !== undefined && !Array.isArray(rawStatuses)) throw Error('run result action statuses are invalid');
 
   const actionStatuses = Array.isArray(rawStatuses)
-    ? rawStatuses.map((item: unknown) => {
+    ? rawStatuses.map((item) => {
         const status = requireRecord(item, 'action status');
 
         if (!isStringValue(status.action_id) || !isStringValue(status.status))

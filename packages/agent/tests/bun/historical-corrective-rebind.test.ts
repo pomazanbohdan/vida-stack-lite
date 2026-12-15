@@ -127,9 +127,9 @@ function isPacketWorkItem(value: unknown): value is PacketWorkItem {
     isStringValue(value.provider) &&
     isStringValue(value.provider_type) &&
     Array.isArray(value.risk_flags) &&
-    value.risk_flags.every((entry: unknown) => isStringValue(entry)) &&
+    value.risk_flags.every((entry) => isStringValue(entry)) &&
     Array.isArray(value.labels) &&
-    value.labels.every((entry: unknown) => isStringValue(entry))
+    value.labels.every((entry) => isStringValue(entry))
   );
 }
 

@@ -39,7 +39,7 @@ function requireMutableWorkflowFixture(value: unknown): asserts value is Mutable
       assert.ok(isPlainRecord(stage) && isStringValue(stage.id), 'fixture stage must have a string ID');
       assert.ok(
         stage.risk_flags === undefined ||
-          (Array.isArray(stage.risk_flags) && stage.risk_flags.every((flag: unknown) => isStringValue(flag))),
+          (Array.isArray(stage.risk_flags) && stage.risk_flags.every((flag) => isStringValue(flag))),
         'fixture risk flags must be strings',
       );
     }

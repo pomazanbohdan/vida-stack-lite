@@ -129,7 +129,7 @@ function requireRecord(value: unknown, label: string): Record<string, unknown> {
 function recordArray(value: unknown, label: string): Record<string, unknown>[] {
   if (!Array.isArray(value)) throw new Error(label + ' must be an array.');
 
-  return value.map((item: unknown, index: number) => requireRecord(item, label + ' entry ' + index));
+  return value.map((item, index: number) => requireRecord(item, label + ' entry ' + index));
 }
 
 function emptyPin(): FilePin {
@@ -291,7 +291,7 @@ function projectIds(project: unknown): string[] {
 
   if (!Array.isArray(rows)) throw new Error('project manifest projects must be an array.');
 
-  return rows.map((item: unknown, index: number) => {
+  return rows.map((item, index: number) => {
     const row = requireRecord(item, 'project manifest product ' + index);
     const id = row.project_id ?? row.id;
 

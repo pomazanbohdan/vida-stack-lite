@@ -55,7 +55,7 @@ function requiredAuditString(value: unknown, label: string): string {
 }
 
 function requiredAuditStringArray(value: unknown, label: string): string[] {
-  return requiredAuditArray(value, label).map((entry: unknown) => requiredAuditString(entry, label));
+  return requiredAuditArray(value, label).map((entry) => requiredAuditString(entry, label));
 }
 
 function runFixture(source: string, tests: Record<string, string>, matrix?: Record<string, unknown>) {
@@ -1997,7 +1997,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
 
       const report = requiredAuditRecord(JSON.parse(child.stdout), 'queue report');
 
-      const functions = requiredAuditArray(report.functions, 'queue report functions').map((row: unknown) =>
+      const functions = requiredAuditArray(report.functions, 'queue report functions').map((row) =>
         requiredAuditString(requiredAuditRecord(row, 'queue report function').file, 'queue report function file'),
       );
 

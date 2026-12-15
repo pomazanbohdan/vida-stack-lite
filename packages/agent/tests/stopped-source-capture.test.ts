@@ -106,8 +106,7 @@ function isRetiredTurnArtifact(value: unknown): value is RetiredTurnArtifact {
   if (!isUnknownArray(data.turns) || !isRecord(data.thread)) return false;
 
   return data.turns.every(
-    (turn: unknown) =>
-      isRecord(turn) && isUnknownArray(turn.items) && turn.items.every((item: unknown) => isRecord(item)),
+    (turn) => isRecord(turn) && isUnknownArray(turn.items) && turn.items.every((item) => isRecord(item)),
   );
 }
 

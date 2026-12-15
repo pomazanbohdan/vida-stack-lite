@@ -406,7 +406,7 @@ function isCandidateManifest(value: unknown): value is CIDeliveryCandidate['mani
     isStringValue(value.payloadId) &&
     Array.isArray(value.inputs) &&
     value.inputs.every(
-      (input: unknown) =>
+      (input) =>
         isFixtureRecord(input) &&
         hasFixtureKeys(input, ['path', 'bytes', 'sha256']) &&
         isStringValue(input.path) &&
@@ -421,13 +421,11 @@ function isPackMetadata(value: unknown): value is CIDeliveryCandidate['pack_meta
   return (
     Array.isArray(value) &&
     value.every(
-      (entry: unknown) =>
+      (entry) =>
         isFixtureRecord(entry) &&
         isStringValue(entry.filename) &&
         Array.isArray(entry.files) &&
-        entry.files.every(
-          (file: unknown) => isFixtureRecord(file) && isStringValue(file.path) && isNumberValue(file.size),
-        ) &&
+        entry.files.every((file) => isFixtureRecord(file) && isStringValue(file.path) && isNumberValue(file.size)) &&
         (entry.name === undefined || isStringValue(entry.name)) &&
         (entry.version === undefined || isStringValue(entry.version)),
     )
@@ -4895,7 +4893,7 @@ if (process.env.VIDA_RETAINED_PAIR_FIXTURE === 'negative')
     const intent: unknown = JSON.parse(read(root, `${base}/intent.json`).toString('utf8'));
     assert.ok(isFixtureRecord(intent) && isFixtureRecord(intent.binding) && Array.isArray(intent.binding.producers));
 
-    const pair = intent.binding.producers.map((entry: unknown, index: number) => {
+    const pair = intent.binding.producers.map((entry, index: number) => {
       assert.ok(isFixtureRecord(entry) && isStringValue(entry.request_id) && isStringValue(entry.transport_sha256));
 
       return {
@@ -5735,7 +5733,7 @@ async function withPairProvider(
           const expected =
             variant === 'workflow-drift' ? 'workflow definition differs' : 'selected download run differs';
 
-          assert.ok(error.errors.some((item: unknown) => item instanceof Error && item.message.includes(expected)));
+          assert.ok(error.errors.some((item) => item instanceof Error && item.message.includes(expected)));
 
           return true;
         });
@@ -5744,7 +5742,7 @@ async function withPairProvider(
       } else if (variant === 'candidate-drift') {
         await assert.rejects(releaseAssurance.observeApprovedGitHubPublication(input), (error: unknown) => {
           assert.ok(error instanceof AggregateError);
-          const messages = error.errors.map((item: unknown) => (item instanceof Error ? item.message : String(item)));
+          const messages = error.errors.map((item) => (item instanceof Error ? item.message : String(item)));
           assert.ok(
             messages.some((message: string) => message.includes('candidate, manifest, archive or request differs')),
             messages.join('; '),
@@ -5779,7 +5777,7 @@ async function withPairProvider(
             assert.ok(error instanceof AggregateError);
             assert.ok(
               error.errors.some(
-                (item: unknown) =>
+                (item) =>
                   item instanceof Error &&
                   item.message.includes('producer transport digest differs from provider artifact'),
               ),
@@ -6528,7 +6526,7 @@ async function withPairProvider(
       } else {
         await assert.rejects(releaseAssurance.observeApprovedGitHubPublication(input), (error: unknown) => {
           assert.ok(error instanceof AggregateError);
-          const messages = error.errors.map((item: unknown) => (item instanceof Error ? item.message : String(item)));
+          const messages = error.errors.map((item) => (item instanceof Error ? item.message : String(item)));
           assert.ok(
             messages.some((message: string) =>
               variant === 'wrong-producer'

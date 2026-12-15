@@ -155,8 +155,8 @@ function repairClosure(value: unknown): RepairClosure {
   const directories = arrayValues(value.closure.directories);
 
   return {
-    files: files.map((entry: unknown) => closureFile(entry)),
-    directories: directories.map((entry: unknown) => closureDirectory(entry)),
+    files: files.map((entry) => closureFile(entry)),
+    directories: directories.map((entry) => closureDirectory(entry)),
   };
 }
 

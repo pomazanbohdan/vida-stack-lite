@@ -279,19 +279,19 @@ function isMutationInventory(value: unknown): value is MutationInventory {
   ]) {
     const items: unknown = value[key];
 
-    if (!Array.isArray(items) || !items.every((item: unknown) => isStringValue(item))) return false;
+    if (!Array.isArray(items) || !items.every((item) => isStringValue(item))) return false;
   }
 
   return (
     Array.isArray(value.invalid_overlaps) &&
     Array.isArray(value.partitions) &&
     value.partitions.every(
-      (partition: unknown) =>
+      (partition) =>
         isRecord(partition) &&
         isStringValue(partition.name) &&
         isStringValue(partition.status) &&
         Array.isArray(partition.sources) &&
-        partition.sources.every((source: unknown) => isStringValue(source)),
+        partition.sources.every((source) => isStringValue(source)),
     )
   );
 }

@@ -65,11 +65,11 @@ function record(value: unknown, label: string): Record<string, unknown> {
 function recordArray(value: unknown, label: string): Array<Record<string, unknown>> {
   if (!Array.isArray(value)) throw new Error(`Missing fixture record array: ${label}`);
 
-  return value.map((entry: unknown) => record(entry, label));
+  return value.map((entry) => record(entry, label));
 }
 
 function isRecordArray(value: unknown): value is Array<Record<string, unknown>> {
-  return Array.isArray(value) && value.every((entry: unknown) => isFixtureRecord(entry));
+  return Array.isArray(value) && value.every((entry) => isFixtureRecord(entry));
 }
 
 function unknownArray(value: unknown, label: string): unknown[] {
@@ -151,7 +151,7 @@ async function bindSyntheticFocusedReport(fixture: SyntheticFixture): Promise<Fo
 
         for (const [counter, value] of Object.entries(counters)) {
           const isCounterValue =
-            isNumberValue(value) || (Array.isArray(value) && value.every((entry: unknown) => isNumberValue(entry)));
+            isNumberValue(value) || (Array.isArray(value) && value.every((entry) => isNumberValue(entry)));
 
           if (!isCounterValue) throw new Error('Synthetic focused counter value is invalid.');
 

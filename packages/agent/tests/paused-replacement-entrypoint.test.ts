@@ -189,7 +189,7 @@ function parseMainRunResult(value: unknown): MainRunResult {
 
   if (!Array.isArray(rawIssuedActions)) throw new Error('Launcher result has an invalid issued action list.');
 
-  const issuedActions = rawIssuedActions.map((candidate: unknown): IssuedAction => {
+  const issuedActions = rawIssuedActions.map((candidate): IssuedAction => {
     const item = requireRecord(candidate, 'Launcher issued action');
     const issueId = requireString(item.issue_id, 'Issued action ID');
     const request = requireRecord(item.request, 'Issued action request');

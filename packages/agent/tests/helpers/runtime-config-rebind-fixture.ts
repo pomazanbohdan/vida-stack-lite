@@ -903,7 +903,7 @@ export function checkedBoolean(value: unknown, label: string): boolean {
 export function checkedStringArray(value: unknown, label: string): string[] {
   if (!Array.isArray(value)) throw Error(`${label} must be an array`);
 
-  return value.map((entry: unknown, index: number) => checkedString(entry, `${label}[${index}]`));
+  return value.map((entry, index: number) => checkedString(entry, `${label}[${index}]`));
 }
 
 export function parseFixtureJson(text: string): unknown {
@@ -1028,13 +1028,13 @@ function checkedWorkIdentity(value: unknown): WorkIdentity {
     !isPlainRecord(value) ||
     !isStringValue(value.repository_id) ||
     !Array.isArray(value.project_ids) ||
-    !value.project_ids.every((projectId: unknown) => isStringValue(projectId)) ||
+    !value.project_ids.every((projectId) => isStringValue(projectId)) ||
     !isStringValue(value.integrations_digest) ||
     !isStringValue(value.work_id)
   )
     throw Error('Recovery review returned an invalid work identity');
 
-  const projectIds = value.project_ids.map((projectId: unknown) => {
+  const projectIds = value.project_ids.map((projectId) => {
     if (!isStringValue(projectId)) throw Error('Recovery review returned an invalid project identity');
 
     return projectId;
@@ -1071,7 +1071,7 @@ function checkedSourceSnapshot(value: unknown): ScopedSourceSnapshot {
   )
     throw Error('Recovery review returned an invalid source snapshot');
 
-  const entries = value.entries.map((entry: unknown) => {
+  const entries = value.entries.map((entry) => {
     if (
       !isPlainRecord(entry) ||
       !isStringValue(entry.path) ||
@@ -1346,7 +1346,7 @@ function fixtureJournalWithInvalidItemField(
   if (!Array.isArray(items)) throw Error('Serialized synthetic journal items are malformed');
   const itemEntries = Array.from(items, (entry: unknown) => entry);
 
-  const rawItem = itemEntries.find((entry: unknown) => {
+  const rawItem = itemEntries.find((entry) => {
     if (!isPlainRecord(entry)) return false;
     const request = entry.request;
 

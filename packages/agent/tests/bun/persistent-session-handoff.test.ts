@@ -5419,7 +5419,7 @@ test('native source approval refusal observes the retired authorization after re
                   !isPlainRecord(parsedChildResult.result) ||
                   Object.keys(parsedChildResult.result).length !== 7 ||
                   !Array.isArray(parsedChildResult.result.retiredExecutionApprovalIds) ||
-                  !parsedChildResult.result.retiredExecutionApprovalIds.every((id: unknown) => isStringValue(id)) ||
+                  !parsedChildResult.result.retiredExecutionApprovalIds.every((id) => isStringValue(id)) ||
                   parsedChildResult.result.authCount !== 0 ||
                   parsedChildResult.result.runtimeCodeDigest !== beforeimage.current.digest ||
                   !isStringValue(parsedChildResult.result.receiptDigest) ||

@@ -137,10 +137,7 @@ export async function runSessionAuthorizationRebindChild(inputPath: string): Pro
     const receipt = receiptValue;
     const retiredExecutionApprovalIds = receipt.retired_execution_approval_ids;
 
-    if (
-      !Array.isArray(retiredExecutionApprovalIds) ||
-      !retiredExecutionApprovalIds.every((id: unknown) => isStringValue(id))
-    )
+    if (!Array.isArray(retiredExecutionApprovalIds) || !retiredExecutionApprovalIds.every((id) => isStringValue(id)))
       throw new Error('session authorization rebind child retired approval IDs are malformed');
 
     if (canonicalJsonDigest(receipt.request) !== canonicalJsonDigest(input.request))

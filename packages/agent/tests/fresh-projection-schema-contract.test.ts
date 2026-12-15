@@ -334,7 +334,7 @@ function rowsSnapshot(database: Database, tables: readonly string[]): TableRowsS
       )
       .values();
 
-    if (!Array.isArray(rawRows) || !rawRows.every((row: unknown) => Array.isArray(row)))
+    if (!Array.isArray(rawRows) || !rawRows.every((row) => Array.isArray(row)))
       throw new Error('SQLite fixture rows are not row arrays');
     const rows: unknown[][] = rawRows;
 

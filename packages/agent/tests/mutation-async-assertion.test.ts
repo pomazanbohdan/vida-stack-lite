@@ -1181,7 +1181,7 @@ test('root body',()=>{throw new Error('root body ran');});`,
       ),
     );
 
-    const invocations = capture.invocations.map((entry: unknown) => {
+    const invocations = capture.invocations.map((entry) => {
       if (
         !isRecord(entry) ||
         !isNumberValue(entry.elapsed_ms) ||
@@ -1338,13 +1338,13 @@ describe('concurrent',()=>{
     );
 
     const hooks = capture.invocations.filter(
-      (entry: unknown): entry is Record<string, unknown> => isRecord(entry) && entry.kind === 'hook',
+      (entry): entry is Record<string, unknown> => isRecord(entry) && entry.kind === 'hook',
     );
 
     expect(hooks.map((entry) => entry.hook_id).sort((a, b) => Number(a) - Number(b))).toEqual([1, 1, 2, 2]);
     expect(new Set(hooks.map((entry) => entry.id)).size).toBe(4);
     expect(hooks.every((entry) => entry.outcome === 'returned')).toBe(true);
-    expect(capture.invocations.filter((entry: unknown) => isRecord(entry) && entry.kind === 'body')).toEqual(
+    expect(capture.invocations.filter((entry) => isRecord(entry) && entry.kind === 'body')).toEqual(
       [1, 2].map((id) => ({
         test_file: child.selectedTest,
         kind: 'body',

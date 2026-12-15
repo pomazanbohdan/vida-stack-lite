@@ -140,9 +140,9 @@ function isFsSafeAttestationModule(value: unknown): value is typeof import('../s
     isStringValue(value.fsSafeVersion) &&
     isStringValue(value.fsSafeIntegrity) &&
     Array.isArray(value.fsSafePackageManifest) &&
-    value.fsSafePackageManifest.every((entry: unknown) => isStringValue(entry)) &&
+    value.fsSafePackageManifest.every((entry) => isStringValue(entry)) &&
     isRecord(value.fsSafePackageTreeSha256ByNativeTarget) &&
-    Object.values(value.fsSafePackageTreeSha256ByNativeTarget).every((entry: unknown) => isStringValue(entry))
+    Object.values(value.fsSafePackageTreeSha256ByNativeTarget).every((entry) => isStringValue(entry))
   );
 }
 

@@ -70,7 +70,7 @@ let repairOutcomeUnknown = false;
 let caseName: string | undefined;
 
 function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((entry: unknown) => isStringValue(entry));
+  return Array.isArray(value) && value.every((entry) => isStringValue(entry));
 }
 
 function expectStringArray(actual: unknown, expected: readonly string[]): void {

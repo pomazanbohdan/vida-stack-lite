@@ -39,10 +39,7 @@ function requireActionResult(value: Readonly<Record<string, unknown>>): asserts 
 }
 
 function isStringMatrix(value: unknown): value is readonly (readonly string[])[] {
-  return (
-    Array.isArray(value) &&
-    value.every((row: unknown) => Array.isArray(row) && row.every((item: unknown) => isStringValue(item)))
-  );
+  return Array.isArray(value) && value.every((row) => Array.isArray(row) && row.every((item) => isStringValue(item)));
 }
 
 test('TaskSource uses a canonical FIFO reservation, then promotes the same ticket after a supported peer release', async () => {

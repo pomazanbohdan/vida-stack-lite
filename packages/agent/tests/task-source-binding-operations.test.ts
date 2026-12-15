@@ -1061,11 +1061,11 @@ function isStateVersion(value: unknown): value is StateVersion {
 }
 
 function isCommandArgv(value: unknown): value is readonly (readonly string[])[] {
-  return Array.isArray(value) && value.every((command: unknown) => isStringArray(command));
+  return Array.isArray(value) && value.every((command) => isStringArray(command));
 }
 
 function isStringArray(value: unknown): value is readonly string[] {
-  return Array.isArray(value) && value.every((part: unknown) => isStringValue(part));
+  return Array.isArray(value) && value.every((part) => isStringValue(part));
 }
 
 function sourceRootFor(requestValue: TaskSourceBindingRequest): string {

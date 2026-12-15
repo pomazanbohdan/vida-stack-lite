@@ -291,7 +291,7 @@ test('four-target publication binds disposition bytes and rejects changed readba
     assert.ok(isRecord(receipt));
     assert.ok(Array.isArray(receipt.targets));
     assert.deepEqual(
-      receipt.targets.map((target: unknown) => {
+      receipt.targets.map((target) => {
         assert.ok(isRecord(target));
 
         return target.path;

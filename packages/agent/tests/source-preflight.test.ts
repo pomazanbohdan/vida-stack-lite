@@ -72,7 +72,7 @@ function record(value: unknown, label: string): FixtureJsonRecord {
 function observationRecords(value: unknown): FixtureJsonRecord[] {
   assert.ok(Array.isArray(value), 'preparation observations must be an array');
 
-  return value.map((item: unknown) => record(item, 'preparation observation'));
+  return value.map((item) => record(item, 'preparation observation'));
 }
 
 function workOf(fixtureValue: PreflightFixture): NonNullable<SourceWritePreflightInput['hostSnapshot']['work']> {

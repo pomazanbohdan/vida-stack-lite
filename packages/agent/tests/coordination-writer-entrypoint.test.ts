@@ -157,7 +157,7 @@ function parseRunPayload(value: unknown): RunPayload {
 
   if (actions !== undefined && !Array.isArray(actions)) throw new Error('issued actions are invalid');
 
-  const issuedActions = actions?.map((candidate: unknown): RunAction => {
+  const issuedActions = actions?.map((candidate): RunAction => {
     const action = requireRecord(candidate, 'issued action');
     const request = requireRecord(action.request, 'issued action request');
 
@@ -214,30 +214,28 @@ function parseWorkRowEvidence(value: unknown): WorkRowEvidence {
   )
     throw new Error('persisted work lifecycle or execution is invalid');
 
-  const references = lifecycle.references.map(
-    (candidate: unknown): WorkRowEvidence['lifecycle']['references'][number] => {
-      const reference = requireRecord(candidate, 'lifecycle reference');
+  const references = lifecycle.references.map((candidate): WorkRowEvidence['lifecycle']['references'][number] => {
+    const reference = requireRecord(candidate, 'lifecycle reference');
 
-      if (
-        !isLifecycleArtifactKind(reference.kind) ||
-        (reference.disposition !== 'current' &&
-          reference.disposition !== 'consumed' &&
-          reference.disposition !== 'retired') ||
-        !isStringValue(reference.source_revision) ||
-        !isStringValue(reference.path)
-      )
-        throw new Error('persisted lifecycle reference is invalid');
+    if (
+      !isLifecycleArtifactKind(reference.kind) ||
+      (reference.disposition !== 'current' &&
+        reference.disposition !== 'consumed' &&
+        reference.disposition !== 'retired') ||
+      !isStringValue(reference.source_revision) ||
+      !isStringValue(reference.path)
+    )
+      throw new Error('persisted lifecycle reference is invalid');
 
-      return {
-        kind: reference.kind,
-        disposition: reference.disposition,
-        source_revision: reference.source_revision,
-        path: reference.path,
-      };
-    },
-  );
+    return {
+      kind: reference.kind,
+      disposition: reference.disposition,
+      source_revision: reference.source_revision,
+      path: reference.path,
+    };
+  });
 
-  const assignmentAttempts = execution.assignment_attempts.map((candidate: unknown): AssignmentEvidence => {
+  const assignmentAttempts = execution.assignment_attempts.map((candidate): AssignmentEvidence => {
     const attempt = requireRecord(candidate, 'assignment attempt');
     const attemptLease = requireRecord(attempt.lease, 'assignment lease');
 
@@ -288,7 +286,7 @@ function parseWorkLease(value: unknown): WorkState['lease'] {
 function parsePersistedRows(value: unknown): PersistedRow[] {
   if (!Array.isArray(value)) throw new Error('persisted rows are invalid');
 
-  return value.map((candidate: unknown) => {
+  return value.map((candidate) => {
     const row = requireRecord(candidate, 'persisted row');
 
     if (!isStringValue(row.kind) || !isStringValue(row.payload)) throw new Error('persisted row fields are invalid');

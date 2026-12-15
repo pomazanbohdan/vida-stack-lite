@@ -2767,7 +2767,7 @@ describe('unprepared recovery', () => {
       if (!validated.ok || !Array.isArray(ledger.operations)) throw Error('fixture coordination ledger is invalid');
 
       const operation = ledger.operations
-        .map((item: unknown) => requireRecord(item, 'ledger operation'))
+        .map((item) => requireRecord(item, 'ledger operation'))
         .find((item) => item.kind === 'release' && item.ticket_id === request.originalTicket.ticket_id);
 
       if (!operation) throw Error('release operation is missing');

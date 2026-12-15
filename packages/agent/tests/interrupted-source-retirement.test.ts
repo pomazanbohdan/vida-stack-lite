@@ -134,7 +134,7 @@ function requireString(value: unknown, label: string): string {
 function requireStrings(value: unknown, label: string): string[] {
   if (!Array.isArray(value)) throw new Error(`Invalid ${label} in synthetic fixture`);
 
-  return value.map((entry: unknown) => requireString(entry, label));
+  return value.map((entry) => requireString(entry, label));
 }
 
 function requireStateVersion(value: unknown, label: string): StateVersion {
