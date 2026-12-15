@@ -3786,8 +3786,9 @@ export function isStoppedSourceReviewArray(value: unknown): value is StoppedSour
  * isStoppedSourceCaptureRequestEvidence) consumes the migrated predicates
  * through the boundary import; the terminal evidence and drift
  * predicates migrated in B-E20bk2, and the outer request guards, the
- * context, the snapshot combinator (the B-E20bk2 reported remainder) and
- * the capture flow stay in bin/run.ts (B-E20bk part 3).
+ * context and the capture flow stay in bin/run.ts (B-E20bk part 3);
+ * the snapshot combinator (the B-E20bk2 reported remainder) migrated
+ * beside the B-E20bk2 block in anti-slop campaign B-E20bk2b.
  *
  * Schema decision: the observation identity predicate checks the legacy
  * 'VidaSessionObservation/v1' schema label and the guards stamp no schema
@@ -3860,17 +3861,16 @@ export function isCaptureStoppedSourceObservationEvidence(value: unknown): value
  * presence entry predicate, the drift candidate inventory predicate and
  * the external change predicate, plus the two named shape derivations
  * their type predicates need, in legacy declaration order minus the
- * snapshot combinator. The snapshot combinator
- * (isStoppedSourceCaptureSnapshot) and its snapshot type derivation stay
- * in bin/run.ts as the reported remainder: including the combinator
- * would take the batch past the symbol cap, and the combinator is the
- * only predicate whose body calls all four migrated entry, presence,
- * inventory and external-change predicates. The bin combinator keeps its
- * byte-identical body and calls the migrated predicates through the
- * boundary import beside the B-E20bk1 evidence predicates (the
- * established import pattern), and the outer request guards (the
- * context, evidence, request and require guards) stay in bin for
- * B-E20bk part 3. The predicates are pure validation: they introduce no
+ * snapshot combinator, which anti-slop campaign B-E20bk2b migrated
+ * verbatim beside this block as the reported remainder: including the
+ * combinator in the original batch would take the batch past the symbol
+ * cap, and the combinator is the only predicate whose body calls all
+ * four migrated entry, presence, inventory and external-change
+ * predicates; the migrated combinator calls its four helpers as
+ * same-module siblings, the bin evidence chain consumes it through the
+ * boundary import (the established import pattern) and the outer request
+ * guards (the context, evidence, request and require guards) stay in bin
+ * for B-E20bk part 3. The predicates are pure validation: they introduce no
  * message and no ordering risk, they keep the loose legacy
  * field-presence checks and do NOT reuse the boundary exact-key narrowing
  * variants (the bin variants lack the exactKeys gates of the migrated
@@ -3885,7 +3885,7 @@ export function isCaptureStoppedSourceObservationEvidence(value: unknown): value
  * predicate checks the 'StoppedSourceTerminalActorInventory/v1' label;
  * the snapshot combinator's 'UnverifiedSourceSnapshot/v1',
  * 'StoppedSourceCandidatePresence/v1' and 'StoppedSourceDriftCandidate/v1'
- * labels stay with the bin combinator; the migrated guards stamp no
+ * labels migrate with the combinator in B-E20bk2b; the migrated guards stamp no
  * schema label of their own; schemas/ carries no stopped-source capture
  * schema, so the predicates stay code-only per the
  * B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror
@@ -3895,8 +3895,8 @@ export function isCaptureStoppedSourceObservationEvidence(value: unknown): value
 /** Legacy bin StoppedSourceCaptureTerminalEvidence derivation verbatim: the capture input terminal evidence shape the migrated terminal evidence predicate validates. */
 export type StoppedSourceCaptureTerminalEvidence = StoppedSourceCaptureHostInput['terminalEvidence'];
 
-/** Legacy bin StoppedSourceCaptureEntry derivation verbatim: the snapshot entries element shape the migrated entry and presence-entry predicates validate; the snapshot alias itself stays in bin (the reported remainder), so the derivation chains the two indexed accesses directly. */
-export type StoppedSourceCaptureEntry = StoppedSourceCaptureHostInput['candidateSnapshot']['entries'][number];
+/** Legacy bin StoppedSourceCaptureEntry derivation verbatim: the snapshot entries element shape the migrated entry and presence-entry predicates validate; the snapshot alias migrated beside this block in B-E20bk2b, so the derivation restores the legacy two-step indexed access through the migrated alias (type-identical to the single-chain form used while the alias stayed in bin). */
+export type StoppedSourceCaptureEntry = StoppedSourceCaptureSnapshot['entries'][number];
 
 /** @param {unknown} value @returns {value is StoppedSourceCaptureTerminalEvidence} */
 export function isStoppedSourceCaptureTerminalEvidence(value: unknown): value is StoppedSourceCaptureTerminalEvidence {
@@ -3976,6 +3976,66 @@ export function isStoppedSourceDriftExternalChange(value: unknown): boolean {
     isString(value.observed_at) &&
     Number.isFinite(Date.parse(value.observed_at)) &&
     [value.before, value.terminal, value.current].every(isStoppedSourceCapturePresenceEntry)
+  );
+}
+
+/** Legacy bin StoppedSourceCaptureSnapshot derivation verbatim, migrated with the combinator in anti-slop campaign B-E20bk2b (the B-E20bk2 reported remainder): the capture input candidate snapshot shape the migrated combinator validates. */
+export type StoppedSourceCaptureSnapshot = StoppedSourceCaptureHostInput['candidateSnapshot'];
+
+/**
+ * Legacy bin inline stopped-source capture snapshot combinator verbatim,
+ * extracted from the bin/run.ts guard cluster in anti-slop campaign
+ * B-E20bk2b (the B-E20bk2 reported remainder, 'the snapshot combinator'):
+ * the three-schema-label candidate snapshot validation - the unverified
+ * snapshot per-entry validation, the presence candidate exact-keys and
+ * per-entry validation and the drift candidate exact-keys, inventory,
+ * Source I/O end and external change validation - in legacy check order.
+ * The combinator is the only predicate whose body calls all four migrated
+ * entry, presence, inventory and external-change predicates (including it
+ * in the B-E20bk2 batch would take the batch past the symbol cap) and it
+ * now consumes them as same-module siblings; the bin evidence predicate
+ * chain (isStoppedSourceCaptureRequestEvidence) consumes the migrated
+ * combinator through the boundary import beside the migrated terminal
+ * evidence predicate (the established import pattern), and the outer
+ * request guards (the context, evidence, request and require guards) stay
+ * in bin for B-E20bk part 3. The combinator keeps the loose legacy
+ * field-presence checks and does NOT reuse the boundary exact-key
+ * narrowing variants (the bin variants lack the exactKeys gates of the
+ * migrated isWorkIdentity/isStateVersion guards), and the isRecord gate
+ * reuses the module single owner (byte-identical to the legacy bin
+ * run-request-fields guards).
+ *
+ * Schema decision: the combinator checks the legacy
+ * 'UnverifiedSourceSnapshot/v1', 'StoppedSourceCandidatePresence/v1' and
+ * 'StoppedSourceDriftCandidate/v1' schema labels and stamps no schema
+ * label of its own; schemas/ carries no stopped-source capture schema,
+ * so the predicate stays code-only per the
+ * B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror
+ * schema is authored.
+ */
+/** @param {unknown} value @returns {value is StoppedSourceCaptureSnapshot} */
+export function isStoppedSourceCaptureSnapshot(value: unknown): value is StoppedSourceCaptureSnapshot {
+  if (!isRecord(value) || !Array.isArray(value.entries)) return false;
+
+  if (value.schema === 'UnverifiedSourceSnapshot/v1') return value.entries.every(isStoppedSourceCaptureEntry);
+
+  if (value.schema === 'StoppedSourceCandidatePresence/v1')
+    return (
+      Object.keys(value).sort().join('\0') === ['entries', 'schema'].join('\0') &&
+      value.entries.every(isStoppedSourceCapturePresenceEntry)
+    );
+
+  return (
+    value.schema === 'StoppedSourceDriftCandidate/v1' &&
+    Object.keys(value).sort().join('\0') ===
+      ['entries', 'external_changes', 'schema', 'source_io_ended_at', 'terminal_inventory'].sort().join('\0') &&
+    value.entries.every(isStoppedSourceCapturePresenceEntry) &&
+    isStoppedSourceDriftCandidateInventory(value.terminal_inventory) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy bin combinator verbatim: the loose bin combinator checks the Source I/O end string representation without a schema owner; the byte-exact migration preserves the legacy check.
+    typeof value.source_io_ended_at === 'string' &&
+    Number.isFinite(Date.parse(value.source_io_ended_at)) &&
+    Array.isArray(value.external_changes) &&
+    value.external_changes.every(isStoppedSourceDriftExternalChange)
   );
 }
 

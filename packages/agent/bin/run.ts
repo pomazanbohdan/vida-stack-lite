@@ -110,10 +110,7 @@ const {
   isCaptureStoppedSourceVersion,
   isCaptureStoppedSourceObservation,
   isStoppedSourceCaptureTerminalEvidence,
-  isStoppedSourceCaptureEntry,
-  isStoppedSourceCapturePresenceEntry,
-  isStoppedSourceDriftCandidateInventory,
-  isStoppedSourceDriftExternalChange,
+  isStoppedSourceCaptureSnapshot,
   requireStoppedSourceCapturePlanCas,
   verifyStoppedSourceCaptureCurrent,
   readStoppedSourceCaptureBoundedFile,
@@ -2368,8 +2365,6 @@ type StoppedSourceCaptureRequest = Omit<HostStoppedSourceCaptureInput, 'verifyCu
 
 type StoppedSourceCaptureObservation = NonNullable<HostStoppedSourceCaptureInput['observation']>;
 
-type StoppedSourceCaptureSnapshot = HostStoppedSourceCaptureInput['candidateSnapshot'];
-
 interface RunOptionValues {
   projects: string[];
   scope_paths: string[];
@@ -3820,31 +3815,6 @@ function readBoundedReport(file: string): CanonicalJsonValue {
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
-}
-
-/** @param {unknown} value @returns {value is StoppedSourceCaptureSnapshot} */
-function isStoppedSourceCaptureSnapshot(value: unknown): value is StoppedSourceCaptureSnapshot {
-  if (!isRecord(value) || !Array.isArray(value.entries)) return false;
-
-  if (value.schema === 'UnverifiedSourceSnapshot/v1') return value.entries.every(isStoppedSourceCaptureEntry);
-
-  if (value.schema === 'StoppedSourceCandidatePresence/v1')
-    return (
-      Object.keys(value).sort().join('\0') === ['entries', 'schema'].join('\0') &&
-      value.entries.every(isStoppedSourceCapturePresenceEntry)
-    );
-
-  return (
-    value.schema === 'StoppedSourceDriftCandidate/v1' &&
-    Object.keys(value).sort().join('\0') ===
-      ['entries', 'external_changes', 'schema', 'source_io_ended_at', 'terminal_inventory'].sort().join('\0') &&
-    value.entries.every(isStoppedSourceCapturePresenceEntry) &&
-    isStoppedSourceDriftCandidateInventory(value.terminal_inventory) &&
-    typeof value.source_io_ended_at === 'string' &&
-    Number.isFinite(Date.parse(value.source_io_ended_at)) &&
-    Array.isArray(value.external_changes) &&
-    value.external_changes.every(isStoppedSourceDriftExternalChange)
-  );
 }
 
 /** @param {unknown} value @returns {value is StoppedSourceCaptureRequest} */
