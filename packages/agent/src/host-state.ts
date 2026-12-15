@@ -363,6 +363,17 @@ import {
   assertTaskSourceOperationPayloadForPair,
 } from './config/task-source-payload-boundary.js';
 // oxlint-enable import/no-cycle
+// oxlint-disable import/no-cycle -- cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline; the boundary re-throws the identical HostStateError class, which must keep its class identity for byte-exact error behavior.
+import {
+  assertRetiredSourceCaptureRetryDigest,
+  decodeStoppedSourceCaptureRetryRecord,
+  decodeStoppedSourceCaptureStoredRow,
+  deliveredWorkRepairRetainedReceiptMatchesBranch,
+  parseRetiredSourceCaptureReceipt,
+  sourceCaptureRecord,
+  sourceCaptureRequestJson,
+} from './config/receipt-payload-boundary.js';
+// oxlint-enable import/no-cycle
 import type { TaskSourceBinding } from './host-state-types.js';
 
 function sameJson(left: unknown, right: unknown, encode = canonicalJson): boolean {
@@ -1797,60 +1808,6 @@ function unpreparedRecoveryJson(value: unknown): string {
       ? coordinationComponentJson(child, depth)
       : canonicalJsonAtDepth(child, depth),
   );
-}
-
-function sourceCaptureRequestJson(value: unknown, depth = 0): string {
-  return canonicalJsonComponents(value, depth, (child, at, key) =>
-    ['candidateSnapshot', 'attributions', 'terminalEvidence', 'nativeReadResult'].includes(key)
-      ? coordinationComponentJson(child, at)
-      : canonicalJsonAtDepth(child, at),
-  );
-}
-
-function assertStoppedSourceCaptureReceiptRecord(value: unknown): asserts value is StoppedSourceCaptureReceiptRecord {
-  requireState(
-    isPlainRecord(value) &&
-      typeof value.schema === 'string' &&
-      typeof value.request_digest === 'string' &&
-      isPlainRecord(value.request) &&
-      isPlainRecord(value.request.observation) &&
-      isPlainRecord(value.original_work) &&
-      isPlainRecord(value.original_journal) &&
-      isPlainRecord(value.terminal_receipt) &&
-      isPlainRecord(value.terminal_receipt.attempt) &&
-      typeof value.terminal_receipt.attempt.result_digest === 'string' &&
-      isPlainRecord(value.captured_journal_version) &&
-      typeof value.captured_journal_version.revision === 'number' &&
-      typeof value.captured_journal_version.digest === 'string',
-    'stopped-source capture receipt digest differs; history remains retained and fenced',
-  );
-}
-
-function sourceCaptureRecord(value: unknown) {
-  const payload = canonicalJsonComponents(value, 0, (child, depth, key) => {
-    if (key === 'request') return sourceCaptureRequestJson(child, depth);
-
-    if (key === 'original_ledger') return coordinationLedgerJson(child, depth);
-
-    if (
-      [
-        'released_ticket',
-        'released_claims',
-        'release_operation',
-        'retirement_operation',
-        'retirement_ticket',
-        'retirement_claim',
-        'terminal_evidence',
-        'attributions',
-        'candidate_snapshot',
-      ].includes(key)
-    )
-      return coordinationComponentJson(child, depth);
-
-    return canonicalJsonAtDepth(child, depth);
-  });
-
-  return { payload, digest: createHash('sha256').update(payload).digest('hex') };
 }
 
 function snapshotHostComponents<T>(value: T): T {
@@ -15798,15 +15755,8 @@ export class HostStateStore {
 
     requireState(typeof rowPayload === 'string', 'delivered-work continuation repair plan is malformed or changed');
 
-    const matchesRetainedBranch = (): boolean => {
-      const receipt = parseStoredRecord(rowPayload, 'delivered-work repair retained receipt');
-
-      return (
-        isPlainRecord(receipt.request) &&
-        isPlainRecord(receipt.request.action) &&
-        receipt.request.action.kind === plan.branch
-      );
-    };
+    const matchesRetainedBranch = (): boolean =>
+      deliveredWorkRepairRetainedReceiptMatchesBranch(rowPayload, plan.branch);
 
     requireState(
       exactJsonKeys(plan, ['schema', 'branch', 'repair_id', 'actor', 'timestamp', 'inspection', 'digest']) &&
@@ -17923,18 +17873,9 @@ export class HostStateStore {
 
     if (!row) return null;
 
-    const recordValue = parseStoredRecord(row.payload, 'stopped-source capture receipt');
+    const decoded = decodeStoppedSourceCaptureStoredRow(row.payload, row.digest);
 
-    assertStoppedSourceCaptureReceiptRecord(recordValue);
-    const record = recordValue;
-
-    requireState(
-      sourceCaptureRecord(record).digest === row.digest &&
-        record.request_digest === createHash('sha256').update(sourceCaptureRequestJson(record.request)).digest('hex'),
-      'stopped-source capture receipt digest differs; history remains retained and fenced',
-    );
-
-    return snapshot({ record, digest: row.digest });
+    return snapshot(decoded);
   }
 
   /** Retained stopped-source capture receipt for the exact issued action; null before capture. */
@@ -19710,21 +19651,15 @@ export class HostStateStore {
         .get(this.#workspaceId, input.identity.work_id, input.attempt, observation.action_id);
 
       if (existing) {
-        const record = parseStoredRecord(existing.payload, 'stopped-source capture receipt');
-        requireState(
-          record.schema ===
-            (input.candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1'
-              ? 'StoppedSourceCaptureReceipt/v3'
-              : presenceCandidate
-                ? 'StoppedSourceCaptureReceipt/v2'
-                : 'StoppedSourceCaptureReceipt/v1') &&
-            sourceCaptureRecord(record).digest === existing.digest &&
-            record.request_digest === requestDigest &&
-            (!presenceCandidate ||
-              (sameJson(record.request, request, sourceCaptureRequestJson) &&
-                sameJson(record.candidate_snapshot, input.candidateSnapshot, coordinationComponentJson))),
-          'stopped-source capture retry differs',
+        const record = decodeStoppedSourceCaptureRetryRecord(
+          existing.payload,
+          existing.digest,
+          requestDigest,
+          presenceCandidate,
+          request,
+          input.candidateSnapshot,
         );
+
         requireSynchronousVerification(verifyCurrent(), 'stopped Source proof must finish synchronously');
         const current = this.#read(input.identity);
         requireState(
@@ -20272,14 +20207,11 @@ export class HostStateStore {
         .get(this.#workspaceId, input.identity.work_id, input.attempt, input.actionId);
 
       if (existing) {
-        const record = parseStoredRecord(existing.payload, 'retired-source capture receipt'),
+        const record = parseRetiredSourceCaptureReceipt(existing.payload),
           current = this.#read(input.identity),
           journal = readWorkspaceMastraSqlRow(this.#database, this.#workspaceId, input.identity.work_id, input.attempt);
 
-        requireState(
-          sourceCaptureRecord(record).digest === existing.digest && record.request_digest === requestDigest,
-          'retired-source capture retry differs',
-        );
+        assertRetiredSourceCaptureRetryDigest(record, existing.digest, requestDigest);
         requireSynchronousVerification(verifyCurrent(), 'retired Source proof must finish synchronously');
 
         if (
