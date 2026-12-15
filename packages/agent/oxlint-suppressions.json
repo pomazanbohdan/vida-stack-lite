@@ -537,11 +537,8 @@
     }
   },
   "src/config/safe-repository-access.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 20
-    },
     "anti-slop/no-unknown-parameters": {
-      "count": 11
+      "count": 9
     }
   },
   "src/config/service-operation-custody.ts": {

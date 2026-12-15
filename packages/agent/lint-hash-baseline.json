@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-15 errors=2843",
+  "generatedFrom": "oxlint json 2026-12-15 errors=2821",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -476,24 +476,6 @@
     "src/config/runtime-config.ts|import(no-cycle)|dec97967c0b2": {
       "count": 1
     },
-    "src/config/safe-repository-access.ts|anti-slop(no-runtime-typeof)|20a82f3bc09b": {
-      "count": 1
-    },
-    "src/config/safe-repository-access.ts|anti-slop(no-runtime-typeof)|517ae941387b": {
-      "count": 4
-    },
-    "src/config/safe-repository-access.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 5
-    },
-    "src/config/safe-repository-access.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 1
-    },
-    "src/config/safe-repository-access.ts|anti-slop(no-runtime-typeof)|844ab13c40d4": {
-      "count": 6
-    },
-    "src/config/safe-repository-access.ts|anti-slop(no-runtime-typeof)|a2d79e83fa8b": {
-      "count": 3
-    },
     "src/config/safe-repository-access.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
       "count": 1
     },
@@ -507,7 +489,7 @@
       "count": 2
     },
     "src/config/safe-repository-access.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 4
+      "count": 2
     },
     "src/config/service-operation-custody.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 1
