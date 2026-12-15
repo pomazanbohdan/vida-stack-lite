@@ -11,7 +11,11 @@ import { isRecord as isObjectRecord } from '../contracts/forward-controller-valu
 import { validateWorkState } from '../contracts/work-state-schema.js';
 import type { StateVersion, WorkState } from '../host-state-types.js';
 import type { LifecycleArtifactReference } from '../lifecycle/lifecycle-state.js';
-import type { MastraLedgerItem, MastraSessionLedgerState } from '../orchestration/mastra-session-ledger.js';
+import type {
+  MaintenanceFenceBinding,
+  MastraLedgerItem,
+  MastraSessionLedgerState,
+} from '../orchestration/mastra-session-ledger.js';
 
 /**
  * Typed boundary for repair Work row decoding (anti-slop campaign B-E18c-retry,
@@ -79,9 +83,10 @@ import type { MastraLedgerItem, MastraSessionLedgerState } from '../orchestratio
  * migrated verbatim in the legacy order under the legacy messages (below).
  * The restore-plan row decode stays in host-state with its migrationRowValues
  * wiring; the workflow-run status gate migrated verbatim in B-E18u (below);
- * the baseline retry gate remains inline for the later part of this inventory
- * item (the baseline retry gate keeps its readRows()/admissions()
- * short-circuit positions in host-state).
+ * the baseline retry gate was deferred to B-E18v, which migrated it with the
+ * readRows()/admissions() closures passed as explicit parameters invoked at
+ * the identical short-circuit positions inside the boundary conjunction
+ * (below).
  *
  * B-E18r extension (host-state corrective recovery archive writer, B-E18k
  * inventory site 2): this module also owns the verbatim
@@ -89,6 +94,14 @@ import type { MastraLedgerItem, MastraSessionLedgerState } from '../orchestratio
  * writer - the archive row builder migrated as the first cohesive part
  * (buildCorrectiveRecoveryArchive, below); the surrounding describe
  * write-projection store wiring stays in host-state.
+ *
+ * B-E18v extension (host-state consumer migration baseline retry gate,
+ * B-E18h inventory #6 deferred row): this module also owns the verbatim
+ * five-conjunct baseline retry gate of the second transaction of
+ * #consumerMigrationState - migrated with the readRows()/admissions()
+ * closures passed as explicit parameters invoked at the identical
+ * short-circuit positions inside the boundary conjunction (below), so the
+ * evaluation order and throw surfacing are identical by construction.
  *
  * B-E18t extension (host-state corrective writer payload constructions,
  * B-E18r residual inventory): this module also owns the verbatim
@@ -932,4 +945,92 @@ export function buildCorrectiveFeedbackConsumptionPayload(
     generation,
     failed_observations: failedObservations,
   };
+}
+
+// Verbatim local copy of the host-state MigrationRows shape (B-E18v): the
+// migration table record type the legacy sameRows comparison consumed; the
+// literal keys keep the legacy index-access types exactly as the legacy
+// closure produced them under the checked project settings.
+type MigrationRows = Record<
+  'agent_host_state' | 'agent_host_mastra_session_ledger' | 'agent_host_governance',
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the migration rows keep the host-state Record shape the legacy sameRows comparison consumed, with unknown-valued row payloads by design (B-E18v byte-exact scope).
+  Record<string, unknown>[]
+>;
+
+// Verbatim local copy of the host-state migration table tuple type (B-E18v):
+// the legacy closure constant the sameRows comparison iterated.
+type MigrationTables = readonly ['agent_host_state', 'agent_host_mastra_session_ledger', 'agent_host_governance'];
+
+// Verbatim local copy of the host-state sameRecords comparison helper (B-E18v):
+// the identical ordered record comparison the legacy baseline retry gate
+// relied on. host-state keeps its helper for its remaining callers.
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim mirror of the host-state sameRecords comparison helper: the expected value stays unknown by design at this boundary exactly as the legacy closure operand was (B-E18v byte-exact scope).
+function sameRecords(actual: readonly unknown[], expected: unknown): boolean {
+  return (
+    Array.isArray(expected) &&
+    actual.length === expected.length &&
+    actual.every((row, index) => sameJson(row, expected[index]))
+  );
+}
+
+// Verbatim local copy of the host-state sameRows comparison helper (B-E18v):
+// the identical migration-tables row comparison with the same Boolean wrap;
+// the legacy closure constant tables arrives as an explicit parameter typed
+// as the legacy literal tuple (the B-E18s explicit-parameter precedent).
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim mirror of the host-state sameRows comparison helper: the expected value stays unknown by design at this boundary exactly as the legacy closure operand was (B-E18v byte-exact scope).
+function sameRows(actual: MigrationRows, expected: unknown, tables: MigrationTables): boolean {
+  return Boolean(
+    isObjectRecord(expected) &&
+    sameJson(Object.keys(actual).sort(), Object.keys(expected).sort()) &&
+    tables.every((table) => sameRecords(actual[table], expected[table])),
+  );
+}
+
+/**
+ * B-E18v verbatim migration of the baseline retry gate of the host-state
+ * consumer migration workflow-store inspection (the five-conjunct baseline
+ * retry conjunction inside the second transaction of #consumerMigrationState,
+ * B-E18h inventory #6 deferred row): the stored payload digest cross-check,
+ * the plan status literal comparison, the canonical binding comparison, the
+ * rows comparison against the recorded afterimage and the admissions
+ * comparison against the recorded admissions - in the same order under the
+ * single message 'consumer migration baseline retry differs', thrown as the
+ * same HostStateError. The legacy host-state requireState and this module's
+ * requireRepairBoundaryState are the same check (throw HostStateError when
+ * the condition is false), so the error class, message and evaluation order
+ * are unchanged. The two side-effecting closures the legacy conjunction
+ * short-circuited through - readRows() (the per-table database reads with
+ * their row decode and migration row value recording) and admissions() (the
+ * admission attempt query) - arrive as explicit function parameters and are
+ * invoked at the identical short-circuit positions inside this conjunction,
+ * so the evaluation order and throw surfacing are identical by construction:
+ * a failed earlier conjunct never calls them and a throw from either
+ * closure surfaces at the same position as the legacy conjunction. The pure
+ * operands follow the established precedents: the payload digest comparison
+ * is the verbatim sha256 cross-check the B-E18m row binding gate inlined
+ * (the legacy digestPlan closure is the same createHash sha256 hex
+ * computation), the plan record stays the unknown-valued dictionary shape
+ * the legacy conjunction read field by field, and the migration table list
+ * arrives as an explicit parameter (the B-E18s explicit-parameter precedent).
+ * The caller keeps the stored plan parse, the plan record ternary and the
+ * callback invocation at their original positions around this gate. Consumer
+ * count: one call site.
+ */
+export function assertConsumerMigrationBaselineRetry(
+  prior: { readonly payload: string; readonly digest: string },
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the parsed stored plan stays the unknown-valued record shape the legacy conjunction read field by field (B-E18v byte-exact scope).
+  plan: Readonly<Record<string, unknown>>,
+  binding: MaintenanceFenceBinding,
+  tables: MigrationTables,
+  readRows: () => MigrationRows,
+  admissions: () => unknown[],
+): void {
+  requireRepairBoundaryState(
+    createHash('sha256').update(prior.payload).digest('hex') === prior.digest &&
+      plan.status === 'baseline' &&
+      sameJson(plan.binding, binding) &&
+      sameRows(readRows(), plan.after, tables) &&
+      sameRecords(admissions(), plan.admissions),
+    'consumer migration baseline retry differs',
+  );
 }

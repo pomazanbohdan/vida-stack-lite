@@ -333,6 +333,7 @@ import {
   registerHostStateStoreInstance,
 } from './orchestration/mastra-session-ledger.js';
 import {
+  assertConsumerMigrationBaselineRetry,
   assertConsumerMigrationBeforeImageTableRows,
   assertConsumerMigrationBeforeImageTables,
   assertConsumerMigrationRowPayload,
@@ -6939,14 +6940,7 @@ export class HostStateStore {
           const parsedPlan: unknown = JSON.parse(prior.payload);
           const plan: Record<string, unknown> = isPlainRecord(parsedPlan) ? parsedPlan : {};
 
-          requireState(
-            digestPlan(prior.payload) === prior.digest &&
-              plan.status === 'baseline' &&
-              sameJson(plan.binding, receipt.fence.binding) &&
-              sameRows(readRows(), plan.after) &&
-              sameRecords(admissions(), plan.admissions),
-            'consumer migration baseline retry differs',
-          );
+          assertConsumerMigrationBaselineRetry(prior, plan, receipt.fence.binding, tables, readRows, admissions);
           const result = files();
           requireState(!result || !hasThenFunction(result), 'consumer migration callback must be synchronous');
 
