@@ -2897,3 +2897,53 @@ export function assertRecoveryReviewSignal(args: readonly string[], selector: st
 export function assertHistoricalReleaseSignal(args: readonly string[], selector: string | undefined): void {
   if (args[0] !== selector || args[1] !== 'true') throw Error('Historical release requires its exact separate signal');
 }
+
+/**
+ * Legacy bin inline dispatcher signal guards, extracted verbatim from
+ * the run special-command dispatcher in anti-slop campaign B-E20af (the
+ * B-E20ae sibling inventory): the selector 7-9 family guards for
+ * historical normalization resume, historical terminal synthesis capture
+ * and unissued owner release. The first two check the selector position,
+ * the literal true signal and their conflict options - the run-cli-options
+ * contracts for selectors 7 and 8 declare conflicts - in legacy order and
+ * reject with the legacy signal message exactly as legacy did; the
+ * unissued owner release checks the selector position and the literal true
+ * signal only, its contract declaring no conflicts. The outer dispatcher
+ * assembly (the hasRunSpecialSelector block and the dispatch) stays in
+ * bin. The selector constant and the conflict option list keep their bin
+ * ownership per the B-E20z requireOption precedent: the dispatcher reads
+ * them from the run-cli-options declarations at the legacy position and
+ * passes them as explicit parameters, following the migrated capture- and
+ * signal-guard families (B-E20ab/B-E20ad/B-E20ae). Each guard runs before
+ * its dispatch and before every tier parse (B-E7 intact).
+ *
+ * Schema decision: schemas/ carries no dispatcher argv schema, so the
+ * guards stay code-only per the campaign precedent and no mirror schema
+ * is authored.
+ */
+
+/** Legacy bin inline historical-normalization-resume dispatcher signal guard verbatim: selector position, literal true signal and conflict options in legacy order; rejects with the legacy signal message. */
+export function assertHistoricalNormalizationResumeSignal(
+  args: readonly string[],
+  selector: string | undefined,
+  conflicts: readonly string[],
+): void {
+  if (args[0] !== selector || args[1] !== 'true' || conflicts.some((option) => args.includes(option)))
+    throw Error('Historical normalization resume requires its exact separate signal');
+}
+
+/** Legacy bin inline historical-terminal-synthesis-capture dispatcher signal guard verbatim: selector position, literal true signal and conflict options in legacy order; rejects with the legacy signal message. */
+export function assertHistoricalTerminalSynthesisCaptureSignal(
+  args: readonly string[],
+  selector: string | undefined,
+  conflicts: readonly string[],
+): void {
+  if (args[0] !== selector || args[1] !== 'true' || conflicts.some((option) => args.includes(option)))
+    throw Error('Historical terminal synthesis capture requires its exact separate signal');
+}
+
+/** Legacy bin inline unissued-owner-release dispatcher signal guard verbatim: selector position and literal true signal in legacy order (the run-cli-options contract declares no conflict options); rejects with the legacy signal message. */
+export function assertUnissuedOwnerReleaseSignal(args: readonly string[], selector: string | undefined): void {
+  if (args[0] !== selector || args[1] !== 'true')
+    throw Error('Unissued owner release requires its exact separate signal');
+}

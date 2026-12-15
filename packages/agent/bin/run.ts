@@ -75,6 +75,9 @@ const {
   assertFailedPrewriterOwnerRecoverySignal: boundaryAssertFailedPrewriterOwnerRecoverySignal,
   assertRecoveryReviewSignal: boundaryAssertRecoveryReviewSignal,
   assertHistoricalReleaseSignal: boundaryAssertHistoricalReleaseSignal,
+  assertHistoricalNormalizationResumeSignal: boundaryAssertHistoricalNormalizationResumeSignal,
+  assertHistoricalTerminalSynthesisCaptureSignal: boundaryAssertHistoricalTerminalSynthesisCaptureSignal,
+  assertUnissuedOwnerReleaseSignal: boundaryAssertUnissuedOwnerReleaseSignal,
   deriveRetiredSourceConfigWorkspace: boundaryDeriveRetiredSourceConfigWorkspace,
   parseRetiredSourceCaptureRequest: boundaryParseRetiredSourceCaptureRequest,
   assertRetiredSourceObservationBinding: boundaryAssertRetiredSourceObservationBinding,
@@ -6816,24 +6819,29 @@ export async function run(args: string[] = process.argv.slice(2)) {
   }
 
   if (hasRunSpecialSelector(args, 7)) {
-    if (args[0] !== runSpecialSelectors[7] || args[1] !== 'true' || hasRunSpecialConflict(args, 7))
-      throw Error('Historical normalization resume requires its exact separate signal');
+    boundaryAssertHistoricalNormalizationResumeSignal(
+      args,
+      runSpecialSelectors[7],
+      runSpecialModeOptions[7]?.conflicts ?? [],
+    );
     const { resumeHistoricalNormalization } = await import('./historical-normalization-resume.ts');
 
     return resumeHistoricalNormalization(args.slice(2));
   }
 
   if (hasRunSpecialSelector(args, 8)) {
-    if (args[0] !== runSpecialSelectors[8] || args[1] !== 'true' || hasRunSpecialConflict(args, 8))
-      throw Error('Historical terminal synthesis capture requires its exact separate signal');
+    boundaryAssertHistoricalTerminalSynthesisCaptureSignal(
+      args,
+      runSpecialSelectors[8],
+      runSpecialModeOptions[8]?.conflicts ?? [],
+    );
     const { captureHistoricalTerminalSynthesis } = await import('./historical-terminal-synthesis-capture.ts');
 
     return captureHistoricalTerminalSynthesis(args.slice(2));
   }
 
   if (hasRunSpecialSelector(args, 9)) {
-    if (args[0] !== runSpecialSelectors[9] || args[1] !== 'true')
-      throw Error('Unissued owner release requires its exact separate signal');
+    boundaryAssertUnissuedOwnerReleaseSignal(args, runSpecialSelectors[9]);
 
     return releaseHistoricalOwner(args.slice(2), true);
   }
