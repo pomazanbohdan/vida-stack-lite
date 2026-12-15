@@ -3028,3 +3028,47 @@ export function assertReadonlyBookkeepingReleaseSignal(args: readonly string[], 
   if (args[0] !== selector || args[1] !== 'true')
     throw Error('Readonly bookkeeping release requires its exact separate signal');
 }
+
+/**
+ * Legacy bin inline dispatcher signal guards, extracted verbatim from
+ * the run special-command dispatcher in anti-slop campaign B-E20ai (the
+ * B-E20af residual inventory): the selector 16-17 family guards for
+ * terminal owner release and expired terminal assurance preparation,
+ * completing the dispatcher guard family (0-17) started in B-E20ab.
+ * Each checks the selector position, the literal true signal and the
+ * conflict options - both run-cli-options contracts declare conflicts -
+ * in legacy order and rejects with the legacy signal message exactly as
+ * legacy did. The outer dispatcher assembly (the hasRunSpecialSelector
+ * block and the dispatch) stays in bin, and hasRunSpecialConflict keeps
+ * its bin ownership for the guards that stay inline. The selector
+ * constant and the conflict option list keep their bin ownership per the
+ * B-E20z requireOption precedent: the dispatcher reads them from the
+ * run-cli-options declarations at the legacy position and passes them as
+ * explicit parameters, following the migrated signal-guard family
+ * (B-E20ab/B-E20ad/B-E20ae/B-E20af). Each guard runs before its dispatch
+ * and before every tier parse (B-E7 intact).
+ *
+ * Schema decision: schemas/ carries no dispatcher argv schema, so the
+ * guards stay code-only per the campaign precedent and no mirror schema
+ * is authored.
+ */
+
+/** Legacy bin inline terminal-owner-release dispatcher signal guard verbatim: selector position, literal true signal and conflict options in legacy order; rejects with the legacy signal message. */
+export function assertTerminalOwnerReleaseSignal(
+  args: readonly string[],
+  selector: string | undefined,
+  conflicts: readonly string[],
+): void {
+  if (args[0] !== selector || args[1] !== 'true' || conflicts.some((option) => args.includes(option)))
+    throw Error('Terminal owner release requires its exact separate signal');
+}
+
+/** Legacy bin inline expired-terminal-assurance dispatcher signal guard verbatim: selector position, literal true signal and conflict options in legacy order; rejects with the legacy signal message. */
+export function assertPrepareExpiredTerminalAssuranceSignal(
+  args: readonly string[],
+  selector: string | undefined,
+  conflicts: readonly string[],
+): void {
+  if (args[0] !== selector || args[1] !== 'true' || conflicts.some((option) => args.includes(option)))
+    throw Error('Expired terminal assurance requires its exact separate signal');
+}

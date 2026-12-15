@@ -80,6 +80,8 @@ const {
   assertUnissuedOwnerReleaseSignal: boundaryAssertUnissuedOwnerReleaseSignal,
   assertSettledResearchReleaseSignal: boundaryAssertSettledResearchReleaseSignal,
   assertReadonlyBookkeepingReleaseSignal: boundaryAssertReadonlyBookkeepingReleaseSignal,
+  assertTerminalOwnerReleaseSignal: boundaryAssertTerminalOwnerReleaseSignal,
+  assertPrepareExpiredTerminalAssuranceSignal: boundaryAssertPrepareExpiredTerminalAssuranceSignal,
   assertInterruptedSourceRetirementSignal: boundaryAssertInterruptedSourceRetirementSignal,
   assertCompletedReadonlyReleaseSignal: boundaryAssertCompletedReadonlyReleaseSignal,
   deriveRetiredSourceConfigWorkspace: boundaryDeriveRetiredSourceConfigWorkspace,
@@ -6501,10 +6503,6 @@ async function recoveryReview(args: string[]) {
 }
 
 /** @param {readonly string[]} args @param {number} selectorIndex @returns {boolean} */
-function hasRunSpecialConflict(args: readonly string[], selectorIndex: number): boolean {
-  return (runSpecialModeOptions[selectorIndex]?.conflicts ?? []).some((option) => args.includes(option));
-}
-
 /** @param {import('../src/runtime-initialization.ts').RuntimeInitializationAuthority} authority @param {string} integrationsDigest */
 function assertInitializationIntegrations(
   authority: import('../src/runtime-initialization.ts').RuntimeInitializationAuthority,
@@ -6895,15 +6893,17 @@ export async function run(args: string[] = process.argv.slice(2)) {
   }
 
   if (hasRunSpecialSelector(args, 16)) {
-    if (args[0] !== runSpecialSelectors[16] || args[1] !== 'true' || hasRunSpecialConflict(args, 16))
-      throw Error('Terminal owner release requires its exact separate signal');
+    boundaryAssertTerminalOwnerReleaseSignal(args, runSpecialSelectors[16], runSpecialModeOptions[16]?.conflicts ?? []);
 
     return releaseTerminalOwner(args.slice(2));
   }
 
   if (hasRunSpecialSelector(args, 17)) {
-    if (args[0] !== runSpecialSelectors[17] || args[1] !== 'true' || hasRunSpecialConflict(args, 17))
-      throw Error('Expired terminal assurance requires its exact separate signal');
+    boundaryAssertPrepareExpiredTerminalAssuranceSignal(
+      args,
+      runSpecialSelectors[17],
+      runSpecialModeOptions[17]?.conflicts ?? [],
+    );
 
     return prepareExpiredTerminalAssurance(args.slice(2));
   }
