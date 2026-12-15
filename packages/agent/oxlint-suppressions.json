@@ -313,7 +313,7 @@
       "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 18
+      "count": 14
     }
   },
   "bin/runtime-code-rebind.ts": {
