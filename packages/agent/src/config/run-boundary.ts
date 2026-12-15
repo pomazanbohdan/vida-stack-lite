@@ -29,6 +29,7 @@ import type {
   StateVersion,
   WorkIdentity,
 } from '../host-state.js';
+import { deriveWorkspaceId } from '../workspace-identity.js';
 import { loadRuntimeConfig, runtimeConfigDigest, type AgentRuntimeConfig } from './runtime-config.js';
 import type { SafeRepositoryAccess } from './safe-repository-access.js';
 
@@ -2351,6 +2352,47 @@ export function assertRetiredSourceCaptureArgs(args: readonly string[]): void {
     args[4] !== '--request'
   )
     throw Error('Retired-source capture requires exact root, current owner handle and request');
+}
+
+/**
+ * Legacy bin inline retired-source runtime config and workspace
+ * derivations, extracted from the captureRetiredSource assembly in
+ * anti-slop campaign B-E20aa (the B-E20z residual inventory): the
+ * runtime config load from the canonical root and the workspace id
+ * derivation from the loaded config repository identity and the root,
+ * in legacy evaluation order. The helper keeps its byte-exact
+ * behavior: the config load reuses the module loadRuntimeConfig single
+ * owner (byte-identical to the legacy bin dynamic import, B-E20s) and
+ * the workspace derivation reuses the workspace-identity
+ * deriveWorkspaceId single owner (byte-identical to the legacy bin
+ * dynamic import; that owner serves every other consumer and is not
+ * deleted), so a config failure still precedes any workspace failure.
+ * The requireOption value cluster and the requestPath resolution stay
+ * in bin/run.ts per the B-E20z requireOption branch, and the request
+ * parse, the native-turn read and the database wiring stay in bin as
+ * well (the B-E20aa residual inventory). The bin consumer destructures
+ * the pair at the legacy chain position, after the argv guard and the
+ * root/operator-handle extraction and before the request-path
+ * resolution (B-E7 intact).
+ *
+ * Schema decision: schemas/ carries no config or workspace derivation
+ * shape schema, so the derivation stays code-only per the
+ * B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no
+ * mirror schema is authored.
+ */
+
+/** The legacy bin runtime-config and workspace derivations the capture assembly consumes: the loaded config and the derived workspace id. */
+export type RetiredSourceConfigWorkspace = {
+  readonly config: AgentRuntimeConfig;
+  readonly workspaceId: string;
+};
+
+/** Legacy bin inline retired-source config/workspace derivations verbatim: the runtime config load from the root, then the workspace id derivation from the config repository identity and the root, in legacy order. */
+export function deriveRetiredSourceConfigWorkspace(root: string): RetiredSourceConfigWorkspace {
+  const config = loadRuntimeConfig(root);
+  const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
+
+  return { config, workspaceId };
 }
 
 /**

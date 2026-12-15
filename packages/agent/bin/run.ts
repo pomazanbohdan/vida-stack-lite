@@ -66,6 +66,7 @@ const {
   isPreparedRelativePath: boundaryIsPreparedRelativePath,
   isPreparedDigest: boundaryIsPreparedDigest,
   assertRetiredSourceCaptureArgs: boundaryAssertRetiredSourceCaptureArgs,
+  deriveRetiredSourceConfigWorkspace: boundaryDeriveRetiredSourceConfigWorkspace,
   assertRetiredSourceRequestBinding: boundaryAssertRetiredSourceRequestBinding,
   assertRetiredSourceObservationBinding: boundaryAssertRetiredSourceObservationBinding,
   isRetiredSourceChange: boundaryIsRetiredSourceChange,
@@ -4663,18 +4664,15 @@ function readRetiredSourceNativeTurn(root: string, reference: unknown, expected:
 /** @param {string[]} args */
 async function captureRetiredSource(args: string[]) {
   const { realpathSync } = await import('node:fs');
-  const { loadRuntimeConfig } = await import('../src/config/runtime-config.ts');
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
   const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts');
   const { parseSessionBridgeObservation } = await import('../src/orchestration/mastra-session-bridge-contract.ts');
-  const { deriveWorkspaceId } = await import('../src/workspace-identity.ts');
 
   boundaryAssertRetiredSourceCaptureArgs(args);
 
   const root = realpathSync(requireOption(args[1], '--project-root')),
     operatorHandle = requireOption(args[3], '--native-session-handle'),
-    config = loadRuntimeConfig(root),
-    workspaceId = deriveWorkspaceId(config.repository.repository_id, root),
+    { config, workspaceId } = boundaryDeriveRetiredSourceConfigWorkspace(root),
     requestPath = path.resolve(root, requireOption(args[5], '--request'));
 
   const requestBytes = readRetiredSourceRequestBytes(root, requestPath);
