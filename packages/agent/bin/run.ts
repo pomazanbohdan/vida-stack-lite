@@ -49,7 +49,6 @@ const { canonicalJson, canonicalJsonDigest, structuredJsonValue } =
 const {
   parseRunJsonUnknown,
   runRecordField,
-  collectRetiredSourceThreadOutput,
   bindRetiredSourceIssueRecord: boundaryBindRetiredSourceIssueRecord,
   isActiveRuntimeSelectorRecord: boundaryIsActiveRuntimeSelectorRecord,
   requireActiveRuntimeSelectorRecord: boundaryRequireActiveRuntimeSelectorRecord,
@@ -71,12 +70,10 @@ const {
   isRetiredSourceChange: boundaryIsRetiredSourceChange,
   isInterruptedSourceRetirementModeInput: boundaryIsInterruptedSourceRetirementModeInput,
   assertInterruptedSourceRetirementInput: boundaryAssertInterruptedSourceRetirementInput,
-  parseRetiredSourceNativeTurnPayload: boundaryParseRetiredSourceNativeTurnPayload,
+  readRetiredSourceNativeTurnIntake: boundaryReadRetiredSourceNativeTurnIntake,
   resolveRetiredSourceNativeTurnEvidence: boundaryResolveRetiredSourceNativeTurnEvidence,
-  readRetiredSourceCommand: boundaryReadRetiredSourceCommand,
   readRetiredSourceFileChange: boundaryReadRetiredSourceFileChange,
   retiredSourceEffects,
-  readRetiredSourceNativeEvidenceBytes,
   readRetiredSourceRequestBytes,
   verifyRetiredSourceCandidateEntries,
   verifyRetiredSourceCurrent: boundaryVerifyRetiredSourceCurrent,
@@ -4624,33 +4621,18 @@ async function recoverUnpreparedWork(args: string[]) {
  * @returns {{artifact_sha256: string, nativeReadResult: import('../src/host-state.ts').RetiredSourceNativeReadResult, observed_commands: import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence['observed_commands'], file_changes: unknown[], retained_patches: {path: string, sha256: string}[], issue: import('../src/host-state.ts').RetiredSourceNativeReadResult['issue']}}
  */
 function readRetiredSourceNativeTurn(root: string, reference: unknown, expected: RetiredSourceExpected) {
-  if (typeof reference !== 'string' || !reference.startsWith('.tmp/') || path.isAbsolute(reference))
-    throw Error('Retired-source native evidence must reference a retained .tmp read');
-
-  const bytes = readRetiredSourceNativeEvidenceBytes(root, reference);
-
-  /** @type {unknown} */
-  const parsedArtifact: unknown = JSON.parse(bytes.toString('utf8'));
-
-  if (!isRecord(parsedArtifact)) throw Error('Retired-source native evidence must be an object');
-
-  const { threadId, threadStatus, turnId, turnStatus, items } = boundaryParseRetiredSourceNativeTurnPayload(
-    parsedArtifact,
-    expected,
-  );
-  /** @type {unknown[]} */
-
-  const issued: unknown[] = [];
-  /** @type {unknown[]} */
-  const waves: unknown[] = [];
-  /** @param {unknown} value @param {number} [depth] @returns {void} */
-  const collect = (value: unknown, depth: number = 0) => collectRetiredSourceThreadOutput(value, depth, issued, waves);
-  /** @type {Set<string>} */
-
-  const commandIds: Set<string> = new Set(),
-    commands = items
-      .filter((item) => item.type === 'commandExecution')
-      .map((item) => boundaryReadRetiredSourceCommand(item, commandIds, collect));
+  const {
+    reference: artifactReference,
+    bytes,
+    threadId,
+    threadStatus,
+    turnId,
+    turnStatus,
+    items,
+    commands,
+    issued,
+    waves,
+  } = boundaryReadRetiredSourceNativeTurnIntake(root, reference, expected);
 
   const { matched, issuedWave } = boundaryResolveRetiredSourceNativeTurnEvidence(commands, issued, waves, expected);
 
@@ -4663,7 +4645,7 @@ function readRetiredSourceNativeTurn(root: string, reference: unknown, expected:
   const sourceEffects = retiredSourceEffects(root, items, expected.sourcePaths);
 
   return assembleRetiredSourceNativeTurnResult(
-    reference,
+    artifactReference,
     bytes,
     threadId,
     threadStatus,

@@ -1452,7 +1452,7 @@ function assertRetiredSourceTurnBinding(
 }
 
 /** Legacy parseRetiredSourceNativeTurnPayload verbatim: the shape gate, the single-turn extraction, the item map through the B-E20d boundary predicate and the binding assertion, in legacy order. */
-export function parseRetiredSourceNativeTurnPayload(
+function parseRetiredSourceNativeTurnPayload(
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the artifact arrives unvalidated from caller data; the shape gate validates before the payload fields are read.
   artifactValue: unknown,
   expected: RetiredSourceExpected,
@@ -1481,7 +1481,7 @@ export function parseRetiredSourceNativeTurnPayload(
 }
 
 /** Legacy collectRetiredSourceThreadOutput verbatim: the depth bound, null gate, string, array and record walk in legacy order; the issued-action and wave collectors feed the caller's accumulators. */
-export function collectRetiredSourceThreadOutput(
+function collectRetiredSourceThreadOutput(
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the walk value arrives unvalidated from caller data; the depth, null, string, array and record gates validate before each branch.
   value: unknown,
   depth: number,
@@ -1560,7 +1560,7 @@ function collectRetiredSourceOutputRecord(
 const retiredSourceDigest = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
 /** Legacy readRetiredSourceCommand verbatim: the inventory gate, the output read, the conditional collect and the safety assertion, in legacy order. */
-export function readRetiredSourceCommand(
+function readRetiredSourceCommand(
   item: RetiredSourceItem,
   commandIds: Set<string>,
   collect: (value: unknown, depth?: number) => void,
@@ -2133,7 +2133,7 @@ export function retiredSourceEffects(root: string, items: RetiredSourceItem[], s
  */
 
 /** Legacy bin inline evidence-file identity guards and read, extracted verbatim in anti-slop campaign B-E20o: the reference path resolution, the escape/realpath/isFile/symlink/nlink pre-read guards, the pre-read size bound, the evidence-byte read and the post-read re-stat dev/ino/size comparison, in legacy stat-call order; returns the verified evidence bytes. */
-export function readRetiredSourceNativeEvidenceBytes(root: string, reference: string): Buffer {
+function readRetiredSourceNativeEvidenceBytes(root: string, reference: string): Buffer {
   const file = path.resolve(root, reference),
     relative = path.relative(root, file),
     before = lstatSync(file);
@@ -2520,4 +2520,82 @@ export function assembleRetiredSourceNativeTurnResult(
     retained_patches: sourceEffects.retained,
     issue,
   };
+}
+
+/**
+ * Legacy bin inline evidence-intake cluster, extracted verbatim from the
+ * readRetiredSourceNativeTurn assembly in anti-slop campaign B-E20x (the
+ * B-E20w residual inventory): the reference-shape guard, the evidence-byte
+ * read call through the B-E20o readRetiredSourceNativeEvidenceBytes reader,
+ * the JSON.parse and isRecord gates, the payload parse through the B-E20e
+ * parseRetiredSourceNativeTurnPayload parser, the issued and wave
+ * accumulators with the collect closure glue through the B-E20g
+ * collectRetiredSourceThreadOutput collector, and the commandIds set with
+ * the command map through the B-E20g readRetiredSourceCommand reader, in
+ * legacy order. The cluster keeps its byte-exact accept/reject behavior:
+ * the shape guard rejects with 'Retired-source native evidence must
+ * reference a retained .tmp read' and the record gate with 'Retired-source
+ * native evidence must be an object'. Every external dependency reuses the
+ * module single owners (the evidence-byte reader, the isRecord binding, the
+ * payload parser, the thread-output collector and the command reader are
+ * byte-identical to the legacy bin dynamic-import bindings); no new symbol
+ * enters the module. The wave resolve call, the issue bind call, the
+ * file-change map, the effects call and the result assembly stay in
+ * bin/run.ts, so the bin consumer does not reduce to pure delegation (the
+ * B-E20x residual inventory).
+ *
+ * Schema decision: schemas/ carries no retired-source evidence-intake shape
+ * schema, so the cluster stays code-only per the B-E9/B-E4g/B-E11/B-E12/
+ * B-E13/B-E14/B-E19/B-E20d precedent and no mirror schema is authored.
+ */
+
+/** The legacy bin readRetiredSourceNativeTurn evidence-intake result verbatim: the validated artifact reference and the evidence bytes, the bound thread and turn identities with their statuses, the gated payload items, the read command inventory and the issued and wave accumulators fed by the command outputs. */
+export type RetiredSourceNativeTurnIntake = {
+  readonly reference: string;
+  readonly bytes: Buffer;
+  readonly threadId: string;
+  readonly threadStatus: string;
+  readonly turnId: string;
+  readonly turnStatus: 'interrupted';
+  readonly items: RetiredSourceItem[];
+  readonly commands: RetiredSourceCaptureTerminalEvidence['observed_commands'][number][];
+  readonly issued: unknown[];
+  readonly waves: unknown[];
+};
+
+/** Legacy bin readRetiredSourceNativeTurn evidence-intake cluster verbatim: the reference-shape guard, the evidence-byte read, the JSON.parse and isRecord gates, the payload parse, the issued and wave accumulators with the collect closure glue and the command map, in legacy order. */
+export function readRetiredSourceNativeTurnIntake(
+  root: string,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the reference arrives unvalidated from caller data; the shape guard validates before the evidence-byte read.
+  reference: unknown,
+  expected: RetiredSourceExpected,
+): RetiredSourceNativeTurnIntake {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy reference shape gate for the unparsed evidence reference.
+  if (typeof reference !== 'string' || !reference.startsWith('.tmp/') || path.isAbsolute(reference))
+    throw Error('Retired-source native evidence must reference a retained .tmp read');
+
+  const bytes = readRetiredSourceNativeEvidenceBytes(root, reference);
+
+  const parsedArtifact: unknown = JSON.parse(bytes.toString('utf8'));
+
+  if (!isRecord(parsedArtifact)) throw Error('Retired-source native evidence must be an object');
+
+  const { threadId, threadStatus, turnId, turnStatus, items } = parseRetiredSourceNativeTurnPayload(
+    parsedArtifact,
+    expected,
+  );
+
+  const issued: unknown[] = [],
+    waves: unknown[] = [];
+
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the command-output value arrives unvalidated from the item walk; the depth bound and the collector gates validate before each branch.
+  const collect = (value: unknown, depth: number = 0): void =>
+    collectRetiredSourceThreadOutput(value, depth, issued, waves);
+
+  const commandIds: Set<string> = new Set(),
+    commands = items
+      .filter((item) => item.type === 'commandExecution')
+      .map((item) => readRetiredSourceCommand(item, commandIds, collect));
+
+  return { reference, bytes, threadId, threadStatus, turnId, turnStatus, items, commands, issued, waves };
 }
