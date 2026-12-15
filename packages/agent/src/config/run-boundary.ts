@@ -10,6 +10,7 @@
  * entrypoint without a help fast path and imports this module statically.
  */
 import { createHash } from 'node:crypto';
+import path from 'node:path';
 import {
   assertCanonicalJsonValue,
   isPlainRecord,
@@ -1538,8 +1539,9 @@ function collectRetiredSourceOutputRecord(
  * isRecord binding (byte-identical to the legacy bin run-request-fields
  * isRecord). The assembly readRetiredSourceNativeTurn stays in bin/run.ts
  * for this campaign: after this migration it still drags the wave matcher,
- * the file-change reader, the effects builder and the artifact digest, so it
- * does not reduce to pure delegation (B-E20g residual inventory).
+ * the effects builder and the artifact digest, so it does not reduce to
+ * pure delegation (B-E20g residual inventory; the file-change reader pair
+ * migrated separately in B-E20i).
  *
  * Schema decision: schemas/ carries no retired-source command or
  * command-output shape schema, so the guards stay code-only per the
@@ -1626,4 +1628,68 @@ function assertRetiredSourceCommandOutputIsSafe(truncated: boolean, command: str
       ))
   )
     throw Error('Retired-source truncated command output could hide an effect');
+}
+
+/**
+ * Legacy retired-source declared-edit and file-change reader pair, migrated
+ * from bin/run.ts in anti-slop campaign B-E20i (the B-E20g residual
+ * inventory): the declared edit-path reconciler reached by the bin command
+ * effects builder and the file-change evidence reader reached by the bin
+ * assembly readRetiredSourceNativeTurn, both through the dynamic-import
+ * binding. The pair keeps its legacy check order and byte-exact
+ * accept/reject behavior: the reconciler rejects with 'Retired-source
+ * document edit result is unresolved' and 'Retired-source document edit
+ * paths differ from the recorded command', and the reader rejects with
+ * 'Retired-source file-change event is unresolved' and 'Retired-source
+ * file-change evidence is incomplete'. The JSON gate reuses the module
+ * parseRunJsonUnknown binding, the record gate the module isRecord binding
+ * and the array gate the module isStringArray binding (byte-identical to the
+ * legacy bin run-request-fields helpers); the change guard reuses the module
+ * isRetiredSourceChange predicate and the relative-path normalization the
+ * node:path bindings. The assembly readRetiredSourceNativeTurn stays in
+ * bin/run.ts for this campaign: it still drags the wave matcher, the effects
+ * builder and the artifact digest, so it does not reduce to pure delegation
+ * (B-E20g residual inventory, updated by B-E20i).
+ *
+ * Schema decision: schemas/ carries no retired-source file-change or edit
+ * report shape schema, so the guards stay code-only per the
+ * B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d/B-E20e precedent and no
+ * mirror schema is authored.
+ */
+
+/** Legacy bin retiredSourceDeclaredEditPaths verbatim: the declared-path extraction, the output-record gate, the JSON parse with the unresolved rejection and the updated-paths reconciliation, in legacy order. */
+export function retiredSourceDeclaredEditPaths(event: RetiredSourceItem, command: string): string[] {
+  const declared = [...command.matchAll(/\bedit\(['"]((?:packages\/agent|docs)\/[A-Za-z0-9_./-]+)['"]/g)].flatMap(
+    (match) => (match[1] ? [match[1]] : []),
+  );
+
+  const output = isRecord(event.output) && typeof event.output.text === 'string' ? event.output.text : '';
+  let report;
+
+  try {
+    report = parseRunJsonUnknown(output);
+  } catch {
+    throw Error('Retired-source document edit result is unresolved');
+  }
+
+  if (!isRecord(report) || !isStringArray(report.updated) || report.updated.some((value) => !declared.includes(value)))
+    throw Error('Retired-source document edit paths differ from the recorded command');
+
+  return report.updated;
+}
+
+/** Legacy bin readRetiredSourceFileChange verbatim: the completion gate, the change guard and the per-change completeness gate with the relative-path normalization, in legacy order. */
+export function readRetiredSourceFileChange(root: string, item: RetiredSourceItem): { ref: string; paths: string[] } {
+  if (item.status !== 'completed' || !Array.isArray(item.changes) || !item.changes.every(isRetiredSourceChange))
+    throw Error('Retired-source file-change event is unresolved');
+
+  return {
+    ref: item.id,
+    paths: item.changes.map((change) => {
+      if (!isRetiredSourceChange(change) || change.diff.truncated !== false)
+        throw Error('Retired-source file-change evidence is incomplete');
+
+      return path.relative(root, path.resolve(change.path)).replaceAll('\\', '/');
+    }),
+  };
 }

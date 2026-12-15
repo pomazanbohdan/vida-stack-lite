@@ -73,6 +73,8 @@ const {
   assertInterruptedSourceRetirementInput: boundaryAssertInterruptedSourceRetirementInput,
   parseRetiredSourceNativeTurnPayload: boundaryParseRetiredSourceNativeTurnPayload,
   readRetiredSourceCommand: boundaryReadRetiredSourceCommand,
+  retiredSourceDeclaredEditPaths: boundaryRetiredSourceDeclaredEditPaths,
+  readRetiredSourceFileChange: boundaryReadRetiredSourceFileChange,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -4768,7 +4770,7 @@ function addRetiredSourceCommandEffects(
   if (!hasRetiredSourceWriteSyntax(command)) return;
   const paths = extractRetiredSourceWritePaths(command);
 
-  if (hasRetiredSourceEditHelper(command)) paths.push(...retiredSourceDeclaredEditPaths(event, command));
+  if (hasRetiredSourceEditHelper(command)) paths.push(...boundaryRetiredSourceDeclaredEditPaths(event, command));
 
   if (!paths.length && /(?:packages\/agent|docs)\//.test(command))
     throw Error('Retired-source command mutation paths are unresolved: ' + event.id);
@@ -4817,43 +4819,6 @@ function hasRetiredSourceEditHelper(command: string): boolean {
   return (
     /def edit\(file,transform\):/.test(command) && /p=root\/file/.test(command) && /p\.write_bytes\(/.test(command)
   );
-}
-
-/** @param {RetiredSourceItem} event @param {string} command @returns {string[]} */
-function retiredSourceDeclaredEditPaths(event: RetiredSourceItem, command: string): string[] {
-  const declared = [...command.matchAll(/\bedit\(['"]((?:packages\/agent|docs)\/[A-Za-z0-9_./-]+)['"]/g)].flatMap(
-    (match) => (match[1] ? [match[1]] : []),
-  );
-
-  const output = isRecord(event.output) && typeof event.output.text === 'string' ? event.output.text : '';
-  let report;
-
-  try {
-    report = parseRunJsonUnknown(output);
-  } catch {
-    throw Error('Retired-source document edit result is unresolved');
-  }
-
-  if (!isRecord(report) || !isStringArray(report.updated) || report.updated.some((value) => !declared.includes(value)))
-    throw Error('Retired-source document edit paths differ from the recorded command');
-
-  return report.updated;
-}
-
-/** @param {string} root @param {RetiredSourceItem} item @returns {{ref: string, paths: string[]}} */
-function readRetiredSourceFileChange(root: string, item: RetiredSourceItem) {
-  if (item.status !== 'completed' || !Array.isArray(item.changes) || !item.changes.every(boundaryIsRetiredSourceChange))
-    throw Error('Retired-source file-change event is unresolved');
-
-  return {
-    ref: item.id,
-    paths: item.changes.map((change) => {
-      if (!boundaryIsRetiredSourceChange(change) || change.diff.truncated !== false)
-        throw Error('Retired-source file-change evidence is incomplete');
-
-      return path.relative(root, path.resolve(change.path)).replaceAll('\\', '/');
-    }),
-  };
 }
 
 /**
@@ -4956,7 +4921,7 @@ function readRetiredSourceNativeTurn(root: string, reference: unknown, expected:
 
   const fileChanges = items
     .filter((item) => item.type === 'fileChange')
-    .map((item) => readRetiredSourceFileChange(root, item));
+    .map((item) => boundaryReadRetiredSourceFileChange(root, item));
 
   const issue = {
     action_id: action.action_id,
