@@ -2725,3 +2725,42 @@ export function assembleRetiredSourceCaptureOperationWithEvidence(
     attributions: nativeReadResult.source_effects,
   };
 }
+
+/**
+ * Legacy bin inline dispatcher capture-signal guards, extracted verbatim from
+ * the run special-command dispatcher in anti-slop campaign B-E20ab (the
+ * B-E20z residual inventory): the retired-source and stopped-source capture
+ * selector guards, each checking the selector position, the literal true
+ * signal and the conflict options in legacy order and rejecting with the
+ * legacy capture-signal message exactly as legacy did. The outer dispatcher
+ * assembly (the hasRunSpecialSelector block and the capture dispatch) stays
+ * in bin. The selector constant and the conflict option list keep their bin
+ * ownership per the B-E20z requireOption precedent: the dispatcher reads them
+ * from the run-cli-options declarations at the legacy position and passes
+ * them as explicit parameters, following the migrated binding guards
+ * assertRetiredSourceRequestBinding (B-E20t). Each guard runs before the
+ * capture dispatch and before every tier parse (B-E7 intact).
+ *
+ * Schema decision: schemas/ carries no dispatcher argv schema, so the guards
+ * stay code-only per the campaign precedent and no mirror schema is authored.
+ */
+
+/** Legacy bin inline retired-source capture dispatcher signal guard verbatim: selector position, literal true signal and conflict options in legacy order; rejects with the legacy capture-signal message. */
+export function assertRetiredSourceCaptureSignal(
+  args: readonly string[],
+  selector: string | undefined,
+  conflicts: readonly string[],
+): void {
+  if (args[0] !== selector || args[1] !== 'true' || conflicts.some((option) => args.includes(option)))
+    throw Error('Retired-source capture requires its exact separate capture signal');
+}
+
+/** Legacy bin inline stopped-source capture dispatcher signal guard verbatim: selector position, literal true signal and conflict options in legacy order; rejects with the legacy capture-signal message. */
+export function assertStoppedSourceCaptureSignal(
+  args: readonly string[],
+  selector: string | undefined,
+  conflicts: readonly string[],
+): void {
+  if (args[0] !== selector || args[1] !== 'true' || conflicts.some((option) => args.includes(option)))
+    throw Error('Stopped-source capture requires exact separate capture signal');
+}

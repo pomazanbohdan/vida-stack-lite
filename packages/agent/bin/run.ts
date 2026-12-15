@@ -66,6 +66,8 @@ const {
   isPreparedRelativePath: boundaryIsPreparedRelativePath,
   isPreparedDigest: boundaryIsPreparedDigest,
   assertRetiredSourceCaptureArgs: boundaryAssertRetiredSourceCaptureArgs,
+  assertRetiredSourceCaptureSignal: boundaryAssertRetiredSourceCaptureSignal,
+  assertStoppedSourceCaptureSignal: boundaryAssertStoppedSourceCaptureSignal,
   deriveRetiredSourceConfigWorkspace: boundaryDeriveRetiredSourceConfigWorkspace,
   assertRetiredSourceRequestBinding: boundaryAssertRetiredSourceRequestBinding,
   assertRetiredSourceObservationBinding: boundaryAssertRetiredSourceObservationBinding,
@@ -6882,15 +6884,13 @@ export async function run(args: string[] = process.argv.slice(2)) {
   }
 
   if (hasRunSpecialSelector(args, 14)) {
-    if (args[0] !== runSpecialSelectors[14] || args[1] !== 'true' || hasRunSpecialConflict(args, 14))
-      throw Error('Retired-source capture requires its exact separate capture signal');
+    boundaryAssertRetiredSourceCaptureSignal(args, runSpecialSelectors[14], runSpecialModeOptions[14]?.conflicts ?? []);
 
     return captureRetiredSource(args.slice(2));
   }
 
   if (hasRunSpecialSelector(args, 15)) {
-    if (args[0] !== runSpecialSelectors[15] || args[1] !== 'true' || hasRunSpecialConflict(args, 15))
-      throw Error('Stopped-source capture requires exact separate capture signal');
+    boundaryAssertStoppedSourceCaptureSignal(args, runSpecialSelectors[15], runSpecialModeOptions[15]?.conflicts ?? []);
 
     return captureStoppedSource(args.slice(2));
   }
