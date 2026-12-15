@@ -48,16 +48,18 @@ import { createHash } from 'node:crypto';
  *   intake path/bytes check (host-state, 'initial Source continuation
  *   retained intake path or bytes changed'); reference-only for this
  *   campaign family, not migrated by this lane.
- * - Site D (first cohesive part migrated here, B-E18aa): the
+ * - Site D (migrated here across B-E18aa and B-E18ab): the
  *   configured-frontier repair original intake gates of host-state
  *   #configuredFrontierRepairBinding - the length===1 uniqueness gate
  *   ('configured-frontier repair requires the original accepted intake')
  *   and the size/sha256 bytes gate ('configured-frontier repair original
- *   intake bytes differ') moved verbatim. The caller keeps the artifact
- *   reference filter, the reference selection and the readBytes call, and
- *   the parsed-intake silent-null derivation, the assertIntakeItem helper,
- *   the twelve-conjunction main gate and the selection construction stay
- *   inline for the later lane. Consumer count: one call site per gate.
+ *   intake bytes differ', B-E18aa), plus the assertIntakeItem assertion
+ *   helper's type gate ('configured-frontier repair original task or
+ *   attribution differs', B-E18ab), moved verbatim. The caller keeps the
+ *   artifact reference filter, the reference selection and the readBytes
+ *   call, and the parsed-intake silent-null derivation, the
+ *   twelve-conjunction main gate and the selection construction stay
+ *   inline per the assignments. Consumer count: one call site per gate.
  *
  * Single-owner decision: this module owns the intake inspection gates
  * migrated verbatim from host-state; the remaining intake sites keep their
@@ -202,9 +204,8 @@ export function assertConfiguredFrontierRepairOriginalIntakeAccepted(intakes: re
  * same HostStateError. The caller keeps the artifact reference filter, the
  * reference selection and the readBytes call at their original positions
  * before this gate; the parsed-intake silent-null derivation, the
- * assertIntakeItem helper, the twelve-conjunction main gate and the
- * selection construction stay caller-side per the assignment. Consumer
- * count: one call site.
+ * twelve-conjunction main gate and the selection construction stay
+ * caller-side per the assignments. Consumer count: one call site.
  */
 export function assertConfiguredFrontierRepairOriginalIntakeBytesUnchanged(
   bytes: Buffer,
@@ -214,4 +215,44 @@ export function assertConfiguredFrontierRepairOriginalIntakeBytesUnchanged(
     bytes.length <= 32768 && createHash('sha256').update(bytes).digest('hex') === expectedSha256,
     'configured-frontier repair original intake bytes differ',
   );
+}
+
+/**
+ * B-E18ab verbatim migration of site D of the B-E18x intake inventory: the
+ * configured-frontier repair original intake item type gate of host-state
+ * #configuredFrontierRepairBinding. The assertIntakeItem assertion helper
+ * moved verbatim: its requireState check - the record-shape gate plus the
+ * seven field type checks (the schema, id, canonical_kind, intent and
+ * project_id string fields, and the risk_flags and labels arrays of
+ * strings) - stays in legacy order under the legacy message
+ * 'configured-frontier repair original task or attribution differs', thrown
+ * as the same HostStateError, with the same assertion type predicate the
+ * legacy helper carried. The caller keeps the parsed-intake silent-null
+ * derivation, the twelve-conjunction main gate and the selection
+ * construction inline per the assignment. Consumer count: one call site.
+ */
+export function assertConfiguredFrontierRepairOriginalIntakeItem(value: unknown): asserts value is {
+  schema: string;
+  id: string;
+  canonical_kind: WorkItemSelection['kind'];
+  intent: WorkItemSelection['intent'];
+  project_id: string;
+  risk_flags: string[];
+  labels: string[];
+} {
+  // oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-unknown-parameters -- verbatim typeof conjuncts migrated byte-exact from the legacy assertIntakeItem helper (B-E18ab): the same typeof conditions in the same positions as the legacy conjunction.
+  requireIntakeBoundaryState(
+    isPlainRecord(value) &&
+      typeof value.schema === 'string' &&
+      typeof value.id === 'string' &&
+      typeof value.canonical_kind === 'string' &&
+      typeof value.intent === 'string' &&
+      typeof value.project_id === 'string' &&
+      Array.isArray(value.risk_flags) &&
+      value.risk_flags.every((flag: unknown) => typeof flag === 'string') &&
+      Array.isArray(value.labels) &&
+      value.labels.every((label: unknown) => typeof label === 'string'),
+    'configured-frontier repair original task or attribution differs',
+  );
+  // oxlint-enable anti-slop/no-runtime-typeof, anti-slop/no-unknown-parameters
 }

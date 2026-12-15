@@ -365,6 +365,7 @@ import { assertGovernanceInspectionRow } from './config/governance-payload-bound
 import {
   assertConfiguredFrontierRepairOriginalIntakeAccepted,
   assertConfiguredFrontierRepairOriginalIntakeBytesUnchanged,
+  assertConfiguredFrontierRepairOriginalIntakeItem,
   assertSessionProducerOriginalIntakeUnchanged,
   assertSessionProducerSelectionMatchesOriginalAdmittedItem,
   assertUnpreparedRecoveryOriginalIntake,
@@ -15382,30 +15383,6 @@ export class HostStateStore {
 
     assertConfiguredFrontierRepairOriginalIntakeBytesUnchanged(bytes, reference.sha256);
 
-    const assertIntakeItem: (value: unknown) => asserts value is {
-      schema: string;
-      id: string;
-      canonical_kind: WorkItemSelection['kind'];
-      intent: WorkItemSelection['intent'];
-      project_id: string;
-      risk_flags: string[];
-      labels: string[];
-    } = (value) => {
-      requireState(
-        isPlainRecord(value) &&
-          typeof value.schema === 'string' &&
-          typeof value.id === 'string' &&
-          typeof value.canonical_kind === 'string' &&
-          typeof value.intent === 'string' &&
-          typeof value.project_id === 'string' &&
-          Array.isArray(value.risk_flags) &&
-          value.risk_flags.every((flag: unknown) => typeof flag === 'string') &&
-          Array.isArray(value.labels) &&
-          value.labels.every((label: unknown) => typeof label === 'string'),
-        'configured-frontier repair original task or attribution differs',
-      );
-    };
-
     const intakeValue: unknown = JSON.parse(bytes.toString('utf8'));
     const intake: Readonly<Record<string, unknown>> | null = isPlainRecord(intakeValue) ? intakeValue : null;
     const itemValue: unknown = intake?.work_item;
@@ -15425,7 +15402,7 @@ export class HostStateStore {
         Array.isArray(itemValue.labels),
       'configured-frontier repair original task or attribution differs',
     );
-    assertIntakeItem(itemValue);
+    assertConfiguredFrontierRepairOriginalIntakeItem(itemValue);
     const item = itemValue;
 
     const selection: WorkItemSelection = {
