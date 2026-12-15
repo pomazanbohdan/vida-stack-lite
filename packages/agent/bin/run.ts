@@ -2462,7 +2462,7 @@ export function isResearchSourceReference(value: unknown): value is { source_id:
   return isRecord(value) && isStringValue(value.source_id);
 }
 
-type RenewalScope = Record<string, unknown> & {
+type RenewalScope = Record<string, CanonicalJsonValue> & {
   work_id: string;
   scope_id: string;
   source_revision: string;
