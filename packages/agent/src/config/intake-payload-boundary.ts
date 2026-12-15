@@ -1,5 +1,5 @@
-// oxlint-disable-next-line import/no-cycle -- HostStateError is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
-import { HostStateError } from '../orchestration/mastra-session-ledger.js';
+// oxlint-disable-next-line import/no-cycle -- HostStateError and hashPattern are defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
+import { HostStateError, hashPattern } from '../orchestration/mastra-session-ledger.js';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-core.js';
 import { selectWorkflow, type AgentRuntimeConfig, type WorkItemSelection } from './runtime-config.js';
 import type { LifecycleState } from '../lifecycle/lifecycle-state.js';
@@ -45,10 +45,20 @@ import { createHash } from 'node:crypto';
  *   (parsedIntake, admittedItemValue, admittedItem) stays caller-side per
  *   the assignment; the second gate receives the derived admitted item as
  *   an explicit parameter. Consumer count: one call site per gate.
- * - Site C (reference-only): the initial Source continuation retained
- *   intake path/bytes check (host-state, 'initial Source continuation
- *   retained intake path or bytes changed'); reference-only for this
- *   campaign family, not migrated by this lane.
+ * - Site C (migrated here, B-E18ag): the initial Source continuation
+ *   retained intake gate of host-state #continueInitialSource. The
+ *   four-conjunction requireState - the single filtered intake reference
+ *   count, the canonical-encoding comparison of the verified intake
+ *   reference against the filtered reference, the verified intake sha256
+ *   against the filtered reference sha256 and the hash pattern test - moved
+ *   verbatim in legacy order under the legacy message 'initial Source
+ *   continuation retained intake path or bytes changed'. The caller keeps
+ *   the artifact reference filter query at its original position before
+ *   this gate; the filtered intake reference array and the compared
+ *   verified intake reference/sha256 scalars are passed in as explicit
+ *   parameters. The B-E18x inventory marks this site reference-only: it
+ *   reads no intake bytes and performs no parse. Consumer count: one call
+ *   site.
  * - Site D (migrated here across B-E18aa, B-E18ab, B-E18ac, B-E18ad,
  *   B-E18ae and B-E18af): the configured-frontier repair original intake gates and
  *   derivation of host-state #configuredFrontierRepairBinding - the
@@ -181,6 +191,37 @@ export function assertSessionProducerSelectionMatchesOriginalAdmittedItem(
         },
       ),
     'session producer selection differs from original admitted item',
+  );
+}
+
+/**
+ * B-E18ag verbatim migration of site C of the B-E18x intake inventory: the
+ * initial Source continuation retained intake path/bytes gate of host-state
+ * #continueInitialSource. The four-conjunction requireState moved verbatim
+ * in legacy order under the legacy message 'initial Source continuation
+ * retained intake path or bytes changed', thrown as the same HostStateError.
+ * The caller keeps the artifact reference filter query at its original
+ * position before this gate; the filtered intake reference array and the
+ * compared verified intake reference and sha256 scalars are passed in as
+ * explicit parameters because the intake value is not consumed after the
+ * gate and the site reads no intake bytes and performs no parse (the B-E18x
+ * inventory marks this site reference-only). The hashPattern owner stays
+ * mastra-session-ledger, imported per the B-E18j receipt boundary precedent
+ * rather than copied, and the sameJson comparison reuses this module's
+ * existing B-E18z verbatim mirror. Consumer count: one call site.
+ */
+export function assertInitialSourceContinuationRetainedIntakeUnchanged(
+  intakes: readonly { readonly sha256: string }[],
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim legacy dictionary contract: the caller's verified intake reference is the unknown-valued value the legacy sameJson comparison consumes canonically against the filtered intake reference (B-E18ag byte-exact scope).
+  intakeReference: unknown,
+  intakeSha256: string,
+): void {
+  requireIntakeBoundaryState(
+    intakes.length === 1 &&
+      sameJson(intakeReference, intakes[0]) &&
+      intakeSha256 === intakes[0]!.sha256 &&
+      hashPattern.test(intakeSha256),
+    'initial Source continuation retained intake path or bytes changed',
   );
 }
 

@@ -362,6 +362,7 @@ import {
   assertConfiguredFrontierRepairOriginalIntakeBytesUnchanged,
   assertConfiguredFrontierRepairOriginalIntakeItem,
   assertConfiguredFrontierRepairOriginalTaskOrAttribution,
+  assertInitialSourceContinuationRetainedIntakeUnchanged,
   assertConfiguredFrontierRepairOriginalWorkflow,
   assertSessionProducerOriginalIntakeUnchanged,
   assertSessionProducerSelectionMatchesOriginalAdmittedItem,
@@ -14490,12 +14491,10 @@ export class HostStateStore {
           ref.stage_id === 'intake',
       );
 
-      requireState(
-        intakeRefs.length === 1 &&
-          sameJson(verified.intakeReference, intakeRefs[0]) &&
-          verified.intakeSha256 === intakeRefs[0]!.sha256 &&
-          hashPattern.test(verified.intakeSha256),
-        'initial Source continuation retained intake path or bytes changed',
+      assertInitialSourceContinuationRetainedIntakeUnchanged(
+        intakeRefs,
+        verified.intakeReference,
+        verified.intakeSha256,
       );
       requireState(
         canonicalJsonDigest(parseSessionBridgeRequest(verified.currentInitialRequest)) ===
