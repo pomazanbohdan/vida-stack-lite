@@ -333,6 +333,8 @@ import {
   registerHostStateStoreInstance,
 } from './orchestration/mastra-session-ledger.js';
 import {
+  assertCorrectiveRecoveryArchiveIntegrity,
+  assertCorrectiveRecoveryOriginalJournal,
   assertRepairStoredOperation,
   decodeRepairOperationSnapshot,
   decodeRepairWorkRow,
@@ -17071,18 +17073,10 @@ export class HostStateStore {
       const recoveryValue: unknown = JSON.parse(row.payload);
       const recovery: Readonly<Record<string, unknown>> | null = isPlainRecord(recoveryValue) ? recoveryValue : null;
 
-      requireState(
-        recovery !== null &&
-          recovery.schema === 'CorrectiveExecutionRecovery/v1' &&
-          recovery.work_id === workId &&
-          recovery.attempt === attempt &&
-          recovery.generation === row.generation &&
-          canonicalJsonDigest(recovery) === row.digest,
-        'corrective recovery integrity differs',
-      );
+      assertCorrectiveRecoveryArchiveIntegrity(recovery, workId, attempt, row.generation, row.digest);
       const originalJournalValue: unknown = recovery.original_journal;
 
-      requireState(isPlainRecord(originalJournalValue), 'corrective recovery integrity differs');
+      assertCorrectiveRecoveryOriginalJournal(originalJournalValue);
 
       const state = parseMastraSessionLedgerState(originalJournalValue.state),
         item = [...state.items, ...state.completed.flatMap((wave) => wave.items)].find(

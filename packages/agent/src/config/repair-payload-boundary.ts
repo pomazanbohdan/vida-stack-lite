@@ -1,7 +1,7 @@
 // oxlint-disable-next-line import/no-cycle -- HostStateError is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
 import { HostStateError } from '../orchestration/mastra-session-ledger.js';
 import { canonicalJson, freezeJsonValue } from '../contracts/public-ingress.js';
-import { isPlainRecord } from '../contracts/canonical-json-core.js';
+import { canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-core.js';
 
 /**
  * Typed boundary for repair Work row decoding (anti-slop campaign B-E18c-retry,
@@ -46,6 +46,13 @@ import { isPlainRecord } from '../contracts/canonical-json-core.js';
  * import precedent exists). host-state keeps its parseStoredRecord and
  * exactJsonKeys helpers only for the remaining non-repair sites (the
  * intake parse and the exact-key gates owned by other campaign rows).
+ *
+ * B-E18k extension (host-state corrective recovery archive readers): this
+ * module also owns the verbatim CorrectiveExecutionRecovery/v1 archive row
+ * gates of the repair/corrective domain - the findArchivedReportedObservation
+ * corrective branch pair migrated in the legacy order under the legacy
+ * messages. The retained-archive audit and expired-archive writer-result
+ * reader sites remain inline pending their own campaign rows.
  */
 export type RepairWorkRow = { id: string; revision: number; payload: string; digest: string };
 
@@ -174,4 +181,56 @@ export function assertRepairStoredOperation(
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the snapshot keeps the legacy closure's unknown-valued frozen record shape (B-E18e byte-exact scope).
 export function decodeRepairOperationSnapshot(payload: string): Readonly<Record<string, unknown>> {
   return freezeJsonValue(parseStoredRecord(payload, 'repair operation snapshot'));
+}
+
+/**
+ * B-E18k verbatim migration of the host-state corrective recovery archive
+ * row gate (findArchivedReportedObservation corrective branch): the same
+ * conditions in the same order under the same single message - the plain
+ * record null conjunct, the CorrectiveExecutionRecovery/v1 schema literal,
+ * the work_id and attempt identity comparisons against the caller inputs,
+ * the stored generation comparison and the canonical digest cross-check -
+ * thrown as the same HostStateError. The legacy host-state requireState and
+ * this module's requireRepairBoundaryState are the same check (throw
+ * HostStateError when the condition is false), so the error class, message
+ * and evaluation order are unchanged. The caller keeps the computed nullable
+ * recovery record, the original_journal field read and the ledger parse at
+ * their original positions around this gate. Consumer count: one call site.
+ */
+export function assertCorrectiveRecoveryArchiveIntegrity(
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the computed nullable archive row stays the unknown-valued record shape the legacy conjunction read field by field (B-E18k byte-exact scope).
+  recovery: Readonly<Record<string, unknown>> | null,
+  workId: string,
+  attempt: number,
+  generation: number,
+  digest: string,
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the asserted narrowing keeps the unknown-valued record shape the legacy conjunction gave the caller via the asserted-expression mechanism (B-E18k byte-exact scope).
+): asserts recovery is Readonly<Record<string, unknown>> {
+  requireRepairBoundaryState(
+    recovery !== null &&
+      recovery.schema === 'CorrectiveExecutionRecovery/v1' &&
+      recovery.work_id === workId &&
+      recovery.attempt === attempt &&
+      recovery.generation === generation &&
+      canonicalJsonDigest(recovery) === digest,
+    'corrective recovery integrity differs',
+  );
+}
+
+/**
+ * B-E18k verbatim migration of the host-state corrective recovery archive
+ * original_journal shape gate (findArchivedReportedObservation corrective
+ * branch): the same isPlainRecord condition under the same single message,
+ * thrown as the same HostStateError. The legacy host-state requireState and
+ * this module's requireRepairBoundaryState are the same check (throw
+ * HostStateError when the condition is false), so the error class, message
+ * and evaluation order are unchanged. The caller keeps the field read and
+ * the ledger parse at their original positions around this gate. Consumer
+ * count: one call site.
+ */
+export function assertCorrectiveRecoveryOriginalJournal(
+  value: unknown,
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the asserted narrowing restores the unknown-valued record shape the legacy isPlainRecord gate gave the caller before the ledger parse read .state (B-E18k byte-exact scope).
+): asserts value is Record<string, unknown> {
+  requireRepairBoundaryState(isPlainRecord(value), 'corrective recovery integrity differs');
 }
