@@ -89,12 +89,19 @@ import type {
 import type { DeliveredContinuationProof, DeliveredWorkContinuationAction } from './delivered-work-continuation.js';
 import type { CorrectiveAuthorityLineage } from './historical-corrective-rebind.js';
 import type { SessionBridgeSnapshot } from './mastra-session-bridge.js';
+import { HostStateError, hashPattern } from './host-state-error.js';
 
 // Host-state brand registry: definitions moved verbatim to research-journal-contract
 // (B-D16-retry) so the moved research validator cluster can brand-check stores without a
 // ledger value edge; this module re-exports both names for their existing consumers
 // (host-state registers each constructed instance; the static brand check delegates).
 export { isRegisteredHostStateStore, registerHostStateStoreInstance } from '../research-journal-contract.js';
+
+// HostStateError and hashPattern: definitions moved verbatim to the host-state-error
+// leaf (B-E18aj) so the config payload-boundary modules import them without the
+// ledger value edge; this module re-exports both names for their existing consumers
+// (host-state and this file's own fence/digest gates keep identical identity).
+export { HostStateError, hashPattern };
 
 // Work-session binding validation and local session inspection clusters, moved verbatim
 // from final-assurance.ts and inspect-local-session.ts to break the ledger ->
@@ -742,15 +749,10 @@ export function isStringArray(value: unknown): value is readonly string[] {
   return Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
 }
 
-export class HostStateError extends Error {
-  readonly code = 'GAP-HOST-STATE-001';
-}
-
 function requireFence(condition: boolean, message: string): asserts condition {
   if (!condition) throw new HostStateError(message);
 }
 
-export const hashPattern = /^[a-f0-9]{64}$/;
 export const maintenanceIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /**

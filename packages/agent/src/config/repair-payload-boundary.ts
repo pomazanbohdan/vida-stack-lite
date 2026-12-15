@@ -1,5 +1,6 @@
-// oxlint-disable-next-line import/no-cycle -- HostStateError is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
-import { HostStateError, completedSourceJournalObservationMatches } from '../orchestration/mastra-session-ledger.js';
+import { HostStateError } from '../orchestration/host-state-error.js';
+// oxlint-disable-next-line import/no-cycle -- completedSourceJournalObservationMatches is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
+import { completedSourceJournalObservationMatches } from '../orchestration/mastra-session-ledger.js';
 // oxlint-disable-next-line import/no-cycle -- runtimeCodeContinuationProtectedWorkDigest is defined in qualified-runtime-code-continuation; the cycle mirrors the pre-existing host-state type-only edge (HostStateStore) already present at baseline through that module and mastra-session-ledger.
 import { runtimeCodeContinuationProtectedWorkDigest } from '../orchestration/qualified-runtime-code-continuation.js';
 import { canonicalJson, freezeJsonValue } from '../contracts/public-ingress.js';
@@ -294,7 +295,8 @@ export function assertCorrectiveRecoveryOriginalJournal(
 
 // Verbatim local copy of the host-state successor-validator deny closure
 // (B-E18l): the identical message template and the identical HostStateError
-// class identity from mastra-session-ledger that host-state's deny throws for
+// class identity from the host-state-error leaf (re-exported by
+// mastra-session-ledger) that host-state's deny throws for
 // this retained vocabulary. host-state keeps its closure for the remaining
 // deny sites in the same validator.
 function denyRetainedRecoveryArchive(cause: string): never {

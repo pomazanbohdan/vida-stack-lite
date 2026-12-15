@@ -356,7 +356,6 @@ import {
 } from './config/repair-payload-boundary.js';
 // oxlint-disable-next-line import/no-cycle -- boundary import mirrors the receipt/task-source boundary edges: the boundary re-throws the identical HostStateError class from mastra-session-ledger, which must keep its class identity for byte-exact error behavior.
 import { assertGovernanceInspectionRow } from './config/governance-payload-boundary.js';
-// oxlint-disable import/no-cycle -- boundary import mirrors the receipt/task-source boundary edges: the boundary re-throws the identical HostStateError class from mastra-session-ledger, which must keep its class identity for byte-exact error behavior.
 import {
   assertConfiguredFrontierRepairOriginalIntakeAccepted,
   assertConfiguredFrontierRepairOriginalIntakeBytesUnchanged,
@@ -370,7 +369,6 @@ import {
   buildConfiguredFrontierRepairSelection,
   deriveConfiguredFrontierRepairOriginalIntake,
 } from './config/intake-payload-boundary.js';
-// oxlint-enable import/no-cycle
 // oxlint-disable-next-line import/no-cycle -- boundary import mirrors the receipt/task-source boundary edges: the boundary re-throws the identical HostStateError class from mastra-session-ledger, which must keep its class identity for byte-exact error behavior.
 import { assertConfiguredFrontierRepairCurrentConfigurationOrProject } from './config/runtime-config-rebind-boundary.js';
 import type {
@@ -409,7 +407,6 @@ import {
   assertTaskSourcePreparedOperationRowDigest,
 } from './config/task-source-payload-boundary.js';
 // oxlint-enable import/no-cycle
-// oxlint-disable import/no-cycle -- cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline; the boundary re-throws the identical HostStateError class, which must keep its class identity for byte-exact error behavior.
 import {
   assertDeliveredWorkContinuationReceipt,
   assertHistoricalTerminalSynthesisCaptureReceipt,
@@ -422,7 +419,6 @@ import {
   sourceCaptureRecord,
   sourceCaptureRequestJson,
 } from './config/receipt-payload-boundary.js';
-// oxlint-enable import/no-cycle
 import type { TaskSourceBinding } from './host-state-types.js';
 
 function sameJson(left: unknown, right: unknown, encode = canonicalJson): boolean {

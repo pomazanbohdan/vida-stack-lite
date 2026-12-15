@@ -1,5 +1,4 @@
-// oxlint-disable-next-line import/no-cycle -- HostStateError and hashPattern are defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
-import { HostStateError, hashPattern } from '../orchestration/mastra-session-ledger.js';
+import { HostStateError, hashPattern } from '../orchestration/host-state-error.js';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-core.js';
 import { selectWorkflow, type AgentRuntimeConfig, type WorkItemSelection } from './runtime-config.js';
 import type { LifecycleState } from '../lifecycle/lifecycle-state.js';
@@ -205,8 +204,8 @@ export function assertSessionProducerSelectionMatchesOriginalAdmittedItem(
  * compared verified intake reference and sha256 scalars are passed in as
  * explicit parameters because the intake value is not consumed after the
  * gate and the site reads no intake bytes and performs no parse. The
- * hashPattern owner stays
- * mastra-session-ledger, imported per the B-E18j receipt boundary precedent
+ * hashPattern owner is the host-state-error leaf (re-exported by
+ * mastra-session-ledger), imported per the B-E18j receipt boundary precedent
  * rather than copied, and the sameJson comparison reuses this module's
  * existing B-E18z verbatim mirror. Consumer count: one call site.
  */

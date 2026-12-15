@@ -1,5 +1,4 @@
-// oxlint-disable-next-line import/no-cycle -- HostStateError and hashPattern are defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
-import { HostStateError, hashPattern } from '../orchestration/mastra-session-ledger.js';
+import { HostStateError, hashPattern } from '../orchestration/host-state-error.js';
 import { createHash } from 'node:crypto';
 import { coordinationComponentJson, coordinationLedgerJson } from '../contracts/envelopes.js';
 import { canonicalJsonAtDepth, canonicalJsonComponents, isPlainRecord } from '../contracts/canonical-json-core.js';
@@ -139,7 +138,8 @@ import type { StateVersion } from '../host-state-types.js';
  *   evaluation order are unchanged. The assert pulls validGateVersion,
  *   which host-state keeps for its remaining callers and which is mirrored
  *   here verbatim together with its isKeyedObject helper; hashPattern is
- *   imported from its mastra-session-ledger owner instead of copied. The
+ *   imported from its host-state-error leaf owner (re-exported by
+ *   mastra-session-ledger) instead of copied. The
  *   shape has its type owner (HistoricalTerminalSynthesisCaptureReceipt
  *   in mastra-session-ledger.ts); the persisted-row gate stays a verbatim
  *   code mirror per the schema decision above.
