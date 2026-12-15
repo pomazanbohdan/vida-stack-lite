@@ -112,18 +112,19 @@ type FinalProjections = FinalQualityProjectionInputs;
 
 type InputProjections = Awaited<ReturnType<typeof qualityInputProjections>>;
 
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- the index stays unknown by design: ValidatedCoverageReport intersects source_maps: Record<string, FileCoverageData>, and FileCoverageData (tooling/istanbul-public-api.d.ts) is an interface whose members include Record<string, unknown>, so it is not assignable to CanonicalJsonObject; canonicalizing this index re-breaks that intersection (deferred-wave re-audit at base 5b123e9f5). The canonical fields below are narrowed.
 type DecodedReport = Record<string, unknown> & {
   schema: 'VidaBunCoverageReport/v1' | 'VidaBunCoverageReport/v2' | 'VidaBunFocusedCoverageDiagnostic/v1';
   run_id: string;
   manifest_path: string;
   manifest_sha256: string;
   runtime_executable_sha256: string;
-  sources: unknown[];
-  tests: unknown[];
-  test_inputs: unknown[];
-  tool_inputs: unknown[];
-  shards: unknown[];
-  processes: unknown[];
+  sources: CanonicalJsonValue[];
+  tests: CanonicalJsonValue[];
+  test_inputs: CanonicalJsonValue[];
+  tool_inputs: CanonicalJsonValue[];
+  shards: CanonicalJsonValue[];
+  processes: CanonicalJsonValue[];
 };
 
 type DecodedManifest = Record<string, CanonicalJsonValue> &
@@ -236,20 +237,24 @@ function checkedSelectionMode(options: CoverageOptions): SelectionMode {
   return mode;
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- comparison guard entry: both sides are already boundary-validated coverage data compared by canonical JSON equality; the helper is representation-agnostic by design and parses nothing (readonly PublishedFixtureIdentity.inputs and noUncheckedIndexedAccess keep the flowing union outside CanonicalJsonValue).
 function sameCoverageInput(key: string, actual: unknown, expected: unknown) {
   if (key === 'test_selection') return sameTestSelection(actual, expected);
 
   return JSON.stringify(actual) === JSON.stringify(expected);
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- comparison guard entry: canonicalTestSelection is representation-agnostic by design and parses nothing; both sides arrive boundary-validated (see sameCoverageInput).
 function sameTestSelection(actual: unknown, expected: unknown) {
   return canonicalTestSelection(actual) === canonicalTestSelection(expected);
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- comparison guard entry: both sides are already boundary-validated coverage data compared by canonical selection equality; the helper is representation-agnostic by design and parses nothing.
 function requireSameTestSelection(actual: unknown, expected: unknown) {
   if (!sameTestSelection(actual, expected)) throw new Error('Coverage process belongs to another test selection.');
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- canonicalization boundary: this is the isObject + structuredJsonValue gate itself; callers hand it raw JSON.parse output (readCoverageReport, readProcessReceipt) or already-decoded values, and it is the parser the rule asks for at the boundary.
 function record(value: unknown, label: string): Record<string, CanonicalJsonValue> {
   if (!isObject(value)) throw new Error(`Invalid record: ${label}`);
   const canonical = structuredJsonValue(value);
@@ -303,6 +308,7 @@ function readCoverageReport(reportPath: string, reportBytes?: Uint8Array, allowF
   return { report, coverage, reportSha256: sha256(bytes) };
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- outermost report boundary: callers hand it raw JSON.parse output (readCoverageReport) or the exported captured-report entry (validateCapturedFocusedShardCounters); record() canonicalizes inside before typed use.
 function decodeCoverageReport(value: unknown, allowFocused = false) {
   const report = record(value, 'coverage report');
   const schema = report.schema;
@@ -397,8 +403,8 @@ function readCoverageManifest(root: string, report: DecodedReport) {
 
 async function assertHistoricalRuntimeArtifact(
   root: string,
-  report: Record<string, unknown>,
-  manifest: Record<string, unknown>,
+  report: DecodedReport,
+  manifest: DecodedManifest,
   historicalRuntimeExecutablePath: string,
 ): Promise<string> {
   const absolutePath = path.resolve(historicalRuntimeExecutablePath);
@@ -478,7 +484,7 @@ async function historicalSnapshotInputs(
   // A historical consumer must use the producer's frozen input closure. Calling
   // qualityInputs here would rediscover files with today's inventory code and
   // fail when the archived producer's tooling implementation is absent.
-  const readDigests = (value: unknown, label: string): Digest[] => {
+  const readDigests = (value: CanonicalJsonValue | undefined, label: string): Digest[] => {
     if (!Array.isArray(value)) throw new Error(`Historical coverage ${label} are missing.`);
     const seen = new Set<string>();
 
@@ -898,7 +904,7 @@ function validateInstrumentedArtifacts(
 
 function verifyLoadedInputs(
   root: string,
-  child: Record<string, unknown>,
+  child: Record<string, CanonicalJsonValue>,
   current: CoverageInputs,
   manifest: DecodedManifest,
   report: DecodedReport,
@@ -970,7 +976,7 @@ function inputDigests(current: CoverageInputs): Map<string, string> {
   );
 }
 
-function stringArray(value: unknown, label: string): string[] {
+function stringArray(value: CanonicalJsonValue | undefined, label: string): string[] {
   const result = stringArraySchema.safeParse(value);
 
   if (!result.success) throw new Error(`Coverage ${label} are malformed.`);
@@ -979,7 +985,7 @@ function stringArray(value: unknown, label: string): string[] {
 }
 
 function verifyLoadedIdentity(
-  child: Record<string, unknown>,
+  child: Record<string, CanonicalJsonValue>,
   current: CoverageInputs,
   manifest: DecodedManifest,
   report: DecodedReport,
@@ -1025,7 +1031,7 @@ function verifyLoadedIdentity(
     throw new Error('Coverage process preload bytes differ from captured tooling.');
 }
 
-function verifyExternalModules(values: unknown) {
+function verifyExternalModules(values: CanonicalJsonValue | undefined) {
   if (!Array.isArray(values)) throw new Error('Coverage process external-module receipt is missing.');
   const seen = new Set<string>();
 
@@ -1045,7 +1051,7 @@ function verifyExternalModules(values: unknown) {
   }
 }
 
-function loadedInputPaths(values: unknown, expected: Map<string, string>) {
+function loadedInputPaths(values: CanonicalJsonValue | unknown[] | undefined, expected: Map<string, string>) {
   if (!Array.isArray(values)) throw new Error('Coverage process loaded-input receipt is missing.');
   const observed = new Set<string>();
 
@@ -1075,7 +1081,7 @@ function assertNoSiblingTestLoads(loaded: Set<string>, selected: readonly string
 
 function processCoverage(
   root: string,
-  child: Record<string, unknown>,
+  child: Record<string, CanonicalJsonValue>,
   report: DecodedReport,
   receipt: ProcessReceipt,
   current: CoverageInputs,
@@ -1127,7 +1133,9 @@ function requireCleanShard(report: DecodedReport, historical: boolean) {
       throw new Error('The Bun Test shard did not finish with a clean terminal result.');
 }
 
-function hasReceiptFields(value: Record<string, unknown>): value is Record<string, unknown> & ProcessReceipt {
+function hasReceiptFields(
+  value: Record<string, CanonicalJsonValue>,
+): value is Record<string, CanonicalJsonValue> & ProcessReceipt {
   return (
     isStringValue(value.file) &&
     isNumberValue(value.pid) &&
@@ -1143,7 +1151,7 @@ function hasReceiptFields(value: Record<string, unknown>): value is Record<strin
 function readProcessReceipt(
   root: string,
   report: DecodedReport,
-  value: unknown,
+  value: CanonicalJsonValue,
   receiptNames: Set<string>,
   receiptPids: Set<number>,
   versioned = false,
@@ -1179,7 +1187,7 @@ function readProcessReceipt(
 
 function mergeChildCoverage(
   merged: import('istanbul-lib-coverage').CoverageMap,
-  coverage: Record<string, unknown>,
+  coverage: Record<string, CanonicalJsonValue>,
   expectedPaths: string[],
   expectedSourceMaps: Record<string, FileCoverageData>,
 ) {
@@ -1551,6 +1559,7 @@ export async function validateCoverageReport(reportPath: string, root: string, o
 
 export function validateCapturedFocusedShardCounters(
   root: string,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- outermost exported boundary: the consumer (tooling/run-bun-coverage.ts) hands the captured final report object unparsed; decodeCoverageReport canonicalizes inside before typed use.
   value: unknown,
   inputs: CoverageInputs,
   sourceMaps: Record<string, FileCoverageData>,
