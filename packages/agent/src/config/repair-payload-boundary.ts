@@ -71,6 +71,13 @@ import type { MastraLedgerItem, MastraSessionLedgerState } from '../orchestratio
  * duplicate-authority and missing-results gates (B-E18q, below), then the
  * writer-result loop with its predecessor-deletion side effect (B-E18p,
  * below); no remainder stays inline for this reader.
+ *
+ * B-E18r extension (host-state corrective recovery archive writer, B-E18k
+ * inventory site 2): this module also owns the verbatim
+ * CorrectiveExecutionRecovery/v1 archive row construction of the corrective
+ * writer - the archive row builder migrated as the first cohesive part
+ * (buildCorrectiveRecoveryArchive, below); the surrounding describe
+ * write-projection store wiring stays in host-state.
  */
 export type RepairWorkRow = { id: string; revision: number; payload: string; digest: string };
 
@@ -641,4 +648,39 @@ export function assertExpiredCorrectiveArchiveWriterResults(
       'expired corrective recovery archived writer result differs',
     );
   }
+}
+
+/**
+ * B-E18r verbatim migration of the CorrectiveExecutionRecovery/v1 archive
+ * row construction of the host-state corrective writer (B-E18k inventory
+ * site 2, writer side - the counterpart of the B-E18k/B-E18l reader gates
+ * above): the archive row is built at the same evaluation position - the
+ * schema literal, the work_id and attempt identity fields, the generation,
+ * the archived original work and the original_journal record pairing the
+ * expected journal version with the retained journal state - and returned
+ * field-for-field with the same shape, so the caller's describe
+ * canonicalization of the archive bytes, the reference schema read and the
+ * canonicalJson/canonicalJsonDigest reads are byte-identical. The legacy
+ * literal read its operands left-to-right as properties; the builder takes
+ * them as parameters evaluated at the call site in the same order (pure
+ * reads, so the position is unobservable). The surrounding store wiring -
+ * the describe write-projection calls and the reference build - stays in
+ * host-state at their original positions. Consumer count: one call site.
+ */
+export function buildCorrectiveRecoveryArchive(
+  workId: string,
+  attempt: number,
+  generation: number,
+  originalWork: WorkState,
+  originalJournalVersion: StateVersion,
+  originalJournalState: MastraSessionLedgerState,
+) {
+  return {
+    schema: 'CorrectiveExecutionRecovery/v1',
+    work_id: workId,
+    attempt,
+    generation,
+    original_work: originalWork,
+    original_journal: { version: originalJournalVersion, state: originalJournalState },
+  };
 }

@@ -347,6 +347,7 @@ import {
   assertExpiredCorrectiveRecoveryWriterResultsPresent,
   assertRepairStoredOperation,
   auditRetainedRecoveryArchives,
+  buildCorrectiveRecoveryArchive,
   decodeRepairOperationSnapshot,
   decodeRepairWorkRow,
 } from './config/repair-payload-boundary.js';
@@ -17539,14 +17540,14 @@ export class HostStateStore {
       };
 
       const authorityFile = describe(base + '-authorization.json', authorization),
-        recovery = {
-          schema: 'CorrectiveExecutionRecovery/v1',
-          work_id: input.identity.work_id,
-          attempt: input.attempt,
+        recovery = buildCorrectiveRecoveryArchive(
+          input.identity.work_id,
+          input.attempt,
           generation,
-          original_work: work,
-          original_journal: { version: input.expectedJournal, state: original },
-        },
+          work,
+          input.expectedJournal,
+          original,
+        ),
         recoveryFile = describe(base + '-recovery.json', recovery),
         feedbackFile = describe(base + '-feedback.json', {
           schema: 'CorrectiveFeedbackConsumption/v1',
