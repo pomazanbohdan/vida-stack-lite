@@ -2425,14 +2425,6 @@
       "count": 1
     }
   },
-  "tooling/bun-coverage-report-validator.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 14
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 9
-    }
-  },
   "tooling/captured-json-module.ts": {
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
