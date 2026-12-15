@@ -84,7 +84,6 @@ const {
   deriveRetiredSourceConfigWorkspace: boundaryDeriveRetiredSourceConfigWorkspace,
   parseRetiredSourceCaptureRequest: boundaryParseRetiredSourceCaptureRequest,
   assertRetiredSourceObservationBinding: boundaryAssertRetiredSourceObservationBinding,
-  isRetiredSourceChange: boundaryIsRetiredSourceChange,
   isInterruptedSourceRetirementModeInput: boundaryIsInterruptedSourceRetirementModeInput,
   assertInterruptedSourceRetirementInput: boundaryAssertInterruptedSourceRetirementInput,
   readRetiredSourceNativeTurnIntake: boundaryReadRetiredSourceNativeTurnIntake,
@@ -2893,10 +2892,10 @@ function requireTerminalReadonlyFrozenBrief(
 }
 
 function requireTerminalReadonlyProvenance(
-  issued: unknown,
-  dispatch: unknown,
-  task: unknown,
-  threadRead: unknown,
+  issued: CanonicalJsonValue,
+  dispatch: CanonicalJsonValue,
+  task: CanonicalJsonValue,
+  threadRead: CanonicalJsonValue,
   brief: string,
   input: {
     readonly identity: WorkIdentity;
@@ -2993,11 +2992,13 @@ function requireTerminalReadonlyProvenance(
     status.childNodeId !== launch.childNodeId ||
     status.providerInstanceId !== launch.providerInstanceId ||
     status.model !== action.model ||
-    !['completed', 'failed', 'stopped', 'cancelled'].includes(String(status.status)) ||
+    !isString(status.status) ||
+    !['completed', 'failed', 'stopped', 'cancelled'].includes(status.status) ||
     status.workState !== 'result_available' ||
     status.hasPendingChildRuns !== false ||
     status.latestTerminalRunId !== launch.childRunId ||
-    !['completed', 'failed', 'stopped', 'cancelled'].includes(String(status.latestTerminalStatus)) ||
+    !isString(status.latestTerminalStatus) ||
+    !['completed', 'failed', 'stopped', 'cancelled'].includes(status.latestTerminalStatus) ||
     status.latestTerminalStatus !== status.status ||
     status.hasPendingQuestion !== false ||
     status.pendingApproval !== null ||
@@ -3009,7 +3010,8 @@ function requireTerminalReadonlyProvenance(
     thread.latestRunId !== launch.childRunId ||
     thread.providerInstanceId !== launch.providerInstanceId ||
     thread.model !== action.model ||
-    !['completed', 'failed', 'stopped', 'cancelled'].includes(String(thread.status)) ||
+    !isString(thread.status) ||
+    !['completed', 'failed', 'stopped', 'cancelled'].includes(thread.status) ||
     thread.activeRunId !== null ||
     thread.pendingRequestCount !== 0 ||
     !isRecord(threadRead) ||
