@@ -1721,3 +1721,60 @@ export function addRetiredSourceFileEffects(
     if (isRetiredSourceChange(change)) add(event, change.path, 'file_change', change.diff.text, undefined);
   }
 }
+
+/**
+ * Legacy retired-source write-syntax trio, migrated from bin/run.ts in
+ * anti-slop campaign B-E20k (the B-E20h closure inventory): the writer-
+ * syntax predicate, the ordered write-path extractor and the edit-helper
+ * predicate feeding the bin command effects builder
+ * addRetiredSourceCommandEffects through the dynamic-import binding. The
+ * trio keeps its legacy regex predicates, pattern order and extraction
+ * order byte-exactly. The builder stays in bin/run.ts for this campaign:
+ * the retiredSourceEffects and patch/command adders migrate in later
+ * lanes.
+ *
+ * Schema decision: the trio parses command text rather than structured
+ * records, so no owner schema covers it and no mirror schema is authored
+ * (B-E9/B-E4g precedent).
+ */
+
+/** Legacy bin hasRetiredSourceWriteSyntax verbatim: the writer-token disjunction then the append/write open-mode check. */
+export function hasRetiredSourceWriteSyntax(command: string): boolean {
+  return (
+    /\b(?:write_text|write_bytes|writeFileSync|Set-Content|Add-Content|Out-File)\b/.test(command) ||
+    /\.open\(['"](?:a|w)/.test(command)
+  );
+}
+
+/** Legacy bin extractRetiredSourceWritePaths verbatim: the four-pattern ordered extraction with the assignment-target write guard on the first pattern. */
+export function extractRetiredSourceWritePaths(command: string): string[] {
+  /** @type {string[]} */
+  const paths: string[] = [];
+
+  const patterns = [
+    /\b(\w+)\s*=\s*Path\([^)]*?((?:packages\/agent|docs)\/[A-Za-z0-9_./-]+)[^)]*\)/g,
+    /with Path\([^)]*?((?:packages\/agent|docs)\/[A-Za-z0-9_./-]+)[^)]*\)\.open\(['"](?:a|w)/g,
+    /Path\([^)]*?((?:packages\/agent|docs)\/[A-Za-z0-9_./-]+)[^)]*\)\.(?:write_text|write_bytes)\(/g,
+    /with \(root\/['"]((?:packages\/agent|docs)\/[A-Za-z0-9_./-]+)['"]\)\.open\(['"](?:a|w)/g,
+  ];
+
+  for (const [index, pattern] of patterns.entries()) {
+    for (const match of command.matchAll(pattern)) {
+      const candidate = match[index === 0 ? 2 : 1];
+
+      if (!candidate) continue;
+
+      if (index !== 0 || new RegExp('\\b' + match[1] + '\\.(?:write_text|write_bytes)\\(').test(command))
+        paths.push(candidate);
+    }
+  }
+
+  return paths;
+}
+
+/** Legacy bin hasRetiredSourceEditHelper verbatim: the edit-helper definition, the root-file binding and the write call in legacy order. */
+export function hasRetiredSourceEditHelper(command: string): boolean {
+  return (
+    /def edit\(file,transform\):/.test(command) && /p=root\/file/.test(command) && /p\.write_bytes\(/.test(command)
+  );
+}

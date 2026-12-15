@@ -76,6 +76,9 @@ const {
   readRetiredSourceCommand: boundaryReadRetiredSourceCommand,
   retiredSourceDeclaredEditPaths: boundaryRetiredSourceDeclaredEditPaths,
   readRetiredSourceFileChange: boundaryReadRetiredSourceFileChange,
+  hasRetiredSourceWriteSyntax,
+  extractRetiredSourceWritePaths,
+  hasRetiredSourceEditHelper,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -4760,47 +4763,6 @@ function addRetiredSourceCommandEffects(
   if (paths.length && event.exitCode !== 0) throw Error('Retired-source command effect is unresolved');
 
   for (const value of new Set(paths)) add(event, value, 'command', command, undefined);
-}
-
-/** @param {string} command @returns {boolean} */
-function hasRetiredSourceWriteSyntax(command: string): boolean {
-  return (
-    /\b(?:write_text|write_bytes|writeFileSync|Set-Content|Add-Content|Out-File)\b/.test(command) ||
-    /\.open\(['"](?:a|w)/.test(command)
-  );
-}
-
-/** @param {string} command @returns {string[]} */
-function extractRetiredSourceWritePaths(command: string): string[] {
-  /** @type {string[]} */
-  const paths: string[] = [];
-
-  const patterns = [
-    /\b(\w+)\s*=\s*Path\([^)]*?((?:packages\/agent|docs)\/[A-Za-z0-9_./-]+)[^)]*\)/g,
-    /with Path\([^)]*?((?:packages\/agent|docs)\/[A-Za-z0-9_./-]+)[^)]*\)\.open\(['"](?:a|w)/g,
-    /Path\([^)]*?((?:packages\/agent|docs)\/[A-Za-z0-9_./-]+)[^)]*\)\.(?:write_text|write_bytes)\(/g,
-    /with \(root\/['"]((?:packages\/agent|docs)\/[A-Za-z0-9_./-]+)['"]\)\.open\(['"](?:a|w)/g,
-  ];
-
-  for (const [index, pattern] of patterns.entries()) {
-    for (const match of command.matchAll(pattern)) {
-      const candidate = match[index === 0 ? 2 : 1];
-
-      if (!candidate) continue;
-
-      if (index !== 0 || new RegExp('\\b' + match[1] + '\\.(?:write_text|write_bytes)\\(').test(command))
-        paths.push(candidate);
-    }
-  }
-
-  return paths;
-}
-
-/** @param {string} command @returns {boolean} */
-function hasRetiredSourceEditHelper(command: string): boolean {
-  return (
-    /def edit\(file,transform\):/.test(command) && /p=root\/file/.test(command) && /p\.write_bytes\(/.test(command)
-  );
 }
 
 /**
