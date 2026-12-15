@@ -24,6 +24,7 @@ import { isRecord } from '../contracts/forward-controller-values.js';
 import type {
   AssignmentAttempt,
   HostStateSnapshot,
+  HostStateStore,
   InterruptedSourceRetirementEvidence,
   InterruptedSourceRetirementResult,
   RetiredSourceCaptureChange,
@@ -32,13 +33,15 @@ import type {
   RetiredSourceCaptureTerminalEvidence,
   RetiredSourceNativeReadResult,
   StateVersion,
+  StoppedSourceDriftCandidate,
   UnpreparedWorkRecoveryRequest,
   WorkIdentity,
   WorkSessionJournalSnapshot,
 } from '../host-state.js';
+import { snapshotDeclaredSources } from '../orchestration/scoped-source-snapshot.js';
 import { deriveWorkspaceId } from '../workspace-identity.js';
 import { loadRuntimeConfig, runtimeConfigDigest, type AgentRuntimeConfig } from './runtime-config.js';
-import type { SafeRepositoryAccess } from './safe-repository-access.js';
+import { requireSafeRepositoryAccess, type SafeRepositoryAccess } from './safe-repository-access.js';
 
 /** Legacy parseJsonUnknown: JSON.parse, then structuredJsonValue; parse failures propagate unchanged. */
 export function parseRunJsonUnknown(text: string): CanonicalJsonValue {
@@ -2884,11 +2887,12 @@ export function projectStoppedSourceCaptureResult(result: HostStateSnapshot): St
  * workspace-id-stripped frozen request and the negated fixture flag after
  * the migrated requireStoppedSourceCapturePlanCas gate call inside its
  * inspect/plan branch - the CAS guard itself migrated verbatim to that
- * gate beside the B-E20at gates in anti-slop campaign B-E20av - and the
+ * gate beside the B-E20at gates in anti-slop campaign B-E20av, and the
+ * verifyCurrent closure migrated verbatim to the verifyStoppedSourceCaptureCurrent
+ * gate beside those gates in anti-slop campaign B-E20ax - and the
  * exclusive-create plan write, the database open/close wiring, the
- * verifyCurrent and verifyAuthorization
- * closures and the argv derivations stay in bin/run.ts (the B-E20aq
- * residual inventory, narrowed by B-E20av).
+ * verifyAuthorization closure and the argv derivations stay in bin/run.ts
+ * (the B-E20aq residual inventory, narrowed by B-E20av and B-E20ax).
  *
  * Schema decision: schemas/ carries no stopped-source capture plan record
  * schema, so the record stays code-only per the
@@ -3043,9 +3047,9 @@ export type StoppedSourceCaptureReviewReference = {
  * the owner handle, the request digest and the terminal record source turn id
  * after the unchanged terminal record validation; the authorization file path
  * containment, size bounds and read, the terminal record read and validation,
- * the review reference and receipt gates' callers, the verifyCurrent closure
- * and the database open/close wiring stay in bin/run.ts (the B-E20as residual
- * inventory).
+ * the review reference and receipt gates' callers and the database
+ * open/close wiring stay in bin/run.ts (the B-E20as residual inventory; the
+ * verifyCurrent closure migrated by B-E20ax).
  *
  * Schema decision: schemas/ carries no stopped-source capture authorization
  * record schema and the gate stamps no schema label, so the gate stays code-
@@ -3191,9 +3195,9 @@ export function requireStoppedSourceCaptureReviewReceipt(
  * work version, the ledger snapshot version and the expected ledger version
  * after the unchanged inspect/plan mode check inside its inspect/plan
  * branch; the exclusive-create plan write, the plan construction, the
- * database open/close wiring, the verifyCurrent and verifyAuthorization
- * closures and the argv derivations stay in bin/run.ts (the B-E20aq
- * residual inventory, narrowed by B-E20av).
+ * database open/close wiring, the verifyAuthorization closure and the argv
+ * derivations stay in bin/run.ts (the B-E20aq residual inventory, narrowed
+ * by B-E20av and B-E20ax).
  *
  * Schema decision: schemas/ carries no stopped-source capture plan CAS
  * record schema and the gate stamps no schema label, so the gate stays
@@ -3213,6 +3217,242 @@ export function requireStoppedSourceCapturePlanCas(
     canonicalJsonDigest(ledgerVersion) !== canonicalJsonDigest(expectedLedger)
   )
     throw Error('capture plan CAS differs');
+}
+
+/**
+ * Legacy bin inline stopped-source capture verifyCurrent closure verbatim,
+ * extracted from the captureStoppedSource verifyCurrent closure in
+ * anti-slop campaign B-E20ax (the B-E20av residual inventory item 'verifyCurrent
+ * closure'): the frozen-request current-state validation - the approved
+ * evidence byte re-check, the terminal observation path containment, size
+ * bounds, read and record validation, the native provenance check, the
+ * terminal-to-request binding check and the three candidate snapshot
+ * validations (the drift candidate inventory and Source I/O end binding plus
+ * the external readonly change event validation with the approved-file
+ * push, the presence candidate snapshot comparison and the unverified
+ * snapshot per-entry path, size and digest comparison) - in legacy check
+ * order, throwing the legacy messages byte-exactly. The validation reuses
+ * the module single owners: the approved evidence and terminal reads reuse
+ * the module fs single owners (byte-identical to the legacy bin dynamic
+ * import), the containment checks reuse the module path single owners, the
+ * inventory and event digests reuse the module canonicalJsonDigest single
+ * owner (byte-identical to the legacy bin public-ingress digest re-export),
+ * the event record guard reuses the module isRecord single owner (byte-
+ * identical to the legacy bin run-request-fields guard), the snapshot
+ * comparison reuses the scoped-source-snapshot snapshotDeclaredSources
+ * single owner and the repository access construction reuses the
+ * safe-repository-access requireSafeRepositoryAccess single owner (both
+ * byte-identical to the legacy bin dynamic imports). The approved evidence
+ * list is passed by reference and keeps the legacy external-change push at
+ * the identical position; the terminal record validation delegates to the
+ * caller-provided requireStoppedSourceTerminalRecord guard, which stays the
+ * bin single owner (the boundary does not duplicate it) because the
+ * verifyAuthorization closure consumes it too. The database reads, the
+ * workspace inspection, the verifyAuthorization closure and the argv
+ * derivations stay in bin/run.ts (the B-E20aq residual inventory, narrowed
+ * by B-E20ax).
+ *
+ * Schema decision: schemas/ carries no stopped-source capture verify-current
+ * shape schema and the validation stamps no schema label, so the gate stays
+ * code-only per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent
+ * and no mirror schema is authored. The input and terminal record shapes
+ * are owned by the named contracts below rather than anonymous types (the
+ * no-known-value-widening rule fix); the request derivation is byte-identical
+ * to the legacy bin derivation.
+ */
+
+/** Legacy bin HostStoppedSourceCaptureInput derivation verbatim: the captureStoppedSourceObservation caller input shape the migrated validation derives its request contract from. */
+type StoppedSourceCaptureHostInput = Parameters<HostStateStore['captureStoppedSourceObservation']>[0];
+
+/** Legacy bin StoppedSourceCaptureRequest derivation verbatim: the bounded capture request with the workspace id added and the observation refined, the migrated validation's input contract. */
+export type StoppedSourceCaptureBoundaryRequest = Omit<
+  StoppedSourceCaptureHostInput,
+  'verifyCurrent' | 'observation'
+> & {
+  workspace_id: string;
+  observation: NonNullable<StoppedSourceCaptureHostInput['observation']>;
+};
+
+/** Legacy bin StoppedSourceTerminalRecord verbatim: the observed terminal record shape the migrated validation reads and binds. */
+export type StoppedSourceTerminalRecordFields = {
+  schema: string;
+  status: string;
+  actor: string;
+  action_id: string;
+  issue_id: string | null;
+  host_attempt_id: string;
+  observation_ref: string;
+  native_status?: unknown;
+  source_turn_id?: unknown;
+  final_message_id?: unknown;
+  current_tmp_only_turn_id?: unknown;
+  owner_thread_id?: unknown;
+  source_io_ended_at?: unknown;
+  terminal_inventory?: unknown;
+};
+
+/** Legacy bin inline stopped-source capture verifyCurrent closure verbatim: the approved evidence re-check, terminal validation, terminal binding check and the three candidate snapshot validations in legacy check order. */
+export function verifyStoppedSourceCaptureCurrent(
+  root: string,
+  input: StoppedSourceCaptureBoundaryRequest,
+  fixture: boolean,
+  approvedFiles: [string, Buffer][],
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the injected bin guard validates the unparsed terminal record before the field reads.
+  requireStoppedSourceTerminalRecord: (value: unknown) => StoppedSourceTerminalRecordFields,
+): void {
+  for (const [absolute, approved] of approvedFiles)
+    if (!readFileSync(absolute).equals(approved)) throw Error('Capture approved evidence changed');
+
+  const terminalPath = path.resolve(root, input.terminalEvidence.observation_ref),
+    terminalRelative = path.relative(root, terminalPath);
+
+  if (
+    terminalRelative.startsWith('..') ||
+    path.isAbsolute(terminalRelative) ||
+    realpathSync(terminalPath) !== terminalPath
+  )
+    throw Error('Terminal observation path differs');
+  const terminalStat = lstatSync(terminalPath);
+
+  if (terminalStat.isFile() && terminalStat.size > 65536) throw Error('Terminal evidence exceeds bound');
+  const terminalBytes = readFileSync(terminalPath);
+
+  if (terminalBytes.length > 65536) throw Error('Terminal evidence exceeds bound');
+  /** @type {unknown} */
+  /** @type {unknown} */
+  const decodedTerminal: unknown = JSON.parse(terminalBytes.toString('utf8'));
+  const terminal = requireStoppedSourceTerminalRecord(decodedTerminal);
+
+  if (
+    !fixture &&
+    (terminal.native_status !== 'completed' ||
+      !terminal.source_turn_id ||
+      !terminal.final_message_id ||
+      terminal.current_tmp_only_turn_id === terminal.source_turn_id ||
+      terminal.owner_thread_id !== input.nativeSessionHandle)
+  )
+    throw Error('Actual stopped SOURCE turn provenance incomplete');
+
+  if (
+    terminal.schema !== (fixture ? 'FixtureObservedStoppedSource/v1' : 'RootObservedStoppedSource/v1') ||
+    terminal.status !== 'partial_stopped' ||
+    terminal.actor !== input.terminalEvidence.native_actor ||
+    terminal.action_id !== input.observation.action_id ||
+    terminal.issue_id !== input.observation.issue_id ||
+    terminal.host_attempt_id !== input.observation.host_attempt_id ||
+    terminal.observation_ref !== input.terminalEvidence.observation_ref
+  )
+    throw Error('actual terminal fixture evidence differs');
+
+  if (input.candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1') {
+    const candidateSnapshot = input.candidateSnapshot;
+    const candidate: StoppedSourceDriftCandidate = candidateSnapshot;
+
+    if (
+      terminal.source_io_ended_at !== candidate.source_io_ended_at ||
+      canonicalJsonDigest(terminal.terminal_inventory) !== canonicalJsonDigest(candidate.terminal_inventory)
+    )
+      throw Error('terminal actor inventory or Source I/O end binding differs');
+
+    const current = snapshotDeclaredSources(
+      requireSafeRepositoryAccess(root),
+      candidate.entries.map((entry) => entry.path),
+    );
+
+    const actual = current.entries
+      .map((entry) =>
+        entry.exists
+          ? { path: entry.path, presence: 'present', sha256: entry.sha256, size: entry.bytes }
+          : { path: entry.path, presence: 'absent', sha256: null, size: null },
+      )
+      .sort((left, right) => left.path.localeCompare(right.path));
+
+    const expected = [...candidate.entries].sort((left, right) => left.path.localeCompare(right.path));
+
+    if (canonicalJsonDigest(actual) !== canonicalJsonDigest(expected))
+      throw Error('candidate source presence or bytes changed after frozen request');
+
+    for (const change of candidate.external_changes) {
+      const eventPath = path.resolve(root, change.event_ref),
+        relative = path.relative(root, eventPath);
+
+      if (relative.startsWith('..') || path.isAbsolute(relative) || realpathSync(eventPath) !== eventPath)
+        throw Error('external readonly change evidence path differs');
+      const eventStat = lstatSync(eventPath);
+
+      if (eventStat.isSymbolicLink() || !eventStat.isFile() || eventStat.size > 65536)
+        throw Error('external readonly change evidence is not a bounded regular file');
+      const eventBytes = readFileSync(eventPath);
+
+      if (eventBytes.length > 65536) throw Error('external readonly change evidence exceeds bound');
+      /** @type {unknown} */
+      const decodedEvent: unknown = JSON.parse(eventBytes.toString('utf8'));
+
+      if (
+        !isRecord(decodedEvent) ||
+        Object.keys(decodedEvent).sort().join('\0') !==
+          [
+            'action_id',
+            'actor_id',
+            'before',
+            'current',
+            'host_attempt_id',
+            'issue_id',
+            'observed_at',
+            'owner_thread_id',
+            'path',
+            'schema',
+            'source_io_ended_at',
+            'terminal',
+          ].join('\0') ||
+        decodedEvent.schema !== 'RootObservedReadonlySourceChange/v1' ||
+        decodedEvent.action_id !== input.observation.action_id ||
+        decodedEvent.issue_id !== input.observation.issue_id ||
+        decodedEvent.host_attempt_id !== input.observation.host_attempt_id ||
+        decodedEvent.owner_thread_id !== input.nativeSessionHandle ||
+        decodedEvent.source_io_ended_at !== candidate.source_io_ended_at ||
+        decodedEvent.path !== change.path ||
+        decodedEvent.actor_id !== change.actor_id ||
+        decodedEvent.observed_at !== change.observed_at ||
+        canonicalJsonDigest(decodedEvent.before) !== canonicalJsonDigest(change.terminal) ||
+        canonicalJsonDigest(decodedEvent.terminal) !== canonicalJsonDigest(change.terminal) ||
+        canonicalJsonDigest(decodedEvent.current) !== canonicalJsonDigest(change.current) ||
+        Date.parse(change.observed_at) <= Date.parse(candidate.source_io_ended_at)
+      )
+        throw Error('external readonly change event binding differs');
+      approvedFiles.push([eventPath, eventBytes]);
+    }
+  } else if (input.candidateSnapshot.schema === 'StoppedSourceCandidatePresence/v1') {
+    const current = snapshotDeclaredSources(
+      requireSafeRepositoryAccess(root),
+      input.candidateSnapshot.entries.map((entry) => entry.path),
+    );
+
+    const actual = current.entries
+      .map((entry) =>
+        entry.exists
+          ? { path: entry.path, presence: 'present', sha256: entry.sha256, size: entry.bytes }
+          : { path: entry.path, presence: 'absent', sha256: null, size: null },
+      )
+      .sort((left, right) => left.path.localeCompare(right.path));
+
+    const expected = [...input.candidateSnapshot.entries].sort((left, right) => left.path.localeCompare(right.path));
+
+    if (canonicalJsonDigest(actual) !== canonicalJsonDigest(expected))
+      throw Error('candidate source changed after frozen request');
+  } else {
+    for (const entry of input.candidateSnapshot.entries) {
+      const absolute = path.resolve(root, entry.path),
+        relative = path.relative(root, absolute);
+
+      if (relative.startsWith('..') || path.isAbsolute(relative) || realpathSync(absolute) !== absolute)
+        throw Error('candidate source path differs');
+      const data = readFileSync(absolute);
+
+      if (data.length !== entry.size || createHash('sha256').update(data).digest('hex') !== entry.sha256)
+        throw Error('candidate source changed after frozen request');
+    }
+  }
 }
 
 /**

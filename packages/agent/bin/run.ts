@@ -109,6 +109,7 @@ const {
   requireStoppedSourceCaptureReviewReferences,
   requireStoppedSourceCaptureReviewReceipt,
   requireStoppedSourceCapturePlanCas,
+  verifyStoppedSourceCaptureCurrent,
   projectInterruptedSourceOwnerReleasedResult,
   projectUnpreparedWorkReleaseResult,
   projectInterruptedSourceRetirementExpectedProjection,
@@ -2380,8 +2381,6 @@ type StoppedSourceCaptureSnapshot = HostStoppedSourceCaptureInput['candidateSnap
 
 type StoppedSourceCaptureEntry = StoppedSourceCaptureSnapshot['entries'][number];
 
-type StoppedSourceDriftCandidate = Extract<StoppedSourceCaptureSnapshot, { schema: 'StoppedSourceDriftCandidate/v1' }>;
-
 type StoppedSourceCandidateReview = {
   actor_id: string;
   history_ref: string;
@@ -4137,10 +4136,7 @@ function isStoppedSourceReviewArray(value: unknown): value is StoppedSourceCandi
 /** @param {string[]} args */
 async function captureStoppedSource(args: string[]) {
   const { readFileSync, writeFileSync, realpathSync } = await import('node:fs');
-  const { createHash } = await import('node:crypto');
   const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
-  const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
-  const { snapshotDeclaredSources } = await import('../src/orchestration/scoped-source-snapshot.ts');
   const { loadRuntimeConfig } = await import('../src/config/runtime-config.ts');
   const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts');
   const { deriveWorkspaceId } = await import('../src/workspace-identity.ts');
@@ -4179,159 +4175,7 @@ async function captureStoppedSource(args: string[]) {
   let approvedFiles: [string, Buffer][] = [];
 
   function verifyCurrent() {
-    for (const [absolute, approved] of approvedFiles)
-      if (!readFileSync(absolute).equals(approved)) throw Error('Capture approved evidence changed');
-
-    const terminalPath = path.resolve(root, input.terminalEvidence.observation_ref),
-      terminalRelative = path.relative(root, terminalPath);
-
-    if (
-      terminalRelative.startsWith('..') ||
-      path.isAbsolute(terminalRelative) ||
-      realpathSync(terminalPath) !== terminalPath
-    )
-      throw Error('Terminal observation path differs');
-    const terminalStat = lstatSync(terminalPath);
-
-    if (terminalStat.isFile() && terminalStat.size > 65536) throw Error('Terminal evidence exceeds bound');
-    const terminalBytes = readFileSync(terminalPath);
-
-    if (terminalBytes.length > 65536) throw Error('Terminal evidence exceeds bound');
-    /** @type {unknown} */
-    /** @type {unknown} */
-    const decodedTerminal: unknown = JSON.parse(terminalBytes.toString('utf8'));
-    const terminal = requireStoppedSourceTerminalRecord(decodedTerminal);
-
-    if (
-      !fixture &&
-      (terminal.native_status !== 'completed' ||
-        !terminal.source_turn_id ||
-        !terminal.final_message_id ||
-        terminal.current_tmp_only_turn_id === terminal.source_turn_id ||
-        terminal.owner_thread_id !== input.nativeSessionHandle)
-    )
-      throw Error('Actual stopped SOURCE turn provenance incomplete');
-
-    if (
-      terminal.schema !== (fixture ? 'FixtureObservedStoppedSource/v1' : 'RootObservedStoppedSource/v1') ||
-      terminal.status !== 'partial_stopped' ||
-      terminal.actor !== input.terminalEvidence.native_actor ||
-      terminal.action_id !== input.observation.action_id ||
-      terminal.issue_id !== input.observation.issue_id ||
-      terminal.host_attempt_id !== input.observation.host_attempt_id ||
-      terminal.observation_ref !== input.terminalEvidence.observation_ref
-    )
-      throw Error('actual terminal fixture evidence differs');
-
-    if (input.candidateSnapshot.schema === 'StoppedSourceDriftCandidate/v1') {
-      const candidateSnapshot = input.candidateSnapshot;
-      const candidate: StoppedSourceDriftCandidate = candidateSnapshot;
-
-      if (
-        terminal.source_io_ended_at !== candidate.source_io_ended_at ||
-        canonicalJsonDigest(terminal.terminal_inventory) !== canonicalJsonDigest(candidate.terminal_inventory)
-      )
-        throw Error('terminal actor inventory or Source I/O end binding differs');
-
-      const current = snapshotDeclaredSources(
-        requireSafeRepositoryAccess(root),
-        candidate.entries.map((entry) => entry.path),
-      );
-
-      const actual = current.entries
-        .map((entry) =>
-          entry.exists
-            ? { path: entry.path, presence: 'present', sha256: entry.sha256, size: entry.bytes }
-            : { path: entry.path, presence: 'absent', sha256: null, size: null },
-        )
-        .sort((left, right) => left.path.localeCompare(right.path));
-
-      const expected = [...candidate.entries].sort((left, right) => left.path.localeCompare(right.path));
-
-      if (canonicalJsonDigest(actual) !== canonicalJsonDigest(expected))
-        throw Error('candidate source presence or bytes changed after frozen request');
-
-      for (const change of candidate.external_changes) {
-        const eventPath = path.resolve(root, change.event_ref),
-          relative = path.relative(root, eventPath);
-
-        if (relative.startsWith('..') || path.isAbsolute(relative) || realpathSync(eventPath) !== eventPath)
-          throw Error('external readonly change evidence path differs');
-        const eventStat = lstatSync(eventPath);
-
-        if (eventStat.isSymbolicLink() || !eventStat.isFile() || eventStat.size > 65536)
-          throw Error('external readonly change evidence is not a bounded regular file');
-        const eventBytes = readFileSync(eventPath);
-
-        if (eventBytes.length > 65536) throw Error('external readonly change evidence exceeds bound');
-        /** @type {unknown} */
-        const decodedEvent: unknown = JSON.parse(eventBytes.toString('utf8'));
-
-        if (
-          !isRecord(decodedEvent) ||
-          Object.keys(decodedEvent).sort().join('\0') !==
-            [
-              'action_id',
-              'actor_id',
-              'before',
-              'current',
-              'host_attempt_id',
-              'issue_id',
-              'observed_at',
-              'owner_thread_id',
-              'path',
-              'schema',
-              'source_io_ended_at',
-              'terminal',
-            ].join('\0') ||
-          decodedEvent.schema !== 'RootObservedReadonlySourceChange/v1' ||
-          decodedEvent.action_id !== input.observation.action_id ||
-          decodedEvent.issue_id !== input.observation.issue_id ||
-          decodedEvent.host_attempt_id !== input.observation.host_attempt_id ||
-          decodedEvent.owner_thread_id !== input.nativeSessionHandle ||
-          decodedEvent.source_io_ended_at !== candidate.source_io_ended_at ||
-          decodedEvent.path !== change.path ||
-          decodedEvent.actor_id !== change.actor_id ||
-          decodedEvent.observed_at !== change.observed_at ||
-          canonicalJsonDigest(decodedEvent.before) !== canonicalJsonDigest(change.terminal) ||
-          canonicalJsonDigest(decodedEvent.terminal) !== canonicalJsonDigest(change.terminal) ||
-          canonicalJsonDigest(decodedEvent.current) !== canonicalJsonDigest(change.current) ||
-          Date.parse(change.observed_at) <= Date.parse(candidate.source_io_ended_at)
-        )
-          throw Error('external readonly change event binding differs');
-        approvedFiles.push([eventPath, eventBytes]);
-      }
-    } else if (input.candidateSnapshot.schema === 'StoppedSourceCandidatePresence/v1') {
-      const current = snapshotDeclaredSources(
-        requireSafeRepositoryAccess(root),
-        input.candidateSnapshot.entries.map((entry) => entry.path),
-      );
-
-      const actual = current.entries
-        .map((entry) =>
-          entry.exists
-            ? { path: entry.path, presence: 'present', sha256: entry.sha256, size: entry.bytes }
-            : { path: entry.path, presence: 'absent', sha256: null, size: null },
-        )
-        .sort((left, right) => left.path.localeCompare(right.path));
-
-      const expected = [...input.candidateSnapshot.entries].sort((left, right) => left.path.localeCompare(right.path));
-
-      if (canonicalJsonDigest(actual) !== canonicalJsonDigest(expected))
-        throw Error('candidate source changed after frozen request');
-    } else {
-      for (const entry of input.candidateSnapshot.entries) {
-        const absolute = path.resolve(root, entry.path),
-          relative = path.relative(root, absolute);
-
-        if (relative.startsWith('..') || path.isAbsolute(relative) || realpathSync(absolute) !== absolute)
-          throw Error('candidate source path differs');
-        const data = readFileSync(absolute);
-
-        if (data.length !== entry.size || createHash('sha256').update(data).digest('hex') !== entry.sha256)
-          throw Error('candidate source changed after frozen request');
-      }
-    }
+    verifyStoppedSourceCaptureCurrent(root, input, fixture, approvedFiles, requireStoppedSourceTerminalRecord);
   }
 
   verifyCurrent();
