@@ -33,7 +33,13 @@ import {
   fsSafePackageTreeSha256ByNativeTarget,
 } from './fs-safe-attestation.js';
 import { isRecord as isRecordValue } from '../contracts/forward-controller-values.js';
-import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import {
+  isBigIntValue,
+  isFunctionValue,
+  isNumberValue,
+  isObjectValue,
+  isStringValue,
+} from '../contracts/predicate-primitives.js';
 
 type LinuxNativeBinding = {
   readonly cloneFileExclusive: (sourceFd: number, targetRootFd: number, targetRelPath: string) => number;
@@ -115,11 +121,11 @@ interface QualifiedWindowsRemoval {
 
 type Thunk<T> = () => T;
 
-const choose = <T>(condition: unknown, yes: Thunk<T>, no: Thunk<T>): T => [no, yes][Number(Boolean(condition))]!();
+const choose = <T>(condition: boolean, yes: Thunk<T>, no: Thunk<T>): T => [no, yes][Number(Boolean(condition))]!();
 const all = (...values: readonly unknown[]): boolean => values.every(Boolean);
 const any = (...values: readonly unknown[]): boolean => values.some(Boolean);
 
-const reject = (condition: unknown, message: string): void =>
+const reject = (condition: boolean, message: string): void =>
   choose(
     condition,
     () => fail(message),
@@ -362,7 +368,7 @@ function loadLinuxNativeBinding(): LinuxNativeBinding | undefined {
     ? requiredNativeModule.getNativeBinding
     : undefined;
 
-  const isLinuxGetter = (value: unknown): value is () => LinuxNativeBinding | undefined => typeof value === 'function';
+  const isLinuxGetter = (value: unknown): value is () => LinuxNativeBinding | undefined => isFunctionValue(value);
 
   const binding = isLinuxGetter(linuxGetterValue) ? linuxGetterValue() : undefined;
   const expected = fsSafePackageTreeSha256ByNativeTarget[fsSafePackageNativeTarget];
@@ -374,9 +380,9 @@ function loadLinuxNativeBinding(): LinuxNativeBinding | undefined {
     process.platform === 'linux',
     packageStillAttested,
     matchesAttestedNativeBinding(binding, packageStillAttested),
-    typeof binding?.cloneFileExclusive === 'function',
-    typeof binding?.renameNoReplace === 'function',
-    typeof binding?.renameReplace === 'function',
+    isFunctionValue(binding?.cloneFileExclusive),
+    isFunctionValue(binding?.renameNoReplace),
+    isFunctionValue(binding?.renameReplace),
   );
 
   return [undefined, binding][Number(available)];
@@ -394,7 +400,7 @@ const windowsNativeMethods = [
 type WindowsNativeMethodValue = WindowsNativeBinding[keyof WindowsNativeBinding] | undefined;
 
 function isWindowsNativeMethod(value: unknown): value is WindowsNativeBinding[keyof WindowsNativeBinding] {
-  return typeof value === 'function';
+  return isFunctionValue(value);
 }
 
 function windowsNativeMethodValues(binding: WindowsNativeBinding): readonly WindowsNativeMethodValue[] {
@@ -483,23 +489,21 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
 
   const isNativeModuleExports = (value: unknown): value is QualifiedWindowsModules['exports'] =>
     isRecordValue(value) &&
-    (!('getNativeBinding' in value) ||
-      value.getNativeBinding === undefined ||
-      typeof value.getNativeBinding === 'function');
+    (!('getNativeBinding' in value) || value.getNativeBinding === undefined || isFunctionValue(value.getNativeBinding));
 
   if (!isNativeModuleExports(requiredNativeModule)) return undefined;
   const nativeModule = requiredNativeModule;
   const getterValue: unknown = Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value;
-  const isNativeGetter = (value: unknown): value is QualifiedWindowsModules['getter'] => typeof value === 'function';
+  const isNativeGetter = (value: unknown): value is QualifiedWindowsModules['getter'] => isFunctionValue(value);
   const getter = modules?.getter ?? (isNativeGetter(getterValue) ? getterValue : undefined);
 
-  if (typeof getter !== 'function') return undefined;
+  if (!isFunctionValue(getter)) return undefined;
   const binding = getter.call(nativeModule);
 
   if (!binding) return undefined;
   const methods = windowsNativeMethodValues(binding);
 
-  if (methods.some((method) => typeof method !== 'function')) return undefined;
+  if (methods.some((method) => !isFunctionValue(method))) return undefined;
 
   if (
     qualifiedWindowsBinding &&
@@ -825,7 +829,7 @@ const windowsDirectoryRenameDescriptor =
 
 const windowsDirectoryRenameValue: unknown = windowsDirectoryRenameDescriptor?.value;
 
-const isWindowsDirectoryRename = (value: unknown): value is WindowsDirectoryRename => typeof value === 'function';
+const isWindowsDirectoryRename = (value: unknown): value is WindowsDirectoryRename => isFunctionValue(value);
 
 const windowsDirectoryRename: WindowsDirectoryRename | undefined = isWindowsDirectoryRename(windowsDirectoryRenameValue)
   ? windowsDirectoryRenameValue
@@ -847,13 +851,13 @@ const windowsRemovalUnlinkValue: unknown = windowsRemovalUnlinkDescriptor?.value
 // export is writable/configurable, so identity pinning — not descriptor
 // writability — is the qualification, exactly as for the core pinned methods
 // in liveQualifiedWindowsBinding.
-const isWindowsRemovalStat = (value: unknown): value is WindowsRemovalStat => typeof value === 'function';
+const isWindowsRemovalStat = (value: unknown): value is WindowsRemovalStat => isFunctionValue(value);
 
 const windowsQualifiedRemovalStat: WindowsRemovalStat | undefined = isWindowsRemovalStat(windowsRemovalStatValue)
   ? windowsRemovalStatValue
   : undefined;
 
-const isWindowsRemovalUnlink = (value: unknown): value is WindowsRemovalUnlink => typeof value === 'function';
+const isWindowsRemovalUnlink = (value: unknown): value is WindowsRemovalUnlink => isFunctionValue(value);
 
 const windowsQualifiedRemovalUnlink: WindowsRemovalUnlink | undefined = isWindowsRemovalUnlink(
   windowsRemovalUnlinkValue,
@@ -880,8 +884,8 @@ const fsSafeWindowsProvider = all(
   process.platform === 'win32',
   fsSafePackageAttested,
   windowsNativeBinding,
-  typeof openRootFileSync === 'function',
-  typeof withFileLock === 'function',
+  isFunctionValue(openRootFileSync),
+  isFunctionValue(withFileLock),
 );
 
 function lockOwnerPayload(fd: number, label: string): void {
@@ -1873,7 +1877,7 @@ function sameCaptureMetadata<Field extends keyof BigIntStats>(
 function observedFileIdentity(stats: BigIntStats, label: string): string {
   reject(!stats.isFile() || stats.isSymbolicLink(), label + ' must be a regular file');
   reject(
-    typeof stats.dev !== 'bigint' || typeof stats.ino !== 'bigint' || typeof stats.birthtimeNs !== 'bigint',
+    !isBigIntValue(stats.dev) || !isBigIntValue(stats.ino) || !isBigIntValue(stats.birthtimeNs),
     label + ' identity is incomplete',
   );
   reject(
@@ -2536,9 +2540,9 @@ function ownedParentIdentity(stats: BigIntStats, label: string): string {
   );
   reject(
     any(
-      typeof stats.dev !== 'bigint',
-      typeof stats.ino !== 'bigint',
-      typeof stats.birthtimeNs !== 'bigint',
+      !isBigIntValue(stats.dev),
+      !isBigIntValue(stats.ino),
+      !isBigIntValue(stats.birthtimeNs),
       stats.ino === 0n,
       process.platform === 'win32' && stats.dev === 0n,
       stats.birthtimeNs <= 0n,
