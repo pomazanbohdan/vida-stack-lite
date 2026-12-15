@@ -333,6 +333,10 @@ import {
   registerHostStateStoreInstance,
 } from './orchestration/mastra-session-ledger.js';
 import {
+  assertConsumerMigrationBeforeImageTableRows,
+  assertConsumerMigrationBeforeImageTables,
+  assertConsumerMigrationRowPayload,
+  assertConsumerMigrationRowRecord,
   assertCorrectiveRecoveryArchiveIntegrity,
   assertCorrectiveRecoveryOriginalJournal,
   assertCorrectiveWriterAuthorityUnique,
@@ -6755,13 +6759,7 @@ export class HostStateStore {
     const readRestorePlan = (payload: string) => {
       const parsed: unknown = JSON.parse(payload);
 
-      requireState(
-        isPlainRecord(parsed) &&
-          isPlainRecord(parsed.before) &&
-          sameJson(Object.keys(parsed.before).sort(), [...tables].sort()) &&
-          Object.values(parsed.before).every(Array.isArray),
-        'consumer migration beforeimage tables differ',
-      );
+      assertConsumerMigrationBeforeImageTables(parsed, tables);
       const beforeValue = parsed.before;
 
       const before: MigrationRows = {
@@ -6773,14 +6771,14 @@ export class HostStateStore {
       for (const table of tables) {
         const rowsValue: unknown = beforeValue[table];
 
-        requireState(Array.isArray(rowsValue), 'consumer migration beforeimage tables differ');
+        assertConsumerMigrationBeforeImageTableRows(rowsValue);
         const checkedRows: Record<string, unknown>[] = [];
 
         for (const rowValue of rowsValue) {
-          requireState(isPlainRecord(rowValue), 'consumer migration row payload invalid');
+          assertConsumerMigrationRowRecord(rowValue);
           const rowPayload: unknown = rowValue.payload;
 
-          requireState(typeof rowPayload === 'string', 'consumer migration row payload invalid');
+          assertConsumerMigrationRowPayload(rowPayload);
 
           const decoded = decodeWorkspaceSqlRow(
             table,

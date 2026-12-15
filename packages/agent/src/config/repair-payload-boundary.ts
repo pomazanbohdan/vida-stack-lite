@@ -72,6 +72,16 @@ import type { MastraLedgerItem, MastraSessionLedgerState } from '../orchestratio
  * writer-result loop with its predecessor-deletion side effect (B-E18p,
  * below); no remainder stays inline for this reader.
  *
+ * B-E18s extension (host-state consumer migration restore-plan reader,
+ * B-E18h inventory #6): this module also owns the first cohesive part of the
+ * readRestorePlan beforeimage validation family - the beforeimage structure
+ * gate, the per-table beforeimage array gate and the two row payload gates -
+ * migrated verbatim in the legacy order under the legacy messages (below).
+ * The restore-plan row decode stays in host-state with its migrationRowValues
+ * wiring; the baseline retry gate and the workflow-run status gate remain
+ * inline for the later parts of this inventory item (the baseline retry gate
+ * keeps its readRows()/admissions() short-circuit positions in host-state).
+ *
  * B-E18r extension (host-state corrective recovery archive writer, B-E18k
  * inventory site 2): this module also owns the verbatim
  * CorrectiveExecutionRecovery/v1 archive row construction of the corrective
@@ -683,4 +693,101 @@ export function buildCorrectiveRecoveryArchive(
     original_work: originalWork,
     original_journal: { version: originalJournalVersion, state: originalJournalState },
   };
+}
+
+/**
+ * B-E18s verbatim migration of the beforeimage structure gate of the
+ * host-state consumer migration restore-plan reader (readRestorePlan inside
+ * #consumerMigrationState, B-E18h inventory #6): the parsed plan record
+ * check, the beforeimage record check, the canonical beforeimage table key
+ * set comparison against the migration table list and the all-arrays check
+ * of the beforeimage table values - in the same order under the single
+ * message 'consumer migration beforeimage tables differ', thrown as the
+ * same HostStateError. The legacy host-state requireState and this module's
+ * requireRepairBoundaryState are the same check (throw HostStateError when
+ * the condition is false), so the error class, message and evaluation order
+ * are unchanged. The migration table list is passed as an explicit parameter
+ * (the closure constant the legacy conjunction compared the canonical keys
+ * against); the beforeimage property reads stay inside the gate at their
+ * short-circuit positions in the same conjunction order (pure property
+ * reads, so the positions are unobservable, following the B-E18m scalar
+ * precedent), and the asserted narrowing restores the beforeimage record
+ * the legacy conjunction gave the caller via the asserted-expression
+ * mechanism (B-E18e precedent) before the caller's beforeValue read. The
+ * caller keeps the JSON parse at its original position around this gate;
+ * the per-table and row payload gates migrate below. Consumer count: one
+ * call site.
+ */
+export function assertConsumerMigrationBeforeImageTables(
+  parsed: unknown,
+  tables: readonly string[],
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the asserted narrowing keeps the unknown-valued record shapes the legacy conjunction gave the caller via the asserted-expression mechanism (B-E18s byte-exact scope).
+): asserts parsed is Record<string, unknown> & { readonly before: Record<string, unknown> } {
+  requireRepairBoundaryState(
+    isPlainRecord(parsed) &&
+      isPlainRecord(parsed.before) &&
+      sameJson(Object.keys(parsed.before).sort(), [...tables].sort()) &&
+      Object.values(parsed.before).every(Array.isArray),
+    'consumer migration beforeimage tables differ',
+  );
+}
+
+/**
+ * B-E18s verbatim migration of the per-table beforeimage array gate of the
+ * host-state consumer migration restore-plan reader (readRestorePlan inside
+ * #consumerMigrationState, B-E18h inventory #6): the same Array.isArray
+ * condition on the read beforeimage table value under the same single
+ * message 'consumer migration beforeimage tables differ' as the structure
+ * gate above, thrown as the same HostStateError. The legacy host-state
+ * requireState and this module's requireRepairBoundaryState are the same
+ * check (throw HostStateError when the condition is false), so the error
+ * class, message and evaluation order are unchanged. The caller keeps the
+ * table field read and the row loop at their original positions around this
+ * gate. Consumer count: one call site.
+ */
+export function assertConsumerMigrationBeforeImageTableRows(value: unknown): asserts value is unknown[] {
+  requireRepairBoundaryState(Array.isArray(value), 'consumer migration beforeimage tables differ');
+}
+
+/**
+ * B-E18s verbatim migration of the row record gate of the host-state
+ * consumer migration restore-plan reader (readRestorePlan inside
+ * #consumerMigrationState, B-E18h inventory #6): the same isPlainRecord
+ * condition under the same single message 'consumer migration row payload
+ * invalid', thrown as the same HostStateError. The legacy host-state
+ * requireState and this module's requireRepairBoundaryState are the same
+ * check (throw HostStateError when the condition is false), so the error
+ * class, message and evaluation order are unchanged. The asserted narrowing
+ * restores the unknown-valued record shape the legacy gate gave the caller
+ * via the asserted-expression mechanism before the caller's payload field
+ * read. The caller keeps the row iteration and the field read at their
+ * original positions around this gate. Consumer count: one call site.
+ */
+export function assertConsumerMigrationRowRecord(
+  value: unknown,
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the asserted narrowing restores the unknown-valued record shape the legacy gate gave the caller before the payload field read (B-E18s byte-exact scope).
+): asserts value is Record<string, unknown> {
+  requireRepairBoundaryState(isPlainRecord(value), 'consumer migration row payload invalid');
+}
+
+/**
+ * B-E18s verbatim migration of the row payload gate of the host-state
+ * consumer migration restore-plan reader (readRestorePlan inside
+ * #consumerMigrationState, B-E18h inventory #6): the same typeof string
+ * condition under the same single message 'consumer migration row payload
+ * invalid' as the row record gate above, thrown as the same HostStateError.
+ * The legacy host-state requireState and this module's
+ * requireRepairBoundaryState are the same check (throw HostStateError when
+ * the condition is false), so the error class, message and evaluation order
+ * are unchanged. The asserted narrowing restores the string payload the
+ * legacy gate gave the caller before the row decode reads it as UTF-8 bytes.
+ * The caller keeps the payload field read and the row decode at their
+ * original positions around this gate. Consumer count: one call site.
+ */
+export function assertConsumerMigrationRowPayload(
+  value: unknown,
+  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim typeof conjunct migrated byte-exact from the legacy row payload gate (B-E18s): the same typeof condition in the same position as the legacy conjunction.
+): asserts value is string {
+  requireRepairBoundaryState(typeof value === 'string', 'consumer migration row payload invalid');
+  // oxlint-enable anti-slop/no-runtime-typeof
 }
