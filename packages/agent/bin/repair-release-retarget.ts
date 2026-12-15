@@ -47,11 +47,13 @@ import {
   candidateSealFields,
   keys,
   jsonValue,
+  nativeManifest,
   object,
   observationPath,
   unseal,
   type JsonRecord,
   type JsonValue,
+  type StandaloneManifest,
 } from '../src/config/repair-release-retarget-boundary.ts';
 
 type FileIdentity = readonly [number, number, number, number, number];
@@ -87,16 +89,6 @@ type NativeCandidate = {
   archive: string;
   pack_metadata: [PackMetadataEntry];
   target?: 'bun-linux-x64' | 'bun-windows-x64';
-} & Record<string, unknown>;
-
-type StandaloneManifest = {
-  schema: string;
-  version: string;
-  pin: string;
-  target: string;
-  inputs: Array<{ path: string; bytes: number; sha256: string }>;
-  payloadId: string;
-  asset: { file: string; bytes: number; sha256: string };
 } & Record<string, unknown>;
 
 type PackMetadataEntry = { filename: string; files: PackFile[] } & Record<string, unknown>;
@@ -473,74 +465,6 @@ function candidateSeal(root: string, operation: string, target?: NativeReleaseTa
     seal,
     observations: actual.concat(sealObservation),
   };
-}
-
-function nativeString(value: JsonRecord, key: string, label: string): string {
-  const result = value[key];
-  require(typeof result === 'string', label);
-
-  return result;
-}
-
-function nativeBytes(value: JsonRecord, key: string, label: string): number {
-  const result = value[key];
-  require(typeof result === 'number' && Number.isSafeInteger(result), label);
-
-  return result;
-}
-
-function nativeAsset(value: unknown): StandaloneManifest['asset'] {
-  keys(value, ['file', 'bytes', 'sha256']);
-
-  return {
-    file: nativeString(value, 'file', 'candidate native asset fields invalid'),
-    bytes: nativeBytes(value, 'bytes', 'candidate native asset fields invalid'),
-    sha256: nativeString(value, 'sha256', 'candidate native asset fields invalid'),
-  };
-}
-
-function nativeInput(value: unknown): StandaloneManifest['inputs'][number] {
-  keys(value, ['path', 'bytes', 'sha256']);
-
-  return {
-    path: nativeString(value, 'path', 'candidate input fields invalid'),
-    bytes: nativeBytes(value, 'bytes', 'candidate input fields invalid'),
-    sha256: nativeString(value, 'sha256', 'candidate input fields invalid'),
-  };
-}
-
-function nativeInputs(value: unknown): StandaloneManifest['inputs'] {
-  require(Array.isArray(value) && value.length > 0, 'candidate build input inventory differs');
-  const inputs = value.map(nativeInput);
-  require(new Set(inputs.map(observationPath)).size === inputs.length, 'candidate build input inventory differs');
-
-  return inputs;
-}
-
-function nativeManifest(value: unknown, version: string, pin: string): StandaloneManifest {
-  keys(value, ['schema', 'version', 'pin', 'target', 'inputs', 'payloadId', 'asset']);
-
-  const manifest = {
-    schema: nativeString(value, 'schema', 'candidate native manifest fields invalid'),
-    version: nativeString(value, 'version', 'candidate native manifest fields invalid'),
-    pin: nativeString(value, 'pin', 'candidate native manifest fields invalid'),
-    target: nativeString(value, 'target', 'candidate native manifest fields invalid'),
-    payloadId: nativeString(value, 'payloadId', 'candidate native manifest fields invalid'),
-    inputs: nativeInputs(value.inputs),
-    asset: nativeAsset(value.asset),
-  };
-
-  require(manifest.schema === 'VidaStandaloneBuild/v1' &&
-    manifest.version === version &&
-    manifest.pin === pin &&
-    /^bun-(windows|linux|darwin)-(x64|arm64)(-baseline)?$/.test(manifest.target), 'candidate native manifest differs');
-  require(/^[a-f0-9]{64}$/.test(manifest.payloadId), 'candidate build input inventory differs');
-  require(manifest.asset.file ===
-    'vida-agent-' +
-      manifest.target +
-      (manifest.target.startsWith('bun-windows-') ? '.exe' : ''), 'candidate target asset name differs');
-
-  return manifest;
 }
 
 function assertNativeBuildInputs(

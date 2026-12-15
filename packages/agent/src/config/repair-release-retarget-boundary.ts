@@ -17,7 +17,15 @@
  * moves (B-E20bn). Pilot B-E20by extends the moved set with
  * observationPath, the shared observation-record path extractor called
  * by both the plan-validation and native-manifest families; its isRecord
- * gate resolves to the byte-identical verified src owner.
+ * gate resolves to the byte-identical verified src owner. Pilot B-E20ca
+ * extends the moved set with the native candidate manifest parsing family
+ * (nativeString, nativeBytes, nativeAsset, nativeInput, nativeInputs,
+ * nativeManifest, and the StandaloneManifest type). The adjacent
+ * assertNativeBuildInputs stays in the bin: its PackFile, ReadObservation,
+ * and standaloneBuildInputInventory dependencies are bin-local until the
+ * pack-input layer moves. Only nativeManifest and StandaloneManifest are
+ * exported — they are the bin's remaining consumers; the five field gates
+ * stay module-private exactly as they were module-private in the bin.
  */
 import {
   requireRelease as require,
@@ -111,4 +119,89 @@ export function observationPath(value: unknown): string {
   require(isRecord(value) && typeof value.path === 'string', 'observation path is invalid');
 
   return value.path;
+}
+
+export type StandaloneManifest = {
+  schema: string;
+  version: string;
+  pin: string;
+  target: string;
+  inputs: Array<{ path: string; bytes: number; sha256: string }>;
+  payloadId: string;
+  asset: { file: string; bytes: number; sha256: string };
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim move (B-E20ca): the schema-derived manifest record view; the field gates below establish the concrete per-field contract before typed use.
+} & Record<string, unknown>;
+
+function nativeString(value: JsonRecord, key: string, label: string): string {
+  const result = value[key];
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20ca): legacy string form gate of the candidate manifest field: the typeof check is the validation itself.
+  require(typeof result === 'string', label);
+
+  return result;
+}
+
+function nativeBytes(value: JsonRecord, key: string, label: string): number {
+  const result = value[key];
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- verbatim move (B-E20ca): legacy number form gate of the candidate manifest field: the typeof check is the validation itself.
+  require(typeof result === 'number' && Number.isSafeInteger(result), label);
+
+  return result;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim move (B-E20ca): boundary entry: the candidate asset value arrives unvalidated; the keys gate validates the record form and exact key set before typed field use.
+function nativeAsset(value: unknown): StandaloneManifest['asset'] {
+  keys(value, ['file', 'bytes', 'sha256']);
+
+  return {
+    file: nativeString(value, 'file', 'candidate native asset fields invalid'),
+    bytes: nativeBytes(value, 'bytes', 'candidate native asset fields invalid'),
+    sha256: nativeString(value, 'sha256', 'candidate native asset fields invalid'),
+  };
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim move (B-E20ca): boundary entry: the candidate input value arrives unvalidated; the keys gate validates the record form and exact key set before typed field use.
+function nativeInput(value: unknown): StandaloneManifest['inputs'][number] {
+  keys(value, ['path', 'bytes', 'sha256']);
+
+  return {
+    path: nativeString(value, 'path', 'candidate input fields invalid'),
+    bytes: nativeBytes(value, 'bytes', 'candidate input fields invalid'),
+    sha256: nativeString(value, 'sha256', 'candidate input fields invalid'),
+  };
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim move (B-E20ca): boundary entry: the candidate input inventory arrives unvalidated; the array-form gate validates before the per-item parse and duplicate-path check.
+function nativeInputs(value: unknown): StandaloneManifest['inputs'] {
+  require(Array.isArray(value) && value.length > 0, 'candidate build input inventory differs');
+  const inputs = value.map(nativeInput);
+  require(new Set(inputs.map(observationPath)).size === inputs.length, 'candidate build input inventory differs');
+
+  return inputs;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim move (B-E20ca): boundary entry: the candidate manifest payload arrives unvalidated; the keys gate validates the record form and exact key set before typed field use.
+export function nativeManifest(value: unknown, version: string, pin: string): StandaloneManifest {
+  keys(value, ['schema', 'version', 'pin', 'target', 'inputs', 'payloadId', 'asset']);
+
+  const manifest = {
+    schema: nativeString(value, 'schema', 'candidate native manifest fields invalid'),
+    version: nativeString(value, 'version', 'candidate native manifest fields invalid'),
+    pin: nativeString(value, 'pin', 'candidate native manifest fields invalid'),
+    target: nativeString(value, 'target', 'candidate native manifest fields invalid'),
+    payloadId: nativeString(value, 'payloadId', 'candidate native manifest fields invalid'),
+    inputs: nativeInputs(value.inputs),
+    asset: nativeAsset(value.asset),
+  };
+
+  require(manifest.schema === 'VidaStandaloneBuild/v1' &&
+    manifest.version === version &&
+    manifest.pin === pin &&
+    /^bun-(windows|linux|darwin)-(x64|arm64)(-baseline)?$/.test(manifest.target), 'candidate native manifest differs');
+  require(/^[a-f0-9]{64}$/.test(manifest.payloadId), 'candidate build input inventory differs');
+  require(manifest.asset.file ===
+    'vida-agent-' +
+      manifest.target +
+      (manifest.target.startsWith('bun-windows-') ? '.exe' : ''), 'candidate target asset name differs');
+
+  return manifest;
 }
