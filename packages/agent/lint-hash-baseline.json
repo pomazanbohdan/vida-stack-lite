@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-15 errors=3085",
+  "generatedFrom": "oxlint json 2026-12-15 errors=3059",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -2493,10 +2493,10 @@
       "count": 5
     },
     "tooling/coverage-cli-sqlite.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 42
+      "count": 17
     },
     "tooling/coverage-cli-sqlite.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 2
+      "count": 1
     },
     "tooling/coverage-cli-sqlite.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 9

@@ -2,6 +2,14 @@ import { mock } from 'bun:test';
 import { Database, Statement } from 'bun:sqlite';
 import * as nativeFs from 'node:fs';
 import path from 'node:path';
+import {
+  isBigIntValue,
+  isBooleanValue,
+  isFunctionValue,
+  isNumberValue,
+  isObjectValue as isObjectPrimitive,
+  isStringValue,
+} from '../src/contracts/predicate-primitives.js';
 
 export type CliSqlJson = null | boolean | number | string | CliSqlJson[] | { [key: string]: CliSqlJson };
 
@@ -69,11 +77,11 @@ type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
 type RememberedDescriptor = { descriptor: PropertyDescriptor; method: UnknownCallable };
 
 function isUnknownCallable(value: unknown): value is UnknownCallable {
-  return typeof value === 'function';
+  return isFunctionValue(value);
 }
 
 function isObjectValue(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object';
+  return isObjectPrimitive(value) && value !== null;
 }
 
 type HostFact = {
@@ -163,11 +171,11 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
   function snapshot(value: unknown, depth = 0): CliSqlJson {
     if (depth > maxSnapshotDepth) throw new Error('snapshot nesting exceeds 16 levels');
 
-    if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+    if (value === null || isStringValue(value) || isBooleanValue(value)) return value;
 
-    if (typeof value === 'bigint') return { type: 'bigint', decimal: String(value) };
+    if (isBigIntValue(value)) return { type: 'bigint', decimal: String(value) };
 
-    if (typeof value === 'number') return Number.isFinite(value) ? value : { type: 'number', value: String(value) };
+    if (isNumberValue(value)) return Number.isFinite(value) ? value : { type: 'number', value: String(value) };
 
     if (value instanceof Uint8Array) return payloadReference(value);
 
@@ -251,7 +259,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
         if (descriptor && 'value' in descriptor && ['string', 'number'].includes(typeof descriptor.value))
           result.set(key, snapshot(descriptor.value));
       }
-    } else if (typeof error === 'string' || typeof error === 'number' || typeof error === 'boolean') {
+    } else if (isStringValue(error) || isNumberValue(error) || isBooleanValue(error)) {
       result.set('value', snapshot(error));
     }
 
@@ -300,10 +308,10 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
     return args.every(
       (value) =>
         value === null ||
-        typeof value === 'string' ||
-        typeof value === 'number' ||
-        typeof value === 'boolean' ||
-        typeof value === 'bigint' ||
+        isStringValue(value) ||
+        isNumberValue(value) ||
+        isBooleanValue(value) ||
+        isBigIntValue(value) ||
         value instanceof Uint8Array,
     );
   }
@@ -439,7 +447,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
           statement = original.call(this, ...args);
         } catch (error) {
           try {
-            if (connection && typeof sql === 'string')
+            if (connection && isStringValue(sql))
               recordOperation(`Database.${method}`, sql, connection, args.slice(1), 'threw', error);
           } catch {
             issue(`Database.${method} factory error capture failed.`);
@@ -448,7 +456,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
           throw error;
         }
 
-        if (typeof sql !== 'string' || !(statement instanceof Statement) || !connection) {
+        if (!isStringValue(sql) || !(statement instanceof Statement) || !connection) {
           issue(`SQLite ${method} returned a statement or SQL form the observer cannot bind.`);
 
           return statement;
@@ -488,7 +496,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
     const fileDescriptor =
       main !== undefined && main !== null ? Object.getOwnPropertyDescriptor(main, 'file') : undefined;
 
-    if (!fileDescriptor || !('value' in fileDescriptor) || typeof fileDescriptor.value !== 'string') return;
+    if (!fileDescriptor || !('value' in fileDescriptor) || !isStringValue(fileDescriptor.value)) return;
 
     if (fileDescriptor.value !== host.path) return;
     let rows: CliSqlJson;
@@ -519,7 +527,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
       value: function (this: Database, ...args: unknown[]): unknown {
         const sql = args[0];
         const connection = this instanceof Database ? connectionFor(this) : null;
-        const supportedExec = method === 'exec' && args.length === 1 && typeof sql === 'string';
+        const supportedExec = method === 'exec' && args.length === 1 && isStringValue(sql);
 
         if (!supportedExec) {
           unsupported.add(`Database.${method}`);
@@ -532,7 +540,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
           result = original.call(this, ...args);
         } catch (error) {
           try {
-            if (connection && typeof sql === 'string')
+            if (connection && isStringValue(sql))
               recordOperation(`Database.${method}`, sql, connection, args.slice(1), 'threw', error);
           } catch {
             issue(`Database.${method} error capture failed.`);
@@ -542,7 +550,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
         }
 
         try {
-          if (connection && typeof sql === 'string')
+          if (connection && isStringValue(sql))
             recordOperation(`Database.${method}`, sql, connection, args.slice(1), 'returned', result);
         } catch {
           issue(`Database.${method} result capture failed.`);
@@ -567,7 +575,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
       ['dev', 'ino', 'nlink', 'mode'].every((key) => {
         const field: unknown = Object.getOwnPropertyDescriptor(value, key)?.value;
 
-        return typeof field === 'bigint' || typeof field === 'number';
+        return isBigIntValue(field) || isNumberValue(field);
       })
     );
   }
@@ -575,8 +583,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
   function statField(stat: HostLstatResult, key: string): bigint | number {
     const value: unknown = Object.getOwnPropertyDescriptor(stat, key)?.value;
 
-    if (typeof value !== 'bigint' && typeof value !== 'number')
-      throw new Error('Host lstat identity field is invalid: ' + key);
+    if (!isBigIntValue(value) && !isNumberValue(value)) throw new Error('Host lstat identity field is invalid: ' + key);
 
     return value;
   }
@@ -594,7 +601,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
 
       if (
         !host ||
-        typeof requestedPath !== 'string' ||
+        !isStringValue(requestedPath) ||
         path.resolve(requestedPath) !== host.path ||
         suppliedOptions === null ||
         typeof suppliedOptions !== 'object' ||
@@ -659,7 +666,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
         const previous = activeHost;
         let host: HostFact | null = null;
 
-        if (typeof root === 'string' && typeof relative === 'string') {
+        if (isStringValue(root) && isStringValue(relative)) {
           host = {
             path: path.resolve(root, relative),
             stats: [],

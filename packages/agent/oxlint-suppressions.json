@@ -2543,7 +2543,7 @@
   },
   "tooling/coverage-cli-sqlite.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 44
+      "count": 18
     },
     "anti-slop/no-unknown-parameters": {
       "count": 9
