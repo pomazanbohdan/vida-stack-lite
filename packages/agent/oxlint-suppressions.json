@@ -2739,17 +2739,11 @@
     }
   },
   "tooling/mutation-test-adapter.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 13
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 16
     },
     "anti-slop/no-unknown-returns": {
       "count": 4
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
     }
   },
   "tooling/mutation-test-preload.ts": {
