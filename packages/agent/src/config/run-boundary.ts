@@ -2882,11 +2882,13 @@ export function projectStoppedSourceCaptureResult(result: HostStateSnapshot): St
  * request digest keeps the legacy canonical digest of the workspace-id-
  * stripped request. The bin consumer captureStoppedSource passes the
  * workspace-id-stripped frozen request and the negated fixture flag after
- * the unchanged 'capture plan CAS differs' guard inside its inspect/plan
- * branch; the CAS guard itself, the exclusive-create plan write, the
- * database open/close wiring, the verifyCurrent and verifyAuthorization
- * closures and the argv derivations stay in bin/run.ts (the B-E20aq residual
- * inventory).
+ * the migrated requireStoppedSourceCapturePlanCas gate call inside its
+ * inspect/plan branch - the CAS guard itself migrated verbatim to that
+ * gate beside the B-E20at gates in anti-slop campaign B-E20av - and the
+ * exclusive-create plan write, the database open/close wiring, the
+ * verifyCurrent and verifyAuthorization
+ * closures and the argv derivations stay in bin/run.ts (the B-E20aq
+ * residual inventory, narrowed by B-E20av).
  *
  * Schema decision: schemas/ carries no stopped-source capture plan record
  * schema, so the record stays code-only per the
@@ -2933,9 +2935,11 @@ export function buildStoppedSourceCapturePlan<TRequest>(
  * reference keeps the legacy root-relative forward-slash normalization. The
  * bin consumer captureStoppedSource passes the mode, project root, plan path
  * and the built plan's request digest after the unchanged exclusive-create
- * plan write inside its inspect/plan branch; the CAS guard, the plan write,
- * the database open/close wiring and the argv derivations stay in bin/run.ts
- * (the B-E20aq residual inventory).
+ * plan write inside its inspect/plan branch; the CAS guard migrated
+ * verbatim to the requireStoppedSourceCapturePlanCas gate beside the
+ * B-E20at gates in anti-slop campaign B-E20av, and the plan write, the
+ * database open/close wiring and the argv derivations stay in bin/run.ts
+ * (the B-E20aq residual inventory, narrowed by B-E20av).
  *
  * Schema decision: schemas/ carries no capture inspect/plan output record
  * schema and this projection stamps no schema label, so the projection stays
@@ -3167,6 +3171,48 @@ export function requireStoppedSourceCaptureReviewReceipt(
     receipt.request_digest !== requestDigest
   )
     throw Error('Capture frozen review receipt differs');
+}
+
+/**
+ * Legacy bin inline stopped-source capture plan CAS guard verbatim,
+ * extracted from the captureStoppedSource inspect/plan branch assembly in
+ * anti-slop campaign B-E20av (the B-E20aq residual inventory item 'CAS
+ * guard'): the two expected-value digest comparisons - the selected work
+ * row version against the expected work version and the ledger snapshot
+ * version against the expected ledger version - which throws 'capture plan
+ * CAS differs' on any mismatch. The gate is pure validation: it introduces
+ * no message beyond the fixed one and no ordering risk, and the four
+ * versions are raw parameters whose canonical digests are computed inside
+ * the gate at the identical conjunction positions (the verify B-E20at
+ * lazy-digest precedent: an eager caller-computed digest would surface a
+ * digest throw ahead of an earlier conjunct mismatch). The selected-row DB
+ * read and the workspace inspection stay in bin/run.ts. The bin consumer
+ * captureStoppedSource passes the selected work row version, the expected
+ * work version, the ledger snapshot version and the expected ledger version
+ * after the unchanged inspect/plan mode check inside its inspect/plan
+ * branch; the exclusive-create plan write, the plan construction, the
+ * database open/close wiring, the verifyCurrent and verifyAuthorization
+ * closures and the argv derivations stay in bin/run.ts (the B-E20aq
+ * residual inventory, narrowed by B-E20av).
+ *
+ * Schema decision: schemas/ carries no stopped-source capture plan CAS
+ * record schema and the gate stamps no schema label, so the gate stays
+ * code-only per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d
+ * precedent and no mirror schema is authored.
+ */
+
+/** The legacy bin stopped-source capture plan CAS gate verbatim: the selected work row version and the ledger snapshot version compared against their expected versions throw 'capture plan CAS differs' on any mismatch. */
+export function requireStoppedSourceCapturePlanCas(
+  selectedVersion: StateVersion,
+  expectedWork: StateVersion,
+  ledgerVersion: StateVersion | null,
+  expectedLedger: StateVersion,
+): void {
+  if (
+    canonicalJsonDigest(selectedVersion) !== canonicalJsonDigest(expectedWork) ||
+    canonicalJsonDigest(ledgerVersion) !== canonicalJsonDigest(expectedLedger)
+  )
+    throw Error('capture plan CAS differs');
 }
 
 /**

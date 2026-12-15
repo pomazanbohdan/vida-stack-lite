@@ -108,6 +108,7 @@ const {
   requireStoppedSourceCaptureManifestAuthorization,
   requireStoppedSourceCaptureReviewReferences,
   requireStoppedSourceCaptureReviewReceipt,
+  requireStoppedSourceCapturePlanCas,
   projectInterruptedSourceOwnerReleasedResult,
   projectUnpreparedWorkReleaseResult,
   projectInterruptedSourceRetirementExpectedProjection,
@@ -4411,11 +4412,12 @@ async function captureStoppedSource(args: string[]) {
   }
 
   if (['inspect', 'plan'].includes(mode)) {
-    if (
-      canonicalJsonDigest(selected.version) !== canonicalJsonDigest(operation.expectedWork) ||
-      canonicalJsonDigest(workspace.ledger_version) !== canonicalJsonDigest(operation.expectedLedger)
-    )
-      throw Error('capture plan CAS differs');
+    requireStoppedSourceCapturePlanCas(
+      selected.version,
+      operation.expectedWork,
+      workspace.ledger_version,
+      operation.expectedLedger,
+    );
 
     const plan = buildStoppedSourceCapturePlan(operation, !fixture);
 
