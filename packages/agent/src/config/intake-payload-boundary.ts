@@ -56,8 +56,8 @@ import { createHash } from 'node:crypto';
  *   the artifact reference filter query at its original position before
  *   this gate; the filtered intake reference array and the compared
  *   verified intake reference/sha256 scalars are passed in as explicit
- *   parameters. The B-E18x inventory marks this site reference-only: it
- *   reads no intake bytes and performs no parse. Consumer count: one call
+ *   parameters. This site reads no intake bytes and performs no parse.
+ *   Consumer count: one call
  *   site.
  * - Site D (migrated here across B-E18aa, B-E18ab, B-E18ac, B-E18ad,
  *   B-E18ae and B-E18af): the configured-frontier repair original intake gates and
@@ -204,8 +204,8 @@ export function assertSessionProducerSelectionMatchesOriginalAdmittedItem(
  * position before this gate; the filtered intake reference array and the
  * compared verified intake reference and sha256 scalars are passed in as
  * explicit parameters because the intake value is not consumed after the
- * gate and the site reads no intake bytes and performs no parse (the B-E18x
- * inventory marks this site reference-only). The hashPattern owner stays
+ * gate and the site reads no intake bytes and performs no parse. The
+ * hashPattern owner stays
  * mastra-session-ledger, imported per the B-E18j receipt boundary precedent
  * rather than copied, and the sameJson comparison reuses this module's
  * existing B-E18z verbatim mirror. Consumer count: one call site.
