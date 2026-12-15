@@ -47,6 +47,7 @@ import {
   parseTerminalSynthesisDenial,
   parseTerminalSynthesisSummary,
   requireRebind,
+  type RetainedSourceCustodyBeforeimageBinding,
   sha,
   validateOriginalConfiguredContext,
 } from '../src/config/runtime-config-rebind-boundary.ts';
@@ -82,6 +83,8 @@ import { parseMastraSessionLedgerState } from '../src/orchestration/mastra-sessi
 import { standaloneRuntime } from './bun.ts';
 import { decodeWorkspaceSqlRow } from '../src/config/host-persisted-row.js';
 import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import type { CanonicalJsonObject, CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
+import type { ObservedResearchBinding } from '../src/research-journal-contract.ts';
 /** Closed set at the dynamic SQL identifier boundary. */
 
 type RebindSqlTable = 'agent_host_state' | 'agent_host_mastra_session_ledger' | 'agent_host_governance';
@@ -171,7 +174,7 @@ type CheckedMastraLedgerRow = import('../src/config/host-persisted-row.js').Work
 };
 
 type CheckedGovernanceRow = import('../src/config/host-persisted-row.js').WorkspaceGovernanceSqlRow & {
-  readonly value: Record<string, unknown> & { readonly status: string };
+  readonly value: CanonicalJsonObject & { readonly status: string };
 };
 
 function isCheckedWorkState(value: unknown): value is RebindWorkState {
@@ -182,7 +185,7 @@ function isCheckedCoordinationLedger(value: unknown): value is RebindCoordinatio
   return validateCoordinationLedgerV1(value).ok;
 }
 
-function isCheckedGovernanceValue(value: unknown): value is Record<string, unknown> & { readonly status: string } {
+function isCheckedGovernanceValue(value: unknown): value is CanonicalJsonObject & { readonly status: string } {
   return isPlainRecord(value) && isStringValue(value.status);
 }
 
@@ -196,7 +199,7 @@ function isCheckedLedgerRow(row: CheckedHostStateRow): row is CheckedCoordinatio
 
 function isSynthesisInputEvidence(
   value: unknown,
-): value is Record<string, unknown> & { status: string; agent_id: string; tool_call_ref: string } {
+): value is CanonicalJsonObject & { status: string; agent_id: string; tool_call_ref: string } {
   return (
     isPlainRecord(value) &&
     isStringValue(value.status) &&
@@ -205,6 +208,9 @@ function isSynthesisInputEvidence(
   );
 }
 
+// KEEP (unknown parameter): predecessor_refs is a member of the hasExactKeys-narrowed
+// Record<string, unknown> provenance record (boundary guard type, runtime-config-rebind-boundary.ts:1212),
+// so the member stays unknown; the guard chain below validates each reference before use.
 function synthesisPredecessorResultIds(value: unknown): string[] {
   requireRebind(isUnknownArray(value) && value.length === 2, 'synthesis predecessor reference count differs');
   /** @type {string[]} */
@@ -225,7 +231,7 @@ function synthesisPredecessorResultIds(value: unknown): string[] {
   return ids;
 }
 
-function isSynthesisReportEvidence(value: unknown): value is Record<string, unknown> & {
+function isSynthesisReportEvidence(value: unknown): value is CanonicalJsonObject & {
   exit_code: number;
   input_path: string;
   command: readonly unknown[];
@@ -240,11 +246,11 @@ function isSynthesisReportEvidence(value: unknown): value is Record<string, unkn
   );
 }
 
-function isSynthesisOutputSummary(value: unknown): value is Record<string, unknown> & {
+function isSynthesisOutputSummary(value: unknown): value is CanonicalJsonObject & {
   schema: string;
   readiness: string;
   material_gaps?: readonly unknown[];
-  completeness?: Record<string, unknown>;
+  completeness?: CanonicalJsonObject;
 } {
   return (
     isPlainRecord(value) &&
@@ -545,6 +551,11 @@ function assertFencePresent(
 
 const MAX_ORIGINAL_CONTEXT_EXPORT_BYTES = 262144;
 const MAX_NATIVE_ASSET_BYTES = 1024 * 1024 * 1024;
+
+// KEEP (unknown parameter): generic serializer carrier — callers pass named artifact/operation
+// literals and typed domain objects (this file :3085,3549,3562,3830,4022,4108,4194); narrowing to
+// CanonicalJsonValue would break assignability of index-signature-less interfaces.
+
 const json = (value: unknown): string => JSON.stringify(value, null, 2) + '\n';
 const receiptPath = '.agent/runtime-initialization.v1.json';
 const configPath = 'agent-runtime.config.v1.yaml';
@@ -639,7 +650,9 @@ const externalSourceCorrectionReportSchema = Object.assign(externalSourceCorrect
   $defs: sourceCorrectionDefinitions,
 });
 
-function validateExternalSourceCorrectionReport(value: unknown): value is SourceCorrectionExternalReportView {
+function validateExternalSourceCorrectionReport(
+  value: SourceCorrectionExternalReportView,
+): value is SourceCorrectionExternalReportView {
   return (
     ajv.compile(/** @type {import('ajv/dist/2020.js').AnySchemaObject} */ (externalSourceCorrectionReportSchema))(
       value,
@@ -647,7 +660,9 @@ function validateExternalSourceCorrectionReport(value: unknown): value is Source
   );
 }
 
-function assertExternalSourceCorrectionReport(value: unknown): asserts value is SourceCorrectionExternalReportView {
+function assertExternalSourceCorrectionReport(
+  value: SourceCorrectionExternalReportView,
+): asserts value is SourceCorrectionExternalReportView {
   requireRebind(validateExternalSourceCorrectionReport(value), 'external source correction report schema invalid');
 }
 
@@ -660,6 +675,9 @@ const operationDigest = (operation: { readonly schema: string; readonly plan: un
 
 const validateReadonlyOwner = ajv.compile(workSchema);
 
+// KEEP (unknown parameter): both callers pass CoordinationLedger operations members typed
+// unknown (src/contracts/envelopes.ts:270 operations: Readonly<Record<string, unknown>>[]);
+// the isStringArray guard below validates before sorting.
 function sortedTextValues(value: unknown): string[] {
   requireRebind(isStringArray(value), 'Host resource list is malformed');
 
@@ -681,7 +699,7 @@ function hasControlCharacter(value: string) {
 type RebindMastraRunSnapshot = {
   readonly runId: string;
   readonly status: string;
-  readonly context: Record<string, unknown>;
+  readonly context: CanonicalJsonObject;
 };
 
 function isMastraRunSnapshot(value: unknown): value is RebindMastraRunSnapshot {
@@ -692,7 +710,7 @@ function isMastraRunSnapshot(value: unknown): value is RebindMastraRunSnapshot {
 
 type OriginalContextAction = import('../src/config/runtime-config-rebind-boundary.ts').OriginalContextActionBinding;
 
-function stableVersionParts(value: unknown): [number, number, number] | null {
+function stableVersionParts(value: string): [number, number, number] | null {
   if (!isStringValue(value) || !stableVersion.test(value)) return null;
   const parts = value.split('.').map(Number);
   const [major, minor, patch] = parts;
@@ -704,7 +722,7 @@ function stableVersionParts(value: unknown): [number, number, number] | null {
   return [major, minor, patch];
 }
 
-function isCurrentOrLaterStableVersion(candidate: unknown, baseline: unknown) {
+function isCurrentOrLaterStableVersion(candidate: string, baseline: string) {
   const left = stableVersionParts(candidate),
     right = stableVersionParts(baseline);
 
@@ -715,6 +733,9 @@ function isCurrentOrLaterStableVersion(candidate: unknown, baseline: unknown) {
   return true;
 }
 
+// KEEP (unknown parameter): the exported recovery-review entry below forwards caller-held
+// originalContexts (bin/run.ts:5607-5666 keeps the in-memory carrier typed unknown, outside lane
+// scope) to the boundary parser parseOriginalContextActionBinding; guards validate before use.
 function validateOriginalContextCollection(value: unknown): Map<string, OriginalContextAction> {
   if (value === undefined) return new Map();
   requireRebind(isUnknownArray(value) && value.length > 0, 'original context collection must be a nonempty array');
@@ -790,7 +811,7 @@ function assertRecoveryReviewVersions(inspected: ReturnType<typeof inspectHistor
   };
 }
 
-function isHistoricalFrontierSnapshot(value: unknown): boolean {
+function isHistoricalFrontierSnapshot(value: CanonicalJsonValue): boolean {
   return isPlainRecord(value) && value.status === 'suspended';
 }
 
@@ -804,11 +825,16 @@ function isHistoricalWaveAtIndex(
   );
 }
 
+// KEEP (unknown parameter): engineSnapshot.snapshot arrives as boundary-owned unknown
+// (parseHistoricalEngineSnapshot in runtime-config-rebind-boundary.ts: JSON.parse provenance but
+// no owner schema at that site); the predicate chain below narrows before use.
 function assertHistoricalRunInput(
   value: unknown,
   state: RebindMastraSessionLedgerState,
   attempt: number,
   work: RebindWorkState,
+  // KEEP (unsafe dictionary): boundary-owned row record view — parseHistoricalEngineSnapshot returns
+  // row: Record<string, unknown>; narrowing requires a boundary contract change (outside lane scope).
   engineRow: Record<string, unknown>,
   identity: RebindWorkIdentity,
 ) {
@@ -826,6 +852,7 @@ function assertHistoricalRunIdentity(
   state: RebindMastraSessionLedgerState,
   attempt: number,
   work: RebindWorkState,
+  // KEEP (unsafe dictionary): boundary-owned row record view (see assertHistoricalRunInput).
   engineRow: Record<string, unknown>,
 ) {
   requireRebind(
@@ -887,6 +914,9 @@ const prewriterWorkflows: readonly (readonly [string, string])[] = [
 
 const prewriterRoles = ['source-planner', 'security-prewriter'];
 
+// KEEP (unknown parameters x2): generic digest-comparison carrier over typed in-memory domain
+// values (workflow templates, receipts, artifact contracts at :998-1018,1071,1082,1111,1135,1203); narrowing to
+// CanonicalJsonValue would break assignability of typed interfaces.
 function sameJson(left: unknown, right: unknown) {
   return canonicalJsonDigest(left) === canonicalJsonDigest(right);
 }
@@ -1183,6 +1213,8 @@ export function inspectHistoricalOwnerContext(
   baselinePath: string,
   identity: import('../src/host-state.ts').WorkIdentity,
   attempt: number,
+  // KEEP (unknown parameter): exported recovery-review boundary; callers hold the in-memory
+  // originalContexts carrier typed unknown (bin/run.ts:5607-5666), outside lane scope.
   originalContexts?: unknown,
 ) {
   const originalContextByAction = validateOriginalContextCollection(originalContexts),
@@ -1570,6 +1602,8 @@ export function openInternalRecoveryReview(input: RebindRecoveryReviewInput) {
 
         return store.beginRecoveryReview(handle);
       },
+      // KEEP (unknown parameter): pass-through carrier to boundary-owned
+      // HostStateStore.completeRecoveryReview(handle, observed: unknown) (src/host-state.ts:8483).
       complete: (observed: unknown) => {
         live();
 
@@ -1651,6 +1685,9 @@ function readCheckedWorkspaceRows(db: RebindDatabase, table: RebindSqlTable, wor
   return rows.map((unknownRow) => decodeCheckedWorkspaceRow(db, table, unknownRow, workspace));
 }
 
+// KEEP (unknown parameter): rows arrive as boundary-owned unknown[] from
+// queryWorkspaceRowsUnknown (src/config/workspace-database-raw.ts:186) and are consumed by
+// decodeWorkspaceSqlRow(table, input: unknown, ...) (src/config/host-persisted-row.ts:273).
 function decodeCheckedWorkspaceRow(db: RebindDatabase, table: RebindSqlTable, unknownRow: unknown, workspace: string) {
   const decoded = decodeWorkspaceSqlRow(table, unknownRow, workspace, db);
 
@@ -1795,6 +1832,9 @@ function assertReadonlyFrozenRunAuthority(
   snapshot: RebindMastraRunSnapshot,
   state: RebindMastraSessionLedgerState,
   request: RebindSessionBridgeRequest,
+  // KEEP (unsafe dictionary): boundary-owned row record view — issuedSnapshot.row arrives as
+  // Record<string, unknown> from parseIssuedNativeOutcomeSnapshot (boundary); narrowing requires a
+  // boundary contract change (outside lane scope).
   record: Record<string, unknown>,
   config: RebindAgentRuntimeConfig,
 ): RebindSessionBridgeRunState {
@@ -1821,7 +1861,7 @@ function assertReadonlyFrozenRunAuthority(
 }
 
 function isReadonlyFrozenWaveRequest(
-  value: unknown,
+  value: CanonicalJsonValue | undefined,
   input: RebindSessionBridgeRunState,
   state: RebindMastraSessionLedgerState,
   request: RebindSessionBridgeRequest,
@@ -1840,14 +1880,17 @@ function isReadonlyFrozenWaveRequest(
   );
 }
 
-function isUniqueReadonlyWaveRequest(requests: readonly unknown[], request: RebindSessionBridgeRequest): boolean {
-  const matches = (entry: unknown): boolean => isReadonlyWaveRequestAction(entry, request);
+function isUniqueReadonlyWaveRequest(
+  requests: readonly CanonicalJsonValue[],
+  request: RebindSessionBridgeRequest,
+): boolean {
+  const matches = (entry: CanonicalJsonValue): boolean => isReadonlyWaveRequestAction(entry, request);
   const candidate = requests.find(matches);
 
   return requests.filter(matches).length === 1 && canonicalJsonDigest(candidate) === canonicalJsonDigest(request);
 }
 
-function isReadonlyWaveRequestAction(value: unknown, request: RebindSessionBridgeRequest): boolean {
+function isReadonlyWaveRequestAction(value: CanonicalJsonValue, request: RebindSessionBridgeRequest): boolean {
   return isPlainRecord(value) && value.action_id === request.action_id;
 }
 
@@ -2196,7 +2239,7 @@ function readonlyBookkeepingUnknown(
 }
 
 function isReadonlyBookkeepingActivationBinding(
-  activationBinding: unknown,
+  activationBinding: ObservedResearchBinding | undefined,
   ticket: RebindCoordinationLedger['tickets'][number],
   claim: RebindCoordinationLedger['claims'][number],
   release: RebindCoordinationLedger['operations'][number],
@@ -2216,7 +2259,7 @@ function isReadonlyBookkeepingActivationBinding(
 }
 
 function isReadonlyBookkeepingTicketOwner(
-  activationBinding: unknown,
+  activationBinding: ObservedResearchBinding | undefined,
   ticket: RebindCoordinationLedger['tickets'][number],
   release: RebindCoordinationLedger['operations'][number],
   owner: RebindWorkState,
@@ -2239,7 +2282,7 @@ function isReadonlyBookkeepingTicketOwner(
 }
 
 function isReadonlyBookkeepingTicketResources(
-  activationBinding: unknown,
+  activationBinding: ObservedResearchBinding | undefined,
   ticket: RebindCoordinationLedger['tickets'][number],
   claim: RebindCoordinationLedger['claims'][number],
 ): boolean {
@@ -3159,6 +3202,9 @@ function readRootBoundBytes(file: string, maximum: number, label: string, root: 
   }
 }
 
+// KEEP (unknown parameter): mixed provenance — called with typed RebindScopedSourceSnapshot values
+// from asserted artifacts (:3686-3687) and with hasExactKeys-narrowed custody record members typed
+// unknown (:3309); the requireRebind chain below re-gates shape and digest before use.
 function validSourceSnapshot(value: unknown): RebindScopedSourceSnapshot {
   requireRebind(
     isPlainRecord(value) &&
@@ -3184,6 +3230,8 @@ function validSourceSnapshot(value: unknown): RebindScopedSourceSnapshot {
   return { schema: 'ScopedSourceSnapshot/v1', entries, digest: value.digest };
 }
 
+// KEEP (unknown parameter): cascade site — entries arrive from the retained validSourceSnapshot
+// unknown record (see above); the guards below re-gate each entry before use.
 function isValidSourceSnapshotEntry(
   value: unknown,
   prior: string,
@@ -3211,6 +3259,8 @@ function isCanonicalSnapshotPath<Value>(value: Value): value is Value & string {
   );
 }
 
+// KEEP (unknown parameters x2): cascade site — snapshot entry fields typed unknown by the retained
+// validSourceSnapshot/isValidSourceSnapshotEntry chain; the guards below validate each field.
 function isPresentSnapshotFile(bytes: unknown, digest: unknown): boolean {
   return (
     isNumberValue(bytes) &&
@@ -3222,7 +3272,7 @@ function isPresentSnapshotFile(bytes: unknown, digest: unknown): boolean {
 }
 
 function sourceBeforeimageSnapshot(
-  value: unknown,
+  value: RetainedSourceCustodyBeforeimageBinding,
   operationId: string,
   operationPath: string,
   operationBytes: Uint8Array,
@@ -3623,6 +3673,9 @@ function isCurrentNativeInstallationSourcePath(value: unknown, access: RebindSaf
   );
 }
 
+// KEEP (unknown parameter): parseSourceCorrectionRepairJson().value is boundary-owned unknown
+// (runtime-config-rebind-boundary.ts:838-857, documented "stays unknown for that chain"); narrowing
+// requires a boundary contract change (outside lane scope). The assert below schema-validates.
 function validateSourceCorrectionArtifact(value: unknown): SourceCorrectionArtifactView {
   assertSourceCorrectionArtifact(value);
   const { digest, ...body } = value;
