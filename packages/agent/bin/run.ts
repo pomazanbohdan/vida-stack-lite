@@ -102,6 +102,8 @@ const {
   assembleRetiredSourceCaptureOperationWithEvidence,
   projectRetiredSourceCaptureResult,
   projectStoppedSourceCaptureResult,
+  buildStoppedSourceCapturePlan,
+  projectStoppedSourceCaptureInspectPlanResult,
   projectInterruptedSourceOwnerReleasedResult,
   projectUnpreparedWorkReleaseResult,
   projectInterruptedSourceRetirementInspectedResult,
@@ -4440,22 +4442,11 @@ async function captureStoppedSource(args: string[]) {
     )
       throw Error('capture plan CAS differs');
 
-    const plan = {
-      schema: 'StoppedSourceCapturePlan/v1',
-      request_digest: canonicalJsonDigest(operation),
-      request: operation,
-      rights_granted: false,
-      canonical_acceptance: false,
-      requires_exact_manifest_authorization: !fixture,
-    };
+    const plan = buildStoppedSourceCapturePlan(operation, !fixture);
 
     if (mode === 'plan') writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n', { flag: 'wx' });
 
-    return {
-      status: mode === 'plan' ? 'planned' : 'inspect_current',
-      plan_ref: path.relative(root, planPath).replaceAll(path.sep, '/'),
-      request_digest: plan.request_digest,
-    };
+    return projectStoppedSourceCaptureInspectPlanResult(mode, root, planPath, plan.request_digest);
   } else {
     /** @type {unknown} */
     const plan: unknown = JSON.parse(readFileSync(planPath, 'utf8'));

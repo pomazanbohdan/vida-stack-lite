@@ -15,6 +15,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
   assertCanonicalJsonValue,
+  canonicalJsonDigest,
   isPlainRecord,
   structuredJsonValue,
   type CanonicalJsonValue,
@@ -2865,6 +2866,102 @@ export function projectStoppedSourceCaptureResult(result: HostStateSnapshot): St
     ledger_version: result.ledgerVersion,
     rights_granted: false,
     canonical_acceptance: false,
+  };
+}
+
+/**
+ * Legacy bin inline stopped-source capture plan record verbatim, extracted
+ * from the captureStoppedSource inspect/plan branch assembly in anti-slop
+ * campaign B-E20aq (the B-E20ak residual inventory item 'inspect/plan branch
+ * assembly + plan output record'): the frozen plan record construction - the
+ * fixed StoppedSourceCapturePlan/v1 schema label, the canonical request
+ * digest, the embedded bounded capture request, the two false rights and
+ * acceptance flags and the fixture-conditional exact-manifest authorization
+ * requirement - in legacy key order and byte-exact. The construction is
+ * pure: it introduces no message, no guard and no ordering risk, and the
+ * request digest keeps the legacy canonical digest of the workspace-id-
+ * stripped request. The bin consumer captureStoppedSource passes the
+ * workspace-id-stripped frozen request and the negated fixture flag after
+ * the unchanged 'capture plan CAS differs' guard inside its inspect/plan
+ * branch; the CAS guard itself, the exclusive-create plan write, the
+ * database open/close wiring, the verifyCurrent and verifyAuthorization
+ * closures and the argv derivations stay in bin/run.ts (the B-E20aq residual
+ * inventory).
+ *
+ * Schema decision: schemas/ carries no stopped-source capture plan record
+ * schema, so the record stays code-only per the
+ * B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror
+ * schema is authored. The request payload type is generic so the caller's
+ * exact bounded-request type is preserved without duplication or widening
+ * (the no-known-value-widening rule fix).
+ */
+
+/** The legacy bin stopped-source capture plan record verbatim: the fixed StoppedSourceCapturePlan/v1 schema label, the canonical request digest, the embedded bounded capture request, the two false rights and acceptance flags and the fixture-conditional exact-manifest authorization requirement the capture plan resolves with. */
+export type StoppedSourceCapturePlanRecord<TRequest> = {
+  readonly schema: 'StoppedSourceCapturePlan/v1';
+  readonly request_digest: string;
+  readonly request: TRequest;
+  readonly rights_granted: false;
+  readonly canonical_acceptance: false;
+  readonly requires_exact_manifest_authorization: boolean;
+};
+
+export function buildStoppedSourceCapturePlan<TRequest>(
+  operation: TRequest,
+  requiresExactManifestAuthorization: boolean,
+): StoppedSourceCapturePlanRecord<TRequest> {
+  return {
+    schema: 'StoppedSourceCapturePlan/v1',
+    request_digest: canonicalJsonDigest(operation),
+    request: operation,
+    rights_granted: false,
+    canonical_acceptance: false,
+    requires_exact_manifest_authorization: requiresExactManifestAuthorization,
+  };
+}
+
+/**
+ * Legacy bin inline stopped-source capture inspect/plan result projection
+ * verbatim, extracted from the captureStoppedSource inspect/plan branch
+ * assembly in anti-slop campaign B-E20aq (the B-E20ak residual inventory
+ * item 'inspect/plan branch assembly + plan output record'): the CLI output
+ * record construction for the inspection and planning results - the planned
+ * or inspect_current status selected by the capture mode, the root-relative
+ * forward-slash plan reference and the captured request digest - in legacy
+ * key order and byte-exact. The projection is pure construction: it
+ * introduces no message, no guard and no ordering risk, and the plan
+ * reference keeps the legacy root-relative forward-slash normalization. The
+ * bin consumer captureStoppedSource passes the mode, project root, plan path
+ * and the built plan's request digest after the unchanged exclusive-create
+ * plan write inside its inspect/plan branch; the CAS guard, the plan write,
+ * the database open/close wiring and the argv derivations stay in bin/run.ts
+ * (the B-E20aq residual inventory).
+ *
+ * Schema decision: schemas/ carries no capture inspect/plan output record
+ * schema and this projection stamps no schema label, so the projection stays
+ * code-only per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent
+ * and no mirror schema is authored. The output shape is owned by the named
+ * contract below rather than an anonymous return type (the
+ * no-known-value-widening rule fix).
+ */
+
+/** The legacy bin stopped-source capture inspect/plan CLI output record verbatim: the planned or inspect_current status selected by the capture mode, the root-relative forward-slash plan reference and the captured request digest the inspection and planning resolves with. */
+export type StoppedSourceCaptureInspectPlanOutput = {
+  readonly status: 'planned' | 'inspect_current';
+  readonly plan_ref: string;
+  readonly request_digest: string;
+};
+
+export function projectStoppedSourceCaptureInspectPlanResult(
+  mode: string,
+  root: string,
+  planPath: string,
+  requestDigest: string,
+): StoppedSourceCaptureInspectPlanOutput {
+  return {
+    status: mode === 'plan' ? 'planned' : 'inspect_current',
+    plan_ref: path.relative(root, planPath).replaceAll(path.sep, '/'),
+    request_digest: requestDigest,
   };
 }
 
