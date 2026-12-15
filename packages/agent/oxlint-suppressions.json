@@ -282,11 +282,8 @@
     }
   },
   "bin/repair-release-retarget.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 7
-    },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 11
+      "count": 10
     }
   },
   "bin/repair-research-records.ts": {
@@ -334,14 +331,11 @@
     }
   },
   "bin/runtime-config-rebind.ts": {
-    "anti-slop/no-known-value-widening": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
-      "count": 25
+      "count": 14
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 10
+      "count": 3
     }
   },
   "bin/standalone-resources.ts": {

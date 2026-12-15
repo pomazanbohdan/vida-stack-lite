@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-15 errors=2902",
+  "generatedFrom": "oxlint json 2026-12-15 errors=2875",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -215,11 +215,8 @@
     "bin/repair-delivered-work-continuation.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "bin/repair-release-retarget.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 7
-    },
     "bin/repair-release-retarget.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 11
+      "count": 10
     },
     "bin/repair-research-records.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 1
@@ -260,14 +257,44 @@
     "bin/runtime-code-rebind.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 5
     },
-    "bin/runtime-config-rebind.ts|anti-slop(no-known-value-widening)|d2e2adf7177b": {
+    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
+      "count": 2
+    },
+    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|0a90dd004568": {
       "count": 1
     },
-    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 25
+    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|1bc34785d36a": {
+      "count": 1
     },
-    "bin/runtime-config-rebind.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 10
+    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|209246e5bffc": {
+      "count": 1
+    },
+    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|4660aaa26e5d": {
+      "count": 1
+    },
+    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|4a64cd0c6505": {
+      "count": 1
+    },
+    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
+      "count": 3
+    },
+    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|dd8cc4816fce": {
+      "count": 1
+    },
+    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|f84ecc45964e": {
+      "count": 1
+    },
+    "bin/runtime-config-rebind.ts|anti-slop(no-unsafe-dictionary-type)|1f8e4c66ede4": {
+      "count": 1
+    },
+    "bin/runtime-config-rebind.ts|anti-slop(no-unsafe-dictionary-type)|440004acdd8c": {
+      "count": 1
+    },
+    "bin/runtime-config-rebind.ts|anti-slop(no-unsafe-dictionary-type)|722c4e50a758": {
+      "count": 1
     },
     "bin/standalone-resources.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
       "count": 4
