@@ -3102,6 +3102,33 @@ export function buildCompletedReadonlyReleasePlan<TRequest>(
   };
 }
 
+/**
+ * Legacy bin readonlyReleaseThreadId derivation verbatim, extracted from the
+ * readonly-release original-owner binding checks in releaseCompletedReadonly
+ * in anti-slop campaign B-E20bf (the B-E20bd residual inventory): the thread
+ * id binding derivation - the isRecord gate then the string-kind check on the
+ * record's thread_id field, in legacy order. The derivation is pure: it
+ * introduces no message, no guard and no ordering risk, and the returned
+ * thread id feeds the two bin consumers' identity comparisons against the
+ * frozen request's identity.thread_id unchanged. The work binding reads, the
+ * intake handle comparison and the argv derivations stay in bin/run.ts (the
+ * B-E20bd residual inventory).
+ *
+ * Schema decision: schemas/ carries no readonly-release binding schema and
+ * the derivation stamps no schema label, so the derivation stays code-only
+ * per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no
+ * mirror schema is authored.
+ */
+
+/** Legacy bin readonlyReleaseThreadId derivation verbatim: the isRecord gate then the string-kind check on the thread_id field of the work binding record. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the binding record arrives unvalidated from caller data; the isRecord gate validates before the thread_id field read.
+export function readonlyReleaseThreadId(value: unknown): string | undefined {
+  const threadId: unknown = isRecord(value) ? value.thread_id : undefined;
+
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed binding record.
+  return typeof threadId === 'string' ? threadId : undefined;
+}
+
 /** The legacy bin completed-readonly release exclusive-create plan file write verbatim: the caller-serialized plan record written to the readonly-release plan path under the wx exclusive-create flag. */
 export function writeCompletedReadonlyReleasePlan(planPath: string, planJson: string): void {
   writeFileSync(planPath, planJson, { flag: 'wx' });

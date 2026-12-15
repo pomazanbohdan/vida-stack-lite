@@ -112,6 +112,7 @@ const {
   buildCompletedReadonlyReleasePlan,
   writeCompletedReadonlyReleasePlan,
   isReadonlyReleasePlan: boundaryIsReadonlyReleasePlan,
+  readonlyReleaseThreadId: boundaryReadonlyReleaseThreadId,
   writeDurableFile,
   projectInterruptedSourceOwnerReleasedResult,
   projectUnpreparedWorkReleaseResult,
@@ -3197,11 +3198,9 @@ function requireReadonlyReleaseArg(args: readonly string[], index: number): stri
   return value;
 }
 
-/** @param {unknown} value @returns {string | undefined} */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- public entrypoint contract: tests/run-entrypoint.test.ts imports readonlyReleaseThreadId from this module; the boundary derivation validates before the field read.
 export function readonlyReleaseThreadId(value: unknown): string | undefined {
-  const threadId: unknown = isRecord(value) ? value.thread_id : undefined;
-
-  return typeof threadId === 'string' ? threadId : undefined;
+  return boundaryReadonlyReleaseThreadId(value);
 }
 
 /** @param {unknown} value @returns {value is CompletedReadonlyReleaseRequest} */
