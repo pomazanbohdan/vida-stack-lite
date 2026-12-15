@@ -366,6 +366,7 @@ import {
   assertSessionProducerSelectionMatchesOriginalAdmittedItem,
   assertUnpreparedRecoveryOriginalIntake,
   buildConfiguredFrontierRepairSelection,
+  deriveConfiguredFrontierRepairOriginalIntake,
 } from './config/intake-payload-boundary.js';
 // oxlint-enable import/no-cycle
 import type {
@@ -15380,9 +15381,7 @@ export class HostStateStore {
 
     assertConfiguredFrontierRepairOriginalIntakeBytesUnchanged(bytes, reference.sha256);
 
-    const intakeValue: unknown = JSON.parse(bytes.toString('utf8'));
-    const intake: Readonly<Record<string, unknown>> | null = isPlainRecord(intakeValue) ? intakeValue : null;
-    const itemValue: unknown = intake?.work_item;
+    const { intake, itemValue } = deriveConfiguredFrontierRepairOriginalIntake(bytes);
 
     assertConfiguredFrontierRepairOriginalTaskOrAttribution(
       intake,

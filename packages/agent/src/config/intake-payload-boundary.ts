@@ -49,18 +49,18 @@ import { createHash } from 'node:crypto';
  *   intake path/bytes check (host-state, 'initial Source continuation
  *   retained intake path or bytes changed'); reference-only for this
  *   campaign family, not migrated by this lane.
- * - Site D (migrated here across B-E18aa, B-E18ab, B-E18ac and B-E18ad):
- *   the configured-frontier repair original intake gates of host-state
- *   #configuredFrontierRepairBinding - the length===1 uniqueness gate
- *   ('configured-frontier repair requires the original accepted intake')
- *   and the size/sha256 bytes gate ('configured-frontier repair original
- *   intake bytes differ', B-E18aa), the assertIntakeItem assertion
- *   helper's type gate ('configured-frontier repair original task or
- *   attribution differs', B-E18ab), the twelve-conjunction main gate
- *   under the same legacy message (B-E18ac) and the pure
- *   WorkItemSelection construction (B-E18ad), moved verbatim. The caller
- *   keeps the artifact reference filter, the reference selection, the
- *   readBytes call and the parsed-intake silent-null derivation inline
+ * - Site D (migrated here across B-E18aa, B-E18ab, B-E18ac, B-E18ad and
+ *   B-E18ae): the configured-frontier repair original intake gates and
+ *   derivation of host-state #configuredFrontierRepairBinding - the
+ *   length===1 uniqueness gate ('configured-frontier repair requires the
+ *   original accepted intake') and the size/sha256 bytes gate
+ *   ('configured-frontier repair original intake bytes differ', B-E18aa),
+ *   the parsed-intake silent-null derivation (B-E18ae), the assertIntakeItem
+ *   assertion helper's type gate ('configured-frontier repair original task
+ *   or attribution differs', B-E18ab), the twelve-conjunction main gate
+ *   under the same legacy message (B-E18ac) and the pure WorkItemSelection
+ *   construction (B-E18ad), moved verbatim. The caller keeps the artifact
+ *   reference filter, the reference selection and the readBytes call inline
  *   per the assignments. Consumer count: one call site per gate.
  *
  * Single-owner decision: this module owns the intake inspection gates
@@ -219,6 +219,34 @@ export function assertConfiguredFrontierRepairOriginalIntakeBytesUnchanged(
     bytes.length <= 32768 && createHash('sha256').update(bytes).digest('hex') === expectedSha256,
     'configured-frontier repair original intake bytes differ',
   );
+}
+
+/**
+ * B-E18ae verbatim migration of the site D parsed-intake silent-null
+ * derivation of the B-E18x intake inventory: the derivation between the
+ * configured-frontier repair original intake bytes gate and the
+ * task/attribution gate of host-state #configuredFrontierRepairBinding.
+ * The three-step derivation moved verbatim - the raw JSON.parse of the
+ * intake bytes (no try/catch is added or removed: a malformed payload
+ * still throws the native parse error from the same position), the
+ * isPlainRecord silent-null record guard and the optional work-item field
+ * access - and returns the derived intake record or null together with
+ * the derived work item value. The caller keeps the artifact reference
+ * filter, the reference selection, the readBytes call and every gate in
+ * its original position after the bytes gate; the selection and the main
+ * gates stay caller-driven. The derivation is pure apart from the parse
+ * throw it preserves exactly, so the migration cannot change evaluation
+ * order, message or error behavior. The derived pair is returned with its
+ * inferred record type (the isPlainRecord predicate evidence) rather than
+ * an explicit anonymous object annotation, which the boundary lint config
+ * rejects as known-value widening. Consumer count: one call site.
+ */
+export function deriveConfiguredFrontierRepairOriginalIntake(bytes: Buffer) {
+  const intakeValue: unknown = JSON.parse(bytes.toString('utf8'));
+  const intake = isPlainRecord(intakeValue) ? intakeValue : null;
+  const itemValue = intake?.work_item;
+
+  return { intake, itemValue };
 }
 
 /**
