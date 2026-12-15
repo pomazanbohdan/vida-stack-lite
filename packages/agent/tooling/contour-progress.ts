@@ -1418,7 +1418,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
     const newIds = new Set<string>();
     const currentRows: { complexity: number; crap: number }[] = [];
 
-    const sourceOfIdentity = (value: unknown): string => {
+    const sourceOfIdentity = (value: string): string => {
       const identity = text(value);
       const delimiter = identity.indexOf('#');
 
