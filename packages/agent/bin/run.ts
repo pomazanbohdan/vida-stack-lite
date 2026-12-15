@@ -66,6 +66,9 @@ const {
   isPreparedDigest: boundaryIsPreparedDigest,
   isRetiredSourceCaptureEnvelope: boundaryIsRetiredSourceCaptureEnvelope,
   isRetiredSourceCommandStatus: boundaryIsRetiredSourceCommandStatus,
+  isRetiredSourceItem: boundaryIsRetiredSourceItem,
+  isRetiredSourceChange: boundaryIsRetiredSourceChange,
+  isRetiredSourceIssuedAction: boundaryIsRetiredSourceIssuedAction,
   isInterruptedSourceRetirementModeInput: boundaryIsInterruptedSourceRetirementModeInput,
   assertInterruptedSourceRetirementInput: boundaryAssertInterruptedSourceRetirementInput,
 } = await import('../src/config/run-boundary.ts');
@@ -386,6 +389,11 @@ type ForwardUpdateAuthorization = import('../src/config/run-boundary.ts').Forwar
 
 // Anti-slop campaign B-E20: the boundary module owns the interrupted source retirement request shapes.
 type InterruptedSourceRetirementInput = import('../src/config/run-boundary.ts').InterruptedSourceRetirementInput;
+
+// Anti-slop campaign B-E20d: the boundary module owns the retired-source capture-result item shapes.
+type RetiredSourceItem = import('../src/config/run-boundary.ts').RetiredSourceItem;
+
+type RetiredSourceTurnBinding = import('../src/config/run-boundary.ts').RetiredSourceTurnBinding;
 
 // Anti-slop campaign B-E14: the boundary module owns the cutover evidence shape and the forward parent selector gate.
 
@@ -4597,24 +4605,6 @@ async function recoverUnpreparedWork(args: string[]) {
   }
 }
 
-type RetiredSourceItem = Record<string, unknown> & { id: string; type: string };
-
-type RetiredSourceChange = { path: string; diff: { text: string; truncated: boolean } };
-
-type RetiredSourceIssuedAction = Record<string, unknown> & {
-  request: Record<string, unknown> & { action_id: string; stage_id: string; scope_digest: string };
-  action: Record<string, unknown> & { action_id: string; stage_id: string; scope_digest: string };
-  development_packet: Record<string, unknown> & {
-    schema: 'DevelopmentTaskPacket/v1';
-    work_item_id: string;
-    attempt: number;
-    packet_id: string;
-    digest: string;
-  };
-  issue_id: string;
-  host_attempt_id: string;
-};
-
 type RetiredSourceEffect = {
   path: string;
   event_ref: string;
@@ -4633,65 +4623,6 @@ type RetiredSourceExpected = {
   attempt: number;
   sourcePaths: string[];
 };
-
-interface RetiredSourceTurnBinding {
-  threadId: string;
-  threadStatus: string;
-  turnId: string;
-  turnStatus: 'interrupted';
-}
-
-/** @param {unknown} value @returns {value is RetiredSourceItem} */
-function isRetiredSourceItem(value: unknown): value is RetiredSourceItem {
-  return isRecord(value) && typeof value.id === 'string' && typeof value.type === 'string';
-}
-
-/** @param {unknown} value @returns {value is RetiredSourceChange} */
-function isRetiredSourceChange(value: unknown): value is RetiredSourceChange {
-  return (
-    isRecord(value) &&
-    typeof value.path === 'string' &&
-    isRecord(value.diff) &&
-    typeof value.diff.text === 'string' &&
-    typeof value.diff.truncated === 'boolean'
-  );
-}
-
-/** @param {unknown} value @returns {value is RetiredSourceIssuedAction} */
-function isRetiredSourceIssuedAction(value: unknown): value is RetiredSourceIssuedAction {
-  return (
-    isRecord(value) && hasRetiredSourceActionBinding(value) && isRetiredSourcePacketBinding(value.development_packet)
-  );
-}
-
-/** @param {Record<string, unknown>} value @returns {value is RetiredSourceIssuedAction} */
-function hasRetiredSourceActionBinding(value: Record<string, unknown>): value is RetiredSourceIssuedAction {
-  return (
-    isRecord(value.request) &&
-    isRecord(value.action) &&
-    typeof value.request.action_id === 'string' &&
-    typeof value.request.stage_id === 'string' &&
-    typeof value.request.scope_digest === 'string' &&
-    typeof value.action.action_id === 'string' &&
-    typeof value.action.stage_id === 'string' &&
-    typeof value.action.scope_digest === 'string' &&
-    typeof value.issue_id === 'string' &&
-    typeof value.host_attempt_id === 'string'
-  );
-}
-
-/** @param {unknown} value @returns {value is RetiredSourceIssuedAction['development_packet']} */
-function isRetiredSourcePacketBinding(value: unknown): value is RetiredSourceIssuedAction['development_packet'] {
-  return (
-    isRecord(value) &&
-    value.schema === 'DevelopmentTaskPacket/v1' &&
-    typeof value.work_item_id === 'string' &&
-    typeof value.attempt === 'number' &&
-    Number.isSafeInteger(value.attempt) &&
-    typeof value.packet_id === 'string' &&
-    typeof value.digest === 'string'
-  );
-}
 
 /** @param {string} root @param {RetiredSourceItem[]} items @param {string[]} sourcePaths @returns {{effects: RetiredSourceEffect[], retained: {path: string, sha256: string}[]}} */
 function retiredSourceEffects(root: string, items: RetiredSourceItem[], sourcePaths: string[]) {
@@ -4756,11 +4687,11 @@ function addRetiredSourceFileEffects(
     patchRef: string | undefined,
   ) => void,
 ): void {
-  if (!Array.isArray(event.changes) || !event.changes.every(isRetiredSourceChange))
+  if (!Array.isArray(event.changes) || !event.changes.every(boundaryIsRetiredSourceChange))
     throw Error('Retired-source file-change event is invalid');
 
   for (const change of event.changes) {
-    if (isRetiredSourceChange(change)) add(event, change.path, 'file_change', change.diff.text, undefined);
+    if (boundaryIsRetiredSourceChange(change)) add(event, change.path, 'file_change', change.diff.text, undefined);
   }
 }
 
@@ -4955,7 +4886,7 @@ function parseRetiredSourceNativeTurnPayload(artifactValue: unknown, expected: R
   if (!hasRetiredSourceTurnItems(turn)) throw Error('Retired-source turn is invalid');
 
   const items = turn.items.map((value) => {
-    if (!isRetiredSourceItem(value)) throw Error('Retired-source thread item is invalid');
+    if (!boundaryIsRetiredSourceItem(value)) throw Error('Retired-source thread item is invalid');
 
     return value;
   });
@@ -5104,13 +5035,13 @@ function matchesRetiredSourceIssueWave(value: unknown, expected: RetiredSourceEx
 
 /** @param {string} root @param {RetiredSourceItem} item @returns {{ref: string, paths: string[]}} */
 function readRetiredSourceFileChange(root: string, item: RetiredSourceItem) {
-  if (item.status !== 'completed' || !Array.isArray(item.changes) || !item.changes.every(isRetiredSourceChange))
+  if (item.status !== 'completed' || !Array.isArray(item.changes) || !item.changes.every(boundaryIsRetiredSourceChange))
     throw Error('Retired-source file-change event is unresolved');
 
   return {
     ref: item.id,
     paths: item.changes.map((change) => {
-      if (!isRetiredSourceChange(change) || change.diff.truncated !== false)
+      if (!boundaryIsRetiredSourceChange(change) || change.diff.truncated !== false)
         throw Error('Retired-source file-change evidence is incomplete');
 
       return path.relative(root, path.resolve(change.path)).replaceAll('\\', '/');
@@ -5183,7 +5114,7 @@ function readRetiredSourceNativeTurn(root: string, reference: unknown, expected:
   if (!commands.length || commands.length > 512) throw Error('Retired-source complete command inventory is absent');
 
   const matches = issued
-    .filter(isRetiredSourceIssuedAction)
+    .filter(boundaryIsRetiredSourceIssuedAction)
     .filter(
       (entry) =>
         entry.request.action_id === expected.actionId &&

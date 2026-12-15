@@ -1206,3 +1206,136 @@ export function isRetiredSourceCaptureEnvelope(value: unknown): value is Retired
     isRetiredSourceCaptureOperation(value)
   );
 }
+
+/**
+ * Legacy retired-source capture-result item guards, migrated from bin/run.ts
+ * in anti-slop campaign B-E20d (the B-E20c residual inventory): the item,
+ * change and issued-action shape gates that the native-turn capture-result
+ * consumers run over decoded turn items, file changes and the issued-action
+ * inventory. The guards keep their legacy order and byte-exact accept/
+ * reject behavior; none throws - each returns a boolean and its consumers
+ * own the rejection messages and their order. The bin consumers (the
+ * native-turn payload parser, the retired-source effects builder and the
+ * file-change reader) call the exported predicates through the dynamic-
+ * import bindings. The assembly readRetiredSourceNativeTurn and its
+ * closure stay in bin/run.ts for this campaign: the assembly drags more
+ * than eight further symbols (the expected-value record, the payload
+ * parser, the turn-binding assertion, the thread-output collector, the
+ * command, wave and file-change readers and the read-artifact guards), so
+ * the cohesive migrated sub-family is the types and guards alone (B-E20d
+ * residual inventory).
+ *
+ * Schema decision: schemas/ carries no retired-source item, change,
+ * issued-action or development-packet shape schema (the
+ * DevelopmentTaskPacket/v1 label appears in no schema file), so the guards
+ * stay code-only per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19
+ * precedent and no mirror schema is authored.
+ */
+
+/** The legacy bin RetiredSourceItem type verbatim: the decoded turn item shape. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts type: the Record<string, unknown> base keeps the legacy index-access surface while the named fields carry the value contract; the shape gate is owned by isRetiredSourceItem (the boundary predicate).
+export type RetiredSourceItem = Record<string, unknown> & { id: string; type: string };
+
+/** The legacy bin RetiredSourceChange type verbatim: the file-change diff shape. */
+export type RetiredSourceChange = { path: string; diff: { text: string; truncated: boolean } };
+
+/** The legacy bin RetiredSourceIssuedAction type verbatim: the issued-action inventory entry shape. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts type: the Record<string, unknown> base keeps the legacy index-access surface while the named fields carry the value contract; the shape gates are owned by isRetiredSourceIssuedAction with its two private binding predicates.
+export type RetiredSourceIssuedAction = Record<string, unknown> & {
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts type: the request record base keeps the legacy index-access surface while the named fields carry the value contract; the shape gate is owned by hasRetiredSourceActionBinding (the private binding predicate).
+  request: Record<string, unknown> & { action_id: string; stage_id: string; scope_digest: string };
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts type: the action record base keeps the legacy index-access surface while the named fields carry the value contract; the shape gate is owned by hasRetiredSourceActionBinding (the private binding predicate).
+  action: Record<string, unknown> & { action_id: string; stage_id: string; scope_digest: string };
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts type: the development-packet record base keeps the legacy index-access surface while the named fields carry the value contract; the shape gate is owned by isRetiredSourcePacketBinding (the private packet predicate).
+  development_packet: Record<string, unknown> & {
+    schema: 'DevelopmentTaskPacket/v1';
+    work_item_id: string;
+    attempt: number;
+    packet_id: string;
+    digest: string;
+  };
+  issue_id: string;
+  host_attempt_id: string;
+};
+
+/** The legacy bin RetiredSourceTurnBinding interface verbatim: the interrupted-thread binding result shape. */
+export interface RetiredSourceTurnBinding {
+  threadId: string;
+  threadStatus: string;
+  turnId: string;
+  turnStatus: 'interrupted';
+}
+
+/** Legacy isRetiredSourceItem verbatim: the record gate then the item id and type strings. */
+export function isRetiredSourceItem(value: unknown): value is RetiredSourceItem {
+  return (
+    isRecord(value) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.type === 'string'
+  );
+}
+
+/** Legacy isRetiredSourceChange verbatim: the record gate, the change path, the diff record gate and the diff text and truncated flags in legacy order. */
+export function isRetiredSourceChange(value: unknown): value is RetiredSourceChange {
+  return (
+    isRecord(value) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.path === 'string' &&
+    isRecord(value.diff) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.diff.text === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.diff.truncated === 'boolean'
+  );
+}
+
+/** Legacy isRetiredSourceIssuedAction verbatim: the record gate, the action binding gate then the development-packet gate in legacy order. */
+export function isRetiredSourceIssuedAction(value: unknown): value is RetiredSourceIssuedAction {
+  return (
+    isRecord(value) && hasRetiredSourceActionBinding(value) && isRetiredSourcePacketBinding(value.development_packet)
+  );
+}
+
+/** Legacy hasRetiredSourceActionBinding verbatim: the request and action record gates, then the six binding strings, the issue and host-attempt strings in legacy order. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the issued-action record gate already validated the record shape before the binding fields are read.
+function hasRetiredSourceActionBinding(value: Record<string, unknown>): value is RetiredSourceIssuedAction {
+  return (
+    isRecord(value.request) &&
+    isRecord(value.action) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.request.action_id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.request.stage_id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.request.scope_digest === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.action.action_id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.action.stage_id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.action.scope_digest === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.issue_id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.host_attempt_id === 'string'
+  );
+}
+
+/** Legacy isRetiredSourcePacketBinding verbatim: the record gate, the packet schema label, the work-item string, the safe-integer attempt, the packet-id and digest strings in legacy order. */
+function isRetiredSourcePacketBinding(value: unknown): value is RetiredSourceIssuedAction['development_packet'] {
+  return (
+    isRecord(value) &&
+    value.schema === 'DevelopmentTaskPacket/v1' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.work_item_id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.attempt === 'number' &&
+    Number.isSafeInteger(value.attempt) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.packet_id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.digest === 'string'
+  );
+}
