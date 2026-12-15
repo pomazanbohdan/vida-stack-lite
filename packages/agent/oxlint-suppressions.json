@@ -1,0 +1,3689 @@
+{
+  "bin/bun.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 12
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 6
+    }
+  },
+  "bin/capture-completed-readonly.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 29
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 14
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 16
+    }
+  },
+  "bin/cli-command-contracts.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    }
+  },
+  "bin/cli-error-properties.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 2
+    }
+  },
+  "bin/cli-metadata.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "bin/configure.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "bin/consumer-clean-initialization-capture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    }
+  },
+  "bin/consumer-clean-initialization-operation.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 29
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    }
+  },
+  "bin/consumer-clean-initialization-v2.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    }
+  },
+  "bin/consumer-clean-initialization.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    }
+  },
+  "bin/consumer-configuration-operation.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "bin/consumer-project-relocation.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 7
+    }
+  },
+  "bin/continue-initial-source.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 30
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 9
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "bin/development-controller-observation.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 14
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 7
+    }
+  },
+  "bin/development-controller.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 33
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 9
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "bin/documentation-clear.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "bin/documentation-policy-transition.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 55
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 10
+    }
+  },
+  "bin/forward-candidate-admission.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 14
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "bin/forward-review-proof.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 9
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 7
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 4
+    }
+  },
+  "bin/fs-safe-native-import-boundary.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 2
+    }
+  },
+  "bin/historical-normalization-resume.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 14
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 11
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 5
+    }
+  },
+  "bin/historical-terminal-synthesis-capture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 35
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 7
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 10
+    }
+  },
+  "bin/init-cli-input.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "bin/init-configuration.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 5
+    },
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "bin/init-core.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 10
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "bin/init-product-input.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "bin/init-prompt.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    }
+  },
+  "bin/init-terminal.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 6
+    }
+  },
+  "bin/init.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    }
+  },
+  "bin/install.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "bin/local-release-artifacts.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 38
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 12
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 14
+    }
+  },
+  "bin/project-mapping-contract.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    }
+  },
+  "bin/qualified-runtime-code-continuation.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    }
+  },
+  "bin/reconcile-artifacts.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "bin/reconcile-readonly-dispatch.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 25
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "bin/reconcile-synthesis-qualification.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 41
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 8
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 10
+    }
+  },
+  "bin/recover-completed-source-report.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 36
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 6
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 10
+    }
+  },
+  "bin/recover-failed-prewriter-owner.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 8
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 6
+    }
+  },
+  "bin/recover-issued-source-report.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 13
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 6
+    }
+  },
+  "bin/release-preparation.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 32
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 14
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 4
+    }
+  },
+  "bin/repair-delivered-work-continuation.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "bin/repair-release-retarget.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 28
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 7
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 11
+    }
+  },
+  "bin/repair-research-records.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 10
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 8
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 4
+    }
+  },
+  "bin/run-request-fields.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "bin/run.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 49
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 33
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 41
+    },
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "bin/runtime-code-rebind.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 66
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 5
+    }
+  },
+  "bin/runtime-config-rebind.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 46
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 25
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 10
+    }
+  },
+  "bin/standalone-resources.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 12
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "bin/synthesis-observation-correction.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 18
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 4
+    }
+  },
+  "bin/terminal-owner-release-request.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    }
+  },
+  "bin/transition-failed-prewriter.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "bin/vida-agent.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 8
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "bin/work-item.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "bin/workspace-database-cli.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "docs/research/bun-1.4.4-api/audit-catalog.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    },
+    "anti-slop/require-readable-spacing": {
+      "count": 46
+    },
+    "anti-slop/require-safety-comment-for-type-assertion": {
+      "count": 1
+    }
+  },
+  "docs/research/bun-1.4.4-api/generate-catalog.ts": {
+    "anti-slop/no-reflect-get": {
+      "count": 3
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/require-readable-spacing": {
+      "count": 96
+    },
+    "anti-slop/require-safety-comment-for-type-assertion": {
+      "count": 3
+    }
+  },
+  "docs/research/bun-1.4.4-api/json-layout.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    },
+    "anti-slop/require-readable-spacing": {
+      "count": 2
+    }
+  },
+  "docs/research/bun-1.4.4-api/scan-source.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 15
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    },
+    "anti-slop/require-readable-spacing": {
+      "count": 57
+    }
+  },
+  "src/authorization/cedar-boundary.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    }
+  },
+  "src/config/clean-initialization-admission.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 12
+    }
+  },
+  "src/config/host-capability.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    }
+  },
+  "src/config/host-persisted-row.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 5
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 14
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 6
+    }
+  },
+  "src/config/initialization-record.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    },
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/config/local-release-artifacts-boundary.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 6
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "src/config/product-model.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "src/config/project-activation.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "src/config/project-configuration-rebind.ts": {
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/config/project-configuration.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 7
+    },
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/config/project-context.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 7
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 11
+    }
+  },
+  "src/config/project-initialization-record.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "src/config/project-layout.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "src/config/project-paths.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    }
+  },
+  "src/config/project-upgrade-artifacts.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "src/config/project-upgrade-existing-storage.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 5
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "src/config/project-upgrade-storage.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    }
+  },
+  "src/config/project-upgrade.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "src/config/run-boundary.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 10
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "src/config/runtime-config.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "import/no-cycle": {
+      "count": 3
+    }
+  },
+  "src/config/safe-repository-access.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 45
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 11
+    }
+  },
+  "src/config/service-operation-custody.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "src/config/service-operation-launch-capability.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "src/config/storage-read-admission.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 15
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    }
+  },
+  "src/config/workspace-database-raw.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    }
+  },
+  "src/config/workspace-database.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    }
+  },
+  "src/contracts/canonical-json-core.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 14
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 14
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "src/contracts/envelopes.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 8
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 7
+    }
+  },
+  "src/contracts/forward-controller-values.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "src/contracts/public-ingress.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "src/documentation/clear.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "src/documentation/forward-journal.ts": {
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "src/documentation/policy-transition.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "src/documentation/policy.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "src/documentation/transition-proof.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "src/governance/edictum-boundary.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 40
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 12
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 14
+    }
+  },
+  "src/governance/operation-policy.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 7
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 8
+    }
+  },
+  "src/governance/policy-workflow.ts": {
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 14
+    }
+  },
+  "src/governance/workflow-approval-consumption-contract.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "src/host-state.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 2
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 208
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 64
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 42
+    },
+    "import/no-cycle": {
+      "count": 10
+    },
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/lifecycle/runtime-facade.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 11
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "src/orchestration/admitted-development-packet.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 2
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 10
+    },
+    "import/no-cycle": {
+      "count": 5
+    }
+  },
+  "src/orchestration/admitted-session-execution.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "import/no-cycle": {
+      "count": 2
+    }
+  },
+  "src/orchestration/bun-sqlite-client.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 10
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "src/orchestration/completed-source-report-recovery.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 9
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 15
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    },
+    "import/no-cycle": {
+      "count": 2
+    }
+  },
+  "src/orchestration/configured-context.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "src/orchestration/delivered-work-continuation-repair.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 7
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    }
+  },
+  "src/orchestration/delivered-work-continuation.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 41
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 21
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "src/orchestration/expired-issued-source-report-recovery.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 5
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 14
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    },
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/orchestration/failed-prewriter-recovery.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "src/orchestration/failed-prewriter-transition.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    }
+  },
+  "src/orchestration/final-assurance.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 18
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    },
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/orchestration/historical-corrective-rebind.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 34
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 9
+    }
+  },
+  "src/orchestration/initial-source-continuation.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/orchestration/initial-source-frontier-code-rebind.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "src/orchestration/local-work-admission.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    }
+  },
+  "src/orchestration/mastra-boundary.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 24
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 16
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "src/orchestration/mastra-session-bridge-contract.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    }
+  },
+  "src/orchestration/mastra-session-bridge.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "src/orchestration/mastra-session-ledger-codec.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 13
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "src/orchestration/mastra-session-ledger.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 34
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 15
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 7
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 4
+    },
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/orchestration/observed-evidence-references.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "src/orchestration/observed-research-result.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "src/orchestration/observed-synthesis-result.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "src/orchestration/persistent-session-handoff.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "src/orchestration/qualified-runtime-code-continuation.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 10
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 9
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "src/orchestration/read-only-dispatch-repair.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/orchestration/resume-paused-local-work.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "src/orchestration/runtime-code-rebind-contract.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 7
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 7
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "src/orchestration/scoped-source-snapshot.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 11
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "src/orchestration/session-engine-snapshot.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 20
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 12
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 5
+    },
+    "import/no-cycle": {
+      "count": 3
+    }
+  },
+  "src/orchestration/session-handoff.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 7
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "src/orchestration/source-preflight-operations.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 12
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "import/no-cycle": {
+      "count": 5
+    }
+  },
+  "src/orchestration/source-preflight.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "import/no-cycle": {
+      "count": 2
+    }
+  },
+  "src/orchestration/staged-runtime-witness.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    }
+  },
+  "src/orchestration/suspend-local-work.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "src/orchestration/task-source-binding-operations.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 11
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "src/orchestration/task-source-binding.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 25
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 12
+    }
+  },
+  "src/orchestration/task-source-resource-transition.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "src/orchestration/terminal-assurance-evidence.ts": {
+    "import/no-cycle": {
+      "count": 4
+    }
+  },
+  "src/orchestration/test-plan.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "src/orchestration/workflow-plan.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "src/orchestration/workflow-session-reservation-contract.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "src/research-decision.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 10
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 8
+    },
+    "import/no-cycle": {
+      "count": 1
+    }
+  },
+  "src/research-journal-contract.ts": {
+    "anti-slop/no-object-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 38
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 37
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "src/runtime-initialization.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "src/runtime-kernel.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 39
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 17
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 6
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "src/runtime-timing.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 7
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    }
+  },
+  "src/work-items/store.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 9
+    }
+  },
+  "src/workspace-identity.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    }
+  },
+  "stryker.config.ts": {
+    "anti-slop/require-readable-spacing": {
+      "count": 4
+    },
+    "typescript/no-unsafe-argument": {
+      "count": 1
+    },
+    "typescript/no-unsafe-assignment": {
+      "count": 10
+    },
+    "typescript/no-unsafe-call": {
+      "count": 8
+    },
+    "typescript/no-unsafe-member-access": {
+      "count": 15
+    },
+    "typescript/no-unsafe-return": {
+      "count": 2
+    }
+  },
+  "tests/admitted-development-packet.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/admitted-runtime-canonical-intake.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 5
+    }
+  },
+  "tests/audit-core-regressions.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 9
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/audit-partial-init.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "tests/automatic-work-absorption.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 12
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 10
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 7
+    }
+  },
+  "tests/baseline-function-mapping.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/bun-cache-routing.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 14
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/bun-coverage-report-validator.synthetic.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 14
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 7
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 14
+    }
+  },
+  "tests/bun-sqlite-client.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/bun-toolchain.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 35
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "tests/bun/historical-corrective-rebind.test.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 11
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 6
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 5
+    }
+  },
+  "tests/bun/host-state.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 33
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 16
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 5
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 22
+    }
+  },
+  "tests/bun/lifecycle-state.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    }
+  },
+  "tests/bun/ordinary-terminal-code-adoption.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "tests/bun/persistent-session-handoff.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tests/bun/runtime-initialization.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/bun/service-operation-handoff.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "tests/bun/service-operation-launch-capability.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    }
+  },
+  "tests/bun/task-source-coordination.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tests/bun/task-source-resource-transition.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    }
+  },
+  "tests/bun/terminal-assurance-authorized.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 5
+    }
+  },
+  "tests/canonical-json-core.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 5
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/captured-json-module.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tests/cedar-validation.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tests/clean-cli.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    }
+  },
+  "tests/cli-error-properties.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/completed-source-workflow-release.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/config-rebind-schema-contract.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 5
+    }
+  },
+  "tests/configure-cli.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "tests/configured-context.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "tests/configured-workflow.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 13
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 5
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tests/consumer-configuration-operation.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    }
+  },
+  "tests/consumer-configuration-relocation-recovery.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/contained-controller-fixture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 8
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/controller-durable-write.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/coordination-writer-entrypoint.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 21
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 13
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/coverage-cli-child.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 8
+    }
+  },
+  "tests/coverage-gate-cli.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    }
+  },
+  "tests/coverage-math.test.ts": {
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tests/coverage-preload-lifecycle.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    }
+  },
+  "tests/coverage-producer-map-custody.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 11
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/coverage-provenance.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "tests/coverage-runner-lock.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 8
+    }
+  },
+  "tests/coverage-shard-eligibility.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "tests/deep-property-runner.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "tests/delivered-work-continuation.test.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 16
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 9
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/development-controller-observation.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tests/development-controller.test.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 7
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 7
+    }
+  },
+  "tests/documentation-policy-transition.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tests/documentation-transition-proof.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 10
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/edictum-workflow-completeness.test.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 12
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 11
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 3
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tests/envelopes-boundary.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 25
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 4
+    }
+  },
+  "tests/execution-catalog-contract.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 15
+    }
+  },
+  "tests/final-assurance-public.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    }
+  },
+  "tests/forward-candidate-admission.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    }
+  },
+  "tests/forward-candidate-authority.test.ts": {
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/forward-review-digest.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tests/fresh-projection-schema-contract.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/fs-safe-attestation.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 16
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tests/fuzz-config.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    }
+  },
+  "tests/fuzz-envelopes.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 13
+    }
+  },
+  "tests/fuzz-public-ingress.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    }
+  },
+  "tests/governance-completeness.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 12
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tests/helpers/admitted-runtime-snapshot-observer.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 5
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 3
+    }
+  },
+  "tests/helpers/ajv-compile-observer.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 5
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/helpers/automatic-work-admission-fixture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "tests/helpers/bounded-subprocess.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/helpers/completed-source-report-recovery-fixture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/helpers/configured-frontier-host-fixture.ts": {
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/helpers/configured-workflow-unit-host.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    }
+  },
+  "tests/helpers/crap-applicability-fixture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tests/helpers/delivered-work-continuation-fixture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/helpers/documentation-policy-fixture.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/helpers/expect-rejection.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    }
+  },
+  "tests/helpers/failed-final-correction-fixture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/helpers/fs-safe-native-binding.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    }
+  },
+  "tests/helpers/initial-source-engine-diagnostic.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/helpers/initial-source-work-fixture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/helpers/ledger-cache-observer.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    }
+  },
+  "tests/helpers/local-work-item-fixture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "tests/helpers/lock-fifo-fixture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    }
+  },
+  "tests/helpers/native-database-snapshot.ts": {
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/helpers/native-synthesis-correction-fixture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/helpers/original-frontier-engine-fixture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "tests/helpers/precommit-repository-fixture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    }
+  },
+  "tests/helpers/project-upgrade-fixture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    }
+  },
+  "tests/helpers/project-upgrade-stop-preload.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 5
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 5
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tests/helpers/public-cli-fixture-runner.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "tests/helpers/public-prewriter-fixture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/helpers/run-entrypoint-test-support.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 71
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 6
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/helpers/runtime-config-rebind-fixture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 28
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 29
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 11
+    }
+  },
+  "tests/helpers/session-authorization-rebind-child.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    }
+  },
+  "tests/helpers/task-source-host-fixture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "tests/helpers/unresolved-governance-fixture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "tests/helpers/untrusted-call.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 4
+    }
+  },
+  "tests/helpers/verified-package-capture-child.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    }
+  },
+  "tests/historical-normalization-resume.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    }
+  },
+  "tests/historical-terminal-synthesis-capture.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/host-capability-boundary.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 8
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    }
+  },
+  "tests/implementation-scope.test.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/init-entrypoint-v8.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/init-product-model-prompt.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    }
+  },
+  "tests/init-product-model-terminal.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/initial-source-continuation.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 10
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/initial-source-phase-timing.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/initialization-runtime-binding.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 2
+    }
+  },
+  "tests/initialization.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 5
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/interrupted-source-retirement.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 8
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 11
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/knip-precommit.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tests/local-work-item-fixture-custody.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/local-work-item-recovery.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 12
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/local-work-item-store.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "tests/lock-payload-custody.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 8
+    }
+  },
+  "tests/mastra-continuation-bridge.test.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 5
+    }
+  },
+  "tests/mastra-ledger-codec.property.test.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/mutation-async-assertion.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/mutation-command-contract.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 5
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    }
+  },
+  "tests/mutation-evidence.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 14
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/mutation-input-descriptor.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/mutation-map.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/native-delivery-evidence-repair.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 11
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 10
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tests/native-mutation-mechanics.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    }
+  },
+  "tests/native-mutation-pool.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "tests/native-mutation-proof-reader.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tests/observed-research-result.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    }
+  },
+  "tests/observed-validation.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/owned-staging.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    }
+  },
+  "tests/paused-replacement-entrypoint.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 13
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 11
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tests/payload-source-provenance.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 8
+    }
+  },
+  "tests/portable-instructions.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    }
+  },
+  "tests/prepared-initialization-admission.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    }
+  },
+  "tests/private-method-coverage.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/project-configuration-contract.test.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tests/project-context-boundary.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    }
+  },
+  "tests/project-initialization-binding.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/project-mapping-contract.test.ts": {
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tests/public-ingress-boundary.test.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 12
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 5
+    }
+  },
+  "tests/public-ingress-error-fallback.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 14
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 2
+    }
+  },
+  "tests/read-only-dispatch-repair.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    }
+  },
+  "tests/reclaim-guard-restoration.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/reclaim-quarantine-contention.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/reconcile-readonly-dispatch.test.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 13
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tests/recover-issued-source-report-cli.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "tests/release-ci-producer.test.ts": {
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 5
+    }
+  },
+  "tests/release-github-publication.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 30
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 10
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tests/release-preparation.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    }
+  },
+  "tests/release-retarget-state.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 90
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 24
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 14
+    }
+  },
+  "tests/repair-cli-behavior.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 23
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 15
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 7
+    }
+  },
+  "tests/retarget-handoff-verifier.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 5
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tests/run-entrypoint-recovery.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/run-entrypoint.test.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 7
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 81
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 50
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 40
+    }
+  },
+  "tests/runtime-config-rebind-fixture-lifecycle.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 5
+    }
+  },
+  "tests/runtime-config-rebind-limits.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 3
+    }
+  },
+  "tests/runtime-config-rebind.test.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 2
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 8
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 2
+    }
+  },
+  "tests/runtime-config-yaml.test.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 23
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 14
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/runtime-facade-boundary.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 8
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/runtime-kernel-boundary.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 3
+    }
+  },
+  "tests/runtime-kernel-composition.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 4
+    }
+  },
+  "tests/runtime-package-access-reuse.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "tests/runtime-package-layout.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    }
+  },
+  "tests/runtime-package-resource-read.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 23
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 4
+    }
+  },
+  "tests/runtime-timing-boundary.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    }
+  },
+  "tests/runtime-timing-output.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    }
+  },
+  "tests/safe-read-buffer-boundaries.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 9
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/safe-repository-completeness.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 5
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/safe-repository-directory-custody.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/safe-repository-large-file-custody.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "tests/safe-repository-linux-simulation.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 33
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 9
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    }
+  },
+  "tests/scoped-source-snapshot.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/sdk-package-compatibility.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 9
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "tests/sdk-test-input-mode.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/session-bridge-contract.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "tests/session-engine-frontier.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "tests/session-handoff.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/source-preflight-producer.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/source-preflight.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/staged-runtime-witness.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tests/standalone-resource-custody-contract.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 4
+    }
+  },
+  "tests/standalone.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "tests/stopped-source-capture.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 10
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tests/synthetic-coverage-fixture.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 5
+    }
+  },
+  "tests/task-source-binding-operations.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 7
+    }
+  },
+  "tests/terminal-owner-release.test.ts": {
+    "anti-slop/no-known-value-widening": {
+      "count": 1
+    },
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tests/test-function-audit.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 6
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tests/version-policy.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 6
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tests/windows-live-attestation.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 20
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 8
+    }
+  },
+  "tests/windows-owned-process.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/windows-readonly-metadata.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 11
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 2
+    }
+  },
+  "tests/work-item-cli.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tests/workflow-approval-consumption-contract.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/workflow-plan-contract.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/workspace-database-close-custody.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/zombies.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tooling/build-package.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    }
+  },
+  "tooling/build-standalone.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 7
+    }
+  },
+  "tooling/bun-coverage-evidence.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 30
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 14
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tooling/bun-coverage-preload.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 23
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tooling/bun-coverage-report-validator.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 23
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 14
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 12
+    }
+  },
+  "tooling/captured-json-module.ts": {
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tooling/clean.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tooling/contour-campaign.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 7
+    }
+  },
+  "tooling/contour-progress-cli.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 9
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 9
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tooling/contour-progress.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 18
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 19
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 9
+    }
+  },
+  "tooling/contour-stage.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 12
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 4
+    }
+  },
+  "tooling/coverage-cli-prepared-inputs.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 17
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 12
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 4
+    }
+  },
+  "tooling/coverage-cli-sql-join.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 10
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 7
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 7
+    }
+  },
+  "tooling/coverage-cli-sqlite.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 44
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 9
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 7
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tooling/coverage-consumer-binding.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 8
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "tooling/coverage-counters.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tooling/coverage-instrumented-sources.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tooling/coverage-math.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 7
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 4
+    }
+  },
+  "tooling/coverage-run-lock.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    }
+  },
+  "tooling/coverage-run-outcome.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 7
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    }
+  },
+  "tooling/coverage-shard-eligibility.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 9
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 6
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tooling/coverage-shard-evidence.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 36
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 8
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tooling/coverage-shard-plan.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 7
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tooling/coverage-test-cases.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 5
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tooling/development-controller-qualification.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 12
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tooling/fixture-child-observation.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 17
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tooling/focused-test-guard.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 14
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 4
+    }
+  },
+  "tooling/function-inventory.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 10
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tooling/fuzz-evidence.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 9
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tooling/git-quality-hooks.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 16
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 7
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tooling/istanbul-public-api.d.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tooling/knip-precommit.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 11
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "tooling/maintained-source-inventory.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 7
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tooling/mutation-assertion-context.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 9
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tooling/mutation-batch-pilot.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "tooling/mutation-cli-child-preload.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "tooling/mutation-cli-child.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    }
+  },
+  "tooling/mutation-command-runner.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 16
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 12
+    }
+  },
+  "tooling/mutation-evidence.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 22
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 11
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 20
+    }
+  },
+  "tooling/mutation-gate.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tooling/mutation-generation.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 13
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 9
+    }
+  },
+  "tooling/mutation-map-reporter.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 11
+    }
+  },
+  "tooling/mutation-map.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 35
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 14
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tooling/mutation-per-test-evidence.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tooling/mutation-test-adapter.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 30
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 16
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tooling/mutation-test-preload.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 6
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tooling/native-mutation-proof-reader.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 10
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tooling/owned-process-group.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "tooling/pack-sdk.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 8
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 5
+    }
+  },
+  "tooling/pattern-profile.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tooling/published-baseline-reference.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 9
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 6
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 6
+    }
+  },
+  "tooling/published-coverage-inputs.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 8
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    }
+  },
+  "tooling/quality-execution-image.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 21
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 9
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tooling/quality-final.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 13
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 17
+    }
+  },
+  "tooling/quality-git-snapshot.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 8
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 8
+    }
+  },
+  "tooling/quality-runtime-root.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 16
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 8
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
+  "tooling/rfc3339-schema-patterns.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "tooling/run-bun-coverage.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 20
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 9
+    }
+  },
+  "tooling/sdk-artifact-capture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 7
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 5
+    }
+  },
+  "tooling/source-instrumentation.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tooling/standalone-dependency-capture.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 4
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
+  "tooling/test-function-audit.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 11
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
+    }
+  },
+  "tooling/windows-owned-process.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    }
+  }
+}

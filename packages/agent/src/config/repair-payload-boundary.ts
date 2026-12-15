@@ -1,7 +1,6 @@
 import { HostStateError } from '../orchestration/host-state-error.js';
 // oxlint-disable-next-line import/no-cycle -- completedSourceJournalObservationMatches is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
 import { completedSourceJournalObservationMatches } from '../orchestration/mastra-session-ledger.js';
-// oxlint-disable-next-line import/no-cycle -- runtimeCodeContinuationProtectedWorkDigest is defined in qualified-runtime-code-continuation; the cycle mirrors the pre-existing host-state type-only edge (HostStateStore) already present at baseline through that module and mastra-session-ledger.
 import { runtimeCodeContinuationProtectedWorkDigest } from '../orchestration/qualified-runtime-code-continuation.js';
 import { canonicalJson, freezeJsonValue } from '../contracts/public-ingress.js';
 import { canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-core.js';
