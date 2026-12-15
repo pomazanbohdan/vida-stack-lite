@@ -72,6 +72,9 @@ const {
   assertUnpreparedRecoverySignal: boundaryAssertUnpreparedRecoverySignal,
   assertCompletedSourceReportRecoverySignal: boundaryAssertCompletedSourceReportRecoverySignal,
   assertFailedPrewriterTransitionSignal: boundaryAssertFailedPrewriterTransitionSignal,
+  assertFailedPrewriterOwnerRecoverySignal: boundaryAssertFailedPrewriterOwnerRecoverySignal,
+  assertRecoveryReviewSignal: boundaryAssertRecoveryReviewSignal,
+  assertHistoricalReleaseSignal: boundaryAssertHistoricalReleaseSignal,
   deriveRetiredSourceConfigWorkspace: boundaryDeriveRetiredSourceConfigWorkspace,
   parseRetiredSourceCaptureRequest: boundaryParseRetiredSourceCaptureRequest,
   assertRetiredSourceObservationBinding: boundaryAssertRetiredSourceObservationBinding,
@@ -6794,23 +6797,20 @@ export async function run(args: string[] = process.argv.slice(2)) {
   }
 
   if (hasRunSpecialSelector(args, 4)) {
-    if (args[0] !== runSpecialSelectors[4] || args[1] !== 'true')
-      throw Error('Failed prewriter owner recovery requires its exact separate signal');
+    boundaryAssertFailedPrewriterOwnerRecoverySignal(args, runSpecialSelectors[4]);
     const { recoverFailedPrewriterOwner } = await import('./recover-failed-prewriter-owner.ts');
 
     return recoverFailedPrewriterOwner(args.slice(2));
   }
 
   if (hasRunSpecialSelector(args, 5)) {
-    if (args[0] !== runSpecialSelectors[5] || args[1] !== 'true')
-      throw Error('Recovery review requires its exact separate signal');
+    boundaryAssertRecoveryReviewSignal(args, runSpecialSelectors[5]);
 
     return recoveryReview(args.slice(2));
   }
 
   if (hasRunSpecialSelector(args, 6)) {
-    if (args[0] !== runSpecialSelectors[6] || args[1] !== 'true')
-      throw Error('Historical release requires its exact separate signal');
+    boundaryAssertHistoricalReleaseSignal(args, runSpecialSelectors[6]);
 
     return releaseHistoricalOwner(args.slice(2));
   }

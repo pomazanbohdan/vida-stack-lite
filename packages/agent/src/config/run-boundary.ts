@@ -2859,3 +2859,41 @@ export function assertFailedPrewriterTransitionSignal(args: readonly string[], s
   if (args[0] !== selector || args[1] !== 'true')
     throw Error('Failed prewriter transition requires its exact separate signal');
 }
+
+/**
+ * Legacy bin inline dispatcher signal guards, extracted verbatim from
+ * the run special-command dispatcher in anti-slop campaign B-E20ae (the
+ * B-E20ad sibling inventory): the selector 4-6 family guards for failed
+ * prewriter owner recovery, recovery review and historical release.
+ * Each checks the selector position and the literal true signal - the
+ * run-cli-options contract declares no conflict options for any of the
+ * three - in legacy order and rejects with the legacy signal message
+ * exactly as legacy did. The outer dispatcher assembly (the
+ * hasRunSpecialSelector block and the dispatch) stays in bin. The
+ * selector constant keeps its bin ownership per the B-E20z requireOption
+ * precedent: the dispatcher reads it from the run-cli-options
+ * declarations at the legacy position and passes it as an explicit
+ * parameter, following the migrated guards (B-E20ab/B-E20ad). Each
+ * guard runs before its dispatch and before every tier parse (B-E7
+ * intact).
+ *
+ * Schema decision: schemas/ carries no dispatcher argv schema, so the
+ * guards stay code-only per the campaign precedent and no mirror schema
+ * is authored.
+ */
+
+/** Legacy bin inline failed-prewriter-owner-recovery dispatcher signal guard verbatim: selector position and literal true signal in legacy order (the run-cli-options contract declares no conflict options); rejects with the legacy signal message. */
+export function assertFailedPrewriterOwnerRecoverySignal(args: readonly string[], selector: string | undefined): void {
+  if (args[0] !== selector || args[1] !== 'true')
+    throw Error('Failed prewriter owner recovery requires its exact separate signal');
+}
+
+/** Legacy bin inline recovery-review dispatcher signal guard verbatim: selector position and literal true signal in legacy order (the run-cli-options contract declares no conflict options); rejects with the legacy signal message. */
+export function assertRecoveryReviewSignal(args: readonly string[], selector: string | undefined): void {
+  if (args[0] !== selector || args[1] !== 'true') throw Error('Recovery review requires its exact separate signal');
+}
+
+/** Legacy bin inline historical-release dispatcher signal guard verbatim: selector position and literal true signal in legacy order (the run-cli-options contract declares no conflict options); rejects with the legacy signal message. */
+export function assertHistoricalReleaseSignal(args: readonly string[], selector: string | undefined): void {
+  if (args[0] !== selector || args[1] !== 'true') throw Error('Historical release requires its exact separate signal');
+}
