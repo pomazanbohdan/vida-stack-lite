@@ -1228,9 +1228,6 @@
     }
   },
   "tests/captured-json-module.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 3
     }

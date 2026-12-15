@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { capturedJsonModule } from '../tooling/captured-json-module.js';
+import { isObjectValue as isObjectPrimitive } from '../src/contracts/predicate-primitives.ts';
 
 const cases = [
   ['object', '{"value":2,"kebab-key":"k","1":4,"default":"nested","__proto__":{"unsafe":true},"__esModule":"owned"}'],
@@ -56,11 +57,11 @@ afterAll(() => {
 });
 
 function isObjectValue(value: unknown): value is object {
-  return typeof value === 'object' && value !== null;
+  return isObjectPrimitive(value) && value !== null;
 }
 
 function isNamespaceRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+  return isObjectPrimitive(value) && value !== null;
 }
 
 async function importJson(directory: string, name: string): Promise<Record<string, unknown>> {
