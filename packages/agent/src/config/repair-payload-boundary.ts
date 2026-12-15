@@ -2,6 +2,12 @@
 import { HostStateError } from '../orchestration/mastra-session-ledger.js';
 import { canonicalJson, freezeJsonValue } from '../contracts/public-ingress.js';
 import { canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-core.js';
+import { createHash } from 'node:crypto';
+import { requireSafeRepositoryAccess } from './safe-repository-access.js';
+import { parseMastraSessionLedgerState } from '../orchestration/mastra-session-ledger-codec.js';
+import { isRecord as isObjectRecord } from '../contracts/forward-controller-values.js';
+import type { LifecycleArtifactReference } from '../lifecycle/lifecycle-state.js';
+import type { MastraLedgerItem } from '../orchestration/mastra-session-ledger.js';
 
 /**
  * Typed boundary for repair Work row decoding (anti-slop campaign B-E18c-retry,
@@ -51,8 +57,9 @@ import { canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-
  * module also owns the verbatim CorrectiveExecutionRecovery/v1 archive row
  * gates of the repair/corrective domain - the findArchivedReportedObservation
  * corrective branch pair migrated in the legacy order under the legacy
- * messages. The retained-archive audit and expired-archive writer-result
- * reader sites remain inline pending their own campaign rows.
+ * messages. The retained-archive audit migrated in B-E18l
+ * (auditRetainedRecoveryArchives, below); the expired-archive writer-result
+ * reader site remains inline pending its own campaign row.
  */
 export type RepairWorkRow = { id: string; revision: number; payload: string; digest: string };
 
@@ -233,4 +240,79 @@ export function assertCorrectiveRecoveryOriginalJournal(
   // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the asserted narrowing restores the unknown-valued record shape the legacy isPlainRecord gate gave the caller before the ledger parse read .state (B-E18k byte-exact scope).
 ): asserts value is Record<string, unknown> {
   requireRepairBoundaryState(isPlainRecord(value), 'corrective recovery integrity differs');
+}
+
+// Verbatim local copy of the host-state successor-validator deny closure
+// (B-E18l): the identical message template and the identical HostStateError
+// class identity from mastra-session-ledger that host-state's deny throws for
+// this retained vocabulary. host-state keeps its closure for the remaining
+// deny sites in the same validator.
+function denyRetainedRecoveryArchive(cause: string): never {
+  throw new HostStateError(
+    `historical corrective successor denied: ${cause}; denied at the successor transaction without any CAS write; history remains retained and fenced`,
+  );
+}
+
+// Verbatim local copy of the host-state recordField helper (B-E18l): the same
+// isRecord guard host-state imports and aliases as isObjectRecord, with the
+// same body. host-state keeps its helper for its remaining callers.
+// oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns -- verbatim mirror of the host-state recordField extraction helper: the candidate arrives unvalidated from the JSON parse seam; the guard plus the key read are the legacy extraction and the host-state original carries the same pre-existing finding (B-E18l byte-exact scope).
+function recordField(value: unknown, key: string): unknown {
+  return isObjectRecord(value) ? value[key] : undefined;
+}
+
+/**
+ * B-E18l verbatim migration of the host-state retained corrective recovery
+ * archive audit loop (commitHistoricalCorrectiveSuccessor, the successor
+ * validator's retained-archive audit, B-E18k inventory site 3): the archived
+ * base/predecessor journal references (recovery-1..N) join the retained
+ * audit set, their items resolving with the same role/profile at the same
+ * index in B. Per reference, in the legacy order: the recovery-kind plus
+ * CorrectiveExecutionRecovery/v1 filter, the safe-repository byte read under
+ * the legacy label 'historical corrective recovery archive' inside the try
+ * (the per-iteration requireSafeRepositoryAccess availability assert stays
+ * inside it), the sha256 comparison against the reference digest, the JSON
+ * parse with the original_journal and state field extraction and the ledger
+ * parse, each failure denied under the same single message through the
+ * verbatim deny mirror, and the retained items collected from the completed
+ * waves then the current items. The caller keeps the audit-set comment and
+ * the downstream role/profile index audit at their original positions around
+ * the returned collection. Consumer count: one call site.
+ */
+export function auditRetainedRecoveryArchives(
+  references: readonly LifecycleArtifactReference[],
+  repositoryRoot: string,
+): MastraLedgerItem[] {
+  const archivedItems: MastraLedgerItem[] = [];
+
+  for (const ref of references) {
+    if (ref.kind !== 'recovery' || ref.artifact_schema !== 'CorrectiveExecutionRecovery/v1') continue;
+    let archiveBytes: Buffer;
+
+    try {
+      archiveBytes = requireSafeRepositoryAccess(repositoryRoot).readBytes(
+        ref.path,
+        'historical corrective recovery archive',
+      );
+    } catch {
+      denyRetainedRecoveryArchive('retained corrective recovery archive differs from its reference');
+    }
+
+    if (createHash('sha256').update(archiveBytes!).digest('hex') !== ref.sha256)
+      denyRetainedRecoveryArchive('retained corrective recovery archive differs from its reference');
+    let archiveState: ReturnType<typeof parseMastraSessionLedgerState>;
+
+    try {
+      const archive: unknown = JSON.parse(archiveBytes!.toString('utf8'));
+      const originalJournal: unknown = recordField(archive, 'original_journal');
+
+      archiveState = parseMastraSessionLedgerState(recordField(originalJournal, 'state'));
+    } catch {
+      denyRetainedRecoveryArchive('retained corrective recovery archive differs from its reference');
+    }
+
+    archivedItems.push(...archiveState!.completed.flatMap((wave) => wave.items), ...archiveState!.items);
+  }
+
+  return archivedItems;
 }

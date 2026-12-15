@@ -336,6 +336,7 @@ import {
   assertCorrectiveRecoveryArchiveIntegrity,
   assertCorrectiveRecoveryOriginalJournal,
   assertRepairStoredOperation,
+  auditRetainedRecoveryArchives,
   decodeRepairOperationSnapshot,
   decodeRepairWorkRow,
 } from './config/repair-payload-boundary.js';
@@ -18222,39 +18223,16 @@ export class HostStateStore {
         )
       )
         deny('completed original writer attempt missing for a develop writer in the B closure');
+
       // Archived base/predecessor journals that later corrections read
       // (recovery-1..N references) join the audit set: their retained items
       // must resolve with the same role/profile at the same index in B.
-      const archivedItems: Array<(typeof journal.items)[number]> = [];
-
-      for (const ref of work!.lifecycle.references) {
-        if (ref.kind !== 'recovery' || ref.artifact_schema !== 'CorrectiveExecutionRecovery/v1') continue;
-        let archiveBytes: Buffer;
-
-        try {
-          archiveBytes = requireSafeRepositoryAccess(this.#repositoryRoot!).readBytes(
-            ref.path,
-            'historical corrective recovery archive',
-          );
-        } catch {
-          deny('retained corrective recovery archive differs from its reference');
-        }
-
-        if (createHash('sha256').update(archiveBytes!).digest('hex') !== ref.sha256)
-          deny('retained corrective recovery archive differs from its reference');
-        let archiveState: ReturnType<typeof parseMastraSessionLedgerState>;
-
-        try {
-          const archive: unknown = JSON.parse(archiveBytes!.toString('utf8'));
-          const originalJournal: unknown = recordField(archive, 'original_journal');
-
-          archiveState = parseMastraSessionLedgerState(recordField(originalJournal, 'state'));
-        } catch {
-          deny('retained corrective recovery archive differs from its reference');
-        }
-
-        archivedItems.push(...archiveState!.completed.flatMap((wave) => wave.items), ...archiveState!.items);
-      }
+      // The per-reference archive audit migrated verbatim to the repair
+      // boundary in B-E18l; the caller keeps its position in the legacy order.
+      const archivedItems: Array<(typeof journal.items)[number]> = auditRetainedRecoveryArchives(
+        work!.lifecycle.references,
+        this.#repositoryRoot!,
+      );
 
       const baselineAssignments = historicalBaselineAssignments(
         this.#repositoryRoot!,
