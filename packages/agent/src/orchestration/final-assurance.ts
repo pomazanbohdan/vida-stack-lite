@@ -7,7 +7,6 @@ import { canonicalJson, canonicalJsonDigest, freezeJsonValue, isPlainRecord } fr
 import type { HostStateStore } from '../host-state.js';
 import type { HostStateSnapshot, StateVersion, WorkIdentity, WorkState } from '../host-state-types.js';
 import {
-  completedSourceJournalObservationMatches,
   correctiveAssignmentAuthorizationSchema,
   correctiveImplementationPaths,
   readCorrectiveAuthorizationArtifact,
@@ -16,6 +15,7 @@ import {
   validateWorkSessionRunBinding,
   verifyCorrectiveScope,
 } from './mastra-session-ledger.js';
+import { completedSourceJournalObservationMatches } from './completed-source-journal.js';
 import { validateWorkState } from '../contracts/work-state-schema.js';
 import { type LifecycleArtifactReference } from '../lifecycle/lifecycle-state.js';
 import { snapshotAdmittedTaskSources, type ScopedSourceEntry } from './scoped-source-snapshot.js';

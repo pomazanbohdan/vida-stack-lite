@@ -9,7 +9,7 @@ import type { HostStateSnapshot, StateVersion, WorkIdentity } from '../host-stat
 import { parseScopedSourceSnapshot, type ScopedSourceSnapshot } from './scoped-source-snapshot.js';
 import { parseSessionBridgeObservation, type SessionBridgeObservation } from './mastra-session-bridge-contract.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
-import { expiredLeaseCompletedReportReason } from './mastra-session-ledger.js';
+import { expiredLeaseCompletedReportReason } from './completed-source-journal.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 export { expiredLeaseCompletedReportReason };

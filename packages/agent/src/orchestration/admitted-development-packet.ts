@@ -19,10 +19,8 @@ import type {
   WorkState,
   InitialSourceBindingCheckpoint,
 } from '../host-state-types.js';
-import {
-  completedSourceJournalObservationMatches,
-  type DeliveredWorkContinuationReceipt,
-} from './mastra-session-ledger.js';
+import { type DeliveredWorkContinuationReceipt } from './mastra-session-ledger.js';
+import { completedSourceJournalObservationMatches } from './completed-source-journal.js';
 import {
   projectQualifiedRuntimeCodeAncestor,
   type QualifiedRuntimeCodeContinuationReceipt,

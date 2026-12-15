@@ -697,7 +697,7 @@
       "count": 42
     },
     "import/no-cycle": {
-      "count": 10
+      "count": 8
     },
     "no-unused-vars": {
       "count": 1
@@ -722,7 +722,7 @@
       "count": 10
     },
     "import/no-cycle": {
-      "count": 5
+      "count": 4
     }
   },
   "src/orchestration/admitted-session-execution.ts": {
@@ -738,6 +738,11 @@
       "count": 1
     }
   },
+  "src/orchestration/completed-source-journal.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 2
+    }
+  },
   "src/orchestration/completed-source-report-recovery.ts": {
     "anti-slop/no-known-value-widening": {
       "count": 1
@@ -749,7 +754,7 @@
       "count": 2
     },
     "import/no-cycle": {
-      "count": 2
+      "count": 1
     }
   },
   "src/orchestration/delivered-work-continuation-repair.ts": {
@@ -774,9 +779,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2
-    },
-    "import/no-cycle": {
-      "count": 1
     }
   },
   "src/orchestration/failed-prewriter-recovery.ts": {
@@ -844,7 +846,7 @@
   },
   "src/orchestration/mastra-session-ledger.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 15
+      "count": 13
     },
     "anti-slop/no-unknown-returns": {
       "count": 7
@@ -974,7 +976,7 @@
   },
   "src/orchestration/terminal-assurance-evidence.ts": {
     "import/no-cycle": {
-      "count": 4
+      "count": 3
     }
   },
   "src/orchestration/test-plan.ts": {

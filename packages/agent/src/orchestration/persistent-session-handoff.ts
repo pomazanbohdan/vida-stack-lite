@@ -81,7 +81,8 @@ import {
   type TaskSourcePreparedOperationBinding,
 } from './source-preflight-operations.js';
 
-import { MastraSessionLedger, requireState, sameJson } from './mastra-session-ledger.js';
+import { MastraSessionLedger, requireState } from './mastra-session-ledger.js';
+import { sameJson } from './completed-source-journal.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 export { MastraSessionLedger, mastraLedgerStatus, mayShareReadonlySessionInvocation } from './mastra-session-ledger.js';

@@ -13,7 +13,7 @@ import { canonicalJson, canonicalJsonDigest } from '../contracts/public-ingress.
 import type { HostWorkSessionSnapshot, WorkIdentity } from '../host-state-types.js';
 import { readAdmittedSessionIntakeForWork } from './admitted-session-execution.js';
 import { finalAssurancePreparationSchema, settledSessionItems } from './final-assurance.js';
-import { completedSourceJournalObservationMatches } from './mastra-session-ledger.js';
+import { completedSourceJournalObservationMatches } from './completed-source-journal.js';
 import { parseObservedTesterVerdict, parseObservedValidatorVerdict } from './observed-verdicts.js';
 import {
   projectQualifiedRuntimeCodeAncestor,

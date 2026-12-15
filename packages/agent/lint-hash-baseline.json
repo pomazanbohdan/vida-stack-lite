@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-15 errors=3096",
+  "generatedFrom": "oxlint json 2026-12-15 errors=3090",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -653,16 +653,10 @@
     "src/host-state.ts|import(no-cycle)|5f205061867d": {
       "count": 1
     },
-    "src/host-state.ts|import(no-cycle)|811883ece202": {
-      "count": 1
-    },
     "src/host-state.ts|import(no-cycle)|b1073a09d55e": {
       "count": 1
     },
     "src/host-state.ts|import(no-cycle)|ef5c986ae7c9": {
-      "count": 1
-    },
-    "src/host-state.ts|import(no-cycle)|f78d17bea5e5": {
       "count": 1
     },
     "src/lifecycle/runtime-facade.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
@@ -686,9 +680,6 @@
     "src/orchestration/admitted-development-packet.ts|import(no-cycle)|5bd514c43f29": {
       "count": 1
     },
-    "src/orchestration/admitted-development-packet.ts|import(no-cycle)|a3df3a2be13f": {
-      "count": 1
-    },
     "src/orchestration/admitted-development-packet.ts|import(no-cycle)|e5ae14349a35": {
       "count": 1
     },
@@ -707,6 +698,9 @@
     "src/orchestration/bun-sqlite-client.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
+    "src/orchestration/completed-source-journal.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
     "src/orchestration/completed-source-report-recovery.ts|anti-slop(no-known-value-widening)|d2e2adf7177b": {
       "count": 1
     },
@@ -715,9 +709,6 @@
     },
     "src/orchestration/completed-source-report-recovery.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 2
-    },
-    "src/orchestration/completed-source-report-recovery.ts|import(no-cycle)|a3df3a2be13f": {
-      "count": 1
     },
     "src/orchestration/completed-source-report-recovery.ts|import(no-cycle)|eadc811f0166": {
       "count": 1
@@ -745,9 +736,6 @@
     },
     "src/orchestration/expired-issued-source-report-recovery.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 2
-    },
-    "src/orchestration/expired-issued-source-report-recovery.ts|import(no-cycle)|a3df3a2be13f": {
-      "count": 1
     },
     "src/orchestration/failed-prewriter-recovery.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -825,10 +813,10 @@
       "count": 3
     },
     "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unknown-parameters)|4a64cd0c6505": {
-      "count": 6
+      "count": 5
     },
     "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
-      "count": 6
+      "count": 5
     },
     "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unknown-returns)|19114fc4510b": {
       "count": 7
@@ -954,9 +942,6 @@
       "count": 1
     },
     "src/orchestration/terminal-assurance-evidence.ts|import(no-cycle)|5bd514c43f29": {
-      "count": 1
-    },
-    "src/orchestration/terminal-assurance-evidence.ts|import(no-cycle)|a3df3a2be13f": {
       "count": 1
     },
     "src/orchestration/terminal-assurance-evidence.ts|import(no-cycle)|b43c43c9d4e7": {

@@ -320,13 +320,15 @@ import {
   isStringArray,
   MastraSessionLedger,
   mastraLedgerStatus,
+  isRegisteredHostStateStore,
+  registerHostStateStoreInstance,
+} from './orchestration/mastra-session-ledger.js';
+import {
   completedSourceJournalObservationMatches,
   expiredLeaseCompletedReportReason,
   sessionJournalRetainedObservation,
   workIdentity,
-  isRegisteredHostStateStore,
-  registerHostStateStoreInstance,
-} from './orchestration/mastra-session-ledger.js';
+} from './orchestration/completed-source-journal.js';
 import {
   assertConsumerMigrationBaselineRetry,
   assertConsumerMigrationBeforeImageTableRows,

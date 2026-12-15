@@ -13,7 +13,7 @@ import type {
   WorkIdentity,
   WorkState,
 } from '../host-state-types.js';
-import { completedSourceJournalObservationMatches } from './mastra-session-ledger.js';
+import { completedSourceJournalObservationMatches } from './completed-source-journal.js';
 import type { WorkflowSessionReservation } from '../runtime-kernel.js';
 import type { InitialSourceContinuationReceipt } from './initial-source-continuation.js';
 import { validateInitialSourceContinuationReceipt } from './initial-source-continuation.js';

@@ -1,6 +1,5 @@
 import { HostStateError } from '../orchestration/host-state-error.js';
-// oxlint-disable-next-line import/no-cycle -- completedSourceJournalObservationMatches is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
-import { completedSourceJournalObservationMatches } from '../orchestration/mastra-session-ledger.js';
+import { completedSourceJournalObservationMatches } from '../orchestration/completed-source-journal.js';
 import { runtimeCodeContinuationProtectedWorkDigest } from '../orchestration/qualified-runtime-code-continuation.js';
 import { canonicalJson, freezeJsonValue } from '../contracts/public-ingress.js';
 import { canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-core.js';
@@ -800,9 +799,7 @@ export function assertConsumerMigrationRowRecord(
  * The caller keeps the payload field read and the row decode at their
  * original positions around this gate. Consumer count: one call site.
  */
-export function assertConsumerMigrationRowPayload(
-  value: unknown,
-): asserts value is string {
+export function assertConsumerMigrationRowPayload(value: unknown): asserts value is string {
   requireRepairBoundaryState(isStringValue(value), 'consumer migration row payload invalid');
 }
 
