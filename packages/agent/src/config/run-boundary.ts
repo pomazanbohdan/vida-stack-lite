@@ -24,6 +24,7 @@ import type {
   InterruptedSourceRetirementEvidence,
   RetiredSourceCaptureChange,
   RetiredSourceCaptureRequest,
+  RetiredSourceCaptureResult,
   RetiredSourceCaptureTerminalEvidence,
   RetiredSourceNativeReadResult,
   StateVersion,
@@ -2768,6 +2769,55 @@ export function assembleRetiredSourceCaptureOperationWithEvidence(
     nativeReadResult,
     terminalEvidence,
     attributions: nativeReadResult.source_effects,
+  };
+}
+
+/**
+ * Legacy bin inline retired-source capture result projection verbatim,
+ * extracted from the captureRetiredSource assembly in anti-slop campaign
+ * B-E20aj (the B-E20y residual inventory): the CLI output record
+ * construction from the host-state capture result - the fixed
+ * RetiredSourceCapture/v1 schema label and the
+ * captured_original_partial_source_failure status, the request digest, the
+ * work and ledger snapshot versions and the three false rights and
+ * acceptance flags - in legacy key order and byte-exact. The projection is
+ * pure construction: it introduces no message, no guard and no ordering
+ * risk, and the property reads keep the legacy left-to-right order. The bin
+ * consumer captureRetiredSource passes the store capture result inside its
+ * try block; the verifyCurrent closure, the database open/close wiring and
+ * the argv derivations stay in bin/run.ts (the B-E20aj residual
+ * inventory).
+ *
+ * Schema decision: schemas/ carries no retired-source capture output record
+ * schema (the RetiredSourceCapture/v1 label is stamped by this projection
+ * only), so the projection stays code-only per the B-E9/B-E4g/B-E11/
+ * B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror schema is
+ * authored. The output shape is owned by the named contract below rather
+ * than an anonymous return type (the no-known-value-widening rule fix).
+ */
+
+/** The legacy bin retired-source capture CLI output record verbatim: the fixed schema label and status, the captured request digest and work/ledger snapshot versions, and the three false rights and acceptance flags the capture command resolves with. */
+export type RetiredSourceCaptureOutput = {
+  readonly schema: 'RetiredSourceCapture/v1';
+  readonly status: 'captured_original_partial_source_failure';
+  readonly request_digest: string;
+  readonly work_version: StateVersion | null;
+  readonly ledger_version: StateVersion | null;
+  readonly rights_granted: false;
+  readonly canonical_acceptance: false;
+  readonly runtime_acceptance: false;
+};
+
+export function projectRetiredSourceCaptureResult(result: RetiredSourceCaptureResult): RetiredSourceCaptureOutput {
+  return {
+    schema: 'RetiredSourceCapture/v1',
+    status: 'captured_original_partial_source_failure',
+    request_digest: result.request_digest,
+    work_version: result.snapshot.workVersion,
+    ledger_version: result.snapshot.ledgerVersion,
+    rights_granted: false,
+    canonical_acceptance: false,
+    runtime_acceptance: false,
   };
 }
 
