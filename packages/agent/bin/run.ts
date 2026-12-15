@@ -1931,8 +1931,11 @@ function activeSelector(projectRoot: string): ActiveSelectorState | null {
 
 // A selector is not sufficient authority while its cutover controller still holds maintenance.
 // The controller releases this marker only through an explicit operator completion action.
-/** @param {Record<string, unknown>} retained @param {ActiveSelectorState} selector @returns {boolean} */
-function hasPreparedMaintenanceBindings(retained: Record<string, unknown>, selector: ActiveSelectorState): boolean {
+/** @param {Record<string, CanonicalJsonValue>} retained @param {ActiveSelectorState} selector @returns {boolean} */
+function hasPreparedMaintenanceBindings(
+  retained: Record<string, CanonicalJsonValue>,
+  selector: ActiveSelectorState,
+): boolean {
   return (
     retained.attestation === 'old_runtime_quiesced' &&
     retained.activation_decision_path === `.agent/cutover/${selector.generation}/activation-decision.v1.json` &&
@@ -2345,7 +2348,7 @@ type ReadonlyReleaseEngineWaveCandidate = { waveIndex: number | null; value: unk
 
 type ReadonlyReleaseEngineWave = { waveIndex: number; value: unknown };
 
-type ReadonlyReleaseEngineStepWave = ReadonlyReleaseEngineWave & { value: Record<string, unknown> };
+type ReadonlyReleaseEngineStepWave = ReadonlyReleaseEngineWave & { value: Record<string, CanonicalJsonValue> };
 
 interface RunWorkflowSessionReservations {
   [actionId: string]: import('../src/runtime-kernel.ts').WorkflowSessionReservation;
@@ -2513,12 +2516,12 @@ function isNonEmptyString(value: unknown): value is string {
 /**
  * @param {unknown} value
  * @param {readonly string[]} keys
- * @returns {value is Record<string, unknown> & {identity: WorkIdentity, attempt: number, baselinePath: string, decisionPointer: string}}
+ * @returns {value is Record<string, CanonicalJsonValue> & {identity: WorkIdentity, attempt: number, baselinePath: string, decisionPointer: string}}
  */
 function isUnpreparedRecoveryEnvelope(
   value: unknown,
   keys: readonly string[],
-): value is Record<string, unknown> & {
+): value is Record<string, CanonicalJsonValue> & {
   identity: WorkIdentity;
   attempt: number;
   baselinePath: string;
@@ -2679,8 +2682,8 @@ function isHistoricalOwnerReleaseInspection(value: unknown): value is Historical
   return isHistoricalOwnerReleaseInspectionVersions(value) && isHistoricalOwnerReleaseInspectionBindings(value);
 }
 
-/** @param {unknown} value @returns {value is Record<string, unknown>} */
-function isHistoricalOwnerReleaseInspectionVersions(value: unknown): value is Record<string, unknown> {
+/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue>} */
+function isHistoricalOwnerReleaseInspectionVersions(value: unknown): value is Record<string, CanonicalJsonValue> {
   return (
     isRecord(value) &&
     isStateVersion(value.expectedWork) &&
@@ -2704,13 +2707,13 @@ function isHistoricalOwnerReleaseInspectionBindings(value: unknown): value is Hi
   );
 }
 
-/** @param {unknown} value @returns {value is Record<string, unknown>} */
-function isHistoricalOwnerReleaseHeader(value: unknown): value is Record<string, unknown> {
+/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue>} */
+function isHistoricalOwnerReleaseHeader(value: unknown): value is Record<string, CanonicalJsonValue> {
   return isHistoricalOwnerReleaseHeaderIdentity(value) && isHistoricalOwnerReleaseHeaderPredicate(value);
 }
 
-/** @param {unknown} value @returns {value is Record<string, unknown>} */
-function isHistoricalOwnerReleaseHeaderIdentity(value: unknown): value is Record<string, unknown> {
+/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue>} */
+function isHistoricalOwnerReleaseHeaderIdentity(value: unknown): value is Record<string, CanonicalJsonValue> {
   return (
     isRecord(value) &&
     isWorkIdentity(value.identity) &&
@@ -2719,8 +2722,8 @@ function isHistoricalOwnerReleaseHeaderIdentity(value: unknown): value is Record
   );
 }
 
-/** @param {unknown} value @returns {value is Record<string, unknown>} */
-function isHistoricalOwnerReleaseHeaderPredicate(value: unknown): value is Record<string, unknown> {
+/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue>} */
+function isHistoricalOwnerReleaseHeaderPredicate(value: unknown): value is Record<string, CanonicalJsonValue> {
   return (
     isRecord(value) &&
     (value.requestIntent === 'next_work' || value.requestIntent === 'linked_correction') &&
@@ -2861,7 +2864,7 @@ function requireTerminalReadonlyFrozenBrief(
 
   const historyThread = value.thread,
     messages = historyItems.filter(
-      (item): item is Record<string, unknown> & { text: string } =>
+      (item): item is Record<string, CanonicalJsonValue> & { text: string } =>
         isRecord(item) &&
         item.type === 'user_message' &&
         item.position === 0 &&
@@ -3064,17 +3067,17 @@ function isHistoricalReleaseMode(value: string): value is 'inspect' | 'apply' {
   return value === 'inspect' || value === 'apply';
 }
 
-/** @param {unknown} value @returns {value is Record<string, unknown> & {schema: 'ConfiguredContext/v1', digest: string}} */
+/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue> & {schema: 'ConfiguredContext/v1', digest: string}} */
 function isHistoricalConfiguredContext(
   value: unknown,
-): value is Record<string, unknown> & { schema: 'ConfiguredContext/v1'; digest: string } {
+): value is Record<string, CanonicalJsonValue> & { schema: 'ConfiguredContext/v1'; digest: string } {
   return isRecord(value) && value.schema === 'ConfiguredContext/v1' && isString(value.digest);
 }
 
-/** @param {readonly unknown[]} actions @returns {Array<Record<string, unknown> & {schema: 'ConfiguredContext/v1', digest: string}>} */
+/** @param {readonly unknown[]} actions @returns {Array<Record<string, CanonicalJsonValue> & {schema: 'ConfiguredContext/v1', digest: string}>} */
 export function historicalConfiguredContexts(
   actions: readonly unknown[],
-): Array<Record<string, unknown> & { schema: 'ConfiguredContext/v1'; digest: string }> {
+): Array<Record<string, CanonicalJsonValue> & { schema: 'ConfiguredContext/v1'; digest: string }> {
   return actions.flatMap((action) => {
     if (!isRecord(action) || !isHistoricalConfiguredContext(action.configured_context)) return [];
 
@@ -3112,12 +3115,12 @@ export function isHistoricalScopedSnapshot(
   return isString(value.digest);
 }
 
-/** @param {unknown} value @param {(candidate: unknown) => candidate is string} relative @param {string | undefined} prior @returns {value is Record<string, unknown> & {path: string}} */
+/** @param {unknown} value @param {(candidate: unknown) => candidate is string} relative @param {string | undefined} prior @returns {value is Record<string, CanonicalJsonValue> & {path: string}} */
 function isHistoricalScopedEntry(
   value: unknown,
   relative: (candidate: unknown) => candidate is string,
   prior: string | undefined,
-): value is Record<string, unknown> & { path: string } {
+): value is Record<string, CanonicalJsonValue> & { path: string } {
   if (!isHistoricalScopedEntryPath(value, relative, prior)) return false;
 
   if (value.exists) return isHistoricalPresentScopedEntry(value);
@@ -3125,12 +3128,12 @@ function isHistoricalScopedEntry(
   return value.bytes === null && value.sha256 === null;
 }
 
-/** @param {unknown} value @param {(candidate: unknown) => candidate is string} relative @param {string | undefined} prior @returns {value is Record<string, unknown> & {path: string}} */
+/** @param {unknown} value @param {(candidate: unknown) => candidate is string} relative @param {string | undefined} prior @returns {value is Record<string, CanonicalJsonValue> & {path: string}} */
 function isHistoricalScopedEntryPath(
   value: unknown,
   relative: (candidate: unknown) => candidate is string,
   prior: string | undefined,
-): value is Record<string, unknown> & { path: string } {
+): value is Record<string, CanonicalJsonValue> & { path: string } {
   return (
     isRecord(value) &&
     exactKeys(value, ['bytes', 'exists', 'path', 'sha256']) &&
@@ -3141,8 +3144,8 @@ function isHistoricalScopedEntryPath(
   );
 }
 
-/** @param {Record<string, unknown>} value @returns {boolean} */
-function isHistoricalPresentScopedEntry(value: Record<string, unknown>): boolean {
+/** @param {Record<string, CanonicalJsonValue>} value @returns {boolean} */
+function isHistoricalPresentScopedEntry(value: Record<string, CanonicalJsonValue>): boolean {
   return (
     isNumberValue(value.bytes) &&
     Number.isSafeInteger(value.bytes) &&
@@ -3176,10 +3179,10 @@ function isCompletedReadonlyReleaseRequest(value: unknown): value is CompletedRe
   );
 }
 
-/** @param {unknown} value @returns {value is Record<string, unknown> & {workspace_id: string, attempt: number}} */
+/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue> & {workspace_id: string, attempt: number}} */
 function isCompletedReadonlyReleaseContext(
   value: unknown,
-): value is Record<string, unknown> & { workspace_id: string; attempt: number } {
+): value is Record<string, CanonicalJsonValue> & { workspace_id: string; attempt: number } {
   return (
     isRecord(value) &&
     value.schema === 'CompletedReadonlyReleaseRequest/v1' &&
@@ -3199,8 +3202,8 @@ function isCompletedReadonlyReleaseIdentity(value: unknown): value is CompletedR
   );
 }
 
-/** @param {unknown} value @returns {value is Record<string, unknown>} */
-function isCompletedReadonlyReleaseCas(value: unknown): value is Record<string, unknown> {
+/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue>} */
+function isCompletedReadonlyReleaseCas(value: unknown): value is Record<string, CanonicalJsonValue> {
   return (
     isRecord(value) &&
     isStateVersion(value.expectedWork) &&
@@ -3342,10 +3345,10 @@ function parseReadonlyReleaseEngineSnapshot(text: string) {
   return structuredJsonValue(parsed);
 }
 
-/** @param {unknown} value @returns {value is Record<string, unknown> & {context: Record<string, unknown>}} */
+/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue> & {context: Record<string, CanonicalJsonValue>}} */
 function isReadonlyReleaseEngineSnapshot(
   value: unknown,
-): value is Record<string, unknown> & { context: Record<string, unknown> } {
+): value is Record<string, CanonicalJsonValue> & { context: Record<string, CanonicalJsonValue> } {
   return isRecord(value) && isRecord(value.context);
 }
 
@@ -3370,10 +3373,10 @@ export function parseReadonlyReleaseArray<T>(values: unknown, parse: (value: unk
   return values.map((value) => parse(value));
 }
 
-/** @param {unknown} value @returns {value is Record<string, unknown> & {suspendPayload: {requests: unknown[]}}} */
+/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue> & {suspendPayload: {requests: unknown[]}}} */
 function isReadonlyReleaseFrontierStep(
   value: unknown,
-): value is Record<string, unknown> & { suspendPayload: { requests: unknown[] } } {
+): value is Record<string, CanonicalJsonValue> & { suspendPayload: { requests: unknown[] } } {
   return (
     isRecord(value) &&
     Object.hasOwn(value, 'payload') &&
