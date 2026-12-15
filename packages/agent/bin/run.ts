@@ -81,6 +81,7 @@ const {
   readRetiredSourceRequestBytes,
   verifyRetiredSourceCandidateEntries,
   verifyRetiredSourceCurrent: boundaryVerifyRetiredSourceCurrent,
+  assembleRetiredSourceCaptureTerminalEvidence,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -4740,9 +4741,6 @@ async function captureRetiredSource(args: string[]) {
     hostAttemptId = input.observation.host_attempt_id;
 
   boundaryAssertRetiredSourceObservationBinding(observation.host_attempt_id, hostAttemptId);
-  const interruptedTurnStatus = 'interrupted';
-  /** @type {'completed'} */
-  const completedCommandStatus = 'completed' as const;
 
   const access = requireSafeRepositoryAccess(root),
     readResult = readRetiredSourceNativeTurn(root, nativeTurnEvidenceRef, {
@@ -4755,35 +4753,11 @@ async function captureRetiredSource(args: string[]) {
       attempt: operation.attempt,
       sourcePaths: operation.candidateSnapshot.entries.map((entry) => entry.path),
     });
-  /** @type {import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence} */
 
-  const terminalEvidence: import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence = {
-    ...operation.terminalEvidence,
-    source_thread_status: readResult.nativeReadResult.thread_status,
-    source_turn_status: interruptedTurnStatus,
-    final_message_id: null,
-    action_id: readResult.issue.action_id,
-    issue_id: readResult.issue.issue_id,
-    host_attempt_id: readResult.issue.host_attempt_id,
-    observed_commands: readResult.observed_commands,
-  };
-
-  const sourceFileChanges = readResult.nativeReadResult.source_effects.map((event) => ({
-      call_ref: event.event_ref,
-      path: event.path,
-    })),
-    originalToolRecords = [...new Set(sourceFileChanges.map((entry) => entry.call_ref))].map((callRef) => ({
-      call_ref: callRef,
-      actor_id: terminalEvidence.original_actor_id,
-      action_id: readResult.issue.action_id,
-      issue_id: readResult.issue.issue_id,
-      host_attempt_id: readResult.issue.host_attempt_id,
-      status: completedCommandStatus,
-      changed_paths: [
-        ...new Set(sourceFileChanges.filter((entry) => entry.call_ref === callRef).map((entry) => entry.path)),
-      ],
-    })),
-    terminalEvidenceWithRecords = { ...terminalEvidence, original_tool_records: originalToolRecords },
+  const terminalEvidenceWithRecords = assembleRetiredSourceCaptureTerminalEvidence(
+      operation.terminalEvidence,
+      readResult,
+    ),
     operationWithEvidence = {
       ...operation,
       observation,
@@ -4800,8 +4774,8 @@ async function captureRetiredSource(args: string[]) {
         config,
         nativeTurnEvidenceRef,
         {
-          sourceThreadId: terminalEvidence.source_thread_id,
-          sourceTurnId: terminalEvidence.source_turn_id,
+          sourceThreadId: operation.terminalEvidence.source_thread_id,
+          sourceTurnId: operation.terminalEvidence.source_turn_id,
           actionId: operation.actionId,
           issueId: operation.issueId,
           hostAttemptId,

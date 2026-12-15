@@ -2314,3 +2314,79 @@ export function assertRetiredSourceObservationBinding(
 ): void {
   if (observedHostAttemptId !== hostAttemptId) throw Error('Retired-source observation owner binding differs');
 }
+
+/** The legacy bin readRetiredSourceNativeTurn result fields the terminal-evidence/tool-record assembly consumes verbatim: the native read result (for the thread status and the source effects), the bound issue record and the observed commands. */
+export type RetiredSourceCaptureAssemblySource = {
+  readonly nativeReadResult: RetiredSourceNativeReadResult;
+  readonly issue: RetiredSourceNativeReadResult['issue'];
+  readonly observed_commands: RetiredSourceCaptureTerminalEvidence['observed_commands'];
+};
+
+/**
+ * Legacy bin inline retired-source capture terminal-evidence and tool-record
+ * assembly verbatim, extracted from the captureRetiredSource assembly in
+ * anti-slop campaign B-E20v (the B-E20t residual inventory): the
+ * terminal-evidence object construction (the original terminal evidence spread
+ * with the native-read thread status, the interrupted turn status, the null
+ * final message, the bound issue ids and the observed commands), the
+ * source-file-change projection of the native source effects, the grouped
+ * original tool records and the terminal-evidence-with-records combination, in
+ * legacy order and byte-exact. The bin consumer captureRetiredSource passes
+ * the original terminal evidence (operation.terminalEvidence) and the native
+ * read result; the assembly returns the terminal evidence carrying its
+ * original tool records.
+ *
+ * Residual inventory (stays in bin): the operation-level assembly
+ * (operationWithEvidence) is not part of this cluster - it drags the
+ * rest-destructured operation record, whose type the boundary
+ * Record<string, unknown> base does not let it narrow cleanly, together with
+ * the observation parse, the native-turn read, the verifyCurrent closure and
+ * the database wiring. The verifyCurrent source-thread/source-turn reads move
+ * to the bin consumer's operation.terminalEvidence, the same unoverridden
+ * values the assembled evidence carried, preserving byte-exact behavior.
+ *
+ * Schema decision: schemas/ carries no retired-source terminal-evidence or
+ * tool-record shape schema, so the assembly stays code-only per the
+ * B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent and no mirror
+ * schema is authored.
+ */
+export function assembleRetiredSourceCaptureTerminalEvidence(
+  originalTerminalEvidence: RetiredSourceCaptureTerminalEvidence,
+  readResult: RetiredSourceCaptureAssemblySource,
+): RetiredSourceCaptureTerminalEvidence {
+  const interruptedTurnStatus = 'interrupted';
+  /** @type {'completed'} */
+  const completedCommandStatus = 'completed' as const;
+
+  const terminalEvidence: RetiredSourceCaptureTerminalEvidence = {
+    ...originalTerminalEvidence,
+    source_thread_status: readResult.nativeReadResult.thread_status,
+    source_turn_status: interruptedTurnStatus,
+    final_message_id: null,
+    action_id: readResult.issue.action_id,
+    issue_id: readResult.issue.issue_id,
+    host_attempt_id: readResult.issue.host_attempt_id,
+    observed_commands: readResult.observed_commands,
+  };
+
+  const sourceFileChanges = readResult.nativeReadResult.source_effects.map((event) => ({
+    call_ref: event.event_ref,
+    path: event.path,
+  }));
+
+  const originalToolRecords = [...new Set(sourceFileChanges.map((entry) => entry.call_ref))].map((callRef) => ({
+    call_ref: callRef,
+    actor_id: terminalEvidence.original_actor_id,
+    action_id: readResult.issue.action_id,
+    issue_id: readResult.issue.issue_id,
+    host_attempt_id: readResult.issue.host_attempt_id,
+    status: completedCommandStatus,
+    changed_paths: [
+      ...new Set(sourceFileChanges.filter((entry) => entry.call_ref === callRef).map((entry) => entry.path)),
+    ],
+  }));
+
+  const terminalEvidenceWithRecords = { ...terminalEvidence, original_tool_records: originalToolRecords };
+
+  return terminalEvidenceWithRecords;
+}
