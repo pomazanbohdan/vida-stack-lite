@@ -1,7 +1,7 @@
 // oxlint-disable-next-line import/no-cycle -- HostStateError is defined in mastra-session-ledger; the cycle mirrors the pre-existing host-state <-> mastra-session-ledger pair already present at baseline.
 import { HostStateError } from '../orchestration/mastra-session-ledger.js';
 import { canonicalJson } from '../contracts/public-ingress.js';
-import { isRecord } from '../contracts/forward-controller-values.js';
+import { isPlainRecord } from '../contracts/canonical-json-core.js';
 
 /**
  * Typed boundary for repair Work row decoding (anti-slop campaign B-E18c-retry,
@@ -40,7 +40,7 @@ export function decodeRepairWorkRow(
   if (
     !(
       hasRepairRowKeys(candidate) &&
-      isRecord(candidate) &&
+      isPlainRecord(candidate) &&
       typeof candidate.id === 'string' &&
       typeof candidate.payload === 'string' &&
       typeof candidate.digest === 'string' &&
