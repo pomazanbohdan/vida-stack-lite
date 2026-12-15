@@ -89,6 +89,14 @@ import type { MastraLedgerItem, MastraSessionLedgerState } from '../orchestratio
  * writer - the archive row builder migrated as the first cohesive part
  * (buildCorrectiveRecoveryArchive, below); the surrounding describe
  * write-projection store wiring stays in host-state.
+ *
+ * B-E18t extension (host-state corrective writer payload constructions,
+ * B-E18r residual inventory): this module also owns the verbatim
+ * CorrectiveAssignmentAuthorization/v1 authorization payload and
+ * CorrectiveFeedbackConsumption/v1 feedback payload literal constructions
+ * of the corrective writer - both migrated as builders at their original
+ * evaluation positions (below); the surrounding zod parse, describe
+ * write-projection and reference build stay in host-state.
  */
 export type RepairWorkRow = { id: string; revision: number; payload: string; digest: string };
 
@@ -822,4 +830,106 @@ export function assertConsumerWorkflowRunStatuses(runs: readonly { readonly snap
     }),
     'consumer workflow run remains unknown or inflight',
   );
+}
+
+/**
+ * B-E18t verbatim migration of the CorrectiveAssignmentAuthorization/v1
+ * authorization payload construction of the host-state corrective writer
+ * (B-E18r residual inventory, writer side - the counterpart of the
+ * B-E18r recovery-archive row builder): the payload literal is built at the
+ * same evaluation position - the schema literal, the work identity and
+ * attempt fields, the run identity pair, the engine run identity, the
+ * correction generation, the source binding fields, the implementation
+ * fingerprint, the ac, allowed-path and stage selections, the predecessor
+ * and failed-action id projections, the user instruction reference, the
+ * issuance timestamp fallback and the three version stamps - and returned
+ * field-for-field with the same shape, so the caller's
+ * correctiveAssignmentAuthorizationSchema.parse and the describe
+ * canonicalization of the authority bytes are byte-identical. The legacy
+ * literal read its operands left-to-right as properties; the builder takes
+ * them as parameters evaluated at the call site in the same order (the
+ * doubled run_id property read becomes a single parameter read, and the two
+ * pure array projections are computed at the same call position, so neither
+ * is observable). The surrounding zod parse, describe write-projection and
+ * reference build stay in host-state at their original positions. Consumer
+ * count: one call site.
+ */
+export function buildCorrectiveAssignmentAuthorizationPayload(
+  workId: string,
+  attempt: number,
+  // The source expression work.execution.run_id is statically string | null
+  // (WorkState execution type); the parameter keeps that exact static type so
+  // the migrated literal keeps its original inferred field shape (the legacy
+  // literal was unchecked only because parse takes unknown).
+  runId: string | null,
+  engineRunId: string,
+  correctionGeneration: number,
+  sourceRevision: string,
+  scopeId: string,
+  configDigest: string,
+  implementationFingerprint: string,
+  acIds: readonly string[],
+  allowedPaths: readonly string[],
+  stageIds: readonly string[],
+  predecessorAttemptIds: readonly string[],
+  failedActionIds: readonly string[],
+  userInstructionRef: string,
+  issuedAt: string,
+  workVersion: StateVersion | null,
+  ledgerVersion: StateVersion | null,
+  journalVersion: StateVersion,
+) {
+  return {
+    schema: 'CorrectiveAssignmentAuthorization/v1',
+    work_id: workId,
+    attempt,
+    run_id: runId,
+    base_run_id: runId,
+    engine_run_id: engineRunId,
+    correction_generation: correctionGeneration,
+    source_revision: sourceRevision,
+    scope_id: scopeId,
+    config_digest: configDigest,
+    implementation_fingerprint: implementationFingerprint,
+    ac_ids: acIds,
+    allowed_paths: allowedPaths,
+    stage_ids: stageIds,
+    predecessor_attempt_ids: predecessorAttemptIds,
+    failed_action_ids: failedActionIds,
+    user_instruction_ref: userInstructionRef,
+    issued_at: issuedAt,
+    work_version: workVersion,
+    ledger_version: ledgerVersion,
+    journal_version: journalVersion,
+  };
+}
+
+/**
+ * B-E18t verbatim migration of the CorrectiveFeedbackConsumption/v1
+ * feedback payload construction of the host-state corrective writer (B-E18r
+ * residual inventory): the payload literal is built at the same evaluation
+ * position - the schema literal, the work identity and attempt fields, the
+ * generation and the failed observation projection - and returned
+ * field-for-field with the same shape, so the caller's describe
+ * canonicalization of the feedback bytes is byte-identical. The legacy
+ * literal read its operands left-to-right as properties; the builder takes
+ * them as parameters evaluated at the call site in the same order (the pure
+ * observation projection is computed at the same call position, so it is
+ * unobservable). The surrounding describe write-projection and the
+ * reference build stay in host-state at their original positions. Consumer
+ * count: one call site.
+ */
+export function buildCorrectiveFeedbackConsumptionPayload(
+  workId: string,
+  attempt: number,
+  generation: number,
+  failedObservations: readonly MastraLedgerItem['observation'][],
+) {
+  return {
+    schema: 'CorrectiveFeedbackConsumption/v1',
+    work_id: workId,
+    attempt,
+    generation,
+    failed_observations: failedObservations,
+  };
 }

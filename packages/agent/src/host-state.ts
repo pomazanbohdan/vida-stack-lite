@@ -352,6 +352,8 @@ import {
   assertExpiredCorrectiveRecoveryWriterResultsPresent,
   assertRepairStoredOperation,
   auditRetainedRecoveryArchives,
+  buildCorrectiveAssignmentAuthorizationPayload,
+  buildCorrectiveFeedbackConsumptionPayload,
   buildCorrectiveRecoveryArchive,
   decodeRepairOperationSnapshot,
   decodeRepairWorkRow,
@@ -17402,31 +17404,31 @@ export class HostStateStore {
 
       const engineRunId = proposed?.engine_run_id ?? randomUUID();
 
-      const authorization = correctiveAssignmentAuthorizationSchema.parse({
-        schema: 'CorrectiveAssignmentAuthorization/v1',
-        work_id: input.identity.work_id,
-        attempt: input.attempt,
-        run_id: work.execution.run_id,
-        base_run_id: work.execution.run_id,
-        engine_run_id: engineRunId,
-        correction_generation: generation,
-        source_revision: work.binding.work_source_revision,
-        scope_id: work.binding.scope_id,
-        config_digest: work.binding.config_digest,
-        implementation_fingerprint: source.digest,
-        ac_ids: work.binding.ac_ids,
-        allowed_paths: allowedPaths,
-        stage_ids: input.stageIds,
-        predecessor_attempt_ids: work.execution.assignment_attempts
-          .filter((attempt) => attempt.status === 'completed')
-          .map((attempt) => attempt.attempt_id),
-        failed_action_ids: failed.map((item) => item.request.action_id),
-        user_instruction_ref: input.userInstructionRef,
-        issued_at: proposed?.issued_at ?? new Date().toISOString(),
-        work_version: host.workVersion,
-        ledger_version: host.ledgerVersion,
-        journal_version: input.expectedJournal,
-      });
+      const authorization = correctiveAssignmentAuthorizationSchema.parse(
+        buildCorrectiveAssignmentAuthorizationPayload(
+          input.identity.work_id,
+          input.attempt,
+          work.execution.run_id,
+          engineRunId,
+          generation,
+          work.binding.work_source_revision,
+          work.binding.scope_id,
+          work.binding.config_digest,
+          source.digest,
+          work.binding.ac_ids,
+          allowedPaths,
+          input.stageIds,
+          work.execution.assignment_attempts
+            .filter((attempt) => attempt.status === 'completed')
+            .map((attempt) => attempt.attempt_id),
+          failed.map((item) => item.request.action_id),
+          input.userInstructionRef,
+          proposed?.issued_at ?? new Date().toISOString(),
+          host.workVersion,
+          host.ledgerVersion,
+          input.expectedJournal,
+        ),
+      );
 
       const describe = (file: string, value: unknown) => {
         const bytes = Buffer.from(canonicalJson(value) + '\n');
@@ -17540,13 +17542,15 @@ export class HostStateStore {
           original,
         ),
         recoveryFile = describe(base + '-recovery.json', recovery),
-        feedbackFile = describe(base + '-feedback.json', {
-          schema: 'CorrectiveFeedbackConsumption/v1',
-          work_id: input.identity.work_id,
-          attempt: input.attempt,
-          generation,
-          failed_observations: failed.map((item) => item.observation),
-        });
+        feedbackFile = describe(
+          base + '-feedback.json',
+          buildCorrectiveFeedbackConsumptionPayload(
+            input.identity.work_id,
+            input.attempt,
+            generation,
+            failed.map((item) => item.observation),
+          ),
+        );
 
       const ref = (
         kind: LifecycleArtifactReference['kind'],
