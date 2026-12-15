@@ -51,6 +51,7 @@ const {
   runRecordField,
   collectRetiredSourceThreadOutput,
   matchesRetiredSourceIssueWave,
+  addRetiredSourceFileEffects,
   isActiveRuntimeSelectorRecord: boundaryIsActiveRuntimeSelectorRecord,
   requireActiveRuntimeSelectorRecord: boundaryRequireActiveRuntimeSelectorRecord,
   parsePreparedPayloadEntry: boundaryParsePreparedPayloadEntry,
@@ -4668,25 +4669,6 @@ function retiredSourceEffects(root: string, items: RetiredSourceItem[], sourcePa
   }
 
   return { effects, retained };
-}
-
-/** @param {RetiredSourceItem} event @param {(event: RetiredSourceItem, sourcePath: string, kind: 'command' | 'patch' | 'file_change', body: string, patchRef: string | undefined) => void} add @returns {void} */
-function addRetiredSourceFileEffects(
-  event: RetiredSourceItem,
-  add: (
-    event: RetiredSourceItem,
-    sourcePath: string,
-    kind: 'command' | 'patch' | 'file_change',
-    body: string,
-    patchRef: string | undefined,
-  ) => void,
-): void {
-  if (!Array.isArray(event.changes) || !event.changes.every(boundaryIsRetiredSourceChange))
-    throw Error('Retired-source file-change event is invalid');
-
-  for (const change of event.changes) {
-    if (boundaryIsRetiredSourceChange(change)) add(event, change.path, 'file_change', change.diff.text, undefined);
-  }
 }
 
 /** @param {string} root @param {RetiredSourceItem} event @param {string} command @param {(event: RetiredSourceItem, sourcePath: string, kind: 'command' | 'patch' | 'file_change', body: string, patchRef: string | undefined) => void} add @param {{path: string, sha256: string}[]} retained @returns {void} */

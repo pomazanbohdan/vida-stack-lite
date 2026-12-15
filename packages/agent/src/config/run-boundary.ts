@@ -1693,3 +1693,31 @@ export function readRetiredSourceFileChange(root: string, item: RetiredSourceIte
     }),
   };
 }
+
+/**
+ * Legacy addRetiredSourceFileEffects verbatim, migrated from bin/run.ts in
+ * anti-slop campaign B-E20j (the B-E20h closure inventory): the file-change
+ * event shape gate and the per-change effect add walk, in legacy order, with
+ * the byte-exact 'Retired-source file-change event is invalid' rejection.
+ * The change predicate reuses the module isRetiredSourceChange binding
+ * (byte-identical to the legacy bin boundaryIsRetiredSourceChange alias).
+ * The retiredSourceEffects assembly and the patch/command effect adders stay
+ * in bin/run.ts for this campaign (B-E20j residual inventory).
+ */
+export function addRetiredSourceFileEffects(
+  event: RetiredSourceItem,
+  add: (
+    event: RetiredSourceItem,
+    sourcePath: string,
+    kind: 'command' | 'patch' | 'file_change',
+    body: string,
+    patchRef: string | undefined,
+  ) => void,
+): void {
+  if (!Array.isArray(event.changes) || !event.changes.every(isRetiredSourceChange))
+    throw Error('Retired-source file-change event is invalid');
+
+  for (const change of event.changes) {
+    if (isRetiredSourceChange(change)) add(event, change.path, 'file_change', change.diff.text, undefined);
+  }
+}
