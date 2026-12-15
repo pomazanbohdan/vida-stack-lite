@@ -2,6 +2,7 @@
 import { HostStateError } from '../orchestration/mastra-session-ledger.js';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-core.js';
 import type { WorkItemSelection } from './runtime-config.js';
+import type { LifecycleState } from '../lifecycle/lifecycle-state.js';
 import { createHash } from 'node:crypto';
 
 /**
@@ -48,18 +49,19 @@ import { createHash } from 'node:crypto';
  *   intake path/bytes check (host-state, 'initial Source continuation
  *   retained intake path or bytes changed'); reference-only for this
  *   campaign family, not migrated by this lane.
- * - Site D (migrated here across B-E18aa and B-E18ab): the
+ * - Site D (migrated here across B-E18aa, B-E18ab and B-E18ac): the
  *   configured-frontier repair original intake gates of host-state
  *   #configuredFrontierRepairBinding - the length===1 uniqueness gate
  *   ('configured-frontier repair requires the original accepted intake')
  *   and the size/sha256 bytes gate ('configured-frontier repair original
- *   intake bytes differ', B-E18aa), plus the assertIntakeItem assertion
+ *   intake bytes differ', B-E18aa), the assertIntakeItem assertion
  *   helper's type gate ('configured-frontier repair original task or
- *   attribution differs', B-E18ab), moved verbatim. The caller keeps the
- *   artifact reference filter, the reference selection and the readBytes
- *   call, and the parsed-intake silent-null derivation, the
- *   twelve-conjunction main gate and the selection construction stay
- *   inline per the assignments. Consumer count: one call site per gate.
+ *   attribution differs', B-E18ab) and the twelve-conjunction main gate
+ *   under the same legacy message (B-E18ac), moved verbatim. The caller
+ *   keeps the artifact reference filter, the reference selection, the
+ *   readBytes call, the parsed-intake silent-null derivation and the
+ *   selection construction inline per the assignments. Consumer count: one
+ *   call site per gate.
  *
  * Single-owner decision: this module owns the intake inspection gates
  * migrated verbatim from host-state; the remaining intake sites keep their
@@ -228,8 +230,9 @@ export function assertConfiguredFrontierRepairOriginalIntakeBytesUnchanged(
  * 'configured-frontier repair original task or attribution differs', thrown
  * as the same HostStateError, with the same assertion type predicate the
  * legacy helper carried. The caller keeps the parsed-intake silent-null
- * derivation, the twelve-conjunction main gate and the selection
- * construction inline per the assignment. Consumer count: one call site.
+ * derivation and the selection construction inline per the assignment; the
+ * twelve-conjunction main gate migrated to this module in B-E18ac.
+ * Consumer count: one call site.
  */
 export function assertConfiguredFrontierRepairOriginalIntakeItem(value: unknown): asserts value is {
   schema: string;
@@ -255,4 +258,55 @@ export function assertConfiguredFrontierRepairOriginalIntakeItem(value: unknown)
     'configured-frontier repair original task or attribution differs',
   );
   // oxlint-enable anti-slop/no-runtime-typeof, anti-slop/no-unknown-parameters
+}
+
+/**
+ * B-E18ac verbatim migration of site D main gate of the B-E18x intake
+ * inventory: the configured-frontier repair original intake twelve-
+ * conjunction requireState of host-state #configuredFrontierRepairBinding -
+ * the intake non-null check, the work item plain-record shape and the
+ * intake/item schema rechecks, the native session handle equality against
+ * the receipt request, the lifecycle risk equality against the original
+ * prior work, the work item id equality, the project_id string type and
+ * project_ids membership, the canonical work item digest against the
+ * original binding digest and the risk_flags/labels array shapes - moved
+ * verbatim in legacy order under the legacy message 'configured-frontier
+ * repair original task or attribution differs', thrown as the same
+ * HostStateError. The caller keeps the artifact reference filter, the
+ * reference selection, the readBytes call, the parsed-intake silent-null
+ * derivation and the selection construction at their original positions;
+ * the derived intake and work item values and the compared receipt/binding
+ * scalars are passed in as explicit parameters because the intake value is
+ * not consumed after the gate (rg-verified) and the work item value is
+ * consumed downstream by the migrated item type gate and the selection
+ * construction, which stay caller-side. Consumer count: one call site.
+ */
+export function assertConfiguredFrontierRepairOriginalTaskOrAttribution(
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim legacy dictionary contract: the caller's silent-null derived intake is the unknown-valued record shape the legacy conjunctions read field by field (B-E18ac byte-exact scope).
+  intake: Readonly<Record<string, unknown>> | null,
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- verbatim legacy dictionary contract: the caller's derived work item value is the unknown payload the legacy conjunctions read field by field after the in-gate plain-record shape check (B-E18ac byte-exact scope).
+  itemValue: unknown,
+  nativeSessionHandle: string,
+  risk: LifecycleState['risk'],
+  workId: string,
+  projectIds: readonly string[],
+  workItemDigest: string,
+): void {
+  // oxlint-disable anti-slop/no-runtime-typeof -- verbatim typeof conjunct migrated byte-exact from the legacy twelve-conjunction gate (B-E18ac): the same typeof condition in the same position as the legacy conjunction.
+  requireIntakeBoundaryState(
+    intake !== null &&
+      isPlainRecord(itemValue) &&
+      intake.schema === 'VidaLocalSessionIntake/v1' &&
+      itemValue.schema === 'WorkItem/v1' &&
+      intake.native_session_handle === nativeSessionHandle &&
+      intake.risk === risk &&
+      itemValue.id === workId &&
+      typeof itemValue.project_id === 'string' &&
+      projectIds.includes(itemValue.project_id) &&
+      canonicalJsonDigest(itemValue) === workItemDigest &&
+      Array.isArray(itemValue.risk_flags) &&
+      Array.isArray(itemValue.labels),
+    'configured-frontier repair original task or attribution differs',
+  );
+  // oxlint-enable anti-slop/no-runtime-typeof
 }

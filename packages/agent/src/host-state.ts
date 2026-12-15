@@ -366,6 +366,7 @@ import {
   assertConfiguredFrontierRepairOriginalIntakeAccepted,
   assertConfiguredFrontierRepairOriginalIntakeBytesUnchanged,
   assertConfiguredFrontierRepairOriginalIntakeItem,
+  assertConfiguredFrontierRepairOriginalTaskOrAttribution,
   assertSessionProducerOriginalIntakeUnchanged,
   assertSessionProducerSelectionMatchesOriginalAdmittedItem,
   assertUnpreparedRecoveryOriginalIntake,
@@ -15387,20 +15388,14 @@ export class HostStateStore {
     const intake: Readonly<Record<string, unknown>> | null = isPlainRecord(intakeValue) ? intakeValue : null;
     const itemValue: unknown = intake?.work_item;
 
-    requireState(
-      intake !== null &&
-        isPlainRecord(itemValue) &&
-        intake.schema === 'VidaLocalSessionIntake/v1' &&
-        itemValue.schema === 'WorkItem/v1' &&
-        intake.native_session_handle === receipt.request.nativeSessionHandle &&
-        intake.risk === original.lifecycle.risk &&
-        itemValue.id === identity.work_id &&
-        typeof itemValue.project_id === 'string' &&
-        identity.project_ids.includes(itemValue.project_id) &&
-        canonicalJsonDigest(itemValue) === original.binding.work_item_digest &&
-        Array.isArray(itemValue.risk_flags) &&
-        Array.isArray(itemValue.labels),
-      'configured-frontier repair original task or attribution differs',
+    assertConfiguredFrontierRepairOriginalTaskOrAttribution(
+      intake,
+      itemValue,
+      receipt.request.nativeSessionHandle,
+      original.lifecycle.risk,
+      identity.work_id,
+      identity.project_ids,
+      original.binding.work_item_digest,
     );
     assertConfiguredFrontierRepairOriginalIntakeItem(itemValue);
     const item = itemValue;
