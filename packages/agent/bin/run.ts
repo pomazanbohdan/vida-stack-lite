@@ -104,6 +104,7 @@ const {
   projectStoppedSourceCaptureResult,
   projectInterruptedSourceOwnerReleasedResult,
   projectUnpreparedWorkReleaseResult,
+  projectInterruptedSourceRetirementInspectedResult,
   projectUnpreparedWorkInspectResult,
 } = await import('../src/config/run-boundary.ts');
 
@@ -4852,13 +4853,7 @@ async function retireInterruptedSourceOwner(args: string[]) {
     if (mode === 'inspect') {
       if (!host.work.lease) throw Error('Interrupted Source owner already has no active lease');
 
-      return {
-        status: 'interrupted_source_retirement_inspected',
-        request: projection,
-        owner_thread_id: operatorHandle,
-        rights_granted: false,
-        attempt_outcome_resolved: false,
-      };
+      return projectInterruptedSourceRetirementInspectedResult(projection, operatorHandle);
     }
 
     assertInterruptedSourceRetirementInput(input);

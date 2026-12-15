@@ -2924,6 +2924,64 @@ export function projectInterruptedSourceOwnerReleasedResult(
 }
 
 /**
+ * Legacy bin inline interrupted Source owner retirement inspection record
+ * projection verbatim, extracted from the retireInterruptedSourceOwner
+ * inspect-mode branch in anti-slop campaign B-E20ao (the B-E20al residual
+ * inventory): the CLI output record construction for the inspection result -
+ * the fixed interrupted_source_retirement_inspected status, the echoed
+ * expected-value projection record, the owner thread handle and the two false
+ * rights and outcome-resolution flags - in legacy key order and byte-exact.
+ * The projection is pure construction: it introduces no message, no guard and
+ * no ordering risk. The bin consumer retireInterruptedSourceOwner passes the
+ * locally constructed expected-value projection and the operator handle after
+ * the unchanged active-lease guard inside its inspect branch; the projection
+ * object construction itself, the CAS guard loop and its projection key list,
+ * the database open/close wiring and the argv derivations stay in bin/run.ts
+ * (the B-E20ao residual inventory).
+ *
+ * Schema decision: schemas/ carries no retirement inspection output record
+ * schema and this projection stamps no schema label, so the projection stays
+ * code-only per the B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d precedent
+ * and no mirror schema is authored. The output shape is owned by the named
+ * contract below rather than an anonymous return type (the
+ * no-known-value-widening rule fix).
+ */
+
+/** The legacy bin interrupted Source retirement expected-value projection verbatim: the eight CAS-expected keys the inspection record echoes - the work identity and attempt, the pending action and issue identifiers, then the expected Work, Ledger and Journal versions and the expected maintenance generation. */
+export type InterruptedSourceRetirementExpectedProjection = {
+  readonly identity: WorkIdentity;
+  readonly attempt: number;
+  readonly actionId: string;
+  readonly issueId: string;
+  readonly expectedWork: StateVersion;
+  readonly expectedLedger: StateVersion;
+  readonly expectedJournal: StateVersion;
+  readonly expectedMaintenanceGeneration: number;
+};
+
+/** The legacy bin interrupted Source retirement inspection CLI output record verbatim: the fixed interrupted_source_retirement_inspected status, the echoed expected-value projection record, the owner thread handle and the two false rights and outcome-resolution flags the retirement inspection resolves with. */
+export type InterruptedSourceRetirementInspectedOutput = {
+  readonly status: 'interrupted_source_retirement_inspected';
+  readonly request: InterruptedSourceRetirementExpectedProjection;
+  readonly owner_thread_id: string;
+  readonly rights_granted: false;
+  readonly attempt_outcome_resolved: false;
+};
+
+export function projectInterruptedSourceRetirementInspectedResult(
+  projection: InterruptedSourceRetirementExpectedProjection,
+  ownerThreadId: string,
+): InterruptedSourceRetirementInspectedOutput {
+  return {
+    status: 'interrupted_source_retirement_inspected',
+    request: projection,
+    owner_thread_id: ownerThreadId,
+    rights_granted: false,
+    attempt_outcome_resolved: false,
+  };
+}
+
+/**
  * Legacy bin inline unprepared-work release result projection verbatim,
  * extracted from the recoverUnpreparedWork apply assembly in anti-slop
  * campaign B-E20am: the CLI output record construction from the host-state
