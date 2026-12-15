@@ -2144,9 +2144,6 @@
     }
   },
   "tests/helpers/run-entrypoint-test-support.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 71
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 6
     },

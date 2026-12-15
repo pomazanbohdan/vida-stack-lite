@@ -9,6 +9,7 @@ import {
   type SessionBridgeRequest,
 } from '../../src/orchestration/mastra-session-bridge-contract.ts';
 import type { SessionAgentAction, SessionAgentOutcome } from '../../src/orchestration/session-handoff.ts';
+import { isBooleanValue, isNumberValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
 export type TerminalUtf8SpawnResult = SpawnSyncReturns<string> & {
   readonly status: number;
@@ -21,13 +22,13 @@ export type TerminalUtf8SpawnResult = SpawnSyncReturns<string> & {
 export function isTerminalUtf8SpawnResult(value: unknown): value is TerminalUtf8SpawnResult {
   return (
     isPlainRecord(value) &&
-    typeof value.pid === 'number' &&
+    isNumberValue(value.pid) &&
     Array.isArray(value.output) &&
-    typeof value.status === 'number' &&
+    isNumberValue(value.status) &&
     value.signal === null &&
     value.error === undefined &&
-    typeof value.stdout === 'string' &&
-    typeof value.stderr === 'string'
+    isStringValue(value.stdout) &&
+    isStringValue(value.stderr)
   );
 }
 
@@ -119,21 +120,21 @@ export function requireIssuedActions(payload: TestRunPayload): readonly TestRunA
 }
 
 export function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
+  return Array.isArray(value) && value.every((item: unknown) => isStringValue(item));
 }
 
 function isConfiguredContextEntry(value: unknown): value is ConfiguredContextEntry {
   return (
     isPlainRecord(value) &&
-    typeof value.id === 'string' &&
+    isStringValue(value.id) &&
     (value.kind === 'official' || value.kind === 'local' || value.kind === 'skill') &&
-    typeof value.location === 'string' &&
-    typeof value.title === 'string' &&
+    isStringValue(value.location) &&
+    isStringValue(value.title) &&
     (value.status === 'unfetched_reference' || value.status === 'local_excerpt') &&
-    (value.sha256 === null || typeof value.sha256 === 'string') &&
-    (value.bytes === null || typeof value.bytes === 'number') &&
-    (value.content === null || typeof value.content === 'string') &&
-    typeof value.truncated === 'boolean'
+    (value.sha256 === null || isStringValue(value.sha256)) &&
+    (value.bytes === null || isNumberValue(value.bytes)) &&
+    (value.content === null || isStringValue(value.content)) &&
+    isBooleanValue(value.truncated)
   );
 }
 
@@ -141,30 +142,30 @@ function isConfiguredContext(value: unknown): value is ConfiguredContext {
   return (
     isPlainRecord(value) &&
     value.schema === 'ConfiguredContext/v1' &&
-    typeof value.work_id === 'string' &&
-    typeof value.attempt === 'number' &&
+    isStringValue(value.work_id) &&
+    isNumberValue(value.attempt) &&
     Array.isArray(value.entries) &&
     value.entries.every(isConfiguredContextEntry) &&
-    typeof value.digest === 'string'
+    isStringValue(value.digest)
   );
 }
 
 function isHistoricalReviewInput(value: unknown): value is TestHistoricalReviewInput {
   return (
     isPlainRecord(value) &&
-    typeof value.body_base64 === 'string' &&
-    typeof value.body_sha256 === 'string' &&
-    typeof value.body_byte_length === 'number' &&
-    typeof value.body_ref === 'string' &&
-    typeof value.original_request_pointer === 'string'
+    isStringValue(value.body_base64) &&
+    isStringValue(value.body_sha256) &&
+    isNumberValue(value.body_byte_length) &&
+    isStringValue(value.body_ref) &&
+    isStringValue(value.original_request_pointer)
   );
 }
 
 function isContinuationReview(value: unknown): value is TestContinuationReview {
   return (
     isPlainRecord(value) &&
-    typeof value.action_id === 'string' &&
-    typeof value.status === 'string' &&
+    isStringValue(value.action_id) &&
+    isStringValue(value.status) &&
     (value.prior_issue_outcome === undefined || value.prior_issue_outcome === 'unknown') &&
     value.accepted_result === false &&
     value.runtime_accepted === false
@@ -174,22 +175,22 @@ function isContinuationReview(value: unknown): value is TestContinuationReview {
 function isSessionAgentOutcome(value: unknown): value is SessionAgentOutcome {
   return (
     isPlainRecord(value) &&
-    typeof value.action_id === 'string' &&
-    typeof value.handoff_digest === 'string' &&
-    typeof value.work_id === 'string' &&
-    typeof value.attempt === 'number' &&
-    typeof value.scope_digest === 'string' &&
-    typeof value.wave_index === 'number' &&
-    typeof value.action_order === 'number' &&
-    typeof value.stage_id === 'string' &&
-    typeof value.role === 'string' &&
+    isStringValue(value.action_id) &&
+    isStringValue(value.handoff_digest) &&
+    isStringValue(value.work_id) &&
+    isNumberValue(value.attempt) &&
+    isStringValue(value.scope_digest) &&
+    isNumberValue(value.wave_index) &&
+    isNumberValue(value.action_order) &&
+    isStringValue(value.stage_id) &&
+    isStringValue(value.role) &&
     (value.status === 'reported_complete' || value.status === 'reported_failed') &&
-    typeof value.summary === 'string' &&
+    isStringValue(value.summary) &&
     isPlainRecord(value.session_result) &&
-    typeof value.session_result.issue_id === 'string' &&
-    typeof value.session_result.agent_id === 'string' &&
-    typeof value.session_result.tool_call_ref === 'string' &&
-    typeof value.session_result.output_digest === 'string' &&
+    isStringValue(value.session_result.issue_id) &&
+    isStringValue(value.session_result.agent_id) &&
+    isStringValue(value.session_result.tool_call_ref) &&
+    isStringValue(value.session_result.output_digest) &&
     isStringArray(value.evidence_refs)
   );
 }
@@ -199,24 +200,24 @@ function isSessionAgentAction(value: unknown): value is SessionAgentAction {
   const profile = value.resolved_profile;
 
   return (
-    typeof value.action_id === 'string' &&
-    typeof value.work_id === 'string' &&
-    typeof value.attempt === 'number' &&
-    typeof value.scope_digest === 'string' &&
-    typeof value.wave_index === 'number' &&
-    typeof value.action_order === 'number' &&
-    typeof value.assignment_index === 'number' &&
-    typeof value.stage_id === 'string' &&
-    typeof value.stage_kind === 'string' &&
+    isStringValue(value.action_id) &&
+    isStringValue(value.work_id) &&
+    isNumberValue(value.attempt) &&
+    isStringValue(value.scope_digest) &&
+    isNumberValue(value.wave_index) &&
+    isNumberValue(value.action_order) &&
+    isNumberValue(value.assignment_index) &&
+    isStringValue(value.stage_id) &&
+    isStringValue(value.stage_kind) &&
     (value.stage_mode === 'single' || value.stage_mode === 'parallel') &&
     isStringArray(value.required_after) &&
-    typeof value.role === 'string' &&
-    (value.contour === undefined || typeof value.contour === 'string') &&
-    typeof value.model === 'string' &&
-    typeof value.reasoning === 'string' &&
-    typeof value.mutation_scope === 'string' &&
+    isStringValue(value.role) &&
+    (value.contour === undefined || isStringValue(value.contour)) &&
+    isStringValue(value.model) &&
+    isStringValue(value.reasoning) &&
+    isStringValue(value.mutation_scope) &&
     isStringArray(value.context_skill_refs) &&
-    typeof value.role_description === 'string' &&
+    isStringValue(value.role_description) &&
     isStringArray(value.role_rules) &&
     isStringArray(value.consumes) &&
     isStringArray(value.produces) &&
@@ -226,18 +227,18 @@ function isSessionAgentAction(value: unknown): value is SessionAgentAction {
       correctiveExecutionSchema.safeParse(value.corrective_execution).success) &&
     isPlainRecord(profile) &&
     profile.schema === 'ResolvedAgentProfile/v1' &&
-    typeof profile.config_digest === 'string' &&
-    typeof profile.profile_id === 'string' &&
-    typeof profile.model === 'string' &&
-    typeof profile.reasoning === 'string' &&
+    isStringValue(profile.config_digest) &&
+    isStringValue(profile.profile_id) &&
+    isStringValue(profile.model) &&
+    isStringValue(profile.reasoning) &&
     (profile.execution_mode === 'fast' || profile.execution_mode === 'standard') &&
-    typeof profile.mutation_scope === 'string' &&
+    isStringValue(profile.mutation_scope) &&
     isPlainRecord(profile.tools_policy) &&
-    typeof profile.tools_policy.id === 'string' &&
-    typeof profile.tools_policy.source_write === 'boolean' &&
+    isStringValue(profile.tools_policy.id) &&
+    isBooleanValue(profile.tools_policy.source_write) &&
     isStringArray(profile.tools_policy.allowed_tools) &&
     isPlainRecord(profile.egress_policy) &&
-    typeof profile.egress_policy.id === 'string' &&
+    isStringValue(profile.egress_policy.id) &&
     isStringArray(profile.egress_policy.allowed_hosts) &&
     profile.enforcement_status === 'not_asserted'
   );
@@ -251,11 +252,11 @@ function parseTestRunAction(value: unknown): TestRunAction {
   if (!isSessionAgentAction(actionValue)) throw Error('run action body is invalid');
   const issueId = record.issue_id;
 
-  if (issueId !== undefined && issueId !== null && typeof issueId !== 'string')
+  if (issueId !== undefined && issueId !== null && !isStringValue(issueId))
     throw Error('run action issue identity is invalid');
   const hostAttemptId = record.host_attempt_id;
 
-  if (hostAttemptId !== undefined && typeof hostAttemptId !== 'string')
+  if (hostAttemptId !== undefined && !isStringValue(hostAttemptId))
     throw Error('run action attempt identity is invalid');
   const configuredContext = record.configured_context;
 
@@ -272,7 +273,7 @@ function parseTestRunAction(value: unknown): TestRunAction {
   if (record.prior_issue_outcome !== undefined && record.prior_issue_outcome !== 'unknown')
     throw Error('run action prior outcome is invalid');
 
-  if (record.logical_action_id !== undefined && typeof record.logical_action_id !== 'string')
+  if (record.logical_action_id !== undefined && !isStringValue(record.logical_action_id))
     throw Error('run action logical identity is invalid');
 
   const runAction: TestRunAction = { request, action: actionValue };
@@ -319,16 +320,16 @@ function parseTestRunAction(value: unknown): TestRunAction {
 export function parseTestRunPayload(value: unknown): TestRunPayload {
   const record = requireRecord(value, 'run result');
 
-  if (record.schema !== 'VidaAgentRunResult/v1' || typeof record.status !== 'string')
+  if (record.schema !== 'VidaAgentRunResult/v1' || !isStringValue(record.status))
     throw Error('run result identity is invalid');
 
   const parseStateVersion = (candidate: unknown): StateVersion | undefined => {
     if (
       !isPlainRecord(candidate) ||
-      typeof candidate.revision !== 'number' ||
+      !isNumberValue(candidate.revision) ||
       !Number.isSafeInteger(candidate.revision) ||
       candidate.revision < 1 ||
-      typeof candidate.digest !== 'string' ||
+      !isStringValue(candidate.digest) ||
       !/^[a-f0-9]{64}$/u.test(candidate.digest)
     )
       return undefined;
@@ -339,13 +340,13 @@ export function parseTestRunPayload(value: unknown): TestRunPayload {
   const optionalString = (key: string): string | undefined => {
     const candidate = record[key];
 
-    return typeof candidate === 'string' ? candidate : undefined;
+    return isStringValue(candidate) ? candidate : undefined;
   };
 
   const optionalBoolean = (key: string): boolean | undefined => {
     const candidate = record[key];
 
-    return typeof candidate === 'boolean' ? candidate : undefined;
+    return isBooleanValue(candidate) ? candidate : undefined;
   };
 
   const optionalVersion = (key: string): StateVersion | undefined =>
@@ -369,7 +370,7 @@ export function parseTestRunPayload(value: unknown): TestRunPayload {
     ? rawStatuses.map((item: unknown) => {
         const status = requireRecord(item, 'action status');
 
-        if (typeof status.action_id !== 'string' || typeof status.status !== 'string')
+        if (!isStringValue(status.action_id) || !isStringValue(status.status))
           throw Error('run result action status fields are invalid');
 
         return { action_id: status.action_id, status: status.status };
@@ -404,7 +405,7 @@ export function parseTestRunPayload(value: unknown): TestRunPayload {
   const ledgerVersion = optionalStateVersion('ledger_version');
   const nextActions = optionalActions('next_actions');
   const issuedActions = optionalActions('issued_actions');
-  const revision = typeof record.revision === 'number' ? record.revision : undefined;
+  const revision = isNumberValue(record.revision) ? record.revision : undefined;
 
   const runResult: TestRunPayload = {
     schema: 'VidaAgentRunResult/v1',
@@ -430,7 +431,7 @@ export function parseTestRunPayload(value: unknown): TestRunPayload {
 
   if (resumeStatus !== undefined) Object.assign(runResult, { resume_status: resumeStatus });
 
-  if (record.research_preparation_status === null || typeof record.research_preparation_status === 'string')
+  if (record.research_preparation_status === null || isStringValue(record.research_preparation_status))
     Object.assign(runResult, { research_preparation_status: record.research_preparation_status });
 
   if (codeDigest !== undefined) Object.assign(runResult, { code_digest: codeDigest });

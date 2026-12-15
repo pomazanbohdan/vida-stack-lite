@@ -1,0 +1,43 @@
+/**
+ * Central typeof predicate primitives (anti-slop campaign, plan Phase 2
+ * Track A). Each helper body is byte-identical to the inline
+ * `typeof operand === '<kind>'` checks it replaces; call sites keep the
+ *  operator and operand evaluation count/order, gaining only the declared
+ * type predicate. This module is the single allowlisted home for raw
+ * `typeof` representation checks: every other site should call these.
+ *
+ * Equivalence is pinned by tests/predicate-primitives-differential.test.ts
+ * (fast-check over generated payloads incl. NaN/Infinity/-0 edge cases).
+ * `isNumberValue`/`isObjectValue` deliberately replicate raw typeof
+ * semantics (NaN passes number; null/arrays pass object) — schema-grade
+ * narrowing belongs to boundary parsers, not here.
+ */
+
+/** Representation check: typeof value === 'string', semantics preserved exactly. */
+export function isStringValue(value: unknown): value is string {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- primitive body (see header).
+  return typeof value === 'string';
+}
+
+/** Representation check: typeof value === 'boolean', semantics preserved exactly. */
+export function isBooleanValue(value: unknown): value is boolean {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- primitive body (see header).
+  return typeof value === 'boolean';
+}
+
+/** Representation check: typeof value === 'undefined', semantics preserved exactly. */
+export function isUndefinedValue(value: unknown): value is undefined {
+  return typeof value === 'undefined';
+}
+
+/** Representation check: typeof value === 'number' (NaN/Infinity pass, exactly as raw typeof). */
+export function isNumberValue(value: unknown): value is number {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- primitive body (see header).
+  return typeof value === 'number';
+}
+
+/** Representation check: typeof value === 'object' (null and arrays pass, exactly as raw typeof). */
+export function isObjectValue(value: unknown): value is object {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- primitive body (see header).
+  return typeof value === 'object';
+}
