@@ -11,7 +11,6 @@ import {
   selectedTarball,
   packedDistribution,
   assertReleaseRetargetSettled,
-  parseReleasePackMetadata,
   readUniquePublicationQualification,
   isPreparedReleaseSourceStatus,
   releaseSourceInputs,
@@ -19,6 +18,7 @@ import {
   type CommittedReleaseEvidence,
 } from '../../packages/agent/bin/local-release-artifacts.ts';
 import {
+  parseReleasePackMetadata,
   parseReleaseVersion,
   readReleaseBytes,
   releaseDirectory as directory,
@@ -373,7 +373,7 @@ type ReleaseJournalState = ReturnType<typeof releaseState>;
 type ReleaseEvidenceState = Record<string, unknown> & { operation_id: string; version: string };
 type RetargetHandoffProof = ServiceOperationHandoffProof & { previous_evidence_digest: string };
 type ReleasePackMetadata = ReturnType<
-  typeof import('../../packages/agent/bin/local-release-artifacts.ts').parseReleasePackMetadata
+  typeof import('../../packages/agent/src/config/local-release-artifacts-boundary.ts').parseReleasePackMetadata
 >;
 type ReleaseWorkerKind = 'release-worker' | 'release-pack-worker';
 type ServiceOperationCustodyApi = Pick<

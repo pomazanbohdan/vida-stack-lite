@@ -19,7 +19,6 @@ import {
   releaseIdPattern,
   releaseState,
   decodeReleaseStateBytes,
-  parseReleasePackMetadata as packMetadata,
   releaseSourceBinding,
   readSelectedTarball,
   packedDistribution,
@@ -39,6 +38,7 @@ import {
   releasePath,
   releaseRelative,
   readReleaseBytes as read,
+  parseReleasePackMetadata as packMetadata,
   parseReleaseVersion,
 } from '../src/config/local-release-artifacts-boundary.ts';
 import {

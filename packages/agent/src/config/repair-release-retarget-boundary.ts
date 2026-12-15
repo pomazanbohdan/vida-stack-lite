@@ -12,9 +12,10 @@
  * single-owner in local-release-artifacts-boundary.ts. Pilot B-E20bw
  * extends the moved set with the candidate seal gate field family
  * (candidateFields, candidateSealFields, assertCandidateSealFields);
- * archiveName stays in the bin because its only dependency,
- * parseReleasePackMetadata, is bin-local until the pack-metadata layer
- * moves (B-E20bn). Pilot B-E20by extends the moved set with
+ * archiveName stays in the bin until its own move; its dependency
+ * parseReleasePackMetadata is now single-owner in
+ * local-release-artifacts-boundary.ts (pilot B-E20bz). Pilot B-E20by
+ * extends the moved set with
  * observationPath, the shared observation-record path extractor called
  * by both the plan-validation and native-manifest families; its isRecord
  * gate resolves to the byte-identical verified src owner. Pilot B-E20ca

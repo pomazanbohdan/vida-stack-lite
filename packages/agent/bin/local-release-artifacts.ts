@@ -31,6 +31,7 @@ import {
   finiteReleaseIdentityNumber,
   isUnknownArray,
   observeReleasePath,
+  parseReleasePackMetadata,
   parseReleaseVersion,
   readBoundedReleaseDescriptor,
   readReleaseBytes,
@@ -81,10 +82,6 @@ export type ReleaseState = Record<string, unknown> & {
   status: ReleaseStatus;
   install_basis?: InstallBasis;
 };
-
-type ReleasePackFile = Record<string, unknown> & { path: string; size: number };
-
-type ReleasePackEntry = Record<string, unknown> & { filename: string; files: ReleasePackFile[] };
 
 type SourceIdentity = readonly [number, number, number, number, number];
 
@@ -147,33 +144,6 @@ type ArchiveMetadataEntry = {
 type SqliteConnection = import('bun:sqlite').Database | import('node:sqlite').DatabaseSync;
 
 export const releaseIdPattern = /^[a-z0-9][a-z0-9-]{0,95}$/;
-
-/** Data-only projection; it grants no release or installation authority.
- */
-export function parseReleasePackMetadata(value: unknown): [ReleasePackEntry] {
-  requireRelease(isUnknownArray(value) && value.length === 1, 'release pack metadata invalid');
-  const entry: unknown = value[0];
-  requireRelease(
-    isRecord(entry) && typeof entry.filename === 'string' && isUnknownArray(entry.files),
-    'release pack metadata invalid',
-  );
-  const files = entry.files.map(parseReleasePackFile);
-
-  return [{ ...entry, filename: entry.filename, files }];
-}
-
-function parseReleasePackFile(value: unknown): ReleasePackFile {
-  requireRelease(
-    isRecord(value) &&
-      typeof value.path === 'string' &&
-      typeof value.size === 'number' &&
-      Number.isSafeInteger(value.size) &&
-      value.size >= 0,
-    'release pack file metadata invalid',
-  );
-
-  return { ...value, path: value.path, size: value.size };
-}
 
 export function parseReleaseFileIdentity(value: unknown): SourceIdentity {
   requireRelease(isUnknownArray(value) && value.length === 5, 'release file identity invalid');

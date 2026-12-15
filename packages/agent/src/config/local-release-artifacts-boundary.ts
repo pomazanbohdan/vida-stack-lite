@@ -12,9 +12,12 @@
  * descriptor-owned byte-read layer, the same-image identity predicate,
  * and readReleaseBytes. B-E20bu adds the source-scan/path remainder: the
  * repository-root locator, the named-walk capture entry, the directory
- * materializer, and the excluded/scratch scan constants. The
- * pack-integrity family stays until its bin-private helper layer moves
- * (B-E20bn STOP).
+ * materializer, and the excluded/scratch scan constants. B-E20bz adds
+ * the pack-parse subset: the release pack metadata parser, its private
+ * file-member parser, and their two direct record types; the isRecord
+ * guard resolves to the verified src owner forward-controller-values.
+ * The remainder of the pack-integrity family stays until its bin-private
+ * helper layer moves (B-E20bn STOP).
  */
 import { createHash } from 'node:crypto';
 import {
@@ -31,6 +34,7 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Stats } from 'node:fs';
+import { isRecord } from '../contracts/forward-controller-values.js';
 import { withWorkspaceDatabaseClose } from './workspace-database-raw.js';
 
 type ReleaseAssertion = (value: unknown, message: string) => asserts value;
@@ -241,3 +245,34 @@ export const scratch = new Set([
   'packages/agent/.agent',
   'packages/codex/.tmp',
 ]);
+
+type ReleasePackFile = Record<string, unknown> & { path: string; size: number };
+
+type ReleasePackEntry = Record<string, unknown> & { filename: string; files: ReleasePackFile[] };
+
+/** Data-only projection; it grants no release or installation authority.
+ */
+export function parseReleasePackMetadata(value: unknown): [ReleasePackEntry] {
+  requireRelease(isUnknownArray(value) && value.length === 1, 'release pack metadata invalid');
+  const entry: unknown = value[0];
+  requireRelease(
+    isRecord(entry) && typeof entry.filename === 'string' && isUnknownArray(entry.files),
+    'release pack metadata invalid',
+  );
+  const files = entry.files.map(parseReleasePackFile);
+
+  return [{ ...entry, filename: entry.filename, files }];
+}
+
+function parseReleasePackFile(value: unknown): ReleasePackFile {
+  requireRelease(
+    isRecord(value) &&
+      typeof value.path === 'string' &&
+      typeof value.size === 'number' &&
+      Number.isSafeInteger(value.size) &&
+      value.size >= 0,
+    'release pack file metadata invalid',
+  );
+
+  return { ...value, path: value.path, size: value.size };
+}

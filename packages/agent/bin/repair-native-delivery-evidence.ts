@@ -14,12 +14,12 @@ import {
   releaseState,
   parseReleaseFileIdentity,
   parseReleaseSourceObservation,
-  parseReleasePackMetadata as packMetadata,
   releaseSourceBinding,
   releaseSourceInputs,
   selectedTarball,
 } from './local-release-artifacts.ts';
 import {
+  parseReleasePackMetadata as packMetadata,
   requireRelease as require,
   releaseDigest as sha,
   releaseDirectory,

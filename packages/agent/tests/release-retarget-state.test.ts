@@ -9365,7 +9365,7 @@ test('staging rejects invalid member sizes at metadata parsing before reservatio
     const candidate: unknown = JSON.parse(read(value.root, selected.candidatePath).toString('utf8'));
     assert.ok(typeof candidate === 'object' && candidate !== null);
     assert.ok('pack_metadata' in candidate);
-    const [entry] = releaseArtifacts.parseReleasePackMetadata(candidate.pack_metadata);
+    const [entry] = releaseBoundary.parseReleasePackMetadata(candidate.pack_metadata);
     const journal = read(value.root, folder + '/release.json');
 
     for (const size of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
