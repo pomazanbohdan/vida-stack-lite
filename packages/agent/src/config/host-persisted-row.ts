@@ -12,6 +12,12 @@ const sqlTextSchema = z.string();
 // z.number() already rejects NaN; refine adds the safe-integer/bound checks.
 const sqlPositiveIntSchema = z.number().refine((n) => Number.isSafeInteger(n) && n >= 1);
 
+// Payload primitives mirrored stage-wise (pilot 6): the text check fires before the
+// code-unit budget, and the Uint8Array instance check fires before the byte budget.
+// Issue mapping in decodePayload keeps the exact legacy messages in legacy order.
+const sqlPayloadTextSchema = sqlTextSchema.refine((text) => text.length <= MAX_CANONICAL_BYTES);
+const sqlPayloadBytesSchema = z.instanceof(Uint8Array).refine((bytes) => bytes.byteLength <= MAX_CANONICAL_BYTES);
+
 export type WorkspaceSqlTable = 'agent_host_state' | 'agent_host_mastra_session_ledger' | 'agent_host_governance';
 
 interface WorkspaceSqlRowBase {
@@ -145,16 +151,26 @@ function decodePayload(
   database?: Database,
   maxNodes = MAX_CANONICAL_NODES,
 ): DecodedPayload {
-  const payloadParsed = sqlTextSchema.safeParse(payloadValue);
+  const textParsed = sqlPayloadTextSchema.safeParse(payloadValue);
 
-  if (!payloadParsed.success) throw new Error(`workspace SQL ${table}.payload must be text`);
-  const payload = payloadParsed.data;
+  if (!textParsed.success) {
+    // Ordered issue mapping keeps the legacy order and messages: the string check fires
+    // before the budget refinement, so a 'custom' issue means the budget failed.
+    const budgetFailed = textParsed.error.issues.some((issue) => issue.code === 'custom');
 
-  if (payload.length > MAX_CANONICAL_BYTES) throw new Error(`workspace SQL ${table} payload text is oversized`);
+    throw new Error(
+      budgetFailed ? `workspace SQL ${table} payload text is oversized` : `workspace SQL ${table}.payload must be text`,
+    );
+  }
 
-  if (!(bytesValue instanceof Uint8Array) || bytesValue.byteLength > MAX_CANONICAL_BYTES)
-    throw new Error(`workspace SQL ${table} payload bytes are invalid or oversized`);
-  const payloadBytes = new Uint8Array(bytesValue);
+  const payload = textParsed.data;
+  const bytesParsed = sqlPayloadBytesSchema.safeParse(bytesValue);
+
+  if (!bytesParsed.success) throw new Error(`workspace SQL ${table} payload bytes are invalid or oversized`);
+
+  // The schema never decides identity (pilot 1 precedent): the parse returns the same
+  // reference as the input, so the fresh copy stays at its identical legacy position.
+  const payloadBytes = new Uint8Array(bytesParsed.data);
   let decodedText: string;
 
   try {
