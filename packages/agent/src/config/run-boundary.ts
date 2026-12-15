@@ -9,6 +9,7 @@
  * bin/reconcile-synthesis-qualification.ts is a dynamically imported repair
  * entrypoint without a help fast path and imports this module statically.
  */
+import { createHash } from 'node:crypto';
 import {
   assertCanonicalJsonValue,
   isPlainRecord,
@@ -774,8 +775,8 @@ function isRetiredSourceTerminalTurn(value: Record<string, unknown>): boolean {
   );
 }
 
-/** Legacy isRetiredSourceCommandStatus verbatim: the completed-or-failed status union. */
-export function isRetiredSourceCommandStatus(value: unknown): value is 'completed' | 'failed' {
+/** Legacy isRetiredSourceCommandStatus verbatim: the completed-or-failed status union; module-private since the B-E20g command-reader migration removed the last bin consumer. */
+function isRetiredSourceCommandStatus(value: unknown): value is 'completed' | 'failed' {
   return value === 'completed' || value === 'failed';
 }
 
@@ -1226,6 +1227,9 @@ export function isRetiredSourceCaptureEnvelope(value: unknown): value is Retired
  * residual inventory). B-E20e subsequently migrated the expected-value
  * record, the payload parser, the turn-binding assertion and the three
  * parser-private read guards (the B-E20e residual inventory); the remaining
+ * assembly closure stays in bin/run.ts. B-E20g subsequently migrated the
+ * command-reader sub-family (the command inventory reader, its output reader
+ * and the two output guards; the B-E20g residual inventory); the remaining
  * assembly closure stays in bin/run.ts.
  *
  * Schema decision: schemas/ carries no retired-source item, change,
@@ -1363,7 +1367,11 @@ function isRetiredSourcePacketBinding(value: unknown): value is RetiredSourceIss
  * assembly drags further symbols (the thread-output collector, the command
  * and wave readers, the effects builder and the file-change reader), so the
  * cohesive migrated sub-family is the payload pair and its private guards
- * (B-E20e residual inventory).
+ * (B-E20e residual inventory). B-E20g subsequently migrated the command
+ * inventory reader, its output reader and the two output guards (the B-E20g
+ * residual inventory); the remaining assembly closure (the wave matcher, the
+ * file-change reader, the effects builder and the assembly glue) stays in
+ * bin/run.ts.
  *
  * Schema decision: schemas/ carries no retired-source turn-read or
  * issued-turn-read shape schema, so the guards stay code-only per the
@@ -1513,4 +1521,100 @@ function collectRetiredSourceOutputRecord(
 
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the string check is part of the legacy stdout recursion gate for the unparsed record field.
   if (typeof value.stdout === 'string') collectRetiredSourceThreadOutput(value.stdout, depth + 1, issued, waves);
+}
+
+/**
+ * Legacy retired-source command-reader sub-family, migrated from bin/run.ts
+ * in anti-slop campaign B-E20g (the B-E20e residual inventory): the command
+ * inventory reader, its output-completeness reader and the two output guards,
+ * reached by the assembly readRetiredSourceNativeTurn consumer through the
+ * dynamic-import binding. The sub-family keeps its legacy check order and
+ * byte-exact accept/reject behavior: the inventory gate rejects with
+ * 'Retired-source command inventory has a duplicate or unresolved outcome',
+ * the output gate with 'Retired-source command output is incomplete' and the
+ * truncated-effect guard with 'Retired-source truncated command output could
+ * hide an effect'. The status gate reuses the existing
+ * isRetiredSourceCommandStatus predicate and the record gate the module
+ * isRecord binding (byte-identical to the legacy bin run-request-fields
+ * isRecord). The assembly readRetiredSourceNativeTurn stays in bin/run.ts
+ * for this campaign: after this migration it still drags the wave matcher,
+ * the file-change reader, the effects builder and the artifact digest, so it
+ * does not reduce to pure delegation (B-E20g residual inventory).
+ *
+ * Schema decision: schemas/ carries no retired-source command or
+ * command-output shape schema, so the guards stay code-only per the
+ * B-E9/B-E4g/B-E11/B-E12/B-E13/B-E14/B-E19/B-E20d/B-E20e precedent and no
+ * mirror schema is authored.
+ */
+
+/** Legacy bin digest verbatim over the retired-source evidence bytes: sha256 hex of the UTF-8 command and output payloads. */
+const retiredSourceDigest = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+
+/** Legacy readRetiredSourceCommand verbatim: the inventory gate, the output read, the conditional collect and the safety assertion, in legacy order. */
+export function readRetiredSourceCommand(
+  item: RetiredSourceItem,
+  commandIds: Set<string>,
+  collect: (value: unknown, depth?: number) => void,
+): RetiredSourceCaptureTerminalEvidence['observed_commands'][number] {
+  const itemId = item.id,
+    command = item.command,
+    status = item.status,
+    exitCode = item.exitCode;
+
+  if (
+    typeof itemId !== 'string' ||
+    commandIds.has(itemId) ||
+    typeof command !== 'string' ||
+    !isRetiredSourceCommandStatus(status) ||
+    typeof exitCode !== 'number' ||
+    !Number.isSafeInteger(exitCode)
+  )
+    throw Error('Retired-source command inventory has a duplicate or unresolved outcome');
+  commandIds.add(itemId);
+  const { output, present, truncated } = readRetiredSourceCommandOutput(item);
+
+  if (present) collect(output);
+  assertRetiredSourceCommandOutputIsSafe(truncated, command);
+
+  return {
+    ref: itemId,
+    status,
+    exit_code: exitCode,
+    command_sha256: retiredSourceDigest(Buffer.from(command, 'utf8')),
+    output_sha256: present ? retiredSourceDigest(Buffer.from(output, 'utf8')) : null,
+    output_present: present,
+    output_truncated: truncated,
+  };
+}
+
+/** Legacy readRetiredSourceCommandOutput verbatim: the record gate, the completeness gate and the output extraction, in legacy order; the inferred return shape is { output: string, present: boolean, truncated: boolean }. */
+function readRetiredSourceCommandOutput(item: RetiredSourceItem) {
+  const outputRecord = isRecord(item.output) ? item.output : undefined;
+  const present = item.output !== null && item.output !== undefined;
+
+  if (!isCompleteRetiredSourceCommandOutput(present, outputRecord))
+    throw Error('Retired-source command output is incomplete');
+
+  return {
+    output: present && outputRecord && typeof outputRecord.text === 'string' ? outputRecord.text : '',
+    present,
+    truncated: present && outputRecord?.truncated === true,
+  };
+}
+
+/** Legacy isCompleteRetiredSourceCommandOutput verbatim: the absent-output acceptance then the text and truncated shape gate. */
+function isCompleteRetiredSourceCommandOutput(present: boolean, output: Record<string, unknown> | undefined): boolean {
+  return !present || (output !== undefined && typeof output.text === 'string' && typeof output.truncated === 'boolean');
+}
+
+/** Legacy assertRetiredSourceCommandOutputIsSafe verbatim: the truncated read-only acceptance then the effect-hiding guard. */
+function assertRetiredSourceCommandOutputIsSafe(truncated: boolean, command: string): void {
+  if (
+    truncated &&
+    (!/\bGet-Content\b/i.test(command) ||
+      /\b(Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|write_text|write_bytes|writeFileSync)\b/i.test(
+        command,
+      ))
+  )
+    throw Error('Retired-source truncated command output could hide an effect');
 }

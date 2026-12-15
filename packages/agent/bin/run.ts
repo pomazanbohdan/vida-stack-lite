@@ -66,12 +66,12 @@ const {
   isPreparedRelativePath: boundaryIsPreparedRelativePath,
   isPreparedDigest: boundaryIsPreparedDigest,
   isRetiredSourceCaptureEnvelope: boundaryIsRetiredSourceCaptureEnvelope,
-  isRetiredSourceCommandStatus: boundaryIsRetiredSourceCommandStatus,
   isRetiredSourceChange: boundaryIsRetiredSourceChange,
   isRetiredSourceIssuedAction: boundaryIsRetiredSourceIssuedAction,
   isInterruptedSourceRetirementModeInput: boundaryIsInterruptedSourceRetirementModeInput,
   assertInterruptedSourceRetirementInput: boundaryAssertInterruptedSourceRetirementInput,
   parseRetiredSourceNativeTurnPayload: boundaryParseRetiredSourceNativeTurnPayload,
+  readRetiredSourceCommand: boundaryReadRetiredSourceCommand,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -4839,75 +4839,6 @@ function retiredSourceDeclaredEditPaths(event: RetiredSourceItem, command: strin
   return report.updated;
 }
 
-/** @param {RetiredSourceItem} item @param {Set<string>} commandIds @param {(value: unknown, depth?: number) => void} collect @returns {import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence['observed_commands'][number]} */
-function readRetiredSourceCommand(
-  item: RetiredSourceItem,
-  commandIds: Set<string>,
-  collect: (value: unknown, depth?: number) => void,
-): import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence['observed_commands'][number] {
-  const itemId = item.id,
-    command = item.command,
-    status = item.status,
-    exitCode = item.exitCode;
-
-  if (
-    typeof itemId !== 'string' ||
-    commandIds.has(itemId) ||
-    typeof command !== 'string' ||
-    !boundaryIsRetiredSourceCommandStatus(status) ||
-    typeof exitCode !== 'number' ||
-    !Number.isSafeInteger(exitCode)
-  )
-    throw Error('Retired-source command inventory has a duplicate or unresolved outcome');
-  commandIds.add(itemId);
-  const { output, present, truncated } = readRetiredSourceCommandOutput(item);
-
-  if (present) collect(output);
-  assertRetiredSourceCommandOutputIsSafe(truncated, command);
-
-  return {
-    ref: itemId,
-    status,
-    exit_code: exitCode,
-    command_sha256: digest(Buffer.from(command, 'utf8')),
-    output_sha256: present ? digest(Buffer.from(output, 'utf8')) : null,
-    output_present: present,
-    output_truncated: truncated,
-  };
-}
-
-/** @param {RetiredSourceItem} item @returns {{output: string, present: boolean, truncated: boolean}} */
-function readRetiredSourceCommandOutput(item: RetiredSourceItem) {
-  const outputRecord = isRecord(item.output) ? item.output : undefined;
-  const present = item.output !== null && item.output !== undefined;
-
-  if (!isCompleteRetiredSourceCommandOutput(present, outputRecord))
-    throw Error('Retired-source command output is incomplete');
-
-  return {
-    output: present && outputRecord && typeof outputRecord.text === 'string' ? outputRecord.text : '',
-    present,
-    truncated: present && outputRecord?.truncated === true,
-  };
-}
-
-/** @param {boolean} present @param {Record<string, unknown> | undefined} output @returns {boolean} */
-function isCompleteRetiredSourceCommandOutput(present: boolean, output: Record<string, unknown> | undefined): boolean {
-  return !present || (output !== undefined && typeof output.text === 'string' && typeof output.truncated === 'boolean');
-}
-
-/** @param {boolean} truncated @param {string} command @returns {void} */
-function assertRetiredSourceCommandOutputIsSafe(truncated: boolean, command: string): void {
-  if (
-    truncated &&
-    (!/\bGet-Content\b/i.test(command) ||
-      /\b(Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|write_text|write_bytes|writeFileSync)\b/i.test(
-        command,
-      ))
-  )
-    throw Error('Retired-source truncated command output could hide an effect');
-}
-
 /** @param {unknown} value @param {RetiredSourceExpected} expected @returns {boolean} */
 function matchesRetiredSourceIssueWave(value: unknown, expected: RetiredSourceExpected): boolean {
   return isRecord(value) && value.issue_id === expected.issueId && value.host_attempt_id === expected.hostAttemptId;
@@ -4989,7 +4920,7 @@ function readRetiredSourceNativeTurn(root: string, reference: unknown, expected:
   const commandIds: Set<string> = new Set(),
     commands = items
       .filter((item) => item.type === 'commandExecution')
-      .map((item) => readRetiredSourceCommand(item, commandIds, collect));
+      .map((item) => boundaryReadRetiredSourceCommand(item, commandIds, collect));
 
   if (!commands.length || commands.length > 512) throw Error('Retired-source complete command inventory is absent');
 
