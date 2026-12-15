@@ -10,6 +10,7 @@
  * entrypoint without a help fast path and imports this module statically.
  */
 import { createHash } from 'node:crypto';
+import { lstatSync, realpathSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   assertCanonicalJsonValue,
@@ -1777,4 +1778,90 @@ export function hasRetiredSourceEditHelper(command: string): boolean {
   return (
     /def edit\(file,transform\):/.test(command) && /p=root\/file/.test(command) && /p\.write_bytes\(/.test(command)
   );
+}
+
+/**
+ * Legacy retired-source patch-adders trio, migrated from bin/run.ts in
+ * anti-slop campaign B-E20m (the B-E20h closure inventory): the git-apply
+ * patch effect adder, the referenced-patch safe-byte reader and the
+ * diff-header path extractor feeding the bin retiredSourceEffects assembly
+ * through the dynamic-import binding. The trio keeps its legacy message
+ * order ('Retired-source patch outcome is unresolved',
+ * 'Retired-source patch reference is missing',
+ * 'Retired-source referenced patch is unsafe',
+ * 'Retired-source patch paths are missing'), the exactly-one-reference
+ * gate and the retained accumulation order byte-exactly. The patch digest
+ * reuses the module retiredSourceDigest single owner (byte-identical to the
+ * legacy bin digest); the retiredSourceEffects assembly and the
+ * RetiredSourceEffect type stay in bin/run.ts for this campaign.
+ *
+ * Schema decision: the trio parses git command text and patch bodies rather
+ * than structured records, so no owner schema covers it and no mirror
+ * schema is authored (B-E9/B-E4g precedent).
+ */
+
+/** Legacy bin addRetiredSourcePatchEffects verbatim: the git-apply match loop, the check/stat/numstat/summary skips, the exactly-one-reference gate, the ordered exclusion filter and the retained accumulation, in legacy order. */
+export function addRetiredSourcePatchEffects(
+  root: string,
+  event: RetiredSourceItem,
+  command: string,
+  add: (
+    event: RetiredSourceItem,
+    sourcePath: string,
+    kind: 'command' | 'patch' | 'file_change',
+    body: string,
+    patchRef: string | undefined,
+  ) => void,
+  retained: { path: string; sha256: string }[],
+): void {
+  for (const match of command.matchAll(/git apply\b([^;\n]*)/g)) {
+    const commandArguments = match[1] ?? '';
+
+    if (/--(?:check|stat|numstat|summary)\b/.test(commandArguments)) continue;
+
+    const patchRefs = [...commandArguments.matchAll(/\.tmp\/[A-Za-z0-9_./-]+\.patch/g)].flatMap((value) =>
+      value[0] ? [value[0]] : [],
+    );
+
+    if (event.exitCode !== 0 || patchRefs.length !== 1) throw Error('Retired-source patch outcome is unresolved');
+    const patchRef = patchRefs[0];
+
+    if (!patchRef) throw Error('Retired-source patch reference is missing');
+    const absolute = path.resolve(root, patchRef);
+
+    const bytes = readRetiredSourcePatchBytes(absolute),
+      body = bytes.toString('utf8');
+
+    const excluded = [...commandArguments.matchAll(/--exclude=['"]([^'"]+)['"]/g)].flatMap((value) =>
+      value[1] ? [value[1]] : [],
+    );
+
+    const paths = retiredSourcePatchPaths(body);
+
+    if (!paths.length) throw Error('Retired-source patch paths are missing');
+
+    for (const value of paths.filter((value) => !excluded.includes(value))) add(event, value, 'patch', body, patchRef);
+    retained.push({ path: patchRef, sha256: retiredSourceDigest(bytes) });
+  }
+}
+
+/** Legacy bin readRetiredSourcePatchBytes verbatim: the realpath/isFile/symlink/nlink/size guards then the patch-byte read. */
+export function readRetiredSourcePatchBytes(absolute: string): Buffer {
+  const metadata = lstatSync(absolute);
+
+  if (
+    realpathSync(absolute) !== absolute ||
+    !metadata.isFile() ||
+    metadata.isSymbolicLink() ||
+    metadata.nlink !== 1 ||
+    metadata.size > 5 * 1024 * 1024
+  )
+    throw Error('Retired-source referenced patch is unsafe');
+
+  return readFileSync(absolute);
+}
+
+/** Legacy bin retiredSourcePatchPaths verbatim: the diff --git header path extraction. */
+export function retiredSourcePatchPaths(body: string): string[] {
+  return [...body.matchAll(/^diff --git a\/(\S+) b\/\1\r?$/gm)].flatMap((value) => (value[1] ? [value[1]] : []));
 }

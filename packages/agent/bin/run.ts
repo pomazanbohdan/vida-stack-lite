@@ -79,6 +79,7 @@ const {
   hasRetiredSourceWriteSyntax,
   extractRetiredSourceWritePaths,
   hasRetiredSourceEditHelper,
+  addRetiredSourcePatchEffects,
 } = await import('../src/config/run-boundary.ts');
 
 const { parseForwardJournal } = await import('../src/documentation/forward-journal.js');
@@ -4672,72 +4673,6 @@ function retiredSourceEffects(root: string, items: RetiredSourceItem[], sourcePa
   }
 
   return { effects, retained };
-}
-
-/** @param {string} root @param {RetiredSourceItem} event @param {string} command @param {(event: RetiredSourceItem, sourcePath: string, kind: 'command' | 'patch' | 'file_change', body: string, patchRef: string | undefined) => void} add @param {{path: string, sha256: string}[]} retained @returns {void} */
-function addRetiredSourcePatchEffects(
-  root: string,
-  event: RetiredSourceItem,
-  command: string,
-  add: (
-    event: RetiredSourceItem,
-    sourcePath: string,
-    kind: 'command' | 'patch' | 'file_change',
-    body: string,
-    patchRef: string | undefined,
-  ) => void,
-  retained: { path: string; sha256: string }[],
-): void {
-  for (const match of command.matchAll(/git apply\b([^;\n]*)/g)) {
-    const commandArguments = match[1] ?? '';
-
-    if (/--(?:check|stat|numstat|summary)\b/.test(commandArguments)) continue;
-
-    const patchRefs = [...commandArguments.matchAll(/\.tmp\/[A-Za-z0-9_./-]+\.patch/g)].flatMap((value) =>
-      value[0] ? [value[0]] : [],
-    );
-
-    if (event.exitCode !== 0 || patchRefs.length !== 1) throw Error('Retired-source patch outcome is unresolved');
-    const patchRef = patchRefs[0];
-
-    if (!patchRef) throw Error('Retired-source patch reference is missing');
-    const absolute = path.resolve(root, patchRef);
-
-    const bytes = readRetiredSourcePatchBytes(absolute),
-      body = bytes.toString('utf8');
-
-    const excluded = [...commandArguments.matchAll(/--exclude=['"]([^'"]+)['"]/g)].flatMap((value) =>
-      value[1] ? [value[1]] : [],
-    );
-
-    const paths = retiredSourcePatchPaths(body);
-
-    if (!paths.length) throw Error('Retired-source patch paths are missing');
-
-    for (const value of paths.filter((value) => !excluded.includes(value))) add(event, value, 'patch', body, patchRef);
-    retained.push({ path: patchRef, sha256: digest(bytes) });
-  }
-}
-
-/** @param {string} absolute @returns {Buffer} */
-function readRetiredSourcePatchBytes(absolute: string): Buffer {
-  const metadata = lstatSync(absolute);
-
-  if (
-    realpathSync(absolute) !== absolute ||
-    !metadata.isFile() ||
-    metadata.isSymbolicLink() ||
-    metadata.nlink !== 1 ||
-    metadata.size > 5 * 1024 * 1024
-  )
-    throw Error('Retired-source referenced patch is unsafe');
-
-  return readFileSync(absolute);
-}
-
-/** @param {string} body @returns {string[]} */
-function retiredSourcePatchPaths(body: string): string[] {
-  return [...body.matchAll(/^diff --git a\/(\S+) b\/\1\r?$/gm)].flatMap((value) => (value[1] ? [value[1]] : []));
 }
 
 /** @param {RetiredSourceItem} event @param {string} command @param {(event: RetiredSourceItem, sourcePath: string, kind: 'command' | 'patch' | 'file_change', body: string, patchRef: string | undefined) => void} add @returns {void} */
