@@ -832,7 +832,7 @@
   },
   "src/orchestration/mastra-boundary.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 16
+      "count": 11
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1

@@ -465,7 +465,7 @@ function packetTextList(values: unknown, label: string, allowEmpty = true, maxim
   return result;
 }
 
-function researchArtifactReference(value: unknown, label: string): string {
+function researchArtifactReference(value: string, label: string): string {
   const reference = packetText(value, label, 512);
   assert(
     /^artifact:\/\/research\/[a-z0-9][a-z0-9._-]{0,127}\/[a-f0-9]{64}$/.test(reference),
@@ -636,8 +636,12 @@ function validatePacketDigest(packet: DevelopmentTaskPacket): void {
 
 const researchArtifacts = new Set(['ResearchResult/v1', 'ResearchSynthesis/v1']);
 
-function validatePacketDiagnostics(config: AgentRuntimeConfig, value: unknown, requireSanitized: boolean): void {
-  assert(isUnknownArray(value), 'packet diagnostics must be an array');
+function validatePacketDiagnostics(
+  config: AgentRuntimeConfig,
+  value: readonly SanitizedDiagnostic[],
+  requireSanitized: boolean,
+): void {
+  assert(Array.isArray(value), 'packet diagnostics must be an array');
   assert(
     Array.from({ length: value.length }, (_, index) => index).every((index) => Object.hasOwn(value, index)),
     'packet diagnostics contain sparse holes',
@@ -708,7 +712,7 @@ function attemptIsValid(attempt: number, maxAttempts: number): boolean {
   return [Number.isSafeInteger(attempt), attempt >= 1, attempt <= maxAttempts].every(Boolean);
 }
 
-function sameStringList(left: unknown, right: unknown): boolean {
+function sameStringList(left: readonly string[], right: readonly string[]): boolean {
   return (
     Array.isArray(left) &&
     Array.isArray(right) &&
@@ -1140,7 +1144,11 @@ export function buildTesterInstruction(
   return freezeJsonValue({ ...unsigned, digest: canonicalJsonDigest(unsigned) });
 }
 
-function validateReceiptReferences(config: AgentRuntimeConfig, references: unknown, label: string): readonly string[] {
+function validateReceiptReferences(
+  config: AgentRuntimeConfig,
+  references: readonly string[],
+  label: string,
+): readonly string[] {
   const values = packetTextList(references, label, false, 512);
   values.forEach((reference) => logReference(config, reference, label + ' reference'));
 
