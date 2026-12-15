@@ -57,7 +57,7 @@ import {
 import { consumeRuntimeEnvelope, type RuntimeEnvelopeRevisionBinding } from '../contracts/envelopes.js';
 import { structuredJsonValue, type CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { loadRuntimeConfig, runtimeConfigDigest, type AgentRuntimeConfig } from '../config/runtime-config.js';
-import { isBooleanValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { isBooleanValue, isFunctionValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 const pick = <T>(condition: boolean, whenTrue: T, whenFalse: T): T => (condition ? whenTrue : whenFalse);
 const all = (...conditions: readonly boolean[]): boolean => conditions.every(Boolean);
@@ -677,7 +677,7 @@ function issueWorkflowHostCapability(bindings: WorkflowHostBindings): WorkflowHo
 
 function validateWorkflowHostBindings(bindings: WorkflowHostBindings): void {
   requireCondition(
-    all(Boolean(bindings), isObjectValue(bindings), typeof bindings.consumeApproval === 'function'),
+    all(Boolean(bindings), isObjectValue(bindings), isFunctionValue(bindings.consumeApproval)),
     'Edictum workflow host approval consumer is required',
   );
   validateWorkflowIdentity(bindings.authenticatedPrincipal, 'authenticated host principal');
@@ -1327,7 +1327,9 @@ function issueWorkflowHostProof(
 
 export { issueWorkflowHostProof as createWorkflowHostAuthenticationProofForCompositionRoot };
 
-function workflowHostBindingsFromAuthenticationProof(proof: unknown): WorkflowHostAuthenticationProofBindings {
+function workflowHostBindingsFromAuthenticationProof(
+  proof: WorkflowHostAuthenticationProof,
+): WorkflowHostAuthenticationProofBindings {
   requireCondition(
     isObjectValue(proof) && proof !== null && trustedWorkflowHostAuthenticationProofs.has(proof),
     'Edictum workflow host authentication proof is required',
@@ -1959,23 +1961,23 @@ function validateGovernanceBindings(bindings: GovernanceBindings): void {
   );
   requireCondition(
     all(
-      typeof bindings.verifyApproval === 'function',
-      typeof bindings.authorizeProject === 'function',
+      isFunctionValue(bindings.verifyApproval),
+      isFunctionValue(bindings.authorizeProject),
       Boolean(bindings.governancePolicy),
       Boolean(bindings.reservationStore),
       trustedReservationStores.has(bindings.reservationStore),
       bindings.reservationStore?.schema === 'OperationReservationStore/v1',
       reservationStorageIsTrusted(bindings.reservationStore),
-      typeof bindings.resolveIdentity === 'function',
-      typeof bindings.resolveProjectContext === 'function',
-      typeof bindings.reservationStore?.reserve === 'function',
-      typeof bindings.reservationStore?.markCommitStarted === 'function',
-      typeof bindings.reservationStore?.complete === 'function',
-      typeof bindings.reservationStore?.abort === 'function',
-      typeof bindings.reservationStore?.inspect === 'function',
-      typeof bindings.casWriter === 'function',
-      typeof bindings.runtimeRevision === 'function',
-      typeof bindings.assertRuntimeConfigCurrent === 'function',
+      isFunctionValue(bindings.resolveIdentity),
+      isFunctionValue(bindings.resolveProjectContext),
+      isFunctionValue(bindings.reservationStore?.reserve),
+      isFunctionValue(bindings.reservationStore?.markCommitStarted),
+      isFunctionValue(bindings.reservationStore?.complete),
+      isFunctionValue(bindings.reservationStore?.abort),
+      isFunctionValue(bindings.reservationStore?.inspect),
+      isFunctionValue(bindings.casWriter),
+      isFunctionValue(bindings.runtimeRevision),
+      isFunctionValue(bindings.assertRuntimeConfigCurrent),
     ),
     'trusted governance bindings are required',
   );
