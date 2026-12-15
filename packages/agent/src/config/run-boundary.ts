@@ -18,6 +18,7 @@ import {
 import { isRecord } from '../contracts/forward-controller-values.js';
 import type {
   InterruptedSourceRetirementEvidence,
+  RetiredSourceCaptureRequest,
   RetiredSourceCaptureTerminalEvidence,
   StateVersion,
   WorkIdentity,
@@ -1065,4 +1066,143 @@ export function isInterruptedSourceRetirementModeInput(
 export function assertInterruptedSourceRetirementInput(value: unknown): void {
   if (!isInterruptedSourceRetirementInput(value))
     throw Error('Interrupted Source retirement apply request shape differs');
+}
+
+/**
+ * Retired-source capture envelope boundary for bin/run.ts (anti-slop
+ * campaign B-E20c). The legacy cluster gated the retired-source capture
+ * request envelope with isRetiredSourceCaptureEnvelope - the isRecord gate,
+ * the 'RetiredSourceCapture/v1' schema check, then the authority and
+ * operation guards in that order. isRetiredSourceCaptureAuthority gated the
+ * workspace, operator-handle and native-turn-evidence strings, the three
+ * expected state versions, the maintenance generation number and the
+ * retirement operation and claim strings in legacy order. isRetiredSourceCaptureOperation
+ * gated the work identity, the attempt as a strictly positive safe integer,
+ * the action and issue strings, the observation record, the terminal
+ * evidence and the candidate snapshot in legacy order. The observation and
+ * snapshot guards originated here as documented redundancy (B-E4b
+ * precedent) while bin/run.ts retained its own copies for the
+ * non-migrated guards; the terminal-evidence gate is the B-E19 exported
+ * isRetiredSourceCaptureTerminal, so the bin boundaryIsRetiredSourceCaptureTerminal
+ * wrapper binding is retired with this migration. The identity and
+ * state-version predicates reuse the internal isWorkIdentity and
+ * isStateVersion copies as the single-owner guard chain (B-E20/B-E4b
+ * precedent: src owns no byte-identical exported helper).
+ *
+ * Schema decision: the runtime consumer contract is the
+ * RetiredSourceCaptureRequest interface in src/host-state.ts - which this
+ * intake chain precedes and whose candidateSnapshot shape the snapshot
+ * guard mirrors - and schemas/ carries no retired-source capture envelope
+ * schema, so the guards stay code-only per the B-E9/B-E4g/B-E11/B-E12/
+ * B-E13/B-E14/B-E19 precedent and no mirror schema is authored.
+ */
+
+/** The retired-source capture envelope shape enforced by isRetiredSourceCaptureEnvelope. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts type: the Record<string, unknown> base keeps the legacy index-access surface while the named fields carry the value contract; the shape gates are owned by isRetiredSourceCaptureEnvelope (the boundary predicate).
+export type RetiredSourceCaptureEnvelope = Record<string, unknown> & {
+  schema: 'RetiredSourceCapture/v1';
+  workspace_id: string;
+  operatorHandle: string;
+  nativeTurnEvidenceRef: string;
+  identity: WorkIdentity;
+  attempt: number;
+  actionId: string;
+  issueId: string;
+  expectedWork: StateVersion;
+  expectedLedger: StateVersion;
+  expectedJournal: StateVersion;
+  expectedMaintenanceGeneration: number;
+  retirementOperationId: string;
+  retirementClaimId: string;
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts type: the observation field keeps the legacy nested record base with the named host-attempt field contract; the shape gate is owned by isRetiredSourceCaptureObservation.
+  observation: Record<string, unknown> & { host_attempt_id: string };
+  terminalEvidence: RetiredSourceCaptureTerminalEvidence;
+  candidateSnapshot: RetiredSourceCaptureRequest['candidateSnapshot'];
+};
+
+/** Legacy isRetiredSourceCaptureObservation verbatim: the record gate then the host-attempt string. */
+function isRetiredSourceCaptureObservation(
+  value: unknown,
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts return type: the observation record base keeps the legacy index-access surface while the named field carries the value contract.
+): value is Record<string, unknown> & { host_attempt_id: string } {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+  return isRecord(value) && typeof value.host_attempt_id === 'string';
+}
+
+/** Legacy isRetiredSourceCaptureSnapshot verbatim: the record gate, the schema label, the entries array and the five member shapes in legacy order. */
+function isRetiredSourceCaptureSnapshot(value: unknown): value is RetiredSourceCaptureRequest['candidateSnapshot'] {
+  return (
+    isRecord(value) &&
+    value.schema === 'UnverifiedSourceSnapshot/v1' &&
+    Array.isArray(value.entries) &&
+    value.entries.every(
+      (entry) =>
+        isRecord(entry) &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.path === 'string' &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.sha256 === 'string' &&
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+        typeof entry.size === 'number' &&
+        Number.isSafeInteger(entry.size) &&
+        entry.size >= 0,
+    )
+  );
+}
+
+/** Legacy isRetiredSourceCaptureAuthority verbatim: the three envelope strings, the three state versions, the maintenance generation number and the two retirement strings in legacy order. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the envelope gate already validated the record shape before the authority fields are read.
+function isRetiredSourceCaptureAuthority(value: Record<string, unknown>): boolean {
+  return (
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.workspace_id === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.operatorHandle === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.nativeTurnEvidenceRef === 'string' &&
+    isStateVersion(value.expectedWork) &&
+    isStateVersion(value.expectedLedger) &&
+    isStateVersion(value.expectedJournal) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.expectedMaintenanceGeneration === 'number' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.retirementOperationId === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.retirementClaimId === 'string'
+  );
+}
+
+/** Legacy isRetiredSourceCaptureOperation verbatim: the identity guard, the attempt bounds, the action and issue strings, the observation, terminal-evidence and snapshot gates in legacy order. */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the envelope gate already validated the record shape before the operation fields are read.
+function isRetiredSourceCaptureOperation(value: Record<string, unknown>): value is RetiredSourceCaptureEnvelope {
+  return (
+    isWorkIdentity(value.identity) &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.attempt === 'number' &&
+    Number.isSafeInteger(value.attempt) &&
+    value.attempt > 0 &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.actionId === 'string' &&
+    // oxlint-disable-next-line anti-slop/no-runtime-typeof -- boundary entry: the typeof check is part of the legacy shape gate for the unparsed boundary record.
+    typeof value.issueId === 'string' &&
+    isRetiredSourceCaptureObservation(value.observation) &&
+    isRetiredSourceCaptureTerminal(value.terminalEvidence) &&
+    isRetiredSourceCaptureSnapshot(value.candidateSnapshot)
+  );
+}
+
+/**
+ * Legacy isRetiredSourceCaptureEnvelope: the isRecord gate, the schema
+ * check, then the authority and operation guards in legacy order. The bin
+ * retired-source capture consumer gates the parsed request through this
+ * exported predicate via the dynamic-import binding and rejects with
+ * 'Retired-source request workspace or owner binding differs'.
+ */
+export function isRetiredSourceCaptureEnvelope(value: unknown): value is RetiredSourceCaptureEnvelope {
+  return (
+    isRecord(value) &&
+    value.schema === 'RetiredSourceCapture/v1' &&
+    isRetiredSourceCaptureAuthority(value) &&
+    isRetiredSourceCaptureOperation(value)
+  );
 }

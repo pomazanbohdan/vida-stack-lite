@@ -64,7 +64,7 @@ const {
   requireRunData: boundaryRequireRunData,
   isPreparedRelativePath: boundaryIsPreparedRelativePath,
   isPreparedDigest: boundaryIsPreparedDigest,
-  isRetiredSourceCaptureTerminal: boundaryIsRetiredSourceCaptureTerminal,
+  isRetiredSourceCaptureEnvelope: boundaryIsRetiredSourceCaptureEnvelope,
   isRetiredSourceCommandStatus: boundaryIsRetiredSourceCommandStatus,
   isInterruptedSourceRetirementModeInput: boundaryIsInterruptedSourceRetirementModeInput,
   assertInterruptedSourceRetirementInput: boundaryAssertInterruptedSourceRetirementInput,
@@ -4641,93 +4641,6 @@ interface RetiredSourceTurnBinding {
   turnStatus: 'interrupted';
 }
 
-type RetiredSourceCaptureEnvelope = Record<string, unknown> & {
-  schema: 'RetiredSourceCapture/v1';
-  workspace_id: string;
-  operatorHandle: string;
-  nativeTurnEvidenceRef: string;
-  identity: WorkIdentity;
-  attempt: number;
-  actionId: string;
-  issueId: string;
-  expectedWork: StateVersion;
-  expectedLedger: StateVersion;
-  expectedJournal: StateVersion;
-  expectedMaintenanceGeneration: number;
-  retirementOperationId: string;
-  retirementClaimId: string;
-  observation: Record<string, unknown> & { host_attempt_id: string };
-  terminalEvidence: import('../src/host-state.ts').RetiredSourceCaptureTerminalEvidence;
-  candidateSnapshot: import('../src/host-state.ts').RetiredSourceCaptureRequest['candidateSnapshot'];
-};
-
-/** @param {unknown} value @returns {value is RetiredSourceCaptureEnvelope} */
-function isRetiredSourceCaptureEnvelope(value: unknown): value is RetiredSourceCaptureEnvelope {
-  return (
-    isRecord(value) &&
-    value.schema === 'RetiredSourceCapture/v1' &&
-    isRetiredSourceCaptureAuthority(value) &&
-    isRetiredSourceCaptureOperation(value)
-  );
-}
-
-/** @param {Record<string, unknown>} value @returns {boolean} */
-function isRetiredSourceCaptureAuthority(value: Record<string, unknown>): boolean {
-  return (
-    typeof value.workspace_id === 'string' &&
-    typeof value.operatorHandle === 'string' &&
-    typeof value.nativeTurnEvidenceRef === 'string' &&
-    isStateVersion(value.expectedWork) &&
-    isStateVersion(value.expectedLedger) &&
-    isStateVersion(value.expectedJournal) &&
-    typeof value.expectedMaintenanceGeneration === 'number' &&
-    typeof value.retirementOperationId === 'string' &&
-    typeof value.retirementClaimId === 'string'
-  );
-}
-
-/** @param {Record<string, unknown>} value @returns {value is RetiredSourceCaptureEnvelope} */
-function isRetiredSourceCaptureOperation(value: Record<string, unknown>): value is RetiredSourceCaptureEnvelope {
-  return (
-    isWorkIdentity(value.identity) &&
-    typeof value.attempt === 'number' &&
-    Number.isSafeInteger(value.attempt) &&
-    value.attempt > 0 &&
-    typeof value.actionId === 'string' &&
-    typeof value.issueId === 'string' &&
-    isRetiredSourceCaptureObservation(value.observation) &&
-    boundaryIsRetiredSourceCaptureTerminal(value.terminalEvidence) &&
-    isRetiredSourceCaptureSnapshot(value.candidateSnapshot)
-  );
-}
-
-/** @param {unknown} value @returns {value is Record<string, unknown> & {host_attempt_id: string}} */
-function isRetiredSourceCaptureObservation(
-  value: unknown,
-): value is Record<string, unknown> & { host_attempt_id: string } {
-  return isRecord(value) && typeof value.host_attempt_id === 'string';
-}
-
-/** @param {unknown} value @returns {value is import('../src/host-state.ts').RetiredSourceCaptureRequest['candidateSnapshot']} */
-function isRetiredSourceCaptureSnapshot(
-  value: unknown,
-): value is import('../src/host-state.ts').RetiredSourceCaptureRequest['candidateSnapshot'] {
-  return (
-    isRecord(value) &&
-    value.schema === 'UnverifiedSourceSnapshot/v1' &&
-    Array.isArray(value.entries) &&
-    value.entries.every(
-      (entry) =>
-        isRecord(entry) &&
-        typeof entry.path === 'string' &&
-        typeof entry.sha256 === 'string' &&
-        typeof entry.size === 'number' &&
-        Number.isSafeInteger(entry.size) &&
-        entry.size >= 0,
-    )
-  );
-}
-
 /** @param {unknown} value @returns {value is RetiredSourceItem} */
 function isRetiredSourceItem(value: unknown): value is RetiredSourceItem {
   return isRecord(value) && typeof value.id === 'string' && typeof value.type === 'string';
@@ -5382,7 +5295,7 @@ async function captureRetiredSource(args: string[]) {
   /** @type {unknown} */
   const parsedInput: unknown = JSON.parse(requestBytes.toString('utf8'));
 
-  if (!isRetiredSourceCaptureEnvelope(parsedInput))
+  if (!boundaryIsRetiredSourceCaptureEnvelope(parsedInput))
     throw Error('Retired-source request workspace or owner binding differs');
   const input = parsedInput;
 
