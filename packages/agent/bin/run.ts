@@ -2299,7 +2299,8 @@ type HistoricalOwnerPredicate =
   | 'settled_research'
   | 'readonly_bookkeeping';
 
-type HistoricalOwnerReleaseInspection = Record<string, unknown> & {
+// Producer: parseHistoricalOwnerReleaseRequest JSON.parses the bounded (64 KiB) safe-repository-access request; every named field is validated by the inspection guard chain, matching the closed-record sibling TerminalOwnerReleaseInspection.
+type HistoricalOwnerReleaseInspection = {
   expectedWork: StateVersion;
   expectedLedger: StateVersion;
   expectedJournal: StateVersion;
@@ -2585,8 +2586,8 @@ function isScopedSourceSnapshot(value: unknown): value is ScopedSourceSnapshot {
 
 /** @param {unknown} value @returns {value is RecoveryReviewBinding} */
 function isRecoveryReviewBinding(value: unknown): value is RecoveryReviewBinding {
-  return (
-    exactKeys(value, [
+  if (
+    !exactKeys(value, [
       'identity',
       'attempt',
       'callerSession',
@@ -2599,19 +2600,25 @@ function isRecoveryReviewBinding(value: unknown): value is RecoveryReviewBinding
       'maintenanceGeneration',
       'source',
       'context',
-    ]) &&
-    isWorkIdentity(value.identity) &&
-    isNumberValue(value.attempt) &&
-    isRecoveryReviewOwner(value) &&
-    isRecoveryReviewVersions(value) &&
-    isNumberValue(value.maintenanceGeneration) &&
-    isScopedSourceSnapshot(value.source) &&
-    isRecord(value.context)
+    ])
+  )
+    return false;
+  // SAFETY: the sole producer is recoveryReview's bounded JSON.parse of the caller-history export behind safe repository access, reached via the value.request read in isRecoveryReviewOptionalFields; CanonicalJsonValue is the structural JSON value domain produced by JSON.parse (canonical-json-core.ts), and the exactKeys gate cannot narrow to canonical, so assert at this single producer gate for the owner/versions predicates below.
+  const record = value as Record<string, CanonicalJsonValue>;
+
+  return (
+    isWorkIdentity(record.identity) &&
+    isNumberValue(record.attempt) &&
+    isRecoveryReviewOwner(record) &&
+    isRecoveryReviewVersions(record) &&
+    isNumberValue(record.maintenanceGeneration) &&
+    isScopedSourceSnapshot(record.source) &&
+    isRecord(record.context)
   );
 }
 
-/** @param {Record<string, unknown>} value @returns {boolean} */
-function isRecoveryReviewOwner(value: Record<string, unknown>): boolean {
+/** @param {Record<string, CanonicalJsonValue>} value @returns {boolean} */
+function isRecoveryReviewOwner(value: Record<string, CanonicalJsonValue>): boolean {
   return (
     isString(value.callerSession) &&
     isString(value.controllerId) &&
@@ -2620,8 +2627,8 @@ function isRecoveryReviewOwner(value: Record<string, unknown>): boolean {
   );
 }
 
-/** @param {Record<string, unknown>} value @returns {boolean} */
-function isRecoveryReviewVersions(value: Record<string, unknown>): boolean {
+/** @param {Record<string, CanonicalJsonValue>} value @returns {boolean} */
+function isRecoveryReviewVersions(value: Record<string, CanonicalJsonValue>): boolean {
   return (
     isStateVersion(value.expectedWork) && isStateVersion(value.expectedLedger) && isStateVersion(value.expectedJournal)
   );
@@ -2639,14 +2646,18 @@ function isRecoveryReviewExport(
   requestRequired: boolean,
   observationRequired: boolean,
 ): value is RecoveryReviewExport {
-  if (!isRecord(value) || !exactKeys(value, keys) || !isRecoveryReviewExportIdentity(value)) return false;
+  if (!isRecord(value) || !exactKeys(value, keys)) return false;
+  // SAFETY: recoveryReview JSON.parses the bounded caller-history export behind safe repository access; CanonicalJsonValue is the structural JSON value domain produced by JSON.parse (canonical-json-core.ts), and the isRecord/exactKeys gates cannot narrow to canonical, so assert at this single producer gate for the export predicates below.
+  const record = value as Record<string, CanonicalJsonValue>;
 
-  return isRecoveryReviewOptionalFields(value, requestRequired, observationRequired);
+  if (!isRecoveryReviewExportIdentity(record)) return false;
+
+  return isRecoveryReviewOptionalFields(record, requestRequired, observationRequired);
 }
 
-/** @param {Record<string, unknown>} value @param {boolean} requestRequired @param {boolean} observationRequired @returns {boolean} */
+/** @param {Record<string, CanonicalJsonValue>} value @param {boolean} requestRequired @param {boolean} observationRequired @returns {boolean} */
 function isRecoveryReviewOptionalFields(
-  value: Record<string, unknown>,
+  value: Record<string, CanonicalJsonValue>,
   requestRequired: boolean,
   observationRequired: boolean,
 ): boolean {
@@ -2658,8 +2669,8 @@ function isRecoveryReviewOptionalFields(
   );
 }
 
-/** @param {Record<string, unknown>} value @returns {boolean} */
-function isRecoveryReviewExportIdentity(value: Record<string, unknown>): boolean {
+/** @param {Record<string, CanonicalJsonValue>} value @returns {boolean} */
+function isRecoveryReviewExportIdentity(value: Record<string, CanonicalJsonValue>): boolean {
   return (
     isWorkIdentity(value.identity) &&
     isNumberValue(value.attempt) &&
