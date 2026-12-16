@@ -2171,6 +2171,94 @@ function validateRecommendation(
     fail('recommendation evidence_refs contains unknown source', 'GAP-RESEARCH-REFERENCE-001');
 }
 
+// the pre-parse gates own the strict key set, the exact schema literal (plain equality) and the dense-array gates;
+// the delegates and the per-item blocks run at their legacy positions; the strict schema keeps the remaining own-field checks exact
+const synthesisSchema = z.strictObject({
+  $schema: z.string().optional(),
+  schema: z.literal('ResearchSynthesis/v1'),
+  bundle_id: z.string().regex(RESULT_ID),
+  work_item_id: z.unknown(),
+  source_revision: z.unknown(),
+  scope_id: z.unknown(),
+  topic: z.unknown(),
+  result_refs: z.array(z.unknown()).min(1).max(64),
+  findings: z.array(z.unknown()).max(128),
+  uncertainties: z.array(z.unknown()).max(64),
+  conflicts: z.array(z.unknown()).max(64),
+  br_ids: z.unknown(),
+  sr_ids: z.unknown(),
+  ac_ids: z.unknown(),
+  gap_ids: z.unknown(),
+  options: z.unknown(),
+  recommendation: z.unknown(),
+  completeness: z.unknown(),
+  readiness: z.enum(READINESS_STATUSES),
+  instruction_activation: z.unknown(),
+  actor: z.unknown(),
+  pointer: z.unknown(),
+  created_at: z.unknown(),
+  updated_at: z.unknown(),
+  digest: z.unknown(),
+});
+
+// the per-item blocks stay imperative at their legacy positions: the per-array uniqueness checks and the
+// evidence-class provenance rules cannot be expressed by the schema; the bound check re-invokes verbatim
+function validateSynthesisResultRefs(resultRefs: CanonicalJsonValue | undefined): void {
+  if (!Array.isArray(resultRefs) || resultRefs.length < 1 || resultRefs.length > 64) fail('result_refs invalid');
+  const resultIds = new Set<string>();
+  resultRefs.forEach((item) => {
+    const reference = asRecord(item, 'result_ref');
+    exactKeys(reference, RESULT_REF_KEYS, 'result_ref');
+    const resultId = id(reference.result_id, 'result_ref.result_id');
+    uniqueIdentifier(resultIds, resultId, 'result_refs contain duplicate result_id');
+    hash(reference.digest, 'result_ref.digest');
+  });
+}
+
+function validateSynthesisFindings(findings: CanonicalJsonValue | undefined): void {
+  if (!Array.isArray(findings) || findings.length > 128) fail('synthesis findings invalid');
+  const findingIds = new Set<string>();
+  findings.forEach((item) => {
+    const finding = asRecord(item, 'synthesis finding');
+    exactKeys(finding, SYNTHESIS_FINDING_KEYS, 'synthesis finding');
+    const findingId = text(finding.finding_id, 'synthesis finding_id', 256);
+    uniqueIdentifier(findingIds, findingId, 'synthesis findings contain duplicate finding_id');
+    text(finding.statement, 'synthesis finding statement', 4096);
+    strings(finding.source_refs, 'synthesis source_refs', 64, 1, 512);
+    const evidenceClass = enumValue(finding.evidence_class, EVIDENCE_CLASSES, 'synthesis evidence class');
+    rejectUnprovenEvidenceClass(evidenceClass, 'synthesis evidence class');
+    enumValue(finding.status, ['confirmed', 'tentative', 'unknown'], 'synthesis finding status');
+  });
+}
+
+function validateSynthesisUncertainties(uncertainties: CanonicalJsonValue | undefined): void {
+  if (!Array.isArray(uncertainties) || uncertainties.length > 64) fail('synthesis uncertainties invalid');
+  const uncertaintyIds = new Set<string>();
+  uncertainties.forEach((item) => {
+    const uncertainty = asRecord(item, 'synthesis uncertainty');
+    exactKeys(uncertainty, UNCERTAINTY_KEYS, 'synthesis uncertainty');
+    const uncertaintyId = text(uncertainty.uncertainty_id, 'synthesis uncertainty_id', 256);
+    uniqueIdentifier(uncertaintyIds, uncertaintyId, 'synthesis uncertainties contain duplicate uncertainty_id');
+    text(uncertainty.statement, 'synthesis uncertainty statement', 4096);
+
+    if (!isBooleanValue(uncertainty.material)) fail('synthesis uncertainty material invalid');
+  });
+}
+
+function validateSynthesisConflicts(conflicts: CanonicalJsonValue | undefined): void {
+  if (!Array.isArray(conflicts) || conflicts.length > 64) fail('synthesis conflicts invalid');
+  const conflictIds = new Set<string>();
+  conflicts.forEach((item) => {
+    const conflict = asRecord(item, 'synthesis conflict');
+    exactKeys(conflict, SYNTHESIS_CONFLICT_KEYS, 'synthesis conflict');
+    const conflictId = text(conflict.conflict_id, 'synthesis conflict_id', 256);
+    uniqueIdentifier(conflictIds, conflictId, 'synthesis conflicts contain duplicate conflict_id');
+    text(conflict.statement, 'synthesis conflict statement', 4096);
+    strings(conflict.source_refs, 'synthesis source_refs', 64, 2, 512);
+    enumValue(conflict.status, ['open', 'reconciled', 'accepted_unknown'], 'synthesis conflict status');
+  });
+}
+
 export function validateSynthesis(
   value: JsonRecord,
   context?: DecisionValidationContext,
@@ -2182,60 +2270,60 @@ export function validateSynthesis(
   denseArray(value.findings, 'synthesis findings');
   denseArray(value.uncertainties, 'synthesis uncertainties');
   denseArray(value.conflicts, 'synthesis conflicts');
-  id(value.bundle_id, 'bundle_id');
+
+  const parsed = synthesisSchema.safeParse(value);
+
+  if (!parsed.success) {
+    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
+
+    // first issue by legacy field order maps to the legacy message and code
+    if (failed.has('bundle_id')) fail('bundle_id invalid');
+
+    // the delegates re-invoke at their legacy positions; they fire before the post-delegate schema issues
+    validateCommonBindings(value, false);
+    validateRecordInstructionActivation(value, context);
+
+    // each array's bound issue and per-item block re-invoke at their legacy positions, one array at a time;
+    // missing-key shape issues surface inside the blocks
+    if (failed.has('result_refs')) fail('result_refs invalid');
+
+    validateSynthesisResultRefs(value.result_refs);
+
+    if (failed.has('findings')) fail('synthesis findings invalid');
+
+    validateSynthesisFindings(value.findings);
+
+    if (failed.has('uncertainties')) fail('synthesis uncertainties invalid');
+
+    validateSynthesisUncertainties(value.uncertainties);
+
+    if (failed.has('conflicts')) fail('synthesis conflicts invalid');
+
+    validateSynthesisConflicts(value.conflicts);
+
+    validateRecommendation(value.options, value.recommendation, false);
+
+    if (failed.has('readiness')) fail('readiness invalid');
+
+    // the tail re-invokes so missing-key shape issues surface at their legacy positions
+    validateCompleteness(value);
+    validateReadyTrace(value);
+    assertDigest(value, 'ResearchSynthesis');
+
+    // every schema issue maps above; this guard keeps the branch total
+    fail('research synthesis shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+  }
+
+  // the schema proved bundle_id, the array bounds and readiness; the delegates and the blocks run at their legacy positions
   validateCommonBindings(value, false);
   validateRecordInstructionActivation(value, context);
 
-  if (!Array.isArray(value.result_refs) || value.result_refs.length < 1 || value.result_refs.length > 64)
-    fail('result_refs invalid');
-  const resultIds = new Set<string>();
-  value.result_refs.forEach((item) => {
-    const reference = asRecord(item, 'result_ref');
-    exactKeys(reference, RESULT_REF_KEYS, 'result_ref');
-    const resultId = id(reference.result_id, 'result_ref.result_id');
-    uniqueIdentifier(resultIds, resultId, 'result_refs contain duplicate result_id');
-    hash(reference.digest, 'result_ref.digest');
-  });
+  validateSynthesisResultRefs(value.result_refs);
+  validateSynthesisFindings(value.findings);
+  validateSynthesisUncertainties(value.uncertainties);
+  validateSynthesisConflicts(value.conflicts);
 
-  if (!Array.isArray(value.findings) || value.findings.length > 128) fail('synthesis findings invalid');
-  const findingIds = new Set<string>();
-  value.findings.forEach((item) => {
-    const finding = asRecord(item, 'synthesis finding');
-    exactKeys(finding, SYNTHESIS_FINDING_KEYS, 'synthesis finding');
-    const findingId = text(finding.finding_id, 'synthesis finding_id', 256);
-    uniqueIdentifier(findingIds, findingId, 'synthesis findings contain duplicate finding_id');
-    text(finding.statement, 'synthesis finding statement', 4096);
-    strings(finding.source_refs, 'synthesis source_refs', 64, 1, 512);
-    const evidenceClass = enumValue(finding.evidence_class, EVIDENCE_CLASSES, 'synthesis evidence class');
-    rejectUnprovenEvidenceClass(evidenceClass, 'synthesis evidence class');
-    enumValue(finding.status, ['confirmed', 'tentative', 'unknown'], 'synthesis finding status');
-  });
-
-  if (!Array.isArray(value.uncertainties) || value.uncertainties.length > 64) fail('synthesis uncertainties invalid');
-  const uncertaintyIds = new Set<string>();
-  value.uncertainties.forEach((item) => {
-    const uncertainty = asRecord(item, 'synthesis uncertainty');
-    exactKeys(uncertainty, UNCERTAINTY_KEYS, 'synthesis uncertainty');
-    const uncertaintyId = text(uncertainty.uncertainty_id, 'synthesis uncertainty_id', 256);
-    uniqueIdentifier(uncertaintyIds, uncertaintyId, 'synthesis uncertainties contain duplicate uncertainty_id');
-    text(uncertainty.statement, 'synthesis uncertainty statement', 4096);
-
-    if (!isBooleanValue(uncertainty.material)) fail('synthesis uncertainty material invalid');
-  });
-
-  if (!Array.isArray(value.conflicts) || value.conflicts.length > 64) fail('synthesis conflicts invalid');
-  const conflictIds = new Set<string>();
-  value.conflicts.forEach((item) => {
-    const conflict = asRecord(item, 'synthesis conflict');
-    exactKeys(conflict, SYNTHESIS_CONFLICT_KEYS, 'synthesis conflict');
-    const conflictId = text(conflict.conflict_id, 'synthesis conflict_id', 256);
-    uniqueIdentifier(conflictIds, conflictId, 'synthesis conflicts contain duplicate conflict_id');
-    text(conflict.statement, 'synthesis conflict statement', 4096);
-    strings(conflict.source_refs, 'synthesis source_refs', 64, 2, 512);
-    enumValue(conflict.status, ['open', 'reconciled', 'accepted_unknown'], 'synthesis conflict status');
-  });
   validateRecommendation(value.options, value.recommendation, false);
-  enumValue(value.readiness, READINESS_STATUSES, 'readiness');
   validateCompleteness(value);
   validateReadyTrace(value);
   assertDigest(value, 'ResearchSynthesis');
