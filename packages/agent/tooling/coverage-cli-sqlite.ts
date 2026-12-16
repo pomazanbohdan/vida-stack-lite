@@ -124,7 +124,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
     } catch {}
   }
 
-  function reserveRecord(value: unknown, count = 1): boolean {
+  function reserveRecord(value: CliSqlJson | CliSqlOperation | CliSqlPayload, count = 1): boolean {
     if (halted) return false;
     let bytes: number;
 
@@ -192,7 +192,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
       return result;
     }
 
-    if (typeof value === 'object') {
+    if (isObjectValue(value)) {
       const prototype: unknown = Object.getPrototypeOf(value);
 
       if (prototype !== Object.prototype && prototype !== null) throw new Error('object has an unsupported prototype');
@@ -252,11 +252,11 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
   function errorFacts(error: unknown): CliSqlJson {
     const result = new Map<string, CliSqlJson>([['thrown_type', error === null ? 'null' : typeof error]]);
 
-    if (error !== null && typeof error === 'object') {
+    if (isObjectValue(error)) {
       for (const key of ['name', 'message', 'code']) {
         const descriptor = Object.getOwnPropertyDescriptor(error, key);
 
-        if (descriptor && 'value' in descriptor && ['string', 'number'].includes(typeof descriptor.value))
+        if (descriptor && 'value' in descriptor && (isStringValue(descriptor.value) || isNumberValue(descriptor.value)))
           result.set(key, snapshot(descriptor.value));
       }
     } else if (isStringValue(error) || isNumberValue(error) || isBooleanValue(error)) {
@@ -489,7 +489,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
     const main = Array.isArray(value)
       ? value.find(
           (row: unknown): row is object =>
-            row !== null && typeof row === 'object' && Object.getOwnPropertyDescriptor(row, 'name')?.value === 'main',
+            isObjectValue(row) && Object.getOwnPropertyDescriptor(row, 'name')?.value === 'main',
         )
       : undefined;
 
@@ -570,8 +570,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
 
   function isHostLstatResult(value: unknown): value is HostLstatResult {
     return (
-      value !== null &&
-      typeof value === 'object' &&
+      isObjectValue(value) &&
       ['dev', 'ino', 'nlink', 'mode'].every((key) => {
         const field: unknown = Object.getOwnPropertyDescriptor(value, key)?.value;
 
@@ -603,8 +602,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
         !host ||
         !isStringValue(requestedPath) ||
         path.resolve(requestedPath) !== host.path ||
-        suppliedOptions === null ||
-        typeof suppliedOptions !== 'object' ||
+        !isObjectValue(suppliedOptions) ||
         !('bigint' in suppliedOptions) ||
         suppliedOptions.bigint !== true
       )
@@ -641,8 +639,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
     const actualFsValue: unknown = actualFs;
     const actualFsDefault: unknown = isObjectValue(actualFsValue) ? actualFsValue['default'] : undefined;
 
-    if (actualFsDefault === null || typeof actualFsDefault !== 'object')
-      throw new Error('Node filesystem default export is not an object');
+    if (!isObjectValue(actualFsDefault)) throw new Error('Node filesystem default export is not an object');
     await mock.module('node:fs', () => ({
       ...actualFs,
       lstatSync: observeHostLstat,
@@ -650,8 +647,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
     }));
     const hostModuleValue: unknown = await import(options.hostModulePath);
 
-    if (hostModuleValue === null || typeof hostModuleValue !== 'object')
-      throw new Error('Host module did not load as an object');
+    if (!isObjectValue(hostModuleValue)) throw new Error('Host module did not load as an object');
 
     const originalHostOpen: unknown = isObjectValue(hostModuleValue)
       ? hostModuleValue.openHostStateDatabase
@@ -797,8 +793,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
   try {
     const rawModuleValue: unknown = await import(options.rawModulePath);
 
-    if (rawModuleValue === null || typeof rawModuleValue !== 'object')
-      throw new Error('Raw database identity module did not load as an object');
+    if (!isObjectValue(rawModuleValue)) throw new Error('Raw database identity module did not load as an object');
     rawModule = rawModuleValue;
     rawIdentityLookup = isObjectValue(rawModuleValue) ? rawModuleValue.workspaceDatabaseFileIdentity : undefined;
 
@@ -816,7 +811,7 @@ export async function createCliSqliteCapture(options: CaptureOptions): Promise<{
       try {
         const identity: unknown = rawIdentityLookup.call(rawModule, connection.database);
 
-        if (identity === null || typeof identity !== 'object') throw new Error('identity is not an object');
+        if (!isObjectValue(identity)) throw new Error('identity is not an object');
         const dev = Object.getOwnPropertyDescriptor(identity, 'dev');
         const ino = Object.getOwnPropertyDescriptor(identity, 'ino');
 
