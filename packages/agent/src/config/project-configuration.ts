@@ -13,14 +13,15 @@ export { PROJECT_CONFIGURATION_PATHS } from './project-paths.js';
 
 import { parseRuntimeConfigDocument, validateRuntimeConfig, type AgentRuntimeConfig } from './runtime-config.js';
 import { snapshotRuntimeConfig } from './config-json-snapshot-boundary.js';
-import { MAX_CONFIG_BYTES, RuntimeConfigError } from './runtime-config-error-boundary.js';
+import { RuntimeConfigError } from './runtime-config-error-boundary.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
+import {
+  COMPONENT_KEYS,
+  projectConfigurationInputDigest,
+  type ComponentKey,
+} from './project-configuration-input-boundary.js';
 
 const COMPONENT_REFERENCES = Object.freeze({ agents: 'agents.yaml', flows: 'flows.yaml' });
-
-type ComponentKey = keyof typeof PROJECT_CONFIGURATION_PATHS;
-
-const COMPONENT_KEYS: readonly ComponentKey[] = ['project', 'agents', 'flows'];
 
 interface ProjectConfigurationDocumentsCandidate {
   readonly project: unknown;
@@ -65,36 +66,6 @@ interface ProjectConfigurationComposition extends ComposedProjectConfiguration {
 export interface ParsedProjectConfiguration extends ComposedProjectConfiguration {
   /** Binds every fixed input path and exact UTF-8 text, including schema and revision. */
   readonly input_digest: string;
-}
-
-/** Hash the bounded fixed inputs without parsing YAML, for a validated loader-cache lookup. */
-export function projectConfigurationInputDigest(inputs: unknown): string {
-  const sources = snapshotRuntimeConfig(inputs);
-
-  if (
-    Object.keys(PROJECT_CONFIGURATION_PATHS).length !== COMPONENT_KEYS.length ||
-    !isPlainRecord(sources) ||
-    Object.keys(sources).length !== COMPONENT_KEYS.length
-  )
-    throw new RuntimeConfigError('Project configuration requires exactly project, agents and flows text inputs.');
-  const binding = new Bun.CryptoHasher('sha256').update('VidaProjectConfigurationInputs/v1\0');
-  let bytes = 0;
-
-  for (const key of COMPONENT_KEYS) {
-    const raw = sources[key];
-
-    if (!isStringValue(raw)) throw new RuntimeConfigError('Project configuration input must be UTF-8 text.');
-    const size = Buffer.byteLength(raw, 'utf8');
-    bytes += size;
-
-    if (bytes > MAX_CONFIG_BYTES) throw new RuntimeConfigError('Project configuration inputs exceed the byte budget.');
-
-    if (Buffer.from(raw, 'utf8').toString('utf8') !== raw)
-      throw new RuntimeConfigError('Project configuration input contains invalid Unicode.');
-    binding.update(PROJECT_CONFIGURATION_PATHS[key]).update('\0').update(String(size)).update('\0').update(raw);
-  }
-
-  return binding.digest('hex');
 }
 
 let componentValidator: ValidateFunction<ProjectConfiguration> | undefined;

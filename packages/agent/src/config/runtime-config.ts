@@ -46,7 +46,8 @@ import {
   validateProjectActivation,
   type ProjectActivationOutput,
 } from './project-activation.js';
-import { composeProjectConfigurationInputs, projectConfigurationInputDigest } from './project-configuration.js';
+import { composeProjectConfigurationInputs } from './project-configuration.js';
+import { projectConfigurationInputDigest } from './project-configuration-input-boundary.js';
 import { assertCurrentProjectConfigurationBinding } from './project-configuration-rebind.js';
 import { validateRuntimeInitializationReceipt } from './initialization-record.js';
 import { validateProjectInitializationReceipt } from './project-initialization-record.js';

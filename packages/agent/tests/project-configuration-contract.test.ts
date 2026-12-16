@@ -18,9 +18,9 @@ import { canonicalJsonDigest } from '../src/contracts/public-ingress.js';
 import {
   composeProjectConfigurationInputs,
   parseProjectConfiguration,
-  projectConfigurationInputDigest,
   splitRuntimeConfig,
 } from '../src/config/project-configuration.js';
+import { projectConfigurationInputDigest } from '../src/config/project-configuration-input-boundary.js';
 import { LEGACY_RUNTIME_CONFIGURATION_PATH, PROJECT_CONFIGURATION_PATHS } from '../src/config/project-paths.js';
 import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 

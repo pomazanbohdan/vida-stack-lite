@@ -8,7 +8,7 @@ import {
   validateProjectInitializationReceipt,
   type ProjectInitializationReceipt,
 } from '../src/config/project-initialization-record.js';
-import { projectConfigurationInputDigest } from '../src/config/project-configuration.js';
+import { projectConfigurationInputDigest } from '../src/config/project-configuration-input-boundary.js';
 import {
   PROJECT_CONFIGURATION_PATHS,
   PROJECT_WORKSPACE_DATABASE_PATH,
