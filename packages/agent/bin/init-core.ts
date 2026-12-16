@@ -14,9 +14,11 @@ const publicIngress = isBunRuntime ? await import('../src/contracts/public-ingre
 const repositoryAccess = isBunRuntime ? await import('../src/config/safe-repository-access.ts') : null;
 const workspaceIdentity = isBunRuntime ? await import('../src/workspace-identity.ts') : null;
 const yaml = isBunRuntime ? await import('yaml') : null;
+
 const runtimeInitializationReceiptValidation = isBunRuntime
   ? await import('../src/config/runtime-initialization-receipt-validation.ts')
   : null;
+
 const projectPaths = isBunRuntime ? await import('../src/config/project-paths.ts') : null;
 const documentationPolicy = isBunRuntime ? await import('../src/documentation/policy.ts') : null;
 const storageAdmission = isBunRuntime ? await import('../src/config/storage-read-admission.ts') : null;
