@@ -701,14 +701,6 @@
     },
     "anti-slop/no-unknown-parameters": {
       "count": 10
-    },
-    "import/no-cycle": {
-      "count": 2
-    }
-  },
-  "src/orchestration/admitted-session-execution.ts": {
-    "import/no-cycle": {
-      "count": 2
     }
   },
   "src/orchestration/bun-sqlite-client.ts": {
@@ -733,9 +725,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2
-    },
-    "import/no-cycle": {
-      "count": 1
     }
   },
   "src/orchestration/delivered-work-continuation-repair.ts": {
@@ -786,11 +775,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 9
-    }
-  },
-  "src/orchestration/initial-source-continuation.ts": {
-    "import/no-cycle": {
-      "count": 1
     }
   },
   "src/orchestration/initial-source-envelope-schema.ts": {
@@ -859,9 +843,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 3
-    },
-    "import/no-cycle": {
-      "count": 1
     }
   },
   "src/orchestration/observed-evidence-references.ts": {
@@ -937,17 +918,11 @@
   "src/orchestration/source-preflight-operations.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
-    },
-    "import/no-cycle": {
-      "count": 3
     }
   },
   "src/orchestration/source-preflight.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 2
-    },
-    "import/no-cycle": {
-      "count": 1
     }
   },
   "src/orchestration/task-source-binding-operations.ts": {
