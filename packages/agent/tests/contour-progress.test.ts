@@ -1389,7 +1389,12 @@ function frozenCrapV3() {
   const base = frozenCrapV2();
   const partition = mutationPartitions().find((row) => row.name === 'main-config')!;
   const originals = ['src/config/runtime-config.ts', 'src/config/legacy-project-context.ts'];
-  const currents = ['src/config/runtime-config.ts', 'src/config/project-context.ts'];
+  const currents = [
+    'src/config/runtime-config.ts',
+    'src/config/project-context.ts',
+    'src/config/config-json-snapshot-boundary.ts',
+    'src/config/runtime-config-error-boundary.ts',
+  ];
 
   const kept = (
     identity: string,
@@ -1416,7 +1421,10 @@ function frozenCrapV3() {
 
   const identityReuses: ScopedCrapIdentityReuseFixture[] = [];
 
-  const newSourcePaths: string[] = [],
+  const newSourcePaths: string[] = [
+      'src/config/config-json-snapshot-boundary.ts',
+      'src/config/runtime-config-error-boundary.ts',
+    ],
     removedSourcePaths: string[] = [];
 
   return {
@@ -1738,7 +1746,11 @@ test('v3 requires explicit Source addition/removal paths even when every functio
     },
   ];
   expect(() => contourAttempts(report, receipt)).toThrow('Source paths');
-  report.new_source_paths = ['src/config/project-context.ts'];
+  report.new_source_paths = [
+    'src/config/project-context.ts',
+    'src/config/config-json-snapshot-boundary.ts',
+    'src/config/runtime-config-error-boundary.ts',
+  ];
   report.removed_source_paths = ['src/config/legacy-project-context.ts'];
   expect(contourAttempts(report, receipt)[0]).toMatchObject({ accepted: true, function_count: 2 });
 });
@@ -1989,6 +2001,13 @@ test('contract and fuzz scenarios are selected by their source owners', () => {
       'src/trusted-host.ts',
       'src/research-journal-contract.ts',
       'src/contracts/work-state-schema.ts',
+      'src/config/governance-payload-boundary.ts',
+      'src/config/intake-payload-boundary.ts',
+      'src/config/receipt-payload-boundary.ts',
+      'src/config/repair-payload-boundary.ts',
+      'src/config/task-source-payload-boundary.ts',
+      'src/orchestration/host-state-error.ts',
+      'src/orchestration/maintenance-fence.ts',
     ],
     tests: [
       'tests/automatic-work-absorption.test.ts',

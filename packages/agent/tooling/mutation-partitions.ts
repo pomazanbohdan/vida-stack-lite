@@ -201,6 +201,13 @@ export const hostStateContour = {
     'src/trusted-host.ts',
     'src/research-journal-contract.ts',
     'src/contracts/work-state-schema.ts',
+    'src/config/governance-payload-boundary.ts',
+    'src/config/intake-payload-boundary.ts',
+    'src/config/receipt-payload-boundary.ts',
+    'src/config/repair-payload-boundary.ts',
+    'src/config/task-source-payload-boundary.ts',
+    'src/orchestration/host-state-error.ts',
+    'src/orchestration/maintenance-fence.ts',
   ],
   tests: [
     'tests/automatic-work-absorption.test.ts',
@@ -231,6 +238,9 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
     'bin/repair-release-retarget.ts',
     'bin/standalone-resources.ts',
     'bin/standalone.ts',
+    'src/config/local-release-artifacts-boundary.ts',
+    'src/config/native-delivery-evidence-boundary.ts',
+    'src/config/repair-release-retarget-boundary.ts',
   ];
 
   const releaseTests = [
@@ -282,7 +292,12 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
     },
     {
       name: 'main-config',
-      sources: ['src/config/runtime-config.ts', 'src/config/project-context.ts'],
+      sources: [
+        'src/config/runtime-config.ts',
+        'src/config/project-context.ts',
+        'src/config/config-json-snapshot-boundary.ts',
+        'src/config/runtime-config-error-boundary.ts',
+      ],
       tests: [
         'tests/runtime-package-layout.test.ts',
         'tests/project-context-boundary.test.ts',
@@ -317,7 +332,11 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
     },
     {
       name: 'main-governance-validation',
-      sources: ['src/governance/edictum-boundary.ts', 'src/governance/workflow-approval-consumption-contract.ts'],
+      sources: [
+        'src/governance/edictum-boundary.ts',
+        'src/governance/operation-reservation-contract.ts',
+        'src/governance/workflow-approval-consumption-contract.ts',
+      ],
       tests: [
         'tests/workflow-approval-consumption-contract.test.ts',
         'tests/governance-completeness.test.ts',
@@ -411,7 +430,12 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
     {
       name: 'bun-final-assurance',
       environment: 'bun',
-      sources: ['src/orchestration/final-assurance.ts', 'src/orchestration/terminal-assurance-evidence.ts'],
+      sources: [
+        'src/orchestration/corrective-authority.ts',
+        'src/orchestration/final-assurance.ts',
+        'src/orchestration/terminal-assurance-evidence.ts',
+        'src/orchestration/work-session-binding.ts',
+      ],
       tests: [
         'tests/final-assurance.test.ts',
         'tests/final-assurance-public.test.ts',
@@ -532,6 +556,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'bin/run.ts',
         'bin/run-request-fields.ts',
         'bin/terminal-owner-release-request.ts',
+        'src/config/run-boundary.ts',
         'src/documentation/forward-journal.ts',
       ],
       tests: [
@@ -569,6 +594,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'src/orchestration/observed-evidence-references.ts',
         'src/orchestration/observed-receipt-evidence.ts',
         'src/orchestration/scoped-source-snapshot.ts',
+        'src/orchestration/scoped-source-snapshot-comparison.ts',
       ],
       tests: [
         'tests/admitted-development-packet.test.ts',
@@ -646,7 +672,11 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
     {
       name: 'bun-runtime-code-rebind',
       environment: 'bun',
-      sources: ['bin/runtime-code-rebind.ts', 'bin/forward-review-proof.ts'],
+      sources: [
+        'bin/runtime-code-rebind.ts',
+        'bin/forward-review-proof.ts',
+        'src/config/runtime-code-rebind-boundary.ts',
+      ],
       tests: ['tests/paused-replacement-entrypoint.test.ts'],
       report: 'mutation-bun-runtime-code-rebind.json',
     },
@@ -664,7 +694,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
     {
       name: 'bun-runtime-config-rebind',
       environment: 'bun',
-      sources: ['bin/runtime-config-rebind.ts'],
+      sources: ['bin/runtime-config-rebind.ts', 'src/config/runtime-config-rebind-boundary.ts'],
       tests: [
         'tests/runtime-config-rebind.test.ts',
         'tests/runtime-config-rebind-delivery.test.ts',
@@ -738,10 +768,13 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'src/config/project-activation.ts',
         'src/config/project-configuration.ts',
         'src/config/project-configuration-rebind.ts',
+        'src/config/project-configuration-compose-boundary.ts',
+        'src/config/project-configuration-input-boundary.ts',
         'src/config/project-initialization-binding.ts',
         'src/config/project-initialization-record.ts',
         'src/config/project-layout.ts',
         'src/config/project-paths.ts',
+        'src/config/runtime-initialization-receipt-validation.ts',
         'src/config/storage-read-admission.ts',
         'src/config/workspace-database-raw.ts',
         'src/config/workspace-database.ts',
@@ -763,6 +796,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'src/contracts/canonical-json-core.ts',
         'src/contracts/forward-controller-values.ts',
         'src/contracts/implementation-scope.ts',
+        'src/contracts/predicate-primitives.ts',
         'src/governance/operation-policy.ts',
         'src/governance/policy-workflow.ts',
       ],
@@ -815,6 +849,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'bin/recover-issued-source-report.ts',
         'bin/transition-failed-prewriter.ts',
         'src/orchestration/bun-sqlite-client.ts',
+        'src/orchestration/completed-source-journal.ts',
         'src/orchestration/completed-source-report-recovery.ts',
         'src/orchestration/corrective-execution-contract.ts',
         'src/orchestration/delivered-work-continuation-repair.ts',
@@ -823,9 +858,17 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'src/orchestration/failed-prewriter-recovery.ts',
         'src/orchestration/failed-prewriter-transition.ts',
         'src/orchestration/initial-source-continuation.ts',
+        'src/orchestration/initial-source-envelope-schema.ts',
         'src/orchestration/initial-source-frontier-code-rebind.ts',
+        'src/orchestration/initial-source-receipt-schemas.ts',
+        'src/orchestration/initial-source-receipt-validation.ts',
+        'src/orchestration/initial-source-state-schemas.ts',
         'src/orchestration/mastra-session-bridge-contract.ts',
+        'src/orchestration/mastra-session-ledger-codec-fields.ts',
+        'src/orchestration/mastra-session-ledger-codec-items.ts',
+        'src/orchestration/mastra-session-ledger-codec-primitives.ts',
         'src/orchestration/mastra-session-ledger-codec.ts',
+        'src/orchestration/mastra-session-ledger.ts',
         'src/orchestration/qualified-runtime-code-continuation.ts',
         'src/orchestration/runtime-code-rebind-contract.ts',
         'src/orchestration/session-engine-snapshot.ts',
@@ -871,6 +914,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       name: 'bun-source-preflight-and-task-binding',
       environment: 'bun',
       sources: [
+        'src/orchestration/historical-corrective-rebind.ts',
         'src/orchestration/source-preflight-operations.ts',
         'src/orchestration/source-preflight.ts',
         'src/orchestration/task-source-binding-operations.ts',
