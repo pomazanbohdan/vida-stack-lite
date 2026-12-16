@@ -1835,6 +1835,15 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
           readFileSync(path.join(packageRoot, 'src/contracts/forward-controller-values.ts')),
         );
 
+        // Staged coverage tooling (bun-coverage-preload.ts, coverage-cli-prepared-inputs.ts,
+        // coverage-cli-child-boundary.ts) imports isStringValue/isObjectValue from
+        // src/contracts/predicate-primitives.ts (since 109408bcd Track-A wave 1); the static
+        // coverageToolInputs list does not include it, so the snapshot child cannot resolve it.
+        inputs.set(
+          'src/contracts/predicate-primitives.ts',
+          readFileSync(path.join(packageRoot, 'src/contracts/predicate-primitives.ts')),
+        );
+
         for (const file of ['bin/cli-metadata.ts', 'bin/reconcile-cli-contracts.ts'])
           inputs.set(file, readFileSync(path.join(packageRoot, file)));
 
@@ -1968,6 +1977,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
         const toolInputs = digests([
           ...coverageToolInputs,
           'src/contracts/forward-controller-values.ts',
+          'src/contracts/predicate-primitives.ts',
           'bin/cli-metadata.ts',
           'bin/reconcile-cli-contracts.ts',
           ...(variant === 'run'
