@@ -830,6 +830,11 @@
       "count": 3
     }
   },
+  "src/orchestration/mastra-session-ledger-codec-fields.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    }
+  },
   "src/orchestration/mastra-session-ledger-codec-primitives.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 2
@@ -840,7 +845,7 @@
   },
   "src/orchestration/mastra-session-ledger-codec.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 11
+      "count": 7
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
