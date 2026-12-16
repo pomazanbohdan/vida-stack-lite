@@ -134,12 +134,12 @@ function atomic(file: string, text: string): void {
 }
 
 /** Legacy terminal summaries omitted executed test paths; reuse their captured descriptor, never today's registry as evidence. */
-function withSelections(value: unknown, selections: { file: string; value: unknown }[]) {
+function withSelections(value: CanonicalJsonValue, selections: { file: string; value: unknown }[]) {
   if (!isRecord(value) || !Array.isArray(value.partition_source_bindings)) return value;
 
   return {
     ...value,
-    partition_source_bindings: value.partition_source_bindings.map((binding: unknown) => {
+    partition_source_bindings: value.partition_source_bindings.map((binding: CanonicalJsonValue) => {
       if (!isRecord(binding) || Array.isArray(binding.tests)) return binding;
       const matches = selections.filter((item) => isRecord(item.value) && item.value.partition === binding.partition);
 
@@ -166,7 +166,7 @@ function withSelections(value: unknown, selections: { file: string; value: unkno
 }
 
 /** Read a retained diagnostic/outcome pair without rescanning Source or promoting operation status. */
-function coverageRun(file: string, report: unknown) {
+function coverageRun(file: string, report: CanonicalJsonValue) {
   if (
     !isRecord(report) ||
     report.schema !== 'VidaBunFocusedCoverageDiagnostic/v1' ||
@@ -200,27 +200,27 @@ function coverageRun(file: string, report: unknown) {
 }
 
 /** Retain only function measurements from already parsed local reports. */
-function measurementRows(value: unknown, lane: 'coverage' | 'frozen-crap') {
+function measurementRows(value: CanonicalJsonValue, lane: 'coverage' | 'frozen-crap') {
   const report = contourRecord(value);
   const entries = lane === 'coverage' ? report.metrics : report.functions;
 
   if (!Array.isArray(entries)) throw new Error('Contour measurements require an array.');
 
-  const measurement = (row: Record<string, unknown>, identity: 'identity' | 'current_identity') => ({
+  const measurement = (row: Record<string, CanonicalJsonValue>, identity: 'identity' | 'current_identity') => ({
     identity: row[identity],
     complexity: row.complexity,
     coverage: isNumberValue(row.coverage) ? row.coverage : null,
     crap: row.crap,
   });
 
-  return entries.flatMap((value: unknown) => {
+  return entries.flatMap((value: CanonicalJsonValue) => {
     const row = contourRecord(value);
 
     if (lane === 'frozen-crap') return row.kind === 'removed' ? [] : [measurement(row, 'current_identity')];
 
     if (!Array.isArray(row.functions)) throw new Error('Coverage function measurements require an array.');
 
-    return row.functions.map((entry: unknown) => measurement(contourRecord(entry), 'identity'));
+    return row.functions.map((entry: CanonicalJsonValue) => measurement(contourRecord(entry), 'identity'));
   });
 }
 
@@ -249,7 +249,7 @@ function assertMatchingMeasurements(
 
 function coverageFileObservation(
   file: string,
-  report: unknown,
+  report: CanonicalJsonValue,
   attempt: ReturnType<typeof contourAttempts>[number],
   operationStatus: string,
   testCases?: CoverageTestCases,
@@ -267,7 +267,7 @@ function coverageFileObservation(
     throw new Error('Coverage metrics do not contain the requested file.');
 
   const functions = attempt.accepted
-    ? counts.functions.map((value: unknown) => {
+    ? counts.functions.map((value: CanonicalJsonValue) => {
         const { identity, complexity, coverage, crap } = contourRecord(value);
 
         if (
@@ -302,6 +302,10 @@ function coverageFileObservation(
 }
 
 /** Producer output only: independent per-run files avoid a shared writer during frozen/parallel execution. */
+// KEEP (unknown parameter): outermost producer boundary; callers pass non-canonical domain shapes
+// (run-bun-coverage.ts finalReport is Record<string, unknown> and buildCoverageRunOutcome returns the
+// named CoverageRunOutcome; mutation-gate.ts passes a summary literal; tests pass literals), and the
+// parsing owner contourAttempts still declares unknown (KEEP at contour-progress.ts).
 export function recordContourReport(root: string, report: unknown, artifact: string, artifactSha256?: string): void {
   const attempts = contourAttempts(
     report,
