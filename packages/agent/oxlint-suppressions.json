@@ -2477,17 +2477,6 @@
       "count": 2
     }
   },
-  "tooling/coverage-cli-prepared-inputs.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 12
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 4
-    }
-  },
   "tooling/coverage-cli-sql-join.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 7
