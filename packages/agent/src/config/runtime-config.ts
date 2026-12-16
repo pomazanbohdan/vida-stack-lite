@@ -46,7 +46,7 @@ import {
   validateProjectActivation,
   type ProjectActivationOutput,
 } from './project-activation.js';
-import { composeProjectConfigurationInputs } from './project-configuration.js';
+import { composeDocuments } from './project-configuration-compose-boundary.js';
 import { projectConfigurationInputDigest } from './project-configuration-input-boundary.js';
 import { assertCurrentProjectConfigurationBinding } from './project-configuration-rebind.js';
 import { validateRuntimeInitializationReceipt } from './runtime-initialization-receipt-validation.js';
@@ -2152,7 +2152,15 @@ function readProjectRuntimeConfiguration(
 
   const config = cacheMatches(cached, sourceDigest)
     ? cached!.config
-    : composeProjectConfigurationInputs(inputs, root, PROJECT_CONFIGURATION_PATHS.project).config;
+    : validateRuntimeConfig(
+        composeDocuments(
+          parseRuntimeConfigDocument(inputs.project),
+          parseRuntimeConfigDocument(inputs.agents),
+          parseRuntimeConfigDocument(inputs.flows),
+        ).assembled,
+        root,
+        PROJECT_CONFIGURATION_PATHS.project,
+      );
 
   assertCurrentProjectConfigurationBinding(access, config, inputDigest, receipt, inputs);
 
