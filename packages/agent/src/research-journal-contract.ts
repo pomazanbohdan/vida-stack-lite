@@ -1514,6 +1514,49 @@ export function optionIds(
   return seen;
 }
 
+// the strict schema owns the own-field structure, staged by the imperative cross-field gates: the head fields
+// (source_id, source_kind, locator) are proven before the whitespace/URL/independence gates, and the tail fields
+// (title, claim, retrieved_at, version_or_date, digest) after the source_id uniqueness gate; the cross-field gates,
+// the uniqueness gate and the privacy/date re-checks stay imperative at their legacy positions
+function sourceRefTextFieldSchema(maximum: number) {
+  return z
+    .string()
+    .max(maximum)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v));
+}
+
+const sourceRefHeadSchema = z.strictObject({
+  source_id: z.string().regex(SOURCE_ID),
+  source_kind: z.enum(['internal', 'external']),
+  locator: sourceRefTextFieldSchema(2048),
+  // the tail fields are not checked at the head stage; they carry through as optional unknowns so the strict key set holds
+  title: z.unknown().optional(),
+  version_or_date: z.unknown().optional(),
+  claim: z.unknown().optional(),
+  retrieved_at: z.unknown().optional(),
+  independence_group: z.unknown().optional(),
+  digest: z.unknown().optional(),
+});
+
+const sourceRefTailSchema = z.strictObject({
+  source_id: z.unknown().optional(),
+  source_kind: z.unknown().optional(),
+  locator: z.unknown().optional(),
+  title: sourceRefTextFieldSchema(512),
+  version_or_date: sourceRefTextFieldSchema(256).nullish(),
+  claim: sourceRefTextFieldSchema(4096),
+  // the schema proves only the basic text shape; the compound date guards re-invoke for the timestamp and future gates
+  retrieved_at: sourceRefTextFieldSchema(64),
+  independence_group: z.unknown().optional(),
+  digest: z.string().regex(DIGEST).nullish(),
+});
+
+function failSourceTextField(name: string, secret: boolean): never {
+  if (secret) fail(name + ' contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
+
+  fail(name + ' invalid');
+}
+
 function validateSources(value: unknown): Set<string> {
   if (!Array.isArray(value) || value.length < 1 || value.length > 64) fail('source_refs invalid');
   denseArray(value, 'source_refs');
@@ -1523,9 +1566,32 @@ function validateSources(value: unknown): Set<string> {
   value.forEach((item) => {
     const source = asRecord(item, 'source ref');
     exactKeys(source, SOURCE_KEYS, 'source ref');
-    const sourceId = id(source.source_id, 'source_id', SOURCE_ID);
-    const sourceKind = enumValue(source.source_kind, ['internal', 'external'], 'source_kind');
-    const locator = text(source.locator, 'source locator', 2048);
+
+    const head = sourceRefHeadSchema.safeParse(source);
+
+    if (!head.success) {
+      const failed = new Set(head.error.issues.map((issue) => String(issue.path[0])));
+
+      // first issue by legacy field order maps to the legacy message and code
+      if (failed.has('source_id')) fail('source_id invalid');
+
+      if (failed.has('source_kind')) fail('source_kind invalid');
+
+      const locatorSecret = bindingTextBasicValid(source.locator, 2048) && sensitiveMaterial(source.locator);
+
+      if (failed.has('locator') || locatorSecret) failSourceTextField('source locator', locatorSecret);
+
+      // every schema issue maps above; this guard keeps the branch total
+      fail('source ref shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+    }
+
+    const sourceId = head.data.source_id;
+    const sourceKind = head.data.source_kind;
+    const locator = head.data.locator;
+
+    // the schema proved the head own-field basic text shape; the locator privacy gate re-invokes at its legacy position
+    if (sensitiveMaterial(locator))
+      fail('source locator contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
 
     if (locator !== locator.trim())
       fail('source locator contains surrounding whitespace', 'GAP-WVP-SOURCE-LOCATOR-001');
@@ -1566,12 +1632,53 @@ function validateSources(value: unknown): Set<string> {
     }
 
     uniqueIdentifier(ids, sourceId, 'source refs contain duplicate source_id');
+
+    const tail = sourceRefTailSchema.safeParse(source);
+
+    if (!tail.success) {
+      const failed = new Set(tail.error.issues.map((issue) => String(issue.path[0])));
+
+      // first issue by legacy field order maps to the legacy message and code
+      const titleSecret = bindingTextBasicValid(source.title, 512) && sensitiveMaterial(source.title);
+
+      if (failed.has('title') || titleSecret) failSourceTextField('source title', titleSecret);
+
+      const claimSecret = bindingTextBasicValid(source.claim, 4096) && sensitiveMaterial(source.claim);
+
+      if (failed.has('claim') || claimSecret) failSourceTextField('source claim', claimSecret);
+
+      if (failed.has('retrieved_at')) {
+        const retrievedAtSecret =
+          bindingTextBasicValid(source.retrieved_at, 64) && sensitiveMaterial(source.retrieved_at);
+
+        if (retrievedAtSecret)
+          fail('source retrieved_at contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
+
+        fail('source retrieved_at invalid');
+      }
+
+      // the compound date guards re-invoke in legacy order; the schema proved only the basic text shape
+      date(source.retrieved_at, 'source retrieved_at');
+
+      const versionSecret =
+        source.version_or_date !== null &&
+        source.version_or_date !== undefined &&
+        bindingTextBasicValid(source.version_or_date, 256) &&
+        sensitiveMaterial(source.version_or_date);
+
+      if (failed.has('version_or_date') || versionSecret) failSourceTextField('source version_or_date', versionSecret);
+
+      if (failed.has('digest')) fail('source digest invalid');
+
+      // every schema issue maps above; this guard keeps the branch total
+      fail('source ref shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+    }
+
+    // the schema proved the tail own-field structure; the privacy and date gates re-invoke at their legacy positions
     text(source.title, 'source title', 512);
     text(source.claim, 'source claim', 4096);
     date(source.retrieved_at, 'source retrieved_at');
     optionalText(source.version_or_date, 'source version_or_date', 256);
-
-    if (source.digest !== null && source.digest !== undefined) hash(source.digest, 'source digest');
   });
 
   return ids;
