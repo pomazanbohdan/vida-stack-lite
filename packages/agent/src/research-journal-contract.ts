@@ -801,6 +801,21 @@ export function validateObservedResearchRecordPlan(value: unknown): ObservedRese
   };
 }
 
+// the pre-parse gates own the strict key set and the exact schema literal (plain equality);
+// binding (validateObservedBinding) is validated after the shape gate; the strict schema keeps the remaining fields exact
+const activationWritePlanSchema = z.strictObject({
+  schema: z.unknown(),
+  binding: z.unknown(),
+  use_digest: z.string().regex(DIGEST),
+  history_path: z
+    .string()
+    .max(512)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  history_pre_sha256: z.union([z.null(), z.string().regex(DIGEST)]),
+  history_sha256: z.string().regex(DIGEST),
+  digest: z.string().regex(DIGEST),
+});
+
 export function validateObservedActivationUseWritePlan(value: unknown): ObservedActivationUseWritePlan {
   const plan = asRecord(value, 'observed activation use write plan');
 
@@ -811,13 +826,26 @@ export function validateObservedActivationUseWritePlan(value: unknown): Observed
   )
     fail('observed activation write plan shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
   const binding = validateObservedBinding(plan.binding);
-  const useDigest = hash(plan.use_digest, 'observed use_digest');
-  const historySha256 = hash(plan.history_sha256, 'observed history_sha256');
-  const digestValue = hash(plan.digest, 'observed digest');
-  const historyPreSha256Value: unknown = plan.history_pre_sha256;
+  const parsed = activationWritePlanSchema.safeParse(plan);
 
-  const historyPreSha256 =
-    historyPreSha256Value === null ? null : hash(historyPreSha256Value, 'observed history preimage');
+  if (!parsed.success) {
+    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
+
+    // first issue by legacy field order maps to the legacy message and code
+    if (failed.has('use_digest')) fail('observed use_digest invalid');
+
+    if (failed.has('history_sha256')) fail('observed history_sha256 invalid');
+
+    if (failed.has('digest')) fail('observed digest invalid');
+
+    if (failed.has('history_pre_sha256')) fail('observed history preimage invalid');
+
+    // path text failures map through the same guard; the pointer checks re-invoke in legacy order
+    safePointer(plan.history_path, 'observed activation history path');
+
+    // every schema issue maps above; this guard keeps the branch total
+    fail('observed activation write plan shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+  }
 
   const historyPath = safePointer(plan.history_path, 'observed activation history path');
 
@@ -831,11 +859,11 @@ export function validateObservedActivationUseWritePlan(value: unknown): Observed
   return {
     schema: 'ObservedActivationUseWritePlan/v1',
     binding,
-    use_digest: useDigest,
+    use_digest: parsed.data.use_digest,
     history_path: historyPath,
-    history_pre_sha256: historyPreSha256,
-    history_sha256: historySha256,
-    digest: digestValue,
+    history_pre_sha256: parsed.data.history_pre_sha256,
+    history_sha256: parsed.data.history_sha256,
+    digest: parsed.data.digest,
   };
 }
 
