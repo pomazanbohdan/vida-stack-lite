@@ -41,20 +41,15 @@ import {
 } from '../config/host-persisted-row.js';
 import { loadProjectSetContext } from '../config/project-context.js';
 import { sameJson } from './completed-source-journal.js';
+import { hasEnvelopeKeys, receiptKeys } from './initial-source-envelope-schema.js';
+// Initial-source continuation receipt schemas moved verbatim to the
+// initial-source-receipt-schemas leaf (B-E20bz53 SCC segment 8a-3a); the
+// ledger keeps its isInitialSourceContinuation* validators by importing the
+// two envelope schemas from the leaf (same instances).
 import {
-  digestSchema,
-  hasEnvelopeKeys,
-  rawEnvelope,
-  receiptKeys,
-  requestKeys,
-  stateVersionSchema,
-  workIdentitySchema,
-} from './initial-source-envelope-schema.js';
-import {
-  lifecycleArtifactReferenceSchema,
-  rawCoordinationLedgerSchema,
-  scopedSourceChangeSchema,
-} from './initial-source-state-schemas.js';
+  initialSourceContinuationReceiptSchema,
+  initialSourceContinuationRequestSchema,
+} from './initial-source-receipt-schemas.js';
 import { correctiveExecutionSchema, type CorrectiveExecution } from './corrective-execution-contract.js';
 import { allowsSharedInvocationForConfiguredSlots, type SessionHandoffContext } from './session-handoff.js';
 import {
@@ -65,7 +60,6 @@ import {
 } from './mastra-session-bridge-contract.js';
 import {
   snapshotDeclaredSources,
-  parseScopedSourceSnapshot,
   type ScopedSourceChange,
   type ScopedSourceSnapshot,
 } from './scoped-source-snapshot.js';
@@ -816,120 +810,6 @@ function sameInitialContinuationValue(
 export function requireInitial(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error('initial source continuation: ' + message);
 }
-
-const scopedSourceSnapshotSchema = z.custom<ScopedSourceSnapshot>((candidate) => {
-  try {
-    parseScopedSourceSnapshot(candidate);
-
-    return true;
-  } catch {
-    return false;
-  }
-});
-
-const rawSessionBridgeRequestSchema = z.custom<SessionBridgeRequest>((candidate) => {
-  try {
-    const digest = canonicalJsonDigest(candidate);
-
-    return canonicalJsonDigest(parseSessionBridgeRequest(candidate)) === digest;
-  } catch {
-    return false;
-  }
-});
-
-const sessionBridgeSnapshotSchema = rawEnvelope(
-  z
-    .object({
-      run_id: z.string().min(1),
-      status: z.literal('suspended'),
-      step_id: z.literal('wave-0'),
-      requests: z.array(rawSessionBridgeRequestSchema).length(1),
-      observations: z.array(z.never()).length(0),
-    })
-    .strict(),
-  ['run_id', 'status', 'step_id', 'requests', 'observations'],
-);
-
-const rawWorkStateSchema = z.custom<WorkState>((candidate) => {
-  try {
-    canonicalJsonDigest(candidate);
-
-    return validateWorkState(candidate);
-  } catch {
-    return false;
-  }
-});
-
-const rawMastraSessionLedgerSchema = z.custom<MastraSessionLedgerState>((candidate) => {
-  try {
-    parseMastraSessionLedgerState(candidate);
-
-    return true;
-  } catch {
-    return false;
-  }
-});
-
-const initialSourceContinuationRequestSchema = rawEnvelope(
-  z
-    .object({
-      schema: z.literal('InitialSourceContinuationRequest/v1'),
-      identity: workIdentitySchema,
-      attempt: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-      nativeSessionHandle: z.string().min(1),
-      expectedWork: stateVersionSchema,
-      expectedLedger: stateVersionSchema,
-      expectedJournal: stateVersionSchema,
-      expectedMaintenanceGeneration: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-      configDigest: digestSchema,
-      priorRuntimeCodeDigest: digestSchema,
-      currentRuntimeCodeDigest: digestSchema,
-      currentSourceScope: scopedSourceSnapshotSchema,
-      authorizedSourceChanges: z.array(scopedSourceChangeSchema).min(1),
-      sourceAuthorizationReference: lifecycleArtifactReferenceSchema,
-      sourceAuthorizationSha256: digestSchema,
-      priorEngineSnapshot: sessionBridgeSnapshotSchema,
-      currentInitialRequest: rawSessionBridgeRequestSchema,
-    })
-    .strict()
-    .superRefine((request, context) => {
-      if (request.sourceAuthorizationSha256 !== request.sourceAuthorizationReference.sha256)
-        context.addIssue({ code: 'custom', message: 'source authorization checksum differs' });
-    }),
-  requestKeys,
-);
-
-const initialSourceContinuationReceiptSchema = rawEnvelope(
-  z
-    .object({
-      schema: z.literal('InitialSourceContinuationReceipt/v1'),
-      continuation_id: digestSchema,
-      request_digest: digestSchema,
-      request: initialSourceContinuationRequestSchema,
-      prior_work: rawWorkStateSchema,
-      prior_ledger: rawCoordinationLedgerSchema,
-      prior_journal: rawMastraSessionLedgerSchema,
-      prior_work_version: stateVersionSchema,
-      prior_ledger_version: stateVersionSchema,
-      prior_journal_version: stateVersionSchema,
-      successor_work: rawWorkStateSchema,
-      successor_ledger: rawCoordinationLedgerSchema,
-      successor_journal: rawMastraSessionLedgerSchema,
-      work_version: stateVersionSchema,
-      ledger_version: stateVersionSchema,
-      journal_version: stateVersionSchema,
-      rights_granted: z.literal(false),
-      accepted_result: z.literal(false),
-      runtime_acceptance: z.literal(false),
-      status: z.literal('initial_request_ready'),
-    })
-    .strict()
-    .superRefine((receipt, context) => {
-      if (receipt.request_digest !== canonicalJsonDigest(receipt.request))
-        context.addIssue({ code: 'custom', message: 'request digest differs from its raw request envelope' });
-    }),
-  receiptKeys,
-);
 
 export function isInitialSourceContinuationRequest<Candidate>(
   candidate: Candidate,
