@@ -459,14 +459,14 @@
       "count": 1
     }
   },
-  "src/config/project-configuration-rebind.ts": {
-    "import/no-cycle": {
+  "src/config/project-configuration-input-boundary.ts": {
+    "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },
   "src/config/project-configuration.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 7
+      "count": 6
     },
     "import/no-cycle": {
       "count": 1
@@ -521,7 +521,7 @@
       "count": 2
     },
     "import/no-cycle": {
-      "count": 3
+      "count": 2
     }
   },
   "src/config/safe-repository-access.ts": {
@@ -898,10 +898,10 @@
   },
   "src/orchestration/session-engine-snapshot.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 12
+      "count": 8
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 5
+      "count": 3
     }
   },
   "src/orchestration/session-handoff.ts": {
