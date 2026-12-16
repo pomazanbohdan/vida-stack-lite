@@ -47,7 +47,7 @@ import {
   sameReleaseFileImage,
   scratch,
 } from '../src/config/local-release-artifacts-boundary.ts';
-import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { isFunctionValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type ReleaseStatus =
   | 'awaiting_assurance'
@@ -147,6 +147,7 @@ type SqliteConnection = import('bun:sqlite').Database | import('node:sqlite').Da
 
 export const releaseIdPattern = /^[a-z0-9][a-z0-9-]{0,95}$/;
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
 export function parseReleaseFileIdentity(value: unknown): SourceIdentity {
   requireRelease(isUnknownArray(value) && value.length === 5, 'release file identity invalid');
 
@@ -159,6 +160,7 @@ export function parseReleaseFileIdentity(value: unknown): SourceIdentity {
   ];
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
 export function parseReleaseSourceObservation(value: unknown): SourceObservation {
   requireRelease(isRecord(value), 'release Source observation invalid');
   const observedPath = releaseRelative(value.path);
@@ -189,6 +191,7 @@ export function releaseJournalFile(root: string, operation: string): string {
   return releasePath(root, '.agent/work/agent-local-release/' + operation + '/release.json', true);
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
 export function parseReleaseState(value: unknown): ReleaseState {
   requireRelease(isReleaseState(value), 'current state invalid');
 
@@ -279,6 +282,7 @@ export function releaseState(file: string): ReleaseState {
   return decodeReleaseStateBytes(readReleaseFileBytes(file, 8 * 1024 * 1024, () => lstatSync(file)));
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- blocked by retained ReleaseState index cascade; read-only producers pass ReleaseState-shaped records (tooling/agent/release-local.ts, release-ci-evidence.ts).
 export function saveReleaseState(file: string, value: unknown): void {
   if (
     path.basename(file) === 'release.json' &&
@@ -330,13 +334,14 @@ function sqlite(file: string, timeout: number): SqliteConnection {
 }
 
 function isBunSqliteModule(value: unknown): value is typeof import('bun:sqlite') {
-  return isRecord(value) && typeof value.Database === 'function';
+  return isRecord(value) && isFunctionValue(value.Database);
 }
 
 function isNodeSqliteModule(value: unknown): value is typeof import('node:sqlite') {
-  return isRecord(value) && typeof value.DatabaseSync === 'function';
+  return isRecord(value) && isFunctionValue(value.DatabaseSync);
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch-boundary predicate; read-only producers pass arbitrary caught values (null/string/Error/record union), so no named type fits.
 export function isSqliteBusy(error: unknown): boolean {
   return (
     error !== null &&
@@ -390,10 +395,7 @@ function assertPreparationSettled(root: string): void {
 
 function isThenable(value: unknown): value is PromiseLike<unknown> {
   return (
-    value !== null &&
-    (isObjectValue(value) || typeof value === 'function') &&
-    'then' in value &&
-    typeof value.then === 'function'
+    value !== null && (isObjectValue(value) || isFunctionValue(value)) && 'then' in value && isFunctionValue(value.then)
   );
 }
 
@@ -466,6 +468,7 @@ function isArchiveMetadata(value: unknown): value is [ArchiveMetadataEntry] {
   return entry.files.every((file) => isRecord(file) && 'path' in file);
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- file-private guard; read-only producer passes ReleaseState.pack_metadata (index-signature unknown), so callers cannot pre-parse.
 export function packedDistribution(metadata: unknown): 'native' | 'npm' {
   requireRelease(isPackedMetadata(metadata), 'exact metadata missing');
   const paths = metadata[0].files.map((file) => releaseRelative(file.path));
@@ -474,6 +477,7 @@ export function packedDistribution(metadata: unknown): 'native' | 'npm' {
   return paths.some((file) => file.startsWith('dist/standalone/')) ? 'native' : 'npm';
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- file-private guard; producers pass readSelectedTarball passthrough and parseReleasePackMetadata [ReleasePackEntry].
 export function assertReleaseArchiveIntegrity(metadata: unknown, bytes: Uint8Array): void {
   requireRelease(isArchiveMetadata(metadata), 'exact one archive required');
   requireRelease(
@@ -483,6 +487,7 @@ export function assertReleaseArchiveIntegrity(metadata: unknown, bytes: Uint8Arr
 }
 
 export function readSelectedTarball(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- file-private guard; producers include selectedTarball passthrough and native [PackEntry] lacking name/version/integrity.
   metadata: unknown,
   folder: string,
   version: string,
@@ -512,6 +517,7 @@ export function readSelectedTarball(
   return { path: file, bytes };
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- passthrough to readSelectedTarball; read-only producers pass native [PackEntry] lacking name/version/integrity.
 export function selectedTarball(metadata: unknown, folder: string, version: string): string {
   return readSelectedTarball(metadata, folder, version).path;
 }
@@ -1604,7 +1610,7 @@ function qualificationClaimAsset(assets: unknown[], file: string, bytes: number,
 
 function qualificationJobStep(job: Record<string, CanonicalJsonValue>, name: string): boolean {
   if (!isUnknownArray(job.steps) || !isStringValue(job.started_at) || !isStringValue(job.completed_at)) return false;
-  const matches = job.steps.filter((step: unknown) => isRecord(step) && step.name === name);
+  const matches = job.steps.filter((step) => isRecord(step) && step.name === name);
 
   if (matches.length !== 1 || !isRecord(matches[0])) return false;
   const step = matches[0];
@@ -1650,8 +1656,8 @@ function qualificationPublisherOrder(
   artifact: Record<string, CanonicalJsonValue>,
 ): boolean {
   if (!isUnknownArray(job.steps) || !isStringValue(artifact.created_at)) return false;
-  const publish = job.steps.find((step: unknown) => isRecord(step) && step.name === 'publish-release');
-  const upload = job.steps.find((step: unknown) => isRecord(step) && step.name === 'upload-publication-receipt');
+  const publish = job.steps.find((step) => isRecord(step) && step.name === 'publish-release');
+  const upload = job.steps.find((step) => isRecord(step) && step.name === 'upload-publication-receipt');
 
   if (
     !isRecord(publish) ||
