@@ -1359,6 +1359,7 @@ function forwardPolicyAuthority(
  * @param {string} generationRoot
  * @param {boolean} [skipInstalledBundle]
  * @param {Set<string>} [seen]
+ * @returns {Record<string, CanonicalJsonValue> | null}
  */
 export function forwardUpdateAuthority(
   projectRoot: string,
@@ -1367,7 +1368,7 @@ export function forwardUpdateAuthority(
   generationRoot: string,
   skipInstalledBundle: boolean = false,
   seen: Set<string> = new Set(),
-): Record<string, unknown> | null {
+): Record<string, CanonicalJsonValue> | null {
   if (seen.has(selector.generation) || seen.size >= 8)
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward parent chain cycles or exceeds bound.');
   seen.add(selector.generation);
@@ -1691,7 +1692,8 @@ export function forwardUpdateAuthority(
 
   if (skipInstalledBundle || plan.preserved_mutable_outputs.length === 0) return null;
 
-  return boundaryRequireSelectorRecord(plan.preserved_mutable_outputs[0], fail);
+  // SAFETY: plan comes from readControllerRecord, whose canonical encoding is asserted byte-for-byte, and preserved_mutable_outputs[0] was validated above by exactStringFields into exactly six string keys; requireSelectorRecord's isRecord gate cannot narrow to canonical, so assert at this single producer bridge.
+  return boundaryRequireSelectorRecord(plan.preserved_mutable_outputs[0], fail) as Record<string, CanonicalJsonValue>;
 }
 
 /** @param {string} projectRoot @returns {ActiveSelectorState | null} */
@@ -1705,7 +1707,7 @@ type ActiveSelectorState = {
   activationDecisionSha256?: string | undefined;
   repaired: boolean;
   forward: boolean;
-  currentMutableOutput: Record<string, unknown> | null;
+  currentMutableOutput: Record<string, CanonicalJsonValue> | null;
 };
 
 /**
@@ -1714,7 +1716,7 @@ type ActiveSelectorState = {
  * @param {string} selectorSha
  * @param {boolean} repaired
  * @param {boolean} forward
- * @param {Record<string, unknown> | null} currentMutableOutput
+ * @param {Record<string, CanonicalJsonValue> | null} currentMutableOutput
  * @returns {ActiveSelectorState}
  */
 function buildActiveSelectorState(
@@ -1723,7 +1725,7 @@ function buildActiveSelectorState(
   selectorSha: string,
   repaired: boolean,
   forward: boolean,
-  currentMutableOutput: Record<string, unknown> | null,
+  currentMutableOutput: Record<string, CanonicalJsonValue> | null,
 ): ActiveSelectorState {
   const state = {
     generationRoot,
@@ -1801,8 +1803,8 @@ function activeSelector(projectRoot: string): ActiveSelectorState | null {
   checkedDirectory(generationRoot);
   const forward = pathExists(path.join(generationRoot, 'forward-intent.v1.json'));
   const repaired = pathExists(path.join(generationRoot, 'repair-plan.v1.json'));
-  /** @type {Record<string, unknown> | null} */
-  let currentMutableOutput: Record<string, unknown> | null = null;
+  /** @type {Record<string, CanonicalJsonValue> | null} */
+  let currentMutableOutput: Record<string, CanonicalJsonValue> | null = null;
   const payloadManifestSha256 = selector.payload_manifest_sha256;
   const activationDecisionSha256 = selector.activation_decision_sha256;
 
