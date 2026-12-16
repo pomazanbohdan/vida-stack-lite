@@ -1162,7 +1162,8 @@ function verifyForwardDocumentationReceipt(
   plan: ForwardUpdatePlan,
   readJournal: () => string,
 ): void {
-  const journal = parseForwardJournal(readJournal());
+  // SAFETY: parseForwardJournal JSON.parses each line behind an isRecord gate (canonical encoding); events are digest-bound downstream against plan/authority digests, and the producer's isRecord gate cannot narrow to canonical, so assert at this single producer bridge.
+  const journal = parseForwardJournal(readJournal()) as Record<string, CanonicalJsonValue>[];
   const proof = journal.filter((event) => event.phase === 'documentation_closeout_verified');
   const proofEvent = proof.length === 1 ? proof[0] : undefined;
 
@@ -1170,18 +1171,18 @@ function verifyForwardDocumentationReceipt(
     throw Error('leaf forward journal/receipt differs');
 }
 
-/** @param {Record<string, unknown> | undefined} event @param {ReturnType<typeof readCurrentForwardDocumentationAuthority>} authority @param {ForwardUpdatePlan} plan @returns {boolean} */
+/** @param {Record<string, CanonicalJsonValue> | undefined} event @param {ReturnType<typeof readCurrentForwardDocumentationAuthority>} authority @param {ForwardUpdatePlan} plan @returns {boolean} */
 function isForwardDocumentationReceiptBound(
-  event: Record<string, unknown> | undefined,
+  event: Record<string, CanonicalJsonValue> | undefined,
   authority: ReturnType<typeof readCurrentForwardDocumentationAuthority>,
   plan: ForwardUpdatePlan,
 ): boolean {
   return isForwardDocumentationEventBound(event, authority, plan) && isForwardDocumentationRecordBound(authority, plan);
 }
 
-/** @param {Record<string, unknown> | undefined} event @param {ReturnType<typeof readCurrentForwardDocumentationAuthority>} authority @param {ForwardUpdatePlan} plan @returns {boolean} */
+/** @param {Record<string, CanonicalJsonValue> | undefined} event @param {ReturnType<typeof readCurrentForwardDocumentationAuthority>} authority @param {ForwardUpdatePlan} plan @returns {boolean} */
 function isForwardDocumentationEventBound(
-  event: Record<string, unknown> | undefined,
+  event: Record<string, CanonicalJsonValue> | undefined,
   authority: ReturnType<typeof readCurrentForwardDocumentationAuthority>,
   plan: ForwardUpdatePlan,
 ): boolean {
