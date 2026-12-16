@@ -6959,7 +6959,12 @@ export class HostStateStore {
       if (mode === 'baseline') {
         if (prior) {
           const parsedPlan: unknown = JSON.parse(prior.payload);
-          const plan: Record<string, unknown> = isPlainRecord(parsedPlan) ? parsedPlan : {};
+
+          // SAFETY: stored-plan payloads are JSON.parse output, canonical by construction (JSON-representable values only - no bigint, undefined members, class instances or symbols), and the immediately following assertConsumerMigrationBaselineRetry digest-binds the bytes (sha256(prior.payload) === prior.digest) before trusting the plan; isPlainRecord's gate cannot narrow to canonical and the {} fallback is trivially canonical, so assert at this single producer bridge - its Readonly<Record<string, unknown>> consumer accepts the narrowed type.
+          const plan: Record<string, CanonicalJsonValue> = (isPlainRecord(parsedPlan) ? parsedPlan : {}) as Record<
+            string,
+            CanonicalJsonValue
+          >;
 
           assertConsumerMigrationBaselineRetry(prior, plan, receipt.fence.binding, tables, readRows, admissions);
           const result = files();
