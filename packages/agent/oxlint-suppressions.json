@@ -445,6 +445,11 @@
       "count": 1
     }
   },
+  "src/config/project-configuration-compose-boundary.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    }
+  },
   "src/config/project-configuration-input-boundary.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -452,10 +457,7 @@
   },
   "src/config/project-configuration.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 6
-    },
-    "import/no-cycle": {
-      "count": 1
+      "count": 3
     }
   },
   "src/config/project-context.ts": {
@@ -505,9 +507,6 @@
   "src/config/runtime-config.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 2
-    },
-    "import/no-cycle": {
-      "count": 1
     }
   },
   "src/config/runtime-initialization-receipt-validation.ts": {
