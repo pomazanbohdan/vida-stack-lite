@@ -1401,9 +1401,6 @@
     }
   },
   "tests/fs-safe-attestation.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 4
     },
