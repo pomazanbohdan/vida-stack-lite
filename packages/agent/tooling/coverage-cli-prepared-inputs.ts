@@ -12,30 +12,33 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
-import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { isFunctionValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
 const digest = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
-function isOpenFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => number {
-  return typeof value === 'function';
+function isOpenFunction(value: unknown): value is (...args: unknown[]) => number {
+  return isFunctionValue(value);
 }
 
-function isReadFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => number {
-  return typeof value === 'function';
+function isReadFunction(value: unknown): value is (...args: unknown[]) => number {
+  return isFunctionValue(value);
 }
 
-function isCloseFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => void {
-  return typeof value === 'function';
+function isCloseFunction(value: unknown): value is (...args: unknown[]) => void {
+  return isFunctionValue(value);
 }
 
-function isReadFileFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => string | Buffer {
-  return typeof value === 'function';
+function isReadFileFunction(value: unknown): value is (...args: unknown[]) => string | Buffer {
+  return isFunctionValue(value);
 }
+
+/** Prepared-input target metadata consumed by the seed loop; the launch boundary typed these as string paths and roles, and the loop re-validates them at runtime. */
+type PreparedInputTarget = { path: string; role: string };
 
 export function createPreparedReadCapture(
   rootPath: string,
   intakePath: string | undefined,
-  seed: readonly Record<string, unknown>[] = [],
+  seed: readonly PreparedInputTarget[] = [],
   reserve?: (operations: number, bytes: number) => boolean,
   requiredRoles: readonly string[] = [],
   allowedRoles: readonly string[] = requiredRoles,
@@ -61,11 +64,55 @@ export function createPreparedReadCapture(
     payload_ids: string[];
   };
 
+  /** Stream-completion provenance record produced by the three completion sites and returned through finish(). */
+  type PreparedCompletionRecord = {
+    id: string;
+    fd: number;
+    role: string;
+    read_method: Stream['read_method'];
+    path: string;
+    identity: Record<string, string>;
+    bytes: number;
+    sha256: string;
+    payload_ids: string[];
+    complete: true;
+  };
+
+  /** Operation provenance record produced by the three read sites; buffer_offset, requested_count and requested_position are raw caller arguments forwarded from the read-call boundary and shape-checked before insertion. */
+  type PreparedOperationRecord = {
+    sequence: number;
+    stream_id: string;
+    fd: number;
+    path: string;
+    role: string;
+    read_method: Stream['read_method'];
+    file_position: number;
+    requested_position: unknown;
+    buffer_offset: unknown;
+    requested_count: unknown;
+    bytes_read: number;
+    eof: boolean;
+    payload_id: string | null;
+    complete_result?: true;
+  };
+
+  /** Unread-open record produced by the close and finish sites. */
+  type PreparedUnreadOpenRecord = {
+    id: string;
+    fd: number;
+    role: string;
+    path: string;
+    closed: boolean;
+  };
+
+  /** Payload measurement passed to charge() for shared-bound accounting; the raw bytes never reach the measurement. */
+  type PreparedPayloadMeasurement = { id: string; path: string; sha256: string; bytes: string };
+
   const streams = new Map<number, Stream>();
   const boundedReads = new Set<number>();
-  const completed: Array<Record<string, unknown>> = [];
-  const operations: Array<Record<string, unknown>> = [];
-  const unreadOpens: Array<Record<string, unknown>> = [];
+  const completed: PreparedCompletionRecord[] = [];
+  const operations: PreparedOperationRecord[] = [];
+  const unreadOpens: PreparedUnreadOpenRecord[] = [];
   const payloads = new Map<string, { id: string; path: string; sha256: string; bytes: string; raw: Buffer }>();
   const issues: string[] = [];
   let payloadBytes = 0;
@@ -116,7 +163,10 @@ export function createPreparedReadCapture(
   if (!path.isAbsolute(rootPath) || (intakePath !== undefined && !path.isAbsolute(intakePath)))
     throw new Error('Prepared observer requires its validated absolute root and any explicit intake.');
 
-  const charge = (value: unknown, operations = 0) => {
+  const charge = (
+    value: PreparedPayloadMeasurement | PreparedCompletionRecord | PreparedOperationRecord,
+    operations = 0,
+  ) => {
     if (reserve && !reserve(operations, Buffer.byteLength(JSON.stringify(value))))
       throw new Error('Shared CLI consumption bound exceeded.');
   };
@@ -184,7 +234,7 @@ export function createPreparedReadCapture(
     derived.add(key);
   };
 
-  const isRootBoundDescriptorPath = (requestedPath: string, canonical: string, flags: unknown) => {
+  const isRootBoundDescriptorPath = (requestedPath: string, canonical: string, flags: number | undefined) => {
     const match = /^\/proc\/self\/fd\/([1-9]\d*)\/([^/]+)$/u.exec(requestedPath);
 
     if (
@@ -206,7 +256,7 @@ export function createPreparedReadCapture(
     }
   };
 
-  const observeOpenedFile = (requestedPath: string, fd: number, flags?: unknown) => {
+  const observeOpenedFile = (requestedPath: string, fd: number, flags?: number) => {
     const absolute = path.resolve(requestedPath);
     const requestedRole = targets.get(absolute);
     let canonical: string;
@@ -253,17 +303,19 @@ export function createPreparedReadCapture(
     }
   };
 
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- patched native fs boundary: `this` is the caller-bound receiver, forwarded verbatim to the captured native open function; opaque at this boundary.
   const wrappedOpen = function (this: unknown, ...call: unknown[]): number {
     const applied: unknown = openCall.call(this, ...call);
 
     if (!isNumberValue(applied)) throw new Error('Prepared native open did not return a descriptor.');
     const fd = applied;
 
-    if (isStringValue(call[0])) observeOpenedFile(call[0], fd, call[1]);
+    if (isStringValue(call[0])) observeOpenedFile(call[0], fd, isNumberValue(call[1]) ? call[1] : undefined);
 
     return fd;
   };
 
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- patched native fs boundary: `this` is the caller-bound receiver, forwarded verbatim to the captured native read function; opaque at this boundary.
   const wrappedRead = function (this: unknown, ...call: unknown[]): number {
     const stream = streams.get(Number(call[0]));
     let count: number;
@@ -339,7 +391,7 @@ export function createPreparedReadCapture(
         const bytes = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks);
         const hash = chunks.length === 1 ? payloads.get(stream.payload_ids[0]!)!.sha256 : digest(bytes);
 
-        const completion = {
+        const completion: PreparedCompletionRecord = {
           id: stream.id,
           fd: stream.fd,
           role: stream.role,
@@ -383,6 +435,7 @@ export function createPreparedReadCapture(
     return count;
   };
 
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- patched native fs boundary: `this` is the caller-bound receiver, forwarded verbatim to the captured native close function; opaque at this boundary.
   const wrappedClose = function (this: unknown, ...call: unknown[]): void {
     const stream = streams.get(Number(call[0]));
 
@@ -395,6 +448,7 @@ export function createPreparedReadCapture(
     streams.delete(Number(call[0]));
   };
 
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- readFileSync options boundary parser: value is the raw options argument forwarded by the patched readFileSync; this function is the parser that establishes its contract before use.
   const readFileOptions = (value: unknown): ReadFileOptionsResult => {
     if (value === undefined) return { supported: true };
 
@@ -493,7 +547,7 @@ export function createPreparedReadCapture(
         stream.eof = true;
         stream.payload_ids.push(retained.id);
 
-        const completion = {
+        const completion: PreparedCompletionRecord = {
           id: stream.id,
           fd: stream.fd,
           role: stream.role,
@@ -509,7 +563,7 @@ export function createPreparedReadCapture(
         charge(completion);
         completed.push(completion);
 
-        const operation = {
+        const operation: PreparedOperationRecord = {
           sequence: operations.length + 1,
           stream_id: stream.id,
           fd: stream.fd,
@@ -539,6 +593,7 @@ export function createPreparedReadCapture(
       }
     };
 
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- patched native fs boundary: `this` is the caller-bound receiver, forwarded verbatim to the captured native readFileSync function; opaque at this boundary.
   const wrappedReadFile = function (this: unknown, ...call: unknown[]): string | Buffer {
     let file = '';
     let role: string | undefined;
@@ -681,7 +736,7 @@ export function createPreparedReadCapture(
       capturedStream.eof = true;
       capturedStream.payload_ids.push(payload.id);
 
-      const completion = {
+      const completion: PreparedCompletionRecord = {
         id: capturedStream.id,
         fd: capturedStream.fd,
         role: capturedStream.role,
@@ -698,7 +753,7 @@ export function createPreparedReadCapture(
       completed.push(completion);
       derive(capturedStream.role, bytes, payload.sha256);
 
-      const operation = {
+      const operation: PreparedOperationRecord = {
         sequence: operations.length + 1,
         stream_id: capturedStream.id,
         fd: capturedStream.fd,
