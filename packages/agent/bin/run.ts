@@ -5208,8 +5208,10 @@ async function releaseTerminalOwner(args: string[]) {
           canonicalHostRoot: root,
           paths: work.lifecycle.scope.fingerprint_paths,
         });
+
         const { compareScopedSourceSnapshots } =
           await import('../src/orchestration/scoped-source-snapshot-comparison.ts');
+
         sourceEvidence = {
           historicalSourceDigest: historical.digest,
           currentSourceDigest: verifiedCurrentSource.digest,
@@ -10317,6 +10319,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           if (issued?.host_reservation) {
             if (observation.host_attempt_id !== issued.host_reservation.receipt.attempt.attempt_id)
               fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native host attempt differs.');
+
             const { compareScopedSourceSnapshots } =
               await import('../src/orchestration/scoped-source-snapshot-comparison.ts');
 
