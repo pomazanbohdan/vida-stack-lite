@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-16 errors=2612",
+  "generatedFrom": "oxlint json 2026-12-16 errors=2606",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -1298,15 +1298,6 @@
     "tests/edictum-workflow-completeness.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 2
     },
-    "tests/envelopes-boundary.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
-    },
-    "tests/envelopes-boundary.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 1
-    },
-    "tests/envelopes-boundary.test.ts|anti-slop(no-runtime-typeof)|b9019ea3d02e": {
-      "count": 2
-    },
     "tests/envelopes-boundary.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 3
     },
@@ -1899,12 +1890,6 @@
       "count": 1
     },
     "tests/run-entrypoint.test.ts|anti-slop(no-known-value-widening)|e6708660d2a5": {
-      "count": 1
-    },
-    "tests/run-entrypoint.test.ts|anti-slop(no-runtime-typeof)|1d7820d64932": {
-      "count": 1
-    },
-    "tests/run-entrypoint.test.ts|anti-slop(no-runtime-typeof)|6af9e2d9ca7f": {
       "count": 1
     },
     "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
