@@ -19,22 +19,30 @@ import { type SessionBridgeSnapshot } from './mastra-session-bridge.js';
 import { compareScopedSourceSnapshots } from './scoped-source-snapshot-comparison.js';
 import { type ScopedSourceSnapshot } from './scoped-source-snapshot.js';
 import { sessionActionsForWave } from './session-handoff.js';
+import { isInitialSourceContinuationRequest } from './mastra-session-ledger.js';
+// Receipt validation leaf (B-E20bz58 SCC segment 8a-3b): the receipt validator,
+// serializer, bound and comparable-value helpers moved verbatim to
+// initial-source-receipt-validation.ts; this module keeps its validator call
+// sites and re-exports the moved surface from the leaf below so its downstream
+// importers are untouched.
 import {
   isInitialSourceContinuationReceipt,
-  isInitialSourceContinuationRequest,
   receiptByteLimit,
   requireInitial,
   serializeInitialSourceContinuationReceipt,
   validateInitialSourceContinuationReceipt,
   type InitialSourceContinuationReceipt,
   type InitialSourceContinuationRequest,
-} from './mastra-session-ledger.js';
+} from './initial-source-receipt-validation.js';
 import { hashPattern as digestPattern } from './host-state-error.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
 
-export { validateInitialSourceContinuationReceipt } from './mastra-session-ledger.js';
+export { validateInitialSourceContinuationReceipt } from './initial-source-receipt-validation.js';
 
-export type { InitialSourceContinuationReceipt, InitialSourceContinuationRequest } from './mastra-session-ledger.js';
+export type {
+  InitialSourceContinuationReceipt,
+  InitialSourceContinuationRequest,
+} from './initial-source-receipt-validation.js';
 
 export function initialSourceContinuationRecord(receipt: InitialSourceContinuationReceipt) {
   const payload = serializeInitialSourceContinuationReceipt(receipt);

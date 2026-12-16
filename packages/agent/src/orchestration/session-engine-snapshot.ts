@@ -44,7 +44,7 @@ import { effectiveConfiguredFrontier, type FailedPrewriterRecoveryReceipt } from
 import {
   validateInitialSourceContinuationReceipt,
   type InitialSourceContinuationReceipt,
-} from './mastra-session-ledger.js';
+} from './initial-source-receipt-validation.js';
 import type { InitialSourceFrontierCodeRebindReceipt } from './initial-source-frontier-code-rebind.js';
 import { validateInitialSourceContinuationLineage } from './admitted-development-packet.js';
 import {
