@@ -1,4 +1,4 @@
-import { assertCanonicalJsonValue, canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
+import { assertCanonicalJsonValue, canonicalJsonDigest } from '../contracts/public-ingress.js';
 import {
   type ObservedActivationUseWritePlan,
   type ObservedResearchRecordPlan,
@@ -16,7 +16,12 @@ import {
 } from './mastra-session-bridge-contract.js';
 import { parseScopedSourceSnapshot, type ScopedSourceSnapshot } from './scoped-source-snapshot.js';
 import { parseWorkflowSessionReservationData } from './workflow-session-reservation-contract.js';
-import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
+import {
+  deepFreezeClone,
+  exactKeys,
+  parseJsonString,
+  parsePositiveSafeInteger,
+} from './mastra-session-ledger-codec-primitives.js';
 
 const stateRequiredKeys = [
   'schema',
@@ -31,32 +36,6 @@ const stateRequiredKeys = [
 
 const stateOptionalKeys = ['corrective_execution', 'source_scope', 'research_wave_exposure'] as const;
 const itemOptionalKeys = ['host_reservation', 'research_activation', 'research_normalization'] as const;
-
-function exactKeys(
-  value: unknown,
-  required: readonly string[],
-  optional: readonly string[] = [],
-): value is Record<string, unknown> {
-  if (!isPlainRecord(value)) return false;
-
-  for (const key of required) if (!Object.hasOwn(value, key)) return false;
-
-  for (const key of Object.keys(value)) if (!required.includes(key) && !optional.includes(key)) return false;
-
-  return true;
-}
-
-function parseJsonString(value: unknown, label: string): string {
-  if (!isStringValue(value)) throw new Error(`${label} is invalid`);
-
-  return value;
-}
-
-function parsePositiveSafeInteger(value: unknown, label: string): number {
-  if (!isNumberValue(value) || !Number.isSafeInteger(value) || value < 1) throw new Error(`${label} is invalid`);
-
-  return value;
-}
 
 function parseStepId(value: unknown): string | null {
   if (value === null) return null;
@@ -170,29 +149,6 @@ function parseStateFields(value: Record<string, unknown>): MastraSessionLedgerSt
     Object.assign(result, { research_wave_exposure: parseExposure(value.research_wave_exposure) });
 
   return result;
-}
-
-function deepFreezeClone<T>(value: T): T {
-  if (Array.isArray(value)) {
-    const target: unknown[] = [];
-    const clone = Object.assign(target, value);
-
-    for (let index = 0; index < target.length; index += 1) target[index] = deepFreezeClone(target[index]);
-    Object.freeze(clone);
-
-    return clone;
-  }
-
-  if (!isPlainRecord(value)) return value;
-  const target: Record<string, unknown> = {};
-
-  Object.setPrototypeOf(target, null);
-  const clone = Object.assign(target, value);
-
-  for (const key of Object.keys(value)) target[key] = deepFreezeClone(value[key]);
-  Object.freeze(clone);
-
-  return clone;
 }
 
 /** Parse a persisted Mastra journal as immutable data. This grants no Host rights. */
