@@ -155,18 +155,17 @@ import {
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 function requireTypedFunction<T>(value: unknown, label: string): asserts value is T {
-  if (typeof value !== 'function') throw Error(label);
+  if (!isFunctionValue(value)) throw Error(label);
 }
 
 type UnknownCallable = (this: unknown, ...args: unknown[]) => void;
 
 function isUnknownCallable(value: unknown): value is UnknownCallable {
-  return typeof value === 'function';
+  return isFunctionValue(value);
 }
 
 function proxyForwardedValue(target: unknown, key: PropertyKey, receiver: unknown): unknown {
-  let current: object | null =
-    (isObjectValue(target) && target !== null) || typeof target === 'function' ? target : null;
+  let current: object | null = (isObjectValue(target) && target !== null) || isFunctionValue(target) ? target : null;
 
   while (current !== null) {
     const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(current, key);
@@ -185,7 +184,7 @@ function proxyForwardedValue(target: unknown, key: PropertyKey, receiver: unknow
 
     const prototype: unknown = Object.getPrototypeOf(current);
 
-    current = prototype !== null && (isObjectValue(prototype) || typeof prototype === 'function') ? prototype : null;
+    current = prototype !== null && (isObjectValue(prototype) || isFunctionValue(prototype)) ? prototype : null;
   }
 
   return undefined;
@@ -209,12 +208,7 @@ function isBoundedSpawnResult(value: unknown): value is ReturnType<typeof bounde
 function isDatabaseStatementFor<RowType, ParamsType extends SQLQueryBindings | SQLQueryBindings[]>(
   value: unknown,
 ): value is Statement<RowType, ParamsType extends unknown[] ? ParamsType : [ParamsType]> {
-  return (
-    isRecord(value) &&
-    typeof value.get === 'function' &&
-    typeof value.run === 'function' &&
-    typeof value.all === 'function'
-  );
+  return isRecord(value) && isFunctionValue(value.get) && isFunctionValue(value.run) && isFunctionValue(value.all);
 }
 
 function isSpawnSyncObserver(value: unknown): value is typeof spawnSync & {
@@ -223,7 +217,7 @@ function isSpawnSyncObserver(value: unknown): value is typeof spawnSync & {
   preparedProcessGroupState?: () => 'gone' | 'present' | 'unknown' | undefined;
   preparedNativeResult?: () => ReturnType<typeof boundedSpawnSync> | undefined;
 } {
-  return typeof value === 'function';
+  return isFunctionValue(value);
 }
 
 function isInspectLocalSessionModule(
@@ -233,7 +227,7 @@ function isInspectLocalSessionModule(
     isObjectValue(value) &&
     value !== null &&
     'inspectLocalSession' in value &&
-    typeof value.inspectLocalSession === 'function'
+    isFunctionValue(value.inspectLocalSession)
   );
 }
 
@@ -242,7 +236,7 @@ function isReconcileArtifactsModule(value: unknown): value is typeof import('../
     isObjectValue(value) &&
     value !== null &&
     'runReconcileArtifacts' in value &&
-    typeof value.runReconcileArtifacts === 'function'
+    isFunctionValue(value.runReconcileArtifacts)
   );
 }
 
@@ -1502,7 +1496,7 @@ import {
   runSourcePrewriterPublicActions,
 } from './helpers/public-prewriter-fixture.ts';
 import { applyDeliveredWorkContinuationPlan } from '../bin/runtime-code-rebind.ts';
-import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { isFunctionValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -3800,11 +3794,11 @@ function invoke(
   const observer = spawnSyncValue;
 
   const arm = options.coverageRole === 'run-issue-wave' ? observer.armIssue : observer.armPrepared;
-  const observingPrepared = options.coverageRole !== undefined && typeof arm === 'function';
+  const observingPrepared = options.coverageRole !== undefined && isFunctionValue(arm);
 
   const nativeSpawn = observingPrepared
     ? (...call: Parameters<typeof spawnSync>) => {
-        if (typeof arm !== 'function') throw new Error('Prepared CLI coverage observer is unavailable.');
+        if (!isFunctionValue(arm)) throw new Error('Prepared CLI coverage observer is unavailable.');
         arm();
 
         return spawnSync(...call);
