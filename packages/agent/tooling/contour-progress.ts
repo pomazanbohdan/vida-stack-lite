@@ -475,8 +475,8 @@ function expandContourSnapshot(value: unknown): unknown {
   return compactSnapshotReaders.get(value.schema)?.(value) ?? value;
 }
 
-// KEEP (unknown parameter): exported as contourRecord; contour-progress-cli.ts measurementRows passes its
-// own unknown parameter and contourAttempts passes the unparsed boundary value. The isRecord guard is the
+// KEEP (unknown parameter): exported as contourRecord; contourAttempts passes the unparsed boundary
+// value (contour-progress-cli.ts measurementRows now passes CanonicalJsonValue). The isRecord guard is the
 // parser itself; the return narrows to the canonical producer contract.
 function object(value: unknown): Record<string, CanonicalJsonValue> {
   if (!isRecord(value)) throw new Error('Contour report requires an object.');
