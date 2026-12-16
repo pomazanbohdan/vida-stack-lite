@@ -28,7 +28,7 @@ import type { MigrationRebindVerifier, WorkflowAttemptReceipt } from '../src/hos
 import type { EvaluationResult } from '../src/governance/operation-policy.ts';
 import type { ApprovalConsumer, AttemptFixture } from './helpers/configured-workflow-unit-host.ts';
 import type { z } from 'zod';
-import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
+import { isFunctionValue, isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 type WorkflowWorkItem = z.infer<typeof workflowWorkItemSchema>;
 
@@ -122,7 +122,7 @@ function correctiveFailure(stage: 'validator' | 'tester' = 'validator') {
 }
 
 function isUnknownFunction(value: unknown): value is (...args: unknown[]) => void {
-  return typeof value === 'function';
+  return isFunctionValue(value);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -187,7 +187,9 @@ async function dispatchMastraWithUnknownExecution(execution: unknown): Promise<u
   const dispatch: unknown = readRecordField(graph, 'dispatch');
 
   if (!isUnknownFunction(dispatch)) throw new Error('configured graph has no dispatch function');
-  const result: unknown = await dispatch.call(graph, workItem.id);
+  const dispatched: unknown = dispatch.call(graph, workItem.id);
+
+  const result: unknown = await dispatched;
 
   return result;
 }

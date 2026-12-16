@@ -736,7 +736,7 @@ test('configured continuation rejects missing, changed and mismatched beforeimag
   if (!isUnknownFunction(readSnapshot)) throw new Error('Configured continuation snapshot reader is unavailable');
 
   expect(() => {
-    void readSnapshot.call(undefined, value.binding, null);
+    readSnapshot.call(undefined, value.binding, null);
   }).toThrow();
   expect(() =>
     readConfiguredContinuationSessionEngineSnapshot(value.binding, {
