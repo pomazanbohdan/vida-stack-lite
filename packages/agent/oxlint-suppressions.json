@@ -659,7 +659,7 @@
       "count": 2
     },
     "anti-slop/no-runtime-typeof": {
-      "count": 13
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 59
