@@ -828,13 +828,10 @@
   },
   "src/orchestration/mastra-session-ledger.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 10
+      "count": 8
     },
     "anti-slop/no-unknown-returns": {
       "count": 7
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 3
     }
   },
   "src/orchestration/observed-evidence-references.ts": {
