@@ -2115,10 +2115,56 @@ function assertCompletenessReadiness(
     fail('research readiness is not supported by completeness', 'GAP-RESEARCH-READINESS-001');
 }
 
+// the pre-parse gates own the record shape and the strict key set exactly as legacy runs them; the strict schema
+// keeps the own-field material exact -- the status enum and the four bounded question/gap array shapes, each item
+// matching the strings gate's trim, newline, length and sensitive-material rules; the strings gate re-invokes
+// verbatim inside the question-coverage delegate for the uniqueness rule and its distinct duplicates message, and
+// the accounting, external subtree, unresolved signal and readiness gate stay imperative at identical positions
+const completenessQuestionSchema = z
+  .string()
+  .max(4096)
+  .refine((value) => value.trim().length > 0 && !/[\r\n]/u.test(value) && !sensitiveMaterial(value));
+
+const completenessGapSchema = z
+  .string()
+  .max(512)
+  .refine((value) => value.trim().length > 0 && !/[\r\n]/u.test(value) && !sensitiveMaterial(value));
+
+const completenessSchema = z.strictObject({
+  status: z.enum(COMPLETENESS_STATUSES),
+  required_questions: z.array(completenessQuestionSchema).max(64),
+  answered_questions: z.array(completenessQuestionSchema).max(64),
+  missing_questions: z.array(completenessQuestionSchema).max(64),
+  material_gaps: z.array(completenessGapSchema).max(64),
+  external_validation: z.unknown().optional(),
+});
+
 function validateCompleteness(record: JsonRecord): void {
   const completeness = asRecord(record.completeness, 'completeness');
   exactKeys(completeness, COMPLETENESS_KEYS, 'completeness');
-  enumValue(completeness.status, COMPLETENESS_STATUSES, 'completeness.status');
+
+  const parsed = completenessSchema.safeParse(completeness);
+
+  if (!parsed.success) {
+    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
+
+    // first issue by legacy field order maps to the legacy message and code
+    if (failed.has('status')) fail('completeness.status invalid');
+
+    if (failed.has('required_questions')) fail('required_questions invalid');
+
+    if (failed.has('answered_questions')) fail('answered_questions invalid');
+
+    if (failed.has('missing_questions')) fail('missing_questions invalid');
+
+    if (failed.has('material_gaps')) fail('material_gaps invalid');
+
+    // every schema issue maps above; this guard keeps the branch total
+    fail('completeness shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+  }
+
+  // the schema proved the own-field shape; the question-coverage accounting, external subtree, unresolved signal
+  // and readiness gate re-invoke at their legacy positions
   const { missing, gaps } = completenessQuestionCoverage(record, completeness);
   const external = validateExternal(record, completeness.external_validation);
   const unresolved = missing.length > 0 || gaps.length > 0 || hasOpenConflict(record) || hasUnknownEvidence(record);
