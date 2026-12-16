@@ -37,7 +37,8 @@ import {
   sessionHandoffDatabaseRelativePath,
 } from '../../src/config/project-paths.js';
 import { deriveWorkspaceId, WorkspaceIdentityError } from '../../src/workspace-identity.ts';
-import { loadRuntimeConfig, RuntimeConfigError, runtimeConfigDigest } from '../../src/config/runtime-config.ts';
+import { loadRuntimeConfig, runtimeConfigDigest } from '../../src/config/runtime-config.ts';
+import { RuntimeConfigError } from '../../src/config/runtime-config-error-boundary.ts';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import {
   requireSafeRepositoryAccess,

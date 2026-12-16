@@ -1,6 +1,6 @@
 import { canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-core.js';
 import { freezeJsonValue } from '../contracts/public-ingress.js';
-import { RuntimeConfigError } from './runtime-config.js';
+import { RuntimeConfigError } from './runtime-config-error-boundary.js';
 import type { WorkflowStageKind } from './runtime-config.js';
 import type {
   CatalogEntryBySingularKind,

@@ -12,13 +12,12 @@ import {
 export { PROJECT_CONFIGURATION_PATHS } from './project-paths.js';
 
 import {
-  MAX_CONFIG_BYTES,
-  RuntimeConfigError,
   parseRuntimeConfigDocument,
   snapshotRuntimeConfig,
   validateRuntimeConfig,
   type AgentRuntimeConfig,
 } from './runtime-config.js';
+import { MAX_CONFIG_BYTES, RuntimeConfigError } from './runtime-config-error-boundary.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
 
 const COMPONENT_REFERENCES = Object.freeze({ agents: 'agents.yaml', flows: 'flows.yaml' });

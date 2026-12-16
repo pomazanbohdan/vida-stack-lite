@@ -10,12 +10,8 @@ import {
   LEGACY_RUNTIME_CONFIGURATION_PATH,
   PROJECT_CONFIGURATION_PATHS,
 } from './project-paths.js';
-import {
-  RuntimeConfigError,
-  validateRuntimeConfig,
-  type AgentRuntimeConfig,
-  type PathProfileOverride,
-} from './runtime-config.js';
+import { validateRuntimeConfig, type AgentRuntimeConfig, type PathProfileOverride } from './runtime-config.js';
+import { RuntimeConfigError } from './runtime-config-error-boundary.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
 
 const managedRoots = [

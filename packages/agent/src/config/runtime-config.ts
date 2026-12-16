@@ -65,6 +65,14 @@ import researchSynthesisSchema from '../../schemas/research-synthesis.v1.schema.
 import type { WorkItemKind } from '../work-items/catalog.js';
 import { productModelSchema, type ProductDefinition, type ProductModelDefinition } from './product-model.js';
 import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import {
+  assertCondition,
+  assertSnapshotDataDescriptor,
+  MAX_CONFIG_BYTES,
+  MAX_CONFIG_DEPTH,
+  MAX_SNAPSHOT_NODES,
+  RuntimeConfigError,
+} from './runtime-config-error-boundary.js';
 
 export type { WorkItemKind } from '../work-items/catalog.js';
 
@@ -187,9 +195,6 @@ export function runtimePackageCodePaths(
   ).map((file) => bundle + '/' + file);
 }
 
-export const MAX_CONFIG_BYTES = 4 * 1024 * 1024;
-const MAX_CONFIG_DEPTH = 64;
-const MAX_SNAPSHOT_NODES = 50_000;
 const SOURCE_WRITE_TOOLS = new Set(['runtime.write', 'source.write']);
 
 export const candidateIsolationGap = 'GAP-RTNEW-ISOLATION-001' as const;
@@ -645,15 +650,6 @@ export function productModelForRuntimeConfig(config: AgentRuntimeConfig): Produc
   });
 }
 
-export class RuntimeConfigError extends Error {
-  readonly code = 'GAP-RUNTIME-CONFIG-001';
-
-  constructor(message: string) {
-    super(message);
-    this.name = 'RuntimeConfigError';
-  }
-}
-
 type ConfigValidator = ValidateFunction<AgentRuntimeConfig>;
 
 type JsonSnapshot = null | string | boolean | number | JsonSnapshot[] | { [key: string]: JsonSnapshot };
@@ -682,10 +678,6 @@ function isJsonSnapshotArray(value: JsonSnapshot): value is JsonSnapshot[] {
 
 function choose<T>(condition: boolean, whenTrue: () => T, whenFalse: () => T): T {
   return [whenFalse, whenTrue][Number(condition)]!();
-}
-
-function assertCondition(condition: boolean, message: string): asserts condition {
-  if (!condition) throw new RuntimeConfigError(message);
 }
 
 function mapValue<T extends {}>(map: Map<string, T>, key: string, defaultValue: T): T {
@@ -738,16 +730,6 @@ function formatAjvErrors(errors: ErrorObject[] | null | undefined): string {
   const safeList = listOrEmpty(errors);
 
   return safeList.map((error) => (error.instancePath || '/') + ' ' + (error.message || 'invalid')).join('; ');
-}
-
-function assertSnapshotDataDescriptor(
-  descriptor: PropertyDescriptor | undefined,
-  label: string,
-  enumerable = true,
-): asserts descriptor is PropertyDescriptor {
-  assertCondition(descriptor !== undefined, label + ' must contain own data properties');
-  assertCondition(Object.hasOwn(descriptor, 'value'), label + ' must contain own data properties');
-  assertCondition(!enumerable || descriptor.enumerable === true, label + ' must contain own data properties');
 }
 
 function snapshotJson(

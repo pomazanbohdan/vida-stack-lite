@@ -28,12 +28,12 @@ import {
   resolveAgentRoleProfile,
   resolveProviderWorkItemKind,
   selectWorkflow,
-  RuntimeConfigError,
   validateCandidateIsolation,
   validateConfiguredRepositoryAccess,
   validateWorkflowConfiguration,
   validateRuntimeConfig,
 } from '../src/config/runtime-config.ts';
+import { RuntimeConfigError } from '../src/config/runtime-config-error-boundary.ts';
 import * as projectContext from '../src/config/project-context.ts';
 import * as fs from 'node:fs';
 import {

@@ -13,7 +13,6 @@ export {
   validateCandidateIsolation,
   validateRuntimeConfig,
   validateWorkflowConfiguration,
-  RuntimeConfigError,
   type AgentRoleProfile,
   type AgentRuntimeConfig,
   type FlowIntent,
@@ -28,6 +27,8 @@ export {
   type WorkflowDefinition,
   type WorkflowStage,
 } from './config/runtime-config.js';
+
+export { RuntimeConfigError } from './config/runtime-config-error-boundary.js';
 
 export {
   loadProjectContext,

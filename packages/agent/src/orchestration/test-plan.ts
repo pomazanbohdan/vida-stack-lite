@@ -3,7 +3,7 @@ import type { ValidateFunction } from 'ajv';
 import schema from '../../schemas/test-plan.v1.schema.json' with { type: 'json' };
 import { isPlainRecord } from '../contracts/canonical-json-core.js';
 import { freezeJsonValue } from '../contracts/public-ingress.js';
-import { RuntimeConfigError } from '../config/runtime-config.js';
+import { RuntimeConfigError } from '../config/runtime-config-error-boundary.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
 
 export interface TestPlanBinding {

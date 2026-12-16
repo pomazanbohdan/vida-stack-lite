@@ -9,7 +9,8 @@ import type { CanonicalJsonObject, CanonicalJsonValue } from '../contracts/canon
 import { canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-core.js';
 import { freezeJsonValue } from '../contracts/public-ingress.js';
 import type { AgentRuntimeConfig, WorkflowStageKind } from './runtime-config.js';
-import { RuntimeConfigError, parseRuntimeConfigDocument, snapshotRuntimeConfig } from './runtime-config.js';
+import { parseRuntimeConfigDocument, snapshotRuntimeConfig } from './runtime-config.js';
+import { RuntimeConfigError } from './runtime-config-error-boundary.js';
 import type { ExecutionRoutingDocument } from './execution-routing.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
 

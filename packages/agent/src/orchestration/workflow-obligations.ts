@@ -1,5 +1,5 @@
 import { isPlainRecord } from '../contracts/canonical-json-core.js';
-import { RuntimeConfigError } from '../config/runtime-config.js';
+import { RuntimeConfigError } from '../config/runtime-config-error-boundary.js';
 import type { CompletionProfile, EffectClass } from '../config/execution-catalog.js';
 import type { WorkflowLifecycleRisk } from './workflow-plan.js';
 
