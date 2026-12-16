@@ -380,11 +380,19 @@ export function markUncertainResearchStatus<Item extends { action_id: string; st
   };
 }
 
-/** @template {{issue_id: unknown, request: {action_id: string}}} Item @param {Item} item @param {boolean} issuedNow @param {(item: Item) => Record<string, unknown>} describe @returns {Record<string, unknown>} */
+// Anti-slop campaign B-E20bz96: the described issued-action record keeps its owner-derived value contract.
+type DescribedIssuedAction = {
+  request: import('../src/orchestration/persistent-session-handoff.ts').MastraLedgerItem['request'];
+  action: import('../src/orchestration/session-handoff.ts').SessionAgentAction;
+  development_packet: import('../src/orchestration/mastra-boundary.ts').DevelopmentTaskPacket;
+  configured_context: import('../src/orchestration/configured-context.ts').ConfiguredContext | null;
+};
+
+/** @template {{issue_id: unknown, request: {action_id: string}}} Item @param {Item} item @param {boolean} issuedNow @param {(item: Item) => DescribedIssuedAction} describe @returns {DescribedIssuedAction & {prior_issue_outcome: string} | {request: {action_id: string}; issue_id: unknown; logical_action_id: string; prior_issue_outcome: string}} */
 function describeUncertainIssuedAction<Item extends { issue_id: unknown; request: { action_id: string } }>(
   item: Item,
   issuedNow: boolean,
-  describe: (item: Item) => Record<string, unknown>,
+  describe: (item: Item) => DescribedIssuedAction,
 ) {
   if (issuedNow) return { ...describe(item), prior_issue_outcome: 'unknown' };
 
@@ -2854,7 +2862,7 @@ function requireTerminalReadonlyFrozenBrief(
   input: { readonly identity: WorkIdentity; readonly nativeSessionHandle: string },
   issueId: string,
   actionId: string,
-  dispatch: Record<string, unknown>,
+  dispatch: Record<string, CanonicalJsonValue>,
 ): string {
   let value: unknown;
 
