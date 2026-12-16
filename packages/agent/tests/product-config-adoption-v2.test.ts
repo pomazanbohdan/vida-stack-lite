@@ -15,10 +15,8 @@ import { productModelSchema } from '../src/config/product-model.ts';
 import { createHash } from 'node:crypto';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
-import {
-  validateConsumerConfigurationOperation,
-  resumeConsumerConfiguration,
-} from '../bin/consumer-configuration-operation.ts';
+import { resumeConsumerConfiguration } from '../bin/consumer-configuration-operation.ts';
+import { validateConsumerConfigurationOperation } from '../bin/consumer-configuration-validation.ts';
 
 function fixture() {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-product-operation-')));

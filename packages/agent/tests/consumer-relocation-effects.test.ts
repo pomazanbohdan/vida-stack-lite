@@ -11,7 +11,7 @@ import {
   freezeConsumerRelocation,
   resumeConsumerConfiguration,
 } from '../bin/consumer-configuration-operation.ts';
-import type { ConsumerConfigurationOperation } from '../bin/consumer-configuration-operation.ts';
+import type { ConsumerConfigurationOperation } from '../bin/consumer-configuration-validation.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 

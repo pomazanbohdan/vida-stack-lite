@@ -59,11 +59,8 @@
       "count": 3
     }
   },
-  "bin/consumer-configuration-operation.ts": {
+  "bin/consumer-configuration-validation.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 1
-    },
-    "import/no-cycle": {
       "count": 1
     }
   },
@@ -149,11 +146,6 @@
   },
   "bin/init-cli-input.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
-  "bin/init-configuration.ts": {
-    "import/no-cycle": {
       "count": 1
     }
   },

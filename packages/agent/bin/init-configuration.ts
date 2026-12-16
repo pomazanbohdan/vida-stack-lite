@@ -1,8 +1,7 @@
 import { isRecord } from './run-request-fields.ts';
 import { createHash } from 'node:crypto';
 import { parseDocument, isScalar, isSeq, stringify } from 'yaml';
-import { z } from 'zod';
-import { productModelSchema, type ProductModelDefinition } from '../src/config/product-model.ts';
+import { type ProductModelDefinition } from '../src/config/product-model.ts';
 import { initializationObservationContext } from './init-core.ts';
 import {
   parseRuntimeConfigYaml,
@@ -27,7 +26,11 @@ import {
   rebaseProjectPath,
 } from './consumer-project-relocation.ts';
 import type { ConsumerProjectMove, ConsumerProjectMoveInventory } from './consumer-project-relocation.ts';
-import { validateConsumerConfigurationOperation } from './consumer-configuration-operation.ts';
+import {
+  consumerConfigurationProjectMappings,
+  productRequestSchema,
+  validateConsumerConfigurationOperation,
+} from './consumer-configuration-validation.ts';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 export interface ConsumerConfigurationRequestV1 {
@@ -55,37 +58,8 @@ export type ConsumerConfigurationRequest = ConsumerConfigurationRequestV1;
 
 export type VersionedConsumerConfigurationRequest = ConsumerConfigurationRequestV1 | ConsumerConfigurationRequestV2;
 
-const productRequestSchema = z.strictObject({
-  schema: z.literal('ConsumerConfigurationRequest/v2'),
-  version: z.literal(2),
-  projectRoot: z.string().min(1),
-  repository: z.string().min(1),
-  productModel: productModelSchema,
-  legacyProjectIdMap: z
-    .record(z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/), z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/))
-    .optional(),
-  teamProjectGrants: z.array(z.string()).optional(),
-  projectMoves: z.array(z.string()).optional(),
-});
-
-/** Derive the existing context owner's mappings from the single admitted model. */
-export function consumerConfigurationProjectMappings(
-  request: VersionedConsumerConfigurationRequest,
-): readonly string[] {
-  if (request.schema === 'ConsumerConfigurationRequest/v2') {
-    const checked = productRequestSchema.parse(request);
-
-    if (checked.repository !== checked.productModel.repository.repository_id)
-      throw new Error('Product model repository differs from request');
-
-    return checked.productModel.projects.map((project) => `${project.project_id}=${project.project_root}`);
-  }
-
-  if (request.schema !== undefined || 'productModel' in request || 'legacyProjectIdMap' in request)
-    throw new Error('Invalid consumer configuration request version');
-
-  return request.projectMappings;
-}
+/** Moved to the validation leaf (B-E20bz64); re-exported because init-core.ts reaches it through a dynamic import. */
+export { consumerConfigurationProjectMappings };
 
 interface ConfigurationPlanRequest {
   readonly repository: string;

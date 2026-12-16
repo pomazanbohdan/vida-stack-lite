@@ -6,11 +6,8 @@ import * as initializationCore from '../bin/init-core.ts';
 import { writeControlledRuntimeInitializationReceipt } from './helpers/controlled-runtime-initialization-fixture.ts';
 import { writeLegacyConfigurationFixture } from './helpers/legacy-configuration-fixture.ts';
 import { captureConsumerConfiguration } from '../bin/init-configuration.ts';
-import {
-  applyConsumerConfiguration,
-  resumeConsumerConfiguration,
-  validateConsumerConfigurationOperation,
-} from '../bin/consumer-configuration-operation.ts';
+import { applyConsumerConfiguration, resumeConsumerConfiguration } from '../bin/consumer-configuration-operation.ts';
+import { validateConsumerConfigurationOperation } from '../bin/consumer-configuration-validation.ts';
 
 async function scenario(move: boolean): Promise<void> {
   const deadline = performance.now() + 30000;

@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { captureConsumerConfiguration, captureConsumerConfigurationForRecovery } from '../bin/init-configuration.ts';
 import { writeLegacyConfigurationFixture } from './helpers/legacy-configuration-fixture.ts';
+import { freezeConsumerRelocation } from '../bin/consumer-configuration-operation.ts';
 import {
-  freezeConsumerRelocation,
   validateConsumerConfigurationOperation,
-} from '../bin/consumer-configuration-operation.ts';
-import type { ConsumerConfigurationOperation } from '../bin/consumer-configuration-operation.ts';
+  type ConsumerConfigurationOperation,
+} from '../bin/consumer-configuration-validation.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 

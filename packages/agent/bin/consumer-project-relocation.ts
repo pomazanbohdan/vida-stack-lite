@@ -157,7 +157,7 @@ export function parseConsumerProjectMoves(
 
 import { createHash } from 'node:crypto';
 import { repositoryReadOnlyObservation, requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
-import type { ConsumerConfigurationOperation } from './consumer-configuration-operation.ts';
+import type { ConsumerConfigurationOperation } from './consumer-configuration-validation.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 interface InventoryFile {

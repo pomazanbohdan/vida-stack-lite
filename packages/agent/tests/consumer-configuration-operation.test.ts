@@ -17,8 +17,8 @@ import {
   applyConsumerConfiguration,
   inspectConsumerConfigurationOperation,
   resumeConsumerConfiguration,
-  validateConsumerConfigurationOperation,
 } from '../bin/consumer-configuration-operation.ts';
+import { validateConsumerConfigurationOperation } from '../bin/consumer-configuration-validation.ts';
 import { configure } from '../bin/configure.ts';
 import { isNumberValue, isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
