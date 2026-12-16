@@ -1577,7 +1577,181 @@ function validateSources(value: unknown): Set<string> {
   return ids;
 }
 
+// the strict schema owns the own-field structure, staged by the includeQuestion flag; the record is the
+// wrapper's superset, so the projection carries the own-field key set and the schema selection stages it; the
+// delegates re-invoke at their legacy positions for the checks the schema cannot express
+function commonBindingsProjection(record: JsonRecord) {
+  return {
+    work_item_id: record.work_item_id,
+    source_revision: record.source_revision,
+    scope_id: record.scope_id,
+    contour: record.contour,
+    topic: record.topic,
+    objective: record.objective,
+    question: record.question,
+    br_ids: record.br_ids,
+    sr_ids: record.sr_ids,
+    ac_ids: record.ac_ids,
+    gap_ids: record.gap_ids,
+    actor: record.actor,
+    pointer: record.pointer,
+    created_at: record.created_at,
+    updated_at: record.updated_at,
+  };
+}
+
+function commonBindingsTextFieldSchema(maximum: number) {
+  return z
+    .string()
+    .max(maximum)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v));
+}
+
+const commonBindingsIdListSchema = z.array(commonBindingsTextFieldSchema(512)).max(32);
+
+const commonBindingsBaseSchema = z.strictObject({
+  work_item_id: commonBindingsTextFieldSchema(256),
+  source_revision: commonBindingsTextFieldSchema(2048),
+  scope_id: commonBindingsTextFieldSchema(512),
+  // the question-stage fields are not checked at the false stage; the projection always carries the key set
+  contour: z.unknown(),
+  topic: commonBindingsTextFieldSchema(512),
+  objective: z.unknown(),
+  question: z.unknown(),
+  br_ids: commonBindingsIdListSchema,
+  sr_ids: commonBindingsIdListSchema,
+  ac_ids: commonBindingsIdListSchema,
+  gap_ids: commonBindingsIdListSchema,
+  actor: commonBindingsTextFieldSchema(256),
+  pointer: commonBindingsTextFieldSchema(512),
+  created_at: commonBindingsTextFieldSchema(64),
+  updated_at: commonBindingsTextFieldSchema(64),
+});
+
+const commonBindingsQuestionSchema = z.strictObject({
+  work_item_id: commonBindingsTextFieldSchema(256),
+  source_revision: commonBindingsTextFieldSchema(2048),
+  scope_id: commonBindingsTextFieldSchema(512),
+  contour: commonBindingsTextFieldSchema(512),
+  topic: commonBindingsTextFieldSchema(512),
+  objective: commonBindingsTextFieldSchema(4096),
+  question: commonBindingsTextFieldSchema(4096),
+  br_ids: commonBindingsIdListSchema,
+  sr_ids: commonBindingsIdListSchema,
+  ac_ids: commonBindingsIdListSchema,
+  gap_ids: commonBindingsIdListSchema,
+  actor: commonBindingsTextFieldSchema(256),
+  pointer: commonBindingsTextFieldSchema(512),
+  created_at: commonBindingsTextFieldSchema(64),
+  updated_at: commonBindingsTextFieldSchema(64),
+});
+
+function failCommonBindingsTextField(name: string, secret: boolean): never {
+  if (secret) fail(name + ' contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
+
+  fail(name + ' invalid');
+}
+
+// the strict schema proved the own-field structure; the failure branch maps the first issue by legacy field
+// order and re-invokes the remaining delegates at their legacy positions; the success path re-invokes the
+// same delegates unchanged
 function validateCommonBindings(record: JsonRecord, includeQuestion: boolean): void {
+  const parsed = includeQuestion
+    ? commonBindingsQuestionSchema.safeParse(commonBindingsProjection(record))
+    : commonBindingsBaseSchema.safeParse(commonBindingsProjection(record));
+
+  if (!parsed.success) {
+    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
+
+    // first issue by legacy field order maps to the legacy message and code
+    if (failed.has('work_item_id')) fail('work_item_id invalid');
+
+    const workItemSecret = bindingTextBasicValid(record.work_item_id, 256) && sensitiveMaterial(record.work_item_id);
+
+    if (failed.has('work_item_id') || workItemSecret) failCommonBindingsTextField('work_item_id', workItemSecret);
+
+    if (failed.has('source_revision')) fail('source_revision invalid');
+
+    const sourceRevisionSecret =
+      bindingTextBasicValid(record.source_revision, 2048) && sensitiveMaterial(record.source_revision);
+
+    if (failed.has('source_revision') || sourceRevisionSecret)
+      failCommonBindingsTextField('source_revision', sourceRevisionSecret);
+
+    if (failed.has('scope_id')) fail('scope_id invalid');
+
+    const scopeIdSecret = bindingTextBasicValid(record.scope_id, 512) && sensitiveMaterial(record.scope_id);
+
+    if (failed.has('scope_id') || scopeIdSecret) failCommonBindingsTextField('scope_id', scopeIdSecret);
+
+    if (includeQuestion) {
+      if (failed.has('contour')) fail('contour invalid');
+
+      const contourSecret = bindingTextBasicValid(record.contour, 512) && sensitiveMaterial(record.contour);
+
+      if (failed.has('contour') || contourSecret) failCommonBindingsTextField('contour', contourSecret);
+
+      if (failed.has('topic')) fail('topic invalid');
+
+      const topicSecret = bindingTextBasicValid(record.topic, 512) && sensitiveMaterial(record.topic);
+
+      if (failed.has('topic') || topicSecret) failCommonBindingsTextField('topic', topicSecret);
+
+      if (failed.has('objective')) fail('objective invalid');
+
+      const objectiveSecret = bindingTextBasicValid(record.objective, 4096) && sensitiveMaterial(record.objective);
+
+      if (failed.has('objective') || objectiveSecret) failCommonBindingsTextField('objective', objectiveSecret);
+
+      if (failed.has('question')) fail('question invalid');
+
+      const questionSecret = bindingTextBasicValid(record.question, 4096) && sensitiveMaterial(record.question);
+
+      if (failed.has('question') || questionSecret) failCommonBindingsTextField('question', questionSecret);
+    } else {
+      if (failed.has('topic')) fail('topic invalid');
+
+      const topicSecret = bindingTextBasicValid(record.topic, 512) && sensitiveMaterial(record.topic);
+
+      if (failed.has('topic') || topicSecret) failCommonBindingsTextField('topic', topicSecret);
+    }
+
+    // the id-list privacy and duplicate checks re-invoke at their legacy positions; bound issues map above
+    if (failed.has('br_ids')) fail('br_ids invalid');
+    strings(record.br_ids, 'br_ids', 32, 0, 512);
+
+    if (failed.has('sr_ids')) fail('sr_ids invalid');
+    strings(record.sr_ids, 'sr_ids', 32, 0, 512);
+
+    if (failed.has('ac_ids')) fail('ac_ids invalid');
+    strings(record.ac_ids, 'ac_ids', 32, 0, 512);
+
+    if (failed.has('gap_ids')) fail('gap_ids invalid');
+    strings(record.gap_ids, 'gap_ids', 32, 0, 512);
+
+    if (failed.has('actor')) fail('actor invalid');
+    safeActor(record.actor);
+
+    if (failed.has('pointer')) fail('pointer invalid');
+    safePointer(record.pointer);
+
+    if (failed.has('created_at')) fail('created_at invalid');
+    const created = date(record.created_at, 'created_at');
+
+    if (failed.has('updated_at')) fail('updated_at invalid');
+    const updated = date(record.updated_at, 'updated_at');
+
+    const updatedTimestamp = rfc3339TimestampMilliseconds(updated);
+    const createdTimestamp = rfc3339TimestampMilliseconds(created);
+
+    if (updatedTimestamp === null || createdTimestamp === null || updatedTimestamp < createdTimestamp)
+      fail('updated_at precedes created_at');
+
+    // every schema issue maps above; this guard keeps the branch total
+    fail('common bindings shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+  }
+
+  // the schema proved the own-field structure; the delegates re-invoke at their legacy positions
   text(record.work_item_id, 'work_item_id', 256);
   text(record.source_revision, 'source_revision', 2048);
   text(record.scope_id, 'scope_id', 512);
