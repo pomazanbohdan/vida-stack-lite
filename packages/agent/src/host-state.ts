@@ -9982,7 +9982,7 @@ export class HostStateStore {
 
     requireState(
       !this.#database.inTransaction &&
-        typeof verifyCurrent === 'function' &&
+        isFunctionValue(verifyCurrent) &&
         verifyCurrent.constructor.name !== 'AsyncFunction',
       'qualified code adoption verifier invalid',
     );
@@ -10655,7 +10655,7 @@ export class HostStateStore {
       input !== null &&
         isObjectValue(input) &&
         Object.keys(input).sort().join(',') === 'identity,request,verifyCurrent' &&
-        typeof input.verifyCurrent === 'function' &&
+        isFunctionValue(input.verifyCurrent) &&
         input.verifyCurrent.constructor.name !== 'AsyncFunction',
       'task source preparation input invalid',
     );
@@ -10863,7 +10863,7 @@ export class HostStateStore {
       input !== null &&
         isObjectValue(input) &&
         Object.keys(input).sort().join(',') === 'identity,request,verifyCurrent' &&
-        typeof input.verifyCurrent === 'function' &&
+        isFunctionValue(input.verifyCurrent) &&
         input.verifyCurrent.constructor.name !== 'AsyncFunction',
       'task source inspection input invalid',
     );
@@ -14363,7 +14363,7 @@ export class HostStateStore {
   ): InitialSourceContinuationReceipt {
     const input = snapshot(request);
     requireState(
-      typeof verifyCurrent === 'function' &&
+      isFunctionValue(verifyCurrent) &&
         verifyCurrent.constructor.name !== 'AsyncFunction' &&
         !this.#database.inTransaction &&
         this.#repositoryRoot !== undefined,
@@ -15942,7 +15942,7 @@ export class HostStateStore {
   ): InitialSourceFrontierCodeRebindReceipt {
     const request = validateInitialSourceFrontierCodeRebindRequest(input);
     requireState(
-      typeof verifyCurrent === 'function' && !this.#database.inTransaction,
+      isFunctionValue(verifyCurrent) && !this.#database.inTransaction,
       'frontier verifier or transaction invalid',
     );
 
@@ -19336,7 +19336,7 @@ export class HostStateStore {
       input = request;
 
     requireState(
-      input.attempt > 0 && Number.isSafeInteger(input.attempt) && typeof verifyCurrent === 'function',
+      input.attempt > 0 && Number.isSafeInteger(input.attempt) && isFunctionValue(verifyCurrent),
       'stopped-source capture input invalid',
     );
     requireState(
@@ -19949,7 +19949,7 @@ export class HostStateStore {
         request.attempt > 0 &&
         Number.isSafeInteger(request.expectedMaintenanceGeneration) &&
         request.expectedMaintenanceGeneration >= 0 &&
-        typeof verifyCurrent === 'function',
+        isFunctionValue(verifyCurrent),
       'retired-source capture request invalid',
     );
     requireState(
@@ -20451,7 +20451,7 @@ export class HostStateStore {
         input.attempt > 0 &&
         Number.isSafeInteger(input.generation) &&
         input.generation > 0 &&
-        typeof input.verifyCurrent === 'function',
+        isFunctionValue(input.verifyCurrent),
       'lease renewal input invalid',
     );
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
@@ -20620,7 +20620,7 @@ export class HostStateStore {
     verifyCurrent: (request: FailedPrewriterTransitionRequest, original: ConfiguredFrontierReceipt) => void;
   }): HostStateSnapshot {
     requireState(
-      typeof input.verifyCurrent === 'function' &&
+      isFunctionValue(input.verifyCurrent) &&
         input.verifyCurrent.constructor.name !== 'AsyncFunction' &&
         !this.#database.inTransaction,
       'failed prewriter transition requires synchronous current proof',
@@ -20894,7 +20894,7 @@ export class HostStateStore {
     requireState(
       Number.isSafeInteger(input.attempt) &&
         input.attempt > 0 &&
-        typeof input.verifyCurrent === 'function' &&
+        isFunctionValue(input.verifyCurrent) &&
         input.verifyCurrent.constructor.name !== 'AsyncFunction' &&
         !this.#database.inTransaction,
       'failed prewriter owner recovery requires a valid nonnested request',
@@ -21272,7 +21272,7 @@ export class HostStateStore {
         input.attempt > 0 &&
         Number.isSafeInteger(input.generation) &&
         input.generation > 0 &&
-        typeof input.verifyCurrent === 'function',
+        isFunctionValue(input.verifyCurrent),
       'expired lease recovery input invalid',
     );
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
@@ -22126,7 +22126,7 @@ export class HostStateStore {
   ): CompletedSourceReportRecoveryReceipt {
     const request = validateCompletedSourceReportRecoveryRequest(input);
     requireState(
-      typeof verifyCurrent === 'function' &&
+      isFunctionValue(verifyCurrent) &&
         verifyCurrent.constructor.name !== 'AsyncFunction' &&
         !this.#database.inTransaction,
       'completed Source report recovery verifier or transaction invalid',
