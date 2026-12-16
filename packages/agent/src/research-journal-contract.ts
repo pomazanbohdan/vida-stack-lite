@@ -2811,6 +2811,43 @@ export function validateSynthesis(
   assertDigest(value, 'ResearchSynthesis');
 }
 
+// the strict schema keeps the entry own-field checks exact -- the revision integer floor, the candidate-authority
+// source binding, the three slug lists' element pattern and bounds, the output schema reference and the
+// max_bytes window -- with each field mapped to its distinct legacy message in legacy field order; the shape
+// gate, the key set and the shared delegates (id, text, pointer, digest, enum, strings) stay imperative at
+// identical positions, and the content composite gates need the normalized delegate values so they stay too
+const INSTRUCTION_TRIGGER_PATTERN = /^[a-z][a-z0-9._-]{0,127}$/;
+
+const INSTRUCTION_SOURCE_BINDING =
+  /^agent-runtime\.config\.v1\.yaml#research_decision\.registry\.instructions\.[0-9]+$/;
+
+const INSTRUCTION_OUTPUT_SCHEMA_PATTERN = /^[A-Za-z][A-Za-z0-9]+\/v1$/;
+
+const instructionEntryListSchema = (maximum: number) =>
+  z.array(z.string().regex(INSTRUCTION_TRIGGER_PATTERN)).max(maximum);
+
+const instructionEntrySchema = z.strictObject({
+  instruction_id: z.unknown(),
+  owner: z.unknown(),
+  revision: z.number().refine((n) => Number.isInteger(n) && n >= 1),
+  source_path: z.string().regex(INSTRUCTION_SOURCE_BINDING),
+  source_sha256: z.unknown(),
+  summary_sha256: z.unknown(),
+  activation_class: z.unknown(),
+  triggers: instructionEntryListSchema(32),
+  phases: instructionEntryListSchema(16),
+  lanes: instructionEntryListSchema(16),
+  output_schema: z.string().regex(INSTRUCTION_OUTPUT_SCHEMA_PATTERN),
+  max_bytes: z
+    .number()
+    .int()
+    .min(1024)
+    .max(4 * 1024 * 1024),
+  privacy: z.unknown(),
+  status: z.unknown(),
+  content: z.unknown(),
+});
+
 function validateInstructionEntry(value: unknown): ResearchDecisionInstruction {
   const item = asRecord(value, 'instruction');
 
@@ -2833,38 +2870,84 @@ function validateInstructionEntry(value: unknown): ResearchDecisionInstruction {
   ]);
 
   exactKeys(item, allowed, 'instruction');
+
+  const parsed = instructionEntrySchema.safeParse(item);
+
+  if (!parsed.success) {
+    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
+
+    // first issue by legacy field order maps to the legacy message and code; the delegates the schema does
+    // not own re-invoke at their legacy positions
+    id(item.instruction_id, 'instruction_id');
+    text(item.owner, 'instruction owner', 256);
+
+    if (failed.has('revision')) fail('instruction revision invalid');
+
+    const sourcePath = safePointer(item.source_path, 'instruction source_path');
+
+    if (!INSTRUCTION_SOURCE_BINDING.test(sourcePath))
+      fail('instruction source binding escapes candidate authority', 'GAP-INSTRUCTION-REGISTRY-SECURITY-001');
+
+    const sourceDigest = hash(item.source_sha256, 'instruction source_sha256');
+    const summaryDigest = hash(item.summary_sha256, 'instruction summary_sha256');
+
+    enumValue(item.activation_class, ACTIVE_CLASSES, 'activation_class');
+
+    const triggers = strings(item.triggers, 'instruction triggers', 32, 0, 128);
+
+    triggers.forEach((trigger) => {
+      if (!INSTRUCTION_TRIGGER_PATTERN.test(trigger)) fail('instruction trigger invalid');
+    });
+    const phases = strings(item.phases, 'instruction phases', 16, 0, 128);
+
+    phases.forEach((phase) => {
+      if (!INSTRUCTION_TRIGGER_PATTERN.test(phase)) fail('instruction phase invalid');
+    });
+    const lanes = strings(item.lanes, 'instruction lanes', 16, 0, 128);
+
+    lanes.forEach((lane) => {
+      if (!INSTRUCTION_TRIGGER_PATTERN.test(lane)) fail('instruction lane invalid');
+    });
+    const outputSchema = text(item.output_schema, 'instruction output_schema', 256);
+
+    if (!INSTRUCTION_OUTPUT_SCHEMA_PATTERN.test(outputSchema)) fail('instruction output_schema invalid');
+
+    if (failed.has('max_bytes')) fail('instruction max_bytes invalid');
+
+    enumValue(item.privacy, ['public', 'internal', 'sensitive_redacted'], 'instruction privacy');
+    enumValue(item.status, ['active', 'disabled'], 'instruction status');
+
+    const content = text(item.content, 'instruction content', 65_536);
+
+    if (Buffer.byteLength(content, 'utf8') > Number(item.max_bytes))
+      fail('instruction content exceeds max_bytes', 'GAP-INSTRUCTION-SOURCE-BOUND-001');
+
+    if (content.includes('/vida-'))
+      fail('instruction content contains forbidden command alias', 'GAP-INSTRUCTION-REGISTRY-SECURITY-001');
+
+    if (sha256(content) !== sourceDigest)
+      fail('instruction source digest mismatch', 'GAP-INSTRUCTION-SOURCE-STALE-001');
+
+    if (sha256(content.slice(0, 512)) !== summaryDigest)
+      fail('instruction summary digest mismatch', 'GAP-INSTRUCTION-SOURCE-STALE-001');
+
+    // every schema issue maps above; this guard keeps the branch total
+    fail('instruction entry shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+  }
+
+  // the schema proved the revision floor, the source binding, the three slug lists, the output schema
+  // reference and the max_bytes window; the delegates re-invoke at their legacy positions and the content
+  // composite gates stay imperative
   const instructionId = id(item.instruction_id, 'instruction_id');
   const owner = text(item.owner, 'instruction owner', 256);
-
-  if (!Number.isInteger(item.revision) || Number(item.revision) < 1) fail('instruction revision invalid');
   const sourcePath = safePointer(item.source_path, 'instruction source_path');
-
-  if (!/^agent-runtime\.config\.v1\.yaml#research_decision\.registry\.instructions\.[0-9]+$/.test(sourcePath))
-    fail('instruction source binding escapes candidate authority', 'GAP-INSTRUCTION-REGISTRY-SECURITY-001');
   const sourceDigest = hash(item.source_sha256, 'instruction source_sha256');
   const summaryDigest = hash(item.summary_sha256, 'instruction summary_sha256');
   const activationClass = enumValue(item.activation_class, ACTIVE_CLASSES, 'activation_class');
   const triggers = strings(item.triggers, 'instruction triggers', 32, 0, 128);
-
-  triggers.forEach((trigger) => {
-    if (!/^[a-z][a-z0-9._-]{0,127}$/.test(trigger)) fail('instruction trigger invalid');
-  });
   const phases = strings(item.phases, 'instruction phases', 16, 0, 128);
-
-  phases.forEach((phase) => {
-    if (!/^[a-z][a-z0-9._-]{0,127}$/.test(phase)) fail('instruction phase invalid');
-  });
   const lanes = strings(item.lanes, 'instruction lanes', 16, 0, 128);
-
-  lanes.forEach((lane) => {
-    if (!/^[a-z][a-z0-9._-]{0,127}$/.test(lane)) fail('instruction lane invalid');
-  });
   const outputSchema = text(item.output_schema, 'instruction output_schema', 256);
-
-  if (!/^[A-Za-z][A-Za-z0-9]+\/v1$/.test(outputSchema)) fail('instruction output_schema invalid');
-
-  if (!Number.isInteger(item.max_bytes) || Number(item.max_bytes) < 1024 || Number(item.max_bytes) > 4 * 1024 * 1024)
-    fail('instruction max_bytes invalid');
   const privacy = enumValue(item.privacy, ['public', 'internal', 'sensitive_redacted'], 'instruction privacy');
   const status = enumValue(item.status, ['active', 'disabled'], 'instruction status');
   const content = text(item.content, 'instruction content', 65_536);
@@ -2883,7 +2966,7 @@ function validateInstructionEntry(value: unknown): ResearchDecisionInstruction {
   return {
     instruction_id: instructionId,
     owner,
-    revision: Number(item.revision),
+    revision: parsed.data.revision,
     source_path: sourcePath,
     source_sha256: sourceDigest,
     summary_sha256: summaryDigest,
@@ -2892,7 +2975,7 @@ function validateInstructionEntry(value: unknown): ResearchDecisionInstruction {
     phases,
     lanes,
     output_schema: outputSchema,
-    max_bytes: Number(item.max_bytes),
+    max_bytes: parsed.data.max_bytes,
     privacy,
     status,
     content,
