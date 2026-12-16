@@ -644,9 +644,8 @@ function validateAuthorityCheckpointIdentity(
     !Number.isInteger(checkpoint.revision) ||
     Number(checkpoint.revision) < 1 ||
     checkpoint.protocol_version !== 'agent-development-runtime/v4' ||
-    !['INTAKE', 'TRACE', 'PLAN', 'EXECUTE', 'VERIFY', 'DELIVERY', 'COMPLETE'].includes(
-      String(checkpoint.lifecycle_state),
-    )
+    !isStringValue(checkpoint.lifecycle_state) ||
+    !['INTAKE', 'TRACE', 'PLAN', 'EXECUTE', 'VERIFY', 'DELIVERY', 'COMPLETE'].includes(checkpoint.lifecycle_state)
   )
     fail('authority checkpoint is not a current WorkCheckpoint/v2', 'GAP-DECISION-AUTHORITY-001');
 

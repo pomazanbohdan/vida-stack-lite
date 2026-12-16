@@ -114,14 +114,18 @@ function emptyTotals() {
   return { tests: 0, assertions: 0, failures: 0, errors: 0, skipped: 0, assertionFailures: 0, hookFailures: 0 };
 }
 
-function assertTestcaseBinding(testcase: Record<string, CanonicalJsonValue>, suiteFile: string) {
+function assertTestcaseBinding(testcase: Record<string, CanonicalJsonValue>, suiteFile: string): string {
+  const name = testcase['@_name'];
+
   if (
-    !isStringValue(testcase['@_name']) ||
-    testcase['@_name'].length === 0 ||
+    !isStringValue(name) ||
+    name.length === 0 ||
     !isStringValue(testcase['@_file']) ||
     (process.platform === 'win32' ? testcase['@_file'].replaceAll('\\', '/') : testcase['@_file']) !== suiteFile
   )
     throw new Error('JUnit testcase name or source binding is invalid.');
+
+  return name;
 }
 
 function countAssertionFailures(failures: unknown[]) {
@@ -168,7 +172,7 @@ function countTestcase(
   suiteFile: string,
   { observe, mutation }: JUnitObservation,
 ) {
-  assertTestcaseBinding(testcase, suiteFile);
+  const testcaseName = assertTestcaseBinding(testcase, suiteFile);
   const assertionText = testcase['@_assertions'];
 
   if (!isStringValue(assertionText) || !/^\d+$/u.test(assertionText))
@@ -197,7 +201,7 @@ function countTestcase(
 
   observe?.({
     test_file: suiteFile,
-    name: String(testcase['@_name']),
+    name: testcaseName,
     outcome: skipped.length ? 'skipped' : errors.length ? 'error' : failures.length ? 'failed' : 'passed',
   });
 
@@ -483,7 +487,8 @@ function bodyHookEvent(
   return (
     value.kind === 'hook' &&
     keys.join(',') === 'error_observed,hook,kind,schema,test_file' &&
-    ['beforeAll', 'beforeEach', 'afterAll', 'afterEach'].includes(String(value.hook)) &&
+    isStringValue(value.hook) &&
+    ['beforeAll', 'beforeEach', 'afterAll', 'afterEach'].includes(value.hook) &&
     value.error_observed === true
   );
 }

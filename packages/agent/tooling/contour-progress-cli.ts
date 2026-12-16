@@ -353,7 +353,8 @@ function readPrelaunchStageOutcome(
 
   if (
     bindings.some(([observed, expected]) => observed !== expected) ||
-    !path.isAbsolute(String(report.resource_path)) ||
+    !isStringValue(report.resource_path) ||
+    !path.isAbsolute(report.resource_path) ||
     existsSync(path.join(directory, 'launch.json')) ||
     existsSync(path.join(directory, 'execution.json'))
   )
