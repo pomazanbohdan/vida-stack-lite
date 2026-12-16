@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-16 errors=2560",
+  "generatedFrom": "oxlint json 2026-12-16 errors=2559",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -1168,9 +1168,6 @@
     },
     "tests/configure-cli.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
-    },
-    "tests/configured-workflow.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
     },
     "tests/configured-workflow.test.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
       "count": 1
