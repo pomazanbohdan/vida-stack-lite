@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fsSafePackageManifest } from '../src/config/fs-safe-attestation.js';
-import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { isFunctionValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 // Capture concrete functions before mock.module can rebind node:fs exports.
 const realFs = { ...fs };
@@ -16,13 +16,13 @@ let activeLstat = realLstat;
 let activeRead = realRead;
 
 function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
-  return typeof value === 'function';
+  return isFunctionValue(value);
 }
 
 function readPropertyValue(target: unknown, key: string | symbol, receiver: unknown): unknown {
   let current: unknown = target;
 
-  while (current !== null && (isObjectValue(current) || typeof current === 'function')) {
+  while (current !== null && (isObjectValue(current) || isFunctionValue(current))) {
     const descriptor = Object.getOwnPropertyDescriptor(current, key);
 
     if (descriptor !== undefined) {
@@ -109,17 +109,17 @@ function isBinding(value: unknown): value is NativeBinding {
     isObjectValue(value) &&
     value !== null &&
     'openBeneath' in value &&
-    typeof value.openBeneath === 'function' &&
+    isFunctionValue(value.openBeneath) &&
     'renameNoReplace' in value &&
-    typeof value.renameNoReplace === 'function' &&
+    isFunctionValue(value.renameNoReplace) &&
     'renameReplace' in value &&
-    typeof value.renameReplace === 'function' &&
+    isFunctionValue(value.renameReplace) &&
     'mkdirBeneath' in value &&
-    typeof value.mkdirBeneath === 'function' &&
+    isFunctionValue(value.mkdirBeneath) &&
     'fstatIdentity' in value &&
-    typeof value.fstatIdentity === 'function' &&
+    isFunctionValue(value.fstatIdentity) &&
     'sha256File' in value &&
-    typeof value.sha256File === 'function'
+    isFunctionValue(value.sha256File)
   );
 }
 
@@ -128,7 +128,7 @@ function isNativeModule(value: unknown): value is NativeModule {
     !isObjectValue(value) ||
     value === null ||
     !('getNativeBinding' in value) ||
-    typeof value.getNativeBinding !== 'function'
+    !isFunctionValue(value.getNativeBinding)
   )
     return false;
   const getNativeBinding: unknown = value.getNativeBinding;
