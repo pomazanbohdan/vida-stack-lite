@@ -5900,6 +5900,27 @@ function assertWorkspaceInspectionBudget(
   }
 }
 
+/**
+ * Column-exact admission-attempt census row returned by
+ * inspectHostWorkspaceDatabase.
+ *
+ * Producer proof for the concrete value types: the inspection SELECT projects
+ * exactly generation, work_id, attempt and request_digest from
+ * agent_host_admission_attempt, whose DDL declares the selected columns NOT
+ * NULL with INTEGER/TEXT affinity; the sole writer recordAdmissionAttempt
+ * validates work_id as a bounded non-empty string and attempt as a positive
+ * safe integer before inserting the maintenance generation (number) and the
+ * canonical request digest (string). The typed query generic follows the
+ * established typed-row projection pattern in this file (the recordAdmissionAttempt
+ * point read and the PRAGMA database_list projection).
+ */
+export interface AdmissionAttemptInspectionRow {
+  readonly generation: number;
+  readonly work_id: string;
+  readonly attempt: number;
+  readonly request_digest: string;
+}
+
 /** Read canonical existing rows without creating a database, schema, journal mode or authority. */
 export function inspectHostWorkspaceDatabase(
   repositoryRoot: string,
@@ -5928,7 +5949,7 @@ export function inspectHostWorkspaceDatabase(
     readonly version: StateVersion;
     readonly state: Readonly<Record<string, unknown>>;
   }[];
-  readonly admission_attempts: readonly Readonly<Record<string, unknown>>[];
+  readonly admission_attempts: readonly AdmissionAttemptInspectionRow[];
 } {
   assertWorkspaceDatabaseRelativePath(databaseRelativePath);
   requireState(
@@ -6055,7 +6076,7 @@ export function inspectHostWorkspaceDatabase(
         .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_admission_attempt'")
         .get()
         ? database
-            .query<Record<string, unknown>, [string]>(
+            .query<AdmissionAttemptInspectionRow, [string]>(
               'SELECT generation,work_id,attempt,request_digest FROM agent_host_admission_attempt WHERE workspace_id=? ORDER BY generation,work_id,attempt',
             )
             .all(workspaceId)
