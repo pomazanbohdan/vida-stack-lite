@@ -2744,7 +2744,7 @@ registerFixtureTest(
         hostStore(f).settleSessionProducer(producer, before.journalVersion);
         // Receipt validators keep their live reads. Reuse the validated identity
         // and receipt snapshots to remove the caller's repeated Host reads.
-        expect([beginQueryCalls, hostRowQueryCalls]).toEqual([10, 10]);
+        expect([beginQueryCalls, hostRowQueryCalls]).toEqual([4, 4]);
       } finally {
         querySpy.mockRestore();
       }
