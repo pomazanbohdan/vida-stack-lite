@@ -5,7 +5,7 @@
  * neutral dependency of both and imports neither.
  */
 import { coordinationLedgerDigest, sameCoordinationStrings, type CoordinationLedger } from '../contracts/envelopes.js';
-import { isPlainRecord } from '../contracts/canonical-json-core.js';
+import { isPlainRecord, type CanonicalJsonObject, type CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { canonicalJson, canonicalJsonDigest, freezeJsonValue } from '../contracts/public-ingress.js';
 import { validateWorkState, validateWorkState as validWork } from '../contracts/work-state-schema.js';
 import { Database } from 'bun:sqlite';
@@ -500,8 +500,23 @@ function snapshotPayloadDigestRow(
   return isStringValue(payload) && isStringValue(digest) ? { payload, digest } : null;
 }
 
+/**
+ * Key-set contract of the projected maintenance row at the single call site:
+ * the snapshot projection snapshots exactly these keys and leaves values
+ * unknown by design (the projection snapshots, it does not validate), so the
+ * integrity gate names the concrete projected shape instead of an open
+ * dictionary.
+ */
+type MaintenanceProjectedRow = {
+  readonly workspace_id: unknown;
+  readonly revision: unknown;
+  readonly digest: unknown;
+  readonly payload: unknown;
+  readonly raw_payload_bytes: unknown;
+};
+
 function assertMaintenanceStateIntegrity(
-  row: Record<string, unknown>,
+  row: MaintenanceProjectedRow,
   workspaceId: string,
   value: ReturnType<typeof checkedMaintenanceFence>,
 ): void {
@@ -628,10 +643,33 @@ export type HistoricalTerminalSynthesisCaptureReadRequest = Pick<
   | 'provenance'
 >;
 
+/**
+ * Concrete key/value contract of the persisted capture request body: the sole
+ * producer (host-state historicalTerminalSynthesisCaptureRequest) builds this
+ * exact shape from HistoricalTerminalSynthesisCaptureReadRequest, and the
+ * read-back gate validates the same shape before digest comparison.
+ */
+type HistoricalTerminalSynthesisCaptureRequestBody = {
+  readonly schema: 'HistoricalTerminalSynthesisCapture/v1';
+  readonly identity: WorkIdentity;
+  readonly attempt: number;
+  readonly action_id: string;
+  readonly issue_id: string;
+  readonly native_session_handle: string;
+  readonly user_request_pointer: string;
+  readonly request_intent: 'next_work' | 'linked_correction';
+  readonly expected_work: StateVersion;
+  readonly expected_ledger: StateVersion;
+  readonly expected_journal: StateVersion;
+  readonly expected_maintenance_generation: number;
+  readonly body_base64: string;
+  readonly provenance: HistoricalTerminalSynthesisProvenance;
+};
+
 export interface HistoricalTerminalSynthesisCaptureReceipt {
   readonly schema: 'HistoricalTerminalSynthesisCustodyReceipt/v1';
   readonly request_digest: string;
-  readonly request: Readonly<Record<string, unknown>>;
+  readonly request: HistoricalTerminalSynthesisCaptureRequestBody;
   readonly identity: WorkIdentity;
   readonly attempt: number;
   readonly action_id: string;
@@ -861,10 +899,10 @@ const synthesisCorrectionReceiptSchema = z
 interface ParsedSynthesisCorrectionReceipt {
   readonly plan: SynthesisObservationCorrectionPlan;
   readonly digest: string;
-  readonly body: Readonly<Record<string, unknown>>;
+  readonly body: CanonicalJsonObject;
 }
 
-function parseSynthesisCorrectionReceipt(value: unknown): ParsedSynthesisCorrectionReceipt | null {
+function parseSynthesisCorrectionReceipt(value: CanonicalJsonValue): ParsedSynthesisCorrectionReceipt | null {
   if (!isPlainRecord(value)) return null;
   const parsed = synthesisCorrectionReceiptSchema.safeParse(value);
 
@@ -1011,7 +1049,10 @@ interface ReadOnlyDispatchActivation {
   readonly generation: 1;
 }
 
-function parseReadOnlyDispatchActivation(value: unknown, actionId: string): ReadOnlyDispatchActivation | null {
+function parseReadOnlyDispatchActivation(
+  value: CanonicalJsonValue,
+  actionId: string,
+): ReadOnlyDispatchActivation | null {
   if (!isPlainRecord(value)) return null;
   const { schema, plan_digest, logical_action_id, dispatch_action_id, issue_id, prior_issue_id, generation } = value;
 
@@ -1223,7 +1264,9 @@ export class MastraSessionLedger {
       decodeWorkspaceSqlPayload(row.payload, row.raw_payload_bytes, 'agent_host_maintenance', this.#database).value,
     );
 
-    assertMaintenanceStateIntegrity(row, this.#workspaceId, value);
+    // SAFETY: snapshotWorkspaceSqlProjection threw unless the row carried exactly the
+    // projected key set; claimed the concrete maintenance row shape.
+    assertMaintenanceStateIntegrity(row as MaintenanceProjectedRow, this.#workspaceId, value);
 
     return { generation: value.generation, status: value.status };
   }
@@ -1399,7 +1442,9 @@ export class MastraSessionLedger {
     const row = snapshotPayloadDigestRow(input, 'agent_host_readonly_dispatch_activation');
 
     if (!row) throw new Error('read-only dispatch activation is invalid');
-    const value: unknown = JSON.parse(row.payload);
+    // SAFETY: the write side persists canonicalJson(activation) and the digest gate below
+    // proves canonicality; claimed CanonicalJsonValue for the narrowed parser.
+    const value = JSON.parse(row.payload) as CanonicalJsonValue;
     const activation = parseReadOnlyDispatchActivation(value, actionId);
 
     if (!activation || row.digest !== canonicalJsonDigest(value))
@@ -1613,7 +1658,9 @@ export class MastraSessionLedger {
     const row = snapshotPayloadDigestRow(input, 'agent_host_synthesis_observation_correction');
 
     if (!row) throw new Error('synthesis correction receipt is invalid');
-    const value: unknown = JSON.parse(row.payload);
+    // SAFETY: the write side persists canonicalJson(plan) and the digest gate below
+    // proves canonicality; claimed CanonicalJsonValue for the narrowed parser.
+    const value = JSON.parse(row.payload) as CanonicalJsonValue;
     const receipt = parseSynthesisCorrectionReceipt(value);
 
     if (!receipt) throw new Error('synthesis correction receipt is invalid');
