@@ -1475,6 +1475,12 @@
     "tests/helpers/public-prewriter-fixture.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
+    "tests/helpers/run-entrypoint-shared.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/helpers/run-entrypoint-shared.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
     "tests/helpers/run-entrypoint-test-support.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 4
     },
@@ -1859,6 +1865,12 @@
     "tests/run-entrypoint-recovery.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
+    "tests/run-entrypoint-unprepared-recovery.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
+    },
+    "tests/run-entrypoint-unprepared-recovery.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
     "tests/run-entrypoint.test.ts|anti-slop(no-known-value-widening)|af50edd02a7e": {
       "count": 1
     },
@@ -1884,22 +1896,19 @@
       "count": 1
     },
     "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|a2893b5c6e65": {
-      "count": 4
+      "count": 1
     },
     "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|b4ed3311bc04": {
       "count": 3
     },
     "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 4
+      "count": 1
     },
     "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|f01c30dff04e": {
       "count": 1
     },
     "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|f84ecc45964e": {
       "count": 35
-    },
-    "tests/run-entrypoint.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
-      "count": 1
     },
     "tests/run-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|00f72825b8bc": {
       "count": 2
@@ -1938,7 +1947,7 @@
       "count": 1
     },
     "tests/run-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|e1cb66b122fb": {
-      "count": 2
+      "count": 1
     },
     "tests/runtime-config-rebind-limits.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 2
