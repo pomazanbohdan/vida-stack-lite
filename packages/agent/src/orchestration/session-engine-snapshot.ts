@@ -33,6 +33,7 @@ import type { SessionBridgeSnapshot } from './mastra-session-bridge.js';
 import type { SessionHandoffContext } from './session-handoff.js';
 import { createSessionActionProjector, sessionActionsForWave } from './session-handoff.js';
 import { assertCanonicalJsonValue, canonicalJson, canonicalJsonDigest } from '../contracts/public-ingress.js';
+import type { CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { compileDevelopmentWorkflow, type WorkflowLifecycleRisk } from './workflow-plan.js';
 import { correctiveExecutionSchema, type CorrectiveExecution } from './corrective-execution-contract.js';
 import type { QualifiedRuntimeCodeContinuationReceipt } from './qualified-runtime-code-continuation.js';
@@ -93,14 +94,14 @@ function validUntrustedMastraStep(value: Record<string, unknown>): value is Untr
   );
 }
 
-function normalizeCorrectiveExecution(value: unknown): CorrectiveExecution {
+function normalizeCorrectiveExecution(value: CorrectiveExecution): CorrectiveExecution {
   assertCanonicalJsonValue(value, '$.correctiveExecution');
-  const detached: Record<string, unknown> = {};
+  const detached: Record<string, CanonicalJsonValue> = {};
   Object.setPrototypeOf(detached, null);
   Object.assign(detached, value);
 
   if (unknownRecord(detached.authorization)) {
-    const authorization: Record<string, unknown> = {};
+    const authorization: Record<string, CanonicalJsonValue> = {};
     Object.setPrototypeOf(authorization, null);
     Object.assign(authorization, detached.authorization);
     detached.authorization = authorization;
@@ -1078,7 +1079,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
   };
 
   const parseRequests = (
-    values: unknown,
+    values: readonly unknown[] | undefined,
     expected: readonly SessionBridgeRequest[],
     message: string,
     completed = false,
@@ -1098,7 +1099,11 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     return parsed;
   };
 
-  const parseCompleteObservations = (values: unknown, expected: readonly SessionBridgeRequest[], message: string) => {
+  const parseCompleteObservations = (
+    values: readonly unknown[] | undefined,
+    expected: readonly SessionBridgeRequest[],
+    message: string,
+  ) => {
     requireEngine(unknownArray(values) && values.length === expected.length, message);
 
     const parsed = values.map((entry) => {
@@ -1408,7 +1413,7 @@ interface InitialSourceEngineContinuation {
  */
 export function readInitialSourceContinuationSessionEngineSnapshot(
   binding: SessionEngineBinding,
-  value: unknown,
+  value: InitialSourceContinuationReceipt,
   journalSnapshot: MastraSessionLedgerSnapshot,
   hostSnapshot: HostStateSnapshot,
   frontierCodeRebind?: InitialSourceFrontierCodeRebindReceipt | null,
