@@ -2244,6 +2244,48 @@ export function registryDigest(registry: InstructionRegistry): string {
   return digest(Object.fromEntries(Object.entries(registry).filter(([key]) => key !== 'digest')));
 }
 
+// the pre-parse gates own the strict key set and the exact schema literal (plain equality);
+// instruction entries are validated by validateInstructionEntry after the shape gate; the strict schema keeps the remaining fields exact
+const instructionRegistrySchema = z.strictObject({
+  $schema: z.string().optional(),
+  schema: z.literal('InstructionRegistry/v1'),
+  registry_id: z
+    .string()
+    .max(256)
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  revision: z.number().refine((n) => Number.isInteger(n) && n >= 1),
+  source_revision: z
+    .string()
+    .max(2048)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  instructions: z.array(z.unknown()).min(1).max(64),
+  updated_at: z
+    .string()
+    .max(64)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  digest: z.string().regex(DIGEST),
+});
+
+// the legacy gate rejects anything that is not a dense 1..64 array, so undefined (a missing key) fails identically to a non-array value
+function validateRegistryInstructionEntries(
+  instructions: CanonicalJsonValue | undefined,
+): readonly ResearchDecisionInstruction[] {
+  if (!Array.isArray(instructions) || instructions.length < 1 || instructions.length > 64)
+    fail('registry instructions invalid');
+  denseArray(instructions, 'registry instructions');
+  const seen = new Set<string>();
+
+  return instructions.map((item) => {
+    const instruction = validateInstructionEntry(item);
+
+    if (seen.has(instruction.instruction_id)) fail('registry contains duplicate instruction');
+    seen.add(instruction.instruction_id);
+
+    return instruction;
+  });
+}
+
 export function validateInstructionRegistry(value: unknown): InstructionRegistry {
   const registry = asRecord(value, 'instruction registry');
 
@@ -2252,37 +2294,63 @@ export function validateInstructionRegistry(value: unknown): InstructionRegistry
   exactKeys(registry, RECORD_KEYS.registry, 'instruction registry');
   optionalSchema(registry.$schema, 'InstructionRegistry');
 
-  const registryId = text(registry.registry_id, 'registry_id', 256);
+  const parsed = instructionRegistrySchema.safeParse(registry);
 
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/.test(registryId)) fail('registry_id invalid');
+  if (!parsed.success) {
+    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
 
-  if (!Number.isInteger(registry.revision) || Number(registry.revision) < 1) fail('registry revision invalid');
-  const sourceRevision = text(registry.source_revision, 'registry source_revision', 2048);
-  const updatedAt = date(registry.updated_at, 'registry updated_at');
-  const instructionValues = registry.instructions;
+    // first issue by legacy field order maps to the legacy message and code
+    const registryIdSecret =
+      activationTextBasicValid(registry.registry_id, 256) && sensitiveMaterial(registry.registry_id);
 
-  if (!Array.isArray(instructionValues) || instructionValues.length < 1 || instructionValues.length > 64)
-    fail('registry instructions invalid');
-  denseArray(instructionValues, 'registry instructions');
-  const seen = new Set<string>();
+    if (failed.has('registry_id') || registryIdSecret) {
+      if (registryIdSecret) fail('registry_id contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
 
-  const instructions = instructionValues.map((item) => {
-    const instruction = validateInstructionEntry(item);
+      fail('registry_id invalid');
+    }
 
-    if (seen.has(instruction.instruction_id)) fail('registry contains duplicate instruction');
-    seen.add(instruction.instruction_id);
+    if (failed.has('revision')) fail('registry revision invalid');
 
-    return instruction;
-  });
+    const sourceRevisionSecret =
+      activationTextBasicValid(registry.source_revision, 2048) && sensitiveMaterial(registry.source_revision);
+
+    if (failed.has('source_revision') || sourceRevisionSecret)
+      failActivationTextField('registry source_revision', sourceRevisionSecret);
+
+    // the compound date guards re-invoke in legacy order; the instructions block re-invokes below
+    date(registry.updated_at, 'registry updated_at');
+
+    if (failed.has('instructions')) fail('registry instructions invalid');
+
+    validateRegistryInstructionEntries(registry.instructions);
+
+    if (failed.has('digest')) fail('registry digest invalid');
+
+    // every schema issue maps above; this guard keeps the branch total
+    fail('instruction registry shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+  }
+
+  const data = parsed.data;
+
+  // imperative checks the schema cannot express, in legacy field order
+  if (sensitiveMaterial(data.registry_id))
+    fail('registry_id contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
+
+  if (sensitiveMaterial(data.source_revision))
+    fail('registry source_revision contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
+
+  date(data.updated_at, 'registry updated_at');
+
+  const instructions = validateRegistryInstructionEntries(registry.instructions);
 
   const base = {
     schema: 'InstructionRegistry/v1' as const,
-    registry_id: registryId,
-    revision: Number(registry.revision),
-    source_revision: sourceRevision,
+    registry_id: data.registry_id,
+    revision: data.revision,
+    source_revision: data.source_revision,
     instructions,
-    updated_at: updatedAt,
-    digest: hash(registry.digest, 'registry digest'),
+    updated_at: data.updated_at,
+    digest: data.digest,
   };
 
   const result = registry.$schema === undefined ? base : { $schema: text(registry.$schema, '$schema', 2048), ...base };
