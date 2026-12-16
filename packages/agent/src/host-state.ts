@@ -2372,7 +2372,7 @@ function assertTaskSourceProjectionRepairRetry(
   fence: MaintenanceFence,
   prior: ReturnType<typeof taskSourceProjectionRepairRow>,
   hasProjection: boolean,
-  value: Readonly<Record<string, unknown>>,
+  value: Readonly<Record<string, CanonicalJsonValue>>,
   rows: readonly TaskSourceWorkProjectionRow[],
   payload: string,
   digest: string,
@@ -2416,7 +2416,7 @@ function saveTaskSourceProjectionRepair(
   workspaceId: string,
   operationId: string,
   fence: MaintenanceFence,
-  value: Readonly<Record<string, unknown>>,
+  value: Readonly<Record<string, CanonicalJsonValue>>,
   payload: string,
   digest: string,
 ): void {
@@ -2438,7 +2438,7 @@ function repairTaskSourceWorkProjection(
   database: Database,
   workspaceId: string,
   fence: MaintenanceFence,
-): Readonly<Record<string, unknown>> {
+): Readonly<Record<string, CanonicalJsonValue>> {
   const operationId = fence.binding.operation_id,
     operationTable = database
       .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_task_source_binding_operation'")
@@ -10631,7 +10631,9 @@ export class HostStateStore {
   }
 
   /** Backfill the checked task-source work scalar under one held maintenance transaction. */
-  repairTaskSourceBindingWorkProjection(receipt: MaintenanceFenceReceipt): Readonly<Record<string, unknown>> {
+  repairTaskSourceBindingWorkProjection(
+    receipt: MaintenanceFenceReceipt,
+  ): Readonly<Record<string, CanonicalJsonValue>> {
     requireState(!this.#database.inTransaction, 'nested task source projection repair forbidden');
 
     return this.#transactionWithProducerFence(() =>
