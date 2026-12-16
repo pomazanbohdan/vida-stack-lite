@@ -2226,15 +2226,91 @@ export function validateRecordInstructionActivation(
   const isDecision = record.schema === 'DecisionRecord/v1';
   const label = isDecision ? 'decision instruction activation' : 'research instruction activation';
   exactKeys(activation, RECORD_ACTIVATION_KEYS, label);
-  id(activation.use_id, label + ' use_id', USE_ID);
-  enumValue(activation.risk, ['low', 'medium', 'high'], label + ' risk');
-  enumValue(activation.phase, ACTIVATION_PHASES, label + ' phase', 'GAP-RESEARCH-ACTIVATION-001');
-  text(activation.lane, label + ' lane', 128);
-  enumValue(
-    activation.trigger,
-    isDecision ? DECISION_ACTIVATION_TRIGGERS : RESEARCH_ACTIVATION_TRIGGERS,
-    label + ' trigger',
-  );
+
+  // the pre-parse gates own the record shape and the strict key set; the trigger enum is conditional on the
+  // decision flag, so the strict schema is built per call; the strict schema keeps the own-field checks exact
+  // (the use_id pattern, the three enums, the lane text shape, both id arrays' bounds, density and item shape,
+  // and the registry digest); the strings gates re-invoke verbatim at their legacy positions for the uniqueness
+  // and density rules and their distinct duplicates message, and the per-item id pattern delegates and the
+  // source_digests composite gates stay imperative at their legacy positions
+  const recordActivationSchema = z.strictObject({
+    use_id: z.string().regex(USE_ID),
+    risk: z.enum(['low', 'medium', 'high']),
+    phase: z.enum(ACTIVATION_PHASES),
+    lane: z
+      .string()
+      .max(128)
+      .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+    trigger: z.enum([...(isDecision ? DECISION_ACTIVATION_TRIGGERS : RESEARCH_ACTIVATION_TRIGGERS)]),
+    required_instruction_ids: z
+      .array(
+        z
+          .string()
+          .max(128)
+          .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v) && !sensitiveMaterial(v)),
+      )
+      .max(64),
+    instruction_ids: z
+      .array(
+        z
+          .string()
+          .max(128)
+          .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v) && !sensitiveMaterial(v)),
+      )
+      .min(1)
+      .max(64),
+    registry_digest: z.string().regex(DIGEST),
+    // the key is wholly owned by the imperative source_digests gates: optional keeps a missing key out of the
+    // schema so the incomplete gate fires at its legacy position exactly as legacy runs it
+    source_digests: z.unknown().optional(),
+  });
+
+  const parsed = recordActivationSchema.safeParse(activation);
+
+  if (!parsed.success) {
+    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
+
+    // first issue by legacy field order maps to the legacy message and code
+    if (failed.has('use_id')) fail(label + ' use_id invalid');
+
+    if (failed.has('risk')) fail(label + ' risk invalid');
+
+    if (failed.has('phase')) fail(label + ' phase invalid', 'GAP-RESEARCH-ACTIVATION-001');
+
+    const laneSecret = activationTextBasicValid(activation.lane, 128) && sensitiveMaterial(activation.lane);
+
+    if (failed.has('lane') || laneSecret) failActivationTextField(label + ' lane', laneSecret);
+
+    if (failed.has('trigger')) fail(label + ' trigger invalid');
+
+    if (failed.has('required_instruction_ids')) fail(label + ' required_instruction_ids invalid');
+
+    // the strings gate re-invokes verbatim and the id-pattern delegate fires at the legacy position
+    const requiredInstructionIds = strings(
+      activation.required_instruction_ids,
+      label + ' required_instruction_ids',
+      64,
+      0,
+      128,
+    );
+
+    requiredInstructionIds.forEach((instructionId) => id(instructionId, label + ' required instruction_id'));
+
+    if (failed.has('instruction_ids')) fail(label + ' instruction_ids invalid');
+
+    const instructionIds = strings(activation.instruction_ids, label + ' instruction_ids', 64, 1, 128);
+
+    instructionIds.forEach((instructionId) => id(instructionId, label + ' instruction_id'));
+
+    if (failed.has('registry_digest')) fail(label + ' registry_digest invalid');
+
+    // every schema issue maps above; this guard keeps the branch total
+    fail(label + ' shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+  }
+
+  // the schema proved use_id, risk, phase, the lane shape, the conditional trigger, both id arrays and the
+  // registry digest; the lane privacy gate and the strings gates re-invoke at their legacy positions
+  if (sensitiveMaterial(parsed.data.lane)) failActivationTextField(label + ' lane', true);
 
   const requiredInstructionIds = strings(
     activation.required_instruction_ids,
@@ -2247,7 +2323,6 @@ export function validateRecordInstructionActivation(
   requiredInstructionIds.forEach((instructionId) => id(instructionId, label + ' required instruction_id'));
   const instructionIds = strings(activation.instruction_ids, label + ' instruction_ids', 64, 1, 128);
   instructionIds.forEach((instructionId) => id(instructionId, label + ' instruction_id'));
-  hash(activation.registry_digest, label + ' registry_digest');
 
   if (!Array.isArray(activation.source_digests))
     fail(label + ' source_digests are incomplete', 'GAP-RESEARCH-ACTIVATION-001');
