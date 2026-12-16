@@ -1361,7 +1361,7 @@ function isKeyedObject(value: unknown): value is Record<string, unknown> {
 }
 
 function isThenCarrier(value: unknown): value is { readonly then?: unknown } {
-  return value !== null && (isObjectValue(value) || typeof value === 'function');
+  return value !== null && (isObjectValue(value) || isFunctionValue(value));
 }
 
 function isHostGovernanceCapability(value: unknown): value is HostGovernanceCapability {
@@ -1370,7 +1370,7 @@ function isHostGovernanceCapability(value: unknown): value is HostGovernanceCapa
 }
 
 function isStringEncode(value: unknown): value is (input: unknown) => string {
-  return typeof value === 'function';
+  return isFunctionValue(value);
 }
 
 function isUnknownArray(value: unknown): value is readonly unknown[] {
@@ -1429,7 +1429,7 @@ function parseSessionBridgeSnapshotValue(value: unknown): SessionBridgeSnapshot 
 }
 
 function hasThenFunction(value: unknown): boolean {
-  return isThenCarrier(value) && typeof value.then === 'function';
+  return isThenCarrier(value) && isFunctionValue(value.then);
 }
 
 function validGateVersion(value: unknown): value is StateVersion {
@@ -1735,7 +1735,7 @@ function assertCodexDesktopAdapterContractValue(value: unknown): asserts value i
   requireState(
     Object.keys(services).length === serviceKeys.length &&
       serviceKeys.every((key) => Object.hasOwn(services, key)) &&
-      serviceKeys.slice(0, 4).every((key) => typeof services[key] === 'function'),
+      serviceKeys.slice(0, 4).every((key) => isFunctionValue(services[key])),
     'Desktop adapter service closure invalid',
   );
   const attempts: unknown = services.workflow_attempts;
@@ -1745,7 +1745,7 @@ function assertCodexDesktopAdapterContractValue(value: unknown): asserts value i
   const attemptKeys = ['claimWorkflowAssignment', 'completeWorkflowAttempt', 'markWorkflowAttemptUncertain'];
   requireState(
     Object.keys(attemptServices).length === attemptKeys.length &&
-      attemptKeys.every((key) => typeof attemptServices[key] === 'function'),
+      attemptKeys.every((key) => isFunctionValue(attemptServices[key])),
     'Desktop workflow service closure invalid',
   );
 }
@@ -22906,7 +22906,7 @@ export class HostStateStore {
   ): HostStateSnapshot & { readonly journalVersion: StateVersion } {
     const request = validateExpiredIssuedSourceReportRecoveryRequest(input);
     requireState(
-      typeof verifyCurrent === 'function' &&
+      isFunctionValue(verifyCurrent) &&
         verifyCurrent.constructor.name !== 'AsyncFunction' &&
         !this.#database.inTransaction,
       'expired issued Source report recovery verifier or transaction invalid',
