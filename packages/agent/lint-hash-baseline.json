@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-16 errors=2619",
+  "generatedFrom": "oxlint json 2026-12-16 errors=2617",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -374,18 +374,6 @@
     "src/config/host-persisted-row.ts|anti-slop(no-unsafe-dictionary-type)|7584555a8a3e": {
       "count": 1
     },
-    "src/config/initialization-record.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 1
-    },
-    "src/config/initialization-record.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 1
-    },
-    "src/config/initialization-record.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 1
-    },
-    "src/config/initialization-record.ts|import(no-cycle)|fcc08da63b32": {
-      "count": 1
-    },
     "src/config/intake-payload-boundary.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
     },
@@ -449,10 +437,16 @@
     "src/config/runtime-config.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
       "count": 2
     },
-    "src/config/runtime-config.ts|import(no-cycle)|a100b1844e53": {
+    "src/config/runtime-config.ts|import(no-cycle)|a7d04ce87a01": {
       "count": 1
     },
-    "src/config/runtime-config.ts|import(no-cycle)|a7d04ce87a01": {
+    "src/config/runtime-initialization-receipt-validation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "src/config/runtime-initialization-receipt-validation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "src/config/runtime-initialization-receipt-validation.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
     "src/config/safe-repository-access.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {

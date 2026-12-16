@@ -419,20 +419,6 @@
       "count": 6
     }
   },
-  "src/config/initialization-record.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
-    },
-    "import/no-cycle": {
-      "count": 1
-    }
-  },
   "src/config/intake-payload-boundary.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 2
@@ -521,7 +507,18 @@
       "count": 2
     },
     "import/no-cycle": {
-      "count": 2
+      "count": 1
+    }
+  },
+  "src/config/runtime-initialization-receipt-validation.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
     }
   },
   "src/config/safe-repository-access.ts": {
