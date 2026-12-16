@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-16 errors=2606",
+  "generatedFrom": "oxlint json 2026-12-16 errors=2598",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -594,7 +594,7 @@
       "count": 17
     },
     "src/host-state.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 12
+      "count": 4
     },
     "src/host-state.ts|anti-slop(no-runtime-typeof)|a23954658552": {
       "count": 2
