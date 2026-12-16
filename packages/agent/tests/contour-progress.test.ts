@@ -1389,6 +1389,7 @@ function frozenCrapV3() {
   const base = frozenCrapV2();
   const partition = mutationPartitions().find((row) => row.name === 'main-config')!;
   const originals = ['src/config/runtime-config.ts', 'src/config/legacy-project-context.ts'];
+
   const currents = [
     'src/config/runtime-config.ts',
     'src/config/project-context.ts',
