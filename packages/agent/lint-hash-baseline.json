@@ -350,6 +350,9 @@
     "src/config/clean-initialization-admission.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
       "count": 3
     },
+    "src/config/config-json-snapshot-boundary.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
     "src/config/host-persisted-row.ts|anti-slop(no-runtime-typeof)|20a82f3bc09b": {
       "count": 1
     },
@@ -444,9 +447,6 @@
       "count": 1
     },
     "src/config/runtime-config.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
-      "count": 2
-    },
-    "src/config/runtime-config.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
     },
     "src/config/runtime-config.ts|import(no-cycle)|a100b1844e53": {
