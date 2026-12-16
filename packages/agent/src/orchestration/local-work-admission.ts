@@ -25,7 +25,11 @@ import {
   type WorkIdentity,
   type StateVersion,
 } from '../host-state.js';
-import { snapshotDeclaredSources, snapshotRuntimePackageSources } from './scoped-source-snapshot.js';
+import {
+  snapshotDeclaredSources,
+  snapshotRuntimePackageSources,
+  type IssuedScopedSourceSnapshot,
+} from './scoped-source-snapshot.js';
 import { type SessionHandoffContext } from './session-handoff.js';
 import { sessionBridgeRunId } from './mastra-session-bridge-contract.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
@@ -191,7 +195,7 @@ export function admitLocalSessionWork(input: LocalWorkAdmissionInput) {
     ),
     'accepted scope path is outside selected project membership',
   );
-  const source = snapshotDeclaredSources(access, scope.allowed_paths);
+  const source: IssuedScopedSourceSnapshot = snapshotDeclaredSources(access, scope.allowed_paths);
   requireAdmission(
     context.scope_digest === source.digest &&
       scope.source_revision === source.digest &&

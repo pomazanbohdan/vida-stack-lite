@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto';
 import { Ajv2020 } from 'ajv/dist/2020.js';
-import { parseDocumentationPolicyTransitionEnvelope } from './transition-proof.js';
+import {
+  parseDocumentationPolicyTransitionEnvelope,
+  type DocumentationPolicyTransitionEnvelope,
+  type DocumentationTransitionMap,
+} from './transition-proof.js';
 import eventSchema from '../../schemas/documentation-change-event.v1.schema.json' with { type: 'json' };
 import { validateDocumentationClearCheckpointSchema as validCheckpoint } from './clear-checkpoint-validator.js';
 import type { DocumentationClearCheckpoint } from './clear.js';
@@ -66,7 +70,7 @@ export function validatePolicyMapAddition(beforeBytes: string, afterBytes: strin
   return added;
 }
 
-export function parseDocumentationPolicyTransition(bytes: Uint8Array) {
+export function parseDocumentationPolicyTransition(bytes: Uint8Array): DocumentationPolicyTransitionEnvelope {
   return parseDocumentationPolicyTransitionEnvelope(bytes);
 }
 
@@ -101,7 +105,7 @@ export function documentationPolicyTransitionPreimages(
   },
   baseline: DocumentationClearCheckpoint,
   currentPolicyBytes: Uint8Array,
-) {
+): DocumentationTransitionMap[] {
   const access = requireSafeRepositoryAccess(input.repository_root);
   const file = documentationPolicyTransitionPath(input.work_id);
 

@@ -102,7 +102,7 @@ type IssuedScopedSourceEntry = ScopedSourceEntry &
     | { readonly exists: false; readonly bytes: null; readonly sha256: null }
   );
 
-interface IssuedScopedSourceSnapshot extends ScopedSourceSnapshot {
+export interface IssuedScopedSourceSnapshot extends ScopedSourceSnapshot {
   readonly entries: readonly IssuedScopedSourceEntry[];
 }
 

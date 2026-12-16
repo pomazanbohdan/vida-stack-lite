@@ -23,12 +23,12 @@ interface DocumentationTransitionFile {
   bytes: string;
 }
 
-interface DocumentationTransitionMap extends DocumentationTransitionFile {
+export interface DocumentationTransitionMap extends DocumentationTransitionFile {
   sha256: string;
   size: number;
 }
 
-interface DocumentationPolicyTransitionEnvelope extends RecordValue {
+export interface DocumentationPolicyTransitionEnvelope extends RecordValue {
   plan: RecordValue & {
     added_maps: DocumentationTransitionMap[];
     source_admission: RecordValue | null;
