@@ -4580,6 +4580,12 @@ caller to decide recovery. Its contracts:
   `dist` is built from Source and a differing commit makes the shared tree
   stale. When commits differ, run `bun run build:pinned` locally or run only
   suites that do not read `dist`.
+- Exception: suites that walk `dist` as a source tree (for example the
+  `fs-safe-attestation` scoped-source walks) reject a junctioned `dist`
+  (`must not traverse symlinked directory`). For those suites replace the
+  junction with a byte copy of `dist` (robocopy `/E`; measured ~201ms)
+  before running — bz101 precedent, where the junction caused 9 baseline
+  failures across host-state/run-entrypoint/ISC suites.
 - An existing `node_modules`/`dist` (real directory or link, including a
   dangling junction) is reported and skipped, never replaced.
 
