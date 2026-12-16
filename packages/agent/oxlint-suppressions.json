@@ -299,7 +299,7 @@
       "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 7
+      "count": 2
     }
   },
   "bin/runtime-code-rebind.ts": {
