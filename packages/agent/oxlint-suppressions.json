@@ -1385,7 +1385,7 @@
   },
   "tests/envelopes-boundary.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 15
+      "count": 4
     },
     "anti-slop/no-unknown-parameters": {
       "count": 4

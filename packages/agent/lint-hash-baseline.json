@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-16 errors=2683",
+  "generatedFrom": "oxlint json 2026-12-16 errors=2672",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -1356,16 +1356,13 @@
       "count": 2
     },
     "tests/envelopes-boundary.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 2
+      "count": 1
     },
     "tests/envelopes-boundary.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 10
+      "count": 1
     },
     "tests/envelopes-boundary.test.ts|anti-slop(no-runtime-typeof)|b9019ea3d02e": {
       "count": 2
-    },
-    "tests/envelopes-boundary.test.ts|anti-slop(no-runtime-typeof)|f1d98c5c5a53": {
-      "count": 1
     },
     "tests/envelopes-boundary.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 3
