@@ -16,7 +16,7 @@ import { configuredTestContext } from './configured-context.js';
 import fc from 'fast-check';
 import { assertProperty } from './helpers/assert-property.js';
 import { expectReturned } from './helpers/expect-rejection.ts';
-import { isFunctionValue, isObjectValue } from '../src/contracts/predicate-primitives.ts';
+import { isFunctionValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const requireEnvelopes = createRequire(import.meta.url);
 
@@ -103,7 +103,7 @@ function assertLedgerRejection(result: CoordinationLedgerValidationResult, code:
   );
   const issue = issues[0];
   assert.ok(issue);
-  assert.equal(typeof issue.message, 'string');
+  assert.equal(isStringValue(issue.message), true);
   assert.ok(issue.message.trim().length > 0);
   assert.equal(issue.message, issue.message.trim());
 
@@ -129,7 +129,7 @@ function assertLedgerRejection(result: CoordinationLedgerValidationResult, code:
     );
 
     const label = code === 'HISTORY_ID_DUPLICATE' ? pointer.slice(2) + ' identifiers' : labels.get(code);
-    assert.equal(typeof label, 'string');
+    assert.equal(isStringValue(label), true);
     assert.equal(issue.message, label + ' contains aliases or duplicate identifiers');
   }
 }
@@ -605,7 +605,7 @@ describe('runtime envelope canonicalization boundary', () => {
 
     for (const issue of result.issues) {
       assert.ok(issue !== null && isObjectValue(issue));
-      assert.equal(typeof issue.message, 'string');
+      assert.equal(isStringValue(issue.message), true);
       assert.match(issue.message, /^ledger record must match current CoordinationLedger\/v1: must /);
       assert.doesNotMatch(issue.message, /undefined|invalid value/);
     }
@@ -838,7 +838,7 @@ describe('runtime envelope canonicalization boundary', () => {
     const { MAX_CANONICAL_BYTES } = await import('../src/contracts/public-ingress.js');
     const atByteLimit = '\n'.repeat(MAX_CANONICAL_BYTES / 2 - 1);
     const encodedAtByteLimit = expectReturned(() => coordinationComponentJson(atByteLimit));
-    assert.equal(typeof encodedAtByteLimit, 'string');
+    assert.equal(isStringValue(encodedAtByteLimit), true);
     assert.ok(encodedAtByteLimit === JSON.stringify(atByteLimit));
     assert.equal(Buffer.byteLength(encodedAtByteLimit), MAX_CANONICAL_BYTES);
     assert.throws(() => coordinationComponentJson(atByteLimit + '\n'), {

@@ -10349,7 +10349,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
         assert.ok(Array.isArray(catalog.sources) && catalog.sources.length > 0);
         const key = requireRecord(catalog.sources[0], 'Admitted synthesis source').key;
-        assert.equal(typeof key, 'string');
+        assert.equal(isStringValue(key), true);
 
         const completeness: unknown = requireRecord(
           JSON.parse(researchFixtureSummary(0, admitted.sourceEntry.sha256)),
@@ -12771,7 +12771,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               expect(receipt.receipt_id).toMatch(/^validation-[a-f0-9]{40}$/);
               expect(receipt.verdict).toBe('pass');
               expect(receipt.implementation_fingerprint).toBe(acceptedJournal.state.source_scope?.digest);
-              assert.equal(typeof receipt.validator_role, 'string');
+              assert.equal(isStringValue(receipt.validator_role), true);
 
               return receipt.validator_role;
             })
