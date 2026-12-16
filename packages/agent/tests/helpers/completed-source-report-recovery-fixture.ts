@@ -17,11 +17,11 @@ import {
   type SessionBridgeObservation,
 } from '../../src/orchestration/mastra-session-bridge.js';
 import {
-  compareScopedSourceSnapshots,
   snapshotDeclaredSources,
   snapshotRuntimePackageSources,
   type ScopedSourceSnapshot,
 } from '../../src/orchestration/scoped-source-snapshot.js';
+import { compareScopedSourceSnapshots } from '../../src/orchestration/scoped-source-snapshot-comparison.js';
 import { runtimePackageAccess, runtimePackageCodePaths } from '../../src/config/runtime-config.js';
 import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 

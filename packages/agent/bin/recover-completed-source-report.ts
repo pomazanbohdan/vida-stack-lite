@@ -15,11 +15,11 @@ import { requireSafeRepositoryAccess } from '../src/config/safe-repository-acces
 import { sessionHandoffDatabasePath } from '../src/config/project-paths.ts';
 import { parseSessionBridgeObservation } from '../src/orchestration/mastra-session-bridge-contract.ts';
 import {
-  compareScopedSourceSnapshots,
   snapshotDeclaredSources,
   snapshotRuntimeManifestSources,
   snapshotRuntimePackageSources,
 } from '../src/orchestration/scoped-source-snapshot.ts';
+import { compareScopedSourceSnapshots } from '../src/orchestration/scoped-source-snapshot-comparison.ts';
 import { readLocalSourceWriteAuthorization } from '../src/orchestration/local-source-authorization.ts';
 import { acceptedSourceAuthorizationRevision } from '../src/orchestration/admitted-development-packet.ts';
 import {

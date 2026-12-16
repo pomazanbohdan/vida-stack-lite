@@ -17,9 +17,9 @@ import { requireSafeRepositoryAccess } from '../../src/config/safe-repository-ac
 import {
   snapshotDeclaredSources,
   snapshotRuntimePackageSources,
-  compareScopedSourceSnapshots,
   type ScopedSourceSnapshot,
 } from '../../src/orchestration/scoped-source-snapshot.ts';
+import { compareScopedSourceSnapshots } from '../../src/orchestration/scoped-source-snapshot-comparison.ts';
 import { deriveWorkspaceId } from '../../src/workspace-identity.ts';
 import {
   type HostStateStore,

@@ -5,7 +5,7 @@ import { loadProjectSetContext } from '../../src/config/project-context.ts';
 import { compileDevelopmentWorkflow } from '../../src/orchestration/workflow-plan.ts';
 import { sessionActionsForWave } from '../../src/orchestration/session-handoff.ts';
 import { buildSessionBridgeRequest } from '../../src/orchestration/mastra-session-bridge-contract.ts';
-import { compareScopedSourceSnapshots } from '../../src/orchestration/scoped-source-snapshot.ts';
+import { compareScopedSourceSnapshots } from '../../src/orchestration/scoped-source-snapshot-comparison.ts';
 import { projectConfiguredFrontierContinuationAction } from '../../src/orchestration/delivered-work-continuation.ts';
 import * as continuationProjection from '../../src/orchestration/delivered-work-continuation.ts';
 import type { AgentRuntimeConfig, WorkItemSelection } from '../../src/config/runtime-config.ts';

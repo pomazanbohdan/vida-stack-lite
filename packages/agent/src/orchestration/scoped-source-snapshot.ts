@@ -7,6 +7,7 @@ import type { HostStateSnapshot, WorkIdentity } from '../host-state-types.js';
 import type { HostStateStore } from '../host-state.js';
 import { expectedJavascriptFiles } from '../../tooling/maintained-source-inventory.js';
 import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { compareScopedSourceSnapshots, requireSnapshot } from './scoped-source-snapshot-comparison.js';
 
 type SourceReader = Pick<SafeRepositoryAccess, 'fileExists' | 'readBytes' | 'readStableBytes'>;
 
@@ -452,10 +453,6 @@ export function snapshotAdmittedTaskSources(input: {
   }
 }
 
-function requireSnapshot(condition: {} | null | undefined, message: string): asserts condition {
-  if (!condition) throw new Error(message);
-}
-
 function canonicalPaths(paths: readonly string[]): readonly string[] {
   requireSnapshot(
     Boolean(Array.isArray(paths)) && paths.length > 0 && paths.length <= 512,
@@ -547,36 +544,4 @@ export function snapshotDeclaredSources(reader: SourceReader, paths: readonly st
   const body = { schema: 'ScopedSourceSnapshot/v1' as const, entries: Object.freeze(entries) };
 
   return Object.freeze({ ...body, digest: canonicalJsonDigest(body) });
-}
-
-export function compareScopedSourceSnapshots(
-  before: ScopedSourceSnapshot,
-  after: ScopedSourceSnapshot,
-): readonly ScopedSourceChange[] {
-  requireSnapshot(
-    before.schema === 'ScopedSourceSnapshot/v1' &&
-      after.schema === 'ScopedSourceSnapshot/v1' &&
-      before.digest === canonicalJsonDigest({ schema: before.schema, entries: before.entries }) &&
-      after.digest === canonicalJsonDigest({ schema: after.schema, entries: after.entries }) &&
-      before.entries.length === after.entries.length &&
-      before.entries.every((entry, index) => entry.path === after.entries[index]?.path),
-    'scoped source snapshots have different scope or invalid digest',
-  );
-
-  return Object.freeze(
-    before.entries.flatMap((entry, index) => {
-      const next = after.entries[index]!;
-
-      if (entry.exists === next.exists && entry.sha256 === next.sha256 && entry.bytes === next.bytes) return [];
-
-      return [
-        Object.freeze({
-          path: entry.path,
-          kind: !entry.exists ? ('appeared' as const) : !next.exists ? ('disappeared' as const) : ('changed' as const),
-          before: entry,
-          after: next,
-        }),
-      ];
-    }),
-  );
 }

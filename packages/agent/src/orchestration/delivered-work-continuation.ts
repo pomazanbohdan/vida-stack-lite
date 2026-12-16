@@ -22,12 +22,12 @@ import {
 import { configuredContextForStage } from './configured-context.js';
 import { type SessionBridgeSnapshot } from './mastra-session-bridge.js';
 import {
-  compareScopedSourceSnapshots,
   parseScopedSourceSnapshot,
   type ScopedSourceChange,
   type ScopedSourceEntry,
   type ScopedSourceSnapshot,
 } from './scoped-source-snapshot.js';
+import { compareScopedSourceSnapshots } from './scoped-source-snapshot-comparison.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { sessionActionsForWave, type SessionHandoffContext } from './session-handoff.js';
 import { compileDevelopmentWorkflow, type WorkflowLifecycleRisk } from './workflow-plan.js';

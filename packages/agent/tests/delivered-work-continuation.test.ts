@@ -1276,7 +1276,7 @@ test('failed prewriter recovery basis preserves full resources and rejects unkno
   }
 });
 
-import { compareScopedSourceSnapshots } from '../src/orchestration/scoped-source-snapshot.ts';
+import { compareScopedSourceSnapshots } from '../src/orchestration/scoped-source-snapshot-comparison.ts';
 import type { ScopedSourceChange } from '../src/orchestration/scoped-source-snapshot.ts';
 import { assertAdmittedRuntimeCodeCurrent } from '../src/orchestration/admitted-session-execution.ts';
 import * as continuationProjection from '../src/orchestration/delivered-work-continuation.ts';

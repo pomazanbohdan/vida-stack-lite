@@ -22,7 +22,7 @@ import { validateInitialSourceFrontierCodeRebindReceipt } from './initial-source
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { parseMastraSessionLedgerState } from './mastra-session-ledger-codec.js';
 import { parseWorkflowSessionReservationData } from './workflow-session-reservation-contract.js';
-import { compareScopedSourceSnapshots } from './scoped-source-snapshot.js';
+import { compareScopedSourceSnapshots } from './scoped-source-snapshot-comparison.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 const hashPattern = /^[a-f0-9]{64}$/;

@@ -43,7 +43,8 @@ import {
   runtimePackageCodePaths,
 } from '../src/config/runtime-config.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
-import { snapshotDeclaredSources, compareScopedSourceSnapshots } from '../src/orchestration/scoped-source-snapshot.ts';
+import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
+import { compareScopedSourceSnapshots } from '../src/orchestration/scoped-source-snapshot-comparison.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { HostStateStore } from '../src/host-state.ts';
 import { createCompletedSourceReportRecoveryFixture } from './helpers/completed-source-report-recovery-fixture.ts';

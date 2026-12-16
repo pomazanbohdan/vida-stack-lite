@@ -19,7 +19,7 @@ import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../../src/con
 import { validateImplementationScope } from '../../src/contracts/implementation-scope.ts';
 import { loadRuntimeConfig } from '../../src/config/runtime-config.ts';
 import type { AgentRuntimeConfig } from '../../src/config/runtime-config.ts';
-import { compareScopedSourceSnapshots } from '../../src/orchestration/scoped-source-snapshot.ts';
+import { compareScopedSourceSnapshots } from '../../src/orchestration/scoped-source-snapshot-comparison.ts';
 import type {
   ClosedConfigTransitionProof as ClosedTransition,
   DeliveredWorkContinuationRequest as ContinuationRequest,

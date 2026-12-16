@@ -1479,11 +1479,8 @@ import { deriveWorkspaceId, loadRuntimeConfig, runtimeConfigDigest } from '../sr
 import type { WorkItemSelection } from '../src/config/runtime-config.ts';
 import { runtimePackageAccess, runtimePackageCodePaths } from '../src/config/runtime-config.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
-import {
-  snapshotDeclaredSources,
-  snapshotRuntimePackageSources,
-  compareScopedSourceSnapshots,
-} from '../src/orchestration/scoped-source-snapshot.ts';
+import { snapshotDeclaredSources, snapshotRuntimePackageSources } from '../src/orchestration/scoped-source-snapshot.ts';
+import { compareScopedSourceSnapshots } from '../src/orchestration/scoped-source-snapshot-comparison.ts';
 import { sessionActionsForWave } from '../src/orchestration/session-handoff.ts';
 import {
   buildSessionBridgeRequest,

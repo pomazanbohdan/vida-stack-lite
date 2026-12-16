@@ -46,11 +46,8 @@ import {
   validateContinuationSourceChangePaths,
   validateCurrentSourceScopeBridge,
 } from '../src/orchestration/delivered-work-continuation.ts';
-import {
-  compareScopedSourceSnapshots,
-  snapshotDeclaredSources,
-  snapshotRuntimePackageSources,
-} from '../src/orchestration/scoped-source-snapshot.ts';
+import { snapshotDeclaredSources, snapshotRuntimePackageSources } from '../src/orchestration/scoped-source-snapshot.ts';
+import { compareScopedSourceSnapshots } from '../src/orchestration/scoped-source-snapshot-comparison.ts';
 import {
   projectCurrentInitialSourceRequest,
   validateInitialSourceContinuationReceipt,

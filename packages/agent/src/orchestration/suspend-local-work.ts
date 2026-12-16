@@ -29,7 +29,8 @@ import {
   validateObservedActivationUseWritePlan,
   validateActivationUse,
 } from '../research-decision.js';
-import { compareScopedSourceSnapshots, type ScopedSourceSnapshot } from './scoped-source-snapshot.js';
+import { compareScopedSourceSnapshots } from './scoped-source-snapshot-comparison.js';
+import { type ScopedSourceSnapshot } from './scoped-source-snapshot.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
 
 function requireSuspension(value: unknown, message: string): asserts value {

@@ -64,12 +64,12 @@ import {
   type SessionBridgeRequest,
 } from './mastra-session-bridge-contract.js';
 import {
-  compareScopedSourceSnapshots,
   snapshotDeclaredSources,
   parseScopedSourceSnapshot,
   type ScopedSourceChange,
   type ScopedSourceSnapshot,
 } from './scoped-source-snapshot.js';
+import { compareScopedSourceSnapshots } from './scoped-source-snapshot-comparison.js';
 import { attachObservedSourcePreparation } from './source-preflight-operations.js';
 import type { WorkflowSessionReservation } from '../runtime-kernel.js';
 import type { HostStateStore } from '../host-state.js';

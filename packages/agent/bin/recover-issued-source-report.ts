@@ -12,11 +12,8 @@ import { loadRuntimeConfig, runtimeConfigDigest } from '../src/config/runtime-co
 import { loadProjectSetContext } from '../src/config/project-context.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { sessionHandoffDatabasePath } from '../src/config/project-paths.ts';
-import {
-  compareScopedSourceSnapshots,
-  parseScopedSourceSnapshot,
-  snapshotDeclaredSources,
-} from '../src/orchestration/scoped-source-snapshot.ts';
+import { parseScopedSourceSnapshot, snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
+import { compareScopedSourceSnapshots } from '../src/orchestration/scoped-source-snapshot-comparison.ts';
 import { resolveCurrentTaskSourceFileRoot } from '../src/orchestration/task-source-binding.ts';
 import type {
   ExpiredIssuedSourceReportRecoveryRequest,

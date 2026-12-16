@@ -9,7 +9,7 @@ import { withWorkspaceDatabaseClose, withWorkspaceDatabaseCloseAsync } from '../
 import { sessionHandoffDatabaseRelativePath } from '../config/project-paths.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import { isRecord } from '../contracts/forward-controller-values.js';
-import { compareScopedSourceSnapshots } from './scoped-source-snapshot.js';
+import { compareScopedSourceSnapshots } from './scoped-source-snapshot-comparison.js';
 import {
   HostStateStore,
   createTaskSourceMutationPolicyRequest as createHostTaskSourceMutationPolicyRequest,

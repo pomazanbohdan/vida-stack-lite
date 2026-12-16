@@ -5159,7 +5159,7 @@ async function releaseTerminalOwner(args: string[]) {
             historicalSourceDigest: string;
             currentSourceDigest: string;
             drift: ReturnType<
-              typeof import('../src/orchestration/scoped-source-snapshot.ts').compareScopedSourceSnapshots
+              typeof import('../src/orchestration/scoped-source-snapshot-comparison.ts').compareScopedSourceSnapshots
             >;
           }
         | undefined,
@@ -5208,7 +5208,8 @@ async function releaseTerminalOwner(args: string[]) {
           canonicalHostRoot: root,
           paths: work.lifecycle.scope.fingerprint_paths,
         });
-        const { compareScopedSourceSnapshots } = await import('../src/orchestration/scoped-source-snapshot.ts');
+        const { compareScopedSourceSnapshots } =
+          await import('../src/orchestration/scoped-source-snapshot-comparison.ts');
         sourceEvidence = {
           historicalSourceDigest: historical.digest,
           currentSourceDigest: verifiedCurrentSource.digest,
@@ -5561,7 +5562,7 @@ async function releaseHistoricalOwner(
   const { deriveWorkspaceId } = await import('../src/workspace-identity.ts');
   const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts');
   const { readAdmittedSessionIntake } = await import('../src/orchestration/admitted-session-execution.ts');
-  const { compareScopedSourceSnapshots } = await import('../src/orchestration/scoped-source-snapshot.ts');
+  const { compareScopedSourceSnapshots } = await import('../src/orchestration/scoped-source-snapshot-comparison.ts');
 
   const { inspectHistoricalOwnerWork, suspendHistoricalOwnerWork } =
     await import('../src/orchestration/suspend-local-work.ts');
@@ -6936,8 +6937,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
     const { loadProjectSetContext } = await import('../src/config/project-context.ts');
     const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');
 
-    const { snapshotDeclaredSources, snapshotRuntimePackageSources, compareScopedSourceSnapshots } =
+    const { snapshotDeclaredSources, snapshotRuntimePackageSources } =
       await import('../src/orchestration/scoped-source-snapshot.ts');
+
+    const { compareScopedSourceSnapshots } = await import('../src/orchestration/scoped-source-snapshot-comparison.ts');
 
     const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
     const { inspectLocalSession } = await import('../src/orchestration/inspect-local-session.ts');
@@ -7215,8 +7218,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
     const { sessionActionsForWave } = await import('../src/orchestration/session-handoff.ts');
     const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
 
-    const { compareScopedSourceSnapshots, snapshotAdmittedTaskSources, snapshotDeclaredSources } =
+    const { snapshotAdmittedTaskSources, snapshotDeclaredSources } =
       await import('../src/orchestration/scoped-source-snapshot.ts');
+
+    const { compareScopedSourceSnapshots } = await import('../src/orchestration/scoped-source-snapshot-comparison.ts');
 
     const scopeDigest = requireOption(values.scope_digest, '--scope-digest');
     /** @type {import('../src/orchestration/session-handoff.ts').SessionHandoffContext} */
@@ -10312,7 +10317,8 @@ export async function run(args: string[] = process.argv.slice(2)) {
           if (issued?.host_reservation) {
             if (observation.host_attempt_id !== issued.host_reservation.receipt.attempt.attempt_id)
               fail('GAP-VIDA-RUN-EXECUTION-001', 'Observed native host attempt differs.');
-            const { compareScopedSourceSnapshots } = await import('../src/orchestration/scoped-source-snapshot.ts');
+            const { compareScopedSourceSnapshots } =
+              await import('../src/orchestration/scoped-source-snapshot-comparison.ts');
 
             const changedPaths =
               storedScope && sourceSnapshot

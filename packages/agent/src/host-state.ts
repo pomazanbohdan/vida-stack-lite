@@ -127,10 +127,10 @@ import {
 } from './orchestration/terminal-assurance-evidence.js';
 import { requireSafeRepositoryAccess } from './config/safe-repository-access.js';
 import {
-  compareScopedSourceSnapshots,
   parseScopedSourceSnapshot as validateTaskSourceJournalScope,
   snapshotDeclaredSources,
 } from './orchestration/scoped-source-snapshot.js';
+import { compareScopedSourceSnapshots } from './orchestration/scoped-source-snapshot-comparison.js';
 import {
   parseMastraSessionLedgerState,
   validateResearchJournalItem,

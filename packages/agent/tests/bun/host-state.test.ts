@@ -190,10 +190,8 @@ import {
 } from '../../src/orchestration/suspend-local-work.ts';
 import { admitLocalSessionWork, acquireLocalSourceWriterLease } from '../../src/orchestration/local-work-admission.ts';
 import { resumePausedLocalWork } from '../../src/orchestration/resume-paused-local-work.ts';
-import {
-  compareScopedSourceSnapshots,
-  snapshotDeclaredSources,
-} from '../../src/orchestration/scoped-source-snapshot.ts';
+import { snapshotDeclaredSources } from '../../src/orchestration/scoped-source-snapshot.ts';
+import { compareScopedSourceSnapshots } from '../../src/orchestration/scoped-source-snapshot-comparison.ts';
 import { requireSafeRepositoryAccess } from '../../src/config/safe-repository-access.ts';
 import {
   createLocalSessionReconciliationVerifier,

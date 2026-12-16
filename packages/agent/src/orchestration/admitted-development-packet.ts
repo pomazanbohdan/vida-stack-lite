@@ -25,7 +25,7 @@ import {
   projectQualifiedRuntimeCodeAncestor,
   type QualifiedRuntimeCodeContinuationReceipt,
 } from './qualified-runtime-code-continuation.js';
-import { compareScopedSourceSnapshots } from './scoped-source-snapshot.js';
+import { compareScopedSourceSnapshots } from './scoped-source-snapshot-comparison.js';
 import { isRecord as isPacketRecord } from '../contracts/forward-controller-values.js';
 
 const isArrayValue = (value: unknown): boolean => Array.isArray(value);

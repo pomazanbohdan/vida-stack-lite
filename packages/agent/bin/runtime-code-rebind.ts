@@ -31,13 +31,13 @@ import {
 import { resumePausedLocalWork } from '../src/orchestration/resume-paused-local-work.ts';
 import {
   compareRuntimeEndpointSnapshots,
-  compareScopedSourceSnapshots,
   parseScopedSourceSnapshot,
   snapshotDeclaredSources,
   snapshotRuntimePackageSources,
   snapshotRuntimeManifestSources,
   runtimeEndpointSourceTargets,
 } from '../src/orchestration/scoped-source-snapshot.ts';
+import { compareScopedSourceSnapshots } from '../src/orchestration/scoped-source-snapshot-comparison.ts';
 import {
   buildSessionBridgeRequest,
   parseSessionBridgeRequest,

@@ -16,7 +16,8 @@ import {
 
 import { configuredContextForStage } from './configured-context.js';
 import { type SessionBridgeSnapshot } from './mastra-session-bridge.js';
-import { compareScopedSourceSnapshots, type ScopedSourceSnapshot } from './scoped-source-snapshot.js';
+import { compareScopedSourceSnapshots } from './scoped-source-snapshot-comparison.js';
+import { type ScopedSourceSnapshot } from './scoped-source-snapshot.js';
 import { sessionActionsForWave } from './session-handoff.js';
 import {
   isInitialSourceContinuationReceipt,

@@ -12,11 +12,8 @@ import { initializeProject } from '../bin/init.ts';
 import { inspectScope, main as scopeMain } from '../bin/scope.ts';
 import { loadRuntimeConfig } from '../src/config/runtime-config.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
-import {
-  compareScopedSourceSnapshots,
-  snapshotDeclaredSources,
-  snapshotRuntimePackageSources,
-} from '../src/orchestration/scoped-source-snapshot.ts';
+import { snapshotDeclaredSources, snapshotRuntimePackageSources } from '../src/orchestration/scoped-source-snapshot.ts';
+import { compareScopedSourceSnapshots } from '../src/orchestration/scoped-source-snapshot-comparison.ts';
 import * as snapshots from '../src/orchestration/scoped-source-snapshot.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { expectAsyncReturned, expectRejection } from './helpers/expect-rejection.ts';

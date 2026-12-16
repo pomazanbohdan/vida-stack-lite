@@ -16,7 +16,7 @@ import {
 import type { WorkIdentity, WorkState, StateVersion } from '../host-state-types.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import type { ScopedSourceSnapshot, ScopedSourceChange } from './scoped-source-snapshot.js';
-import { compareScopedSourceSnapshots } from './scoped-source-snapshot.js';
+import { compareScopedSourceSnapshots } from './scoped-source-snapshot-comparison.js';
 import {
   validateClosedConfigRebindProof,
   validateContinuationSourceChangePaths,
