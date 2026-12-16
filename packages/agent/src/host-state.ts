@@ -1660,11 +1660,12 @@ function requireSynchronousVerification(result: unknown, message: string): void 
   requireState(synchronousProof(result, message) === undefined, message);
 }
 
-function parseStoredRecord(payload: string, label: string): Record<string, unknown> {
+function parseStoredRecord(payload: string, label: string): Record<string, CanonicalJsonValue> {
   const value: unknown = JSON.parse(payload);
   requireState(isPlainRecord(value), label + ' must be a JSON record');
 
-  return value;
+  // SAFETY: payloads are JSON.parse output, canonical by construction (JSON-representable values only - no bigint, undefined members, class instances or symbols), and each caller digest-binds its bytes: the unprepared recovery intake against intakeRef.sha256 in the immediately following assertUnpreparedRecoveryOriginalIntake, and the stored repair operation against its digest column before parsing; isPlainRecord's gate cannot narrow to canonical, so assert at this single producer bridge.
+  return value as Record<string, CanonicalJsonValue>;
 }
 
 function assertCodexDesktopAdapterContractValue(value: unknown): asserts value is CodexDesktopAdapterContract {
