@@ -2125,18 +2125,26 @@ function validateCompleteness(record: JsonRecord): void {
   assertCompletenessReadiness(record, completeness, external, unresolved);
 }
 
+// the readiness gate stays imperative at its legacy position: it owns the early return for every non-ready
+// record exactly as legacy runs it; the strict schema keeps the three binding-list own-field checks exact
+// (each list must be a non-empty array, elements unrestricted); all three issues share the single legacy
+// message and code, so the failure branch maps unconditionally and stays total
+const readyTraceBindingsSchema = z.strictObject({
+  br_ids: z.array(z.unknown()).min(1),
+  sr_ids: z.array(z.unknown()).min(1),
+  ac_ids: z.array(z.unknown()).min(1),
+});
+
 function validateReadyTrace(record: JsonRecord): void {
   if (record.readiness !== 'ready') return;
 
-  if (
-    !Array.isArray(record.br_ids) ||
-    record.br_ids.length === 0 ||
-    !Array.isArray(record.sr_ids) ||
-    record.sr_ids.length === 0 ||
-    !Array.isArray(record.ac_ids) ||
-    record.ac_ids.length === 0
-  )
-    fail('ready research requires BR/SR/AC bindings', 'GAP-RESEARCH-TRACE-001');
+  const parsed = readyTraceBindingsSchema.safeParse({
+    br_ids: record.br_ids,
+    sr_ids: record.sr_ids,
+    ac_ids: record.ac_ids,
+  });
+
+  if (!parsed.success) fail('ready research requires BR/SR/AC bindings', 'GAP-RESEARCH-TRACE-001');
 }
 
 function activationUseMatchesResolution(
