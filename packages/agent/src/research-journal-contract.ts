@@ -701,6 +701,29 @@ export function validateObservedBinding(value: unknown): ObservedResearchBinding
   return parsed.data;
 }
 
+// the pre-parse gates own schema (the shape check enums it through String() coercion) and
+// binding (validateObservedBinding); the strict schema keeps the remaining fields exact
+const observedRecordPlanSchema = z.strictObject({
+  schema: z.unknown(),
+  binding: z.unknown(),
+  observation_digest: z.string().regex(DIGEST),
+  result_digest: z.string().regex(DIGEST),
+  record_path: z
+    .string()
+    .max(512)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  record_pre_sha256: z.union([z.null(), z.string().regex(DIGEST)]),
+  record_sha256: z.string().regex(DIGEST),
+  changelog_path: z
+    .string()
+    .max(512)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  changelog_pre_sha256: z.union([z.null(), z.string().regex(DIGEST)]),
+  changelog_sha256: z.string().regex(DIGEST),
+  before_digest: z.union([z.null(), z.string().regex(DIGEST)]),
+  digest: z.string().regex(DIGEST),
+});
+
 /** Shape and digest check only; the persisted ledger and host must still prove authority. */
 export function validateObservedResearchRecordPlan(value: unknown): ObservedResearchRecordPlan {
   const plan = asRecord(value, 'observed research plan');
@@ -713,26 +736,41 @@ export function validateObservedResearchRecordPlan(value: unknown): ObservedRese
   )
     fail('observed research plan shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
 
-  const observationDigest = hash(plan.observation_digest, 'observed observation_digest');
-  const resultDigest = hash(plan.result_digest, 'observed result_digest');
-  const recordSha256 = hash(plan.record_sha256, 'observed record_sha256');
-  const changelogSha256 = hash(plan.changelog_sha256, 'observed changelog_sha256');
-  const digestValue = hash(plan.digest, 'observed digest');
-  const recordPreSha256Value: unknown = plan.record_pre_sha256;
+  const parsed = observedRecordPlanSchema.safeParse(plan);
 
-  const recordPreSha256 =
-    recordPreSha256Value === null ? null : hash(recordPreSha256Value, 'observed record_pre_sha256');
+  if (!parsed.success) {
+    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
 
-  const changelogPreSha256Value: unknown = plan.changelog_pre_sha256;
+    // first issue by legacy field order maps to the legacy message and code
+    if (failed.has('observation_digest')) fail('observed observation_digest invalid');
 
-  const changelogPreSha256 =
-    changelogPreSha256Value === null ? null : hash(changelogPreSha256Value, 'observed changelog_pre_sha256');
+    if (failed.has('result_digest')) fail('observed result_digest invalid');
 
-  const beforeDigestValue: unknown = plan.before_digest;
-  const beforeDigest = beforeDigestValue === null ? null : hash(beforeDigestValue, 'observed before_digest');
+    if (failed.has('record_sha256')) fail('observed record_sha256 invalid');
 
-  if ((recordPreSha256 === null) !== (beforeDigest === null))
+    if (failed.has('changelog_sha256')) fail('observed changelog_sha256 invalid');
+
+    if (failed.has('digest')) fail('observed digest invalid');
+
+    if (failed.has('record_pre_sha256')) fail('observed record_pre_sha256 invalid');
+
+    if (failed.has('changelog_pre_sha256')) fail('observed changelog_pre_sha256 invalid');
+
+    if (failed.has('before_digest')) fail('observed before_digest invalid');
+
+    // path text failures map through the same guards; the compound pointer checks re-invoke in legacy order
+    safePointer(plan.record_path, 'observed research record path');
+
+    safePointer(plan.changelog_path, 'observed research changelog path');
+
+    // every schema issue maps above; this guard keeps the branch total
+    fail('observed research plan shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+  }
+
+  // imperative checks the schema cannot express, in legacy field order
+  if ((parsed.data.record_pre_sha256 === null) !== (parsed.data.before_digest === null))
     fail('observed research before digest is inconsistent', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+
   const recordPath = safePointer(plan.record_path, 'observed research record path');
   const changelogPath = safePointer(plan.changelog_path, 'observed research changelog path');
   const suffix = plan.schema === 'ObservedSynthesisRecordPlan/v1' ? '.synthesis.json' : '.research.json';
@@ -750,16 +788,16 @@ export function validateObservedResearchRecordPlan(value: unknown): ObservedRese
         ? 'ObservedSynthesisRecordPlan/v1'
         : 'ObservedResearchRecordPlan/v1',
     binding,
-    observation_digest: observationDigest,
-    result_digest: resultDigest,
+    observation_digest: parsed.data.observation_digest,
+    result_digest: parsed.data.result_digest,
     record_path: recordPath,
-    record_pre_sha256: recordPreSha256,
-    record_sha256: recordSha256,
+    record_pre_sha256: parsed.data.record_pre_sha256,
+    record_sha256: parsed.data.record_sha256,
     changelog_path: changelogPath,
-    changelog_pre_sha256: changelogPreSha256,
-    changelog_sha256: changelogSha256,
-    before_digest: beforeDigest,
-    digest: digestValue,
+    changelog_pre_sha256: parsed.data.changelog_pre_sha256,
+    changelog_sha256: parsed.data.changelog_sha256,
+    before_digest: parsed.data.before_digest,
+    digest: parsed.data.digest,
   };
 }
 
