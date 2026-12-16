@@ -1580,7 +1580,7 @@
   },
   "tests/helpers/run-entrypoint-shared.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 3
+      "count": 4
     },
     "anti-slop/no-unknown-returns": {
       "count": 1
@@ -2029,6 +2029,11 @@
       "count": 2
     }
   },
+  "tests/run-entrypoint-fast-checks.test.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    }
+  },
   "tests/run-entrypoint-recovery.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -2047,7 +2052,7 @@
       "count": 7
     },
     "anti-slop/no-unknown-parameters": {
-      "count": 43
+      "count": 38
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 39

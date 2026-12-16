@@ -1473,7 +1473,7 @@
       "count": 1
     },
     "tests/helpers/run-entrypoint-shared.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 3
+      "count": 4
     },
     "tests/helpers/run-entrypoint-shared.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
       "count": 1
@@ -1859,6 +1859,9 @@
     "tests/retarget-handoff-verifier.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 2
     },
+    "tests/run-entrypoint-fast-checks.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
     "tests/run-entrypoint-recovery.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
@@ -1892,9 +1895,6 @@
     "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|99bf3a46b66b": {
       "count": 1
     },
-    "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|a2893b5c6e65": {
-      "count": 1
-    },
     "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|b4ed3311bc04": {
       "count": 3
     },
@@ -1905,7 +1905,7 @@
       "count": 1
     },
     "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|f84ecc45964e": {
-      "count": 35
+      "count": 31
     },
     "tests/run-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|00f72825b8bc": {
       "count": 2
