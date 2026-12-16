@@ -49,7 +49,7 @@ import {
 import { composeProjectConfigurationInputs } from './project-configuration.js';
 import { projectConfigurationInputDigest } from './project-configuration-input-boundary.js';
 import { assertCurrentProjectConfigurationBinding } from './project-configuration-rebind.js';
-import { validateRuntimeInitializationReceipt } from './initialization-record.js';
+import { validateRuntimeInitializationReceipt } from './runtime-initialization-receipt-validation.js';
 import { validateProjectInitializationReceipt } from './project-initialization-record.js';
 import { canonicalJson, canonicalJsonDigest, freezeJsonValue, isPlainRecord } from '../contracts/public-ingress.js';
 import { structuredJsonValue, type CanonicalJsonValue } from '../contracts/canonical-json-core.js';

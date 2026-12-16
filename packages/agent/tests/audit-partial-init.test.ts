@@ -7,7 +7,7 @@ import { stringify } from 'yaml';
 import { initializeProjectFromBundle } from '../bin/init-core.ts';
 import { main } from '../bin/init.ts';
 import { loadRuntimeConfig } from '../src/config/runtime-config.ts';
-import { validateRuntimeInitializationReceipt } from '../src/config/initialization-record.ts';
+import { validateRuntimeInitializationReceipt } from '../src/config/runtime-initialization-receipt-validation.ts';
 import type { RuntimeInitializationReceipt } from '../src/config/initialization-record.ts';
 import { runBoundedSubprocess, subprocessFailure, type BoundedSubprocessResult } from './helpers/bounded-subprocess.ts';
 import { fixtureInitializationTemplates } from './helpers/runtime-initialization-fixture.ts';

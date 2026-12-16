@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { validateRuntimeInitializationReceipt } from '../src/config/initialization-record.ts';
+import { validateRuntimeInitializationReceipt } from '../src/config/runtime-initialization-receipt-validation.ts';
 import { readRuntimePackageResourceText, runtimePackageAccess } from '../src/config/runtime-config.ts';
 import { repositoryReadOnlyObservation, requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { canonicalRepositoryRoot, deriveWorkspaceId } from '../src/workspace-identity.ts';

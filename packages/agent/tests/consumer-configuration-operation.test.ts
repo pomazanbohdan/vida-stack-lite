@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { parseDocument } from 'yaml';
-import { validateRuntimeInitializationReceipt } from '../src/config/initialization-record.ts';
+import { validateRuntimeInitializationReceipt } from '../src/config/runtime-initialization-receipt-validation.ts';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';

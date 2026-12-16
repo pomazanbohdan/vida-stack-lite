@@ -14,7 +14,7 @@ import {
   PROJECT_WORKSPACE_DATABASE_PATH,
   RUNTIME_INITIALIZATION_PATH,
 } from '../src/config/project-paths.ts';
-import { validateRuntimeInitializationReceipt } from '../src/config/initialization-record.ts';
+import { validateRuntimeInitializationReceipt } from '../src/config/runtime-initialization-receipt-validation.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';

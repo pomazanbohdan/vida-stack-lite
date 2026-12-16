@@ -13,10 +13,8 @@ import * as safeRepositoryAccess from '../src/config/safe-repository-access.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { PROJECT_CONFIGURATION_PATHS, STORAGE_ADMISSION_GATE_FILE } from '../src/config/project-paths.ts';
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
-import {
-  validateRuntimeInitializationReceipt,
-  type RuntimeInitializationReceipt,
-} from '../src/config/initialization-record.ts';
+import { validateRuntimeInitializationReceipt } from '../src/config/runtime-initialization-receipt-validation.ts';
+import type { RuntimeInitializationReceipt } from '../src/config/initialization-record.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { initializeProjectFromBundle } from '../bin/init-core.ts';
 import { expectAsyncReturned, expectRejection, rejectionReason } from './helpers/expect-rejection.ts';

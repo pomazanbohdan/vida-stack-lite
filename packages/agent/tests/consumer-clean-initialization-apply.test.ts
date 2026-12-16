@@ -42,7 +42,7 @@ import {
   type MaintenanceFenceBinding,
 } from '../src/host-state.ts';
 import { loadRuntimeConfig, parseRuntimeConfigYaml } from '../src/config/runtime-config.ts';
-import { validateRuntimeInitializationReceipt } from '../src/config/initialization-record.ts';
+import { validateRuntimeInitializationReceipt } from '../src/config/runtime-initialization-receipt-validation.ts';
 import * as workspaceIdentity from '../src/workspace-identity.ts';
 import { makeFreshRepository } from './helpers/project-upgrade-fixture.ts';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';

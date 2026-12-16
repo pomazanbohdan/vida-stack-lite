@@ -49,10 +49,8 @@ import { requireSafeRepositoryAccess } from '../../src/config/safe-repository-ac
 import { compileDevelopmentWorkflow } from '../../src/orchestration/workflow-plan.ts';
 import { runtimeExecutableInventory } from '../../tooling/maintained-source-inventory.ts';
 import type { AgentRuntimeConfig } from '../../src/config/runtime-config.ts';
-import {
-  validateRuntimeInitializationReceipt,
-  type RuntimeInitializationReceipt,
-} from '../../src/config/initialization-record.ts';
+import { validateRuntimeInitializationReceipt } from '../../src/config/runtime-initialization-receipt-validation.ts';
+import type { RuntimeInitializationReceipt } from '../../src/config/initialization-record.ts';
 import type {
   WorkState,
   WorkIdentity,
