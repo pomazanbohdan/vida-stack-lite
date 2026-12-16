@@ -2431,6 +2431,27 @@ export function validateResult(
   assertDigest(value, 'ResearchResult');
 }
 
+// the pre-parse gates own the record shape and the strict key set, and the membership cross-field gate fires
+// before the strict schema exactly as the legacy order runs it; the strict schema keeps the own-field
+// structure exact (the option_id shape, the rationale text shape and the evidence_refs array-item shape);
+// the strings gate re-invokes verbatim at its legacy position for the uniqueness and density rules and their
+// distinct duplicates message, and the provenance gate stays imperative at its legacy position
+const recommendationSchema = z.strictObject({
+  option_id: z.string().regex(RESULT_ID),
+  rationale: z
+    .string()
+    .max(4096)
+    .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v)),
+  evidence_refs: z
+    .array(
+      z
+        .string()
+        .max(512)
+        .refine((v) => v.trim().length > 0 && !/[\r\n]/u.test(v) && !sensitiveMaterial(v)),
+    )
+    .max(64),
+});
+
 function validateRecommendation(
   options: unknown,
   recommendation: unknown,
@@ -2443,9 +2464,37 @@ function validateRecommendation(
   const value = asRecord(recommendation, 'recommendation');
   exactKeys(value, RECOMMENDATION_KEYS, 'recommendation');
 
+  // the membership cross-field gate fires before the own-field shape checks, exactly as legacy
   if (!optionSet.has(String(value.option_id))) fail('recommendation option missing');
-  id(value.option_id, 'recommendation option_id');
-  text(value.rationale, 'recommendation rationale', 4096);
+
+  const parsed = recommendationSchema.safeParse(value);
+
+  if (!parsed.success) {
+    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
+
+    // first issue by legacy field order maps to the legacy message and code
+    if (failed.has('option_id')) fail('recommendation option_id invalid');
+
+    if (failed.has('rationale') || (bindingTextBasicValid(value.rationale, 4096) && sensitiveMaterial(value.rationale)))
+      fail(
+        bindingTextBasicValid(value.rationale, 4096)
+          ? 'recommendation rationale contains sensitive material'
+          : 'recommendation rationale invalid',
+        bindingTextBasicValid(value.rationale, 4096) ? 'GAP-RESEARCH-DECISION-PRIVACY-001' : undefined,
+      );
+
+    if (failed.has('evidence_refs')) fail('recommendation evidence_refs invalid');
+
+    // every schema issue maps above; this guard keeps the branch total
+    fail('recommendation shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+  }
+
+  // the schema proved the own-field text shape; the rationale privacy gate re-invokes at its legacy position
+  if (sensitiveMaterial(parsed.data.rationale))
+    fail('recommendation rationale contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
+
+  // the strings gate re-invokes verbatim: the uniqueness rule cannot be expressed by the schema and keeps its
+  // distinct duplicates message at the legacy position
   const evidenceRefs = strings(value.evidence_refs, 'recommendation evidence_refs', 64, 0, 512);
 
   if (evidenceIds && evidenceRefs.some((sourceId) => !evidenceIds.has(sourceId)))
