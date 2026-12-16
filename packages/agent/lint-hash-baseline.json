@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-16 errors=2647",
+  "generatedFrom": "oxlint json 2026-12-16 errors=2635",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -1932,18 +1932,6 @@
       "count": 1
     },
     "tests/run-entrypoint.test.ts|anti-slop(no-runtime-typeof)|6af9e2d9ca7f": {
-      "count": 1
-    },
-    "tests/run-entrypoint.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 5
-    },
-    "tests/run-entrypoint.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 5
-    },
-    "tests/run-entrypoint.test.ts|anti-slop(no-runtime-typeof)|86b1687c9a42": {
-      "count": 1
-    },
-    "tests/run-entrypoint.test.ts|anti-slop(no-runtime-typeof)|f2b77d8c0fc5": {
       "count": 1
     },
     "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {

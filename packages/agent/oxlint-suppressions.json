@@ -2053,7 +2053,7 @@
       "count": 7
     },
     "anti-slop/no-runtime-typeof": {
-      "count": 14
+      "count": 2
     },
     "anti-slop/no-unknown-parameters": {
       "count": 49
