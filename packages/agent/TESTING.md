@@ -4624,13 +4624,26 @@ step above before it can pass.
 
 ### Parallel multi-suite runs (developer iteration only)
 
-`bun test` executes files sequentially within one invocation (measured:
-4 suites = 18.9s single-invocation vs 20.8s separate). For local iteration
-across several suites, `bun tooling/test-shard.ts [--jobs N] <files...>`
-spawns one pinned test process per shard concurrently (measured wall
-~10.1s for the same 4 suites, identical per-suite outcomes). This is a
-developer convenience only — the canonical gate remains the sequential
-pinned suite, and shard runs must never replace it for acceptance.
+`bun test` without flags executes files sequentially within one invocation.
+Bun 1.4.5 provides native parallel execution: `bun test --parallel=<N>` runs
+files across N worker processes and implies `--isolate` (fresh global +
+module registry per file); `--no-isolate` keeps one registry per worker
+(faster when files need no isolation, but leftovers become visible across
+files on the same worker). `bun tooling/test-shard.ts [--jobs N]
+[--no-isolate] [--timings <path>] [--timeout <ms>] [-- <flags...>] <files...>`
+delegates to that native runner in one pinned invocation (`--jobs 1` is a
+plain sequential run). Measured 2026-12-16 on main (host simultaneously
+running campaign lanes): a 6-file set went 6.3s sequential -> 3.8-4.0s
+`--parallel=4` with identical outcomes (207 pass / 4 skip / 2 pre-existing
+fail); the 3-file run-entrypoint family (72 tests) went 82.8s -> 57.2s
+parallel, identical 72/0. A set dominated by one slow file stays bounded by
+that file (Amdahl) — parallel helps across files, never within one file.
+This is a developer convenience only — the canonical gate remains the
+sequential pinned suite, and shard runs must never replace it for
+acceptance. `--timings` caveat (probed on 1.4.5): the runner READS a
+pre-existing file shaped `{"version":1,"files":{"<path>":<ms>}}` to balance
+`--shard`/`--parallel` scheduling but does not write it back; generate the
+timings file from junit durations (see Profiling below) when needed.
 
 ### Timeouts, flakes and regression claims
 

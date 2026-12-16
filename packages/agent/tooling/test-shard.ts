@@ -1,72 +1,130 @@
 // Parallel multi-file test runner (developer iteration only; the canonical
-// gate remains the sequential pinned suite). Bun runs test files in ONE
-// invocation sequentially, so this spawns one `bun test` process per shard.
-// Usage: bun tooling/test-shard.ts [--jobs N] <test-files...>
+// gate remains the sequential pinned suite). Delegates to native
+// `bun test --parallel=<jobs>` (worker processes, implies --isolate; a fresh
+// global + module registry per file) in one pinned invocation instead of the
+// former per-shard process spawns (measured equivalent or faster, and it
+// enables --timings slowest-first scheduling).
+// Usage: bun tooling/test-shard.ts [--jobs N] [--no-isolate] [--timings <path>]
+//        [--timeout <ms>] [-- <extra bun test flags...>] <test-files...>
+// --jobs 1 keeps a plain sequential single invocation (no --parallel, no
+// isolate), matching the canonical execution model exactly.
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-interface WorkerResult {
-  label: string;
-  stdout: string;
-  stderr: string;
-  code: number;
-}
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 
 let jobs = 4;
+let isolate = true;
+let timingsPath: string | undefined;
+let timeoutMs = 5000;
+const extraFlags: string[] = [];
+const files: string[] = [];
+let afterTerminator = false;
 
-const jobsIndex = argv.indexOf('--jobs');
+function integerValue(flag: string, value: string | undefined): number {
+  const parsed = Number.parseInt(value ?? '', 10);
 
-if (jobsIndex >= 0) {
-  jobs = Number.parseInt(argv[jobsIndex + 1] ?? '4', 10);
-  argv.splice(jobsIndex, 2);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    console.error(`test-shard: ${flag} expects a positive integer, got "${value ?? ''}"`);
+    process.exit(2);
+  }
+
+  return parsed;
 }
 
-const files = argv;
+for (let i = 0; i < argv.length; i += 1) {
+  const arg = argv[i] ?? '';
 
-if (!Number.isInteger(jobs) || jobs < 1 || files.length === 0) {
-  console.error('usage: test-shard.ts [--jobs N] <test-files...>');
+  if (afterTerminator) {
+    extraFlags.push(arg);
+    continue;
+  }
+
+  if (arg === '--') {
+    afterTerminator = true;
+    continue;
+  }
+
+  if (arg === '--jobs') {
+    jobs = integerValue(arg, argv[i + 1]);
+    i += 1;
+    continue;
+  }
+
+  if (arg.startsWith('--jobs=')) {
+    jobs = integerValue('--jobs', arg.slice('--jobs='.length));
+    continue;
+  }
+
+  if (arg === '--timeout') {
+    timeoutMs = integerValue(arg, argv[i + 1]);
+    i += 1;
+    continue;
+  }
+
+  if (arg.startsWith('--timeout=')) {
+    timeoutMs = integerValue('--timeout', arg.slice('--timeout='.length));
+    continue;
+  }
+
+  if (arg === '--no-isolate') {
+    isolate = false;
+    continue;
+  }
+
+  if (arg === '--timings') {
+    timingsPath = argv[i + 1];
+    i += 1;
+    continue;
+  }
+
+  if (arg.startsWith('--timings=')) {
+    timingsPath = arg.slice('--timings='.length);
+    continue;
+  }
+
+  if (arg.startsWith('-')) {
+    extraFlags.push(arg);
+    continue;
+  }
+
+  files.push(arg);
+}
+
+if (timingsPath === undefined || timingsPath === '') {
+  if (argv.includes('--timings') || argv.some((a) => a.startsWith('--timings='))) {
+    console.error('test-shard: --timings expects a path');
+    process.exit(2);
+  }
+
+  timingsPath = undefined;
+}
+
+if (files.length === 0) {
+  console.error(
+    'usage: test-shard.ts [--jobs N] [--no-isolate] [--timings <path>] [--timeout <ms>] [-- <flags...>] <test-files...>',
+  );
   process.exit(2);
 }
 
-const workers: string[][] = Array.from({ length: Math.min(jobs, files.length) }, () => []);
+const args: string[] = ['bin/bun.ts', 'test', '--timeout', String(timeoutMs)];
 
-files.forEach((file, i) => {
-  const worker = workers[i % workers.length];
+if (jobs > 1) {
+  args.push(`--parallel=${jobs}`);
 
-  if (worker) worker.push(file);
+  if (!isolate) args.push('--no-isolate');
+}
+
+if (timingsPath !== undefined) args.push(`--timings=${timingsPath}`);
+
+args.push(...extraFlags, ...files);
+
+const proc = Bun.spawn(['bun', ...args], {
+  cwd: packageRoot,
+  stdout: 'inherit',
+  stderr: 'inherit',
+  stdin: 'inherit',
 });
 
-async function runWorker(workerFiles: string[], index: number): Promise<WorkerResult> {
-  const proc = Bun.spawn(['bun', 'bin/bun.ts', 'test', '--timeout', '5000', ...workerFiles], {
-    cwd: packageRoot,
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-
-  return { label: `shard ${index + 1}/${workers.length}: ${workerFiles.join(', ')}`, stdout, stderr, code };
-}
-
-const results = await Promise.all(workers.map((w, i) => runWorker(w, i)));
-
-let failed = false;
-
-for (const r of results) {
-  console.log(`=== ${r.label} (exit ${r.code}) ===`);
-
-  if (r.stdout) process.stdout.write(r.stdout);
-
-  if (r.stderr) process.stderr.write(r.stderr);
-
-  if (r.code !== 0) failed = true;
-}
-
-process.exit(failed ? 1 : 0);
+process.exit(await proc.exited);
