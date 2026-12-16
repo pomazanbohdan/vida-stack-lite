@@ -200,12 +200,6 @@
     }
   },
   "bin/local-release-artifacts.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 4
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 12
-    },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 4
     }
