@@ -1085,7 +1085,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     completed = false,
   ) => {
     if (completed && values === undefined) return;
-    requireEngine(unknownArray(values) === true, message);
+    requireEngine(Array.isArray(values), message);
 
     const parsed = values.map((entry) => {
       const value = parseSessionBridgeRequest(entry);
@@ -1104,7 +1104,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
     expected: readonly SessionBridgeRequest[],
     message: string,
   ) => {
-    requireEngine(unknownArray(values) && values.length === expected.length, message);
+    requireEngine(Array.isArray(values) && values.length === expected.length, message);
 
     const parsed = values.map((entry) => {
       const value = parseSessionBridgeObservation(entry);
