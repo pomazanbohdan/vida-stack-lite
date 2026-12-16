@@ -1200,8 +1200,6 @@ const COMPLETENESS_KEYS = new Set([
 
 const EXTERNAL_KEYS = new Set(['required', 'source_count', 'minimum_sources', 'status', 'live_check']);
 
-const EXTERNAL_LIVE_CHECK_VALUES: ReadonlySet<unknown> = new Set([null, undefined, true, false]);
-
 const RESULT_REF_KEYS = new Set(['result_id', 'digest']);
 
 const KNOWN_TRIGGERS: ReadonlySet<string> = new Set([...RESEARCH_ACTIVATION_TRIGGERS, ...DECISION_ACTIVATION_TRIGGERS]);
@@ -1887,9 +1885,21 @@ function validateCommonBindings(record: JsonRecord, includeQuestion: boolean): v
     fail('updated_at precedes created_at');
 }
 
-function assertExternalCountBound(value: unknown): void {
-  if (!Number.isInteger(value) || Number(value) < 0 || Number(value) > 64) fail('external_validation bounds invalid');
-}
+// the pre-parse gates own the shape and the strict key set exactly as legacy runs them, and the live_check
+// presence gate keeps its legacy position ahead of every field check; the strict schema then keeps the five
+// own-field materials exact -- the required boolean, the two bounded integer counts, the status enum and the
+// live_check null-or-boolean membership -- with each field mapped to its distinct legacy message in legacy field
+// order; the evidence subtree (requirement, declared count, minimum sources, independence groups, live check)
+// stays imperative at identical positions
+const externalCountSchema = z.number().int().min(0).max(64);
+
+const externalValidationSchema = z.strictObject({
+  required: z.boolean(),
+  source_count: externalCountSchema,
+  minimum_sources: externalCountSchema,
+  status: z.enum(EXTERNAL_STATUSES),
+  live_check: z.union([z.null(), z.boolean()]),
+});
 
 function parseExternalValidation(external: unknown) {
   const value = asRecord(external, 'external_validation');
@@ -1897,21 +1907,34 @@ function parseExternalValidation(external: unknown) {
 
   if (!Object.hasOwn(value, 'live_check'))
     fail('external_validation.live_check is required', 'GAP-RESEARCH-DECISION-SCHEMA-001');
-  const requiredValue: unknown = value.required;
 
-  if (!isBooleanValue(requiredValue)) fail('external_validation bounds invalid');
-  assertExternalCountBound(value.source_count);
-  assertExternalCountBound(value.minimum_sources);
-  const status = enumValue(value.status, EXTERNAL_STATUSES, 'external_validation.status');
+  const parsed = externalValidationSchema.safeParse(value);
 
-  if (!EXTERNAL_LIVE_CHECK_VALUES.has(value.live_check)) fail('external_validation.live_check invalid');
+  if (!parsed.success) {
+    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
+
+    // first issue by legacy field order maps to the legacy message and code
+    if (failed.has('required')) fail('external_validation bounds invalid');
+
+    if (failed.has('source_count')) fail('external_validation bounds invalid');
+
+    if (failed.has('minimum_sources')) fail('external_validation bounds invalid');
+
+    if (failed.has('status')) fail('external_validation.status invalid');
+
+    if (failed.has('live_check')) fail('external_validation.live_check invalid');
+
+    // every schema issue maps above; this guard keeps the branch total
+    fail('external_validation shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+  }
+
   const liveCheckValue: unknown = value.live_check;
 
   const externalValidation: ExternalValidation = {
-    required: requiredValue,
-    source_count: Number(value.source_count),
-    minimum_sources: Number(value.minimum_sources),
-    status,
+    required: parsed.data.required,
+    source_count: parsed.data.source_count,
+    minimum_sources: parsed.data.minimum_sources,
+    status: parsed.data.status,
     ...(liveCheckValue === null
       ? { live_check: null }
       : isBooleanValue(liveCheckValue)
@@ -1919,7 +1942,7 @@ function parseExternalValidation(external: unknown) {
         : {}),
   };
 
-  return { value, status, externalValidation };
+  return { value, status: parsed.data.status, externalValidation };
 }
 
 function externalSourceRefs(record: JsonRecord): JsonRecord[] | null {
