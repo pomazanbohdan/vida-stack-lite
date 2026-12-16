@@ -2,7 +2,7 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import path from 'node:path';
 import schema from '../../schemas/documentation-policy.v1.schema.json' with { type: 'json' };
 import { freezeJsonValue, rfc3339TimestampMilliseconds } from '../contracts/public-ingress.js';
-import { snapshotRuntimeConfig } from '../config/runtime-config.js';
+import { snapshotRuntimeConfig } from '../config/config-json-snapshot-boundary.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
 
 export interface DocumentationPolicy {

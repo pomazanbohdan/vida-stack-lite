@@ -64,10 +64,10 @@ import {
   parseRuntimeConfigDocument,
   resolveConfigPath,
   requireConfiguredOperation,
-  snapshotRuntimeConfig,
   selectWorkflow as selectWorkflowSource,
   validateWorkflowConfiguration,
 } from '../src/config/runtime-config.ts';
+import { snapshotRuntimeConfig } from '../src/config/config-json-snapshot-boundary.ts';
 import { createRuntimeKernelHost } from '../src/runtime-kernel.ts';
 import { prepareSessionWorkflowHandoffFromConfig } from '../src/orchestration/session-handoff.ts';
 import type { TrustedHostServices, WorkExecutionContextRequest } from '../src/runtime-kernel.ts';

@@ -2,7 +2,8 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import type { Schema, ValidateFunction } from 'ajv';
 import initializationSchema from '../../schemas/runtime-initialization.v1.schema.json' with { type: 'json' };
 import { freezeJsonValue } from '../contracts/public-ingress.js';
-import { readRuntimePackageResourceText, runtimePackageAccess, snapshotRuntimeConfig } from './runtime-config.js';
+import { readRuntimePackageResourceText, runtimePackageAccess } from './runtime-config.js';
+import { snapshotRuntimeConfig } from './config-json-snapshot-boundary.js';
 import type { SafeRepositoryAccess } from './safe-repository-access.js';
 import { RUNTIME_INITIALIZATION_PATH } from './project-paths.js';
 
