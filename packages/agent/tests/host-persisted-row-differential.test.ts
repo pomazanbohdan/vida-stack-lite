@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { canonicalJsonDigest } from '../src/contracts/canonical-json-core.ts';
 import { coordinationLedgerDigest } from '../src/contracts/envelopes.ts';
 import { decodeWorkspaceSqlRow, type WorkspaceSqlTable } from '../src/config/host-persisted-row.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 /* oxlint-disable anti-slop/no-unsafe-dictionary-type -- golden fixture rows/columns are deliberately corruptible shape carriers */
 /* oxlint-disable anti-slop/no-unknown-parameters -- fixture builders accept arbitrary payloads by design (corrupter cases) */
@@ -42,7 +43,7 @@ function makeRow(table: WorkspaceSqlTable, value: unknown, mutate?: (row: Record
     workspace_id: WS,
     revision: 1,
     payload,
-    digest: digestFor(table, String(columns.kind ?? ''), value, columns),
+    digest: digestFor(table, isStringValue(columns.kind) ? columns.kind : '', value, columns),
     raw_payload_bytes: new TextEncoder().encode(payload),
     ...columns,
   };

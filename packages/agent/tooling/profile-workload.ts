@@ -35,7 +35,7 @@ if (mode === 'fn') {
     process.exit(2);
   }
 
-  const result = await profile(() => {
+  const result = profile(() => {
     // SAFETY: export verified callable above; its return value is intentionally discarded.
     (fn as (...a: unknown[]) => never)(...args);
   });

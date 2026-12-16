@@ -1,6 +1,7 @@
 /* oxlint-disable anti-slop/no-unsafe-dictionary-type, anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
 import { describe, expect, test } from 'bun:test';
 import { canonicalJsonDigest } from '../src/contracts/canonical-json-core.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 import { validateActivationUse } from '../src/research-journal-contract.ts';
 
 const HASH64 = 'a'.repeat(64);
@@ -51,7 +52,10 @@ function capture<T>(fn: () => T): { message: string; code: string } {
     // SAFETY: caught values are Error-shaped by construction (fail() throws ResearchDecisionError); String() coercion below guards non-Error throws.
     const err = e as { message?: unknown; code?: unknown };
 
-    return { message: String(err?.message ?? e), code: String(err?.code ?? '') };
+    return {
+      message: isStringValue(err?.message) ? err.message : String(e),
+      code: isStringValue(err?.code) ? err.code : '',
+    };
   }
 
   throw new Error('expected function to throw');
