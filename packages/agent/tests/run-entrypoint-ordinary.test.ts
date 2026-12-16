@@ -12,6 +12,7 @@ import {
 } from './helpers/run-entrypoint-shared.ts';
 
 setupFixture();
+
 afterAll(teardownFixture);
 
 const mutationMode = process.env.AGENT_RUNTIME_MUTATION_PART === 'bun';
