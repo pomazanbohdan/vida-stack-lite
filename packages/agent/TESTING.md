@@ -4644,6 +4644,16 @@ identical failure set means the condition, not the change:
 - `EPERM` or symlink errors when creating a junction or symlink - a link already
   exists at the path or the target is unreadable; remove the link with `rmdir`,
   never the target.
+- Campaign-observed baseline signatures (identical sets proven by A/B at the
+  recorded bases; a lane matching one exactly records it instead of re-running
+  the A/B when its diff is type-only - coordinator spot-checks runtime diffs):
+  `initial-source-continuation.test.ts` 6 pass / 9 fail (`Initial Source child
+  did not pass` subprocess-fixture errors); `contour-progress.test.ts` 172 pass /
+  1 fail (`a reused contour name cannot import mismatched historical registry,
+  Source, or executed-test bindings`); `runtime-config-yaml.test.ts` 85 pass /
+  7 fail (LibSQL EBUSY temp cleanup); `delivered-work-continuation` prewriter
+  owner-recovery (`Expected: 0, Received: 1`). Slow borderline-timeout cases
+  (5000ms cap under parallel load) follow the timeouts rule above.
 
 A true failure fails standalone on the same commit in both checkouts, or fails
 only here with a changed-input explanation. Record actual outcomes including
@@ -4680,6 +4690,9 @@ Diff self-check before reporting: every moved legacy assert must remain
   generic-first recurrences were caught only at verify/port review)
 Run bun run check:fast + named targeted suite(s) only
 No full suite / typecheck:pinned / verify in delegate worktree
+Type-only diffs (annotations/imports/verbatim moves): a failure signature
+  matching the Environmental failure signatures registry above is recorded,
+  not A/B-rerun by the lane; coordinator still re-validates centrally
 Report changed files, diff summary, deviations, STOPs
 Report each command, exit, duration, and test counts
 Coordinator owns broad validation and commit
