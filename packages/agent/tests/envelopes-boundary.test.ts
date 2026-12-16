@@ -16,7 +16,7 @@ import { configuredTestContext } from './configured-context.js';
 import fc from 'fast-check';
 import { assertProperty } from './helpers/assert-property.js';
 import { expectReturned } from './helpers/expect-rejection.ts';
-import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
+import { isFunctionValue, isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
 const requireEnvelopes = createRequire(import.meta.url);
 
@@ -25,21 +25,21 @@ function isEnvelopesModule(value: unknown): value is typeof import('../src/contr
     isObjectValue(value) &&
     value !== null &&
     'validateRuntimeEnvelope' in value &&
-    typeof value.validateRuntimeEnvelope === 'function' &&
+    isFunctionValue(value.validateRuntimeEnvelope) &&
     'consumeRuntimeEnvelope' in value &&
-    typeof value.consumeRuntimeEnvelope === 'function' &&
+    isFunctionValue(value.consumeRuntimeEnvelope) &&
     'coordinationLedgerJson' in value &&
-    typeof value.coordinationLedgerJson === 'function' &&
+    isFunctionValue(value.coordinationLedgerJson) &&
     'validateCoordinationLedgerV1' in value &&
-    typeof value.validateCoordinationLedgerV1 === 'function' &&
+    isFunctionValue(value.validateCoordinationLedgerV1) &&
     'coordinationComponentJson' in value &&
-    typeof value.coordinationComponentJson === 'function' &&
+    isFunctionValue(value.coordinationComponentJson) &&
     'coordinationLedgerDigest' in value &&
-    typeof value.coordinationLedgerDigest === 'function' &&
+    isFunctionValue(value.coordinationLedgerDigest) &&
     'safeWorkflowOwnedPath' in value &&
-    typeof value.safeWorkflowOwnedPath === 'function' &&
+    isFunctionValue(value.safeWorkflowOwnedPath) &&
     'safeHistoricalWorkflowOwnedPath' in value &&
-    typeof value.safeHistoricalWorkflowOwnedPath === 'function' &&
+    isFunctionValue(value.safeHistoricalWorkflowOwnedPath) &&
     'localToolEnvelope' in value &&
     isObjectValue(value.localToolEnvelope)
   );
@@ -48,7 +48,7 @@ function isEnvelopesModule(value: unknown): value is typeof import('../src/contr
 function readProperty(target: unknown, key: PropertyKey, receiver: unknown): unknown {
   let current: unknown = target;
 
-  while (current !== null && (isObjectValue(current) || typeof current === 'function')) {
+  while (current !== null && (isObjectValue(current) || isFunctionValue(current))) {
     const descriptor = Object.getOwnPropertyDescriptor(current, key);
 
     if (descriptor !== undefined) {
@@ -82,7 +82,7 @@ function hasCreateConfiguredProjectAuthorizer(
     isObjectValue(value) &&
     value !== null &&
     'createConfiguredProjectAuthorizer' in value &&
-    typeof value.createConfiguredProjectAuthorizer === 'function'
+    isFunctionValue(value.createConfiguredProjectAuthorizer)
   );
 }
 
@@ -3020,7 +3020,7 @@ test('envelopes validate JSON data, revision bindings, and local tool inputs', (
 });
 
 function isUnknownFunction<T>(value: (...args: never[]) => T): value is (...args: unknown[]) => T {
-  return typeof value === 'function';
+  return isFunctionValue(value);
 }
 
 function invokeUntrusted<T>(
