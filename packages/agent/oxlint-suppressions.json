@@ -1434,14 +1434,9 @@
       "count": 2
     }
   },
-  "tests/fresh-projection-schema-contract.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    }
-  },
   "tests/fs-safe-attestation.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 4
+      "count": 3
     },
     "anti-slop/no-unknown-parameters": {
       "count": 4
@@ -2363,9 +2358,6 @@
     }
   },
   "tests/windows-live-attestation.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 5
     },
