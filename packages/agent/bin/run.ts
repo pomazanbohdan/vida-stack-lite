@@ -2116,7 +2116,7 @@ function requireHostWork(
   return snapshot.work;
 }
 
-type RunErrorDetails = Record<string, unknown>;
+type RunErrorDetails = Record<string, CanonicalJsonValue>;
 
 class RunCliError extends Error {
   code: string;
