@@ -7,14 +7,12 @@ import {
   validateObservedResearchRecordPlan,
 } from '../research-journal-contract.js';
 import type { MastraLedgerItem, MastraSessionLedgerState } from './persistent-session-handoff.js';
-import { correctiveExecutionSchema, type CorrectiveExecution } from './corrective-execution-contract.js';
 import {
   parseSessionBridgeObservation,
   parseSessionBridgeRequest,
   type SessionBridgeObservation,
   type SessionBridgeRequest,
 } from './mastra-session-bridge-contract.js';
-import { parseScopedSourceSnapshot, type ScopedSourceSnapshot } from './scoped-source-snapshot.js';
 import { parseWorkflowSessionReservationData } from './workflow-session-reservation-contract.js';
 import {
   deepFreezeClone,
@@ -22,6 +20,12 @@ import {
   parseJsonString,
   parsePositiveSafeInteger,
 } from './mastra-session-ledger-codec-primitives.js';
+import {
+  parseCorrectiveExecution,
+  parseExposure,
+  parseSourceScope,
+  parseStepId,
+} from './mastra-session-ledger-codec-fields.js';
 
 const stateRequiredKeys = [
   'schema',
@@ -36,30 +40,6 @@ const stateRequiredKeys = [
 
 const stateOptionalKeys = ['corrective_execution', 'source_scope', 'research_wave_exposure'] as const;
 const itemOptionalKeys = ['host_reservation', 'research_activation', 'research_normalization'] as const;
-
-function parseStepId(value: unknown): string | null {
-  if (value === null) return null;
-
-  return parseJsonString(value, 'Mastra session step id');
-}
-
-function parseCorrectiveExecution(value: unknown): CorrectiveExecution | null {
-  if (value === null) return null;
-
-  return correctiveExecutionSchema.parse(value);
-}
-
-function parseSourceScope(value: unknown): ScopedSourceSnapshot | null {
-  if (value === null) return null;
-
-  return parseScopedSourceSnapshot(value);
-}
-
-function parseExposure(value: unknown): 'preparing' | 'possible' {
-  if (value !== 'preparing' && value !== 'possible') throw new Error('Mastra research wave exposure marker is invalid');
-
-  return value;
-}
 
 function parseResearchActivation(value: unknown): NonNullable<MastraLedgerItem['research_activation']> {
   if (!exactKeys(value, ['use', 'plan'])) throw new Error('Mastra research activation shape is invalid');
