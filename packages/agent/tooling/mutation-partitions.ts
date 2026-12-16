@@ -196,7 +196,12 @@ export function maintainedFuzzSelections() {
 
 export const hostStateContour = {
   name: 'bun-host-state',
-  sources: ['src/host-state.ts', 'src/trusted-host.ts', 'src/contracts/work-state-schema.ts'],
+  sources: [
+    'src/host-state.ts',
+    'src/trusted-host.ts',
+    'src/research-journal-contract.ts',
+    'src/contracts/work-state-schema.ts',
+  ],
   tests: [
     'tests/automatic-work-absorption.test.ts',
     'tests/bun/host-state.test.ts',
@@ -504,6 +509,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       sources: [
         'bin/configure.ts',
         'bin/consumer-configuration-operation.ts',
+        'bin/consumer-configuration-validation.ts',
         'bin/consumer-project-relocation.ts',
         'bin/init-configuration.ts',
       ],

@@ -1984,7 +1984,12 @@ test('contract and fuzz scenarios are selected by their source owners', () => {
   expect(governance?.tests).toContain('tests/fuzz-public-ingress.test.ts');
   expect(governance?.tests).toContain('tests/fuzz-envelopes.test.ts');
   expect(hostState).toMatchObject({
-    sources: ['src/host-state.ts', 'src/trusted-host.ts', 'src/contracts/work-state-schema.ts'],
+    sources: [
+      'src/host-state.ts',
+      'src/trusted-host.ts',
+      'src/research-journal-contract.ts',
+      'src/contracts/work-state-schema.ts',
+    ],
     tests: [
       'tests/automatic-work-absorption.test.ts',
       'tests/bun/host-state.test.ts',
