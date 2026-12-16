@@ -1014,9 +1014,6 @@
     }
   },
   "src/runtime-kernel.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 12
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 15
     },
