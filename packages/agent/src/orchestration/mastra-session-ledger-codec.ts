@@ -8,13 +8,6 @@ import {
 } from '../research-journal-contract.js';
 import type { MastraLedgerItem, MastraSessionLedgerState } from './persistent-session-handoff.js';
 import {
-  parseSessionBridgeObservation,
-  parseSessionBridgeRequest,
-  type SessionBridgeObservation,
-  type SessionBridgeRequest,
-} from './mastra-session-bridge-contract.js';
-import { parseWorkflowSessionReservationData } from './workflow-session-reservation-contract.js';
-import {
   deepFreezeClone,
   exactKeys,
   parseJsonString,
@@ -26,6 +19,7 @@ import {
   parseSourceScope,
   parseStepId,
 } from './mastra-session-ledger-codec-fields.js';
+import { parseLedgerItem, parseLedgerItems, parseCompletedWaves } from './mastra-session-ledger-codec-items.js';
 
 const stateRequiredKeys = [
   'schema',
@@ -39,70 +33,11 @@ const stateRequiredKeys = [
 ] as const;
 
 const stateOptionalKeys = ['corrective_execution', 'source_scope', 'research_wave_exposure'] as const;
-const itemOptionalKeys = ['host_reservation', 'research_activation', 'research_normalization'] as const;
-
-function parseResearchActivation(value: unknown): NonNullable<MastraLedgerItem['research_activation']> {
-  if (!exactKeys(value, ['use', 'plan'])) throw new Error('Mastra research activation shape is invalid');
-
-  return {
-    use: validateActivationUse(value.use),
-    plan: validateObservedActivationUseWritePlan(value.plan),
-  };
-}
-
-function parseLedgerItem(value: unknown): MastraLedgerItem {
-  if (!exactKeys(value, ['request', 'issue_id', 'observation'], itemOptionalKeys))
-    throw new Error('Mastra session ledger item shape is invalid');
-  const request: SessionBridgeRequest = parseSessionBridgeRequest(value.request);
-  const issueId = value.issue_id === null ? null : parseJsonString(value.issue_id, 'Mastra session issue id');
-
-  const observation: SessionBridgeObservation | null =
-    value.observation === null ? null : parseSessionBridgeObservation(value.observation);
-
-  const result: MastraLedgerItem = {
-    request,
-    issue_id: issueId,
-    observation,
-  };
-
-  if (Object.hasOwn(value, 'host_reservation'))
-    Object.assign(result, { host_reservation: parseWorkflowSessionReservationData(value.host_reservation) });
-
-  if (Object.hasOwn(value, 'research_activation'))
-    Object.assign(result, { research_activation: parseResearchActivation(value.research_activation) });
-
-  if (Object.hasOwn(value, 'research_normalization'))
-    Object.assign(result, { research_normalization: validateObservedResearchRecordPlan(value.research_normalization) });
-
-  return result;
-}
 
 export function parseMastraLedgerItem(value: unknown): MastraLedgerItem {
   assertCanonicalJsonValue(value, '$.mastra_ledger_item');
 
   return parseLedgerItem(value);
-}
-
-function parseCompletedWave(value: unknown): MastraSessionLedgerState['completed'][number] {
-  if (!exactKeys(value, ['step_id', 'items']) || !Array.isArray(value.items))
-    throw new Error('Mastra completed wave shape is invalid');
-
-  return {
-    step_id: parseJsonString(value.step_id, 'Mastra completed wave step id'),
-    items: value.items.map(parseLedgerItem),
-  };
-}
-
-function parseLedgerItems(value: unknown): readonly MastraLedgerItem[] {
-  if (!Array.isArray(value)) throw new Error('Mastra session ledger items are invalid');
-
-  return value.map(parseLedgerItem);
-}
-
-function parseCompletedWaves(value: unknown): MastraSessionLedgerState['completed'] {
-  if (!Array.isArray(value)) throw new Error('Mastra completed waves are invalid');
-
-  return value.map(parseCompletedWave);
 }
 
 function parseStateFields(value: Record<string, unknown>): MastraSessionLedgerState {
