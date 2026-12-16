@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { advanceCutoff, run } from '../../bin/run.ts';
@@ -9,7 +19,24 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { boundedSpawnSync, commandOutcomeUnknown, executionBudget, pinnedEnvironment } from '../../bin/bun.ts';
 import { bunCpuProfileArgs } from './public-cli-fixture-runner.ts';
-import { isTerminalUtf8SpawnResult, type TerminalUtf8SpawnResult } from './run-entrypoint-test-support.ts';
+import {
+  isTerminalUtf8SpawnResult,
+  parseJsonUnknown,
+  parseTestRunPayload,
+  requireRecord,
+  type TerminalUtf8SpawnResult,
+  type TestRunPayload,
+} from './run-entrypoint-test-support.ts';
+import { expect } from 'bun:test';
+import { createHash, randomUUID } from 'node:crypto';
+import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
+import { deriveWorkspaceId, loadRuntimeConfig, runtimeConfigDigest } from '../../src/index.ts';
+import {
+  readRuntimeInitializationReceipt,
+  type RuntimeInitializationReceipt,
+} from '../../src/config/initialization-record.js';
+import { requireSafeRepositoryAccess } from '../../src/config/safe-repository-access.ts';
+import { fixtureInitializationTemplates } from './runtime-initialization-fixture.js';
 
 export function requireTypedFunction<T>(value: unknown, label: string): asserts value is T {
   if (!isFunctionValue(value)) throw Error(label);
@@ -69,34 +96,13 @@ export interface QuerySpyHandle {
   mockRestore(): void;
 }
 
-export const repositoryRoot = mkdtempSync(path.join(tmpdir(), 'vida-run-uninitialized-'));
+export let repositoryRoot = '';
 
 export const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export const launcher = path.join(packageRoot, 'bin', 'run.ts');
 
-export const common = [
-  '--project-root',
-  repositoryRoot,
-  '--repository',
-  'fixture-repository',
-  '--project',
-  'fixture-project',
-  '--work-path',
-  'agent-runtime-new',
-  '--work-id',
-  'work-17',
-  '--attempt',
-  '2',
-  '--scope-digest',
-  'a'.repeat(64),
-  '--team',
-  'default-development',
-  '--kind',
-  'research',
-  '--intent',
-  'information_research',
-];
+export const common: string[] = [];
 
 export type ActiveSelectorState = Parameters<typeof advanceCutoff>[0];
 
@@ -133,7 +139,60 @@ export function closeUninitializedRunFixture(): void {
     return;
   }
 
+  if (!repositoryRoot) return;
+
   rmSync(repositoryRoot, { recursive: true, force: true });
+}
+
+export function setupFixture(): string {
+  closeUninitializedRunFixture();
+  sharedRunOutcomeUnknown = false;
+
+  repositoryRoot = mkdtempSync(path.join(tmpdir(), 'vida-run-uninitialized-'));
+
+  writeFileSync(
+    path.join(repositoryRoot, 'agent-runtime.config.v1.yaml'),
+    readFileSync(path.join(packageRoot, 'templates/agent-runtime.config.template.v1.yaml'), 'utf8')
+      .replaceAll('{{REPOSITORY}}', 'fixture-repository')
+      .replaceAll('{{REPOSITORY_PREFIX}}', 'FIXTUREREPOSITORY')
+      .replaceAll('{{PRODUCT_PREFIX}}', 'FIXTUREPROJECT')
+      .replaceAll('{{PROJECT}}', 'fixture-project')
+      .replaceAll('{{BUNDLE}}', 'vida-agent'),
+  );
+
+  writeFileSync(path.join(repositoryRoot, 'AGENTS.md'), '# Uninitialized fixture\n');
+
+  writeFileSync(path.join(repositoryRoot, 'AGENT.sidecar.md'), '# Uninitialized fixture\n');
+
+  common.length = 0;
+  common.push(
+    '--project-root',
+    repositoryRoot,
+    '--repository',
+    'fixture-repository',
+    '--project',
+    'fixture-project',
+    '--work-path',
+    'agent-runtime-new',
+    '--work-id',
+    'work-17',
+    '--attempt',
+    '2',
+    '--scope-digest',
+    'a'.repeat(64),
+    '--team',
+    'default-development',
+    '--kind',
+    'research',
+    '--intent',
+    'information_research',
+  );
+
+  return repositoryRoot;
+}
+
+export function teardownFixture(): void {
+  closeUninitializedRunFixture();
 }
 
 export function invoke(
@@ -303,16 +362,271 @@ export function invoke(
   return result;
 }
 
-writeFileSync(
-  path.join(repositoryRoot, 'agent-runtime.config.v1.yaml'),
-  readFileSync(path.join(packageRoot, 'templates/agent-runtime.config.template.v1.yaml'), 'utf8')
-    .replaceAll('{{REPOSITORY}}', 'fixture-repository')
-    .replaceAll('{{REPOSITORY_PREFIX}}', 'FIXTUREREPOSITORY')
-    .replaceAll('{{PRODUCT_PREFIX}}', 'FIXTUREPROJECT')
-    .replaceAll('{{PROJECT}}', 'fixture-project')
-    .replaceAll('{{BUNDLE}}', 'vida-agent'),
-);
+export const record = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
-writeFileSync(path.join(repositoryRoot, 'AGENTS.md'), '# Uninitialized fixture\n');
+export const createFixture = (
+  root: string,
+  bundleName = 'agent-runtime-new',
+  multiProject = false,
+  configureConfigText: (configText: string) => string = (configText) => configText,
+) => {
+  const fixtureBundle = path.join(root, bundleName);
 
-writeFileSync(path.join(repositoryRoot, 'AGENT.sidecar.md'), '# Uninitialized fixture\n');
+  if (bundleName === 'vida-agent') {
+    mkdirSync(fixtureBundle);
+
+    for (const entry of [
+      'src',
+      'dist',
+      'bin',
+      'tooling',
+      'schemas',
+      'instructions',
+      'templates',
+      'package.json',
+      'TESTING.md',
+      'bun.lock',
+      '.bun-version',
+    ])
+      cpSync(path.join(packageRoot, entry), path.join(fixtureBundle, entry), {
+        recursive: true,
+        dereference: false,
+        filter: (source) => path.resolve(source) !== path.join(packageRoot, 'dist', 'standalone'),
+      });
+    symlinkSync(
+      path.join(packageRoot, 'node_modules'),
+      path.join(fixtureBundle, 'node_modules'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+  } else {
+    mkdirSync(path.join(fixtureBundle, 'schemas'), { recursive: true });
+    cpSync(path.join(packageRoot, 'templates'), path.join(fixtureBundle, 'templates'), { recursive: true });
+    cpSync(
+      path.join(packageRoot, 'schemas', 'runtime-initialization.v1.schema.json'),
+      path.join(fixtureBundle, 'schemas', 'runtime-initialization.v1.schema.json'),
+    );
+    cpSync(path.join(packageRoot, 'TESTING.md'), path.join(fixtureBundle, 'TESTING.md'));
+  }
+
+  writeFileSync(path.join(root, 'AGENTS.md'), '# Mutation fixture\n');
+  writeFileSync(path.join(root, 'AGENT.sidecar.md'), '# Mutation fixture\n');
+  const documentationPolicy = path.join(root, 'docs', 'agent-instructions', 'documentation-policy.v1.json');
+  mkdirSync(path.dirname(documentationPolicy), { recursive: true });
+  cpSync(path.resolve(packageRoot, '../../docs/agent-instructions/documentation-policy.v1.json'), documentationPolicy);
+
+  let configText = readFileSync(path.join(packageRoot, 'templates', 'agent-runtime.config.template.v1.yaml'), 'utf8')
+    .replaceAll('{{REPOSITORY}}', 'mutation-repository')
+    .replaceAll('{{REPOSITORY_PREFIX}}', 'MUTATIONREPOSITORY')
+    .replaceAll('{{PRODUCT_PREFIX}}', 'MUTATIONPROJECT')
+    .replaceAll('{{PROJECT}}', 'mutation-project')
+    .replaceAll('{{BUNDLE}}', bundleName);
+
+  if (multiProject) {
+    configText = configText.replaceAll('\r\n', '\n');
+    const projectBlock = configText.match(/(?<=\nprojects:\n)[\s\S]*?(?=\nagents:)/)?.[0];
+
+    if (!projectBlock) throw new Error('Mutation fixture project template is missing.');
+    mkdirSync(path.join(root, 'mutation-project-root', bundleName), { recursive: true });
+    mkdirSync(path.join(root, 'alpha-project-root'));
+    configText = configText.replace(
+      projectBlock,
+      projectBlock.replace('    project_root: .', '    project_root: mutation-project-root') +
+        '\n' +
+        projectBlock
+          .replaceAll('mutation-project', 'alpha-project')
+          .replace('MUTATIONPROJECT', 'ALPHAPROJECT')
+          .replace('    project_root: .', '    project_root: alpha-project-root'),
+    );
+    configText = configText.replace(
+      '\nruntime:',
+      '\n    - id: local-alpha-project\n      provider: local\n      project_id: "alpha-project"\n      tenant_id: local\n      namespace: "alpha-project"\nruntime:',
+    );
+  }
+
+  configText = configureConfigText(configText);
+  writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), configText);
+  const config = loadRuntimeConfig(root);
+  const schema = readFileSync(path.join(fixtureBundle, 'schemas', 'runtime-initialization.v1.schema.json'));
+  const initializationPath = path.join(root, '.agent', 'runtime-initialization.v1.json');
+
+  const initialization: RuntimeInitializationReceipt = {
+    schema: 'RuntimeInitialization/v1',
+    version: 1,
+    provenance: 'generated',
+    repository_id: config.repository.repository_id,
+    project_ids: config.projects.map((project) => project.project_id).sort(),
+    integrations_digest: canonicalJsonDigest(config.integrations),
+    workspace_id: deriveWorkspaceId(config.repository.repository_id, root),
+    workspace_binding_status: 'pending',
+    bundle: config.runtime.bundle,
+    config_digest: runtimeConfigDigest(config),
+    schema_sha256: createHash('sha256').update(schema).digest('hex'),
+    templates: fixtureInitializationTemplates(root, fixtureBundle),
+    created_at: new Date().toISOString(),
+  };
+
+  mkdirSync(path.dirname(initializationPath), { recursive: true });
+  writeFileSync(initializationPath, record(initialization));
+  expect(readRuntimeInitializationReceipt(requireSafeRepositoryAccess(root)).receipt).toEqual(initialization);
+
+  const args = [
+    '--project-root',
+    root,
+    '--repository',
+    'mutation-repository',
+    '--project',
+    'mutation-project',
+    '--work-path',
+    multiProject ? `mutation-project-root/${bundleName}` : bundleName,
+    '--work-id',
+    `mutation-run-${randomUUID()}`,
+    '--attempt',
+    '1',
+    '--scope-digest',
+    'a'.repeat(64),
+    '--team',
+    'default-development',
+    '--kind',
+    'research',
+    '--intent',
+    'information_research',
+    '--workflow',
+    'information_research_light',
+  ];
+
+  return { args, initialization, initializationPath, fixtureBundle, config };
+};
+
+const invokeMutationRecord = (
+  args: readonly string[],
+  expectedStatus = 0,
+  entrypoint = launcher,
+  options: PublicRunChildOptions = {},
+): Record<string, unknown> => {
+  const result = invoke(args, {}, entrypoint, options);
+  expect(Number.isInteger(result.status)).toBe(true);
+  expect(result.signal).toBeNull();
+  expect(result.error).toBeUndefined();
+
+  if (result.status !== expectedStatus) {
+    throw new Error(
+      `Public CLI exited with ${result.status}; expected ${expectedStatus}. stderr: ${result.stderr.trim()} stdout: ${result.stdout.trim()}`,
+    );
+  }
+
+  const output = expectedStatus === 0 ? result.stdout : result.stderr;
+
+  if (!isStringValue(output)) throw Error('mutation run output is not UTF-8 text');
+  const payload = requireRecord(parseJsonUnknown(output.trim()), 'mutation run result');
+
+  if (expectedStatus !== 0) {
+    expect(payload).toMatchObject({ schema: 'VidaAgentRunResult/v1', status: 'blocked' });
+
+    if (!isStringValue(payload.message)) throw Error('blocked CLI message is missing');
+    expect(payload.message.length).toBeGreaterThan(0);
+  }
+
+  return payload;
+};
+
+export const ownedMutationFixture = (root: string, caseTimeout: number, bundleRoot = packageRoot) => {
+  const entrypoint = path.join(bundleRoot, 'bin', 'run.ts');
+  const budget = executionBudget(caseTimeout, 250);
+  let unknown = false;
+
+  const invokeOwnedRecord = (args: readonly string[], status: number): Record<string, unknown> => {
+    if (unknown) throw new Error(`Refusing to reuse retained run fixture: ${root}`);
+
+    return invokeMutationRecord(args, status, entrypoint, {
+      bundleRoot,
+      budget,
+      childTimeout: caseTimeout,
+      onUnknown: () => (unknown = true),
+    });
+  };
+
+  return {
+    invoke(
+      args: readonly string[],
+      status = 0,
+      coverageRole?: 'run-admission-prepared' | 'run-issue-wave',
+    ): TestRunPayload {
+      if (coverageRole) {
+        if (status !== 0) throw new Error('Prepared CLI coverage requires its existing successful caller.');
+
+        if (unknown) throw new Error(`Refusing to reuse retained run fixture: ${root}`);
+
+        const payload = invokeMutationRecord(args, status, entrypoint, {
+          bundleRoot,
+          budget,
+          childTimeout: caseTimeout,
+          onUnknown: () => (unknown = true),
+          coverageRole,
+        });
+
+        return parseTestRunPayload(payload);
+      }
+
+      return parseTestRunPayload(invokeOwnedRecord(args, status));
+    },
+    invokeInspection(args: readonly string[]): Record<string, unknown> {
+      return invokeOwnedRecord(args, 0);
+    },
+    hasUnknown: () => unknown,
+  };
+};
+
+export const snapshotAuthorityFixture = (root: string, includeMetadata = false) => {
+  const entries: {
+    path: string;
+    kind: 'directory' | 'file';
+    bytes?: string;
+    metadata?: { device: bigint; inode: bigint; mode: bigint; size: bigint; modified: bigint; changed: bigint };
+  }[] = [];
+
+  const visit = (relative: string) => {
+    for (const name of readdirSync(path.join(root, relative)).sort()) {
+      const child = relative ? `${relative}/${name}` : name;
+      const file = path.join(root, ...child.split('/'));
+      const info = lstatSync(file, { bigint: true });
+
+      if (info.isSymbolicLink()) throw new Error('authority fixture contains a symbolic link');
+
+      const metadata = includeMetadata
+        ? {
+            device: info.dev,
+            inode: info.ino,
+            mode: info.mode,
+            size: info.size,
+            modified: info.mtimeNs,
+            changed: info.ctimeNs,
+          }
+        : undefined;
+
+      if (info.isDirectory()) {
+        const directoryEntry: (typeof entries)[number] = { path: child, kind: 'directory' };
+
+        if (metadata) Object.assign(directoryEntry, { metadata });
+
+        entries.push(directoryEntry);
+        visit(child);
+      } else if (info.isFile()) {
+        const fileEntry: (typeof entries)[number] = {
+          path: child,
+          kind: 'file',
+          bytes: readFileSync(file).toString('base64'),
+        };
+
+        if (metadata) Object.assign(fileEntry, { metadata });
+
+        entries.push(fileEntry);
+      } else throw new Error('authority fixture contains an unsupported entry');
+    }
+  };
+
+  visit('');
+
+  return entries;
+};
+
+setupFixture();

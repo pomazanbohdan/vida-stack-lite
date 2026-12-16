@@ -465,6 +465,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'tests/scope-help-parity.test.ts',
         'tests/scoped-source-snapshot.test.ts',
         'tests/run-entrypoint.test.ts',
+        'tests/run-entrypoint-mutation.test.ts',
         'tests/automatic-work-absorption.test.ts',
         'tests/admitted-runtime-canonical-intake.test.ts',
       ],
@@ -561,6 +562,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       ],
       tests: [
         'tests/run-entrypoint.test.ts',
+        'tests/run-entrypoint-mutation.test.ts',
         'tests/terminal-owner-release.test.ts',
         'tests/bun-cache-routing.test.ts',
       ],
@@ -754,6 +756,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'tests/scope-help-parity.test.ts',
         'tests/run-cli-main.test.ts',
         'tests/run-entrypoint.test.ts',
+        'tests/run-entrypoint-mutation.test.ts',
         'tests/project-context-boundary.test.ts',
         'tests/initialization.test.ts',
       ],
