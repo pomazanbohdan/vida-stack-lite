@@ -25,7 +25,7 @@ import { instrumentSource } from '../tooling/bun-coverage-evidence.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
-import { isBigIntValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { isBigIntValue, isFunctionValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -34,7 +34,7 @@ type BunLockEntry = readonly [string, string, JsonRecord, string?];
 type IoFs = NonNullable<OpenRootFileSyncParams['ioFs']>;
 
 function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => void {
-  return typeof value === 'function';
+  return isFunctionValue(value);
 }
 
 function isUnknownArray(value: unknown): value is unknown[] {
@@ -42,7 +42,7 @@ function isUnknownArray(value: unknown): value is unknown[] {
 }
 
 function readTargetProperty(target: unknown, property: string | symbol, receiver: unknown): unknown {
-  if (target === null || (!isObjectValue(target) && typeof target !== 'function')) return undefined;
+  if (target === null || (!isObjectValue(target) && !isFunctionValue(target))) return undefined;
 
   let current: object | null = target;
 
@@ -60,7 +60,7 @@ function readTargetProperty(target: unknown, property: string | symbol, receiver
 
     const prototype: unknown = Object.getPrototypeOf(current);
 
-    if (prototype === null || (!isObjectValue(prototype) && typeof prototype !== 'function')) return undefined;
+    if (prototype === null || (!isObjectValue(prototype) && !isFunctionValue(prototype))) return undefined;
     current = prototype;
   }
 
