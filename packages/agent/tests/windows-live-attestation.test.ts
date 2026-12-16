@@ -4,7 +4,13 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fsSafePackageManifest } from '../src/config/fs-safe-attestation.js';
-import { isFunctionValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import {
+  isBigIntValue,
+  isFunctionValue,
+  isNumberValue,
+  isObjectValue,
+  isStringValue,
+} from '../src/contracts/predicate-primitives.ts';
 
 // Capture concrete functions before mock.module can rebind node:fs exports.
 const realFs = { ...fs };
@@ -523,9 +529,9 @@ function instrumentAttestation(
     isObjectValue(value) &&
     value !== null &&
     'dev' in value &&
-    typeof value.dev === 'bigint' &&
+    isBigIntValue(value.dev) &&
     'ino' in value &&
-    typeof value.ino === 'bigint';
+    isBigIntValue(value.ino);
 
   const modify = (stats: BigIntStats, key: 'ino' | 'nlink' | 'ctimeNs' | 'size'): BigIntStats =>
     new Proxy(stats, {

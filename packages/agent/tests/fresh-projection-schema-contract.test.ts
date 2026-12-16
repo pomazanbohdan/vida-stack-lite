@@ -10,7 +10,7 @@ import { prepareInitialWorkspaceDatabaseImage } from '../src/config/project-upgr
 import { createInMemoryBunSqliteClient } from '../src/orchestration/bun-sqlite-client.js';
 import { serviceOperationCustodySchemaSql } from '../src/config/service-operation-custody.js';
 import { expectRejection } from './helpers/expect-rejection.js';
-import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { isBigIntValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const operationTable = 'agent_host_task_source_binding_operation';
 const projectionIndex = 'agent_host_task_source_binding_operation_work';
@@ -297,7 +297,7 @@ function isSqlValue(value: unknown): value is SqlValue {
     value === null ||
     isStringValue(value) ||
     isNumberValue(value) ||
-    typeof value === 'bigint' ||
+    isBigIntValue(value) ||
     value instanceof Uint8Array
   );
 }
@@ -347,7 +347,7 @@ function rowsSnapshot(database: Database, tables: readonly string[]): TableRowsS
 
           return value instanceof Uint8Array
             ? { blob_base64: Buffer.from(value).toString('base64') }
-            : typeof value === 'bigint'
+            : isBigIntValue(value)
               ? { integer_decimal: value.toString() }
               : value;
         }),

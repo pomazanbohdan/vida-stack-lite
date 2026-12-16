@@ -25,7 +25,7 @@ import { instrumentSource } from '../tooling/bun-coverage-evidence.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
-import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { isBigIntValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -388,7 +388,7 @@ test('fs-safe advanced root admission denies a changed Root identity after the l
 
             if (key !== 'ino') return value;
 
-            if (typeof value !== 'bigint') throw new Error('Expected a bigint Root identity observation.');
+            if (!isBigIntValue(value)) throw new Error('Expected a bigint Root identity observation.');
             changedRootObservation = true;
 
             return value ^ 1n;
