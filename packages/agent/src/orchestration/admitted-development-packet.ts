@@ -34,7 +34,7 @@ import type { ConfiguredFrontierRecoveryView } from './failed-prewriter-transiti
 import {
   validateInitialSourceContinuationReceipt,
   type InitialSourceContinuationReceipt,
-} from './initial-source-continuation.js';
+} from './initial-source-receipt-validation.js';
 import {
   validateInitialSourceFrontierCodeRebindReceipt,
   type InitialSourceFrontierCodeRebindReceipt,

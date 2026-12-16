@@ -15,8 +15,8 @@ import type {
 } from '../host-state-types.js';
 import { completedSourceJournalObservationMatches } from './completed-source-journal.js';
 import type { WorkflowSessionReservation } from '../runtime-kernel.js';
-import type { InitialSourceContinuationReceipt } from './initial-source-continuation.js';
-import { validateInitialSourceContinuationReceipt } from './initial-source-continuation.js';
+import type { InitialSourceContinuationReceipt } from './initial-source-receipt-validation.js';
+import { validateInitialSourceContinuationReceipt } from './initial-source-receipt-validation.js';
 import type { InitialSourceFrontierCodeRebindReceipt } from './initial-source-frontier-code-rebind.js';
 import { validateInitialSourceFrontierCodeRebindReceipt } from './initial-source-frontier-code-rebind.js';
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
