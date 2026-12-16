@@ -1163,13 +1163,13 @@
   },
   "tests/canonical-json-core.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 3
+      "count": 2
     },
     "anti-slop/no-unknown-parameters": {
-      "count": 5
+      "count": 4
     },
     "anti-slop/no-unknown-returns": {
-      "count": 2
+      "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
@@ -1712,13 +1712,13 @@
   },
   "tests/initialization-runtime-binding.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 3
+      "count": 2
     },
     "anti-slop/no-unknown-parameters": {
-      "count": 3
+      "count": 2
     },
     "anti-slop/no-unknown-returns": {
-      "count": 2
+      "count": 1
     }
   },
   "tests/initialization.test.ts": {
@@ -1914,13 +1914,13 @@
       "count": 1
     },
     "anti-slop/no-runtime-typeof": {
-      "count": 7
+      "count": 6
     },
     "anti-slop/no-unknown-parameters": {
-      "count": 4
+      "count": 3
     },
     "anti-slop/no-unknown-returns": {
-      "count": 2
+      "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 5
@@ -2185,10 +2185,10 @@
   },
   "tests/safe-repository-linux-simulation.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 8
+      "count": 7
     },
     "anti-slop/no-unknown-parameters": {
-      "count": 9
+      "count": 8
     },
     "anti-slop/no-unknown-returns": {
       "count": 1
@@ -2251,13 +2251,13 @@
   },
   "tests/standalone-resource-custody-contract.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 2
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
-      "count": 3
+      "count": 2
     },
     "anti-slop/no-unknown-returns": {
-      "count": 4
+      "count": 3
     }
   },
   "tests/standalone.test.ts": {
