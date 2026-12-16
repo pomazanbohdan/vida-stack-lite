@@ -2447,9 +2447,6 @@
   },
   "tooling/contour-progress-cli.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 9
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
     }
   },
