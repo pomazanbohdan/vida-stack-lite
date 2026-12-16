@@ -80,7 +80,7 @@ import {
   type RuntimeTimingOptions,
   type RuntimeTimingSink,
 } from './runtime-timing.js';
-import { isObjectValue, isStringValue } from './contracts/predicate-primitives.js';
+import { isFunctionValue, isObjectValue, isStringValue } from './contracts/predicate-primitives.js';
 
 const hostBrand: unique symbol = Symbol('candidate-runtime-kernel-host');
 const trustedHosts = new WeakSet<object>();
@@ -421,10 +421,10 @@ function validateHostBindings(bindings: RuntimeKernelHostBindings): string {
     'runtime kernel host project ids must be sorted',
   );
   text(bindings.integrationsDigest, 'runtime kernel host integrations digest');
-  requireCondition(typeof bindings.resolveIdentity === 'function', 'runtime kernel host identity resolver is required');
-  requireCondition(typeof bindings.verifyApproval === 'function', 'runtime kernel host approval verifier is required');
-  requireCondition(typeof bindings.runtimeRevision === 'function', 'runtime kernel host revision provider is required');
-  requireCondition(typeof bindings.casWriter === 'function', 'runtime kernel host CAS writer is required');
+  requireCondition(isFunctionValue(bindings.resolveIdentity), 'runtime kernel host identity resolver is required');
+  requireCondition(isFunctionValue(bindings.verifyApproval), 'runtime kernel host approval verifier is required');
+  requireCondition(isFunctionValue(bindings.runtimeRevision), 'runtime kernel host revision provider is required');
+  requireCondition(isFunctionValue(bindings.casWriter), 'runtime kernel host CAS writer is required');
 
   return repositoryRoot;
 }
@@ -889,7 +889,7 @@ function requireWorkflowAttemptContract(attempts: TrustedHostServices['workflowA
     'markWorkflowAttemptUncertain',
     'abortUnstartedWorkflowAttempt',
   ] as const)
-    requireCondition(typeof attempts[method] === 'function', 'trusted attempt persistence service is invalid');
+    requireCondition(isFunctionValue(attempts[method]), 'trusted attempt persistence service is invalid');
 
   for (const method of [
     'claimWorkflowAssignmentWithApproval',
@@ -912,7 +912,7 @@ function requireWorkflowAttemptOwner(
 }
 
 function requireOptionalTrustedHostFunction(value: unknown, message: string): void {
-  requireCondition(value === undefined || typeof value === 'function', message);
+  requireCondition(value === undefined || isFunctionValue(value), message);
 }
 
 function definedTrustedHostProperties(entries: readonly (readonly [string, unknown])[]): Record<string, unknown> {
@@ -982,15 +982,15 @@ function requireMigrationRebindVerifierContract(value: TrustedHostServices['migr
   requireCondition(isObjectValue(value), 'trusted migration rebind verifier is invalid');
   requireCondition(Object.keys(value).length === 2, 'trusted migration rebind verifier is invalid');
   requireCondition(validMigrationRebindPrincipal(value.principal), 'trusted migration rebind verifier is invalid');
-  requireCondition(typeof value.verify === 'function', 'trusted migration rebind verifier is invalid');
+  requireCondition(isFunctionValue(value.verify), 'trusted migration rebind verifier is invalid');
 }
 
 function requireTrustedHostServices(value: TrustedHostServices): Readonly<TrustedHostServices> {
   requireCondition(value !== null && isObjectValue(value), 'trusted host services are required');
-  requireCondition(typeof value.resolveIdentity === 'function', 'trusted host identity service is required');
-  requireCondition(typeof value.verifyApproval === 'function', 'trusted host approval service is required');
-  requireCondition(typeof value.runtimeRevision === 'function', 'trusted host revision service is required');
-  requireCondition(typeof value.casWriter === 'function', 'trusted host CAS service is required');
+  requireCondition(isFunctionValue(value.resolveIdentity), 'trusted host identity service is required');
+  requireCondition(isFunctionValue(value.verifyApproval), 'trusted host approval service is required');
+  requireCondition(isFunctionValue(value.runtimeRevision), 'trusted host revision service is required');
+  requireCondition(isFunctionValue(value.casWriter), 'trusted host CAS service is required');
   const attempts = value.workflowAttempts;
 
   if (value.governanceCapability !== undefined) requireHostGovernanceCapability(value.governanceCapability);
@@ -1962,7 +1962,7 @@ function issueWorkflowExecutionCapability(
           'abortUnstartedWorkflowAttempt',
         ] as const)
           requireCondition(
-            typeof attempts[method] === 'function',
+            isFunctionValue(attempts[method]),
             'trusted host atomic workflow approval service is required',
           );
       const roleInstruction = current.agents.role_instructions[assignment!.role];
