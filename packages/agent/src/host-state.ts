@@ -422,7 +422,13 @@ import {
   sourceCaptureRequestJson,
 } from './config/receipt-payload-boundary.js';
 import type { TaskSourceBinding } from './host-state-types.js';
-import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from './contracts/predicate-primitives.js';
+import {
+  isBooleanValue,
+  isFunctionValue,
+  isNumberValue,
+  isObjectValue,
+  isStringValue,
+} from './contracts/predicate-primitives.js';
 import { z } from 'zod';
 
 function sameJson(left: unknown, right: unknown, encode = canonicalJson): boolean {
@@ -6533,7 +6539,7 @@ export class HostStateStore {
           verifyReconciliation.principal.trim().length > 0 &&
           verifyReconciliation.principal === verifyReconciliation.principal.trim() &&
           !/\p{Cc}/u.test(verifyReconciliation.principal) &&
-          typeof verifyReconciliation.verify === 'function'),
+          isFunctionValue(verifyReconciliation.verify)),
       'trusted reconciliation verifier invalid',
     );
     this.#verifyReconciliation = verifyReconciliation?.verify.bind(verifyReconciliation);
@@ -6548,7 +6554,7 @@ export class HostStateStore {
           verifyMigrationRebind.principal.trim().length > 0 &&
           verifyMigrationRebind.principal === verifyMigrationRebind.principal.trim() &&
           !/\p{Cc}/u.test(verifyMigrationRebind.principal) &&
-          typeof verifyMigrationRebind.verify === 'function'),
+          isFunctionValue(verifyMigrationRebind.verify)),
       'trusted migration rebind verifier invalid',
     );
     this.#verifyMigrationRebind = verifyMigrationRebind?.verify.bind(verifyMigrationRebind);
@@ -6560,7 +6566,7 @@ export class HostStateStore {
           isStringValue(verifyRuntimeCodeRebind.principal) &&
           verifyRuntimeCodeRebind.principal.trim().length > 0 &&
           verifyRuntimeCodeRebind.principal === verifyRuntimeCodeRebind.principal.trim() &&
-          typeof verifyRuntimeCodeRebind.verify === 'function'),
+          isFunctionValue(verifyRuntimeCodeRebind.verify)),
       'trusted runtime-code rebind verifier invalid',
     );
     this.#verifyRuntimeCodeRebind = verifyRuntimeCodeRebind?.verify.bind(verifyRuntimeCodeRebind);
@@ -6569,6 +6575,8 @@ export class HostStateStore {
         (verifyTaskSourceMutation !== null &&
           isObjectValue(verifyTaskSourceMutation) &&
           Object.keys(verifyTaskSourceMutation).length === 1 &&
+          // KEEP typeof: verify is a declared method here (unlike the sibling verifier function-property types);
+          // isFunctionValue's narrowing would expose the bare method reference and trip typescript(unbound-method).
           typeof verifyTaskSourceMutation.verify === 'function'),
       'trusted task source policy verifier invalid',
     );
@@ -6582,7 +6590,7 @@ export class HostStateStore {
           verifyDeliveredWorkContinuation.principal.trim().length > 0 &&
           verifyDeliveredWorkContinuation.principal === verifyDeliveredWorkContinuation.principal.trim() &&
           !/\p{Cc}/u.test(verifyDeliveredWorkContinuation.principal) &&
-          typeof verifyDeliveredWorkContinuation.verify === 'function'),
+          isFunctionValue(verifyDeliveredWorkContinuation.verify)),
       'trusted delivered-work continuation verifier invalid',
     );
     this.#verifyDeliveredWorkContinuation = verifyDeliveredWorkContinuation?.verify.bind(
@@ -6601,7 +6609,7 @@ export class HostStateStore {
           verifyHistoricalCorrectiveSuccessor.principal.trim().length > 0 &&
           verifyHistoricalCorrectiveSuccessor.principal === verifyHistoricalCorrectiveSuccessor.principal.trim() &&
           !/\p{Cc}/u.test(verifyHistoricalCorrectiveSuccessor.principal) &&
-          typeof verifyHistoricalCorrectiveSuccessor.verify === 'function'),
+          isFunctionValue(verifyHistoricalCorrectiveSuccessor.verify)),
       'trusted historical corrective successor verifier invalid',
     );
     this.#verifyHistoricalCorrectiveSuccessor = verifyHistoricalCorrectiveSuccessor?.verify.bind(
@@ -6620,7 +6628,7 @@ export class HostStateStore {
           isStringValue(verifyWorkflowApproval.principal) &&
           verifyWorkflowApproval.principal.trim().length > 0 &&
           verifyWorkflowApproval.principal === verifyWorkflowApproval.principal.trim() &&
-          typeof verifyWorkflowApproval.verify === 'function'),
+          isFunctionValue(verifyWorkflowApproval.verify)),
       'trusted workflow approval verifier invalid',
     );
     this.#verifyWorkflowApproval = verifyWorkflowApproval?.verify.bind(verifyWorkflowApproval);
@@ -6631,7 +6639,7 @@ export class HostStateStore {
           isObjectValue(verifyMaintenanceRelease) &&
           (Object.keys(verifyMaintenanceRelease).length === 3 ||
             (Object.keys(verifyMaintenanceRelease).length === 4 &&
-              typeof verifyMaintenanceRelease.verifyAcquisition === 'function' &&
+              isFunctionValue(verifyMaintenanceRelease.verifyAcquisition) &&
               verifyMaintenanceRelease.verifyAcquisition.constructor.name !== 'AsyncFunction')) &&
           isStringValue(verifyMaintenanceRelease.principal) &&
           verifyMaintenanceRelease.principal.trim().length > 0 &&
@@ -6645,7 +6653,7 @@ export class HostStateStore {
               maintenanceIdPattern.test(id) &&
               (index === 0 || verifyMaintenanceRelease.projectIds[index - 1]! < id),
           ) &&
-          typeof verifyMaintenanceRelease.verify === 'function'),
+          isFunctionValue(verifyMaintenanceRelease.verify)),
       'trusted maintenance release verifier invalid',
     );
     this.#verifyMaintenanceRelease = verifyMaintenanceRelease?.verify.bind(verifyMaintenanceRelease);
