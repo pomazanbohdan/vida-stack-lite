@@ -245,6 +245,8 @@ test('public writer report accepts the changed bytes of the adopted TaskSource',
 
       const writerFile = path.join(sourceRoot, 'AGENT.sidecar.md');
       const reportedBytes = readFileSync(writerFile);
+      // KEEP unbound reference: captured before the spy below replaces the method; the spy delegates
+      // via commit.call(this, request) with the live receiver.
       const commit = HostStateStore.prototype.commitCompletedSourceReport;
 
       const drift = spyOn(HostStateStore.prototype, 'commitCompletedSourceReport').mockImplementation(function (

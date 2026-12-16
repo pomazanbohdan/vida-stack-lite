@@ -349,11 +349,8 @@ function readPropertyValue(target: unknown, key: string | symbol, receiver: unkn
 
     if (descriptor !== undefined) {
       if ('value' in descriptor) return descriptor.value;
-      const getter: unknown = descriptor.get;
 
-      if (!isUnknownFunction(getter)) return undefined;
-
-      return getter.call(receiver);
+      return descriptor.get?.call(receiver);
     }
 
     current = Object.getPrototypeOf(current);
@@ -15289,6 +15286,8 @@ for (const rootName of ['literal%20', 'standalone%', 'fragment#', 'space path', 
 
 test('session producer reuses the validated Journal only inside each acquisition or settlement transaction', async () => {
   const f = await producerFixture('journal-read');
+  // KEEP unbound reference: the capture precedes the spy installed below; the spy delegates via
+  // .apply(this, args) with the live receiver, so a call-time read would recurse into the spy.
   const originalResume = MastraSessionLedger.prototype.resume;
   let reads = 0;
   MastraSessionLedger.prototype.resume = function (...args) {
@@ -16213,6 +16212,8 @@ test.each([
     const isLibSQLInit = (value: unknown): value is InstanceType<typeof LibSQLStore>['init'] =>
       typeof value === 'function';
 
+    // KEEP unbound reference: captured before spyOn below replaces init; the spy delegates via
+    // initialize.call(this) with the live receiver.
     const rawInitialize: unknown = LibSQLStore.prototype.init;
 
     if (!isLibSQLInit(rawInitialize)) throw new Error('LibSQLStore.prototype.init is unavailable');

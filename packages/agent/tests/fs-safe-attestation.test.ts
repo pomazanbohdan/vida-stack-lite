@@ -51,11 +51,8 @@ function readTargetProperty(target: unknown, property: string | symbol, receiver
 
     if (descriptor !== undefined) {
       if ('value' in descriptor) return descriptor.value;
-      const getter: unknown = descriptor.get;
 
-      if (!isUnknownFunction(getter)) return undefined;
-
-      return getter.call(receiver);
+      return descriptor.get?.call(receiver);
     }
 
     const prototype: unknown = Object.getPrototypeOf(current);

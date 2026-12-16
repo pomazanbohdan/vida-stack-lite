@@ -2774,6 +2774,8 @@ registerFixtureTest(
       if (Buffer.from(configDriftBytes).equals(configBefore))
         throw new Error('Initial Source config drift fixture did not change the repository identifier');
       const beforeProducerFence = producerFenceState();
+      // KEEP unbound reference: captured before the spy below replaces resume; the spy delegates via
+      // actualResume.apply(this, args) with the live receiver.
       const actualResume = MastraSessionLedger.prototype.resume;
 
       const driftResumeSpy = spyOn(MastraSessionLedger.prototype, 'resume').mockImplementation(function (

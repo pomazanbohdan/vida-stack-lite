@@ -34,9 +34,7 @@ export function proxyForwardedValue(target: unknown, key: PropertyKey, receiver:
         return value;
       }
 
-      const getter: unknown = descriptor.get;
-
-      return isUnknownCallable(getter) ? getter.call(receiver) : undefined;
+      return descriptor.get?.call(receiver);
     }
 
     const prototype: unknown = Object.getPrototypeOf(current);

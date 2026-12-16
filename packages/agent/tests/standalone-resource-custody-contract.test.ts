@@ -21,10 +21,6 @@ import { isNumberValue, isObjectValue } from '../src/contracts/predicate-primiti
 // Keep these references before mock.module updates Bun's live ESM bindings.
 const originalFsExports = Object.freeze({ ...fs });
 
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
-  return typeof value === 'function';
-}
-
 function readPropertyValue(target: unknown, key: string | symbol, receiver: unknown): unknown {
   let current: unknown = target;
 
@@ -33,11 +29,8 @@ function readPropertyValue(target: unknown, key: string | symbol, receiver: unkn
 
     if (descriptor !== undefined) {
       if ('value' in descriptor) return descriptor.value;
-      const getter: unknown = descriptor.get;
 
-      if (!isUnknownFunction(getter)) return undefined;
-
-      return getter.call(receiver);
+      return descriptor.get?.call(receiver);
     }
 
     current = Object.getPrototypeOf(current);

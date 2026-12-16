@@ -20,11 +20,8 @@ function readPropertyValue(target: unknown, key: string | symbol, receiver: unkn
 
     if (descriptor !== undefined) {
       if ('value' in descriptor) return descriptor.value;
-      const getter: unknown = descriptor.get;
 
-      if (!isUnknownFunction(getter)) return undefined;
-
-      return getter.call(receiver);
+      return descriptor.get?.call(receiver);
     }
 
     current = Object.getPrototypeOf(current);
@@ -63,6 +60,8 @@ const formatterSchemaIds = new Set([
 ]);
 
 test('public ingress retains diagnostic fallbacks after a real Ajv rejection', async () => {
+  // KEEP unbound reference: the real compile is captured before spyOn below replaces it and wrapped
+  // as the Proxy target; the apply trap calls it with the caller's receiver.
   const original: unknown = Ajv2020.prototype.compile;
 
   if (!isAjvCompile(original)) throw new Error('Ajv compile method is unavailable');
@@ -147,6 +146,8 @@ test('public ingress retains diagnostic fallbacks after a real Ajv rejection', a
     compileSpy.mockRestore();
   }
 
+  // KEEP unbound reference: identity comparison against the captured original requires reading the
+  // restored prototype method directly; no call is made through it.
   const restoredCompile: unknown = Ajv2020.prototype.compile;
   assert.equal(restoredCompile, originalCompile);
   assert.ok(faultIngress);

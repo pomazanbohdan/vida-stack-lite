@@ -38,10 +38,6 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => void {
-  return typeof value === 'function';
-}
-
 function readTargetProperty(target: unknown, property: string | symbol, receiver: unknown): unknown {
   if (target === null || (!isObjectValue(target) && typeof target !== 'function')) return undefined;
 
@@ -52,11 +48,8 @@ function readTargetProperty(target: unknown, property: string | symbol, receiver
 
     if (descriptor !== undefined) {
       if ('value' in descriptor) return descriptor.value;
-      const getter: unknown = descriptor.get;
 
-      if (!isUnknownFunction(getter)) return undefined;
-
-      return getter.call(receiver);
+      return descriptor.get?.call(receiver);
     }
 
     const prototype: unknown = Object.getPrototypeOf(current);

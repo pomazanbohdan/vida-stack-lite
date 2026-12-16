@@ -212,6 +212,8 @@ test('exact expired-owner consent prepares assurance and preserves execution own
       const approved: unknown = JSON.parse(approvedBytes.toString('utf8'));
       assert.ok(approved && isObjectValue(approved) && !Array.isArray(approved));
       const replacement = { ...approved, record_id: 'fixture-unapproved-prerequisite' };
+      // KEEP unbound references: captured before the spies below replace the methods; the spies
+      // delegate via .apply(this, args) with the live receiver.
       const originalRead = HostStateStore.prototype.readFinalAssurance;
       const originalTransition = HostStateStore.prototype.projectLifecycleTransition;
 

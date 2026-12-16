@@ -39,12 +39,6 @@ function required<T>(value: T | undefined, label: string): T {
   return value;
 }
 
-type UnknownCallable = (this: unknown, ...args: unknown[]) => unknown;
-
-function isUnknownCallable(value: unknown): value is UnknownCallable {
-  return typeof value === 'function';
-}
-
 function proxyForwardedValue(target: unknown, key: PropertyKey, receiver: unknown): unknown {
   let current: object | null =
     (isObjectValue(target) && target !== null) || typeof target === 'function' ? target : null;
@@ -59,9 +53,7 @@ function proxyForwardedValue(target: unknown, key: PropertyKey, receiver: unknow
         return value;
       }
 
-      const getter: unknown = descriptor.get;
-
-      return isUnknownCallable(getter) ? getter.call(receiver) : undefined;
+      return descriptor.get?.call(receiver);
     }
 
     const prototype: unknown = Object.getPrototypeOf(current);
