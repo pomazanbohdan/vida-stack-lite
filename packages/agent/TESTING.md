@@ -4630,6 +4630,23 @@ the named suites sequentially and retry the single failing case standalone
 before declaring a regression. Only a failure that reproduces standalone on the
 same commit is a candidate regression.
 
+### Profiling slow suites/workloads (S7 recipe, probed 2026-12-16)
+
+Do NOT use CLI `--cpu-prof*` with `bun test` on Bun 1.4.x/Windows: it hangs
+(profiler signals inflate every subprocess wait; upstream PRs #49461/#48709
+fix attribution and sleep inflation but are unmerged). Use instead:
+
+- Per-describe wall timing: `bun test <file> -t "<describe>"` runs, timed.
+- Per-test durations: `bun test --reporter=junit --reporter-outfile=<xml> <file>`
+  then `bun tooling/profile-workload.ts junit <xml>` (sorted top-20 + total).
+- In-process hotspots: `bun tooling/profile-workload.ts fn <module> <export>
+  [json-args...]` wraps the call in `bun:jsc profile()` and prints the
+  top-functions table. Attribution on 1.4.x is relative only (idle/native
+  misattribution until #49461 merges).
+- Retry CLI `--cpu-prof*` only after a Bun re-pin past those PRs, probing in
+  stages: trivial script, then a small suite without subprocess spawns,
+  always with a timeout and a process-tree kill plan.
+
 ### Environmental failure signatures
 
 These signatures are environmental or baseline conditions, not regressions;
