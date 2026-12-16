@@ -1646,7 +1646,7 @@ function assertHistoricalContinuationJournal(
 }
 
 function synchronousProof<T>(result: T, message: string): T {
-  if (((isObjectValue(result) && result !== null) || typeof result === 'function') && hasThenFunction(result)) {
+  if (((isObjectValue(result) && result !== null) || isFunctionValue(result)) && hasThenFunction(result)) {
     void Promise.resolve(result).catch(() => {
       /* the thenable is rejected as invalid below; draining avoids an unhandled rejection from the discarded result */ return undefined;
     });
@@ -6747,7 +6747,7 @@ export class HostStateStore {
     readonly result: T;
   } {
     requireState(
-      ['baseline', 'restore'].includes(mode) && typeof files === 'function',
+      ['baseline', 'restore'].includes(mode) && isFunctionValue(files),
       'consumer migration operation invalid',
     );
     requireState(!this.#database.inTransaction, 'nested consumer migration transaction forbidden');
@@ -8344,10 +8344,7 @@ export class HostStateStore {
       'recovery source scope changed',
     );
     // The isolated caller owns native observation; this checks local evidence only.
-    requireState(
-      typeof verifyContext === 'function' && verifyContext() === undefined,
-      'recovery context check invalid',
-    );
+    requireState(isFunctionValue(verifyContext) && verifyContext() === undefined, 'recovery context check invalid');
   }
 
   openRecoveryReview(
@@ -8610,7 +8607,7 @@ export class HostStateStore {
     const bound = snapshot(binding),
       key = canonicalJsonDigest(bound);
 
-    requireState(typeof apply === 'function', 'workflow approval callback required');
+    requireState(isFunctionValue(apply), 'workflow approval callback required');
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
     const reserved = this.#transactionWithProducerFence(() => {
@@ -9005,8 +9002,8 @@ export class HostStateStore {
     rollback: () => void,
   ): T {
     this.assertWorkingRepositoryRoot(repositoryRoot);
-    requireState(typeof action === 'function', 'working mutation callback required');
-    requireState(typeof rollback === 'function', 'working mutation rollback required');
+    requireState(isFunctionValue(action), 'working mutation callback required');
+    requireState(isFunctionValue(rollback), 'working mutation rollback required');
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
     let entered = false;
     let restored = false;
@@ -9039,7 +9036,7 @@ export class HostStateStore {
           const result = action();
 
           requireState(
-            result === null || (!isObjectValue(result) && typeof result !== 'function') || !hasThenFunction(result),
+            result === null || (!isObjectValue(result) && !isFunctionValue(result)) || !hasThenFunction(result),
             'working mutation callback must be synchronous',
           );
 
@@ -9127,8 +9124,8 @@ export class HostStateStore {
         guard.attempt > 0 &&
         Number.isSafeInteger(guard.expectedMaintenanceGeneration) &&
         guard.expectedMaintenanceGeneration >= 0 &&
-        typeof action === 'function' &&
-        typeof rollback === 'function',
+        isFunctionValue(action) &&
+        isFunctionValue(rollback),
       'historical normalization mutation input invalid',
     );
     requireState(
@@ -10186,7 +10183,7 @@ export class HostStateStore {
   }
   withMaintenanceInspection<T>(receipt: MaintenanceFenceReceipt, inspect: () => T): T {
     requireState(
-      typeof inspect === 'function' && inspect.constructor.name !== 'AsyncFunction',
+      isFunctionValue(inspect) && inspect.constructor.name !== 'AsyncFunction',
       'maintenance snapshot inspection callback must be synchronous',
     );
     const input = snapshot(receipt);
@@ -17428,7 +17425,7 @@ export class HostStateStore {
         removeOwnedFile = access.removeOwnedFile;
 
       requireState(
-        typeof writeExclusiveOwned === 'function' && typeof removeOwnedFile === 'function',
+        isFunctionValue(writeExclusiveOwned) && isFunctionValue(removeOwnedFile),
         'owned corrective artifact storage unavailable',
       );
 
