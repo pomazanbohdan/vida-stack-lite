@@ -830,12 +830,20 @@
       "count": 3
     }
   },
-  "src/orchestration/mastra-session-ledger-codec.ts": {
+  "src/orchestration/mastra-session-ledger-codec-primitives.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 13
+      "count": 2
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 3
+      "count": 2
+    }
+  },
+  "src/orchestration/mastra-session-ledger-codec.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 11
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
     }
   },
   "src/orchestration/mastra-session-ledger.ts": {

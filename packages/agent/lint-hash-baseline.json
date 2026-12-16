@@ -794,11 +794,17 @@
     "src/orchestration/mastra-session-bridge-contract.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 3
     },
+    "src/orchestration/mastra-session-ledger-codec-primitives.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
+    },
+    "src/orchestration/mastra-session-ledger-codec-primitives.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 2
+    },
     "src/orchestration/mastra-session-ledger-codec.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 13
+      "count": 11
     },
     "src/orchestration/mastra-session-ledger-codec.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 3
+      "count": 1
     },
     "src/orchestration/mastra-session-ledger.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 10
