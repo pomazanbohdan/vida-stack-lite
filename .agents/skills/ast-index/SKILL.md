@@ -44,6 +44,24 @@ indexed locations. Do not run rebuild per reader or run a background watcher
 during frozen verification. Check actual current source before changing it;
 an empty index result never proves an export is unused.
 
+### This Windows host (verified 2026-12-16)
+
+- Binary: `%USERPROFILE%\.local\bin\ast-index.exe` (3.56.0, windows-x86_64
+  release asset, SHA-256 verified against GitHub release metadata). The
+  directory is on the user PATH, so new shells resolve `ast-index`.
+- DB: `%LOCALAPPDATA%\ast-index\<project-hash>\index.db` (832 files indexed at
+  first rebuild). One agent owns refresh: `ast-index update` after an edit
+  batch, `rebuild` after same-size/same-second edits; no queries during
+  frozen verification.
+- `--in-file` on Windows requires backslash paths
+  (`packages\agent\src\...`); forward-slash filters silently return zero
+  items (verified). Omitting `--in-file` works and returns backslash paths.
+- Sibling tool `vex` (v1.28.0, `%LOCALAPPDATA%\Programs\vex\vex.exe`, its own
+  index DB + `.vex.toml`) is a different CLI lineage: hybrid/semantic search,
+  call graph, `outline`/`show`/`usages`/`tests-for`. Its subcommands do not
+  accept this skill's `symbol`/`refs` shapes; use each tool's own vocabulary
+  and cross-check hits against current source.
+
 ## Bounded TypeScript navigation
 
 ```sh

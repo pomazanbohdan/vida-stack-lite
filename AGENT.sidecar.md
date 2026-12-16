@@ -139,3 +139,20 @@ atomic artifact-repair owner as a temporary migration aid to the one final
 state. It must not create a v2/v3 legacy line; record its removal condition and
 delete it, the old reader and the fallback after activation. This project-
 document adoption does not change active runtime schemas by itself.
+
+Code-tooling discovery: both indexed tools are installed and indexed on this
+host — Vex (`vex` v1.28.0 at `%LOCALAPPDATA%\Programs\vex\vex.exe`, index DB
+under `%LOCALAPPDATA%\vex\<project-hash>\index.vex`, config `.vex.toml`) for
+hybrid structural/semantic search, call-graph queries
+(`callers`/`callees`/`reachable`/`tests-for`), `outline`/`show`/`usages`; and
+ast-index 3.56.0 (`ast-index.exe` in `%USERPROFILE%\.local\bin`, DB under
+`%LOCALAPPDATA%\ast-index\<hash>\index.db`, config `.ast-index.yaml`) for
+indexed `symbol`/`refs` lookups per `.agents/skills/ast-index/SKILL.md`.
+ast-grep (0.50.0) covers structural patterns and outlines without an index.
+One agent owns index refresh (`vex update` / `ast-index update` after an edit
+batch; `rebuild` after same-size or same-second edits); no watcher and no
+queries during frozen verification. On Windows, ast-index `--in-file` needs
+backslash paths (`packages\agent\...`); forward-slash filters silently
+return zero. Index hits are navigation evidence only — verify against current
+source, compiler, and tests before editing; an empty index result never
+proves non-existence.

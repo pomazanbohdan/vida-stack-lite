@@ -4692,6 +4692,10 @@ Existence check first: if the assigned scope is already satisfied/minimal,
 Baseline: run <named focused suite> via test:targeted; STOP/report if red
 Setup once: bun run setup:delegate [--source <checkout>] [--with-dist only if required]
 Probe budget: <=<N> cases / <minutes>; report method and result
+Navigate before reading: ast-grep outline / vex outline for structure;
+  vex search/usages/show/callers or ast-index symbol/refs (backslash
+  --in-file paths on Windows) for symbols and consumers - before opening
+  large files; index hits are candidates, verify in current source
 First edit by <minutes>; otherwise STOP with blocker/evidence
 Implement only owned scope; preserve messages, order, and behavior
 Consumer sweep for moved symbols: exhaustive repo-wide rg (bin/,
