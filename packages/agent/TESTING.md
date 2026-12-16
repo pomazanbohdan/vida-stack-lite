@@ -4622,6 +4622,16 @@ whose SDK/standalone inventory cases throw `Runtime package public exports are
 incomplete; build the package before production execution.` - needs the dist
 step above before it can pass.
 
+### Parallel multi-suite runs (developer iteration only)
+
+`bun test` executes files sequentially within one invocation (measured:
+4 suites = 18.9s single-invocation vs 20.8s separate). For local iteration
+across several suites, `bun tooling/test-shard.ts [--jobs N] <files...>`
+spawns one pinned test process per shard concurrently (measured wall
+~10.1s for the same 4 suites, identical per-suite outcomes). This is a
+developer convenience only — the canonical gate remains the sequential
+pinned suite, and shard runs must never replace it for acceptance.
+
 ### Timeouts, flakes and regression claims
 
 Suite deadlines are 5000ms. A suite that passes standalone but times out inside
