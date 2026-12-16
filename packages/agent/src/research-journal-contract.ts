@@ -1991,24 +1991,46 @@ export function validateRecordInstructionActivation(
     fail(label + ' use is missing or stale', 'GAP-RESEARCH-ACTIVATION-001');
 }
 
-export function validateResult(
-  value: JsonRecord,
-  context?: DecisionValidationContext,
-): asserts value is ResearchResult & JsonRecord {
-  if (value.schema !== 'ResearchResult/v1') fail('ResearchResult schema invalid');
-  exactKeys(value, RECORD_KEYS.result, 'ResearchResult');
-  optionalSchema(value.$schema, 'ResearchResult');
-  denseArray(value.findings, 'findings');
-  denseArray(value.uncertainties, 'uncertainties');
-  denseArray(value.conflicts, 'conflicts');
-  id(value.result_id, 'result_id');
-  validateCommonBindings(value, true);
-  validateRecordInstructionActivation(value, context);
-  const sourceIds = validateSources(value.source_refs);
+// the pre-parse gates own the strict key set, the exact schema literal (plain equality) and the dense-array gates;
+// the delegates and the per-item blocks run at their legacy positions; the strict schema keeps the remaining own-field checks exact
+const resultSchema = z.strictObject({
+  $schema: z.string().optional(),
+  schema: z.literal('ResearchResult/v1'),
+  result_id: z.string().regex(RESULT_ID),
+  work_item_id: z.unknown(),
+  source_revision: z.unknown(),
+  scope_id: z.unknown(),
+  contour: z.unknown(),
+  topic: z.unknown(),
+  objective: z.unknown(),
+  question: z.unknown(),
+  source_refs: z.unknown(),
+  findings: z.array(z.unknown()).max(128),
+  uncertainties: z.array(z.unknown()).max(64),
+  conflicts: z.array(z.unknown()).max(64),
+  evidence_classes: z.unknown(),
+  br_ids: z.unknown(),
+  sr_ids: z.unknown(),
+  ac_ids: z.unknown(),
+  gap_ids: z.unknown(),
+  options: z.unknown(),
+  recommendation: z.unknown(),
+  completeness: z.unknown(),
+  readiness: z.enum(READINESS_STATUSES),
+  instruction_activation: z.unknown(),
+  actor: z.unknown(),
+  pointer: z.unknown(),
+  created_at: z.unknown(),
+  updated_at: z.unknown(),
+  digest: z.unknown(),
+});
 
-  if (!Array.isArray(value.findings) || value.findings.length > 128) fail('findings invalid');
+// the per-item blocks stay imperative at their legacy positions: the cross-reference membership and the
+// per-array uniqueness checks cannot be expressed by the schema; the bound check re-invokes verbatim
+function validateResultFindings(findings: CanonicalJsonValue | undefined, sourceIds: ReadonlySet<string>): void {
+  if (!Array.isArray(findings) || findings.length > 128) fail('findings invalid');
   const findingIds = new Set<string>();
-  value.findings.forEach((item) => {
+  findings.forEach((item) => {
     const finding = asRecord(item, 'finding');
     exactKeys(finding, RESULT_FINDING_KEYS, 'finding');
     const findingId = text(finding.finding_id, 'finding_id', 256);
@@ -2022,10 +2044,12 @@ export function validateResult(
     rejectUnprovenEvidenceClass(evidenceClass, 'finding evidence_class');
     enumValue(finding.status, ['confirmed', 'tentative', 'unknown'], 'finding status');
   });
+}
 
-  if (!Array.isArray(value.uncertainties) || value.uncertainties.length > 64) fail('uncertainties invalid');
+function validateResultUncertainties(uncertainties: CanonicalJsonValue | undefined): void {
+  if (!Array.isArray(uncertainties) || uncertainties.length > 64) fail('uncertainties invalid');
   const uncertaintyIds = new Set<string>();
-  value.uncertainties.forEach((item) => {
+  uncertainties.forEach((item) => {
     const uncertainty = asRecord(item, 'uncertainty');
     exactKeys(uncertainty, UNCERTAINTY_KEYS, 'uncertainty');
     const uncertaintyId = text(uncertainty.uncertainty_id, 'uncertainty_id', 256);
@@ -2034,10 +2058,12 @@ export function validateResult(
 
     if (!isBooleanValue(uncertainty.material)) fail('uncertainty material invalid');
   });
+}
 
-  if (!Array.isArray(value.conflicts) || value.conflicts.length > 64) fail('conflicts invalid');
+function validateResultConflicts(conflicts: CanonicalJsonValue | undefined, sourceIds: ReadonlySet<string>): void {
+  if (!Array.isArray(conflicts) || conflicts.length > 64) fail('conflicts invalid');
   const conflictIds = new Set<string>();
-  value.conflicts.forEach((item) => {
+  conflicts.forEach((item) => {
     const conflict = asRecord(item, 'conflict');
     exactKeys(conflict, RESULT_CONFLICT_KEYS, 'conflict');
     const conflictId = text(conflict.conflict_id, 'conflict_id', 256);
@@ -2049,13 +2075,76 @@ export function validateResult(
     });
     enumValue(conflict.status, ['open', 'reconciled', 'accepted_unknown'], 'conflict status');
   });
-  const evidenceClasses = strings(value.evidence_classes, 'evidence_classes', 5);
-  evidenceClasses.forEach((item) => {
+}
+
+function validateResultEvidenceClasses(evidenceClasses: CanonicalJsonValue | undefined): void {
+  const classes = strings(evidenceClasses, 'evidence_classes', 5);
+  classes.forEach((item) => {
     const evidenceClass = enumValue(item, EVIDENCE_CLASSES, 'evidence class');
     rejectUnprovenEvidenceClass(evidenceClass, 'evidence class');
   });
+}
+
+export function validateResult(
+  value: JsonRecord,
+  context?: DecisionValidationContext,
+): asserts value is ResearchResult & JsonRecord {
+  if (value.schema !== 'ResearchResult/v1') fail('ResearchResult schema invalid');
+  exactKeys(value, RECORD_KEYS.result, 'ResearchResult');
+  optionalSchema(value.$schema, 'ResearchResult');
+  denseArray(value.findings, 'findings');
+  denseArray(value.uncertainties, 'uncertainties');
+  denseArray(value.conflicts, 'conflicts');
+
+  const parsed = resultSchema.safeParse(value);
+
+  if (!parsed.success) {
+    const failed = new Set(parsed.error.issues.map((issue) => String(issue.path[0])));
+
+    // first issue by legacy field order maps to the legacy message and code
+    if (failed.has('result_id')) fail('result_id invalid');
+
+    // the delegates re-invoke at their legacy positions; they fire before the post-delegate schema issues
+    validateCommonBindings(value, true);
+    validateRecordInstructionActivation(value, context);
+    const sourceIds = validateSources(value.source_refs);
+
+    if (failed.has('findings')) fail('findings invalid');
+
+    if (failed.has('uncertainties')) fail('uncertainties invalid');
+
+    if (failed.has('conflicts')) fail('conflicts invalid');
+
+    // the per-item blocks re-invoke at their legacy positions; missing-key shape issues surface below
+    validateResultFindings(value.findings, sourceIds);
+    validateResultUncertainties(value.uncertainties);
+    validateResultConflicts(value.conflicts, sourceIds);
+    validateResultEvidenceClasses(value.evidence_classes);
+
+    validateRecommendation(value.options, value.recommendation, false, sourceIds);
+
+    if (failed.has('readiness')) fail('readiness invalid');
+
+    // the tail re-invokes so missing-key shape issues surface at their legacy positions
+    validateCompleteness(value);
+    validateReadyTrace(value);
+    assertDigest(value, 'ResearchResult');
+
+    // every schema issue maps above; this guard keeps the branch total
+    fail('research result shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
+  }
+
+  // the schema proved result_id, the array bounds and readiness; the delegates and the blocks run at their legacy positions
+  validateCommonBindings(value, true);
+  validateRecordInstructionActivation(value, context);
+  const sourceIds = validateSources(value.source_refs);
+
+  validateResultFindings(value.findings, sourceIds);
+  validateResultUncertainties(value.uncertainties);
+  validateResultConflicts(value.conflicts, sourceIds);
+  validateResultEvidenceClasses(value.evidence_classes);
+
   validateRecommendation(value.options, value.recommendation, false, sourceIds);
-  enumValue(value.readiness, READINESS_STATUSES, 'readiness');
   validateCompleteness(value);
   validateReadyTrace(value);
   assertDigest(value, 'ResearchResult');
