@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-16 errors=2635",
+  "generatedFrom": "oxlint json 2026-12-16 errors=2633",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -44,10 +44,7 @@
     "bin/consumer-clean-initialization.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 3
     },
-    "bin/consumer-configuration-operation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 1
-    },
-    "bin/consumer-configuration-operation.ts|import(no-cycle)|39f8c4856cdf": {
+    "bin/consumer-configuration-validation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
     "bin/continue-initial-source.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
@@ -114,9 +111,6 @@
       "count": 6
     },
     "bin/init-cli-input.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 1
-    },
-    "bin/init-configuration.ts|import(no-cycle)|2761fb8f96f1": {
       "count": 1
     },
     "bin/init-core.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
