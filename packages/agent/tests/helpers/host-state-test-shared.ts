@@ -3,18 +3,37 @@
 // The three fixture-held variables (store, database, preserveHostFixtureRoot) remain in the test
 // file; hooks mirror them through accessors and write mirrors back at every exit path.
 
-import { afterEach, beforeAll, beforeEach } from 'bun:test';
-import type { Database } from 'bun:sqlite';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { afterEach, beforeAll, beforeEach, expect } from 'bun:test';
+import type { Database, SQLQueryBindings } from 'bun:sqlite';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HostStateStore, openHostStateDatabase, type WorkIdentity } from '../../src/host-state.ts';
+import {
+  HostStateStore,
+  openHostStateDatabase,
+  type CoordinationLedger,
+  type HostStateSnapshot,
+  type StateVersion,
+  type WorkIdentity,
+  type WorkState,
+} from '../../src/host-state.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../../src/config/storage-read-admission.ts';
 import { configuredTestContext } from '../configured-context.ts';
 import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
-import { loadRuntimeConfig } from '../../src/config/runtime-config.ts';
+import { loadRuntimeConfig, runtimeConfigDigest } from '../../src/config/runtime-config.ts';
+import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.ts';
+import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
+import { validateInitialSourceContinuationLineage } from '../../src/orchestration/admitted-development-packet.ts';
+import { acquireLocalSourceWriterLease, admitLocalSessionWork } from '../../src/orchestration/local-work-admission.ts';
+import { expectRejection } from '../helpers/expect-rejection.ts';
+import {
+  createInitialSourceWorkFixture,
+  hostDatabase as initialSourceHostDatabase,
+  hostStore as initialSourceHostStore,
+} from '../helpers/initial-source-work-fixture.ts';
+import { prepareQueuedInitialSourceTaskSource } from '../helpers/queued-initial-source-tasksource-fixture.ts';
 
 export const workspace = 'a'.repeat(64);
 
@@ -191,4 +210,731 @@ export function registerHostStateFixtureHooks(accessors: HostStateFixtureHookAcc
       setPreserveHostFixtureRoot(preserveHostFixtureRoot);
     }
   });
+}
+
+export const nativeHostWorkflowCaseTimeoutMs = 60_000;
+
+export type HostStateWrite = Parameters<HostStateStore['compareAndSwapHostState']>[0];
+
+export type DeepMutable<T> = T extends (...args: never[]) => infer _FunctionReturn
+  ? T
+  : T extends readonly (infer Item)[]
+    ? DeepMutable<Item>[]
+    : T extends object
+      ? { -readonly [Key in keyof T]: DeepMutable<T[Key]> }
+      : T;
+
+export type HostSnapshot = HostStateSnapshot;
+
+export type PresentHostSnapshot = HostSnapshot & {
+  readonly work: WorkState;
+  readonly ledger: CoordinationLedger;
+  readonly workVersion: StateVersion;
+  readonly ledgerVersion: StateVersion;
+};
+
+export type GovernanceSqlRow = {
+  readonly workspace_id: string;
+  readonly store_id: string;
+  readonly kind: string;
+  readonly record_key: string;
+  readonly revision: number;
+  readonly payload: string;
+  readonly digest: string;
+};
+
+export type HostStateSqlRow = {
+  readonly workspace_id: string;
+  readonly kind: string;
+  readonly id: string;
+  readonly revision: number;
+  readonly payload: string;
+  readonly digest: string;
+};
+
+export type SessionLedgerSqlRow = {
+  readonly workspace_id: string;
+  readonly work_id: string;
+  readonly attempt: number;
+  readonly revision: number;
+  readonly payload: string;
+  readonly digest: string;
+};
+
+export type RevisionPayloadDigestSqlRow = {
+  readonly revision: number;
+  readonly payload: string;
+  readonly digest: string;
+};
+
+export function readFixtureHostRows(db: Database) {
+  return {
+    host: db
+      .query<HostStateSqlRow, []>(
+        'SELECT workspace_id,kind,id,revision,payload,digest FROM agent_host_state ORDER BY workspace_id,kind,id',
+      )
+      .all(),
+    journal: db
+      .query<SessionLedgerSqlRow, []>(
+        'SELECT workspace_id,work_id,attempt,revision,payload,digest FROM agent_host_mastra_session_ledger ORDER BY workspace_id,work_id,attempt',
+      )
+      .all(),
+  };
+}
+
+export function withCorruptedFixtureWorkRow(
+  db: Database,
+  host: HostStateStore,
+  identity: WorkIdentity,
+  work: WorkState,
+  changed: WorkState,
+  verify: () => void,
+): void {
+  const originalRows = readFixtureHostRows(db);
+  const originalPayload = canonicalJson(work);
+
+  const workRows = originalRows.host.filter(
+    (row) => row.workspace_id === host.workspaceId && row.kind === 'work' && row.payload === originalPayload,
+  );
+
+  expect(workRows).toHaveLength(1);
+  const originalRow = requiredValue(workRows[0], 'Persisted fixture Work');
+  const changedDigest = canonicalJsonDigest(changed);
+
+  const writeTarget = db.query(
+    "UPDATE agent_host_state SET payload=?,digest=? WHERE workspace_id=? AND kind='work' AND id=? AND revision=? AND digest=?",
+  );
+
+  expect(
+    writeTarget.run(
+      canonicalJson(changed),
+      changedDigest,
+      host.workspaceId,
+      originalRow.id,
+      originalRow.revision,
+      originalRow.digest,
+    ).changes,
+  ).toBe(1);
+  const corruptRows = readFixtureHostRows(db);
+  let primaryFailure: { error: unknown } | undefined;
+
+  try {
+    verify();
+    expect(readFixtureHostRows(db)).toEqual(corruptRows);
+  } catch (error) {
+    primaryFailure = { error };
+    throw error;
+  } finally {
+    completeOwnedCleanup(
+      [
+        () => {
+          expect(
+            writeTarget.run(
+              originalRow.payload,
+              originalRow.digest,
+              host.workspaceId,
+              originalRow.id,
+              originalRow.revision,
+              changedDigest,
+            ).changes,
+          ).toBe(1);
+        },
+      ],
+      primaryFailure,
+    );
+  }
+
+  expect(readFixtureHostRows(db)).toEqual(originalRows);
+  expect(host.readHostStateSnapshot(identity).work).toEqual(work);
+}
+
+export function expectTerminalHostResultMutationDenied(
+  db: Database,
+  host: HostStateStore,
+  identity: WorkIdentity,
+  work: WorkState,
+  message: string,
+): void {
+  expect(work.execution.assignment_attempts[0]?.status).toBe('completed');
+  const changedResult = { fixture_only: true, operation: 'tampered-readonly-preparation' };
+
+  const changed = {
+    ...work,
+    execution: {
+      ...work.execution,
+      assignment_attempts: work.execution.assignment_attempts.map((attempt, index) =>
+        index === 0
+          ? {
+              ...attempt,
+              result: changedResult,
+              result_digest: canonicalJsonDigest(changedResult),
+            }
+          : attempt,
+      ),
+    },
+  };
+
+  withCorruptedFixtureWorkRow(db, host, identity, work, changed, () => {
+    expect(() => host.readHostStateSnapshot(identity)).toThrow(message);
+  });
+}
+
+function isUnknownArray(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+export function presentSnapshot(snapshot: HostSnapshot): PresentHostSnapshot {
+  const { work, ledger, workVersion, ledgerVersion } = snapshot;
+
+  if (!work || !ledger || !workVersion || !ledgerVersion) throw new Error('expected populated Host snapshot');
+
+  return {
+    ...snapshot,
+    work,
+    ledger,
+    workVersion,
+    ledgerVersion,
+  };
+}
+
+export function parseJsonRecord(source: string): Record<string, unknown> {
+  const parsed: unknown = JSON.parse(source);
+
+  if (!isPlainRecord(parsed)) throw new Error('expected JSON object fixture');
+
+  return parsed;
+}
+
+function readFixtureTaskSourceRows(db: Database) {
+  return [
+    'agent_host_task_source_binding_operation',
+    'agent_host_task_source_binding_action',
+    'agent_host_task_source_resource_transition',
+  ].map((table) => ({
+    table,
+    rows: db.query("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table)
+      ? db.query('SELECT * FROM ' + table + ' ORDER BY workspace_id,operation_id').all()
+      : [],
+  }));
+}
+
+function withTaskSourceProofCorruption(
+  db: Database,
+  store: HostStateStore,
+  identity: WorkIdentity,
+  operationId: string,
+  kind: 'receipt' | 'prepared',
+  mutate: ((value: Record<string, unknown>) => void) | undefined,
+  error: string,
+  rehash = true,
+): void {
+  const table =
+    kind === 'receipt' ? 'agent_host_task_source_resource_transition' : 'agent_host_task_source_binding_operation';
+
+  const row = () =>
+    db
+      .query<Record<string, SQLQueryBindings>, [string, string]>(
+        'SELECT * FROM ' + table + ' WHERE workspace_id=? AND operation_id=?',
+      )
+      .get(store.workspaceId, operationId);
+
+  const original = requiredValue(row(), 'TaskSource proof before corruption'),
+    before = readFixtureHostRows(db),
+    taskSourceBefore = readFixtureTaskSourceRows(db),
+    ddl = db.query('SELECT name,sql FROM sqlite_master ORDER BY name').all();
+
+  if (!isStringValue(original.payload) || !isStringValue(original.digest))
+    throw new Error('TaskSource fixture proof lacks canonical payload/digest strings');
+  const changed = parseJsonRecord(original.payload);
+  mutate?.(changed);
+
+  const payload = canonicalJson(changed),
+    digest = rehash ? canonicalJsonDigest(changed) : '0'.repeat(64);
+
+  let installed = false,
+    failure: { error: unknown } | undefined;
+
+  try {
+    const result = mutate
+      ? db
+          .query(
+            'UPDATE ' +
+              table +
+              ' SET payload=?,digest=? WHERE workspace_id=? AND operation_id=? AND payload=? AND digest=?',
+          )
+          .run(payload, digest, store.workspaceId, operationId, original.payload!, original.digest!)
+      : db
+          .query('DELETE FROM ' + table + ' WHERE workspace_id=? AND operation_id=? AND payload=? AND digest=?')
+          .run(store.workspaceId, operationId, original.payload!, original.digest!);
+
+    installed = result.changes === 1;
+    expect(installed).toBe(true);
+    expect(() => store.readHostStateSnapshot(identity)).toThrow(error);
+    expect(readFixtureHostRows(db)).toEqual(before);
+    expect(db.inTransaction).toBe(false);
+  } catch (error) {
+    failure = { error };
+    throw error;
+  } finally {
+    completeOwnedCleanup(
+      [
+        () => {
+          if (installed) {
+            if (mutate)
+              expect(
+                db
+                  .query(
+                    'UPDATE ' +
+                      table +
+                      ' SET payload=?,digest=? WHERE workspace_id=? AND operation_id=? AND payload=? AND digest=?',
+                  )
+                  .run(original.payload!, original.digest!, store.workspaceId, operationId, payload, digest).changes,
+              ).toBe(1);
+            else {
+              expect(row()).toBeNull();
+              const columns = Object.keys(original);
+              expect(columns.every((name) => /^[a-z_]+$/.test(name))).toBe(true);
+              expect(
+                db
+                  .query(
+                    'INSERT INTO ' +
+                      table +
+                      ' (' +
+                      columns.join(',') +
+                      ') VALUES(' +
+                      columns.map(() => '?').join(',') +
+                      ')',
+                  )
+                  .run(...Object.values(original)).changes,
+              ).toBe(1);
+            }
+          }
+
+          expect(row()).toEqual(original);
+          expect(readFixtureHostRows(db)).toEqual(before);
+          expect(readFixtureTaskSourceRows(db)).toEqual(taskSourceBefore);
+          expect(db.query('SELECT name,sql FROM sqlite_master ORDER BY name').all()).toEqual(ddl);
+          expect(db.inTransaction).toBe(false);
+        },
+      ],
+      failure,
+    );
+  }
+}
+
+export function recordAt(record: Record<string, unknown>, key: string): Record<string, unknown> {
+  const value = record[key];
+
+  if (!isPlainRecord(value)) throw new Error(`expected record at ${key}`);
+
+  return value;
+}
+
+export function requiredValue<T>(value: T | null | undefined, label: string): T {
+  if (value === null || value === undefined) throw new Error(`${label} fixture is missing`);
+
+  return value;
+}
+
+export function requiredLease(work: WorkState): NonNullable<WorkState['lease']>;
+export function requiredLease(work: DeepMutable<WorkState>): NonNullable<DeepMutable<WorkState>['lease']>;
+export function requiredLease(
+  work: WorkState | DeepMutable<WorkState>,
+): NonNullable<WorkState['lease']> | NonNullable<DeepMutable<WorkState>['lease']> {
+  const lease = work.lease;
+
+  if (!lease) throw new Error('fixture lease is missing');
+
+  return lease;
+}
+
+export function completeReadonlyFixtureHostPreparation(
+  current: Awaited<ReturnType<typeof createInitialSourceWorkFixture>>,
+  stageId = 'fixture_readonly_preparation',
+) {
+  const host = initialSourceHostStore(current);
+  const before = presentSnapshot(host.readHostStateSnapshot(current.identity));
+
+  const preparation = host.claimWorkflowAttempt({
+    identity: current.identity,
+    expectedWork: before.workVersion,
+    expectedLedger: before.ledgerVersion,
+    expectedMaintenanceGeneration: before.maintenanceGeneration,
+    stageId,
+    assignmentIndex: 0,
+    requestDigest: canonicalJsonDigest({
+      fixture_only: true,
+      operation: 'read-current-config',
+      identity: current.identity,
+    }),
+    lease: requiredValue(before.work.lease, 'Readonly fixture preparation lease'),
+  });
+
+  const result = {
+    fixture_only: true,
+    operation: 'read-current-config',
+    config_digest: runtimeConfigDigest(loadRuntimeConfig(current.root)),
+  };
+
+  expect(result.config_digest).toBe(before.work.binding.config_digest);
+  const completed = host.completeWorkflowAttempt(preparation, result);
+  expect(completed.attempt).toMatchObject({ status: 'completed', result, result_digest: canonicalJsonDigest(result) });
+
+  return completed;
+}
+
+export async function prepareSameWorkQueuedTaskSource(f: Awaited<ReturnType<typeof createInitialSourceWorkFixture>>) {
+  const { db, host, peerIdentity, peerIssued, queued, sourceRoot, branchRef, issueFor } =
+    await prepareQueuedInitialSourceTaskSource(f);
+
+  const target = presentSnapshot(host.readHostStateSnapshot(f.identity));
+
+  const resourceRows = db
+    .query<{ payload: string; digest: string }, [string, string]>(
+      'SELECT payload,digest FROM agent_host_task_source_resource_transition WHERE workspace_id=? AND operation_id=?',
+    )
+    .all(host.workspaceId, queued.request.operation_id);
+
+  expect(resourceRows).toHaveLength(1);
+  expect(JSON.parse(resourceRows[0]!.payload)).toMatchObject({
+    ticket: { status_at_issue: 'queued' },
+    request: queued.request,
+  });
+  expect(
+    db
+      .query('SELECT operation_id FROM agent_host_task_source_binding_action WHERE workspace_id=? AND operation_id=?')
+      .get(host.workspaceId, queued.request.operation_id),
+  ).toBeNull();
+  expect(await host.issueTaskSourceBindingOperation({ request: queued.request, identity: f.identity })).toEqual(
+    queued.result,
+  );
+  expect(host.readHostStateSnapshot(f.identity)).toEqual(target);
+  withTaskSourceProofCorruption(
+    db,
+    host,
+    f.identity,
+    queued.request.operation_id,
+    'receipt',
+    undefined,
+    'initial Source continuation binding history is not continuous',
+  );
+
+  for (const variant of [
+    {
+      mutate: (value: Record<string, unknown>) => {
+        value.authority_digest = '0'.repeat(64);
+      },
+      error: 'prepared request or authority differs',
+    },
+    {
+      mutate: (value: Record<string, unknown>) => {
+        value.successor_binding_digest = '0'.repeat(64);
+      },
+      error: 'does not match successor Work/binding',
+    },
+    {
+      mutate: (value: Record<string, unknown>) => {
+        value.added_resources = ['branch:foreign'];
+      },
+      error: 'receipt addition is not request-derived',
+    },
+    {
+      mutate: (value: Record<string, unknown>) => {
+        const addedResources: unknown = value.added_resources;
+
+        if (!isUnknownArray(addedResources)) throw new Error('fixture added_resources is invalid');
+        value.added_resources = [...addedResources, addedResources[0]];
+      },
+      error: 'receipt schema invalid',
+    },
+    {
+      mutate: (value: Record<string, unknown>) => {
+        value.unexpected = true;
+      },
+      error: 'receipt schema invalid',
+    },
+  ])
+    withTaskSourceProofCorruption(
+      db,
+      host,
+      f.identity,
+      queued.request.operation_id,
+      'receipt',
+      variant.mutate,
+      variant.error,
+    );
+  withTaskSourceProofCorruption(
+    db,
+    host,
+    f.identity,
+    queued.request.operation_id,
+    'receipt',
+    () => {},
+    'checksum or identity differs',
+    false,
+  );
+  withTaskSourceProofCorruption(
+    db,
+    host,
+    f.identity,
+    queued.request.operation_id,
+    'prepared',
+    (value) => {
+      value.created_at = '2020-01-01T00:00:00.000Z';
+    },
+    'row identity, checksum, or StateVersion differs',
+  );
+  expect(host.readHostStateSnapshot(f.identity)).toEqual(target);
+
+  const reopened = openHostStateDatabase(
+    f.root,
+    path.relative(f.root, db.filename).split(path.sep).join(path.posix.sep),
+    host.workspaceId,
+  );
+
+  let reopenFailure: { error: unknown } | undefined;
+
+  try {
+    expect(new HostStateStore(reopened, host.workspaceId).readHostStateSnapshot(f.identity)).toEqual(target);
+  } catch (error) {
+    reopenFailure = { error };
+    throw error;
+  } finally {
+    completeOwnedCleanup(
+      [
+        () => {
+          closeWorkspaceDatabaseWithAdmission(reopened);
+        },
+      ],
+      reopenFailure,
+    );
+  }
+
+  const view = requiredValue(
+    host.readInitialSourceContinuationLineageView(f.identity, 1),
+    'Atomic initial Source lineage view',
+  );
+
+  const checkpoint = requiredValue(view.bindingCheckpoint, 'Host resource-history binding checkpoint');
+  expect(checkpoint).toEqual({
+    schema: 'InitialSourceBindingCheckpoint/v1',
+    continuation_id: view.receipt.continuation_id,
+    request_digest: view.receipt.request_digest,
+    work_version: target.workVersion,
+    boundary_binding_digest: canonicalJsonDigest(view.receipt.successor_work.binding),
+  });
+
+  const validateCheckpoint = (candidate: typeof view.bindingCheckpoint) =>
+    validateInitialSourceContinuationLineage(
+      target.work,
+      view.receipt,
+      queued.journal.state,
+      view.frontierCodeRebind,
+      view.completedSourceReportRecovery,
+      view.runtimeCodeContinuations,
+      candidate,
+    );
+
+  expect(validateCheckpoint(checkpoint)).toEqual(view.receipt);
+  expect(() => validateCheckpoint(undefined)).toThrow();
+
+  for (const invalid of [
+    { ...checkpoint, continuation_id: 'foreign-continuation' },
+    { ...checkpoint, request_digest: '0'.repeat(64) },
+    { ...checkpoint, boundary_binding_digest: '0'.repeat(64) },
+    { ...checkpoint, work_version: { ...checkpoint.work_version, revision: checkpoint.work_version.revision + 1 } },
+    { ...checkpoint, work_version: { ...checkpoint.work_version, digest: '0'.repeat(64) } },
+    { ...checkpoint, unexpected: true },
+  ])
+    expect(() => validateCheckpoint(invalid)).toThrow('initial Source binding checkpoint is stale, foreign or corrupt');
+  expect(host.readHostStateSnapshot(f.identity)).toEqual(target);
+  expect(existsSync(sourceRoot)).toBe(false);
+
+  const ticket = requiredValue(
+    target.ledger.tickets.find(
+      (entry) => entry.ticket_id === 'task-source-ticket:' + f.identity.work_id + ':1:' + queued.request.operation_id,
+    ),
+    'Same-Work queued ticket',
+  );
+
+  expect(ticket).toMatchObject({
+    status: 'queued',
+    claim_ids: [],
+    active_resources: [],
+    work_id: f.identity.work_id,
+    thread_id: requiredLease(target.work).thread_id,
+    generation: target.ledger.open_generation,
+  });
+  expect(ticket.blocked_resources).toContain('branch:' + branchRef);
+  const peer = presentSnapshot(host.readHostStateSnapshot(peerIdentity));
+
+  const peerTicket = requiredValue(
+    peer.ledger.tickets.find((entry) => entry.ticket_id === requiredLease(peer.work).ticket_id),
+    'Active TaskSource peer ticket',
+  );
+
+  const peerClaim = requiredValue(
+    peer.ledger.claims.find((entry) => entry.ticket_id === peerTicket.ticket_id && entry.status === 'active'),
+    'Active TaskSource peer claim',
+  );
+
+  const peerJournal = host.readWorkSessionJournal(peerIdentity);
+
+  const rows = () => ({
+    resources: db
+      .query('SELECT * FROM agent_host_task_source_resource_transition WHERE workspace_id=? AND operation_id=?')
+      .all(host.workspaceId, peerIssued.request.operation_id),
+    operation: db
+      .query('SELECT * FROM agent_host_task_source_binding_operation WHERE workspace_id=? AND operation_id=?')
+      .get(host.workspaceId, peerIssued.request.operation_id),
+    action: db
+      .query('SELECT * FROM agent_host_task_source_binding_action WHERE workspace_id=? AND operation_id=?')
+      .get(host.workspaceId, peerIssued.request.operation_id),
+  });
+
+  const peerRows = rows();
+
+  return {
+    ticket,
+    verifyUnsupportedBoundary: async () => {
+      const before = readFixtureHostRows(db),
+        resourcesBefore = db
+          .query('SELECT * FROM agent_host_task_source_resource_transition ORDER BY workspace_id,operation_id')
+          .all(),
+        schemaBefore = db.query('SELECT name,sql FROM sqlite_master ORDER BY name').all();
+
+      const proposal = {
+        suffix: '-after-report',
+        branchRef: 'refs/heads/fixture-unqualified-after-report',
+        sourceRoot: f.root + '-unqualified-after-report',
+      };
+
+      await expectRejection(
+        issueFor(f.identity, f.sourceAuthorizationPath, proposal),
+        'TaskSource resource extension continuation boundary is not qualified',
+      );
+      expect(readFixtureHostRows(db)).toEqual(before);
+      expect(db.inTransaction).toBe(false);
+      expect(
+        db.query('SELECT * FROM agent_host_task_source_resource_transition ORDER BY workspace_id,operation_id').all(),
+      ).toEqual(resourcesBefore);
+      expect(db.query('SELECT name,sql FROM sqlite_master ORDER BY name').all()).toEqual(schemaBefore);
+      expect(
+        db
+          .query(
+            'SELECT operation_id FROM agent_host_task_source_binding_action WHERE workspace_id=? AND operation_id=?',
+          )
+          .get(host.workspaceId, 'queued-source-' + f.identity.work_id + proposal.suffix),
+      ).toBeNull();
+      expect(existsSync(proposal.sourceRoot)).toBe(false);
+    },
+    verifyPreserved: () => {
+      expect(
+        db
+          .query(
+            'SELECT payload,digest FROM agent_host_task_source_resource_transition WHERE workspace_id=? AND operation_id=?',
+          )
+          .all(host.workspaceId, queued.request.operation_id),
+      ).toEqual(resourceRows);
+      expect(existsSync(sourceRoot)).toBe(false);
+      const after = presentSnapshot(host.readHostStateSnapshot(peerIdentity));
+      expect(after.work).toEqual(peer.work);
+      expect(after.workVersion).toEqual(peer.workVersion);
+      expect(after.ledger.tickets.find((entry) => entry.ticket_id === peerTicket.ticket_id)).toEqual(peerTicket);
+      expect(after.ledger.claims.find((entry) => entry.claim_id === peerClaim.claim_id)).toEqual(peerClaim);
+      expect(host.readWorkSessionJournal(peerIdentity)).toEqual(peerJournal);
+      expect(rows()).toEqual(peerRows);
+    },
+  };
+}
+
+export function admitDisjointInitialSourcePeers(
+  current: Awaited<ReturnType<typeof createInitialSourceWorkFixture>>,
+  includeQueuedPeer = true,
+) {
+  const store = initialSourceHostStore(current);
+  const peerPath = 'docs/PEER.md';
+  writeFileSync(path.join(current.root, peerPath), 'Disjoint peer source\n');
+
+  const peers = (includeQueuedPeer ? ['initial-peer-owner', 'initial-peer-waiter'] : ['initial-peer-owner']).map(
+    (id) => {
+      const peerInput = current.preparePeerAdmission(id, [peerPath]);
+      const peerAdmission = presentSnapshot(admitLocalSessionWork(peerInput).host);
+      const peerIdentity = { ...current.identity, work_id: id };
+
+      const acquire = () =>
+        acquireLocalSourceWriterLease({
+          repositoryRoot: current.root,
+          config: current.config,
+          store,
+          identity: peerIdentity,
+          nativeSessionHandle: peerInput.nativeSessionHandle,
+          stageId: 'develop_task',
+          assignmentIndex: 0,
+          expectedWork: peerAdmission.workVersion,
+          expectedLedger: peerAdmission.ledgerVersion,
+        });
+
+      if (id === 'initial-peer-owner') acquire();
+      else expect(acquire).toThrow('queued behind an earlier exclusive resource');
+      const peer = presentSnapshot(store.readHostStateSnapshot(peerIdentity));
+
+      return { identity: peerIdentity, work: peer.work, version: peer.workVersion };
+    },
+  );
+
+  const peerLedger = presentSnapshot(store.readHostStateSnapshot(current.identity)).ledger;
+
+  const activePeer = requiredValue(
+    peerLedger.tickets.find((ticket) => ticket.work_id === 'initial-peer-owner' && ticket.status === 'active'),
+    'Disjoint active initial-source peer',
+  );
+
+  const queuedPeer = includeQueuedPeer
+    ? requiredValue(
+        peerLedger.tickets.find((ticket) => ticket.work_id === 'initial-peer-waiter' && ticket.status === 'queued'),
+        'Disjoint queued initial-source peer',
+      )
+    : null;
+
+  expect(activePeer.active_resources).toContain('file:' + peerPath);
+
+  if (queuedPeer) expect(queuedPeer.exclusive_resources).toContain('file:' + peerPath);
+  expect(activePeer.exclusive_resources.length).toBeGreaterThan(0);
+  expect(
+    peerLedger.claims.find((claim) => claim.ticket_id === activePeer.ticket_id && claim.status === 'active')?.resources,
+  ).toEqual(activePeer.active_resources);
+
+  const peerRows = () =>
+    initialSourceHostDatabase(current)
+      .query<HostStateSqlRow, []>(
+        "SELECT workspace_id,kind,id,revision,payload,digest FROM agent_host_state WHERE kind='work' ORDER BY workspace_id,id",
+      )
+      .all();
+
+  const originalPeerRows = peerRows().filter((row) =>
+    peers.some((peer) => row.digest === peer.version.digest && row.revision === peer.version.revision),
+  );
+
+  expect(originalPeerRows).toHaveLength(peers.length);
+  const peerIds = new Set(originalPeerRows.map((row) => row.id));
+  const peerWorkIds = new Set(peers.map((peer) => peer.identity.work_id));
+  const peerTickets = peerLedger.tickets.filter((ticket) => peerWorkIds.has(ticket.work_id));
+  const peerClaims = peerLedger.claims.filter((claim) => peerWorkIds.has(claim.work_id));
+
+  return {
+    queuedTicket: queuedPeer,
+    verifyUnchanged() {
+      // These exact bytes/versions were validated by the public admission above.
+      expect(peerRows().filter((row) => peerIds.has(row.id))).toEqual(originalPeerRows);
+
+      const retainedLedger = presentSnapshot(
+        initialSourceHostStore(current).readHostStateSnapshot(current.identity),
+      ).ledger;
+
+      expect(retainedLedger.tickets.filter((ticket) => peerWorkIds.has(ticket.work_id))).toEqual(peerTickets);
+      expect(retainedLedger.claims.filter((claim) => peerWorkIds.has(claim.work_id))).toEqual(peerClaims);
+      expect(readFileSync(path.join(current.root, peerPath), 'utf8')).toBe('Disjoint peer source\n');
+    },
+  };
 }

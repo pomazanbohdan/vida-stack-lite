@@ -172,7 +172,9 @@ const mainRuntimeCoreShardReviewRef = 'packages/agent/TESTING.md#main-runtime-co
 
 const hostStateTestDigests = {
   'tests/automatic-work-absorption.test.ts': '7e7312c3047b710265249c90ac166468f932e0bc80852f5e76f9e3cbae8798b8',
-  'tests/bun/host-state.test.ts': '8790219359f5f82bfba71220e5a82d999cd8c6ac6f675433155234d31254a55d',
+  'tests/bun/host-state.test.ts': '11e6a2589ef1ac392946621b42554bd7d3bb3154d091626ed30a7f3575477a18',
+  'tests/bun/host-state-completed-source-report-recovery.test.ts':
+    '81ac14f3f535be634359e3c70b0c7e36bfc3b8b3e76130b2264e69e58c3ab7ae',
   'tests/bun/task-source-writer-report.test.ts': 'b163e252328574bbd93f1ae23ea9f9aaf599243755cfd9dae3df55d7539b7836',
   'tests/bun/terminal-assurance-atomic.test.ts': '263ed0a47a2e2c9dd6f794dd8b1c191554c2a8e3601f348a6943470942e54b32',
   'tests/bun/terminal-assurance-authorized.test.ts': '129976d8ddd3b16c9d1f20ef29d8af2bbacc047bbdb13e8de1180154803bf453',
@@ -245,6 +247,7 @@ export function focusedCoverageShardReview(
     const sharedResources: Readonly<Record<string, readonly string[]>> = hostState
       ? {
           'tests/bun/host-state.test.ts': [`namespace:${callerNamespace}`],
+          'tests/bun/host-state-completed-source-report-recovery.test.ts': [`namespace:${callerNamespace}`],
           'tests/stopped-source-capture.test.ts': [
             `namespace:${sha256(scope.package_root_identity_sha256 + '\0.tmp')}`,
           ],

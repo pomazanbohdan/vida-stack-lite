@@ -58,7 +58,11 @@ const hostStateReviewedTestInputs = [
     path: 'tests/automatic-work-absorption.test.ts',
     sha256: '7e7312c3047b710265249c90ac166468f932e0bc80852f5e76f9e3cbae8798b8',
   },
-  { path: 'tests/bun/host-state.test.ts', sha256: '8790219359f5f82bfba71220e5a82d999cd8c6ac6f675433155234d31254a55d' },
+  {
+    path: 'tests/bun/host-state-completed-source-report-recovery.test.ts',
+    sha256: '81ac14f3f535be634359e3c70b0c7e36bfc3b8b3e76130b2264e69e58c3ab7ae',
+  },
+  { path: 'tests/bun/host-state.test.ts', sha256: '11e6a2589ef1ac392946621b42554bd7d3bb3154d091626ed30a7f3575477a18' },
   {
     path: 'tests/bun/task-source-writer-report.test.ts',
     sha256: 'b163e252328574bbd93f1ae23ea9f9aaf599243755cfd9dae3df55d7539b7836',
@@ -787,13 +791,21 @@ describe('prepareCurrentCoverageShardLaunches', () => {
     expect(assignments?.flatMap(({ tests }) => tests).sort()).toEqual([...partition.tests].sort());
     const host = assignments?.find(({ tests }) => tests.includes('tests/bun/host-state.test.ts'));
     const stopped = assignments?.find(({ tests }) => tests.includes('tests/stopped-source-capture.test.ts'));
+
+    const extracted = assignments?.find(({ tests }) =>
+      tests.includes('tests/bun/host-state-completed-source-report-recovery.test.ts'),
+    );
+
     expect(host?.shard_id).toBeDefined();
     expect(stopped?.shard_id).toBeDefined();
-    expect(host?.shard_id).not.toBe(stopped?.shard_id);
-    expect(host?.shared_resources).toEqual(['namespace:' + consumer.root_identity_sha256]);
-    expect(stopped?.shared_resources).toEqual([
-      'namespace:' + sha256(hostScope.package_root_identity_sha256 + '\0.tmp'),
-    ]);
+    expect(extracted?.shard_id).toBe(host?.shard_id);
+    expect(stopped?.shard_id).toBe(host?.shard_id);
+
+    const callerNamespace = 'namespace:' + consumer.root_identity_sha256;
+    const packageTmpNamespace = 'namespace:' + sha256(hostScope.package_root_identity_sha256 + '\0.tmp');
+
+    expect(host?.shared_resources).toEqual([callerNamespace, packageTmpNamespace]);
+    expect(stopped?.shared_resources).toEqual([callerNamespace, packageTmpNamespace]);
     expect(callback({ metadata, scope: hostScope })).toBeNull();
     expect(
       callback({ metadata, scope: { ...hostScope, platform: 'win32' }, consumer_configuration: consumer }),
