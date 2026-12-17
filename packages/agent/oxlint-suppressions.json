@@ -2737,9 +2737,6 @@
     },
     "anti-slop/no-unknown-returns": {
       "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 9
     }
   },
   "tooling/sdk-artifact-capture.ts": {

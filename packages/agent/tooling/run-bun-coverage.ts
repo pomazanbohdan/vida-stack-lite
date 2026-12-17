@@ -68,11 +68,7 @@ import {
   type CoverageRunOutcomeInput,
 } from './coverage-run-outcome.ts';
 import { captureSelectedSdkJavascriptOutputsFromCapturedBytes } from './sdk-artifact-capture.ts';
-import {
-  captureCoverageTestCases,
-  prepareCoverageTestCases,
-  type CoverageTestCasePlan,
-} from './coverage-test-cases.ts';
+import { captureCoverageTestCases, prepareCoverageTestCases } from './coverage-test-cases.ts';
 import {
   coverageEnvironmentSha256,
   coverageReviewEnvironmentSha256,
@@ -94,6 +90,7 @@ import type { CoverageInputs, InputDigest } from './bun-coverage-evidence.ts';
 import type { FocusedDiagnosticSelection } from './bun-coverage-evidence.ts';
 import { expectedJavascriptFiles } from './maintained-source-inventory.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 
 type DeepReadonly<T> = T extends readonly unknown[]
   ? { readonly [Key in keyof T]: DeepReadonly<T[Key]> }
@@ -322,9 +319,8 @@ type RunManifest = {
   module_inputs: SourceDigest[];
   test_inputs: SourceDigest[];
   tool_inputs: SourceDigest[];
-  execution_scope: Record<string, unknown> & {
+  execution_scope: Record<string, CanonicalJsonValue> & {
     consumer_configuration?: Awaited<ReturnType<typeof captureCoverageConsumerBinding>>;
-    test_case_plan?: CoverageTestCasePlan;
   };
   active_argv: string[];
   tests: string[];
@@ -470,6 +466,17 @@ type ShardReportManifest = Pick<
   shard_temporary_root: string;
 };
 
+/**
+ * Final coverage report envelope assembled by runBunCoverage: serial assembly
+ * (VidaBunCoverageReport/v1), shard collection (v2) or focused diagnostic projection
+ * (VidaBunFocusedCoverageDiagnostic/v1), written to the run output and re-parsed by the
+ * report validator.
+ */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- the index stays unknown by design: the assembled envelope intersects source_maps/coverage members typed Record<string, FileCoverageData>, and FileCoverageData (tooling/istanbul-public-api.d.ts) is an interface whose members include Record<string, unknown>, so it is not assignable to CanonicalJsonObject; canonicalizing this index re-breaks those members (same adjudication as bun-coverage-report-validator.ts DecodedReport, deferred-wave re-audit at base 5b123e9f5). The schema member below is narrowed.
+type CoverageReportEnvelope = Record<string, unknown> & {
+  schema?: 'VidaBunCoverageReport/v1' | 'VidaBunCoverageReport/v2' | 'VidaBunFocusedCoverageDiagnostic/v1';
+};
+
 function shardReportManifestForCollection(manifest: RunManifest): ShardReportManifest {
   if (
     manifest.schema !== 'VidaBunCoverageRun/v3' ||
@@ -555,6 +562,7 @@ export function collectCoverageShardReport(input: {
 
 export function focusedCoverageDiagnosticReport(input: {
   root: string;
+  // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- the report parameter receives the assembled final-report envelope (CoverageReportEnvelope: its source_maps/coverage members typed Record<string, FileCoverageData> keep the index unknown — see that alias) and the synthetic fixture producer's plain JsonRecord; canonicalizing this index re-breaks those members (same adjudication as bun-coverage-report-validator.ts DecodedReport). The written envelope is re-parsed through the validator's schema gate downstream.
   report: Record<string, unknown>;
   coverage: Record<string, FileCoverageData>;
   inputs: CoverageInputs;
@@ -1317,10 +1325,16 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
 
   if (process.versions.bun !== pinnedBun) throw new Error(`Unified coverage requires Bun ${pinnedBun}.`);
 
-  function record(value: unknown, description: string): Record<string, unknown> {
+  // Canonicalization boundary: callers hand it JSON.parse output of per-process coverage
+  // reports and receipts, or members this gate already narrowed; structuredJsonValue rebuilds
+  // those values field-wise as canonical structural JSON values.
+  function record(value: unknown, description: string): Record<string, CanonicalJsonValue> {
     if (!isRecord(value)) reportRejected(`Invalid Istanbul map: ${description}`);
+    const canonical = structuredJsonValue(value);
 
-    return value;
+    if (!isRecord(canonical)) reportRejected(`Invalid coverage record: ${description}`);
+
+    return canonical;
   }
 
   function childEnvironment(
@@ -1434,7 +1448,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
   }
 
   function requireSnapshotReceipt(
-    receipt: Record<string, unknown>,
+    receipt: Record<string, CanonicalJsonValue>,
     manifest: RunManifest,
     expected: SnapshotReceiptBinding,
     name: string,
@@ -1467,7 +1481,11 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
     requireSnapshotLoadedInputs(receipt, manifest, expected.loaded_inputs, name);
   }
 
-  function requireSnapshotIdentity(receipt: Record<string, unknown>, expected: SnapshotReceiptBinding, name: string) {
+  function requireSnapshotIdentity(
+    receipt: Record<string, CanonicalJsonValue>,
+    expected: SnapshotReceiptBinding,
+    name: string,
+  ) {
     if (
       JSON.stringify(receipt.module_inputs) !== expected.module_inputs ||
       JSON.stringify(receipt.execution_scope) !== expected.execution_scope ||
@@ -1480,7 +1498,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
   }
 
   function requireSnapshotLoadedInputs(
-    receipt: Record<string, unknown>,
+    receipt: Record<string, CanonicalJsonValue>,
     manifest: RunManifest,
     expected: Map<string, string>,
     name: string,
@@ -2140,7 +2158,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
 
     if (publishedFixture) assertCoverageSnapshotBytes(snapshotDirectory, inputBytes);
 
-    let finalReport: Record<string, unknown>;
+    let finalReport: CoverageReportEnvelope;
     let focusedCounters: Record<string, FileCoverageData> | undefined;
     let publishedReference: ReturnType<typeof parseHistoricalReference> | undefined;
 
@@ -2171,7 +2189,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
 
       if (focusedCliCoverage(manifest) && reportFiles.length !== 1)
         reportRejected('Focused CLI counters require exactly one parent coverage process.');
-      const childCoverageMaps: Record<string, unknown>[] = [];
+      const childCoverageMaps: Record<string, CanonicalJsonValue>[] = [];
       const processReceipts: { file: string; pid: number; shard_id: 'bun-test'; sha256: string }[] = [];
       const expectedPaths = evidence.sources.map((entry) => path.resolve(root, entry.path)).sort();
       const expectedPathSet = new Set(expectedPaths);
@@ -2295,7 +2313,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
         rejectPureReportValidator(error);
       }
 
-      const finalReportBase: Record<string, unknown> = {};
+      const finalReportBase: CoverageReportEnvelope = {};
 
       if (publishedReference) Object.assign(finalReportBase, { published_reference: publishedReference });
 

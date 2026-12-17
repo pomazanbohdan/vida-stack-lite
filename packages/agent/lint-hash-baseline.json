@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-17 errors=2288",
+  "generatedFrom": "oxlint json 2026-12-17 errors=2279",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -2203,9 +2203,6 @@
     },
     "tooling/run-bun-coverage.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
       "count": 1
-    },
-    "tooling/run-bun-coverage.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 9
     },
     "tooling/sdk-artifact-capture.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 3
