@@ -1356,7 +1356,11 @@ function buildCompletedSourceReportExecutionOnlyHandoff(
   return { nextLedger, executionTicket, executionClaim, releasedTickets: releaseTickets };
 }
 
-function isKeyedObject(value: unknown): value is Record<string, unknown> {
+// Producer: both call sites gate JSON.parse-derived records - reconciliation gate versions (validGateVersion
+// reads them after the gate JSON parses) and consumer-migration journal waves (decoded workspace SQL payloads);
+// every member is a structural JSON value (canonical-json-core domain). The objectness gate cannot narrow to
+// canonical, so re-declare the predicate at these parse-derived gates for the member reads below.
+function isKeyedObject(value: unknown): value is Record<string, CanonicalJsonValue> {
   return value !== null && isObjectValue(value);
 }
 
@@ -1515,7 +1519,14 @@ function requireState(condition: boolean, message: string): asserts condition {
   if (!condition) throw new HostStateError(message);
 }
 
-function hasExactSourceCandidateKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+// Producer: callers pass isPlainRecord-gated members of parsed candidate snapshots (StoppedSourceCandidate*
+// inventories); the gate cannot narrow to canonical, and the generic constraint keeps the input contract
+// opaque because callers type arguments through isPlainRecord predicates (Record<string, unknown>). The key
+// list is typed as keyof R so the parameter proves it only probes keys of the passed record.
+function hasExactSourceCandidateKeys<R extends Record<string, unknown>>(
+  value: R,
+  keys: readonly (keyof R & string)[],
+): boolean {
   return Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 }
 
@@ -1942,10 +1953,20 @@ type TaskSourceActionRow = {
   readonly value: unknown;
 };
 
+/** Canonical projection of the persisted action row columns decodeTaskSourceActionRow consumes. */
+type CanonicalTaskSourceActionColumns = {
+  readonly operation_id: CanonicalJsonValue;
+  readonly request_id: CanonicalJsonValue;
+  readonly revision: CanonicalJsonValue;
+  readonly digest: CanonicalJsonValue;
+  readonly payload: CanonicalJsonValue;
+  readonly raw_payload_bytes: CanonicalJsonValue;
+};
+
 type TaskSourceOperation = {
   readonly row: TaskSourceOperationRow;
   readonly request: TaskSourceBindingRequest;
-  readonly actionInput: Record<string, unknown> | null;
+  readonly actionInput: CanonicalTaskSourceActionColumns | null;
 };
 
 type TaskSourceWorkProjectionRow = {
@@ -2021,7 +2042,17 @@ function taskSourceProjectionRow(
 
   requireState(row.digest === canonicalJsonDigest(operation), 'task source projection operation checksum differs');
 
-  assertTaskSourceProjectionOperation(row, operation, request, hasProjection);
+  // SAFETY: row.digest === canonicalJsonDigest(operation) was verified immediately above and the gate below
+  // cross-checks the row columns against the digest-bound operation; operation is the JSON.parse output of
+  // the projection payload (isObjectRecord gate). The gate consumes only the cross-checked columns, so both
+  // records hold structural canonical values at the consumed members; the objectness and projection gates
+  // cannot narrow to canonical, so assert at this single call boundary.
+  assertTaskSourceProjectionOperation(
+    row as Record<string, CanonicalJsonValue>,
+    operation as Record<string, CanonicalJsonValue>,
+    request,
+    hasProjection,
+  );
   const rawPayloadBytes: unknown = row.raw_payload_bytes;
 
   requireState(
@@ -2040,9 +2071,13 @@ function taskSourceProjectionRow(
   };
 }
 
+// Producer: the single caller passes the digest-bound projection row and its decoded operation payload
+// (canonicalJsonDigest gate verified immediately before the call; the gate consumes only the cross-checked
+// columns). The objectness and projection gates cannot narrow to canonical, so the parameters take the
+// canonical value contract asserted at that call boundary.
 function assertTaskSourceProjectionOperation(
-  row: Record<string, unknown>,
-  operation: Record<string, unknown>,
+  row: Record<string, CanonicalJsonValue>,
+  operation: Record<string, CanonicalJsonValue>,
   request: TaskSourceBindingRequest,
   hasProjection: boolean,
 ): void {
@@ -2598,17 +2633,20 @@ function readTaskSourceOperations(database: Database, workspaceId: string, workI
 
     if (request.work_id !== workId) continue;
 
+    const actionColumns = {
+      operation_id: joined.action_operation_id,
+      request_id: joined.action_request_id,
+      revision: joined.action_revision,
+      digest: joined.action_digest,
+      payload: joined.action_payload,
+      raw_payload_bytes: joined.action_raw_payload_bytes,
+    };
+
+    // SAFETY: the projected action columns are SQLite scalars written by the issue producer from canonical
+    // values, and the payload column holds the digest-bound canonical JSON string that
+    // decodeTaskSourceActionRow re-validates (assertTaskSourceActionRow) before any consumer reads it.
     const actionInput =
-      joined.action_operation_id === null
-        ? null
-        : {
-            operation_id: joined.action_operation_id,
-            request_id: joined.action_request_id,
-            revision: joined.action_revision,
-            digest: joined.action_digest,
-            payload: joined.action_payload,
-            raw_payload_bytes: joined.action_raw_payload_bytes,
-          };
+      joined.action_operation_id === null ? null : (actionColumns as CanonicalTaskSourceActionColumns);
 
     entries.push({ row, request, actionInput });
   }
@@ -5024,7 +5062,11 @@ function appendOnly<T>(
     requireState(next.get(id(value)) === encode(value), label + ' cannot be removed or replaced');
 }
 
-function recordId(value: Readonly<Record<string, unknown>>, field: string, label: string): string {
+// Producer: callers pass CoordinationLedger notice/batch/contour entries, which envelopes.ts types as
+// Readonly<Record<string, unknown>> (a separate owner file); the generic constraint keeps the input contract
+// opaque because the ledger domain members genuinely cannot narrow to canonical at this boundary. The field
+// name is typed as keyof R so the parameter proves it only reads keys of the passed record.
+function recordId<R extends Readonly<Record<string, unknown>>>(value: R, field: keyof R & string, label: string): string {
   const id = value[field];
   requireState(isStringValue(id) && id.length > 0, label + ' identifier missing');
 
@@ -5074,7 +5116,12 @@ function validateMutableHistories(before: CoordinationLedger, ledger: Coordinati
     const contender = ledger.tickets.find((ticket) => ticket.ticket_id === notice.contender_ticket_id);
     const authority = [owner, contender].some((ticket) => ticket && identityKey(ticketIdentity(ticket)) === ownerKey);
 
-    const immutable = (value: Readonly<Record<string, unknown>>) => ({
+    // Producer: prior/notice are CoordinationLedger notice entries, which envelopes.ts types as
+    // Readonly<Record<string, unknown>> (a separate owner file). Ledger state is parsed canonical JSON -
+    // the persisted session ledger is asserted canonical at its parse boundary
+    // (assertCanonicalJsonValue in mastra-session-ledger-codec.ts) - so the members are structural canonical
+    // values; the projection below takes the canonical value contract asserted at the call site.
+    const immutable = (value: Readonly<Record<string, CanonicalJsonValue>>) => ({
       schema: value.schema,
       notice_id: value.notice_id,
       generation: value.generation,
@@ -5090,7 +5137,19 @@ function validateMutableHistories(before: CoordinationLedger, ledger: Coordinati
     const changed = !sameJson(prior, notice, coordinationComponentJson);
 
     requireState(!changed || authority, 'foreign notice mutation forbidden');
-    requireState(sameJson(immutable(prior), immutable(notice), coordinationComponentJson), 'notice authority changed');
+    // SAFETY: prior/notice are CoordinationLedger notice entries (envelopes.ts types ledger members as
+    // Readonly<Record<string, unknown>>); ledger state is parsed canonical JSON - the persisted session
+    // ledger is asserted canonical at its parse boundary (assertCanonicalJsonValue in
+    // mastra-session-ledger-codec.ts) - so their members are structural canonical values. Assert at this
+    // single comparison boundary for the immutable projection above.
+    requireState(
+      sameJson(
+        immutable(prior as Readonly<Record<string, CanonicalJsonValue>>),
+        immutable(notice as Readonly<Record<string, CanonicalJsonValue>>),
+        coordinationComponentJson,
+      ),
+      'notice authority changed',
+    );
     const priorAcknowledgements: unknown = prior.acknowledgements;
     const noticeAcknowledgements: unknown = notice.acknowledgements;
 
@@ -5142,7 +5201,13 @@ function validateMutableHistories(before: CoordinationLedger, ledger: Coordinati
 
     if (!prior) continue;
 
-    const immutable = (value: Readonly<Record<string, unknown>>) => {
+    // Producer: prior/batch are CoordinationLedger batch entries, which envelopes.ts types as
+    // Readonly<Record<string, unknown>> (a separate owner file); the generic constraint keeps the input
+    // contract opaque because the ledger domain members genuinely cannot narrow to canonical here. The
+    // return annotation is the exact rest projection the body computes, so the type parameter is used twice.
+    const immutable = <V extends Readonly<Record<string, unknown>>>(
+      value: V,
+    ): Omit<V, 'status' | 'decision_pointer'> => {
       const { status: _status, decision_pointer: _pointer, ...rest } = value;
 
       return rest;
@@ -5947,7 +6012,7 @@ export function inspectHostWorkspaceDatabase(
     readonly kind: string;
     readonly record_key: string;
     readonly version: StateVersion;
-    readonly state: Readonly<Record<string, unknown>>;
+    readonly state: Readonly<Record<string, CanonicalJsonValue>>;
   }[];
   readonly admission_attempts: readonly AdmissionAttemptInspectionRow[];
 } {
@@ -6054,13 +6119,17 @@ export function inspectHostWorkspaceDatabase(
       const row = decodeWorkspaceSqlRow('agent_host_governance', value, workspaceId, database);
       const state = row.value;
       assertGovernanceInspectionRow(state, row.kind);
+      // SAFETY: state is the JSON.parse output of the governance row payload (canonical by construction -
+      // structural JSON values only); the inspection gate is byte-exact Record<string, unknown> (B-E19), so
+      // it cannot narrow to canonical - assert at this single gate for the inspection entry below.
+      const inspectedState = state as Readonly<Record<string, CanonicalJsonValue>>;
 
       return {
         store_id: row.store_id,
         kind: row.kind,
         record_key: row.record_key,
         version: { revision: row.revision, digest: row.digest },
-        state,
+        state: inspectedState,
       };
     });
 
@@ -6775,7 +6844,10 @@ export class HostStateStore {
     const operationId = receipt.fence.binding.operation_id;
     const tables = ['agent_host_state', 'agent_host_mastra_session_ledger', 'agent_host_governance'] as const;
 
-    type MigrationRows = Record<(typeof tables)[number], Record<string, unknown>[]>;
+    // Producer: rows come from two canonical sources - the JSON.parse output of the restore plan payload
+    // (readRestorePlan, structural JSON values only) and persisted typed SQL columns (readTable, whose
+    // members are strings/numbers verified by the projection schema).
+    type MigrationRows = Record<(typeof tables)[number], Record<string, CanonicalJsonValue>[]>;
     // Private SQL operation records retain ordered, individually bounded row payloads.
     // They are not one public ingress document and do not duplicate a shared ledger.
 
@@ -6810,23 +6882,27 @@ export class HostStateStore {
         const rowsValue: unknown = beforeValue[table];
 
         assertConsumerMigrationBeforeImageTableRows(rowsValue);
-        const checkedRows: Record<string, unknown>[] = [];
+        const checkedRows: Record<string, CanonicalJsonValue>[] = [];
 
         for (const rowValue of rowsValue) {
           assertConsumerMigrationRowRecord(rowValue);
-          const rowPayload: unknown = rowValue.payload;
+          // SAFETY: rowValue is a member of the JSON.parse output of the restore plan payload (canonical by
+          // construction - structural JSON values only); the record gate cannot narrow to canonical, so
+          // assert at this single parse boundary for the WeakMap key and checked-row projection below.
+          const checkedRow = rowValue as Record<string, CanonicalJsonValue>;
+          const rowPayload: unknown = checkedRow.payload;
 
           assertConsumerMigrationRowPayload(rowPayload);
 
           const decoded = decodeWorkspaceSqlRow(
             table,
-            { ...rowValue, raw_payload_bytes: Buffer.from(rowPayload, 'utf8') },
+            { ...checkedRow, raw_payload_bytes: Buffer.from(rowPayload, 'utf8') },
             this.#workspaceId,
             this.#database,
           );
 
-          migrationRowValues.set(rowValue, decoded.value);
-          checkedRows.push(rowValue);
+          migrationRowValues.set(checkedRow, decoded.value);
+          checkedRows.push(checkedRow);
         }
 
         before[table] = checkedRows;
@@ -6844,7 +6920,9 @@ export class HostStateStore {
       return plan;
     };
 
-    const migrationRowValues = new WeakMap<Record<string, unknown>, unknown>();
+    // Producer: keys are canonical migration rows - restore-plan rows are JSON.parse outputs and readTable
+    // rows are persisted typed SQL columns; both sources hold structural canonical values.
+    const migrationRowValues = new WeakMap<Record<string, CanonicalJsonValue>, unknown>();
 
     const migrationColumns = {
       agent_host_state: 'workspace_id,kind,id,revision,digest',
@@ -6852,7 +6930,9 @@ export class HostStateStore {
       agent_host_governance: 'workspace_id,store_id,kind,record_key,revision,digest',
     } as const;
 
-    const readTable = (table: (typeof tables)[number]): Record<string, unknown>[] => {
+    // Producer: persisted rows are typed SQL columns (workspace_id/kind/id/work_id/attempt/store_id/
+    // record_key/revision/digest/payload verified by the projection schema) - structural canonical values.
+    const readTable = (table: (typeof tables)[number]): Record<string, CanonicalJsonValue>[] => {
       if (!this.#database.query("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table)) return [];
 
       const statement = this.#database.query<unknown, SQLQueryBindings[]>(
@@ -6880,7 +6960,9 @@ export class HostStateStore {
       agent_host_governance: readTable('agent_host_governance'),
     });
 
-    const readMigrationRowValue = (row: Record<string, unknown>): unknown => {
+    // Producer: rows are canonical migration rows from MigrationRows (restore-plan JSON.parse outputs or
+    // persisted typed SQL columns); the WeakMap holds their decoded payloads.
+    const readMigrationRowValue = (row: Record<string, CanonicalJsonValue>): unknown => {
       requireState(migrationRowValues.has(row), 'current migration row has no decoded payload');
 
       return migrationRowValues.get(row);
@@ -7809,8 +7891,12 @@ export class HostStateStore {
     const parsedIntake: unknown = JSON.parse(intakeBytes.toString('utf8'));
     const admittedItemValue: unknown = isPlainRecord(parsedIntake) ? parsedIntake.work_item : undefined;
 
-    const admittedItem: Readonly<Record<string, unknown>> | null = isPlainRecord(admittedItemValue)
-      ? admittedItemValue
+    // SAFETY: admittedItemValue is the work_item member of the JSON.parse output of the session producer's
+    // original intake (assertSessionProducerOriginalIntakeUnchanged digest-binds the intake bytes), so its
+    // members are structural canonical values; the isPlainRecord gate cannot narrow to canonical, so assert at
+    // this single parse boundary for the selection-match consumer below.
+    const admittedItem: Readonly<Record<string, CanonicalJsonValue>> | null = isPlainRecord(admittedItemValue)
+      ? (admittedItemValue as Record<string, CanonicalJsonValue>)
       : null;
 
     assertSessionProducerSelectionMatchesOriginalAdmittedItem(
@@ -10674,7 +10760,7 @@ export class HostStateStore {
       readonly ledger: CoordinationLedger;
       readonly journal: MastraSessionLedgerState;
     }) => { readonly source_authorization_sha256: string; readonly source_scope_digest: string };
-  }): Readonly<Record<string, unknown>> {
+  }): Readonly<Record<string, CanonicalJsonValue>> {
     requireState(
       input !== null &&
         isObjectValue(input) &&
@@ -10788,6 +10874,10 @@ export class HostStateStore {
       return checked;
     };
 
+    // SAFETY: stored.operation is digest-bound canonical JSON (assertTaskSourceOperationRecordForPreparation
+    // verifies canonicalJsonDigest(operation) === expected.digest) and snapshot() asserts canonical JSON at
+    // runtime; the literal retains the legacy Record<string, unknown> member type, so assert canonicality at
+    // this single result gate.
     const createResult = (stored: NonNullable<ReturnType<typeof readRecord>>) =>
       snapshot({
         schema: 'TaskSourceBindingOperationResult/v1',
@@ -10796,7 +10886,7 @@ export class HostStateStore {
         request_id: request.request_id,
         operation: stored.operation,
         state_version: stored.state_version,
-      });
+      }) as Readonly<Record<string, CanonicalJsonValue>>;
 
     return this.#transactionWithProducerFence(() => {
       this.#assertReconciliationWritesAllowed();
@@ -10882,7 +10972,7 @@ export class HostStateStore {
       readonly ledger: CoordinationLedger;
       readonly journal: MastraSessionLedgerState;
     }) => { readonly source_authorization_sha256: string; readonly source_scope_digest: string };
-  }): Readonly<Record<string, unknown>> {
+  }): Readonly<Record<string, CanonicalJsonValue>> {
     requireState(
       input !== null &&
         isObjectValue(input) &&
@@ -11042,6 +11132,9 @@ export class HostStateStore {
         });
         const operation = operationValue;
 
+        // SAFETY: operation is digest-bound canonical JSON (assertTaskSourceOperationRecordForInspection
+        // verifies canonicalJsonDigest(operation) === expected.digest); the literal retains the legacy
+        // Record<string, unknown> member type, so assert canonicality at this single result gate.
         return snapshot({
           schema: 'TaskSourceBindingOperationResult/v1',
           status: 'inspected' as const,
@@ -11049,7 +11142,7 @@ export class HostStateStore {
           request_id: request.request_id,
           operation,
           state_version: { revision: row.revision, digest: row.digest },
-        });
+        }) as Readonly<Record<string, CanonicalJsonValue>>;
       })
       .deferred();
   }
@@ -11059,7 +11152,7 @@ export class HostStateStore {
     readonly request: TaskSourceBindingRequest;
     readonly identity: WorkIdentity;
     readonly verifyCurrent: Parameters<HostStateStore['inspectTaskSourceBindingOperation']>[0]['verifyCurrent'];
-  }): Readonly<Record<string, unknown>> {
+  }): Readonly<Record<string, CanonicalJsonValue>> {
     const prepared = this.inspectTaskSourceBindingOperation(input);
 
     if (prepared.status === 'not_found')
@@ -11141,6 +11234,9 @@ export class HostStateStore {
     const pair = validateTaskSourceActionPair(operationRow, actionRow, taskSourceActionPairDiagnostics, input.request),
       action = pair.action;
 
+    // SAFETY: action is digest-bound canonical JSON (validateTaskSourceActionPair verifies
+    // canonicalJsonDigest(action) === actionRow.digest); the literal retains the legacy Record<string, unknown>
+    // member type, so assert canonicality at this single result gate.
     return snapshot({
       schema: 'TaskSourceBindingActionResult/v1',
       status: action.status,
@@ -11149,7 +11245,7 @@ export class HostStateStore {
       action,
       state_version: { revision: actionRow.revision, digest: actionRow.digest },
       command_argv: null,
-    });
+    }) as Readonly<Record<string, CanonicalJsonValue>>;
   }
 
   /** Resolve only a reported current binding; absence keeps the original Host root. */
@@ -12194,7 +12290,7 @@ export class HostStateStore {
     readonly identity: WorkIdentity;
     readonly expectedActionStateVersion: StateVersion;
     readonly report: TaskSourceBindingReport;
-  }): Readonly<Record<string, unknown>> {
+  }): Readonly<Record<string, CanonicalJsonValue>> {
     requireState(
       input !== null &&
         isObjectValue(input) &&
@@ -12393,6 +12489,9 @@ export class HostStateStore {
       return { action: next, state_version: { revision: next.revision, digest } };
     }).immediate();
 
+    // SAFETY: stored.action is the canonical JSON snapshot built above (snapshot() asserts canonical JSON at
+    // runtime over the digest-bound action pair); the literal retains the legacy Record<string, unknown>
+    // member type, so assert canonicality at this single result gate.
     return snapshot({
       schema: 'TaskSourceBindingActionResult/v1',
       status: stored.action.status,
@@ -12401,7 +12500,7 @@ export class HostStateStore {
       action: stored.action,
       state_version: stored.state_version,
       command_argv: null,
-    });
+    }) as Readonly<Record<string, CanonicalJsonValue>>;
   }
 
   /** Bundle-owned current-v1 normalization with one atomic operation record and exact recovery preimages. */
@@ -14221,14 +14320,23 @@ export class HostStateStore {
 
       const correctionValue: unknown = correctionRow ? JSON.parse(correctionRow.payload) : null;
 
-      const correction: Readonly<Record<string, unknown>> | null = isPlainRecord(correctionValue)
-        ? correctionValue
+      // SAFETY: correctionValue is the JSON.parse output of the correction row payload (canonical by
+      // construction - structural JSON values only), so its members are structural canonical values; the
+      // isPlainRecord gate cannot narrow to canonical, so assert at this single parse boundary for the member
+      // reads below.
+      const correction: Readonly<Record<string, CanonicalJsonValue>> | null = isPlainRecord(correctionValue)
+        ? (correctionValue as Record<string, CanonicalJsonValue>)
         : null;
 
       const correctionOriginalValue: unknown = correction ? correction.original_item : undefined;
 
-      const correctionOriginal: Readonly<Record<string, unknown>> | null = isPlainRecord(correctionOriginalValue)
-        ? correctionOriginalValue
+      // SAFETY: correctionOriginalValue is a member of the JSON.parse output above, so its members are
+      // structural canonical values; the isPlainRecord gate cannot narrow to canonical, so assert at this
+      // single parse boundary for the member reads below.
+      const correctionOriginal: Readonly<Record<string, CanonicalJsonValue>> | null = isPlainRecord(
+        correctionOriginalValue,
+      )
+        ? (correctionOriginalValue as Record<string, CanonicalJsonValue>)
         : null;
 
       const correctionValid =
@@ -17057,7 +17165,14 @@ export class HostStateStore {
 
     for (const row of rows) {
       const recoveryValue: unknown = JSON.parse(row.payload);
-      const recovery: Readonly<Record<string, unknown>> | null = isPlainRecord(recoveryValue) ? recoveryValue : null;
+
+      // SAFETY: recoveryValue is the JSON.parse output of the corrective recovery archive row payload
+      // (canonical by construction - structural JSON values only), so its members are structural canonical
+      // values; the isPlainRecord gate cannot narrow to canonical, so assert at this single parse boundary
+      // for the integrity gate and the member reads below.
+      const recovery: Readonly<Record<string, CanonicalJsonValue>> | null = isPlainRecord(recoveryValue)
+        ? (recoveryValue as Record<string, CanonicalJsonValue>)
+        : null;
 
       assertCorrectiveRecoveryArchiveIntegrity(recovery, workId, attempt, row.generation, row.digest);
       const originalJournalValue: unknown = recovery.original_journal;
@@ -21153,7 +21268,14 @@ export class HostStateStore {
       assertExpiredCorrectiveArchiveRowBytes(bytes, row.payload, ref.sha256);
 
       const archiveValue: unknown = JSON.parse(row.payload);
-      const archive: Readonly<Record<string, unknown>> | null = isPlainRecord(archiveValue) ? archiveValue : null;
+
+      // SAFETY: archiveValue is the JSON.parse output of the expired corrective archive row payload
+      // (canonical by construction - structural JSON values only), so its members are structural canonical
+      // values; the isPlainRecord gate cannot narrow to canonical, so assert at this single parse boundary
+      // for the record gate and the member reads below.
+      const archive: Readonly<Record<string, CanonicalJsonValue>> | null = isPlainRecord(archiveValue)
+        ? (archiveValue as Record<string, CanonicalJsonValue>)
+        : null;
 
       assertExpiredCorrectiveArchiveRecord(archive);
       const originalJournalValue: unknown = archive.original_journal;

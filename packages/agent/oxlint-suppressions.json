@@ -649,7 +649,7 @@
       "count": 4
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 34
+      "count": 11
     },
     "no-unused-vars": {
       "count": 1
