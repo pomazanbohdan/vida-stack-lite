@@ -143,6 +143,7 @@ export function registerHostStateFixtureHooks(accessors: HostStateFixtureHookAcc
 
   afterEach(async () => {
     let preserveHostFixtureRoot = getPreserveHostFixtureRoot();
+
     try {
       identity.integrations_digest = 'e'.repeat(64);
 
