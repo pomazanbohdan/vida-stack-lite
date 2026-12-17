@@ -4565,7 +4565,7 @@ A delegate worktree starts without `packages/agent/node_modules` and `dist`.
 The sanctioned owner is `tooling/setup-delegate-worktree.ts`:
 
 ```text
-bun tooling/setup-delegate-worktree.ts [--source <main-checkout>] [--with-dist]
+bun tooling/setup-delegate-worktree.ts [--source <main-checkout>] [--with-dist] [--dist-copy]
 ```
 
 The script verifies and halts; it never repairs. It reports each step and the
@@ -4585,7 +4585,9 @@ caller to decide recovery. Its contracts:
   (`must not traverse symlinked directory`). For those suites replace the
   junction with a byte copy of `dist` (robocopy `/E`; measured ~201ms)
   before running — bz101 precedent, where the junction caused 9 baseline
-  failures across host-state/run-entrypoint/ISC suites.
+  failures across host-state/run-entrypoint/ISC suites. Passing
+  `--dist-copy` to the setup script now performs that copy under the
+  same-commit guard instead of hand-rolling robocopy.
 - An existing `node_modules`/`dist` (real directory or link, including a
   dangling junction) is reported and skipped, never replaced.
 
@@ -4646,6 +4648,9 @@ bun check --no-script --project tooling/tsconfig.json --no-pretty
 bun check --no-script --project tests/tsconfig.json --no-pretty
 ```
 
+`bun tooling/check-fast.ts --serial` (or `CHECK_FAST_SERIAL=1`) automates
+exactly that sequential order with the same aggregated exit code.
+
 At 8 GiB or more, admit up to three writers only while no coordinator
 check/build is active. Run checks and targeted suites in the foreground, one
 memory-heavy command at a time; never leave a background check running beside
@@ -4673,7 +4678,13 @@ sequential pinned suite, and shard runs must never replace it for
 acceptance. `--timings` caveat (probed on 1.4.5): the runner READS a
 pre-existing file shaped `{"version":1,"files":{"<path>":<ms>}}` to balance
 `--shard`/`--parallel` scheduling but does not write it back; generate the
-timings file from junit durations (see Profiling below) when needed.
+timings file from junit durations (see Profiling below) when needed. A
+committed advisory baseline lives at `tooling/test-timings.json` (seeded
+2026-12-17: fresh junit probes for small suites + bz108/bz109/bz111 junit
+sums for the three mega-suites); regenerate it with
+`bun tooling/profile-workload.ts timings <junit.xml...> <out>` merged over
+fresh runs. It only steers scheduling — stale entries degrade balance,
+never correctness.
 
 ### Timeouts, flakes and regression claims
 

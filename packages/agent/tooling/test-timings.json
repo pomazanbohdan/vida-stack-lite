@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "files": {
+    "tests/automatic-work-absorption.test.ts": 338406,
+    "tests/bun/host-state.test.ts": 858014,
+    "tests/canonical-json-core.test.ts": 68,
+    "tests/contour-progress.test.ts": 3661,
+    "tests/fs-safe-attestation.test.ts": 731,
+    "tests/initial-source-continuation.test.ts": 400815
+  }
+}

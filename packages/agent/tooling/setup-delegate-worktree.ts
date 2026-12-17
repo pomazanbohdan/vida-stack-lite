@@ -14,12 +14,17 @@
 // replaced. The script verifies, never repairs: a failed gate halts that step
 // with the exact manual alternative; the caller decides recovery.
 //
-// Usage: bun tooling/setup-delegate-worktree.ts [--source <checkout>] [--with-dist]
+// Usage: bun tooling/setup-delegate-worktree.ts [--source <checkout>] [--with-dist] [--dist-copy]
+//
+// --dist-copy copies dist instead of junctioning it (same-commit guard still
+// applies). Suites that walk dist as a source tree reject junctions
+// (must-not-traverse-symlinked-directory; TESTING.md fast-lane exception) —
+// those lanes pass --dist-copy instead of hand-rolling robocopy.
 //
 // --source defaults to the main checkout (first entry of `git worktree list`).
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { isObjectValue } from '../src/contracts/predicate-primitives.js';
 
@@ -29,16 +34,19 @@ const repositoryRoot = path.resolve(packageRoot, '..', '..');
 interface SetupArgs {
   source: string | null;
   withDist: boolean;
+  distCopy: boolean;
 }
 
 function parseArgs(argv: readonly string[]): SetupArgs {
-  const args: SetupArgs = { source: null, withDist: false };
+  const args: SetupArgs = { source: null, withDist: false, distCopy: false };
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
 
     if (arg === '--with-dist') {
       args.withDist = true;
+    } else if (arg === '--dist-copy') {
+      args.distCopy = true;
     } else if (arg === '--source') {
       const value = argv[index + 1];
 
@@ -47,7 +55,7 @@ function parseArgs(argv: readonly string[]): SetupArgs {
       index += 1;
     } else {
       throw new Error(
-        `Unknown argument: ${arg}. Usage: setup-delegate-worktree.ts [--source <checkout>] [--with-dist]`,
+        `Unknown argument: ${arg}. Usage: setup-delegate-worktree.ts [--source <checkout>] [--with-dist] [--dist-copy]`,
       );
     }
   }
@@ -176,7 +184,7 @@ function ensureDependencyTree(source: string): StepOutcome {
   return { name, ready: true, detail: `junctioned in ${elapsed}ms (bun.lock identical)` };
 }
 
-function ensureDist(source: string): StepOutcome {
+function ensureDist(source: string, copy: boolean): StepOutcome {
   const name = 'dist';
   const linkPath = path.join(packageRoot, name);
   const targetPath = path.join(source, 'packages', 'agent', name);
@@ -203,10 +211,19 @@ function ensureDist(source: string): StepOutcome {
     };
 
   const started = performance.now();
-  createLink(linkPath, targetPath);
+
+  if (copy) cpSync(targetPath, linkPath, { recursive: true });
+  else createLink(linkPath, targetPath);
+
   const elapsed = Math.round(performance.now() - started);
 
-  return { name, ready: true, detail: `junctioned in ${elapsed}ms (same-commit guard passed)` };
+  return {
+    name,
+    ready: true,
+    detail: copy
+      ? `copied in ${elapsed}ms (same-commit guard passed)`
+      : `junctioned in ${elapsed}ms (same-commit guard passed)`,
+  };
 }
 
 function main(): void {
@@ -227,7 +244,10 @@ function main(): void {
   console.log(`[setup] worktree: ${packageRoot}`);
   console.log(`[setup] source checkout: ${source}`);
 
-  for (const outcome of [ensureDependencyTree(source), ...(args.withDist ? [ensureDist(source)] : [])]) {
+  for (const outcome of [
+    ensureDependencyTree(source),
+    ...(args.withDist || args.distCopy ? [ensureDist(source, args.distCopy)] : []),
+  ]) {
     console.log(`[setup] ${outcome.name}: ${outcome.ready ? 'ready' : 'REFUSED'} - ${outcome.detail}`);
     ready = ready && outcome.ready;
   }
