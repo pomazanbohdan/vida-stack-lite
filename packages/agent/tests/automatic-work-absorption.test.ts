@@ -4202,7 +4202,10 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
         return parseJsonRecord(JSON.stringify(result));
       };
 
-      const runRecoverySetup = scenario === 'success' ? runFixture : publicRun;
+      // R1 stage 1 (bz129 §5): the test-write success-path spawns consolidate to in-process run();
+      // the deny, cached-authorize and blocked-plan spawns stay real to attest the process boundary.
+      const runRecoverySetup = scenario === 'success' || writesTests ? runFixture : publicRun;
+      const runCorrectiveOp = writesTests ? runFixture : publicRun;
 
       try {
         try {
@@ -5355,7 +5358,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
           // The CLI retry is a read-only retrieval: run.mjs calls retrieveCorrectiveAuthorization
           // first and returns that existing authorization before any preparation or write.
           markPhase('public_authorize_deny_resume');
-          const authorized = await publicRun(authorizeArgs);
+          const authorized = await runCorrectiveOp(authorizeArgs);
           const authorizedExecution = requireCorrectiveExecution(authorized.corrective_execution);
           expect(authorizedExecution).toEqual(cachedExecution);
           expect(requireHostWork(f.store.readHostStateSnapshot(identity)).lifecycle.assurance.correction_count).toBe(1);
@@ -5472,7 +5475,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
 
           markPhase('public_issue_wave');
 
-          const issued = await publicRun([
+          const issued = await runCorrectiveOp([
             ...args,
             '--issue-wave',
             'true',
@@ -5812,7 +5815,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
             }
 
             expect(journal.state.items.map((item) => item.request.stage_id)).toEqual(['test_task']);
-            const issueTester = reboundPackage ? runFixture : publicRun;
+            const issueTester = reboundPackage ? runFixture : runCorrectiveOp;
             await issueTester([
               ...args,
               '--issue-wave',
@@ -5920,7 +5923,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
                     journal.version.digest,
                   ]);
 
-                const second = await transition(['--correct', productPlan], publicRun);
+                const second = await transition(['--correct', productPlan]);
                 const nextExecution = requireCorrectiveExecution(second.corrective_execution);
                 expect(nextExecution.correction_generation).toBe(2);
                 expect(nextExecution.base_run_id).toBe(authorizedExecution.base_run_id);
@@ -5935,7 +5938,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
                 };
 
                 journal = sync();
-                const next = await issue(publicRun);
+                const next = await issue();
                 const nextActions = requireUnknownRecordArray(next.issued_actions, 'product correction issue');
                 expect(nextActions).toHaveLength(1);
                 const nextAction = requireArrayItem(nextActions, 0, 'product correction writer');
@@ -5979,7 +5982,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
                     changed_paths: [productRelative],
                   }),
                 );
-                await transition(['--report', productReport], publicRun);
+                await transition(['--report', productReport]);
                 journal = sync();
                 await issue();
                 expect(journal.state.items.map((item) => item.request.stage_id)).toEqual([
