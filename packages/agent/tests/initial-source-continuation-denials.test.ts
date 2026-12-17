@@ -1,3 +1,9 @@
+// ISC denials + frontier-rebind chunk extracted from tests/initial-source-continuation.test.ts
+// (lane B-E20bz126, S10-P2 chunk 4, final). The registrations below are verbatim from the
+// original file modulo the explicit child re-run target: this chunk file spawns itself
+// as the fixture child so the denial and rebind scenarios execute from this chunk.
+// The pure request-fixture test keeps its parent-only gate and plain test() form.
+import { fileURLToPath } from 'node:url';
 import { qualifiedRuntimeCodeEndpointFixture } from './helpers/qualified-runtime-code-fixture.ts';
 import {
   hostStore,
@@ -293,103 +299,112 @@ registerFixtureTest(
       ).toEqual(receipt);
     });
   },
+  fileURLToPath(import.meta.url),
 );
 
-registerFixtureTest('keeps an expired exact owner claim expired during code-only recovery control', async () => {
-  await withInitialWork(async (f) => {
-    await prepareInitialSourceWaveOne(f);
-    const request = frontierCodeRequest(f);
-    const proof = fixtureFrontierProof(request);
-    const before = continuationState(f);
+registerFixtureTest(
+  'keeps an expired exact owner claim expired during code-only recovery control',
+  async () => {
+    await withInitialWork(async (f) => {
+      await prepareInitialSourceWaveOne(f);
+      const request = frontierCodeRequest(f);
+      const proof = fixtureFrontierProof(request);
+      const before = continuationState(f);
 
-    const receipt = withExpiredOwner(f, () =>
-      hostStore(f).commitReadOnlyFrontierRuntimeCode(request, trustedHostFixtureVerifier(f, proof)),
-    );
-
-    const after = continuationState(f);
-    expect(receipt.status).toBe('rebound');
-    expect(after.work.lease).toEqual(before.work.lease);
-    expect(after.ledger).toEqual(before.ledger);
-    expect(after.journal).toEqual(before.journal);
-    expect(receipt.rights_granted).toBe(false);
-  });
-});
-
-registerFixtureTest('denies changed or stale frontier proof and an issued current wave without writes', async () => {
-  await withInitialWork(async (f) => {
-    await prepareInitialSourceWaveOne(f);
-    const base = frontierCodeRequest(f);
-    const proof = fixtureFrontierProof(base);
-    const before = continuationState(f);
-
-    const reject = (request: InitialSourceFrontierCodeRebindRequest) =>
-      expect(() =>
+      const receipt = withExpiredOwner(f, () =>
         hostStore(f).commitReadOnlyFrontierRuntimeCode(request, trustedHostFixtureVerifier(f, proof)),
-      ).toThrow();
-
-    reject({ ...base, nativeSessionHandle: 'foreign-thread' });
-    reject({ ...base, expectedWork: { ...base.expectedWork, digest: canonicalJsonDigest('stale') } });
-    reject({ ...base, expectedJournal: { ...base.expectedJournal, digest: canonicalJsonDigest('stale-journal') } });
-    reject({ ...base, initialContinuationId: 'wrong-history' });
-    reject({ ...base, initialContinuationRequestDigest: canonicalJsonDigest('changed-permission-history') });
-    reject({ ...base, configDigest: canonicalJsonDigest('changed-config') });
-    reject({ ...base, sourceScopeDigest: canonicalJsonDigest('changed-source-scope') });
-    reject({ ...base, parentManifestDigest: canonicalJsonDigest('wrong-parent') });
-    reject({ ...base, runtimeCodePaths: base.runtimeCodePaths.slice(1) });
-
-    const configPath = path.join(f.root, 'agent-runtime.config.v1.yaml');
-    const configBefore = readFileSync(configPath);
-
-    try {
-      writeFileSync(
-        configPath,
-        configBefore.toString('utf8').replace('initial-source-repository', 'changed-source-repository'),
       );
-      reject(base);
-    } finally {
-      writeFileSync(configPath, configBefore);
-    }
 
-    const sourceDriftPath = path.join(f.root, f.documents[0]);
-    const sourceBefore = readFileSync(sourceDriftPath);
+      const after = continuationState(f);
+      expect(receipt.status).toBe('rebound');
+      expect(after.work.lease).toEqual(before.work.lease);
+      expect(after.ledger).toEqual(before.ledger);
+      expect(after.journal).toEqual(before.journal);
+      expect(receipt.rights_granted).toBe(false);
+    });
+  },
+  fileURLToPath(import.meta.url),
+);
 
-    try {
-      writeFileSync(sourceDriftPath, sourceBefore.toString('utf8') + 'out-of-band source change\n');
-      reject(base);
-    } finally {
-      writeFileSync(sourceDriftPath, sourceBefore);
-    }
+registerFixtureTest(
+  'denies changed or stale frontier proof and an issued current wave without writes',
+  async () => {
+    await withInitialWork(async (f) => {
+      await prepareInitialSourceWaveOne(f);
+      const base = frontierCodeRequest(f);
+      const proof = fixtureFrontierProof(base);
+      const before = continuationState(f);
 
-    const permissionRef = before.work.lifecycle.references.find(
-      (entry) => entry.artifact_schema === 'LocalSourceWriteAuthorization/v1',
-    );
+      const reject = (request: InitialSourceFrontierCodeRebindRequest) =>
+        expect(() =>
+          hostStore(f).commitReadOnlyFrontierRuntimeCode(request, trustedHostFixtureVerifier(f, proof)),
+        ).toThrow();
 
-    if (!permissionRef) throw new Error('Initial Source permission fixture is unavailable');
-    const permissionPath = path.join(f.root, permissionRef.path);
-    const permissionBefore = readFileSync(permissionPath);
+      reject({ ...base, nativeSessionHandle: 'foreign-thread' });
+      reject({ ...base, expectedWork: { ...base.expectedWork, digest: canonicalJsonDigest('stale') } });
+      reject({ ...base, expectedJournal: { ...base.expectedJournal, digest: canonicalJsonDigest('stale-journal') } });
+      reject({ ...base, initialContinuationId: 'wrong-history' });
+      reject({ ...base, initialContinuationRequestDigest: canonicalJsonDigest('changed-permission-history') });
+      reject({ ...base, configDigest: canonicalJsonDigest('changed-config') });
+      reject({ ...base, sourceScopeDigest: canonicalJsonDigest('changed-source-scope') });
+      reject({ ...base, parentManifestDigest: canonicalJsonDigest('wrong-parent') });
+      reject({ ...base, runtimeCodePaths: base.runtimeCodePaths.slice(1) });
 
-    try {
-      writeFileSync(permissionPath, permissionBefore.toString('utf8') + '\n');
-      reject(base);
-    } finally {
-      writeFileSync(permissionPath, permissionBefore);
-    }
+      const configPath = path.join(f.root, 'agent-runtime.config.v1.yaml');
+      const configBefore = readFileSync(configPath);
 
-    expect(continuationState(f)).toEqual(before);
+      try {
+        writeFileSync(
+          configPath,
+          configBefore.toString('utf8').replace('initial-source-repository', 'changed-source-repository'),
+        );
+        reject(base);
+      } finally {
+        writeFileSync(configPath, configBefore);
+      }
 
-    const issued = hostLedger(f).issueWave(f.identity.work_id, 1, before.journalVersion);
-    const issuedState = continuationState(f);
-    const issuedRequest = frontierCodeRequest(f);
-    expect(issued.state.items.every((item) => item.issue_id !== null)).toBe(true);
-    expect(() =>
-      hostStore(f).commitReadOnlyFrontierRuntimeCode(
-        issuedRequest,
-        trustedHostFixtureVerifier(f, fixtureFrontierProof(issuedRequest)),
-      ),
-    ).toThrow();
-    expect(continuationState(f)).toEqual(issuedState);
-  });
-});
+      const sourceDriftPath = path.join(f.root, f.documents[0]);
+      const sourceBefore = readFileSync(sourceDriftPath);
+
+      try {
+        writeFileSync(sourceDriftPath, sourceBefore.toString('utf8') + 'out-of-band source change\n');
+        reject(base);
+      } finally {
+        writeFileSync(sourceDriftPath, sourceBefore);
+      }
+
+      const permissionRef = before.work.lifecycle.references.find(
+        (entry) => entry.artifact_schema === 'LocalSourceWriteAuthorization/v1',
+      );
+
+      if (!permissionRef) throw new Error('Initial Source permission fixture is unavailable');
+      const permissionPath = path.join(f.root, permissionRef.path);
+      const permissionBefore = readFileSync(permissionPath);
+
+      try {
+        writeFileSync(permissionPath, permissionBefore.toString('utf8') + '\n');
+        reject(base);
+      } finally {
+        writeFileSync(permissionPath, permissionBefore);
+      }
+
+      expect(continuationState(f)).toEqual(before);
+
+      const issued = hostLedger(f).issueWave(f.identity.work_id, 1, before.journalVersion);
+      const issuedState = continuationState(f);
+      const issuedRequest = frontierCodeRequest(f);
+      expect(issued.state.items.every((item) => item.issue_id !== null)).toBe(true);
+      expect(() =>
+        hostStore(f).commitReadOnlyFrontierRuntimeCode(
+          issuedRequest,
+          trustedHostFixtureVerifier(f, fixtureFrontierProof(issuedRequest)),
+        ),
+      ).toThrow();
+      expect(continuationState(f)).toEqual(issuedState);
+    });
+  },
+  fileURLToPath(import.meta.url),
+);
 
 registerFixtureTest(
   'denies a changed owner, a live owner, and an overlapping queued waiter without writes',
@@ -442,125 +457,134 @@ registerFixtureTest(
         expectNoChange(f, request, scenario !== 'live');
       });
   },
+  fileURLToPath(import.meta.url),
 );
 
-registerFixtureTest('denies preparation and possible exposure on an unissued initial wave', async () => {
-  const markers: readonly ('preparing' | 'possible')[] = ['preparing', 'possible'];
+registerFixtureTest(
+  'denies preparation and possible exposure on an unissued initial wave',
+  async () => {
+    const markers: readonly ('preparing' | 'possible')[] = ['preparing', 'possible'];
 
-  for (const marker of markers)
-    await withInitialWork(async (f) => {
-      changeOneAcceptedDocument(f);
-      const request = initialRequest(f);
-      const baseline = continuationState(f);
-      const journal = { ...baseline.journal, research_wave_exposure: marker };
-      const journalVersion = { ...baseline.journalVersion, digest: canonicalJsonDigest(journal) };
-      const state = { ...baseline, journal, journalVersion };
-      const changedRequest = { ...request, expectedJournal: journalVersion };
-      withExpiredOwner(f, () => {
-        expect(() => validateInitialSourceContinuationRequest(request, baseline, f.config)).not.toThrow();
-        expect(() => validateInitialSourceContinuationRequest(changedRequest, state, f.config)).toThrow(
-          /Work is not the expired, execution-only, unissued first readonly wave/,
-        );
-      });
-      expect(continuationState(f)).toEqual(baseline);
-      expect(hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1)).toBeNull();
-    });
-});
-
-registerFixtureTest('denies an issued unknown wave, a reserved wave, and any observed first action', async () => {
-  for (const scenario of ['issued', 'reserved', 'observed'])
-    await withInitialWork(async (f) => {
-      if (scenario === 'reserved') {
+    for (const marker of markers)
+      await withInitialWork(async (f) => {
         changeOneAcceptedDocument(f);
         const request = initialRequest(f);
         const baseline = continuationState(f);
-        const first = firstValue(baseline.journal.items, 'Unissued readonly action');
-        expect(first.issue_id).toBeNull();
-        expect(first.host_reservation).toBeUndefined();
-        const ledger = hostLedger(f);
-        const database = ledger.sessionProducerBinding().database;
-
-        const row = database.query<{ revision: number; payload: string; digest: string }, [string, string, number]>(
-          'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
-        );
-
-        const rawBefore = row.get(hostStore(f).workspaceId, f.identity.work_id, 1);
-        expect(rawBefore).not.toBeNull();
-        // A partial writer reservation is rejected during the producer's transactional reread.
-        // Observe exact durable bytes/CAS; never fabricate a valid readonly provider grant.
-        expect(() => {
-          const issueWave: unknown = ledger.issueWave.bind(ledger);
-
-          if (!isUnknownCallable(issueWave)) throw new Error('session ledger issueWave is unavailable');
-          void issueWave.call(undefined, f.identity.work_id, 1, baseline.journalVersion, {
-            [first.request.action_id]: {
-              schema: 'WorkflowSessionReservation/v1',
-              request: {
-                workItemId: f.identity.work_id,
-                stageId: first.request.stage_id,
-                assignmentIndex: first.request.assignment_index,
-              },
-              receipt: { identity: f.identity, attempt: { attempt_id: 'fixture-incomplete' } },
-            },
-          });
-        }).toThrow('invocation');
-        expect(row.get(hostStore(f).workspaceId, f.identity.work_id, 1)).toEqual(rawBefore);
-        expect(continuationState(f)).toEqual(baseline);
-        // Readonly first waves never receive a real writer reservation. Test rejection of forged input.
-
-        const malformedJournal = {
-          ...baseline.journal,
-          items: [{ ...first, host_reservation: { fixture: 'forged-readonly-reservation' } }],
-        };
-
-        const malformedVersion = { ...baseline.journalVersion, digest: canonicalJsonDigest(malformedJournal) };
-        const malformedState = { ...baseline, journal: malformedJournal, journalVersion: malformedVersion };
-        const malformedRequest = { ...request, expectedJournal: malformedVersion };
+        const journal = { ...baseline.journal, research_wave_exposure: marker };
+        const journalVersion = { ...baseline.journalVersion, digest: canonicalJsonDigest(journal) };
+        const state = { ...baseline, journal, journalVersion };
+        const changedRequest = { ...request, expectedJournal: journalVersion };
         withExpiredOwner(f, () => {
           expect(() => validateInitialSourceContinuationRequest(request, baseline, f.config)).not.toThrow();
-          expect(() => {
-            const validate: unknown = validateInitialSourceContinuationRequest;
-
-            if (!isUnknownCallable(validate))
-              throw new Error('validateInitialSourceContinuationRequest is unavailable');
-            void validate.call(undefined, malformedRequest, malformedState, f.config);
-          }).toThrow('Work is not the expired, execution-only, unissued first readonly wave');
+          expect(() => validateInitialSourceContinuationRequest(changedRequest, state, f.config)).toThrow(
+            /Work is not the expired, execution-only, unissued first readonly wave/,
+          );
         });
         expect(continuationState(f)).toEqual(baseline);
         expect(hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1)).toBeNull();
+      });
+  },
+  fileURLToPath(import.meta.url),
+);
 
-        return;
-      } else {
-        changeOneAcceptedDocument(f);
-        let journal = currentJournal(f);
-        journal = hostLedger(f).issueWave(f.identity.work_id, 1, journal.version);
+registerFixtureTest(
+  'denies an issued unknown wave, a reserved wave, and any observed first action',
+  async () => {
+    for (const scenario of ['issued', 'reserved', 'observed'])
+      await withInitialWork(async (f) => {
+        if (scenario === 'reserved') {
+          changeOneAcceptedDocument(f);
+          const request = initialRequest(f);
+          const baseline = continuationState(f);
+          const first = firstValue(baseline.journal.items, 'Unissued readonly action');
+          expect(first.issue_id).toBeNull();
+          expect(first.host_reservation).toBeUndefined();
+          const ledger = hostLedger(f);
+          const database = ledger.sessionProducerBinding().database;
 
-        if (scenario === 'observed') {
-          const item = firstValue(journal.state.items, 'issued Initial Source Journal item');
-          const issueId = item.issue_id;
-
-          if (!issueId) throw new Error('Issued Initial Source Journal item has no issue ID');
-          const summary = 'Observed the initial readonly action.';
-          journal = hostLedger(f).report(
-            f.identity.work_id,
-            1,
-            journal.version,
-            {
-              schema: 'VidaSessionObservation/v1',
-              action_id: item.request.action_id,
-              issue_id: issueId,
-              agent_id: item.request.stage_id + '-0',
-              tool_call_ref: 'fixture:initial-observation',
-              status: 'reported_complete',
-              summary,
-              output_digest: canonicalJsonDigest(summary),
-              evidence_refs: ['fixture://initial-observation'],
-            },
-            f.originalSource,
+          const row = database.query<{ revision: number; payload: string; digest: string }, [string, string, number]>(
+            'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
           );
-        }
-      }
 
-      expectNoChange(f, initialRequest(f));
-    });
-});
+          const rawBefore = row.get(hostStore(f).workspaceId, f.identity.work_id, 1);
+          expect(rawBefore).not.toBeNull();
+          // A partial writer reservation is rejected during the producer's transactional reread.
+          // Observe exact durable bytes/CAS; never fabricate a valid readonly provider grant.
+          expect(() => {
+            const issueWave: unknown = ledger.issueWave.bind(ledger);
+
+            if (!isUnknownCallable(issueWave)) throw new Error('session ledger issueWave is unavailable');
+            void issueWave.call(undefined, f.identity.work_id, 1, baseline.journalVersion, {
+              [first.request.action_id]: {
+                schema: 'WorkflowSessionReservation/v1',
+                request: {
+                  workItemId: f.identity.work_id,
+                  stageId: first.request.stage_id,
+                  assignmentIndex: first.request.assignment_index,
+                },
+                receipt: { identity: f.identity, attempt: { attempt_id: 'fixture-incomplete' } },
+              },
+            });
+          }).toThrow('invocation');
+          expect(row.get(hostStore(f).workspaceId, f.identity.work_id, 1)).toEqual(rawBefore);
+          expect(continuationState(f)).toEqual(baseline);
+          // Readonly first waves never receive a real writer reservation. Test rejection of forged input.
+
+          const malformedJournal = {
+            ...baseline.journal,
+            items: [{ ...first, host_reservation: { fixture: 'forged-readonly-reservation' } }],
+          };
+
+          const malformedVersion = { ...baseline.journalVersion, digest: canonicalJsonDigest(malformedJournal) };
+          const malformedState = { ...baseline, journal: malformedJournal, journalVersion: malformedVersion };
+          const malformedRequest = { ...request, expectedJournal: malformedVersion };
+          withExpiredOwner(f, () => {
+            expect(() => validateInitialSourceContinuationRequest(request, baseline, f.config)).not.toThrow();
+            expect(() => {
+              const validate: unknown = validateInitialSourceContinuationRequest;
+
+              if (!isUnknownCallable(validate))
+                throw new Error('validateInitialSourceContinuationRequest is unavailable');
+              void validate.call(undefined, malformedRequest, malformedState, f.config);
+            }).toThrow('Work is not the expired, execution-only, unissued first readonly wave');
+          });
+          expect(continuationState(f)).toEqual(baseline);
+          expect(hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1)).toBeNull();
+
+          return;
+        } else {
+          changeOneAcceptedDocument(f);
+          let journal = currentJournal(f);
+          journal = hostLedger(f).issueWave(f.identity.work_id, 1, journal.version);
+
+          if (scenario === 'observed') {
+            const item = firstValue(journal.state.items, 'issued Initial Source Journal item');
+            const issueId = item.issue_id;
+
+            if (!issueId) throw new Error('Issued Initial Source Journal item has no issue ID');
+            const summary = 'Observed the initial readonly action.';
+            journal = hostLedger(f).report(
+              f.identity.work_id,
+              1,
+              journal.version,
+              {
+                schema: 'VidaSessionObservation/v1',
+                action_id: item.request.action_id,
+                issue_id: issueId,
+                agent_id: item.request.stage_id + '-0',
+                tool_call_ref: 'fixture:initial-observation',
+                status: 'reported_complete',
+                summary,
+                output_digest: canonicalJsonDigest(summary),
+                evidence_refs: ['fixture://initial-observation'],
+              },
+              f.originalSource,
+            );
+          }
+        }
+
+        expectNoChange(f, initialRequest(f));
+      });
+  },
+  fileURLToPath(import.meta.url),
+);
