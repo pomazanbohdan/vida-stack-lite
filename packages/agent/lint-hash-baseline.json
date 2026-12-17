@@ -113,10 +113,10 @@
     "bin/init-cli-input.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
-    "bin/init-core.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
+    "bin/init-core.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
-    "bin/init-core.ts|anti-slop(no-unsafe-dictionary-type)|735f0c19cde7": {
+    "bin/init-core.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
     "bin/init-product-input.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
@@ -146,11 +146,8 @@
     "bin/local-release-artifacts.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 4
     },
-    "bin/project-mapping-contract.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
-      "count": 3
-    },
     "bin/project-mapping-contract.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 1
+      "count": 4
     },
     "bin/qualified-runtime-code-continuation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 5
@@ -236,44 +233,11 @@
     "bin/runtime-code-rebind.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 5
     },
-    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
-      "count": 2
-    },
-    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|0a90dd004568": {
-      "count": 1
-    },
-    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|1bc34785d36a": {
-      "count": 1
-    },
-    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|209246e5bffc": {
-      "count": 1
-    },
-    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|4660aaa26e5d": {
-      "count": 1
-    },
-    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|4a64cd0c6505": {
-      "count": 1
-    },
-    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
-      "count": 3
-    },
     "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 2
+      "count": 14
     },
-    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|dd8cc4816fce": {
-      "count": 1
-    },
-    "bin/runtime-config-rebind.ts|anti-slop(no-unknown-parameters)|f84ecc45964e": {
-      "count": 1
-    },
-    "bin/runtime-config-rebind.ts|anti-slop(no-unsafe-dictionary-type)|1f8e4c66ede4": {
-      "count": 1
-    },
-    "bin/runtime-config-rebind.ts|anti-slop(no-unsafe-dictionary-type)|440004acdd8c": {
-      "count": 1
-    },
-    "bin/runtime-config-rebind.ts|anti-slop(no-unsafe-dictionary-type)|722c4e50a758": {
-      "count": 1
+    "bin/runtime-config-rebind.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
     },
     "bin/standalone-resources.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
       "count": 4
@@ -350,26 +314,14 @@
     "src/config/config-json-snapshot-boundary.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
     },
-    "src/config/host-persisted-row.ts|anti-slop(no-runtime-typeof)|20a82f3bc09b": {
-      "count": 1
-    },
-    "src/config/host-persisted-row.ts|anti-slop(no-unknown-parameters)|4a64cd0c6505": {
-      "count": 10
-    },
-    "src/config/host-persisted-row.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
+    "src/config/host-persisted-row.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 1
     },
     "src/config/host-persisted-row.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 1
+      "count": 12
     },
-    "src/config/host-persisted-row.ts|anti-slop(no-unsafe-dictionary-type)|440004acdd8c": {
-      "count": 3
-    },
-    "src/config/host-persisted-row.ts|anti-slop(no-unsafe-dictionary-type)|735f0c19cde7": {
-      "count": 2
-    },
-    "src/config/host-persisted-row.ts|anti-slop(no-unsafe-dictionary-type)|7584555a8a3e": {
-      "count": 1
+    "src/config/host-persisted-row.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 6
     },
     "src/config/intake-payload-boundary.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -398,11 +350,8 @@
     "src/config/project-configuration.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 3
     },
-    "src/config/project-context.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
-      "count": 9
-    },
-    "src/config/project-context.ts|anti-slop(no-unknown-parameters)|a2893b5c6e65": {
-      "count": 2
+    "src/config/project-context.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 11
     },
     "src/config/project-initialization-record.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
@@ -428,7 +377,7 @@
     "src/config/run-boundary.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "src/config/runtime-config.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
+    "src/config/runtime-config.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
     },
     "src/config/runtime-initialization-receipt-validation.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
@@ -440,20 +389,8 @@
     "src/config/runtime-initialization-receipt-validation.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "src/config/safe-repository-access.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
-      "count": 1
-    },
-    "src/config/safe-repository-access.ts|anti-slop(no-unknown-parameters)|4660aaa26e5d": {
-      "count": 1
-    },
-    "src/config/safe-repository-access.ts|anti-slop(no-unknown-parameters)|8bc259f25bb6": {
-      "count": 3
-    },
-    "src/config/safe-repository-access.ts|anti-slop(no-unknown-parameters)|a2893b5c6e65": {
-      "count": 2
-    },
     "src/config/safe-repository-access.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 2
+      "count": 9
     },
     "src/config/service-operation-custody.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 1
@@ -485,11 +422,8 @@
     "src/contracts/canonical-json-core.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 2
     },
-    "src/contracts/envelopes.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
-      "count": 2
-    },
     "src/contracts/envelopes.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 6
+      "count": 8
     },
     "src/contracts/envelopes.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
       "count": 7
@@ -500,7 +434,7 @@
     "src/contracts/forward-controller-values.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "src/contracts/predicate-primitives.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
+    "src/contracts/predicate-primitives.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
     "src/contracts/public-ingress.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
@@ -581,26 +515,17 @@
     "src/host-state.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
       "count": 1
     },
-    "src/host-state.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
-      "count": 1
-    },
-    "src/host-state.ts|anti-slop(no-unknown-parameters)|209246e5bffc": {
-      "count": 2
-    },
     "src/host-state.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 56
+      "count": 59
     },
     "src/host-state.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
       "count": 4
     },
     "src/host-state.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
-      "count": 21
+      "count": 22
     },
     "src/host-state.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 12
-    },
-    "src/host-state.ts|anti-slop(no-unsafe-dictionary-type)|fde4888c6b71": {
-      "count": 1
     },
     "src/host-state.ts|eslint(no-unused-vars)|d2e2adf7177b": {
       "count": 1
@@ -641,17 +566,8 @@
     "src/orchestration/delivered-work-continuation-repair.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 4
     },
-    "src/orchestration/delivered-work-continuation.ts|anti-slop(no-unknown-parameters)|4a64cd0c6505": {
-      "count": 1
-    },
-    "src/orchestration/delivered-work-continuation.ts|anti-slop(no-unknown-parameters)|a2893b5c6e65": {
-      "count": 1
-    },
-    "src/orchestration/delivered-work-continuation.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
-      "count": 6
-    },
     "src/orchestration/delivered-work-continuation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 10
+      "count": 18
     },
     "src/orchestration/delivered-work-continuation.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
@@ -668,11 +584,8 @@
     "src/orchestration/failed-prewriter-transition.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 5
     },
-    "src/orchestration/final-assurance.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
-      "count": 3
-    },
     "src/orchestration/final-assurance.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 2
+      "count": 5
     },
     "src/orchestration/final-assurance.ts|anti-slop(no-unsafe-dictionary-type)|3153bd8ff1ca": {
       "count": 1
@@ -680,32 +593,11 @@
     "src/orchestration/final-assurance.ts|anti-slop(no-unsafe-dictionary-type)|a9008cb23b3b": {
       "count": 1
     },
-    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unknown-parameters)|209246e5bffc": {
-      "count": 1
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
     },
-    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unknown-parameters)|a2893b5c6e65": {
-      "count": 1
-    },
-    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
-      "count": 1
-    },
-    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unknown-parameters)|aea0c55ad75a": {
-      "count": 1
-    },
-    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unsafe-dictionary-type)|440004acdd8c": {
-      "count": 2
-    },
-    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unsafe-dictionary-type)|735f0c19cde7": {
-      "count": 1
-    },
-    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unsafe-dictionary-type)|7584555a8a3e": {
-      "count": 1
-    },
-    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unsafe-dictionary-type)|b53ec922c5c5": {
-      "count": 2
-    },
-    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unsafe-dictionary-type)|e1cb66b122fb": {
-      "count": 3
+    "src/orchestration/historical-corrective-rebind.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 9
     },
     "src/orchestration/initial-source-envelope-schema.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
@@ -813,10 +705,7 @@
       "count": 2
     },
     "src/orchestration/task-source-binding-operations.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
-      "count": 1
-    },
-    "src/orchestration/task-source-binding-operations.ts|anti-slop(no-unsafe-dictionary-type)|2d54f0aed64b": {
-      "count": 1
+      "count": 2
     },
     "src/orchestration/task-source-binding.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 12
@@ -845,20 +734,11 @@
     "src/research-journal-contract.ts|anti-slop(no-object-parameters)|d2e2adf7177b": {
       "count": 1
     },
-    "src/research-journal-contract.ts|anti-slop(no-runtime-typeof)|517ae941387b": {
+    "src/research-journal-contract.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 1
-    },
-    "src/research-journal-contract.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
-      "count": 7
-    },
-    "src/research-journal-contract.ts|anti-slop(no-unknown-parameters)|4660aaa26e5d": {
-      "count": 1
-    },
-    "src/research-journal-contract.ts|anti-slop(no-unknown-parameters)|a2893b5c6e65": {
-      "count": 8
     },
     "src/research-journal-contract.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 20
+      "count": 36
     },
     "src/runtime-initialization.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 1
@@ -884,17 +764,8 @@
     "src/runtime-timing.ts|anti-slop(require-readable-spacing)|162a8d07e7b4": {
       "count": 1
     },
-    "src/work-items/store.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
-      "count": 1
-    },
-    "src/work-items/store.ts|anti-slop(no-unknown-parameters)|4a64cd0c6505": {
-      "count": 3
-    },
-    "src/work-items/store.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
-      "count": 2
-    },
     "src/work-items/store.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 3
+      "count": 9
     },
     "stryker.config.ts|typescript(no-unsafe-argument)|1a68e564084e": {
       "count": 1
@@ -983,11 +854,8 @@
     "tests/baseline-function-mapping.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "tests/bun-cache-routing.test.ts|anti-slop(no-runtime-typeof)|420ba17a4cbf": {
-      "count": 1
-    },
     "tests/bun-cache-routing.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 3
+      "count": 4
     },
     "tests/bun-cache-routing.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
@@ -1004,68 +872,35 @@
     "tests/bun-sqlite-client.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
-    "tests/bun-toolchain.test.ts|anti-slop(no-runtime-typeof)|029dc13447fb": {
-      "count": 2
-    },
     "tests/bun-toolchain.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 2
     },
     "tests/bun-toolchain.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 2
+      "count": 4
     },
     "tests/bun-toolchain.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
     },
-    "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-known-value-widening)|b6d53849a4df": {
-      "count": 1
-    },
-    "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-unknown-parameters)|4660aaa26e5d": {
+    "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-known-value-widening)|ca06fefb4edf": {
       "count": 1
     },
     "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 3
-    },
-    "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-unsafe-dictionary-type)|73b0a42ddc4e": {
-      "count": 1
-    },
-    "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-unsafe-dictionary-type)|c628367604c9": {
-      "count": 1
-    },
-    "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-unsafe-dictionary-type)|d2e2adf7177b": {
-      "count": 1
-    },
-    "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-unsafe-dictionary-type)|d708ad4efaf0": {
-      "count": 1
+      "count": 4
     },
     "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 1
+      "count": 5
     },
     "tests/bun/host-state-expired-issued-source-report-recovery.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 5
     },
-    "tests/bun/host-state.test.ts|anti-slop(no-runtime-typeof)|32d512e5f7c6": {
-      "count": 1
-    },
     "tests/bun/host-state.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 4
+      "count": 5
     },
     "tests/bun/host-state.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
-      "count": 3
-    },
-    "tests/bun/host-state.test.ts|anti-slop(no-runtime-typeof)|c4eda58c19dc": {
-      "count": 1
-    },
-    "tests/bun/host-state.test.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
-      "count": 1
-    },
-    "tests/bun/host-state.test.ts|anti-slop(no-unknown-parameters)|a2893b5c6e65": {
-      "count": 1
+      "count": 4
     },
     "tests/bun/host-state.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 11
-    },
-    "tests/bun/host-state.test.ts|anti-slop(no-unknown-parameters)|f84ecc45964e": {
-      "count": 2
+      "count": 15
     },
     "tests/bun/host-state.test.ts|anti-slop(no-unknown-returns)|b4bb3fec5c95": {
       "count": 1
@@ -1073,11 +908,8 @@
     "tests/bun/host-state.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
       "count": 4
     },
-    "tests/bun/host-state.test.ts|anti-slop(no-unsafe-dictionary-type)|70ac276ae901": {
-      "count": 3
-    },
     "tests/bun/host-state.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 5
+      "count": 8
     },
     "tests/bun/ordinary-terminal-code-adoption.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
       "count": 3
@@ -1121,19 +953,13 @@
     "tests/canonical-json-core.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 2
     },
-    "tests/canonical-json-core.test.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
-      "count": 1
-    },
-    "tests/canonical-json-core.test.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
-      "count": 1
-    },
     "tests/canonical-json-core.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 2
+      "count": 4
     },
     "tests/canonical-json-core.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
       "count": 1
     },
-    "tests/canonical-json-core.test.ts|anti-slop(no-unsafe-dictionary-type)|7584555a8a3e": {
+    "tests/canonical-json-core.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
     "tests/captured-json-module.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
@@ -1160,11 +986,8 @@
     "tests/configure-cli.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
     },
-    "tests/configured-workflow.test.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
-      "count": 1
-    },
     "tests/configured-workflow.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 12
+      "count": 13
     },
     "tests/configured-workflow.test.ts|anti-slop(no-unknown-returns)|b4bb3fec5c95": {
       "count": 2
@@ -1211,11 +1034,8 @@
     "tests/delivered-work-continuation.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 2
     },
-    "tests/delivered-work-continuation.test.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
-      "count": 1
-    },
     "tests/delivered-work-continuation.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 8
+      "count": 9
     },
     "tests/delivered-work-continuation.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
       "count": 4
@@ -1275,19 +1095,13 @@
       "count": 2
     },
     "tests/envelopes-boundary.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 3
-    },
-    "tests/envelopes-boundary.test.ts|anti-slop(no-unknown-parameters)|f4bf9f7fcbed": {
-      "count": 1
+      "count": 4
     },
     "tests/envelopes-boundary.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
       "count": 1
     },
-    "tests/envelopes-boundary.test.ts|anti-slop(no-unsafe-dictionary-type)|9fc9ad49bc74": {
-      "count": 3
-    },
-    "tests/envelopes-boundary.test.ts|anti-slop(no-unsafe-dictionary-type)|d75b3ab07c05": {
-      "count": 1
+    "tests/envelopes-boundary.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 4
     },
     "tests/execution-catalog-contract.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 3
@@ -1313,17 +1127,11 @@
     "tests/forward-candidate-authority.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "tests/forward-review-digest.test.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
-      "count": 1
+    "tests/forward-review-digest.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 3
     },
-    "tests/forward-review-digest.test.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
+    "tests/forward-review-digest.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 2
-    },
-    "tests/forward-review-digest.test.ts|anti-slop(no-unsafe-dictionary-type)|722c4e50a758": {
-      "count": 1
-    },
-    "tests/forward-review-digest.test.ts|anti-slop(no-unsafe-dictionary-type)|e1cb66b122fb": {
-      "count": 1
     },
     "tests/fs-safe-attestation.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 4
@@ -1610,7 +1418,7 @@
     "tests/local-work-item-recovery.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "tests/local-work-item-store.test.ts|anti-slop(no-unknown-parameters)|028e3ea00fb9": {
+    "tests/local-work-item-store.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
     },
     "tests/mastra-continuation-bridge.test.ts|anti-slop(no-known-value-widening)|ff997594a443": {
@@ -1649,7 +1457,7 @@
     "tests/mutation-map.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
-    "tests/native-delivery-evidence-repair.test.ts|anti-slop(no-runtime-typeof)|86e547ddfd5e": {
+    "tests/native-delivery-evidence-repair.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 1
     },
     "tests/native-delivery-evidence-repair.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
@@ -1694,26 +1502,14 @@
     "tests/private-method-coverage.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "tests/project-configuration-contract.test.ts|anti-slop(no-known-value-widening)|2da945cd9a79": {
-      "count": 1
-    },
-    "tests/project-configuration-contract.test.ts|anti-slop(no-unknown-parameters)|02f29f996312": {
-      "count": 1
-    },
-    "tests/project-configuration-contract.test.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
+    "tests/project-configuration-contract.test.ts|anti-slop(no-known-value-widening)|554b5e46882f": {
       "count": 1
     },
     "tests/project-configuration-contract.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 1
+      "count": 3
     },
-    "tests/project-configuration-contract.test.ts|anti-slop(no-unsafe-dictionary-type)|0295b6900525": {
-      "count": 1
-    },
-    "tests/project-configuration-contract.test.ts|anti-slop(no-unsafe-dictionary-type)|231a1ea16baf": {
-      "count": 1
-    },
-    "tests/project-configuration-contract.test.ts|anti-slop(no-unsafe-dictionary-type)|bf3447d640da": {
-      "count": 1
+    "tests/project-configuration-contract.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 3
     },
     "tests/project-context-boundary.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 1
@@ -1727,7 +1523,7 @@
     "tests/project-initialization-binding.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
-    "tests/project-mapping-contract.test.ts|anti-slop(no-unsafe-dictionary-type)|7584555a8a3e": {
+    "tests/project-mapping-contract.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 2
     },
     "tests/public-ingress-boundary.test.ts|anti-slop(no-known-value-widening)|0ea2479bbd8c": {
@@ -1766,14 +1562,8 @@
     "tests/read-only-dispatch-repair.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 1
     },
-    "tests/read-only-dispatch-repair.test.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
-      "count": 1
-    },
-    "tests/read-only-dispatch-repair.test.ts|anti-slop(no-unknown-parameters)|b880d5c6b90b": {
-      "count": 2
-    },
     "tests/read-only-dispatch-repair.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 1
+      "count": 4
     },
     "tests/reclaim-guard-restoration.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
@@ -1886,29 +1676,17 @@
     "tests/runtime-config-rebind.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
       "count": 2
     },
-    "tests/runtime-config-yaml.test.ts|anti-slop(no-known-value-widening)|ec22673a9d25": {
+    "tests/runtime-config-yaml.test.ts|anti-slop(no-known-value-widening)|d2e2adf7177b": {
       "count": 1
     },
-    "tests/runtime-config-yaml.test.ts|anti-slop(no-runtime-typeof)|20a82f3bc09b": {
+    "tests/runtime-config-yaml.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 3
     },
-    "tests/runtime-config-yaml.test.ts|anti-slop(no-unknown-parameters)|4a64cd0c6505": {
-      "count": 1
-    },
-    "tests/runtime-config-yaml.test.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
-      "count": 1
-    },
     "tests/runtime-config-yaml.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 12
-    },
-    "tests/runtime-config-yaml.test.ts|anti-slop(no-unknown-returns)|4a64cd0c6505": {
-      "count": 1
+      "count": 14
     },
     "tests/runtime-config-yaml.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
-      "count": 1
-    },
-    "tests/runtime-config-yaml.test.ts|anti-slop(no-unknown-returns)|dd8cc4816fce": {
-      "count": 2
+      "count": 4
     },
     "tests/runtime-config-yaml.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
@@ -1943,17 +1721,11 @@
     "tests/runtime-package-layout.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
       "count": 1
     },
-    "tests/runtime-package-resource-read.test.ts|anti-slop(no-unsafe-dictionary-type)|6d9214be5653": {
-      "count": 1
-    },
-    "tests/runtime-package-resource-read.test.ts|anti-slop(no-unsafe-dictionary-type)|a1e48d98bc74": {
+    "tests/runtime-package-resource-read.test.ts|anti-slop(no-unsafe-dictionary-type)|a816017ca184": {
       "count": 1
     },
     "tests/runtime-package-resource-read.test.ts|anti-slop(no-unsafe-dictionary-type)|d2e2adf7177b": {
-      "count": 1
-    },
-    "tests/runtime-package-resource-read.test.ts|anti-slop(no-unsafe-dictionary-type)|df3982fd6101": {
-      "count": 1
+      "count": 3
     },
     "tests/runtime-timing-boundary.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 1
@@ -2177,22 +1949,13 @@
     "tooling/contour-progress-cli.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
-    "tooling/contour-progress.ts|anti-slop(no-unknown-parameters)|4a64cd0c6505": {
-      "count": 2
-    },
-    "tooling/contour-progress.ts|anti-slop(no-unknown-parameters)|500ac3fb4192": {
-      "count": 1
-    },
-    "tooling/contour-progress.ts|anti-slop(no-unknown-parameters)|a3437dc7bab8": {
-      "count": 3
-    },
     "tooling/contour-progress.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 4
+      "count": 10
     },
     "tooling/contour-progress.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
       "count": 1
     },
-    "tooling/contour-progress.ts|anti-slop(no-unsafe-dictionary-type)|b53ec922c5c5": {
+    "tooling/contour-progress.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
     "tooling/contour-stage.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {

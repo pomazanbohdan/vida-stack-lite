@@ -4204,8 +4204,19 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
 
       // R1 stage 1 (bz129 §5): the test-write success-path spawns consolidate to in-process run();
       // the deny, cached-authorize and blocked-plan spawns stay real to attest the process boundary.
-      const runRecoverySetup = scenario === 'success' || writesTests ? runFixture : publicRun;
-      const runCorrectiveOp = writesTests ? runFixture : publicRun;
+      // R1 stage 2 (bz129 §5): validate and test consolidate their remaining success-path spawns to
+      // in-process run() as well. Retained real children per design §6: validate keeps the deny spawn
+      // and its authorize retrieval (anchor 2); test keeps the cached authorize and the blocked-plan
+      // spawn as its failure-stream anchor (anchor 3); parity-test children stay real (anchor 4).
+      const absorbedCorrectiveOps = writesTests || scenario === 'validate' || scenario === 'test';
+      const runRecoverySetup = absorbedCorrectiveOps || scenario === 'success' ? runFixture : publicRun;
+      const runCorrectiveOp = absorbedCorrectiveOps ? runFixture : publicRun;
+      // The authorize retrieval and the blocked-plan spawn split per scenario: validate retains the
+      // retrieval as its success-stream anchor and converts the blocked spawn; test retains the
+      // blocked spawn as its failure anchor and converts the retrieval. test-write keeps both real
+      // (stage 1); success keeps both real until stage 3.
+      const runAuthorizeRetrieval = writesTests || scenario === 'test' ? runFixture : publicRun;
+      const runBlockedPlan = scenario === 'validate' ? runFixture : publicRun;
 
       try {
         try {
@@ -5358,7 +5369,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
           // The CLI retry is a read-only retrieval: run.mjs calls retrieveCorrectiveAuthorization
           // first and returns that existing authorization before any preparation or write.
           markPhase('public_authorize_deny_resume');
-          const authorized = await runCorrectiveOp(authorizeArgs);
+          const authorized = await runAuthorizeRetrieval(authorizeArgs);
           const authorizedExecution = requireCorrectiveExecution(authorized.corrective_execution);
           expect(authorizedExecution).toEqual(cachedExecution);
           expect(requireHostWork(f.store.readHostStateSnapshot(identity)).lifecycle.assurance.correction_count).toBe(1);
@@ -5366,8 +5377,11 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
           const changedPlan = parseJsonRecord(originalPlan.toString('utf8'));
           changedPlan.user_instruction_ref = 'fixture:changed-owner';
           writeFileSync(planPath, JSON.stringify(changedPlan));
+          // Where the blocked-plan spawn is absorbed in-process (validate), the rejection asserts the
+          // precise rejection reason the in-process run() throws (design §7.5 rejection-reason mapping);
+          // retained real children keep asserting the public blocked envelope status.
           await expectRejection(
-            publicRun([
+            runBlockedPlan([
               ...args,
               '--correct',
               planPath,
@@ -5376,7 +5390,7 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
               '--expected-digest',
               originalVersion.digest,
             ]),
-            'blocked',
+            scenario === 'validate' ? 'corrective authorization instruction differs' : 'blocked',
           );
           writeFileSync(planPath, originalPlan);
 

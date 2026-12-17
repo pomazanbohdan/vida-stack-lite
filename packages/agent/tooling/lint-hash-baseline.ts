@@ -4,7 +4,8 @@
  * Native oxlint suppressions are count-based per (file, rule) and blind to
  * same-count swaps (fix one site + regress another = invisible). This
  * comparator keys findings by (relative file, rule, sha256 of the
- * normalized source snippet at the diagnostic span) with multiset
+ * normalized source snippet at the diagnostic span — oxlint byte offsets,
+ * sliced from raw file bytes so keys are position-invariant) with multiset
  * semantics, so moved/renamed code hashes stable while genuinely new or
  * removed patterns surface.
  *
@@ -192,16 +193,20 @@ function loadLint(file: string): Diagnostic[] {
 }
 
 function buildMultiset(diags: Diagnostic[]): Map<string, number> {
-  const cache = new Map<string, string>();
+  const cache = new Map<string, Buffer>();
 
-  const readRel = (rel: string): string => {
+  // oxlint reports diagnostic spans as BYTE offsets into the source file.
+  // Slicing the utf8 string with char indexes shifts every snippet after the
+  // first multibyte char (e.g. Cyrillic comments), producing position-fragile
+  // fragment keys; slice the raw bytes so snippets are position-invariant.
+  const readRel = (rel: string): Buffer => {
     const hit = cache.get(rel);
 
     if (hit !== undefined) return hit;
-    const text = readFileSync(path.join(AGENT_ROOT, rel), 'utf8');
-    cache.set(rel, text);
+    const buf = readFileSync(path.join(AGENT_ROOT, rel));
+    cache.set(rel, buf);
 
-    return text;
+    return buf;
   };
 
   const map = new Map<string, number>();
@@ -210,8 +215,7 @@ function buildMultiset(diags: Diagnostic[]): Map<string, number> {
     const span = d.labels?.[0]?.span;
 
     if (!span || !d.filename || !d.code) continue;
-    const text = readRel(d.filename);
-    const snip = text.slice(span.offset, span.offset + span.length);
+    const snip = readRel(d.filename).subarray(span.offset, span.offset + span.length).toString('utf8');
     const key = `${d.filename}|${d.code}|${sha8(normalizeSnippet(snip))}`;
     map.set(key, (map.get(key) ?? 0) + 1);
   }
