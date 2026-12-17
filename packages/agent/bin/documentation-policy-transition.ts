@@ -33,6 +33,7 @@ import {
 import type { Database as SqliteDatabase } from 'bun:sqlite';
 import type { MaintenanceFenceBinding as FenceBinding } from '../src/host-state.ts';
 import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 
 type CliValues = Record<string, string> & {
   '--mode': string;
@@ -59,6 +60,9 @@ type AddedMap = { readonly path: string; readonly sha256: string; readonly bytes
 type TransitionEvent = { readonly path: string; readonly bytes: string };
 
 type TransitionCloseout = { readonly path: string; readonly sha256: string; readonly checkpoint_digest: string };
+
+/** Sealed operation body: constructed pre-seal (no digest yet) or carried post-parse with the digest seal itself added. */
+type TransitionOperationBody = TransitionOperation & { readonly operation_digest?: string };
 
 type TransitionChanges = Partial<Pick<TransitionOperation, 'phase' | 'maintenance_released' | 'events' | 'closeout'>>;
 
@@ -221,14 +225,21 @@ function isScopeEvidence(value: unknown): value is ScopeEvidence {
 }
 
 function isBaselineEvidence(value: unknown): value is BaselineEvidence {
-  return isRecord(value) && hasBaselineIdentity(value) && hasBaselineDocuments(value);
+  if (!isRecord(value)) return false;
+
+  // SAFETY: readBaselineEvidence feeds this gate only JSON.parse output, so every member is a structural
+  // canonical JSON value (canonical-json-core domain); the isRecord gate cannot narrow further, so assert
+  // canonical membership once here for the shape predicates below.
+  const record = value as Record<string, CanonicalJsonValue>;
+
+  return hasBaselineIdentity(record) && hasBaselineDocuments(record);
 }
 
-function hasBaselineIdentity(value: Record<string, unknown>): boolean {
+function hasBaselineIdentity(value: Record<string, CanonicalJsonValue>): boolean {
   return hasBaselineDigestFields(value) && hasBaselineScopeFields(value) && hasBaselinePolicyFields(value);
 }
 
-function hasBaselineDigestFields(value: Record<string, unknown>): boolean {
+function hasBaselineDigestFields(value: Record<string, CanonicalJsonValue>): boolean {
   return (
     isStringValue(value.digest) &&
     isStringValue(value.phase) &&
@@ -237,7 +248,7 @@ function hasBaselineDigestFields(value: Record<string, unknown>): boolean {
   );
 }
 
-function hasBaselineScopeFields(value: Record<string, unknown>): boolean {
+function hasBaselineScopeFields(value: Record<string, CanonicalJsonValue>): boolean {
   return (
     isStringValue(value.source_revision) &&
     isStringValue(value.scope_digest) &&
@@ -246,11 +257,11 @@ function hasBaselineScopeFields(value: Record<string, unknown>): boolean {
   );
 }
 
-function hasBaselinePolicyFields(value: Record<string, unknown>): boolean {
+function hasBaselinePolicyFields(value: Record<string, CanonicalJsonValue>): boolean {
   return isStringValue(value.policy_path) && isStringValue(value.policy_digest) && isStringValue(value.created_at);
 }
 
-function hasBaselineDocuments(value: Record<string, unknown>): boolean {
+function hasBaselineDocuments(value: Record<string, CanonicalJsonValue>): boolean {
   return (
     Array.isArray(value.documents) &&
     value.documents.every((entry) => isRecord(entry) && isStringValue(entry.path) && isStringValue(entry.sha256))
@@ -362,16 +373,22 @@ function isTransitionPlan(value: unknown): value is TransitionPlan {
 }
 
 function isTransitionOperation(value: unknown): value is TransitionOperation {
+  if (!isRecord(value)) return false;
+
+  // SAFETY: parseTransition feeds this gate only bytes that parseDocumentationPolicyTransition JSON.parses,
+  // so every member is a structural canonical JSON value (canonical-json-core domain); the isRecord gate
+  // cannot narrow further, so assert canonical membership once here for the shape predicates below.
+  const record = value as Record<string, CanonicalJsonValue>;
+
   return (
-    isRecord(value) &&
-    hasTransitionOperationFields(value) &&
-    hasTransitionEvents(value) &&
-    hasTransitionCloseout(value) &&
-    isTransitionPlan(value.plan)
+    hasTransitionOperationFields(record) &&
+    hasTransitionEvents(record) &&
+    hasTransitionCloseout(record) &&
+    isTransitionPlan(record.plan)
   );
 }
 
-function hasTransitionOperationFields(value: Record<string, unknown>): boolean {
+function hasTransitionOperationFields(value: Record<string, CanonicalJsonValue>): boolean {
   return (
     value.schema === 'DocumentationPolicyTransition/v1' &&
     isNumberValue(value.revision) &&
@@ -382,14 +399,14 @@ function hasTransitionOperationFields(value: Record<string, unknown>): boolean {
   );
 }
 
-function hasTransitionEvents(value: Record<string, unknown>): boolean {
+function hasTransitionEvents(value: Record<string, CanonicalJsonValue>): boolean {
   return (
     Array.isArray(value.events) &&
     value.events.every((event) => isRecord(event) && isStringValue(event.path) && isStringValue(event.bytes))
   );
 }
 
-function hasTransitionCloseout(value: Record<string, unknown>): boolean {
+function hasTransitionCloseout(value: Record<string, CanonicalJsonValue>): boolean {
   return (
     value.closeout === null ||
     (isRecord(value.closeout) &&
@@ -410,7 +427,7 @@ function parseTransition(bytes: Uint8Array): TransitionOperation {
 const sha = (bytes: Uint8Array): string => new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
 const json = (value: unknown): string => JSON.stringify(value, null, 2) + '\n';
 
-const seal = (value: Record<string, unknown>) => {
+const seal = (value: TransitionOperationBody) => {
   const { operation_digest: _digest, ...body } = value;
 
   return { ...body, operation_digest: canonicalJsonDigest(body) };
@@ -644,7 +661,7 @@ function planning(
 export async function runDocumentationPolicyTransition(
   args: string[],
   { onPhase }: { readonly onPhase?: (phase: string) => void } = {},
-): Promise<Record<string, unknown>> {
+): Promise<Record<string, CanonicalJsonValue>> {
   const values = parse(args),
     root = values['--project-root'],
     access = requireSafeRepositoryAccess(root),

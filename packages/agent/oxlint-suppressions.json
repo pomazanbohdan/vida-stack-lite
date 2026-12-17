@@ -96,9 +96,6 @@
   "bin/documentation-policy-transition.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 10
     }
   },
   "bin/forward-candidate-admission.ts": {
