@@ -32,6 +32,7 @@ import {
   type SyntheticFixture,
 } from './synthetic-coverage-fixture.ts';
 import { isRecord as isFixtureRecord } from '../src/contracts/forward-controller-values.ts';
+import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const expectedFixtureSources = syntheticFixtureSourcePaths;
@@ -56,19 +57,27 @@ test('maps only the canonical repository tooling namespace to its checkout path'
   expect(() => capturedModuleAbsolutePath(nonstandardPackageRoot, logical)).toThrow(/outside admitted roots/u);
 });
 
-function record(value: unknown, label: string): Record<string, unknown> {
+// Producer: the file-local synthetic receipt gate below; callers feed fixture.report/fixture.manifest/
+// fixture.child dictionary members and nested reads of already-gated records. Every receipt member is a
+// JSON.parse-representable value and the receipts round-trip through JSON.parse in the validator
+// (canonical-json-core domain).
+function record(value: unknown, label: string): Record<string, CanonicalJsonValue> {
   if (!isFixtureRecord(value)) throw new Error(`Missing fixture record: ${label}`);
 
-  return value;
+  // SAFETY: the isFixtureRecord gate cannot narrow to canonical, so assert at this single producer gate for
+  // the coverage-map, counter-map and receipt readers below.
+  return value as Record<string, CanonicalJsonValue>;
 }
 
-function recordArray(value: unknown, label: string): Array<Record<string, unknown>> {
+// Producer: the record gate above over synthetic report arrays; members are structural canonical values.
+function recordArray(value: unknown, label: string): Array<Record<string, CanonicalJsonValue>> {
   if (!Array.isArray(value)) throw new Error(`Missing fixture record array: ${label}`);
 
   return value.map((entry) => record(entry, label));
 }
 
-function isRecordArray(value: unknown): value is Array<Record<string, unknown>> {
+// Producer: the same synthetic receipt arrays as recordArray above; members are structural canonical values.
+function isRecordArray(value: unknown): value is Array<Record<string, CanonicalJsonValue>> {
   return Array.isArray(value) && value.every((entry) => isFixtureRecord(entry));
 }
 
@@ -456,7 +465,8 @@ test.each(['VidaBunCoverageReport/v2', 'VidaBunCoverageReport/v1'] as const)(
       if (schema === 'VidaBunCoverageReport/v1') {
         fixture.report.schema = schema;
         const aggregate = structuredClone(record(fixture.report.source_maps, 'sealed source maps'));
-        aggregate[hitFile] = structuredClone(childCoverage[hitFile]);
+        // hitFile is an observed childCoverage key (Object.keys above), so the indexed map row exists.
+        aggregate[hitFile] = structuredClone(childCoverage[hitFile]!);
         fixture.report.coverage = aggregate;
       }
 
@@ -650,7 +660,9 @@ function manifestBytes(fixture: SyntheticFixture): Uint8Array {
   return fixture.reportBytes();
 }
 
-function instrumentedRows(fixture: SyntheticFixture): Array<Record<string, unknown>> {
+// Producer: fixture.manifest.instrumented_sources, built by the synthetic fixture helper as string-valued
+// rows (source path, digests, artifact path) that round-trip through JSON.parse in the validator.
+function instrumentedRows(fixture: SyntheticFixture): Array<Record<string, CanonicalJsonValue>> {
   const rows: unknown = fixture.manifest.instrumented_sources;
 
   if (!Array.isArray(rows)) throw new Error('Synthetic instrumented source rows are missing.');
@@ -662,7 +674,8 @@ function instrumentedRows(fixture: SyntheticFixture): Array<Record<string, unkno
   return rows;
 }
 
-function artifactPath(fixture: SyntheticFixture, row: Record<string, unknown>): string {
+// Producer: the instrumentedRows gate above; members are structural canonical values.
+function artifactPath(fixture: SyntheticFixture, row: Record<string, CanonicalJsonValue>): string {
   if (!isStringValue(row.artifact_path)) throw new Error('Synthetic artifact path is missing.');
 
   return path.join(fixture.root, String(fixture.manifest.snapshot_directory), row.artifact_path);
@@ -728,11 +741,12 @@ test('serial environment binding rejects a changed child receipt', async () => {
 });
 
 test('rejects missing, extra, reordered, or duplicate v2 instrumented source rows', async () => {
+  // Producer: the instrumentedRows gate above; each mutator perturbs exactly these synthetic manifest rows.
   for (const mutate of [
-    (_fixture: SyntheticFixture, rows: Array<Record<string, unknown>>) => rows.splice(0, 1),
-    (_fixture: SyntheticFixture, rows: Array<Record<string, unknown>>) => rows.push({ ...rows[0]! }),
-    (_fixture: SyntheticFixture, rows: Array<Record<string, unknown>>) => rows.reverse(),
-    (_fixture: SyntheticFixture, rows: Array<Record<string, unknown>>) => (rows[1] = { ...rows[0]! }),
+    (_fixture: SyntheticFixture, rows: Array<Record<string, CanonicalJsonValue>>) => rows.splice(0, 1),
+    (_fixture: SyntheticFixture, rows: Array<Record<string, CanonicalJsonValue>>) => rows.push({ ...rows[0]! }),
+    (_fixture: SyntheticFixture, rows: Array<Record<string, CanonicalJsonValue>>) => rows.reverse(),
+    (_fixture: SyntheticFixture, rows: Array<Record<string, CanonicalJsonValue>>) => (rows[1] = { ...rows[0]! }),
   ]) {
     await withFixture(async (fixture) => {
       mutate(fixture, instrumentedRows(fixture));
@@ -742,12 +756,14 @@ test('rejects missing, extra, reordered, or duplicate v2 instrumented source row
 });
 
 test('rejects v2 rows bound to a wrong Source digest or noncanonical artifact path', async () => {
+  // Producer: the instrumentedRows gate above; each mutator rebinds exactly these synthetic manifest fields.
   for (const mutate of [
-    (row: Record<string, unknown>) => (row.source_sha256 = '0'.repeat(64)),
-    (row: Record<string, unknown>) => (row.artifact_path = '../src/host-state.ts'),
-    (row: Record<string, unknown>) => (row.artifact_path = '__coverage_instrumented__/src/alias.ts'),
-    (row: Record<string, unknown>) => (row.artifact_path = '__coverage_instrumented__/src/./host-state.ts'),
-    (row: Record<string, unknown>) => (row.artifact_path = '__coverage_instrumented__/src/../src/host-state.ts'),
+    (row: Record<string, CanonicalJsonValue>) => (row.source_sha256 = '0'.repeat(64)),
+    (row: Record<string, CanonicalJsonValue>) => (row.artifact_path = '../src/host-state.ts'),
+    (row: Record<string, CanonicalJsonValue>) => (row.artifact_path = '__coverage_instrumented__/src/alias.ts'),
+    (row: Record<string, CanonicalJsonValue>) => (row.artifact_path = '__coverage_instrumented__/src/./host-state.ts'),
+    (row: Record<string, CanonicalJsonValue>) =>
+      (row.artifact_path = '__coverage_instrumented__/src/../src/host-state.ts'),
   ]) {
     await withFixture(async (fixture) => {
       mutate(instrumentedRows(fixture)[0]!);

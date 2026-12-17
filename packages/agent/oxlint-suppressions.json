@@ -1051,9 +1051,6 @@
   "tests/bun-coverage-report-validator.synthetic.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 4
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 14
     }
   },
   "tests/bun-sqlite-client.test.ts": {
