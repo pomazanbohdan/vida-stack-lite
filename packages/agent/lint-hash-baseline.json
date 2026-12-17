@@ -1083,7 +1083,7 @@
       "count": 1
     },
     "tests/bun/host-state.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 18
+      "count": 9
     },
     "tests/bun/ordinary-terminal-code-adoption.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
       "count": 3
@@ -1423,6 +1423,9 @@
     },
     "tests/helpers/fs-safe-native-binding.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
       "count": 2
+    },
+    "tests/helpers/host-state-test-shared.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 9
     },
     "tests/helpers/initial-source-continuation-shared.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 1

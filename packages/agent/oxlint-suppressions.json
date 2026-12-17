@@ -1519,6 +1519,20 @@
       "count": 9
     }
   },
+  "tests/helpers/initial-source-continuation-shared.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 10
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
   "tests/helpers/initial-source-engine-diagnostic.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -1684,20 +1698,6 @@
   },
   "tests/init-product-model-terminal.test.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
-    }
-  },
-  "tests/initial-source-continuation.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 10
-    },
-    "anti-slop/no-unknown-returns": {
       "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
