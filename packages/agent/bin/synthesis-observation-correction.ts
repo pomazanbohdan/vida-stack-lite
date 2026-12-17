@@ -1,4 +1,4 @@
-import { isPlainRecord as isRecord } from '../src/contracts/canonical-json-core.ts';
+import { isPlainRecord as isRecord, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import {
   createCliHostStateStore,
   closeWorkspaceDatabaseWithAdmission,
@@ -260,7 +260,8 @@ function planSynthesisObservationCorrection({
   let summary: ResearchSynthesis;
 
   try {
-    summary = validateResearchSynthesis(JSON.parse(observation.summary));
+    // SAFETY: observation summary is structured JSON by construction; validateResearchSynthesis rechecks shape and canonical membership.
+    summary = validateResearchSynthesis(JSON.parse(observation.summary) as CanonicalJsonValue);
   } catch {
     throw new Error('synthesis observation correction: old summary is not structured JSON');
   }

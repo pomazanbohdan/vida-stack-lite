@@ -3,6 +3,7 @@ import {
   eligibleReadonlyRelinquishment,
   validateWorkSessionBindingAndReturnCorrectiveAuthority,
 } from './final-assurance.js';
+import type { CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { sameCoordinationStrings } from '../contracts/envelopes.js';
 import { createHash } from 'node:crypto';
 import { validateAcceptanceManifestSchema as validAcceptance } from '../contracts/acceptance-manifest-schema.js';
@@ -637,7 +638,8 @@ export function admitLocalSessionWork(input: LocalWorkAdmissionInput) {
           );
           const bytes = access.readBytes(artifact.path, 'predecessor accepted research provenance');
           requireAdmission(digest(bytes) === artifact.sha256, 'predecessor canonical research artifact changed');
-          const candidate: unknown = JSON.parse(bytes.toString('utf8'));
+          // SAFETY: artifact bytes are JSON text by construction (sha256 rechecked above); the validators recheck shape and canonical membership.
+          const candidate = JSON.parse(bytes.toString('utf8')) as CanonicalJsonValue;
 
           const record =
             artifact.schema === 'ResearchResult/v1'

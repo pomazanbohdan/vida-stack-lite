@@ -586,8 +586,9 @@ function observedSources(
   for (const name of readdirSync(path.join(root, directory))) {
     if (!name.endsWith('.research.json')) continue;
 
+    // SAFETY: parseJsonValue proved canonical-JSON membership; the cast only bridges the readonly local JsonValue alias to CanonicalJsonValue.
     const result = validateResearchResult(
-      parseJsonValue(access.readText(`${directory}/${name}`, 'research predecessor')),
+      parseJsonValue(access.readText(`${directory}/${name}`, 'research predecessor')) as CanonicalJsonValue,
     );
 
     if (byId.has(result.result_id)) throw new Error('duplicate canonical research result ID');
@@ -616,7 +617,12 @@ function normalizeObservation(observation: SessionBridgeObservation, catalog: re
     observation?.status === 'reported_complete' && isStringValue(observation.summary),
     'native synthesis observation is not complete',
   );
-  const original: ResearchSynthesis = validateResearchSynthesis(parseJsonValue(observation.summary));
+
+  // SAFETY: parseJsonValue proved canonical-JSON membership; the cast only bridges the readonly local JsonValue alias to CanonicalJsonValue.
+  const original: ResearchSynthesis = validateResearchSynthesis(
+    parseJsonValue(observation.summary) as CanonicalJsonValue,
+  );
+
   const qualified = validateResearchSynthesis(qualifyLegacySynthesisRecord(original, catalog));
 
   const evidence = new Set([

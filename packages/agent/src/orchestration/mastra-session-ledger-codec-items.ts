@@ -35,6 +35,7 @@
  * ISC, packet, recovery, host-state, codec) is value-reached, so no cycle
  * can close through this leaf.
  */
+import type { CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import {
   type SessionBridgeObservation,
   type SessionBridgeRequest,
@@ -55,9 +56,10 @@ const itemOptionalKeys = ['host_reservation', 'research_activation', 'research_n
 function parseResearchActivation(value: unknown): NonNullable<MastraLedgerItem['research_activation']> {
   if (!exactKeys(value, ['use', 'plan'])) throw new Error('Mastra research activation shape is invalid');
 
+  // SAFETY: ledger members are caller-supplied arbitrary values; the validators gate shape and canonical JSON at this boundary.
   return {
-    use: validateActivationUse(value.use),
-    plan: validateObservedActivationUseWritePlan(value.plan),
+    use: validateActivationUse(value.use as CanonicalJsonValue),
+    plan: validateObservedActivationUseWritePlan(value.plan as CanonicalJsonValue),
   };
 }
 
@@ -82,8 +84,12 @@ export function parseLedgerItem(value: unknown): MastraLedgerItem {
   if (Object.hasOwn(value, 'research_activation'))
     Object.assign(result, { research_activation: parseResearchActivation(value.research_activation) });
 
-  if (Object.hasOwn(value, 'research_normalization'))
-    Object.assign(result, { research_normalization: validateObservedResearchRecordPlan(value.research_normalization) });
+  if (Object.hasOwn(value, 'research_normalization')) {
+    // SAFETY: ledger members are caller-supplied arbitrary values; validateObservedResearchRecordPlan gates shape and canonical JSON at this boundary.
+    Object.assign(result, {
+      research_normalization: validateObservedResearchRecordPlan(value.research_normalization as CanonicalJsonValue),
+    });
+  }
 
   return result;
 }

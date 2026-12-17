@@ -6022,7 +6022,8 @@ async function readTerminalSynthesisArtifact(
   if (bytes.length > 64 * 1024 || createHash('sha256').update(bytes).digest('hex') !== artifact.sha256)
     fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal synthesis bytes changed.');
   const { validateResearchSynthesis } = await import('../src/research-decision.ts');
-  const synthesis = validateResearchSynthesis(JSON.parse(bytes.toString('utf8')));
+  // SAFETY: bytes passed the sha256 recheck above and are JSON text by construction; validateResearchSynthesis rechecks shape and canonical membership.
+  const synthesis = validateResearchSynthesis(JSON.parse(bytes.toString('utf8')) as CanonicalJsonValue);
 
   if (synthesis.bundle_id !== artifact.artifact_id || synthesis.digest !== plan.result_digest)
     fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal synthesis identity changed.');
@@ -8969,13 +8970,17 @@ export async function run(args: string[] = process.argv.slice(2)) {
         if (admittedArtifact) {
           const bytes = access.readBytes(admittedArtifact.path, 'admitted research replay');
 
+          const parseAdmitted = (): CanonicalJsonValue => {
+            // SAFETY: admitted artifact bytes are JSON text by construction; both validators recheck shape and canonical membership.
+            return JSON.parse(bytes.toString('utf8')) as CanonicalJsonValue;
+          };
+
           if (
             createHash('sha256').update(bytes).digest('hex') !== admittedArtifact.sha256 ||
             (artifactSchema === 'ResearchResult/v1'
-              ? validateResearchResult(JSON.parse(bytes.toString('utf8'))).digest
-              : (await import('../src/research-decision.ts')).validateResearchSynthesis(
-                  JSON.parse(bytes.toString('utf8')),
-                ).digest) !== admittedPlan.result_digest
+              ? validateResearchResult(parseAdmitted()).digest
+              : (await import('../src/research-decision.ts')).validateResearchSynthesis(parseAdmitted()).digest) !==
+                admittedPlan.result_digest
           )
             fail('GAP-VIDA-RUN-EXECUTION-001', 'Admitted research record changed after normalization.');
           continue;

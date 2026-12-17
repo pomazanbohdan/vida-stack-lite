@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { structuredJsonValue, type CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { validateAcceptanceManifestSchema as validAcceptance } from '../contracts/acceptance-manifest-schema.js';
 import { validateImplementationScope as validScope } from '../contracts/implementation-scope.js';
 import { runtimeConfigDigest, type AgentRuntimeConfig } from '../config/runtime-config.js';
@@ -144,7 +145,8 @@ function readAdmittedResearchResult(
     bytes.length <= 64 * 1024 && sha256(bytes) === artifact.sha256,
     'admitted predecessor bytes changed',
   );
-  const result = validateResearchResult(JSON.parse(bytes.toString('utf8')));
+  // SAFETY: artifact bytes passed the sha256 recheck above and are JSON text by construction; validateResearchResult rechecks shape and canonical membership.
+  const result = validateResearchResult(JSON.parse(bytes.toString('utf8')) as CanonicalJsonValue);
   requireSynthesis(
     result.result_id === artifact.artifact_id &&
       result.digest === plan.result_digest &&
@@ -476,7 +478,9 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
     updated_at: activation.timestamp,
   };
 
-  const synthesis = validateResearchSynthesis({ ...body, digest: canonicalJsonDigest(body) });
+  // structuredJsonValue rebuilds the body as canonical JSON exactly as the validator's own shape gate does;
+  // validateResearchSynthesis then owns the whole-record contract.
+  const synthesis = validateResearchSynthesis(structuredJsonValue({ ...body, digest: canonicalJsonDigest(body) }));
   validateSynthesisReferencesForResults(synthesis, input.researchResults);
   validateSynthesisExternalValidationForResults(synthesis, input.researchResults);
 

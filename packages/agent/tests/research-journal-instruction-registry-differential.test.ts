@@ -1,6 +1,7 @@
-/* oxlint-disable anti-slop/no-unsafe-dictionary-type, anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
+/* oxlint-disable anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
 import { describe, expect, test } from 'bun:test';
-import { digest, sha256, validateInstructionRegistry } from '../src/research-journal-contract.ts';
+import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
+import { digest, sha256, validateInstructionRegistry, type JsonRecord } from '../src/research-journal-contract.ts';
 
 const SCHEMA = 'GAP-RESEARCH-DECISION-SCHEMA-001';
 const DEFAULT_CODE = 'GAP-RESEARCH-DECISION-001';
@@ -15,8 +16,9 @@ const SOURCE_STALE = 'GAP-INSTRUCTION-SOURCE-STALE-001';
 
 const CONTENT = 'Lane guidance for the verified repository workflow route.';
 
-function makeInstruction(index = 0, mutate?: (row: Record<string, unknown>) => void): Record<string, unknown> {
-  const row: Record<string, unknown> = {
+// Producer: canonical instruction-entry row; mutations below corrupt it while staying JSON-typed.
+function makeInstruction(index = 0, mutate?: (row: JsonRecord) => void): JsonRecord {
+  const row: JsonRecord = {
     instruction_id: `lane-instruction-${index}`,
     owner: 'coordinator',
     revision: 1,
@@ -39,24 +41,25 @@ function makeInstruction(index = 0, mutate?: (row: Record<string, unknown>) => v
   return row;
 }
 
-function makeRegistry(mutate?: (row: Record<string, unknown>) => void): Record<string, unknown> {
+function makeRegistry(mutate?: (row: JsonRecord) => void): JsonRecord {
   return makeRegistryWithInstructions([makeInstruction()], mutate);
 }
 
+// Producer: canonical registry envelope; mutations below corrupt it while staying JSON-typed.
 function makeRegistryWithInstructions(
-  instructions: readonly Record<string, unknown>[],
-  mutate?: (row: Record<string, unknown>) => void,
-): Record<string, unknown> {
-  const base: Record<string, unknown> = {
+  instructions: readonly JsonRecord[],
+  mutate?: (row: JsonRecord) => void,
+): JsonRecord {
+  const base: JsonRecord = {
     schema: 'InstructionRegistry/v1',
     registry_id: 'research-registry-1',
     revision: 1,
     source_revision: 'rev-1',
-    instructions,
+    instructions: [...instructions],
     updated_at: new Date(Date.now() + 60_000).toISOString(),
   };
 
-  const row: Record<string, unknown> = { ...base, digest: digest(base) };
+  const row: JsonRecord = { ...base, digest: digest(base) };
 
   mutate?.(row);
 
@@ -64,7 +67,7 @@ function makeRegistryWithInstructions(
 }
 
 // recomputes the registry digest over the mutated row so success-path boundary tests reach the field under test
-function reDigest(row: Record<string, unknown>): Record<string, unknown> {
+function reDigest(row: JsonRecord): JsonRecord {
   const base = { ...row };
 
   delete base.digest;
@@ -156,7 +159,7 @@ describe('validateInstructionRegistry legacy golden behaviors', () => {
       code: REGISTRY_DIGEST,
     });
 
-    const base: Record<string, unknown> = {
+    const base: JsonRecord = {
       $schema: 'https://json-schema.org/draft/2020-12/schema',
       schema: 'InstructionRegistry/v1',
       registry_id: 'research-registry-1',
@@ -413,7 +416,7 @@ describe('validateInstructionRegistry legacy golden behaviors', () => {
         validateInstructionRegistry(
           makeRegistry((r) => {
             // sparse shape without the delete operator: index 0 stays a hole
-            const sparse: unknown[] = [];
+            const sparse: CanonicalJsonValue[] = [];
 
             sparse[1] = makeInstruction(1);
             r.instructions = sparse;
@@ -475,7 +478,7 @@ describe('validateInstructionRegistry legacy golden behaviors', () => {
     ).toEqual({ message: 'instruction registry digest mismatch', code: REGISTRY_DIGEST });
 
     // tampering with an instruction after digest computation is caught by the match gate
-    const instructions: [Record<string, unknown>] = [makeInstruction()];
+    const instructions: [JsonRecord] = [makeInstruction()];
     const tampered = makeRegistryWithInstructions(instructions);
 
     instructions[0].owner = 'someone-else';

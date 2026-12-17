@@ -159,7 +159,7 @@ function requiredLeaf(parts: string[]): string {
   return leaf;
 }
 
-function parseRecord(raw: Buffer, schema: string): Record<string, unknown> {
+function parseRecord(raw: Buffer, schema: string): CanonicalJsonValue {
   let value: unknown;
 
   try {
@@ -173,7 +173,8 @@ function parseRecord(raw: Buffer, schema: string): Record<string, unknown> {
 
   if (actual !== digest(body)) fail('record digest differs');
 
-  return value;
+  // SAFETY: parseJsonValue proved canonical-JSON membership; the shape guard narrows the representation only.
+  return value as CanonicalJsonValue;
 }
 
 function isCanonicalResearchRecord(value: unknown, raw: Buffer, schema: string): value is Record<string, unknown> {
@@ -303,7 +304,7 @@ function validateRecord(raw: Buffer, schema: ResearchSchema, runtimeRoot: string
 }
 
 function validateSourceRecord(
-  value: Record<string, unknown>,
+  value: CanonicalJsonValue,
   schema: ResearchSchema,
 ): ResearchResult | ResearchSynthesis {
   return schema === 'ResearchResult/v1' ? validateResearchResult(value) : validateResearchSynthesis(value);

@@ -434,7 +434,7 @@ function failActivationTextField(name: string, secret: boolean): never {
   fail(name + ' invalid');
 }
 
-export function validateActivationUse(input: unknown): ActivationUse {
+export function validateActivationUse(input: CanonicalJsonValue | ActivationUse | undefined): ActivationUse {
   const value = asRecord(input, 'InstructionActivationUse');
 
   if (value.schema !== 'InstructionActivationUse/v1') fail('InstructionActivationUse schema invalid');
@@ -632,7 +632,7 @@ function bindingTextBasicValid(value: unknown, maximum: number): value is string
   return isStringValue(value) && value.trim().length > 0 && value.length <= maximum && !/[\r\n]/u.test(value);
 }
 
-export function validateObservedBinding(value: unknown): ObservedResearchBinding {
+export function validateObservedBinding(value: CanonicalJsonValue | ObservedResearchBinding | undefined): ObservedResearchBinding {
   const binding = asRecord(value, 'observed binding');
 
   if (
@@ -725,7 +725,9 @@ const observedRecordPlanSchema = z.strictObject({
 });
 
 /** Shape and digest check only; the persisted ledger and host must still prove authority. */
-export function validateObservedResearchRecordPlan(value: unknown): ObservedResearchRecordPlan {
+export function validateObservedResearchRecordPlan(
+  value: CanonicalJsonValue | ObservedResearchRecordPlan | undefined,
+): ObservedResearchRecordPlan {
   const plan = asRecord(value, 'observed research plan');
   const binding = validateObservedBinding(plan.binding);
 
@@ -816,7 +818,9 @@ const activationWritePlanSchema = z.strictObject({
   digest: z.string().regex(DIGEST),
 });
 
-export function validateObservedActivationUseWritePlan(value: unknown): ObservedActivationUseWritePlan {
+export function validateObservedActivationUseWritePlan(
+  value: CanonicalJsonValue | ObservedActivationUseWritePlan | undefined,
+): ObservedActivationUseWritePlan {
   const plan = asRecord(value, 'observed activation use write plan');
 
   if (
@@ -3028,7 +3032,7 @@ function validateRegistryInstructionEntries(
   });
 }
 
-export function validateInstructionRegistry(value: unknown): InstructionRegistry {
+export function validateInstructionRegistry(value: CanonicalJsonValue | InstructionRegistry | undefined): InstructionRegistry {
   const registry = asRecord(value, 'instruction registry');
 
   if (registry.schema !== 'InstructionRegistry/v1')
@@ -3644,10 +3648,11 @@ export function readActivationHistory(
     .split(/\r?\n/)
     .filter((line) => line.length > 0)
     .map((line) => {
-      let parsed: unknown;
+      let parsed: CanonicalJsonValue;
 
       try {
-        parsed = JSON.parse(line);
+        // SAFETY: JSON.parse output is a JSON value by construction; validateActivationUse rechecks shape and canonical membership below.
+        parsed = JSON.parse(line) as CanonicalJsonValue;
       } catch {
         fail('instruction activation history is corrupt', 'GAP-INSTRUCTION-USE-HISTORY-001');
       }
@@ -3756,7 +3761,7 @@ export function restoreResearchFiles(root: string, files: readonly (readonly [st
   files.forEach(([relative, content]) => restoreAtomic(root, relative, content));
 }
 
-export function validateResearchResult(value: unknown): ResearchResult {
+export function validateResearchResult(value: CanonicalJsonValue | ResearchResult | undefined): ResearchResult {
   const record = asRecord(value, 'ResearchResult');
 
   validateResult(record);
@@ -3764,7 +3769,7 @@ export function validateResearchResult(value: unknown): ResearchResult {
   return record;
 }
 
-export function validateResearchSynthesis(value: unknown): ResearchSynthesis {
+export function validateResearchSynthesis(value: CanonicalJsonValue | ResearchSynthesis | undefined): ResearchSynthesis {
   const record = asRecord(value, 'ResearchSynthesis');
 
   validateSynthesis(record);

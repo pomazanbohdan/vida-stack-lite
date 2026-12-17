@@ -21,6 +21,7 @@ import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js
 
 import { deriveWorkspaceId } from '../workspace-identity.js';
 import { acquireStorageReadAdmission } from '../config/storage-read-admission.js';
+import type { CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import type { WorkIdentity } from '../host-state-types.js';
 import type { DeliveredWorkContinuationReceipt } from './mastra-session-ledger.js';
@@ -880,10 +881,11 @@ export class MastraSessionBridge {
       bytes.length <= 64 * 1024 && createHash('sha256').update(bytes).digest('hex') === artifact.sha256,
       'initial-source normalized synthesis bytes changed',
     );
-    let raw: unknown;
+    let raw: CanonicalJsonValue;
 
     try {
-      raw = JSON.parse(bytes.toString('utf8'));
+      // SAFETY: bytes passed the sha256 recheck above and are JSON text by construction; validateResearchSynthesis rechecks shape and canonical membership.
+      raw = JSON.parse(bytes.toString('utf8')) as CanonicalJsonValue;
     } catch {
       throw new Error('initial-source normalized synthesis is not JSON');
     }

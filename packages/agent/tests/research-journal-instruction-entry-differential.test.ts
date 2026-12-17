@@ -1,11 +1,12 @@
-/* oxlint-disable anti-slop/no-unsafe-dictionary-type, anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
+/* oxlint-disable anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
 // validateInstructionEntry is unexported, so every pin drives through the public validateInstructionRegistry
 // path; the registry envelope is valid unless the test targets a registry-level gate explicitly.
 // Entry corruptions are applied AFTER the fixture digest is computed: digest() canonicalizes its input, so
 // -0, fractions and undefined cannot exist in the row at digest time; validation never canonicalizes the raw
 // input before the entry gates (structuredJsonValue is rebuild-only), so post-digest corruption reaches them.
 import { describe, expect, test } from 'bun:test';
-import { digest, sha256, validateInstructionRegistry } from '../src/research-journal-contract.ts';
+import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
+import { digest, sha256, validateInstructionRegistry, type JsonRecord } from '../src/research-journal-contract.ts';
 
 const SCHEMA = 'GAP-RESEARCH-DECISION-SCHEMA-001';
 const DEFAULT_CODE = 'GAP-RESEARCH-DECISION-001';
@@ -18,8 +19,9 @@ const SOURCE_STALE = 'GAP-INSTRUCTION-SOURCE-STALE-001';
 const CONTENT = 'Lane guidance for the verified repository workflow route.';
 const LONG_CONTENT = 'x'.repeat(600);
 
-function makeInstruction(index = 0, mutate?: (row: Record<string, unknown>) => void): Record<string, unknown> {
-  const row: Record<string, unknown> = {
+// Producer: canonical instruction-entry row; mutations below corrupt it while staying JSON-typed.
+function makeInstruction(index = 0, mutate?: (row: JsonRecord) => void): JsonRecord {
+  const row: JsonRecord = {
     instruction_id: `lane-instruction-${index}`,
     owner: 'coordinator',
     revision: 1,
@@ -42,33 +44,35 @@ function makeInstruction(index = 0, mutate?: (row: Record<string, unknown>) => v
   return row;
 }
 
+// Producer: canonical registry envelope; entries may be deliberately non-record canonical values to
+// exercise the entry shape gate, and mutations corrupt the envelope while staying JSON-typed.
 function makeRegistryWithInstructions(
-  instructions: readonly Record<string, unknown>[],
-  mutate?: (row: Record<string, unknown>) => void,
-): Record<string, unknown> {
-  const base: Record<string, unknown> = {
+  instructions: readonly CanonicalJsonValue[],
+  mutate?: (row: JsonRecord) => void,
+): JsonRecord {
+  const base: JsonRecord = {
     schema: 'InstructionRegistry/v1',
     registry_id: 'research-registry-1',
     revision: 1,
     source_revision: 'rev-1',
-    instructions,
+    instructions: [...instructions],
     updated_at: new Date(Date.now() + 60_000).toISOString(),
   };
 
-  const row: Record<string, unknown> = { ...base, digest: digest(base) };
+  const row: JsonRecord = { ...base, digest: digest(base) };
 
   mutate?.(row);
 
   return row;
 }
 
-function makeRegistry(): Record<string, unknown> {
+function makeRegistry(): JsonRecord {
   return makeRegistryWithInstructions([makeInstruction()]);
 }
 
-function soleEntry(registry: Record<string, unknown>): Record<string, unknown> {
+function soleEntry(registry: JsonRecord): JsonRecord {
   // SAFETY: the fixture always builds exactly one entry, so the cast below targets that entry row.
-  const entries = registry.instructions as readonly Record<string, unknown>[];
+  const entries = registry.instructions as readonly JsonRecord[];
   const entry = entries[0];
 
   if (entry === undefined) throw new Error('fixture invariant broken');
@@ -76,8 +80,15 @@ function soleEntry(registry: Record<string, unknown>): Record<string, unknown> {
   return entry;
 }
 
+// Corrupt-value factory: a deliberately non-canonical member value pinning the structuredJsonValue rejection gate.
+function corruptUndefinedMember(): CanonicalJsonValue {
+  // SAFETY: undefined is the non-canonical member this suite pins; the validator rejects it via structuredJsonValue.
+  // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- deliberate non-canonical member (see SAFETY above); double assertion is the only TS-legal route past the CanonicalJsonValue union.
+  return undefined as unknown as CanonicalJsonValue;
+}
+
 // recomputes the registry digest over the mutated row so success-path entries reach their own gates
-function reDigest(row: Record<string, unknown>): Record<string, unknown> {
+function reDigest(row: JsonRecord): JsonRecord {
   const base = { ...row };
 
   delete base.digest;
@@ -100,7 +111,7 @@ function capture<T>(fn: () => T): { message: string; code: string } {
 }
 
 // corrupts the single entry after the fixture digest is computed, then drives the registry public path
-function entryFailure(mutate: (row: Record<string, unknown>) => void): { message: string; code: string } {
+function entryFailure(mutate: (row: JsonRecord) => void): { message: string; code: string } {
   const registry = makeRegistry();
 
   mutate(soleEntry(registry));
@@ -108,7 +119,7 @@ function entryFailure(mutate: (row: Record<string, unknown>) => void): { message
   return capture(() => validateInstructionRegistry(registry));
 }
 
-function entrySuccess(mutate: (row: Record<string, unknown>) => void): ReturnType<typeof validateInstructionRegistry> {
+function entrySuccess(mutate: (row: JsonRecord) => void): ReturnType<typeof validateInstructionRegistry> {
   const registry = makeRegistry();
 
   mutate(soleEntry(registry));
@@ -132,13 +143,10 @@ describe('validateInstructionEntry entry own-field gates (via the registry publi
   });
 
   test('shape gates come first: non-record entry and unsupported fields', () => {
-    const badEntries: readonly unknown[] = [null, [], 'entry', 5, true];
+    const badEntries: readonly CanonicalJsonValue[] = [null, [], 'entry', 5, true];
 
     for (const bad of badEntries) {
-      // SAFETY: the entry is deliberately non-record; the cast only feeds the entry shape gate.
-      expect(
-        capture(() => validateInstructionRegistry(makeRegistryWithInstructions([bad as Record<string, unknown>]))),
-      ).toEqual({
+      expect(capture(() => validateInstructionRegistry(makeRegistryWithInstructions([bad])))).toEqual({
         message: 'instruction must be a plain object',
         code: SCHEMA,
       });
@@ -163,7 +171,7 @@ describe('validateInstructionEntry entry own-field gates (via the registry publi
   test('non-canonical entry value fails the canonical gate before entry validation', () => {
     const registry = makeRegistry();
 
-    soleEntry(registry).content = undefined;
+    soleEntry(registry).content = corruptUndefinedMember();
 
     expect(capture(() => validateInstructionRegistry(registry))).toEqual({
       message: 'non-JSON value cannot be structured as a JSON value',

@@ -1,15 +1,16 @@
-/* oxlint-disable anti-slop/no-unsafe-dictionary-type, anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
+/* oxlint-disable anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
 import { describe, expect, test } from 'bun:test';
 import { canonicalJsonDigest } from '../src/contracts/canonical-json-core.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
-import { validateActivationUse } from '../src/research-journal-contract.ts';
+import { validateActivationUse, type JsonRecord } from '../src/research-journal-contract.ts';
 
 const HASH64 = 'a'.repeat(64);
 const OTHER_HASH64 = 'b'.repeat(64);
 const SECRET = 'token=abcd1234secret';
 const JSON_SCHEMA_URI = 'https://json-schema.org/draft/2020-12/schema';
 
-function useBody(): Record<string, unknown> {
+// Producer: canonical activation-use row; mutations below corrupt it while staying JSON-typed.
+function useBody(): JsonRecord {
   return {
     schema: 'InstructionActivationUse/v1',
     use_id: 'research-recovery-use',
@@ -31,7 +32,7 @@ function useBody(): Record<string, unknown> {
   };
 }
 
-function makeUse(mutate?: (row: Record<string, unknown>) => void): Record<string, unknown> {
+function makeUse(mutate?: (row: JsonRecord) => void): JsonRecord {
   const row = useBody();
 
   mutate?.(row);
@@ -61,7 +62,7 @@ function capture<T>(fn: () => T): { message: string; code: string } {
   throw new Error('expected function to throw');
 }
 
-function captureMutation(mutate: (row: Record<string, unknown>) => void): { message: string; code: string } {
+function captureMutation(mutate: (row: JsonRecord) => void): { message: string; code: string } {
   return capture(() => validateActivationUse(makeUse(mutate)));
 }
 
@@ -110,7 +111,7 @@ describe('validateActivationUse legacy golden behaviors', () => {
     });
 
     // order: schema literal beats extra keys, extra keys beats bad metadata, metadata beats field errors
-    const corruptAll = (r: Record<string, unknown>) => {
+    const corruptAll = (r: JsonRecord) => {
       r.schema = 'x';
       r.extra = 1;
       r.$schema = 'http://example.com';
@@ -119,7 +120,7 @@ describe('validateActivationUse legacy golden behaviors', () => {
 
     expect(captureMutation(corruptAll).message).toBe('InstructionActivationUse schema invalid');
 
-    const corruptKeysAndField = (r: Record<string, unknown>) => {
+    const corruptKeysAndField = (r: JsonRecord) => {
       r.extra = 1;
       r.$schema = 'http://example.com';
       r.use_id = 'BAD ID!';
@@ -127,7 +128,7 @@ describe('validateActivationUse legacy golden behaviors', () => {
 
     expect(captureMutation(corruptKeysAndField).message).toBe('InstructionActivationUse contains unsupported fields');
 
-    const corruptMetadataAndField = (r: Record<string, unknown>) => {
+    const corruptMetadataAndField = (r: JsonRecord) => {
       r.$schema = 'http://example.com';
       r.use_id = 'BAD ID!';
     };
@@ -174,14 +175,14 @@ describe('validateActivationUse legacy golden behaviors', () => {
     });
 
     // order: earlier field wins even when later field is invalid
-    const corruptIdAndSensitive = (r: Record<string, unknown>) => {
+    const corruptIdAndSensitive = (r: JsonRecord) => {
       r.use_id = 'BAD ID!';
       r.work_item_id = SECRET;
     };
 
     expect(captureMutation(corruptIdAndSensitive).message).toBe('use_id invalid');
 
-    const corruptSensitiveAndLong = (r: Record<string, unknown>) => {
+    const corruptSensitiveAndLong = (r: JsonRecord) => {
       r.work_item_id = SECRET;
       r.scope_id = 'a'.repeat(513);
     };
@@ -209,14 +210,14 @@ describe('validateActivationUse legacy golden behaviors', () => {
     });
 
     // order: phase beats trigger, trigger beats required_instruction_ids
-    const corruptPhaseAndTrigger = (r: Record<string, unknown>) => {
+    const corruptPhaseAndTrigger = (r: JsonRecord) => {
       r.phase = 'bogus';
       r.trigger = 'bogus';
     };
 
     expect(captureMutation(corruptPhaseAndTrigger).message).toBe('use phase invalid');
 
-    const corruptTriggerAndList = (r: Record<string, unknown>) => {
+    const corruptTriggerAndList = (r: JsonRecord) => {
       r.trigger = 'bogus';
       r.required_instruction_ids = 'x';
     };
@@ -254,13 +255,13 @@ describe('validateActivationUse legacy golden behaviors', () => {
     });
 
     // order: duplicates beat per-item id errors, required field beats instruction_ids
-    const corruptDupAndBadId = (r: Record<string, unknown>) => {
+    const corruptDupAndBadId = (r: JsonRecord) => {
       r.required_instruction_ids = ['BAD ID!', 'BAD ID!'];
     };
 
     expect(captureMutation(corruptDupAndBadId).message).toBe('use required_instruction_ids contains duplicates');
 
-    const corruptRequiredAndInstruction = (r: Record<string, unknown>) => {
+    const corruptRequiredAndInstruction = (r: JsonRecord) => {
       r.required_instruction_ids = ['BAD ID!'];
       r.instruction_ids = ['a', 'a'];
     };
@@ -280,7 +281,7 @@ describe('validateActivationUse legacy golden behaviors', () => {
     });
 
     // items are NOT RESULT_ID-validated by strings(): a non-matching item reaches the later source_digests gate
-    const corruptInstructionAndSources = (r: Record<string, unknown>) => {
+    const corruptInstructionAndSources = (r: JsonRecord) => {
       r.instruction_ids = ['BAD ID!'];
       r.source_digests = [];
     };
@@ -296,7 +297,7 @@ describe('validateActivationUse legacy golden behaviors', () => {
     expect(captureMutation((r) => (r.registry_digest = 7)).message).toBe('use registry_digest invalid');
 
     // order: registry_digest beats source_digests
-    const corruptRegistryAndSources = (r: Record<string, unknown>) => {
+    const corruptRegistryAndSources = (r: JsonRecord) => {
       r.registry_digest = 'zz';
       r.source_digests = [];
     };
@@ -311,7 +312,7 @@ describe('validateActivationUse legacy golden behaviors', () => {
     });
     expect(captureMutation((r) => (r.source_digests = [])).message).toBe('use source_digests invalid');
 
-    const corruptTooMany = (r: Record<string, unknown>) => {
+    const corruptTooMany = (r: JsonRecord) => {
       r.source_digests = Array.from({ length: 65 }, (_, i) => ({
         instruction_id: `id${i}`,
         source_sha256: OTHER_HASH64,
@@ -325,7 +326,7 @@ describe('validateActivationUse legacy golden behaviors', () => {
       code: 'GAP-RESEARCH-DECISION-SCHEMA-001',
     });
 
-    const corruptExtraKey = (r: Record<string, unknown>) => {
+    const corruptExtraKey = (r: JsonRecord) => {
       r.source_digests = [{ instruction_id: 'fixture-instruction', source_sha256: OTHER_HASH64, extra: 1 }];
     };
 
@@ -334,7 +335,7 @@ describe('validateActivationUse legacy golden behaviors', () => {
       code: 'GAP-RESEARCH-DECISION-SCHEMA-001',
     });
 
-    const corruptBadInstructionId = (r: Record<string, unknown>) => {
+    const corruptBadInstructionId = (r: JsonRecord) => {
       r.source_digests = [{ instruction_id: 'BAD ID!', source_sha256: OTHER_HASH64 }];
     };
 
@@ -343,7 +344,7 @@ describe('validateActivationUse legacy golden behaviors', () => {
       code: 'GAP-RESEARCH-DECISION-001',
     });
 
-    const corruptBadSha = (r: Record<string, unknown>) => {
+    const corruptBadSha = (r: JsonRecord) => {
       r.source_digests = [{ instruction_id: 'fixture-instruction', source_sha256: 'zz' }];
     };
 
@@ -352,7 +353,7 @@ describe('validateActivationUse legacy golden behaviors', () => {
       code: 'GAP-RESEARCH-DECISION-001',
     });
 
-    const corruptUnselected = (r: Record<string, unknown>) => {
+    const corruptUnselected = (r: JsonRecord) => {
       r.source_digests = [{ instruction_id: 'other-instruction', source_sha256: OTHER_HASH64 }];
     };
 
@@ -362,7 +363,7 @@ describe('validateActivationUse legacy golden behaviors', () => {
     });
 
     // duplicates fire before the sha check of the same item
-    const corruptDupSha = (r: Record<string, unknown>) => {
+    const corruptDupSha = (r: JsonRecord) => {
       r.source_digests = [
         { instruction_id: 'fixture-instruction', source_sha256: OTHER_HASH64 },
         { instruction_id: 'fixture-instruction', source_sha256: 'c'.repeat(64) },
@@ -375,7 +376,7 @@ describe('validateActivationUse legacy golden behaviors', () => {
     });
 
     // incomplete coverage after the item loop
-    const corruptIncomplete = (r: Record<string, unknown>) => {
+    const corruptIncomplete = (r: JsonRecord) => {
       r.instruction_ids = ['fixture-instruction', 'second-instruction'];
     };
 
@@ -385,7 +386,7 @@ describe('validateActivationUse legacy golden behaviors', () => {
     });
 
     // order: unselected instruction beats duplicates; incomplete beats cache_status
-    const corruptUnselectedTwice = (r: Record<string, unknown>) => {
+    const corruptUnselectedTwice = (r: JsonRecord) => {
       r.source_digests = [
         { instruction_id: 'other-instruction', source_sha256: OTHER_HASH64 },
         { instruction_id: 'other-instruction', source_sha256: OTHER_HASH64 },
@@ -396,7 +397,7 @@ describe('validateActivationUse legacy golden behaviors', () => {
       'use source_digests contains an unselected instruction',
     );
 
-    const corruptIncompleteAndCache = (r: Record<string, unknown>) => {
+    const corruptIncompleteAndCache = (r: JsonRecord) => {
       r.instruction_ids = ['fixture-instruction', 'second-instruction'];
       r.cache_status = 'warm';
     };
@@ -416,14 +417,14 @@ describe('validateActivationUse legacy golden behaviors', () => {
     });
 
     // order: cache_status beats actor, actor beats pointer
-    const corruptCacheAndActor = (r: Record<string, unknown>) => {
+    const corruptCacheAndActor = (r: JsonRecord) => {
       r.cache_status = 'warm';
       r.actor = 5;
     };
 
     expect(captureMutation(corruptCacheAndActor).message).toBe('use cache_status invalid');
 
-    const corruptActorAndPointer = (r: Record<string, unknown>) => {
+    const corruptActorAndPointer = (r: JsonRecord) => {
       r.actor = 5;
       r.pointer = '/abs/path';
     };
@@ -467,7 +468,7 @@ describe('validateActivationUse legacy golden behaviors', () => {
     });
 
     // order: timestamp beats digest errors
-    const corruptTimestampAndDigest = (r: Record<string, unknown>) => {
+    const corruptTimestampAndDigest = (r: JsonRecord) => {
       r.timestamp = 'not-a-timestamp';
       r.digest = 'zz';
     };

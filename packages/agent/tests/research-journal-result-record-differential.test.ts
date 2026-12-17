@@ -1,5 +1,6 @@
-/* oxlint-disable anti-slop/no-unsafe-dictionary-type, anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
+/* oxlint-disable anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
 import { describe, expect, test } from 'bun:test';
+import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import {
   recordDigest,
   validateResearchResult,
@@ -33,7 +34,7 @@ function timestamp(): string {
   return new Date(Date.now() - 60_000).toISOString();
 }
 
-function makeActivation(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function makeActivation(overrides: JsonRecord = {}): JsonRecord {
   return {
     use_id: 'use-result-harness',
     risk: 'medium',
@@ -48,7 +49,7 @@ function makeActivation(overrides: Record<string, unknown> = {}): Record<string,
   };
 }
 
-function makeSource(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function makeSource(overrides: JsonRecord = {}): JsonRecord {
   return {
     source_id: 'source-1',
     source_kind: 'internal',
@@ -63,7 +64,7 @@ function makeSource(overrides: Record<string, unknown> = {}): Record<string, unk
   };
 }
 
-function makeFinding(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function makeFinding(overrides: JsonRecord = {}): JsonRecord {
   return {
     finding_id: 'finding-1',
     statement: 'Preserve the current file format.',
@@ -74,7 +75,7 @@ function makeFinding(overrides: Record<string, unknown> = {}): Record<string, un
   };
 }
 
-function makeUncertainty(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function makeUncertainty(overrides: JsonRecord = {}): JsonRecord {
   return {
     uncertainty_id: 'uncertainty-1',
     statement: 'The legacy export path is unproven.',
@@ -83,7 +84,7 @@ function makeUncertainty(overrides: Record<string, unknown> = {}): Record<string
   };
 }
 
-function makeConflict(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function makeConflict(overrides: JsonRecord = {}): JsonRecord {
   return {
     conflict_id: 'conflict-1',
     statement: 'Two sources disagree about the archive layout.',
@@ -93,7 +94,7 @@ function makeConflict(overrides: Record<string, unknown> = {}): Record<string, u
   };
 }
 
-function makeOption(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function makeOption(overrides: JsonRecord = {}): JsonRecord {
   return {
     option_id: 'research-option',
     label: 'Preserve',
@@ -103,7 +104,7 @@ function makeOption(overrides: Record<string, unknown> = {}): Record<string, unk
   };
 }
 
-function makeCompleteness(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function makeCompleteness(overrides: JsonRecord = {}): JsonRecord {
   return {
     status: 'blocked',
     required_questions: ['What must be preserved?'],
@@ -121,10 +122,11 @@ function makeCompleteness(overrides: Record<string, unknown> = {}): Record<strin
   };
 }
 
-function makeResultBody(mutate?: (row: Record<string, unknown>) => void): Record<string, unknown> {
+// Producer: canonical ResearchResult body row; mutations below corrupt it while staying JSON-typed.
+function makeResultBody(mutate?: (row: JsonRecord) => void): JsonRecord {
   const stamp = timestamp();
 
-  const body: Record<string, unknown> = {
+  const body: JsonRecord = {
     schema: 'ResearchResult/v1',
     result_id: 'fixture-research-result',
     work_item_id: 'work-item-1',
@@ -171,32 +173,36 @@ function makeResultBody(mutate?: (row: Record<string, unknown>) => void): Record
   return body;
 }
 
-function makeResult(mutate?: (row: Record<string, unknown>) => void): Record<string, unknown> {
+function makeResult(mutate?: (row: JsonRecord) => void): JsonRecord {
   const body = makeResultBody(mutate);
 
-  // SAFETY: the fixture rows are built from JSON-shaped literals by construction; the cast only satisfies the recordDigest parameter type.
-  return { ...body, digest: recordDigest(body as JsonRecord) };
+  return { ...body, digest: recordDigest(body) };
 }
 
 // recomputes the result digest over the mutated row so success-path tests reach the field under test
-function reDigest(row: Record<string, unknown>): Record<string, unknown> {
+function reDigest(row: JsonRecord): JsonRecord {
   const base = { ...row };
 
   delete base.digest;
-  // SAFETY: the fixture rows are built from JSON-shaped literals by construction; the cast only satisfies the recordDigest parameter type.
-  row.digest = recordDigest(base as JsonRecord);
+  row.digest = recordDigest(base);
 
   return row;
 }
 
-// validateResult is exported and receives the caller's JsonRecord; the harness corrupts rows and casts them in
-function runResult(row: Record<string, unknown>): void {
-  // SAFETY: the fixture rows are built from JSON-shaped literals by construction; the cast only satisfies the validateResult parameter type.
-  validateResult(row as JsonRecord);
+// validateResult is exported and receives the caller's JsonRecord; the harness corrupts canonical rows
+function runResult(row: JsonRecord): void {
+  validateResult(row);
 }
 
-function sparseFindings(): unknown[] {
-  const rows: unknown[] = [];
+// Corrupt-value factory: a deliberately non-canonical member value pinning the structuredJsonValue rejection gate.
+function corruptFunctionMember(): CanonicalJsonValue {
+  // SAFETY: the function value is the non-canonical member this suite pins; the validator rejects it via structuredJsonValue.
+  // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- deliberate non-canonical member (see SAFETY above); double assertion is the only TS-legal route past the CanonicalJsonValue union.
+  return (() => 1) as unknown as CanonicalJsonValue;
+}
+
+function sparseFindings(): CanonicalJsonValue[] {
+  const rows: CanonicalJsonValue[] = [];
 
   rows[2] = makeFinding({ finding_id: 'finding-sparse' });
 
@@ -228,7 +234,7 @@ describe('validateResult legacy golden behaviors', () => {
       });
     }
 
-    expect(capture(() => validateResearchResult({ ...makeResult(), findings: () => 1 }))).toEqual({
+    expect(capture(() => validateResearchResult({ ...makeResult(), findings: corruptFunctionMember() }))).toEqual({
       message: 'non-JSON value cannot be structured as a JSON value',
       code: '',
     });
@@ -359,7 +365,7 @@ describe('validateResult legacy golden behaviors', () => {
       capture(() =>
         runResult(
           makeResultBody((r) => {
-            const rows: unknown[] = [];
+            const rows: CanonicalJsonValue[] = [];
 
             rows[1] = makeUncertainty();
             r.uncertainties = rows;
@@ -372,7 +378,7 @@ describe('validateResult legacy golden behaviors', () => {
       capture(() =>
         runResult(
           makeResultBody((r) => {
-            const rows: unknown[] = [];
+            const rows: CanonicalJsonValue[] = [];
 
             rows[2] = makeConflict();
             r.conflicts = rows;

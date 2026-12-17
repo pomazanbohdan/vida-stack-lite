@@ -10,6 +10,7 @@ import {
   type WorkItemSelection,
 } from '../config/runtime-config.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
+import type { CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import { coordinationLedgerDigest } from '../contracts/envelopes.js';
 import type { HostStateStore } from '../host-state.js';
@@ -1252,7 +1253,8 @@ export function buildAdmittedDevelopmentPacket(
 
     requirePacket(artifact !== undefined, 'research action has no current admitted typed artifact');
     const bytes = access.readBytes(artifact.path, 'packet observed research artifact');
-    const record: unknown = JSON.parse(bytes.toString('utf8'));
+    // SAFETY: artifact bytes are JSON text by construction; validateResearchResult rechecks shape and canonical membership below.
+    const record = JSON.parse(bytes.toString('utf8')) as CanonicalJsonValue;
     const result = validateResearchResult(record);
     requirePacket(
       bytes.length <= 64 * 1024 && sha256(bytes) === artifact.sha256 && result.digest === plan.result_digest,
@@ -1308,7 +1310,8 @@ export function buildAdmittedDevelopmentPacket(
     requirePacket(artifact !== undefined, 'synthesis action has no current admitted typed artifact');
     const bytes = access.readBytes(artifact.path, 'packet observed synthesis artifact');
     requirePacket(bytes.length <= 64 * 1024 && sha256(bytes) === artifact.sha256, 'synthesis artifact bytes changed');
-    const synthesis = validateResearchSynthesis(JSON.parse(bytes.toString('utf8')));
+    // SAFETY: artifact bytes are JSON text by construction; validateResearchSynthesis rechecks shape and canonical membership below.
+    const synthesis = validateResearchSynthesis(JSON.parse(bytes.toString('utf8')) as CanonicalJsonValue);
     requirePacket(
       synthesis.bundle_id === artifact.artifact_id &&
         synthesis.digest === plan.result_digest &&

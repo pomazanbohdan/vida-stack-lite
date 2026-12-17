@@ -1,13 +1,14 @@
-/* oxlint-disable anti-slop/no-unsafe-dictionary-type, anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
+/* oxlint-disable anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
 import { describe, expect, test } from 'bun:test';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
-import { validateObservedBinding } from '../src/research-journal-contract.ts';
+import { validateObservedBinding, type JsonRecord } from '../src/research-journal-contract.ts';
 
 const HASH64 = 'a'.repeat(64);
 const UUID = '123e4567-e89b-42d3-a456-426614174000';
 
-function makeBinding(mutate?: (row: Record<string, unknown>) => void): Record<string, unknown> {
-  const row: Record<string, unknown> = {
+// Producer: canonical observed-binding row; mutations below corrupt it while staying JSON-typed.
+function makeBinding(mutate?: (row: JsonRecord) => void): JsonRecord {
+  const row: JsonRecord = {
     work_id: 'w1',
     attempt: 1,
     run_id: 'run-1',

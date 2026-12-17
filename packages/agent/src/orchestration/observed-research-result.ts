@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { structuredJsonValue } from '../contracts/canonical-json-core.js';
 import { validateAcceptanceManifestSchema as validAcceptance } from '../contracts/acceptance-manifest-schema.js';
 import { validateImplementationScope as validScope } from '../contracts/implementation-scope.js';
 import { runtimeConfigDigest, type AgentRuntimeConfig } from '../config/runtime-config.js';
@@ -225,5 +226,7 @@ export function buildObservedResearchResult(input: ObservedResearchResultInput):
     updated_at: activation.timestamp,
   };
 
-  return validateResearchResult({ ...body, digest: canonicalJsonDigest(body) });
+  // structuredJsonValue rebuilds the body as canonical JSON exactly as the validator's own shape gate does;
+  // validateResearchResult then owns the whole-record contract.
+  return validateResearchResult(structuredJsonValue({ ...body, digest: canonicalJsonDigest(body) }));
 }

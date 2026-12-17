@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { runReconcileArtifacts as executeReconcileArtifacts } from '../bin/reconcile-artifacts.ts';
 import { boundedSpawnSync, executionBudget, commandOutcomeUnknown, requireTerminalCommand } from '../bin/bun.ts';
 import { canonicalJson, canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../src/config/runtime-config.ts';
 import { sessionHandoffDatabaseRelativePath } from '../src/config/project-paths.ts';
 import { loadProjectSetContext } from '../src/config/project-context.ts';
@@ -1053,6 +1054,13 @@ function synthesis(
   });
 }
 
+// Bridge helper: the sealed fixture types some members readonly, which is not comparable to the mutable CanonicalJsonValue union.
+function asCanonicalJsonValue(value: ReturnType<typeof synthesis>): CanonicalJsonValue {
+  // SAFETY: callers pass JSON-shaped fixture records; the receiving validators recheck shape and canonical membership at the boundary.
+  // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- double assertion is the only TS-legal route past the readonly-member mismatch (see SAFETY above).
+  return value as unknown as CanonicalJsonValue;
+}
+
 function insert(
   database: Database,
   table: string,
@@ -1121,7 +1129,7 @@ function persisted(
 
   const pathToRecord = `${context.records}/synthesis-test.synthesis.json`;
 
-  if (record) validateResearchSynthesis(record);
+  if (record) validateResearchSynthesis(asCanonicalJsonValue(record));
 
   const observationSummary = record
     ? JSON.stringify(record)

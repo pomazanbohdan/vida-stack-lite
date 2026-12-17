@@ -1,8 +1,8 @@
-/* oxlint-disable anti-slop/no-unsafe-dictionary-type, anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
+/* oxlint-disable anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
 import { describe, expect, test } from 'bun:test';
 import { canonicalJsonDigest } from '../src/contracts/canonical-json-core.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
-import { validateObservedActivationUseWritePlan } from '../src/research-journal-contract.ts';
+import { validateObservedActivationUseWritePlan, type JsonRecord } from '../src/research-journal-contract.ts';
 
 const HASH64 = 'a'.repeat(64);
 const OTHER_HASH64 = 'b'.repeat(64);
@@ -10,7 +10,8 @@ const THIRD_HASH64 = 'c'.repeat(64);
 const UUID = '123e4567-e89b-42d3-a456-426614174000';
 const SECRET = 'token=abcd1234secret';
 
-function makeBinding(): Record<string, unknown> {
+// Producer: canonical observed-binding row for the write-plan fixture.
+function makeBinding(): JsonRecord {
   return {
     work_id: 'w1',
     attempt: 1,
@@ -29,7 +30,8 @@ function makeBinding(): Record<string, unknown> {
   };
 }
 
-function planBody(): Record<string, unknown> {
+// Producer: canonical observed-activation-use-write-plan body; mutations below corrupt it while staying JSON-typed.
+function planBody(): JsonRecord {
   return {
     schema: 'ObservedActivationUseWritePlan/v1',
     binding: makeBinding(),
@@ -40,7 +42,7 @@ function planBody(): Record<string, unknown> {
   };
 }
 
-function makePlan(mutate?: (row: Record<string, unknown>) => void): Record<string, unknown> {
+function makePlan(mutate?: (row: JsonRecord) => void): JsonRecord {
   const row = planBody();
 
   mutate?.(row);
@@ -68,7 +70,7 @@ function capture<T>(fn: () => T): { message: string; code: string } {
   throw new Error('expected function to throw');
 }
 
-function captureMutation(mutate: (row: Record<string, unknown>) => void): { message: string; code: string } {
+function captureMutation(mutate: (row: JsonRecord) => void): { message: string; code: string } {
   return capture(() => validateObservedActivationUseWritePlan(makePlan(mutate)));
 }
 

@@ -1,3 +1,4 @@
+import type { CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { canonicalJsonDigest, isPlainRecord as isRecord } from '../contracts/public-ingress.js';
 import {
   loadProjectSetContext,
@@ -114,8 +115,10 @@ export function isActivationEvidence(value: unknown): value is ActivationEvidenc
   if (!isRecord(value) || Object.keys(value).sort().join('|') !== 'plan|use') return false;
 
   try {
-    validateActivationUse(value.use);
-    validateObservedActivationUseWritePlan(value.plan);
+    // SAFETY: evidence members are caller-supplied arbitrary values; the validators gate shape and canonical JSON at this boundary.
+    validateActivationUse(value.use as CanonicalJsonValue);
+    // SAFETY: evidence members are caller-supplied arbitrary values; the validators gate shape and canonical JSON at this boundary.
+    validateObservedActivationUseWritePlan(value.plan as CanonicalJsonValue);
 
     return true;
   } catch {

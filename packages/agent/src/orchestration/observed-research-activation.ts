@@ -4,6 +4,7 @@ import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
+import type { CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import type { WorkIdentity } from '../host-state.js';
 import {
   applyInstructionActivationUseWriteAsync,
@@ -122,7 +123,8 @@ export async function issueObservedResearchActivation(input: {
     for (const line of lines.slice(0, -1)) {
       const before = history.slice(0, offset);
       offset += line.length + 1;
-      const entry = validateActivationUse(JSON.parse(line));
+      // SAFETY: JSON.parse output is a JSON value by construction; validateActivationUse rechecks shape and canonical membership.
+      const entry = validateActivationUse(JSON.parse(line) as CanonicalJsonValue);
 
       if (entry.use_id !== use.use_id) continue;
       const sha = (text: string) => createHash('sha256').update(text).digest('hex');
