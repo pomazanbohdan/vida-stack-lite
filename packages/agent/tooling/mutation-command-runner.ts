@@ -23,6 +23,7 @@ import {
   executeMutationCommand,
   recordedMutationCommand,
 } from './mutation-evidence.ts';
+import { isPlainRecord, structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isRecord as record } from '../src/contracts/forward-controller-values.ts';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
@@ -314,20 +315,24 @@ function safeInputPath(value: string): boolean {
   );
 }
 
-function inputDigestHasExactKeys(value: Record<string, unknown>): boolean {
+function inputDigestHasExactKeys(value: Record<string, CanonicalJsonValue>): boolean {
   const keys = Object.keys(value).sort();
 
   return keys.length === 2 && keys[0] === 'path' && keys[1] === 'sha256';
 }
 
 function inputDigest(value: unknown): value is MutationInputDigest {
+  if (!record(value)) return false;
+  // SAFETY: input digests are members of the parsed descriptor (canonical JSON), so the record
+  // gate's value is structural JSON; assert the canonical contract for the exact-keys validator.
+  const digest = value as Record<string, CanonicalJsonValue>;
+
   return (
-    record(value) &&
-    inputDigestHasExactKeys(value) &&
-    isStringValue(value.path) &&
-    safeInputPath(value.path) &&
-    isStringValue(value.sha256) &&
-    /^[0-9a-f]{64}$/u.test(value.sha256)
+    inputDigestHasExactKeys(digest) &&
+    isStringValue(digest.path) &&
+    safeInputPath(digest.path) &&
+    isStringValue(digest.sha256) &&
+    /^[0-9a-f]{64}$/u.test(digest.sha256)
   );
 }
 
@@ -343,7 +348,7 @@ function inputDigests(value: unknown): value is MutationInputDigest[] {
   return true;
 }
 
-function descriptorHasExactKeys(value: Record<string, unknown>): boolean {
+function descriptorHasExactKeys(value: Record<string, CanonicalJsonValue>): boolean {
   const expected = [
     'input_fingerprint',
     'partition',
@@ -370,8 +375,8 @@ function descriptorHasExactKeys(value: Record<string, unknown>): boolean {
 }
 
 function hasValidDescriptorSelection(
-  value: Record<string, unknown>,
-): value is Record<string, unknown> & { test_selection: Record<string, unknown> } {
+  value: Record<string, CanonicalJsonValue>,
+): value is Record<string, CanonicalJsonValue> & { test_selection: Record<string, CanonicalJsonValue> } {
   const selection = value.test_selection;
 
   if (!record(selection)) return false;
@@ -390,8 +395,8 @@ function hasValidDescriptorSelection(
 }
 
 export function descriptorHasValidSelection(
-  value: Record<string, unknown> & { test_inputs: MutationInputDigest[] },
-): value is Record<string, unknown> & {
+  value: Record<string, CanonicalJsonValue> & { test_inputs: MutationInputDigest[] },
+): value is Record<string, CanonicalJsonValue> & {
   test_inputs: MutationInputDigest[];
   test_selection: MutationDescriptorTestSelection;
 } {
@@ -428,8 +433,8 @@ export function descriptorHasValidSelection(
 }
 
 function descriptorHasValidDigests(
-  value: Record<string, unknown>,
-): value is Record<string, unknown> & { test_inputs: MutationInputDigest[] } {
+  value: Record<string, CanonicalJsonValue>,
+): value is Record<string, CanonicalJsonValue> & { test_inputs: MutationInputDigest[] } {
   return (
     inputDigests(value.test_inputs) &&
     inputDigests(value.tool_inputs) &&
@@ -451,12 +456,20 @@ function descriptorHasValidDigests(
 }
 
 function mutationInputDescriptor(value: unknown): value is MutationInputDescriptor {
+  // Parse boundary: the descriptor is a JSON.parse payload, so canonicalize its members to a
+  // structural JSON value before the shape validators inspect it.
+  const canonical = structuredJsonValue(value);
+
+  if (!isPlainRecord(canonical)) return false;
+  // SAFETY: structuredJsonValue rebuilds only JSON-representable members, and the isPlainRecord
+  // gate above excludes arrays, null and primitives, so the canonical value is a record by construction.
+  const descriptor = canonical as Record<string, CanonicalJsonValue>;
+
   return (
-    record(value) &&
-    (value.per_test_capture === undefined || value.per_test_capture === 'diagnostic-v2') &&
-    descriptorHasExactKeys(value) &&
-    descriptorHasValidDigests(value) &&
-    descriptorHasValidSelection(value)
+    (descriptor.per_test_capture === undefined || descriptor.per_test_capture === 'diagnostic-v2') &&
+    descriptorHasExactKeys(descriptor) &&
+    descriptorHasValidDigests(descriptor) &&
+    descriptorHasValidSelection(descriptor)
   );
 }
 
@@ -756,7 +769,7 @@ async function persistReceipt(
   receiptPath: string,
   junitPath: string,
   logs: Pick<RunnerLogs, 'stdout' | 'stderr' | 'bodyEvents'>,
-  receiptData: Record<string, unknown>,
+  receiptData: Record<string, CanonicalJsonValue>,
 ): Promise<void> {
   const junit = await junitDigest(junitPath);
   const bodyEvents = await junitDigest(logs.bodyEvents, true);
@@ -779,12 +792,17 @@ async function persistReceipt(
   await durableCreateMutationEvidence(receiptPath, `${JSON.stringify(receipt)}\n`);
 }
 
-function capturedStream(receipt: Record<string, unknown>, stream: 'stdout' | 'stderr'): Record<string, unknown> | null {
+function capturedStream(
+  receipt: Record<string, CanonicalJsonValue>,
+  stream: 'stdout' | 'stderr',
+): Record<string, CanonicalJsonValue> | null {
   const output = receipt.output_capture;
 
   if (!record(output) || !record(output[stream])) return null;
 
-  return output[stream];
+  // SAFETY: the receipt is canonical JSON, so output_capture[stream] is a structural JSON record;
+  // the record gate above proves it is a plain object.
+  return output[stream] as Record<string, CanonicalJsonValue>;
 }
 
 function setRunnerExitCode(processResult: Pick<MutationProcessResult, 'exitCode' | 'spawnError'>): void {

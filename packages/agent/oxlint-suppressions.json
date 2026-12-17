@@ -2603,9 +2603,6 @@
   "tooling/mutation-command-runner.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 2
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 12
     }
   },
   "tooling/mutation-evidence.ts": {
