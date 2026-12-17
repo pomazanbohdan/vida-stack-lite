@@ -740,9 +740,6 @@
   "src/orchestration/historical-corrective-rebind.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 4
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 9
     }
   },
   "src/orchestration/initial-source-envelope-schema.ts": {

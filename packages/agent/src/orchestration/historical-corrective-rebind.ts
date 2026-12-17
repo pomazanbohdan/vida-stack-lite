@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { parse as parseYaml } from 'yaml';
+import type { CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
 import { validateWorkState } from '../contracts/work-state-schema.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
@@ -92,7 +93,7 @@ function requireSuccessor(condition: boolean, cause: string): asserts condition 
   if (!condition) historicalCorrectiveSuccessorDeny(cause);
 }
 
-function exactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+function exactKeys(value: unknown, keys: readonly string[]): value is Record<string, CanonicalJsonValue> {
   return isPlainRecord(value) && JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort());
 }
 
@@ -214,7 +215,7 @@ export function validateHistoricalCorrectiveSuccessorRequest(value: unknown): Hi
     ]),
     'request fields are invalid',
   );
-  const request: Record<string, unknown> = value;
+  const request: Record<string, CanonicalJsonValue> = value;
 
   const proof =
     isPlainRecord(request.sourceTransition) && request.sourceTransition.status === 'closed_config_rebind_proven'
@@ -250,7 +251,7 @@ function readRetainedJson(input: {
   readonly expectedSha256: string;
   readonly hashCause: string;
   readonly contentCause: string;
-}): Record<string, unknown> {
+}): Record<string, CanonicalJsonValue> {
   const bytes = readRetainedBytes(input.root, input.path, input.hashCause);
   requireTransition(createHash('sha256').update(bytes).digest('hex') === input.expectedSha256, input.hashCause);
   let value: unknown;
@@ -263,14 +264,17 @@ function readRetainedJson(input: {
 
   requireTransition(isPlainRecord(value), input.contentCause);
 
-  return value;
+  // SAFETY: the bytes passed the SHA-256 check and JSON.parse, and the isPlainRecord gate above proved
+  // record-ness; every parsed member is a structural canonical JSON value (canonical-json-core domain),
+  // so assert canonical membership once here for the retained-record readers.
+  return value as Record<string, CanonicalJsonValue>;
 }
 
 function parseOperationPlan(
-  record: Record<string, unknown>,
+  record: Record<string, CanonicalJsonValue>,
   schemas: readonly string[],
   contentCause: string,
-): Record<string, unknown> {
+): Record<string, CanonicalJsonValue> {
   // Owner digest rule (runtime-config-rebind.ts operationDigest/frozenPlan):
   // Source-delivery operations digest {schema, plan}; plain config-rebind
   // operations digest the plan alone. Mirrored here so a genuine retained
@@ -279,6 +283,8 @@ function parseOperationPlan(
     record.schema === 'SourceDeliveryConfigRebindOperation/v1'
       ? canonicalJsonDigest({ schema: record.schema, plan: record.plan })
       : canonicalJsonDigest(record.plan);
+
+  const plan: unknown = record.plan;
 
   requireTransition(
     isStringValue(record.schema) &&
@@ -290,12 +296,15 @@ function parseOperationPlan(
       record.maintenance_released === true &&
       isStringValue(record.plan_digest) &&
       digestPattern.test(record.plan_digest) &&
-      isPlainRecord(record.plan) &&
+      isPlainRecord(plan) &&
       record.plan_digest === expectedPlanDigest,
     contentCause,
   );
 
-  return record.plan;
+  // SAFETY: record passed readRetainedJson's hash-checked JSON.parse canonical gate; the isPlainRecord
+  // gate above proved record-ness, so every plan member is a structural canonical JSON value
+  // (canonical-json-core domain).
+  return plan as Record<string, CanonicalJsonValue>;
 }
 
 /**
@@ -303,7 +312,7 @@ function parseOperationPlan(
  * A1 owner (`runtime-config-rebind.ts` fenceBinding): the Host retained
  * released fence must carry exactly this binding in both proof branches.
  */
-function fenceBinding(plan: Record<string, unknown>, planDigest: string) {
+function fenceBinding(plan: Record<string, CanonicalJsonValue>, planDigest: string) {
   return {
     schema: 'MaintenanceFenceBinding/v1',
     project_ids: plan.project_ids,
@@ -320,7 +329,7 @@ function requireTransitionDigest(value: unknown): value is string {
   return isStringValue(value) && digestPattern.test(value);
 }
 
-function planInitializationSchemaDigest(plan: Record<string, unknown>): string {
+function planInitializationSchemaDigest(plan: Record<string, CanonicalJsonValue>): string {
   const digest: unknown = plan.initialization_schema_digest;
 
   if (!requireTransitionDigest(digest))
@@ -330,7 +339,7 @@ function planInitializationSchemaDigest(plan: Record<string, unknown>): string {
 }
 
 function checkOperationPlan(input: {
-  readonly plan: Record<string, unknown>;
+  readonly plan: Record<string, CanonicalJsonValue>;
   readonly operationId: string;
   readonly baselineConfigDigest: string;
   readonly targetConfigDigest: string;
@@ -363,7 +372,7 @@ function checkOperationPlan(input: {
 }
 
 function checkInitializationReceipt(input: {
-  readonly receipt: Record<string, unknown>;
+  readonly receipt: Record<string, CanonicalJsonValue>;
   readonly targetConfigDigest: string;
   readonly workspaceId: string;
   readonly identity: WorkIdentity;
