@@ -622,9 +622,6 @@
     },
     "anti-slop/no-unknown-returns": {
       "count": 4
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 14
     }
   },
   "src/governance/operation-policy.ts": {
@@ -636,11 +633,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 8
-    }
-  },
-  "src/governance/policy-workflow.ts": {
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 14
     }
   },
   "src/governance/workflow-approval-consumption-contract.ts": {

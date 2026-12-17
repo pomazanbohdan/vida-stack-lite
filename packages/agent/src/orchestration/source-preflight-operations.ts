@@ -2,6 +2,7 @@ import { coordinationLedgerDigest } from '../contracts/envelopes.js';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { validateAcceptanceManifestSchema } from '../contracts/acceptance-manifest-schema.js';
+import { structuredJsonValue } from '../contracts/canonical-json-core.js';
 import { validateImplementationScope } from '../contracts/implementation-scope.js';
 import { validateProjectContext } from '../config/project-context.js';
 import { loadRuntimeConfig, runtimeConfigDigest, type WorkItemSelection } from '../config/runtime-config.js';
@@ -1036,7 +1037,7 @@ function currentReadEvidence(context: SourcePolicyCommonInput, operationBinding:
 
   return {
     schema: 'SourceWritePreflightEvidence/v1',
-    operation_binding: operationBinding,
+    operation_binding: structuredJsonValue(operationBinding),
     host_work_revision: snapshot.workVersion?.revision ?? null,
     host_work_digest: snapshot.workVersion?.digest ?? null,
     host_ledger_revision: snapshot.ledgerVersion?.revision ?? null,

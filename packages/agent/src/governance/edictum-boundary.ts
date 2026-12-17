@@ -78,8 +78,17 @@ function parseJsonValue(raw: string): CanonicalJsonValue {
   return structuredJsonValue(parsed);
 }
 
-function plainRecordOrEmpty(value: unknown): Record<string, unknown> {
-  return isPlainRecord(value) ? value : {};
+/** Canonicalize a plain record at the governance parse boundary; non-record inputs yield an empty record. */
+function plainRecordOrEmpty(value: unknown): Record<string, CanonicalJsonValue> {
+  if (!isPlainRecord(value)) return {};
+
+  const canonical = structuredJsonValue(value);
+
+  if (!isPlainRecord(canonical)) throw new Error('governance canonical record is invalid');
+
+  // SAFETY: structuredJsonValue rebuilds only JSON-representable members, and the guard above
+  // excludes arrays and null, so the canonical value is a record by construction.
+  return canonical as Record<string, CanonicalJsonValue>;
 }
 
 const reservationTerminalStatusSet = new Set<string>(['commit_unknown', 'applied', 'aborted']);
@@ -88,7 +97,7 @@ function hasDescriptorValue(descriptor: PropertyDescriptor | undefined): descrip
   return descriptor !== undefined && 'value' in descriptor;
 }
 
-function hasExactOwnKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
+function hasExactOwnKeys(value: Record<string, CanonicalJsonValue>, expected: readonly string[]): boolean {
   const actual = Object.keys(value).sort();
   const required = [...expected].sort();
 
@@ -208,14 +217,14 @@ export interface ConfiguredEdictumWorkflow {
   readonly definition: WorkflowDefinition;
   readonly runtime: PolicyWorkflowRuntime;
   readonly session: PolicySession;
-  readonly evaluate: (tool: string, args?: Record<string, unknown>) => Promise<WorkflowEvaluation>;
+  readonly evaluate: (tool: string, args?: Record<string, CanonicalJsonValue>) => Promise<WorkflowEvaluation>;
   readonly approve: (receipt: unknown) => Promise<void>;
   readonly recordResult: (
     stageId: string,
     tool: string,
-    args?: Record<string, unknown>,
-    mcpResult?: Record<string, unknown>,
-  ) => Promise<readonly Record<string, unknown>[]>;
+    args?: Record<string, CanonicalJsonValue>,
+    mcpResult?: Record<string, CanonicalJsonValue>,
+  ) => Promise<readonly Record<string, CanonicalJsonValue>[]>;
   /**
    * Verifies the configured evidence contract. Terminal result recording calls
    * this automatically; it is exposed for an explicit acceptance boundary.
@@ -352,7 +361,7 @@ export function createConfiguredEdictumWorkflow(
     project: string;
   } | null = null;
 
-  const bindOperation = (tool: string, args: Record<string, unknown>): void => {
+  const bindOperation = (tool: string, args: Record<string, CanonicalJsonValue>): void => {
     deferPick(
       tool === 'runtime.write',
       () => {
@@ -400,7 +409,8 @@ export function createConfiguredEdictumWorkflow(
   };
 
   const snapshotApproval = (input: unknown): EdictumWorkflowApprovalReceipt => {
-    const record = plainRecordOrEmpty(input);
+    // Receipt shape checks run on the raw object: accessors and symbol keys must survive to their guards.
+    const record = isPlainRecord(input) ? input : {};
     const keys = Reflect.ownKeys(record);
     requireCondition(
       all(isPlainRecord(input), Object.getPrototypeOf(record) === Object.prototype),
@@ -423,10 +433,10 @@ export function createConfiguredEdictumWorkflow(
       ),
       'Edictum workflow approval receipt fields are invalid',
     );
-    const snapshot: Record<string, unknown> = {};
+    const snapshot: Record<string, CanonicalJsonValue> = {};
     names.forEach((key, index) => {
       const descriptorValue: unknown = descriptors[index]?.value;
-      snapshot[key] = descriptorValue;
+      snapshot[key] = structuredJsonValue(descriptorValue);
     });
     requireCondition(
       WORKFLOW_APPROVAL_KEYS.every((key) => isStringValue(snapshot[key])),
@@ -542,7 +552,7 @@ export function createConfiguredEdictumWorkflow(
     return result;
   };
 
-  const envelope = (tool: string, args: Record<string, unknown>): ToolCall =>
+  const envelope = (tool: string, args: Record<string, CanonicalJsonValue>): ToolCall =>
     Object.freeze({ toolName: tool, args: plainRecordOrEmpty(JSON.parse(canonicalJson(args))) });
 
   return Object.freeze({
@@ -551,7 +561,7 @@ export function createConfiguredEdictumWorkflow(
     definition,
     runtime,
     session,
-    evaluate: (tool: string, args: Record<string, unknown> = {}) => {
+    evaluate: (tool: string, args: Record<string, CanonicalJsonValue> = {}) => {
       assertRuntimeConfigCurrent();
       bindOperation(tool, args);
       const call = envelope(tool, args);
@@ -601,8 +611,8 @@ export function createConfiguredEdictumWorkflow(
     recordResult: (
       stageId: string,
       tool: string,
-      args: Record<string, unknown> = {},
-      mcpResult?: Record<string, unknown>,
+      args: Record<string, CanonicalJsonValue> = {},
+      mcpResult?: Record<string, CanonicalJsonValue>,
     ) => {
       assertRuntimeConfigCurrent();
       bindOperation(tool, args);
@@ -619,7 +629,7 @@ export function createConfiguredEdictumWorkflow(
 
       const normalized = deferPick(
         all(isPlainRecord(mcpResult), isBooleanValue(resultRecord.accepted)),
-        () => ({ ...resultRecord, accepted: String(resultRecord.accepted) }),
+        () => ({ ...resultRecord, accepted: resultRecord.accepted === true ? 'true' : 'false' }),
         () => mcpResult,
       );
 
@@ -2079,7 +2089,7 @@ export async function evaluateGovernance(
 }
 
 interface GovernedWritePreparation {
-  readonly args: Record<string, unknown>;
+  readonly args: Record<string, CanonicalJsonValue>;
   readonly request: GovernedWriteRequest;
   readonly ingressToken: string;
   readonly reservation: OperationReservation;
@@ -2209,7 +2219,7 @@ async function prepareGovernedWrite(
       phase = 'reservation';
 
       const prepared = ok<GovernedWritePreparation, GovernanceDenied>({
-        args: { ...parsed, ingress_token: ingressToken },
+        args: plainRecordOrEmpty({ ...parsed, ingress_token: ingressToken }),
         request: parsed,
         ingressToken,
         reservation: reservation!,
@@ -2249,7 +2259,7 @@ async function prepareGovernedWrite(
 
 async function executeGovernedWrite(
   bindings: GovernanceBindings | undefined,
-  args: Record<string, unknown>,
+  args: Record<string, CanonicalJsonValue>,
   request: GovernedWriteRequest,
   guard: OperationPolicyGuard,
   commitStarted: { value: boolean },

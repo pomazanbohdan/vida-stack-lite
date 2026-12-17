@@ -2,7 +2,9 @@ import { Mastra } from '@mastra/core/mastra';
 import { InMemoryStore } from '@mastra/core/storage';
 import { createStep, createWorkflow } from '@mastra/core/workflows';
 import z from 'zod';
-import { canonicalJson, freezeJsonValue } from '../contracts/public-ingress.js';
+import { canonicalJson, freezeJsonValue, isPlainRecord } from '../contracts/public-ingress.js';
+import { structuredJsonValue } from '../contracts/canonical-json-core.js';
+import type { CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import type { PolicySession } from './operation-policy.js';
 
 export interface WorkflowGate {
@@ -30,16 +32,23 @@ export interface WorkflowDefinition {
 
 export interface ToolCall {
   readonly toolName: string;
-  readonly args: Record<string, unknown>;
+  readonly args: Record<string, CanonicalJsonValue>;
 }
 
 export interface WorkflowEvaluation {
   readonly action: 'allow' | 'block' | 'pending_approval';
   readonly reason: string;
   readonly stageId: string;
-  readonly records: readonly Record<string, unknown>[];
-  readonly audit: Readonly<Record<string, unknown>> | null;
-  readonly events: readonly Record<string, unknown>[];
+  readonly records: readonly Record<string, CanonicalJsonValue>[];
+  readonly audit: Readonly<Record<string, CanonicalJsonValue>> | null;
+  readonly events: readonly Record<string, CanonicalJsonValue>[];
+}
+
+/** Retained stage-transition events; mapped into evaluation events at the read boundary. */
+interface WorkflowStateEvent {
+  readonly action: 'workflow_stage_advanced' | 'workflow_completed';
+  readonly stageId: string;
+  readonly toStageId?: string;
 }
 
 interface WorkflowGateEvaluation {
@@ -48,6 +57,18 @@ interface WorkflowGateEvaluation {
 }
 
 const actionSchema = z.object({ tool: z.string(), summary: z.string(), timestamp: z.string() });
+
+/** Structural JSON validation at the command boundary; values parse as canonical JSON contracts. */
+const canonicalJsonSchema: z.ZodType<CanonicalJsonValue> = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.array(canonicalJsonSchema),
+    z.record(z.string(), canonicalJsonSchema),
+  ]),
+);
 
 const stateSchema = z
   .object({
@@ -76,7 +97,7 @@ type PolicyState = z.infer<typeof stateSchema>;
 
 export type WorkflowState = Readonly<Omit<PolicyState, 'recordedStages'>>;
 
-const callSchema = z.object({ toolName: z.string().min(1), args: z.record(z.string(), z.unknown()) });
+const callSchema = z.object({ toolName: z.string().min(1), args: z.record(z.string(), canonicalJsonSchema) });
 
 const commandSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('evaluate'), call: callSchema }).strict(),
@@ -86,7 +107,7 @@ const commandSchema = z.discriminatedUnion('kind', [
       kind: z.literal('result'),
       stageId: z.string(),
       call: callSchema,
-      result: z.record(z.string(), z.unknown()).optional(),
+      result: z.record(z.string(), canonicalJsonSchema).optional(),
     })
     .strict(),
   z.object({ kind: z.literal('seek'), stageId: z.string(), state: stateSchema.optional() }).strict(),
@@ -150,7 +171,7 @@ function copyCommand<T>(value: T): T {
   return structuredClone(value);
 }
 
-function copyRecord(value: Record<string, unknown>): Record<string, unknown> {
+function copyRecord(value: Record<string, CanonicalJsonValue>): Record<string, CanonicalJsonValue> {
   return structuredClone(value);
 }
 
@@ -169,7 +190,7 @@ function initialState(sessionId: string, definition: WorkflowDefinition): Policy
   };
 }
 
-function workflowSnapshot(definition: WorkflowDefinition, state: PolicyState) {
+function workflowSnapshot(definition: WorkflowDefinition, state: PolicyState): Record<string, CanonicalJsonValue> {
   const result = {
     name: definition.metadata.name,
     version: definition.metadata.version,
@@ -181,7 +202,13 @@ function workflowSnapshot(definition: WorkflowDefinition, state: PolicyState) {
 
   if (state.lastBlockedAction) Object.assign(result, { lastBlockedAction: { ...state.lastBlockedAction } });
 
-  return result;
+  const canonical = structuredJsonValue(result);
+
+  if (!isPlainRecord(canonical)) throw new Error('workflow payload is not a canonical object');
+
+  // SAFETY: structuredJsonValue rebuilds only JSON-representable members, and the guard above
+  // excludes arrays and null, so the canonical value is a record by construction.
+  return canonical as Record<string, CanonicalJsonValue>;
 }
 
 function acceptedResult(stage: WorkflowStage, state: WorkflowState): boolean {
@@ -233,7 +260,7 @@ export class PolicyWorkflowRuntime {
   #started = false;
   #failed = false;
   #evaluation: WorkflowEvaluation | undefined;
-  #events: Record<string, unknown>[] = [];
+  #events: WorkflowStateEvent[] = [];
 
   constructor(definition: WorkflowDefinition, sessionId: string) {
     if (definition.stages.length === 0) throw new Error('governance workflow needs a stage');
@@ -410,13 +437,11 @@ export class PolicyWorkflowRuntime {
     const nextStage = this.definition.stages[index + 1]?.id ?? '';
     state.activeStage = nextStage;
 
-    const event = {
-      action: nextStage ? 'workflow_stage_advanced' : 'workflow_completed',
-      stageId: stage.id,
-    };
-
-    if (nextStage) Object.assign(event, { toStageId: nextStage });
-    this.#events.push(event);
+    this.#events.push(
+      nextStage
+        ? { action: 'workflow_stage_advanced', stageId: stage.id, toStageId: nextStage }
+        : { action: 'workflow_completed', stageId: stage.id },
+    );
   }
   #setEvaluation(
     state: PolicyState,
@@ -424,7 +449,7 @@ export class PolicyWorkflowRuntime {
     action: WorkflowEvaluation['action'],
     reason: string,
     stageId: string,
-    records: Record<string, unknown>[],
+    records: Record<string, CanonicalJsonValue>[],
   ): void {
     state.blockedReason = action === 'block' ? reason : null;
     state.pendingApproval =
@@ -474,10 +499,15 @@ export class PolicyWorkflowRuntime {
       },
     };
   }
-  #resultEvents(): Record<string, unknown>[] {
+  #resultEvents(): Record<string, CanonicalJsonValue>[] {
     const snapshot = workflowSnapshot(this.definition, this.#snapshot);
 
-    return this.#events.map(({ action, ...details }) => ({ action, workflow: { ...snapshot, ...details } }));
+    return this.#events.map((event) => {
+      const { action, stageId, toStageId } = event;
+      const details = toStageId === undefined ? { stageId } : { stageId, toStageId };
+
+      return { action, workflow: { ...snapshot, ...details } };
+    });
   }
   evaluate(session: PolicySession, call: ToolCall): Promise<WorkflowEvaluation> {
     const input = copyCommand({ kind: 'evaluate' as const, call });
@@ -514,8 +544,8 @@ export class PolicyWorkflowRuntime {
     session: PolicySession,
     stageId: string,
     call: ToolCall,
-    result?: Record<string, unknown>,
-  ): Promise<readonly Record<string, unknown>[]> {
+    result?: Record<string, CanonicalJsonValue>,
+  ): Promise<readonly Record<string, CanonicalJsonValue>[]> {
     const stage = this.#stage(stageId);
 
     if (!stage.tools.includes(call.toolName)) throw new Error('workflow result tool is not configured for stage');
@@ -530,13 +560,17 @@ export class PolicyWorkflowRuntime {
       return this.#resultEvents();
     });
   }
-  reset(session: PolicySession, stageId: string): Promise<readonly Record<string, unknown>[]> {
+  reset(session: PolicySession, stageId: string): Promise<readonly Record<string, CanonicalJsonValue>[]> {
     return this.#seek(session, stageId, true);
   }
-  setStage(session: PolicySession, stageId: string): Promise<readonly Record<string, unknown>[]> {
+  setStage(session: PolicySession, stageId: string): Promise<readonly Record<string, CanonicalJsonValue>[]> {
     return this.#seek(session, stageId, false);
   }
-  #seek(session: PolicySession, stageId: string, clear: boolean): Promise<readonly Record<string, unknown>[]> {
+  #seek(
+    session: PolicySession,
+    stageId: string,
+    clear: boolean,
+  ): Promise<readonly Record<string, CanonicalJsonValue>[]> {
     const stage = this.#stage(stageId);
 
     return this.#serialized(session, async () => {
