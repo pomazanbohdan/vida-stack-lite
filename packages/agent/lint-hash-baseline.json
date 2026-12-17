@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-17 errors=2408",
+  "generatedFrom": "oxlint json 2026-12-17 errors=2386",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -726,7 +726,7 @@
       "count": 1
     },
     "src/research-journal-contract.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 36
+      "count": 14
     },
     "src/runtime-initialization.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 1

@@ -161,7 +161,7 @@ function sensitiveMaterial(value: string): boolean {
   );
 }
 
-export function text(value: unknown, name: string, maximum = 4096): string {
+export function text(value: CanonicalJsonValue | undefined, name: string, maximum = 4096): string {
   if (!isStringValue(value) || !value.trim() || value.length > maximum || /[\r\n]/.test(value)) fail(name + ' invalid');
 
   if (sensitiveMaterial(value)) fail(name + ' contains sensitive material', 'GAP-RESEARCH-DECISION-PRIVACY-001');
@@ -169,24 +169,24 @@ export function text(value: unknown, name: string, maximum = 4096): string {
   return value;
 }
 
-export function optionalSchema(value: unknown, name: string): void {
+export function optionalSchema(value: CanonicalJsonValue | undefined, name: string): void {
   if (value !== undefined && value !== JSON_SCHEMA_URI)
     fail(name + ' metadata is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
 }
 
-export function id(value: unknown, name = 'id', pattern = RESULT_ID): string {
+export function id(value: CanonicalJsonValue | undefined, name = 'id', pattern = RESULT_ID): string {
   if (!isStringValue(value) || !pattern.test(value)) fail(name + ' invalid');
 
   return value;
 }
 
-export function hash(value: unknown, name = 'digest'): string {
+export function hash(value: CanonicalJsonValue | undefined, name = 'digest'): string {
   if (!isStringValue(value) || !DIGEST.test(value)) fail(name + ' invalid');
 
   return value;
 }
 
-export function date(value: unknown, name: string): string {
+export function date(value: CanonicalJsonValue | undefined, name: string): string {
   const result = text(value, name, 64);
   const timestamp = rfc3339TimestampMilliseconds(result);
 
@@ -198,7 +198,7 @@ export function date(value: unknown, name: string): string {
 }
 
 export function strings(
-  value: unknown,
+  value: CanonicalJsonValue | undefined,
   name: string,
   maximum = 128,
   minimum = 0,
@@ -228,7 +228,7 @@ export function strings(
 }
 
 export function enumValue<T extends string>(
-  value: unknown,
+  value: CanonicalJsonValue | undefined,
   allowed: readonly T[],
   name: string,
   errorCode = 'GAP-RESEARCH-DECISION-001',
@@ -240,14 +240,14 @@ export function enumValue<T extends string>(
   return matched;
 }
 
-export function exactKeys(value: unknown, allowed: ReadonlySet<string>, name: string): void {
+export function exactKeys(value: CanonicalJsonValue | undefined, allowed: ReadonlySet<string>, name: string): void {
   const record = asRecord(value, name);
 
   if (Object.keys(record).some((key) => !allowed.has(key)))
     fail(name + ' contains unsupported fields', 'GAP-RESEARCH-DECISION-SCHEMA-001');
 }
 
-export function safePointer(value: unknown, name = 'pointer'): string {
+export function safePointer(value: CanonicalJsonValue | undefined, name = 'pointer'): string {
   const result = text(value, name, 512);
   const segments = result.split('/');
 
@@ -266,7 +266,7 @@ export function safePointer(value: unknown, name = 'pointer'): string {
   return result;
 }
 
-export function safeActor(value: unknown, name = 'actor'): string {
+export function safeActor(value: CanonicalJsonValue | undefined, name = 'actor'): string {
   const result = text(value, name, 256);
 
   if (/(?:password|secret|token|apikey|authorization|bearer)\s*[:=]/i.test(result))
@@ -1358,11 +1358,11 @@ export function sha256(value: string | Uint8Array): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
-export function optionalText(value: unknown, name: string, maximum = 4096): string | null {
+export function optionalText(value: CanonicalJsonValue | undefined, name: string, maximum = 4096): string | null {
   return value === null || value === undefined ? null : text(value, name, maximum);
 }
 
-export function denseArray(value: unknown, name: string): void {
+export function denseArray(value: CanonicalJsonValue | undefined, name: string): void {
   if (
     Array.isArray(value) &&
     Array.from({ length: value.length }, (_, index) => index).some((index) => !Object.hasOwn(value, index))
@@ -1380,7 +1380,7 @@ function rejectUnprovenEvidenceClass(value: string, name: string): void {
     fail(name + ' requires an attributable canonical receipt', 'GAP-RESEARCH-EVIDENCE-PROVENANCE-001');
 }
 
-export function safeSegment(value: unknown, name: string): string {
+export function safeSegment(value: CanonicalJsonValue | undefined, name: string): string {
   const result = text(value, name, 256);
 
   const unsafe =
@@ -1481,7 +1481,7 @@ export function withLock<T>(root: string, relative: string, callback: () => T): 
 }
 
 export function optionIds(
-  value: unknown,
+  value: CanonicalJsonValue | undefined,
   name: string,
   decision: boolean,
   evidenceIds?: ReadonlySet<string>,
@@ -1555,7 +1555,7 @@ function failSourceTextField(name: string, secret: boolean): never {
   fail(name + ' invalid');
 }
 
-function validateSources(value: unknown): Set<string> {
+function validateSources(value: CanonicalJsonValue | undefined): Set<string> {
   if (!Array.isArray(value) || value.length < 1 || value.length > 64) fail('source_refs invalid');
   denseArray(value, 'source_refs');
   const ids = new Set<string>();
@@ -1901,7 +1901,7 @@ const externalValidationSchema = z.strictObject({
   live_check: z.union([z.null(), z.boolean()]),
 });
 
-function parseExternalValidation(external: unknown) {
+function parseExternalValidation(external: CanonicalJsonValue | undefined) {
   const value = asRecord(external, 'external_validation');
   exactKeys(value, EXTERNAL_KEYS, 'external_validation');
 
@@ -2065,7 +2065,7 @@ function validateExternalEvidence(
   assertExternalLiveCheck(value, status, activationTrigger);
 }
 
-function validateExternal(record: JsonRecord, external: unknown): ExternalValidation {
+function validateExternal(record: JsonRecord, external: CanonicalJsonValue | undefined): ExternalValidation {
   const { value, status, externalValidation } = parseExternalValidation(external);
   validateExternalEvidence(value, status, externalValidationContext(record));
 
@@ -2605,8 +2605,8 @@ const recommendationSchema = z.strictObject({
 });
 
 function validateRecommendation(
-  options: unknown,
-  recommendation: unknown,
+  options: CanonicalJsonValue | undefined,
+  recommendation: CanonicalJsonValue | undefined,
   decision: boolean,
   evidenceIds?: ReadonlySet<string>,
 ): void {
@@ -2848,7 +2848,7 @@ const instructionEntrySchema = z.strictObject({
   content: z.unknown(),
 });
 
-function validateInstructionEntry(value: unknown): ResearchDecisionInstruction {
+function validateInstructionEntry(value: CanonicalJsonValue): ResearchDecisionInstruction {
   const item = asRecord(value, 'instruction');
 
   const allowed = new Set([
@@ -3135,7 +3135,7 @@ function activationTriggers(input: ActivationContextInput): readonly string[] {
   if (input.triggers !== undefined) {
     if (!Array.isArray(input.triggers)) fail('activation triggers invalid', 'GAP-INSTRUCTION-CONTEXT-001');
     denseArray(input.triggers, 'activation triggers');
-    explicit = input.triggers.map((trigger, index) =>
+    explicit = input.triggers.map((trigger: CanonicalJsonValue, index) =>
       enumValue(trigger, [...KNOWN_TRIGGERS], 'activation trigger ' + index, 'GAP-INSTRUCTION-CONTEXT-001'),
     );
   }
@@ -3221,8 +3221,9 @@ export function contextValue(input: ActivationContextInput): ActivationContext {
   const requiredInstructionIds =
     input.required_instruction_ids === undefined
       ? []
-      : strings(input.required_instruction_ids, 'required_instruction_ids', 64, 0, 128).map((item) =>
-          id(item, 'required instruction_id'),
+      : // SAFETY: activation-context members are caller-supplied arbitrary values validated by strings() at this boundary; the undefined guard excludes missing keys.
+        strings(input.required_instruction_ids as CanonicalJsonValue, 'required_instruction_ids', 64, 0, 128).map(
+          (item) => id(item, 'required instruction_id'),
         );
 
   const value = {
@@ -3250,7 +3251,7 @@ export function contextValue(input: ActivationContextInput): ActivationContext {
   return value;
 }
 
-function parseActivationContext(input: unknown, maximum: number): ActivationContext {
+function parseActivationContext(input: ActivationContextInput, maximum: number): ActivationContext {
   if (!isPlainRecord(input)) fail('instruction activation context required', 'GAP-INSTRUCTION-CONTEXT-001');
 
   const allowed = new Set([
@@ -3496,7 +3497,7 @@ function cacheWrite(
 }
 
 export function resolveInstructionActivation(
-  input: unknown,
+  input: ActivationContextInput,
   options: ResearchDecisionRecordOptions = {},
 ): InstructionActivationResolution {
   const root = requiredResearchRoot(options);
