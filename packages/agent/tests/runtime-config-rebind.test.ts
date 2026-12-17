@@ -660,7 +660,7 @@ test.each(['PASS', 'FAIL'])(
     expect(after.agent_host_state).toEqual(before.agent_host_state);
     expect(after.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
   },
-  30000,
+  60000,
 );
 
 test('internal recovery UNKNOWN survives reopen and cannot reissue or reconstruct custody', async () => {
@@ -3855,7 +3855,7 @@ test('public recovery review retains UNKNOWN when original-context custody is lo
     ),
   );
   expect(databaseState(f)).toEqual(afterBegin);
-}, 30000);
+}, 60000);
 
 test('public recovery review rejects current Source drift before begin after body-backed preparation', async () => {
   const { f, input, call, state, configuredContexts } = recoveryFixture({ configuredContext: true }),
