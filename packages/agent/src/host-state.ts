@@ -17596,36 +17596,17 @@ export class HostStateStore {
         allowWriterCorrection: writerCapture !== null,
       });
 
-      const next = this.projectLifecycleTransition(
-          middle,
-          writerCapture ? middle.lifecycle.phase : 'EXECUTE',
-          'Issue only the Host-authorized corrective configured stages; preserve original terminal evidence.',
-        ),
-        nextLedger = { ...middleLedger, revision: middleLedger.revision + 1 };
-
-      this.#validateProgress(
-        {
-          ...host,
-          work: middle,
-          ledger: middleLedger,
-          workVersion: version(middle),
-          ledgerVersion: version(middleLedger, 'ledger'),
-        },
-        next,
-        nextLedger,
-        undefined,
-        [],
-        undefined,
-        { allowWriterCorrection: writerCapture !== null },
-      );
-      // Projected-progress validation passed; only now may artifacts be written,
+      // Middle-state validation passed; only now may artifacts be written,
       // so a denied authorization leaves generation files absent or unchanged.
-      // A persistence denial (conflicting bytes appearing after the describe
-      // checks) restores this invocation's own files, preserving foreign
-      // bytes. Once all three projected artifacts are persisted, a later
-      // DB/journal failure retains them byte-identical as the proposed-retry
-      // basis (exact-retry reuse), with no DB refs recorded.
-
+      // The projected transition below increments the correction count, and
+      // the corrective writer-grant guard reads the authorization artifact
+      // from disk on that count change, so the generation set must be
+      // persisted before that validation runs. A persistence denial
+      // (conflicting bytes appearing after the describe checks) restores this
+      // invocation's own files, preserving foreign bytes. Once all three
+      // projected artifacts are persisted, a later DB/journal failure retains
+      // them byte-identical as the proposed-retry basis (exact-retry reuse),
+      // with no DB refs recorded.
       try {
         persist(authorityFile);
         persist(recoveryFile);
@@ -17633,6 +17614,37 @@ export class HostStateStore {
       } catch (error) {
         // A clean restore rethrows the original denial. An incomplete restore
         // throws its own chained error naming the unresolved paths instead.
+        restoreWrittenArtifacts(error);
+        throw error;
+      }
+
+      const next = this.projectLifecycleTransition(
+          middle,
+          writerCapture ? middle.lifecycle.phase : 'EXECUTE',
+          'Issue only the Host-authorized corrective configured stages; preserve original terminal evidence.',
+        ),
+        nextLedger = { ...middleLedger, revision: middleLedger.revision + 1 };
+
+      try {
+        this.#validateProgress(
+          {
+            ...host,
+            work: middle,
+            ledger: middleLedger,
+            workVersion: version(middle),
+            ledgerVersion: version(middleLedger, 'ledger'),
+          },
+          next,
+          nextLedger,
+          undefined,
+          [],
+          undefined,
+          { allowWriterCorrection: writerCapture !== null },
+        );
+      } catch (error) {
+        // The projected transition denied: remove this invocation's own
+        // generation files so the denial leaves them absent, exactly as a
+        // persistence denial does above.
         restoreWrittenArtifacts(error);
         throw error;
       }
