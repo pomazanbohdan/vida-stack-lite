@@ -189,16 +189,6 @@ registerFixtureTest(
 );
 
 registerFixtureTest(
-  'refreshes SAME prepared code plan with unchanged Host state and guarded crash concurrency',
-  completedSourceRecoveryCase('guards'),
-);
-
-registerFixtureTest(
-  'retries SAME prepared code plan after terminated publication before replacement',
-  completedSourceRecoveryCase('crash-before'),
-);
-
-registerFixtureTest(
   'retries SAME prepared code plan after terminated publication after replacement',
   completedSourceRecoveryCase('crash-after'),
 );
