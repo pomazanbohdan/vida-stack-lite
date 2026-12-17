@@ -4208,15 +4208,20 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
       // in-process run() as well. Retained real children per design §6: validate keeps the deny spawn
       // and its authorize retrieval (anchor 2); test keeps the cached authorize and the blocked-plan
       // spawn as its failure-stream anchor (anchor 3); parity-test children stay real (anchor 4).
-      const absorbedCorrectiveOps = writesTests || scenario === 'validate' || scenario === 'test';
+      // R1 stage 3 (bz129 §5): success consolidates its blocked-plan and corrective issue-wave spawns
+      // to in-process run() as well. Retained real children per design §6: success keeps the deny
+      // spawn (anchor 1) and the authorize retrieval (anchor 2).
+      const absorbedCorrectiveOps =
+        writesTests || scenario === 'validate' || scenario === 'test' || scenario === 'success';
+
       const runRecoverySetup = absorbedCorrectiveOps || scenario === 'success' ? runFixture : publicRun;
       const runCorrectiveOp = absorbedCorrectiveOps ? runFixture : publicRun;
       // The authorize retrieval and the blocked-plan spawn split per scenario: validate retains the
       // retrieval as its success-stream anchor and converts the blocked spawn; test retains the
       // blocked spawn as its failure anchor and converts the retrieval. test-write keeps both real
-      // (stage 1); success keeps both real until stage 3.
+      // (stage 1); success keeps the retrieval real as its stage 3 anchor and converts the blocked spawn.
       const runAuthorizeRetrieval = writesTests || scenario === 'test' ? runFixture : publicRun;
-      const runBlockedPlan = scenario === 'validate' ? runFixture : publicRun;
+      const runBlockedPlan = scenario === 'validate' || scenario === 'success' ? runFixture : publicRun;
 
       try {
         try {
@@ -5390,7 +5395,9 @@ for (const scenario of ['validate', 'test', 'runtime-rebind', 'success', 'readon
               '--expected-digest',
               originalVersion.digest,
             ]),
-            scenario === 'validate' ? 'corrective authorization instruction differs' : 'blocked',
+            scenario === 'validate' || scenario === 'success'
+              ? 'corrective authorization instruction differs'
+              : 'blocked',
           );
           writeFileSync(planPath, originalPlan);
 
