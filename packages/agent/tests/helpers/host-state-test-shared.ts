@@ -460,16 +460,14 @@ export function presentSnapshot(snapshot: HostSnapshot): PresentHostSnapshot {
 }
 
 // Producer note: the fixture payload strings callers pass are parsed below; every parsed member is a
-// structural JSON value (canonical-json-core domain). The return type stays Record<string, unknown>
-// because consumers compare parsed members against domain-typed expected values (toEqual propagates the
-// actual type) and write non-canonical members back; narrowing to CanonicalJsonValue would require edits
-// in the consuming test files (out of this lane's write scope).
-export function parseJsonRecord(source: string): Record<string, unknown> {
+// structural JSON value (canonical-json-core domain).
+export function parseJsonRecord(source: string): Record<string, CanonicalJsonValue> {
   const parsed: unknown = JSON.parse(source);
 
   if (!isPlainRecord(parsed)) throw new Error('expected JSON object fixture');
 
-  return parsed;
+  // SAFETY: JSON.parse output gated by isPlainRecord is structural canonical JSON (canonical-json-core domain).
+  return parsed as Record<string, CanonicalJsonValue>;
 }
 
 function readFixtureTaskSourceRows(db: Database) {
@@ -598,16 +596,15 @@ function withTaskSourceProofCorruption(
 // Producer: callers feed canonical fixture records (parseJsonRecord output, recordAt chains, and
 // isPlainRecord-gated members of JSON-parsed journals); the looked-up member is gated by isPlainRecord
 // below. The generic constraint keeps the input contract opaque because callers type arguments through
-// isPlainRecord predicates and the SnapshotMutation alias (both Record<string, unknown>). The return type
-// stays Record<string, unknown> because consumers write readonly tuples and unknown-typed members back
-// into returned records; narrowing to CanonicalJsonValue would require edits in the consuming test files
-// (out of this lane's write scope).
-export function recordAt<R extends Record<string, unknown>>(record: R, key: string): Record<string, unknown> {
+// isPlainRecord predicates and the SnapshotMutation alias (both Record<string, unknown>).
+export function recordAt<R extends Record<string, unknown>>(record: R, key: string): Record<string, CanonicalJsonValue> {
   const value = record[key];
 
   if (!isPlainRecord(value)) throw new Error(`expected record at ${key}`);
 
-  return value;
+  // SAFETY: callers feed canonical fixture records (parseJsonRecord output, recordAt chains, isPlainRecord-gated
+  // JSON-parsed journal members); the looked-up member is structural canonical JSON.
+  return value as Record<string, CanonicalJsonValue>;
 }
 
 export function requiredValue<T>(value: T | null | undefined, label: string): T {

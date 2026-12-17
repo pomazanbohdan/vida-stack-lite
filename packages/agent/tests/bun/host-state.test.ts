@@ -138,7 +138,8 @@ import {
 import { retryPendingWorkspaceDatabaseCloses } from '../../src/config/workspace-database-raw.ts';
 import * as trustedHostSurface from '../../src/trusted-host.ts';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.ts';
-import { MAX_CANONICAL_NODES } from '../../src/contracts/canonical-json-core.ts';
+import { MAX_CANONICAL_NODES, structuredJsonValue } from '../../src/contracts/canonical-json-core.ts';
+import type { CanonicalJsonValue } from '../../src/contracts/canonical-json-core.ts';
 import { deriveWorkspaceId } from '../../src/workspace-identity.ts';
 import { loadRuntimeConfig, runtimeConfigDigest, runtimePackageCodePaths } from '../../src/config/runtime-config.ts';
 import {
@@ -980,7 +981,7 @@ test(
       const noEffectDecisionBytes = readFileSync(path.join(f.root, noEffectDecisionRef.path));
       const noEffectDecision = parseJsonRecord(noEffectDecisionBytes.toString('utf8'));
       expect(createHash('sha256').update(noEffectDecisionBytes).digest('hex')).toBe(noEffectDecisionRef.sha256);
-      expect(noEffectDecision.provider_evidence).toEqual(noEffectProviderEvidence);
+      expect(noEffectDecision.provider_evidence).toEqual(structuredJsonValue(noEffectProviderEvidence));
       expect(
         createHash('sha256')
           .update(readFileSync(path.join(f.root, noEffectProviderEvidence.path)))
@@ -2363,8 +2364,8 @@ test(
         ),
       );
 
-      expect(recovery.original_journal).toEqual({ version: journal.version, state: journal.state });
-      expect(recovery.original_work).toEqual(after.work);
+      expect(recovery.original_journal).toEqual(structuredJsonValue({ version: journal.version, state: journal.state }));
+      expect(recovery.original_work).toEqual(structuredJsonValue(after.work));
       expect(() => reopened.authorizeCorrectiveExecution(correctionRequest)).toThrow('state compare-and-swap conflict');
       expect(reopened.readHostStateSnapshot(f.identity)).toEqual(corrected);
       expect(reopened.readWorkSessionJournal(f.identity)).toEqual(correctedJournal);
@@ -5539,15 +5540,16 @@ test('captured native research predecessors remain completed through historical 
           f.identity.work_id,
           (changed) => {
             const prior = recordAt(changed, 'prior_journal');
-            prior.completed = completed;
+            prior.completed = structuredJsonValue(completed);
             const priorDigest = canonicalJsonDigest(prior);
             recordAt(changed, 'prior_journal_version').digest = priorDigest;
             const request = recordAt(changed, 'request');
             recordAt(request, 'expectedJournal').digest = priorDigest;
             changed.request_digest = canonicalJsonDigest(request);
-            recordAt(changed, 'authorization').request_digest = changed.request_digest;
+            // SAFETY: changed.request_digest was just assigned canonicalJsonDigest (a string) above.
+            recordAt(changed, 'authorization').request_digest = changed.request_digest as CanonicalJsonValue;
             const successor = recordAt(changed, 'successor_journal');
-            successor.completed = completed;
+            successor.completed = structuredJsonValue(completed);
             recordAt(changed, 'journal_version').digest = canonicalJsonDigest(successor);
           },
           () => expect(() => trusted.readHostStateSnapshot(f.identity)).toThrow(error),
@@ -8064,7 +8066,8 @@ test(
             recordAt(request, 'expectedWork').digest = priorDigest;
             recordAt(changed, 'work_version').digest = canonicalJsonDigest(successor);
             changed.request_digest = canonicalJsonDigest(request);
-            recordAt(changed, 'authorization').request_digest = changed.request_digest;
+            // SAFETY: changed.request_digest was just assigned canonicalJsonDigest (a string) above.
+            recordAt(changed, 'authorization').request_digest = changed.request_digest as CanonicalJsonValue;
           },
           () =>
             expect(() => store.readHostStateSnapshot(current.identity)).toThrow(
@@ -10047,13 +10050,15 @@ test('successor admission atomically releases predecessor rights and rejects cha
   ).toThrow(/retry differs/);
   expect(store.readHostStateSnapshot({ ...identity, work_id: 'successor' })).toEqual(admitted);
   expect(() => store.admitSuccessorWork({ ...request, requestPointer: 'user:changed' })).toThrow(/retry differs/);
+  // SAFETY: the ledger payload is the canonical fixture journal written by the producer.
+  const expectedLedger = structuredJsonValue(journal) as Record<string, CanonicalJsonValue>;
   expect(
     parseJsonRecord(
       database
         .query<PayloadSqlRow, [string]>('SELECT payload FROM agent_host_mastra_session_ledger WHERE work_id=?')
         .get('work')?.payload ?? '',
     ),
-  ).toEqual(journal);
+  ).toEqual(expectedLedger);
   preserveHostFixtureRoot = false;
 });
 

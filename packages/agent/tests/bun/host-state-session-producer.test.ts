@@ -20,6 +20,7 @@ import {
   openConfiguredMastraSessionLedger,
   type MastraSessionLedgerSnapshot,
 } from '../../src/orchestration/persistent-session-handoff.ts';
+import type { CanonicalJsonValue } from '../../src/contracts/canonical-json-core.ts';
 import { expectRejection } from '../helpers/expect-rejection.ts';
 import { withInitialSourceCleanup } from '../helpers/initial-source-work-fixture.ts';
 import {
@@ -604,7 +605,8 @@ for (const completed of [false, true]) {
               },
               (s) => {
                 const step = recordAt(recordAt(s, 'context'), 'wave-0');
-                recordAt(step, 'payload').observations = recordAt(step, 'output').observations;
+                // SAFETY: the wave fixture always carries observations on both payload and output (digest round-trip pins it).
+                recordAt(step, 'payload').observations = recordAt(step, 'output').observations as CanonicalJsonValue;
               },
               (s) => {
                 recordAt(recordAt(recordAt(s, 'context'), 'wave-1'), 'payload').observations = [];

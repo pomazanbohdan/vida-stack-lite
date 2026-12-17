@@ -1516,9 +1516,6 @@
     },
     "anti-slop/no-unknown-returns": {
       "count": 3
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 2
     }
   },
   "tests/helpers/initial-source-continuation-shared.ts": {

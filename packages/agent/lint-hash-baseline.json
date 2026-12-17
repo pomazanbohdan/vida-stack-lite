@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-17 errors=2358",
+  "generatedFrom": "oxlint json 2026-12-17 errors=2356",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -1221,9 +1221,6 @@
       "count": 1
     },
     "tests/helpers/host-state-test-shared.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
-      "count": 2
-    },
-    "tests/helpers/host-state-test-shared.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 2
     },
     "tests/helpers/initial-source-continuation-shared.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
