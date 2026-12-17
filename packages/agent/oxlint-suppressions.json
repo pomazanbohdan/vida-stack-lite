@@ -1083,18 +1083,14 @@
       "count": 5
     }
   },
-  "tests/bun/host-state.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 8
-    },
+  "tests/bun/host-state-current-v1.test.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 10
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 3
-    },
+      "count": 1
+    }
+  },
+  "tests/bun/host-state-expired-issued-source-report-recovery.test.ts": {
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 6
+      "count": 5
     }
   },
   "tests/bun/host-state-session-producer.test.ts": {
@@ -1103,6 +1099,20 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
+    }
+  },
+  "tests/bun/host-state.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 8
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 6
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 6
     }
   },
   "tests/bun/ordinary-terminal-code-adoption.test.ts": {
@@ -1505,10 +1515,10 @@
       "count": 1
     },
     "anti-slop/no-unknown-parameters": {
-      "count": 4
+      "count": 7
     },
     "anti-slop/no-unknown-returns": {
-      "count": 2
+      "count": 3
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 10
@@ -2785,11 +2795,6 @@
   "tooling/windows-owned-process.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 1
-    }
-  },
-  "tests/bun/host-state-expired-issued-source-report-recovery.test.ts": {
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 5
     }
   }
 }

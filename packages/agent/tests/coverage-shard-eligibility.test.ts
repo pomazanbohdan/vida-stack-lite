@@ -67,6 +67,10 @@ const hostStateReviewedTestInputs = [
     sha256: 'a0db0e4681485dd441ef5b58036e7db51abcb16d393aa6aaded2d78d3b6c0892',
   },
   {
+    path: 'tests/bun/host-state-current-v1.test.ts',
+    sha256: '7d28268d648a0dbe236245b5ca4ce8b15b144f10d16979fae8f9f3487c44aaac',
+  },
+  {
     path: 'tests/bun/host-state-expired-issued-source-report-recovery.test.ts',
     sha256: 'ebc53083bf7ad994f998697c898c93b1035c450527b5a702312639ee0a5a7d52',
   },
@@ -74,7 +78,7 @@ const hostStateReviewedTestInputs = [
     path: 'tests/bun/host-state-session-producer.test.ts',
     sha256: '63d1739b5b89f84c7a3e784b480b7746e667e1990368678a8d8069026727ae94',
   },
-  { path: 'tests/bun/host-state.test.ts', sha256: '2d20bdee6c6f17137be3b297135de06e4f87d85b9af6fca2e11b260aeb4d2168' },
+  { path: 'tests/bun/host-state.test.ts', sha256: 'ddc5096ff2211d5e071e38ff94f81a0220e40249c709fe39500b8aa0b2d2cd5d' },
   {
     path: 'tests/bun/task-source-writer-report.test.ts',
     sha256: 'b163e252328574bbd93f1ae23ea9f9aaf599243755cfd9dae3df55d7539b7836',
@@ -820,12 +824,15 @@ describe('prepareCurrentCoverageShardLaunches', () => {
       tests.includes('tests/bun/host-state-session-producer.test.ts'),
     );
 
+    const currentV1 = assignments?.find(({ tests }) => tests.includes('tests/bun/host-state-current-v1.test.ts'));
+
     expect(host?.shard_id).toBeDefined();
     expect(stopped?.shard_id).toBeDefined();
     expect(extracted?.shard_id).toBe(host?.shard_id);
     expect(frontier?.shard_id).toBe(host?.shard_id);
     expect(expiredIssued?.shard_id).toBe(host?.shard_id);
     expect(sessionProducer?.shard_id).toBe(host?.shard_id);
+    expect(currentV1?.shard_id).toBe(host?.shard_id);
     expect(stopped?.shard_id).not.toBe(host?.shard_id);
 
     const callerNamespace = 'namespace:' + consumer.root_identity_sha256;

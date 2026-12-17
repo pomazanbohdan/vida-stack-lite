@@ -172,15 +172,15 @@ const mainRuntimeCoreShardReviewRef = 'packages/agent/TESTING.md#main-runtime-co
 
 const hostStateTestDigests = {
   'tests/automatic-work-absorption.test.ts': '7e7312c3047b710265249c90ac166468f932e0bc80852f5e76f9e3cbae8798b8',
-  'tests/bun/host-state.test.ts': '2d20bdee6c6f17137be3b297135de06e4f87d85b9af6fca2e11b260aeb4d2168',
+  'tests/bun/host-state.test.ts': 'ddc5096ff2211d5e071e38ff94f81a0220e40249c709fe39500b8aa0b2d2cd5d',
   'tests/bun/host-state-completed-source-report-recovery.test.ts':
     'a0db0e4681485dd441ef5b58036e7db51abcb16d393aa6aaded2d78d3b6c0892',
   'tests/bun/host-state-completed-source-report-recovery-frontier.test.ts':
     '6fbb71f61b5019b75116d714b794307baa42f732ca1894d531a809a7b48657b0',
+  'tests/bun/host-state-current-v1.test.ts': '7d28268d648a0dbe236245b5ca4ce8b15b144f10d16979fae8f9f3487c44aaac',
   'tests/bun/host-state-expired-issued-source-report-recovery.test.ts':
     'ebc53083bf7ad994f998697c898c93b1035c450527b5a702312639ee0a5a7d52',
-  'tests/bun/host-state-session-producer.test.ts':
-    '63d1739b5b89f84c7a3e784b480b7746e667e1990368678a8d8069026727ae94',
+  'tests/bun/host-state-session-producer.test.ts': '63d1739b5b89f84c7a3e784b480b7746e667e1990368678a8d8069026727ae94',
   'tests/bun/task-source-writer-report.test.ts': 'b163e252328574bbd93f1ae23ea9f9aaf599243755cfd9dae3df55d7539b7836',
   'tests/bun/terminal-assurance-atomic.test.ts': '263ed0a47a2e2c9dd6f794dd8b1c191554c2a8e3601f348a6943470942e54b32',
   'tests/bun/terminal-assurance-authorized.test.ts': '129976d8ddd3b16c9d1f20ef29d8af2bbacc047bbdb13e8de1180154803bf453',
@@ -255,6 +255,7 @@ export function focusedCoverageShardReview(
           'tests/bun/host-state.test.ts': [`namespace:${callerNamespace}`],
           'tests/bun/host-state-completed-source-report-recovery.test.ts': [`namespace:${callerNamespace}`],
           'tests/bun/host-state-completed-source-report-recovery-frontier.test.ts': [`namespace:${callerNamespace}`],
+          'tests/bun/host-state-current-v1.test.ts': [`namespace:${callerNamespace}`],
           'tests/bun/host-state-expired-issued-source-report-recovery.test.ts': [`namespace:${callerNamespace}`],
           'tests/bun/host-state-session-producer.test.ts': [`namespace:${callerNamespace}`],
           'tests/stopped-source-capture.test.ts': [

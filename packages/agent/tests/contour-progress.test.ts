@@ -2014,6 +2014,7 @@ test('contract and fuzz scenarios are selected by their source owners', () => {
       'tests/automatic-work-absorption.test.ts',
       'tests/bun/host-state-completed-source-report-recovery-frontier.test.ts',
       'tests/bun/host-state-completed-source-report-recovery.test.ts',
+      'tests/bun/host-state-current-v1.test.ts',
       'tests/bun/host-state-expired-issued-source-report-recovery.test.ts',
       'tests/bun/host-state-session-producer.test.ts',
       'tests/bun/host-state.test.ts',

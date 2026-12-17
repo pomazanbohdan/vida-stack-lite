@@ -1105,6 +1105,7 @@ const sdkArtifactTestPaths = [
   'tests/bun/host-state.test.ts',
   'tests/bun/host-state-completed-source-report-recovery.test.ts',
   'tests/bun/host-state-completed-source-report-recovery-frontier.test.ts',
+  'tests/bun/host-state-current-v1.test.ts',
   'tests/bun/host-state-expired-issued-source-report-recovery.test.ts',
   'tests/bun/host-state-session-producer.test.ts',
   'tests/bun/persistent-session-handoff.test.ts',

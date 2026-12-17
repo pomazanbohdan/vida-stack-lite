@@ -1,12 +1,15 @@
-// Shared host-state fixture lifecycle state and hooks for tests/bun/host-state.test.ts.
-// Moved state variables are exported live bindings so test bodies observe per-test updates.
-// The three fixture-held variables (store, database, preserveHostFixtureRoot) remain in the test
-// file; hooks mirror them through accessors and write mirrors back at every exit path.
+// Shared host-state fixture lifecycle state and hooks for tests/bun/host-state.test.ts and the
+// extracted host-state chunk suites. Moved state variables are exported live bindings so test
+// bodies observe per-test updates. The three fixture-held variables (store, database,
+// preserveHostFixtureRoot) remain in each test file; hooks mirror them through accessors and
+// write mirrors back at every exit path. Fixture-shared helpers below read the registered
+// accessors so moved helpers keep observing the caller file's current fixture variables.
 
 import { afterEach, beforeAll, beforeEach, expect } from 'bun:test';
 import type { Database, SQLQueryBindings } from 'bun:sqlite';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,9 +22,15 @@ import {
   type HostStateSnapshot,
   type MaintenanceFenceBinding,
   type MaintenanceReleaseVerifier,
+  type ReconciliationGateBinding,
   type StateVersion,
   type WorkIdentity,
+  type WorkMigrationLineage,
   type WorkState,
+  type WorkflowAttemptApprovalVerifier,
+  type WorkflowAttemptReceipt,
+  type WorkflowAttemptReconciliationAuthorization,
+  type WorkflowAttemptReconciliationVerifier,
 } from '../../src/host-state.ts';
 import { validateLifecycleAggregate, type LifecycleState } from '../../src/lifecycle/lifecycle-state.ts';
 import { validateCoordinationLedgerV1 } from '../../src/contracts/envelopes.ts';
@@ -41,6 +50,7 @@ import { MastraSessionBridge } from '../../src/orchestration/mastra-session-brid
 import {
   openConfiguredMastraSessionLedger,
   type MastraSessionLedger,
+  type MastraSessionLedgerSnapshot,
 } from '../../src/orchestration/persistent-session-handoff.ts';
 import {
   createInitialSourceWorkFixture,
@@ -48,6 +58,15 @@ import {
   hostStore as initialSourceHostStore,
 } from '../helpers/initial-source-work-fixture.ts';
 import { prepareQueuedInitialSourceTaskSource } from '../helpers/queued-initial-source-tasksource-fixture.ts';
+import { createWorkflowReconciliationAuthorization } from '../helpers/workflow-reconciliation-authorization-fixture.ts';
+import {
+  createLocalSessionReconciliationVerifier,
+  reconcileUnissuedLocalSessionAction,
+} from '../../src/orchestration/local-session-reconciliation.ts';
+import { snapshotDeclaredSources } from '../../src/orchestration/scoped-source-snapshot.ts';
+import { requireSafeRepositoryAccess } from '../../src/config/safe-repository-access.ts';
+import { computeEdictumWorkflowApprovalEvidenceDigest } from '../../src/governance/edictum-boundary.ts';
+import { loadProjectSetContext } from '../../src/config/project-context.ts';
 
 export const workspace = 'a'.repeat(64);
 
@@ -100,7 +119,11 @@ export type HostStateFixtureHookAccessors = {
   setPreserveHostFixtureRoot: (value: boolean | 'expected UNKNOWN' | 'case failed or timed out') => void;
 };
 
+let fixtureHookAccessors: HostStateFixtureHookAccessors | undefined;
+
 export function registerHostStateFixtureHooks(accessors: HostStateFixtureHookAccessors): void {
+  fixtureHookAccessors = accessors;
+
   const { getStore, setStore, getDatabase, setDatabase, getPreserveHostFixtureRoot, setPreserveHostFixtureRoot } =
     accessors;
 
@@ -224,6 +247,12 @@ export function registerHostStateFixtureHooks(accessors: HostStateFixtureHookAcc
       setPreserveHostFixtureRoot(preserveHostFixtureRoot);
     }
   });
+}
+
+function requireFixtureHookAccessors(): HostStateFixtureHookAccessors {
+  if (!fixtureHookAccessors) throw new Error('host-state fixture hooks are not registered');
+
+  return fixtureHookAccessors;
 }
 
 export const nativeHostWorkflowCaseTimeoutMs = 60_000;
@@ -1281,4 +1310,637 @@ export function admitDisjointInitialSourcePeers(
       expect(readFileSync(path.join(current.root, peerPath), 'utf8')).toBe('Disjoint peer source\n');
     },
   };
+}
+
+// --- Routed from tests/bun/host-state.test.ts (lane B-E20bz134R): current-v1 chunk extraction ---
+// Fixture-shared helpers moved verbatim; store/database reads go through the registered hook
+// accessors so each test file observes its own current fixture variables.
+
+export type TestJournal = DeepMutable<MastraSessionLedgerSnapshot>;
+
+export type ScalarCountRow = { readonly count: number | bigint };
+
+export type SqliteMasterRow = { readonly name: string; readonly sql: string | null };
+
+export type SqliteNameRow = { readonly name: string };
+
+export type HostWorkflowAssignment = Parameters<HostStateStore['claimWorkflowAssignment']>[0];
+
+export function commitHostState(request: HostStateWrite): PresentHostSnapshot {
+  return commitHostStateOn(requireFixtureHookAccessors().getStore(), request);
+}
+
+export function commitHostStateOn(target: HostStateStore, request: HostStateWrite): PresentHostSnapshot {
+  return presentSnapshot(target.compareAndSwapHostState(request));
+}
+
+export function readPresentSnapshot(target: HostStateStore, workIdentity: WorkIdentity): PresentHostSnapshot {
+  return presentSnapshot(target.readHostStateSnapshot(workIdentity));
+}
+
+export function atIndex<T>(values: readonly T[], index: number, label: string): T {
+  const value = values[index];
+
+  if (value === undefined) throw new Error(`${label} fixture entry ${index} is missing`);
+
+  return value;
+}
+
+export function requiredMigration(work: WorkState): WorkMigrationLineage;
+export function requiredMigration(work: DeepMutable<WorkState>): DeepMutable<WorkMigrationLineage>;
+export function requiredMigration(
+  work: WorkState | DeepMutable<WorkState>,
+): WorkMigrationLineage | DeepMutable<WorkMigrationLineage> {
+  const migration = work.migration;
+
+  if (!migration) throw new Error('migration lineage fixture is missing');
+
+  return migration;
+}
+
+export function firstTicket(ledger: DeepMutable<CoordinationLedger>): DeepMutable<CoordinationTicket>;
+export function firstTicket(ledger: CoordinationLedger): CoordinationTicket;
+export function firstTicket(
+  ledger: CoordinationLedger | DeepMutable<CoordinationLedger>,
+): CoordinationTicket | DeepMutable<CoordinationTicket> {
+  return firstOf(ledger.tickets, 'coordination ticket');
+}
+
+export function firstClaim(ledger: DeepMutable<CoordinationLedger>): DeepMutable<CoordinationClaim>;
+export function firstClaim(ledger: CoordinationLedger): CoordinationClaim;
+export function firstClaim(
+  ledger: CoordinationLedger | DeepMutable<CoordinationLedger>,
+): CoordinationClaim | DeepMutable<CoordinationClaim> {
+  return firstOf(ledger.claims, 'coordination claim');
+}
+
+export function next(
+  snapshot: PresentHostSnapshot = presentSnapshot(
+    requireFixtureHookAccessors().getStore().readHostStateSnapshot(identity),
+  ),
+): MutableHostStateWrite {
+  const work = clone(snapshot.work),
+    ledger = clone(snapshot.ledger);
+
+  work.revision++;
+  work.lifecycle.revision++;
+  ledger.revision++;
+
+  return {
+    expectedWork: clone(snapshot.workVersion),
+    expectedLedger: clone(snapshot.ledgerVersion),
+    expectedMaintenanceGeneration: snapshot.maintenanceGeneration,
+    nextWork: work,
+    nextLedger: ledger,
+  };
+}
+
+export function quiesceImportedState(
+  states: DeepMutable<WorkState>[],
+  ledger: DeepMutable<NonNullable<HostSnapshot['ledger']>>,
+): void {
+  for (const state of states) {
+    state.lease = null;
+    state.execution.status = 'suspended';
+  }
+
+  for (const claim of ledger.claims) claim.status = 'released';
+
+  for (const ticket of ledger.tickets) {
+    ticket.status = 'released';
+    ticket.active_resources = [];
+    ticket.blocked_resources = [];
+    ticket.expires_at = null;
+  }
+}
+
+export function includeExistingLedger(
+  input: MutableHostStateWrite,
+  existing: NonNullable<HostSnapshot['ledger']>,
+): MutableHostStateWrite {
+  const ownTickets = input.nextLedger.tickets;
+  input.nextLedger.revision = existing.revision + 1;
+  ownTickets.forEach((ticket, index) => {
+    ticket.sequence = existing.next_sequence + index;
+  });
+  input.nextLedger.open_generation = existing.open_generation;
+  input.nextLedger.next_sequence = existing.next_sequence + ownTickets.length;
+  input.nextLedger.tickets = [...clone(existing.tickets), ...ownTickets];
+  input.nextLedger.claims = [...clone(existing.claims), ...input.nextLedger.claims];
+
+  for (const field of [
+    'notices',
+    'dispositions',
+    'contours',
+    'batches',
+    'rebinds',
+    'operations',
+    'retirements',
+  ] as const)
+    input.nextLedger[field] = [...clone(existing[field]), ...input.nextLedger[field]];
+
+  return input;
+}
+
+export function activeClaimFor(
+  ledger: DeepMutable<CoordinationLedger>,
+  ticket: DeepMutable<CoordinationLedger>['tickets'][number] = firstTicket(ledger),
+) {
+  return ledger.claims.find((claim) => claim.ticket_id === ticket.ticket_id && claim.status === 'active');
+}
+
+export function setActiveLease(
+  ledger: DeepMutable<CoordinationLedger>,
+  expiresAt: string,
+  ticket: DeepMutable<CoordinationLedger>['tickets'][number] = firstTicket(ledger),
+) {
+  const claim = activeClaimFor(ledger, ticket);
+
+  if (!claim) throw new Error('active fixture claim missing');
+  claim.lease_expires_at = expiresAt;
+  claim.renewed_at = new Date().toISOString();
+  ticket.expires_at = expiresAt;
+
+  return claim;
+}
+
+export function revokeTicket(
+  ledger: DeepMutable<CoordinationLedger>,
+  ticket: DeepMutable<CoordinationLedger>['tickets'][number] = firstTicket(ledger),
+): void {
+  const claim = activeClaimFor(ledger, ticket);
+
+  if (claim) claim.status = 'recovered';
+  ticket.status = 'read_only';
+  ticket.active_resources = [];
+  ticket.blocked_resources = [];
+  ticket.expires_at = null;
+}
+
+export function frozenContour(ledger: DeepMutable<CoordinationLedger>, id = 'contour-work') {
+  const ticket = firstTicket(ledger);
+
+  const contour = {
+    schema: 'ReleaseContour/v1',
+    contour_id: id,
+    generation: ticket.generation,
+    work_ids: [ticket.work_id],
+    ticket_ids: [ticket.ticket_id],
+    frozen: true,
+    created_at: '2026-09-18T00:00:00.000Z',
+  };
+
+  return { ...contour, contour_digest: canonicalJsonDigest(contour) };
+}
+
+export function artifact() {
+  return {
+    artifact_id: 'result',
+    schema: 'ResearchResult/v1',
+    path: '.agent/result.json',
+    sha256: '2'.repeat(64),
+    stage_id: 'research',
+    source_revision: 'source',
+    scope_id: 'scope-work',
+    ac_ids: ['AC-1'],
+  };
+}
+
+export function attemptRequest(
+  state: PresentHostSnapshot = presentSnapshot(
+    requireFixtureHookAccessors().getStore().readHostStateSnapshot(identity),
+  ),
+  assignmentIndex = 0,
+): Parameters<HostStateStore['claimWorkflowAttempt']>[0] {
+  const lease = state.work.lease;
+
+  if (!lease) throw new Error('Host attempt fixture lease is missing');
+
+  return {
+    identity,
+    expectedWork: state.workVersion,
+    expectedLedger: state.ledgerVersion,
+    stageId: 'implementation',
+    assignmentIndex,
+    requestDigest: '5'.repeat(64),
+    lease: clone(lease),
+  };
+}
+
+export const decision = { schema: 'DecisionRecord/v1', path: '.agent/retry-decision.json', sha256: '3'.repeat(64) };
+
+export function reconciliationRequest(
+  receipt: WorkflowAttemptReceipt,
+  outcome: 'completed' | 'no_effect' = 'completed',
+  state: PresentHostSnapshot = presentSnapshot(
+    requireFixtureHookAccessors().getStore().readHostStateSnapshot(identity),
+  ),
+): Parameters<HostStateStore['reconcileWorkflowAttempt']>[0] {
+  return {
+    identity,
+    expectedWork: state.workVersion,
+    expectedLedger: state.ledgerVersion,
+    attemptId: receipt.attempt.attempt_id,
+    outcome,
+    result: outcome === 'completed' ? { recovered: true } : null,
+    providerEvidence: {
+      schema: 'ProviderObservation/v1',
+      path: '.agent/provider-evidence.json',
+      sha256: '4'.repeat(64),
+    },
+    decision: outcome === 'no_effect' ? decision : null,
+    retryLease:
+      outcome === 'no_effect'
+        ? { ...receipt.attempt.lease, thread_id: 'recovery', generation: receipt.attempt.lease.generation + 1 }
+        : null,
+  };
+}
+
+export async function prepareLocalNoEffectRetryFixture({
+  loseFinalAcknowledgement = false,
+}: { loseFinalAcknowledgement?: boolean } = {}) {
+  const evidenceRoot = path.join(root, 'local-no-effect-retry');
+  mkdirSync(path.join(evidenceRoot, 'src'), { recursive: true });
+  mkdirSync(path.join(evidenceRoot, '.agent'), { recursive: true });
+  writeFileSync(path.join(evidenceRoot, 'src', 'task.ts'), 'export const task = true;\n');
+  const sourceScope = snapshotDeclaredSources(requireSafeRepositoryAccess(evidenceRoot), ['src/task.ts']);
+  const initial = fixture();
+  const sourceRevision = '6'.repeat(64);
+  initial.nextWork.binding.work_source_revision = sourceRevision;
+  initial.nextWork.lifecycle.source_revision = sourceRevision;
+  firstTicket(initial.nextLedger).source_revision = sourceRevision;
+  commitHostState(initial);
+
+  const verifier = createLocalSessionReconciliationVerifier(evidenceRoot);
+  const calls = { compareAndSwapHostState: 0, reconcileWorkflowAttempt: 0, verify: 0 };
+
+  const countedVerifier: WorkflowAttemptReconciliationVerifier = {
+    principal: verifier.principal,
+    verify: (request, state) => {
+      calls.verify++;
+
+      return verifier.verify(request, state);
+    },
+  };
+
+  const hostStore = new HostStateStore(requireFixtureHookAccessors().getDatabase(), workspace, countedVerifier);
+  const started = hostStore.claimWorkflowAttempt(attemptRequest(readPresentSnapshot(hostStore, identity)));
+  const proofPath = '.agent/local-no-effect.json';
+  const decisionPath = '.agent/local-no-effect-decision.json';
+  const actionId = '7'.repeat(64);
+
+  const proof = {
+    schema: 'LocalSessionNoEffectEvidence/v1',
+    work_id: identity.work_id,
+    attempt: 1,
+    action_id: actionId,
+    host_attempt_id: started.attempt.attempt_id,
+    request_digest: started.attempt.request_digest,
+    workflow_id: initial.nextWork.binding.workflow_id,
+    config_digest: initial.nextWork.binding.config_digest,
+    scope_digest: sourceRevision,
+    source_snapshot_digest: sourceScope.digest,
+    native_session_handle: started.attempt.lease.thread_id,
+    successor_session_handle: 'recovery',
+    ticket_id: started.attempt.lease.ticket_id,
+    lease_generation: started.attempt.lease.generation,
+    native_inspection_ref: 'local-inspection#1',
+    decision_path: decisionPath,
+    inspected_by: started.attempt.lease.thread_id,
+    inspected_at: new Date().toISOString(),
+    finding: 'confirmed_not_invoked_and_quiescent',
+  };
+
+  const proofBytes = Buffer.from(JSON.stringify(proof));
+
+  const providerEvidence = {
+    schema: proof.schema,
+    path: proofPath,
+    sha256: createHash('sha256').update(proofBytes).digest('hex'),
+  };
+
+  const decision = {
+    schema: 'WorkflowAttemptRecoveryDecision/v1',
+    work_id: identity.work_id,
+    work_item_id: initial.nextWork.binding.provider_work_item_id,
+    source_revision: sourceRevision,
+    scope_id: initial.nextWork.binding.scope_id,
+    ac_ids: [...initial.nextWork.binding.ac_ids],
+    action_id: actionId,
+    host_attempt_id: started.attempt.attempt_id,
+    provider_evidence: providerEvidence,
+    outcome: 'no_effect',
+    retry_lease: {
+      ticket_id: started.attempt.lease.ticket_id,
+      thread_id: proof.successor_session_handle,
+      generation: started.attempt.lease.generation + 1,
+    },
+    decided_by: proof.inspected_by,
+    decided_at: proof.inspected_at,
+    reason: 'The native session confirms the action was never issued and is quiescent.',
+  };
+
+  const writeJson = (relativePath: string, value: unknown) =>
+    writeFileSync(path.join(evidenceRoot, relativePath), JSON.stringify(value));
+
+  writeFileSync(path.join(evidenceRoot, proofPath), proofBytes);
+  writeJson(decisionPath, decision);
+
+  const journal: TestJournal = {
+    version: { revision: 1, digest: '8'.repeat(64) },
+    state: {
+      schema: 'MastraSessionLedger/v1',
+      workspace_id: workspace,
+      work_id: identity.work_id,
+      attempt: 1,
+      run_id: 'run-work',
+      source_scope: {
+        schema: sourceScope.schema,
+        entries: sourceScope.entries.map((entry) => ({ ...entry })),
+        digest: sourceScope.digest,
+      },
+      step_id: 'wave0',
+      items: [
+        {
+          request: {
+            schema: 'VidaSessionRequest/v1',
+            run_id: 'run-work',
+            workflow_id: initial.nextWork.binding.workflow_id,
+            wave_index: 0,
+            action_id: actionId,
+            assignment_index: started.attempt.assignment_index,
+            stage_id: started.attempt.stage_id,
+            role: 'implementation-writer',
+            config_digest: initial.nextWork.binding.config_digest,
+            scope_digest: sourceRevision,
+            bindings_manifest_ref: '8'.repeat(64),
+          },
+          issue_id: null,
+          observation: null,
+        },
+      ],
+      completed: [],
+    },
+    resume_status: 'ready',
+  };
+
+  const input: Parameters<typeof reconcileUnissuedLocalSessionAction>[0] = {
+    root: evidenceRoot,
+    proofPath,
+    store: hostStore,
+    identity,
+    journal,
+    configDigest: initial.nextWork.binding.config_digest,
+  };
+
+  let loseAcknowledgement = loseFinalAcknowledgement;
+  const operationStore = hostStore;
+  const compareAndSwapHostState = hostStore.compareAndSwapHostState.bind(hostStore);
+  operationStore.compareAndSwapHostState = (request) => {
+    calls.compareAndSwapHostState++;
+    const saved = compareAndSwapHostState(request);
+    const nextLease = request.nextWork.lease;
+
+    if (
+      loseAcknowledgement &&
+      nextLease?.thread_id === proof.successor_session_handle &&
+      nextLease.generation === started.attempt.lease.generation + 1
+    ) {
+      loseAcknowledgement = false;
+      throw new Error('simulated lost retry-fence acknowledgement');
+    }
+
+    return saved;
+  };
+
+  const reconcileWorkflowAttempt = hostStore.reconcileWorkflowAttempt.bind(hostStore);
+  operationStore.reconcileWorkflowAttempt = (request) => {
+    calls.reconcileWorkflowAttempt++;
+
+    return reconcileWorkflowAttempt(request);
+  };
+
+  return {
+    calls,
+    decision,
+    decisionPath,
+    evidenceRoot,
+    hostStore,
+    input,
+    journal,
+    operationStore,
+    proof,
+    proofPath,
+    started,
+    writeJson,
+  };
+}
+
+export function verifyingStore(
+  handle: Database,
+  verify: WorkflowAttemptReconciliationVerifier['verify'],
+): HostStateStore {
+  return new HostStateStore(handle, workspace, { principal: 'runtime:test-verifier', verify });
+}
+
+export function invokeMalformedReconciliationResponse(
+  handle: Database,
+  request: Parameters<HostStateStore['reconcileWorkflowAttempt']>[0],
+  response: unknown,
+) {
+  const target = invokeUnknownFunction(verifyingStore, undefined, [handle, () => response]);
+
+  if (!(target instanceof HostStateStore)) throw new Error('malformed verifier fixture did not create a Host store');
+
+  return Promise.resolve(target.reconcileWorkflowAttempt(request));
+}
+
+export function invokeMalformedReconciliationRequest(target: HostStateStore, request: unknown): Promise<unknown> {
+  return Promise.resolve(invokeUnknownFunction(target.reconcileWorkflowAttempt.bind(target), undefined, [request]));
+}
+
+export function reconciliationAuthorization(
+  request: Parameters<HostStateStore['reconcileWorkflowAttempt']>[0],
+  state: HostSnapshot,
+): WorkflowAttemptReconciliationAuthorization {
+  return createWorkflowReconciliationAuthorization('runtime:test-verifier', request, state);
+}
+
+export const operationKey = '6'.repeat(64);
+
+export const requestDigest = '7'.repeat(64);
+
+export const approvalBinding = () => ({
+  stage_id: 'review',
+  approval_id: 'approval-1',
+  operation_hash: operationKey,
+  tenant: 'tenant',
+  project: 'project',
+});
+
+export const governanceRows = (): GovernanceSqlRow[] =>
+  requireFixtureHookAccessors()
+    .getDatabase()
+    .query<GovernanceSqlRow, []>('SELECT * FROM agent_host_governance ORDER BY store_id,kind,record_key')
+    .all();
+
+export function protectedInvocation(initial: PresentHostSnapshot) {
+  return workflowAssignmentFixture(initial);
+}
+
+export function workflowAssignmentFixture(initial: PresentHostSnapshot): HostWorkflowAssignment {
+  const config = sourceLeaseConfig;
+  const workflow = requiredRuntimeWorkflow(config, initial.work.binding.workflow_id);
+  const stage = firstOf(workflow.stages, 'workflow assignment stage');
+  const assignment = firstOf(stage.assignments, 'workflow assignment');
+
+  const operation = requiredValue(
+    config.operations.registry.find((entry) => entry.id === 'executeConfiguredWorkflow'),
+    'configured workflow execution operation',
+  );
+
+  const profile = requiredValue(config.agents.profiles[assignment.profile], 'workflow assignment profile');
+  const roleInstruction = requiredValue(config.agents.role_instructions[assignment.role], 'workflow role instruction');
+  const projectContext = loadProjectSetContext(root, config, identity.repository_id, identity.project_ids);
+  const ticket = firstTicket(initial.ledger);
+
+  const authentication: HostWorkflowAssignment['authentication'] = {
+    schema: 'TrustedHostAuthentication/v1',
+    repositoryRoot: root,
+    repositoryId: identity.repository_id,
+    projectIds: identity.project_ids,
+    integrationsDigest: identity.integrations_digest,
+    principal: 'fixture:host',
+    configRevision: config.config_revision,
+    permittedOperations: ['workflow'],
+  };
+
+  const workItem: HostWorkflowAssignment['workItem'] = {
+    schema: 'WorkItem/v1',
+    id: initial.work.binding.provider_work_item_id,
+    provider: 'azure',
+    provider_type: 'Bug',
+    canonical_kind: 'bug',
+    intent: 'bug_fix',
+    project_id: firstOf(initial.work.binding.project_ids, 'workflow assignment project'),
+    title: 'Host assignment fixture',
+    description: '',
+    labels: [],
+    risk_flags: [],
+  };
+  // This is host component setup: the persisted binding supplies identity, workflow and project fields,
+  // while title and description remain synthetic. It does not prove kernel work-item issuance or match
+  // the fixture's deliberately fixed work_item_digest.
+
+  return {
+    operation,
+    authentication,
+    configDigest: initial.work.binding.config_digest,
+    project: projectContext,
+    teamId: initial.work.binding.team_id,
+    workflowId: initial.work.binding.workflow_id,
+    stage,
+    assignment,
+    assignmentIndex: 0,
+    profile,
+    roleInstruction,
+    roleInstructionDigest: canonicalJsonDigest(roleInstruction),
+    riskFlags: assignment.risk_flags ?? [],
+    workItem,
+    workContext: {
+      schema: 'WorkExecutionContext/v1',
+      binding: initial.work.binding,
+      permit: {
+        context_digest: canonicalJsonDigest(initial.work.binding),
+        checkpoint_revision: initial.workVersion.revision,
+        checkpoint_digest: initial.workVersion.digest,
+        runtime_current_revision: 1,
+        stage_id: stage.id,
+        assignment_index: 0,
+        dispatch_authorized: true,
+        lease: {
+          ...requiredLease(initial.work),
+          ledger_revision: initial.ledgerVersion.revision,
+          expires_at: requiredValue(ticket.expires_at, 'workflow ticket expiry'),
+          active_resources: [...ticket.active_resources],
+          blocked_resources: [...ticket.blocked_resources],
+        },
+      },
+    },
+    input: {},
+  };
+}
+
+export function verifiedWorkflowApproval(
+  request: Parameters<WorkflowAttemptApprovalVerifier['verify']>[0],
+  approvalId = 'approval-protected-1',
+) {
+  const unsigned: Parameters<typeof computeEdictumWorkflowApprovalEvidenceDigest>[0] = {
+    schema: 'EdictumWorkflowApproval/v1',
+    stage_id: request.stage_id,
+    approval_id: approvalId,
+    approver: 'fixture:approver',
+    operation_hash: request.operation_hash,
+    tenant: request.identity.repository_id,
+    project: firstOf(request.identity.project_ids, 'approval project identity'),
+    approved_at: new Date(Date.now() - 1000).toISOString(),
+    expires_at: new Date(Date.now() + 60_000).toISOString(),
+  };
+
+  return { ...unsigned, evidence_digest: computeEdictumWorkflowApprovalEvidenceDigest(unsigned) };
+}
+
+export function reopenStore(): void {
+  const accessors = requireFixtureHookAccessors();
+  closeWorkspaceDatabaseWithAdmission(accessors.getDatabase());
+  handles.pop();
+  const database = openHostStateDatabase(root, 'authority.db', workspace);
+  admittedHostDatabases.add(database);
+  handles.push(database);
+  accessors.setDatabase(database);
+  accessors.setStore(new HostStateStore(database, workspace));
+}
+
+export const reconciliationBinding = (saved: { workVersion: StateVersion }): ReconciliationGateBinding => ({
+  schema: 'ReconciliationGateBinding/v1',
+  operation_id: 'reconcile-work',
+  manifest_digest: '2'.repeat(64),
+  request_digest: '3'.repeat(64),
+  bindings_digest: '4'.repeat(64),
+  closure_digest: '5'.repeat(64),
+  work: [{ identity, version: saved.workVersion }],
+});
+
+export const maintenanceStore = (handle = requireFixtureHookAccessors().getDatabase()) =>
+  new HostStateStore(handle, workspace, undefined, undefined, undefined, maintenanceVerifier);
+
+export function resourceFreeFixture(id = 'work', resource = 'file:src/task.ts') {
+  const seed = fixture(id, resource);
+  const ticket = firstTicket(seed.nextLedger);
+  const resources = ['execution:' + id];
+  ticket.exclusive_resources = resources;
+  ticket.active_resources = resources;
+  firstClaim(seed.nextLedger).resources = resources;
+  seed.nextWork.binding.allowed_resources.push(...resources);
+
+  return seed;
+}
+
+export async function writerFixture(
+  id = 'work',
+  resource = 'file:src/task.ts',
+  config: typeof sourceLeaseConfig = sourceLeaseConfig,
+) {
+  await mkdir(path.join(root, 'src'), { recursive: true });
+  await writeFile(path.join(root, resource.slice(5)), 'original source');
+  const seed = resourceFreeFixture(id, resource);
+  const source = snapshotDeclaredSources(requireSafeRepositoryAccess(root), [resource.slice(5)]);
+  seed.nextWork.binding.work_source_revision = source.digest;
+  seed.nextWork.binding.workflow_id = 'bug_fix';
+  seed.nextWork.binding.config_digest = runtimeConfigDigest(config);
+  seed.nextWork.lifecycle.source_revision = source.digest;
+  seed.nextWork.lifecycle.config_binding.config_digest = seed.nextWork.binding.config_digest;
+  firstTicket(seed.nextLedger).source_revision = source.digest;
+
+  return { seed, source };
 }
