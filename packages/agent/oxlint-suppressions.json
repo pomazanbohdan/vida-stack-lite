@@ -2013,9 +2013,6 @@
   "tests/run-entrypoint-mutation.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 4
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 9
     }
   },
   "tests/run-entrypoint-recovery.test.ts": {

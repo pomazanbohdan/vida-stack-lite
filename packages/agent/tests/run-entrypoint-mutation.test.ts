@@ -29,6 +29,7 @@ import {
 } from '../src/config/storage-read-admission.ts';
 import { sessionBridgeDatabaseRelativePath, sessionHandoffDatabaseRelativePath } from '../src/config/project-paths.ts';
 import { canonicalJson, canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import type { CanonicalJsonObject, CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 import { deriveWorkspaceId, loadRuntimeConfig, runtimeConfigDigest } from '../src/index.ts';
@@ -4837,13 +4838,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(afterDenied).toEqual(beforeDenied);
         writeFileSync(reportPath, JSON.stringify(observation(summary)), { flag: 'wx' });
         const reportOpens = spyOn(fs, 'openSync');
-        let reported: Record<string, unknown>;
+        let reported: Record<string, CanonicalJsonValue>;
 
         try {
+          // SAFETY: the run payload is the CLI's VidaAgentRunResult/v1 JSON contract; every member is emitted as
+          // a structural canonical value, and the shared requireRecord gate cannot narrow to canonical, so assert
+          // at this single producer gate for the property reads below.
           reported = requireRecord(
             await run([...args, ...expected(requireStateVersion(issued.state_version)), '--report', reportPath]),
             'replacement public report',
-          );
+          ) as Record<string, CanonicalJsonValue>;
           expect(reportOpens.mock.calls.filter(([file]) => file === reportPath)).toHaveLength(1);
         } finally {
           reportOpens.mockRestore();
@@ -5416,8 +5420,18 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             '--expected-digest',
             stateVersion.digest,
           ],
-          publicRun = async (args: string[]): Promise<Record<string, unknown> & { state_version: StateVersion }> => {
-            const result = requireRecord(await run([...runArgs, ...args]), 'public final assurance operation result');
+          // Producer: the run payload is the CLI's VidaAgentRunResult/v1 JSON contract (parseTestRunPayload below
+          // validates its identity members); every member is emitted as a structural JSON value.
+          publicRun = async (
+            args: string[],
+          ): Promise<Record<string, CanonicalJsonValue> & { state_version: StateVersion }> => {
+            // SAFETY: the run result is the emitted JSON payload contract, so its members are structural canonical
+            // values; the shared requireRecord gate cannot narrow to canonical, so assert at this single producer
+            // gate for the spread return below.
+            const result = requireRecord(
+              await run([...runArgs, ...args]),
+              'public final assurance operation result',
+            ) as Record<string, CanonicalJsonValue>;
 
             const typedResult = parseTestRunPayload({
               schema: result.schema,
@@ -5425,7 +5439,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               state_version: result.state_version,
             });
 
-            return { ...result, state_version: requireStateVersion(typedResult.state_version) };
+            // SAFETY: state_version is the payload's validated JSON member (requireStateVersion checks its shape);
+            // the object it returns is a structural JSON record, so satisfy the canonical index contract of the
+            // narrowed return annotation.
+            return {
+              ...result,
+              state_version: requireStateVersion(typedResult.state_version) as StateVersion & CanonicalJsonObject,
+            };
           };
 
         const terminalHost = fixture.store.readHostStateSnapshot(fixture.identity);
@@ -5437,7 +5457,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(terminal.state_version).toEqual(terminalJournal.version);
         expect(terminal.next_actions).toEqual([]);
         expect(terminal.issued_actions).toEqual([]);
-        const instruction = requireRecord(terminal.delivery_instruction, 'terminal delivery instruction');
+        // SAFETY: terminal.delivery_instruction is a member of the emitted JSON payload contract (narrowed above),
+        // so its members are structural canonical values; the shared requireRecord gate cannot narrow to canonical,
+        // so assert at this single producer gate for the toEqual comparisons below.
+
+        const instruction = requireRecord(terminal.delivery_instruction, 'terminal delivery instruction') as Record<
+          string,
+          CanonicalJsonValue
+        >;
+
         expect(instruction).toMatchObject({
           implementation_fingerprint: sourceScope.digest,
           destination: deliveryProposal.destination,
@@ -5568,8 +5596,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(issueReviews.next_actions).toEqual([]);
         assert.ok(Array.isArray(issueReviews.issued_actions));
 
-        const issuedReviews = issueReviews.issued_actions.map((action) =>
-          requireRecord(action, 'issued final assurance review'),
+        // SAFETY: issued_actions members are the emitted JSON payload contract of the narrowed publicRun result
+        // above, so each record is structural canonical; the shared requireRecord gate cannot narrow to canonical,
+        // so assert at this single producer gate for the reportBody/reportPathFor calls below.
+        const issuedReviews = issueReviews.issued_actions.map(
+          (action) => requireRecord(action, 'issued final assurance review') as Record<string, CanonicalJsonValue>,
         );
 
         expect(issuedReviews.map((action) => [action.kind, action.perspective])).toEqual([
@@ -5579,10 +5610,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         ]);
         expect(issuedReviews.every((action) => isStringValue(action.issue_id))).toBe(true);
 
+        // Producer: issued/reverse action records and the persisted review observation are JSON-representable
+        // payloads serialized into report files via JSON.stringify and parsed by the CLI's report gate.
         const reportBody = (
-          action: Record<string, unknown>,
+          action: Record<string, CanonicalJsonValue>,
           kind: 'review' | 'reverse',
-          review?: Record<string, unknown>,
+          review?: Record<string, CanonicalJsonValue>,
         ) => {
           const packet = requireRecord(action.packet, 'issued assurance packet');
 
@@ -5591,6 +5624,8 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
           if (!isStringValue(actionId) || !isStringValue(issueId))
             throw new Error('Issued assurance action lacks its returned IDs.');
+
+          if (!isStringValue(action.perspective)) throw new Error('Issued assurance action lacks its perspective.');
 
           let reviewActionId: string | undefined,
             reviewIssueId: string | undefined,
@@ -5648,7 +5683,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           return report;
         };
 
-        const reportPathFor = (kind: string, action: Record<string, unknown>) => {
+        // Producer: issued/reverse action records build the report file names below; they are JSON-representable.
+        const reportPathFor = (kind: string, action: Record<string, CanonicalJsonValue>) => {
+          if (!isStringValue(action.perspective)) throw new Error('Issued action lacks its perspective.');
+
           const perspective = String(action.perspective);
 
           return path.join(
@@ -5681,7 +5719,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(fixture.store.readFinalAssurance(fixture.identity, 1)).toEqual(finalBeforeStaleReport);
 
         let currentVersion = requireStateVersion(issueReviews.state_version),
-          finalReviewResult: Record<string, unknown> | undefined;
+          finalReviewResult: Record<string, CanonicalJsonValue> | undefined;
 
         for (const [index, review] of issuedReviews.entries()) {
           const reportPath = reportPathFor('final-review', review);
@@ -5780,8 +5818,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(issueReverses.status).toBe('assurance_wave_issued');
         assert.ok(Array.isArray(issueReverses.issued_actions));
 
-        const issuedReverses = issueReverses.issued_actions.map((action) =>
-          requireRecord(action, 'issued final assurance reverse'),
+        // SAFETY: issued_actions members are the emitted JSON payload contract of the narrowed publicRun result
+        // above, so each record is structural canonical; the shared requireRecord gate cannot narrow to canonical,
+        // so assert at this single producer gate for the reportPathFor/reportBody calls below.
+        const issuedReverses = issueReverses.issued_actions.map(
+          (action) => requireRecord(action, 'issued final assurance reverse') as Record<string, CanonicalJsonValue>,
         );
 
         expect(issuedReverses.map((action) => [action.kind, action.perspective])).toEqual([
@@ -5790,16 +5831,19 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           ['reverse', 'assurance'],
         ]);
         currentVersion = requireStateVersion(issueReverses.state_version);
-        let reverseResult: Record<string, unknown> | undefined;
+        let reverseResult: Record<string, CanonicalJsonValue> | undefined;
 
         for (const [index, reverse] of issuedReverses.entries()) {
+          // SAFETY: the persisted observation round-trips through the host-state store as JSON, so its members
+          // are structural canonical values; the shared requireRecord gate cannot narrow to canonical, so assert
+          // at this single gate for the reportBody third-argument call below.
           const acceptedReview = requireRecord(
             fixture.store
               .readFinalAssurance(fixture.identity, 1)
               ?.state.actions.find((action) => action.kind === 'review' && action.perspective === reverse.perspective)
               ?.observation,
             'persisted perspective review observation',
-          );
+          ) as Record<string, CanonicalJsonValue>;
 
           expect(reverse.target_agent_id).toBe(acceptedReview.agent_id);
           const reportPath = reportPathFor('final-reverse', reverse);
@@ -6738,7 +6782,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             status: 'released_by_explicit_operator_action',
           };
 
-          const records: readonly (readonly [string, Record<string, unknown>, Record<string, unknown>])[] = [
+          // Producer: the journal/ready/releasedLock/release literals and the per-record override literals are
+          // JSON-representable values serialized into the generation directory via record() below.
+          const records: readonly (readonly [
+            string,
+            Record<string, CanonicalJsonValue>,
+            Record<string, CanonicalJsonValue>,
+          ])[] = [
             ['prepared-install.json', journal, { plan_sha256: 'd'.repeat(64) }],
             ['install-ready.json', ready, { status: 'not-ready' }],
             ['maintenance-lock.released.v1.json', releasedLock, { cutover_id: 'other-generation' }],

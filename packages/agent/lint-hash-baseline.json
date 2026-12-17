@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-17 errors=2305",
+  "generatedFrom": "oxlint json 2026-12-17 errors=2296",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -1621,9 +1621,6 @@
     },
     "tests/run-entrypoint-mutation.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 4
-    },
-    "tests/run-entrypoint-mutation.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 9
     },
     "tests/run-entrypoint-recovery.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
