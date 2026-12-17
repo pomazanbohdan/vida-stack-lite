@@ -17711,7 +17711,17 @@ export class HostStateStore {
     identity: WorkIdentity,
     attempt: number,
   ): HistoricalCorrectiveSuccessorReceipt | null {
-    if (!historyTableExists(this.#database, 'agent_host_historical_corrective_successor')) return null;
+    // Table-presence check reuses the fenced transaction's cached table set
+    // (the IN-list history load) when available; every history writer drops
+    // cache.availableTables after DDL, so the cached answer stays current.
+    if (
+      !historyTableExists(
+        this.#database,
+        'agent_host_historical_corrective_successor',
+        this.#storedWorkHistoryReadCache?.availableTables,
+      )
+    )
+      return null;
 
     const row = this.#database
       .query<{ payload: string; digest: string }, [string, string, number]>(
@@ -17995,7 +18005,17 @@ export class HostStateStore {
   }
 
   #historicalCorrectiveLineage(work: WorkState, attempt?: number): CorrectiveAuthorityLineage | undefined {
-    if (!historyTableExists(this.#database, 'agent_host_historical_corrective_successor')) return undefined;
+    // Table-presence check reuses the fenced transaction's cached table set
+    // (the IN-list history load) when available; every history writer drops
+    // cache.availableTables after DDL, so the cached answer stays current.
+    if (
+      !historyTableExists(
+        this.#database,
+        'agent_host_historical_corrective_successor',
+        this.#storedWorkHistoryReadCache?.availableTables,
+      )
+    )
+      return undefined;
 
     const rows = this.#database
       .query<{ payload: string; digest: string; attempt: number }, SQLQueryBindings[]>(
