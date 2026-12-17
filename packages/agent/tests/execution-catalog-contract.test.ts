@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canonicalJsonDigest, isPlainRecord } from '../src/contracts/canonical-json-core.ts';
+import { canonicalJsonDigest, isPlainRecord, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { parseRuntimeConfigDocument } from '../src/config/runtime-config.ts';
 import { parseExecutionCatalog, type CatalogKind, type CatalogOrigin } from '../src/config/execution-catalog.ts';
 import { resolveExecutionRoute, type ValidatedRoutingInput } from '../src/config/execution-routing.ts';
@@ -41,7 +41,9 @@ interface ComponentDocument {
   kind: CatalogKind;
   origin: CatalogOrigin;
   meta: ComponentMeta;
-  entries: Record<string, Record<string, unknown>>;
+  // Producer: the scoped literal bodies of the role/profile/task/team/workflow builders below; every member is
+  // a JSON.parse-representable value and the entries round-trip through JSON.parse in the clone tests.
+  entries: Record<string, Record<string, CanonicalJsonValue>>;
 }
 
 interface FilePin {
@@ -89,7 +91,6 @@ interface RoutingDocument {
   routes: Record<string, RouteDefinition>;
   global: GlobalRouteRules;
   products?: Record<string, ProductRouteRules>;
-  [key: string]: unknown;
 }
 
 interface EnablementDocument {
@@ -101,13 +102,16 @@ interface EnablementDocument {
 interface ProjectBase {
   schema: string;
   revision: unknown;
-  projects: Record<string, unknown>[];
-  work_items: Record<string, unknown>;
-  [key: string]: unknown;
+  // Producer: baseProject() gates retained.projects and retained.work_items of
+  // parseRuntimeConfigDocument output (the owner declares CanonicalJsonValue) through requireRecord/recordArray;
+  // members are structural canonical values.
+  projects: Record<string, CanonicalJsonValue>[];
+  work_items: Record<string, CanonicalJsonValue>;
 }
 
 interface ProjectFixture extends ProjectBase {
-  catalog_source: Record<string, unknown>;
+  // Producer: the source literal in makeInput(); every member is a JSON.parse-representable string value.
+  catalog_source: Record<string, CanonicalJsonValue>;
   catalog_components: CatalogPins;
   catalog_provenance: Provenance;
 }
@@ -120,13 +124,19 @@ interface CatalogInput {
   file_digests: Record<string, string>;
 }
 
-function requireRecord(value: unknown, label: string): Record<string, unknown> {
+// Producer: callers feed parseRuntimeConfigDocument output (the owner declares CanonicalJsonValue), fixture
+// project records and parsed-catalog rows that round-trip through JSON.parse; parsed members are structural
+// canonical values (canonical-json-core domain).
+function requireRecord(value: unknown, label: string): Record<string, CanonicalJsonValue> {
   if (!isPlainRecord(value)) throw new Error(label + ' must be a plain object.');
 
-  return value;
+  // SAFETY: the isPlainRecord gate cannot narrow to canonical, so assert at this single producer gate for the
+  // config, work-item, manifest and array readers below.
+  return value as Record<string, CanonicalJsonValue>;
 }
 
-function recordArray(value: unknown, label: string): Record<string, unknown>[] {
+// Producer: the project manifest rows behind requireRecord above; members are structural canonical values.
+function recordArray(value: unknown, label: string): Record<string, CanonicalJsonValue>[] {
   if (!Array.isArray(value)) throw new Error(label + ' must be an array.');
 
   return value.map((item, index: number) => requireRecord(item, label + ' entry ' + index));
@@ -171,10 +181,11 @@ function baseProject(): ProjectBase {
   };
 }
 
+// Producer: the scoped builder bodies below; every member is a JSON.parse-representable value.
 function component(
   origin: CatalogOrigin,
   kind: CatalogKind,
-  entries: Record<string, Record<string, unknown>>,
+  entries: Record<string, Record<string, CanonicalJsonValue>>,
 ): ComponentDocument {
   const id = origin + '-' + kind;
 
@@ -190,18 +201,21 @@ function component(
   return { schema: 'ExecutionCatalogComponent', kind, origin, meta, entries };
 }
 
-function scoped(body: Record<string, unknown>) {
+// Producer: the scoped literal bodies of the builders below; every member is a JSON.parse-representable value.
+function scoped(body: Record<string, CanonicalJsonValue>) {
   return { scope: { repository: true }, ...body };
 }
 
+// Producer: the scoped literal body below; every member is a JSON.parse-representable value.
 function role(
   actor_class = 'source_writer',
   allowed_effects = ['read', 'source_write', 'test_execute', 'delivery_prepare'],
-): Record<string, unknown> {
+): Record<string, CanonicalJsonValue> {
   return scoped({ actor_class, capabilities: ['execute-work'], allowed_effects });
 }
 
-function profile(): Record<string, unknown> {
+// Producer: the scoped literal body below; every member is a JSON.parse-representable value.
+function profile(): Record<string, CanonicalJsonValue> {
   return scoped({
     model: 'test-model',
     reasoning: 'high',
@@ -212,7 +226,8 @@ function profile(): Record<string, unknown> {
   });
 }
 
-function task(): Record<string, unknown> {
+// Producer: the scoped literal body below; every member is a JSON.parse-representable value.
+function task(): Record<string, CanonicalJsonValue> {
   return scoped({
     version: 1,
     purpose: 'Implement admitted work',
@@ -225,7 +240,8 @@ function task(): Record<string, unknown> {
   });
 }
 
-function team(level: string): Record<string, unknown> {
+// Producer: the scoped literal body below; every member is a JSON.parse-representable value.
+function team(level: string): Record<string, CanonicalJsonValue> {
   return scoped({
     level,
     members: ['package:role/developer'],
@@ -242,7 +258,8 @@ function team(level: string): Record<string, unknown> {
   });
 }
 
-function workflow(): Record<string, unknown> {
+// Producer: the scoped literal body below; every member is a JSON.parse-representable value.
+function workflow(): Record<string, CanonicalJsonValue> {
   return scoped({
     assurance_profile: 'task_focused',
     max_attempts: 2,
@@ -620,7 +637,12 @@ test('catalog-t01-strict-manifest-rejects-missing-extra-duplicate-refs', () => {
   refreshDigests(duplicate);
   expect(() => parseExecutionCatalog(duplicate)).toThrow();
   const unknownField = makeInput();
-  unknownField.routing.unregistered = true;
+
+  // The unregistered field is not a modelled member; Reflect.set injects it the way the intent/team cases below
+  // inject their unmodelled fields.
+  if (!Reflect.set(unknownField.routing, 'unregistered', true))
+    throw new TypeError('Could not set unregistered routing field.');
+
   refreshDigests(unknownField);
   expect(() => parseExecutionCatalog(unknownField)).toThrow(/strict schema/);
   const missingRoute = makeInput();
@@ -747,7 +769,7 @@ test('catalog-t01-enforce-scope-and-class-checks', () => {
   }
 
   outOfScope.components.package.teams.entries['standard-team']!.scope = {
-    product_ids: [projectIds(outOfScope.project)[1]],
+    product_ids: [projectIds(outOfScope.project)[1]!],
   };
   refreshDigests(outOfScope);
   expect(() => resolveExecutionRoute(routeInput(parsed(outOfScope), projectIds(outOfScope.project)[0]!))).toThrow(
