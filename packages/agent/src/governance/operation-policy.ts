@@ -42,10 +42,12 @@ function parseJsonValue(raw: string): CanonicalJsonValue {
   return structuredJsonValue(parsed);
 }
 
-function parseJsonRecord(value: unknown): Record<string, unknown> {
+function parseJsonRecord(value: unknown): Record<string, CanonicalJsonValue> {
   if (!isPlainRecord(value)) throw new Error('governance JSON object is invalid');
 
-  return value;
+  // SAFETY: callers pass only parseJsonValue output (canonicalJson -> JSON.parse -> structuredJsonValue);
+  // guarded record members are JSON-representable by construction.
+  return value as Record<string, CanonicalJsonValue>;
 }
 
 function operationPolicyFrom(value: unknown): OperationPolicy {
@@ -180,17 +182,17 @@ function toolName(value: string): void {
 export class OperationPolicyGuard {
   readonly #session = new PolicySession(crypto.randomUUID());
   readonly #policy: OperationPolicy;
-  readonly #validateWrite: (args: Readonly<Record<string, unknown>>) => void;
+  readonly #validateWrite: (args: Readonly<Record<string, CanonicalJsonValue>>) => void;
   #queue: Promise<void> = Promise.resolve();
   #inFlight = 0;
   readonly #runningTools = new Map<string, number>();
 
-  constructor(policy: OperationPolicy, validateWrite: (args: Readonly<Record<string, unknown>>) => void) {
+  constructor(policy: OperationPolicy, validateWrite: (args: Readonly<Record<string, CanonicalJsonValue>>) => void) {
     this.#policy = freezeJsonValue(operationPolicyFrom(parseJsonValue(canonicalJson(policy))));
     this.#validateWrite = validateWrite;
   }
 
-  async evaluate(tool: string, args: Record<string, unknown>): Promise<EvaluationResult> {
+  async evaluate(tool: string, args: Record<string, CanonicalJsonValue>): Promise<EvaluationResult> {
     toolName(tool);
     const rules: PolicyRuleResult[] = [];
     const denyReasons: string[] = [];
@@ -237,11 +239,11 @@ export class OperationPolicyGuard {
 
   run(
     tool: string,
-    args: Record<string, unknown>,
-    execute: (args: Record<string, unknown>) => unknown,
+    args: Record<string, CanonicalJsonValue>,
+    execute: (args: Record<string, CanonicalJsonValue>) => unknown,
   ): Promise<unknown> {
     toolName(tool);
-    const snapshot: Record<string, unknown> = freezeJsonValue(parseJsonRecord(parseJsonValue(canonicalJson(args))));
+    const snapshot = freezeJsonValue(parseJsonRecord(parseJsonValue(canonicalJson(args))));
     // Serialize admission, not the effect. Reserve capacity before releasing the queue.
     const admitted = this.#enqueueAdmission(() => this.#admit(tool, snapshot));
 
@@ -290,7 +292,7 @@ export class OperationPolicyGuard {
       throw new GovernanceDenied('governed write attempt limit reached', 'attempt_limit', 'max_attempts', { cause });
   }
 
-  async #admit(tool: string, args: Record<string, unknown>): Promise<void> {
+  async #admit(tool: string, args: Record<string, CanonicalJsonValue>): Promise<void> {
     await this.#recordAttempt();
     const evaluation = await this.evaluate(tool, args);
 
