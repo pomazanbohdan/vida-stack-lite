@@ -4616,9 +4616,11 @@ bun run check:fast
 `test:targeted` forwards file arguments through the pinned launcher
 (`bun bin/bun.ts test`); the direct form
 `bun test --timeout 5000 tests/<FILE>.test.ts` is equivalent once the pinned
-runtime is active. `check:fast` runs `bun check` over the tsconfig, bin,
-tooling and tests projects in one serial lane; measured 1.8s for 1152 files,
-0.4-0.5s per project, without the `quality:current` gate. Never run `bun test`
+runtime is active. `check:fast` runs four `bun check` children concurrently
+for the tsconfig, bin, tooling and tests projects. The previous sequential
+chain measured 1.8s for 1152 files (0.4-0.5s per project); the parallel runner
+saves wall time at a higher memory peak. It skips the `quality:current` gate.
+Never run `bun test`
 with no file argument, `test`, `test:pinned`, `typecheck:pinned` or `verify` in
 a delegate worktree: `test:pinned` is the quality gate plus 144 suites at
 `--timeout 5000`, and the coordinator runs broad validation centrally before
@@ -4627,6 +4629,28 @@ that reads `dist` first - for example `tests/execution-catalog-contract.test.ts`
 whose SDK/standalone inventory cases throw `Runtime package public exports are
 incomplete; build the package before production execution.` - needs the dist
 step above before it can pass.
+
+### Shared-host memory admission
+
+The local 35B Pi model, Bun checks and coordinator share host memory. The
+three-lane limit is a ceiling, not a target. Before dispatching, sample free
+physical RAM with `Get-CimInstance Win32_OperatingSystem` and record the value
+in the work log. Below 4 GiB, dispatch no Pi lane and defer memory-heavy
+checks/builds. From 4 to 8 GiB, admit at most one Pi writer and run the four
+project checks sequentially instead of `check:fast`:
+
+```text
+bun check --no-script --project tsconfig.json --no-pretty
+bun check --no-script --project bin/tsconfig.json --no-pretty
+bun check --no-script --project tooling/tsconfig.json --no-pretty
+bun check --no-script --project tests/tsconfig.json --no-pretty
+```
+
+At 8 GiB or more, admit up to three writers only while no coordinator
+check/build is active. Run checks and targeted suites in the foreground, one
+memory-heavy command at a time; never leave a background check running beside
+lane authoring. A RAM-guard stop closes admission until memory is re-measured;
+preserve the lane diff and do not retry automatically.
 
 ### Parallel multi-suite runs (developer iteration only)
 
