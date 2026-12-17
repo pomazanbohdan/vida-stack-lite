@@ -2190,7 +2190,11 @@ test('snapshot import retains the old selection of a reused contour name without
 
 test('a reused contour name cannot import mismatched historical registry, Source, or executed-test bindings', () => {
   const attempt = retainedRunObservation();
-  const currentSources = [...attempt.sources, digest('src/documentation/forward-journal.ts')];
+  const bunCliRun = mutationPartitions().find(({ name }) => name === 'bun-cli-run');
+
+  if (!bunCliRun?.tests || !bunCliRun.sources) throw new Error('bun-cli-run partition is missing.');
+
+  const currentSources = bunCliRun.sources.map((file) => digest(file));
   const currentTools = [digest('tooling/mutation-partitions.ts', 'd')];
   expect(() => mergeContourProgress(empty, [{ ...attempt, tools: currentTools }])).toThrow(/Source selection/);
   expect(() => mergeContourProgress(empty, [{ ...attempt, sources: currentSources }])).toThrow(/Source selection/);
@@ -2198,7 +2202,18 @@ test('a reused contour name cannot import mismatched historical registry, Source
     /executed tests differ/,
   );
 
-  const current = { ...attempt, run_id: 'current-run', sources: currentSources, tools: currentTools };
+  const currentTests = bunCliRun.tests.map((file) => digest(file));
+
+  const current = {
+    ...attempt,
+    run_id: 'current-run',
+    sources: currentSources,
+    tests: currentTests,
+    closure: [...currentSources, ...currentTests, ...currentTools],
+    selected_tests: currentTests,
+    tools: currentTools,
+  };
+
   const mixed = mergeContourProgress(empty, [attempt, current]);
   expect(mixed.attempts).toHaveLength(2);
   expect(
