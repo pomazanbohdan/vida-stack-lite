@@ -59,8 +59,12 @@ const hostStateReviewedTestInputs = [
     sha256: '7e7312c3047b710265249c90ac166468f932e0bc80852f5e76f9e3cbae8798b8',
   },
   {
+    path: 'tests/bun/host-state-completed-source-report-recovery-frontier.test.ts',
+    sha256: '6fbb71f61b5019b75116d714b794307baa42f732ca1894d531a809a7b48657b0',
+  },
+  {
     path: 'tests/bun/host-state-completed-source-report-recovery.test.ts',
-    sha256: '81ac14f3f535be634359e3c70b0c7e36bfc3b8b3e76130b2264e69e58c3ab7ae',
+    sha256: 'a0db0e4681485dd441ef5b58036e7db51abcb16d393aa6aaded2d78d3b6c0892',
   },
   { path: 'tests/bun/host-state.test.ts', sha256: '11e6a2589ef1ac392946621b42554bd7d3bb3154d091626ed30a7f3575477a18' },
   {
@@ -796,16 +800,21 @@ describe('prepareCurrentCoverageShardLaunches', () => {
       tests.includes('tests/bun/host-state-completed-source-report-recovery.test.ts'),
     );
 
+    const frontier = assignments?.find(({ tests }) =>
+      tests.includes('tests/bun/host-state-completed-source-report-recovery-frontier.test.ts'),
+    );
+
     expect(host?.shard_id).toBeDefined();
     expect(stopped?.shard_id).toBeDefined();
     expect(extracted?.shard_id).toBe(host?.shard_id);
-    expect(stopped?.shard_id).toBe(host?.shard_id);
+    expect(frontier?.shard_id).toBe(host?.shard_id);
+    expect(stopped?.shard_id).not.toBe(host?.shard_id);
 
     const callerNamespace = 'namespace:' + consumer.root_identity_sha256;
     const packageTmpNamespace = 'namespace:' + sha256(hostScope.package_root_identity_sha256 + '\0.tmp');
 
-    expect(host?.shared_resources).toEqual([callerNamespace, packageTmpNamespace]);
-    expect(stopped?.shared_resources).toEqual([callerNamespace, packageTmpNamespace]);
+    expect(host?.shared_resources).toEqual([callerNamespace]);
+    expect(stopped?.shared_resources).toEqual([packageTmpNamespace]);
     expect(callback({ metadata, scope: hostScope })).toBeNull();
     expect(
       callback({ metadata, scope: { ...hostScope, platform: 'win32' }, consumer_configuration: consumer }),

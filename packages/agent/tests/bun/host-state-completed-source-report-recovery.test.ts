@@ -72,9 +72,9 @@ registerHostStateFixtureHooks({
   },
 });
 
-test.each(['rollback', 'terminal-history', 'commit', 'next-wave', 'queued-ticket', 'frontier-history'] as const)(
+test.each(['rollback', 'terminal-history', 'commit'] as const)(
   'completed Source report Host recovery %s preserves genuine writer lineage',
-  async (mode) => {
+  async (mode: 'rollback' | 'terminal-history' | 'commit' | 'next-wave' | 'queued-ticket' | 'frontier-history') => {
     const started = performance.now();
     const deadline = started + nativeHostWorkflowCaseTimeoutMs;
     let rootOwned: string | undefined;

@@ -211,6 +211,7 @@ export const hostStateContour = {
   ],
   tests: [
     'tests/automatic-work-absorption.test.ts',
+    'tests/bun/host-state-completed-source-report-recovery-frontier.test.ts',
     'tests/bun/host-state-completed-source-report-recovery.test.ts',
     'tests/bun/host-state.test.ts',
     'tests/bun/task-source-writer-report.test.ts',
@@ -793,6 +794,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'tests/bun/runtime-initialization.test.ts',
         'tests/bun/host-state.test.ts',
         'tests/bun/host-state-completed-source-report-recovery.test.ts',
+        'tests/bun/host-state-completed-source-report-recovery-frontier.test.ts',
         'tests/audit-partial-init.test.ts',
         'tests/project-configuration-rebind-binding.test.ts',
       ],

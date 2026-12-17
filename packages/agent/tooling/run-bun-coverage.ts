@@ -174,7 +174,9 @@ const hostStateTestDigests = {
   'tests/automatic-work-absorption.test.ts': '7e7312c3047b710265249c90ac166468f932e0bc80852f5e76f9e3cbae8798b8',
   'tests/bun/host-state.test.ts': '11e6a2589ef1ac392946621b42554bd7d3bb3154d091626ed30a7f3575477a18',
   'tests/bun/host-state-completed-source-report-recovery.test.ts':
-    '81ac14f3f535be634359e3c70b0c7e36bfc3b8b3e76130b2264e69e58c3ab7ae',
+    'a0db0e4681485dd441ef5b58036e7db51abcb16d393aa6aaded2d78d3b6c0892',
+  'tests/bun/host-state-completed-source-report-recovery-frontier.test.ts':
+    '6fbb71f61b5019b75116d714b794307baa42f732ca1894d531a809a7b48657b0',
   'tests/bun/task-source-writer-report.test.ts': 'b163e252328574bbd93f1ae23ea9f9aaf599243755cfd9dae3df55d7539b7836',
   'tests/bun/terminal-assurance-atomic.test.ts': '263ed0a47a2e2c9dd6f794dd8b1c191554c2a8e3601f348a6943470942e54b32',
   'tests/bun/terminal-assurance-authorized.test.ts': '129976d8ddd3b16c9d1f20ef29d8af2bbacc047bbdb13e8de1180154803bf453',
@@ -248,6 +250,7 @@ export function focusedCoverageShardReview(
       ? {
           'tests/bun/host-state.test.ts': [`namespace:${callerNamespace}`],
           'tests/bun/host-state-completed-source-report-recovery.test.ts': [`namespace:${callerNamespace}`],
+          'tests/bun/host-state-completed-source-report-recovery-frontier.test.ts': [`namespace:${callerNamespace}`],
           'tests/stopped-source-capture.test.ts': [
             `namespace:${sha256(scope.package_root_identity_sha256 + '\0.tmp')}`,
           ],
