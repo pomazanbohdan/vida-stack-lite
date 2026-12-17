@@ -143,7 +143,7 @@ import type { LifecycleState } from '../../src/lifecycle/lifecycle-state.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import * as nodeFs from 'node:fs';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -214,32 +214,34 @@ import {
 } from '../../src/governance/edictum-boundary.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../../src/config/storage-read-admission.ts';
 import * as persistedRows from '../../src/config/host-persisted-row.ts';
-import { configuredTestContext } from '../configured-context.ts';
 import { isNumberValue, isObjectValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
+import {
+  admittedHostDatabases,
+  bundleRoot,
+  children,
+  configuredInstructionRoot,
+  databasePath,
+  failedProducerRoots,
+  firstOf,
+  handles,
+  identity,
+  producerRoots,
+  registerHostStateFixtureHooks,
+  root,
+  runtimeConfigPrefix,
+  sourceLeaseConfig,
+  workspace,
+} from '../helpers/host-state-test-shared.ts';
 
-const workspace = 'a'.repeat(64);
 const failedFinalHostCaseTimeoutMs = 20_000;
 // These integration cases exercise the real workflow and writer reservation during setup.
 
 const nativeHostWorkflowCaseTimeoutMs = 60_000;
 
-const runtimeConfigPrefix = (value: string): string => {
-  const cleaned = value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-
-  return /^[A-Z]/.test(cleaned) ? cleaned : `P${cleaned}`;
-};
 // Keep a stable export snapshot because Bun updates live builtin namespaces when
 // a scoped module mock is registered.
 
 const originalFsExports = { ...nodeFs };
-const bundleRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-
-const identity = {
-  repository_id: 'project-repository',
-  project_ids: ['project'],
-  integrations_digest: 'e'.repeat(64),
-  work_id: 'work',
-} satisfies WorkIdentity;
 
 type HostStateWrite = Parameters<HostStateStore['compareAndSwapHostState']>[0];
 
@@ -270,21 +272,9 @@ type WorkBinding = WorkState['binding'];
 
 type LifecycleArtifact = WorkState['lifecycle']['references'][number];
 
-let root!: string;
-let configuredInstructionRoot!: string;
-
-type HostFixtureInputs = { instructions: Buffer; sidecar: Buffer; runtimeTemplate: string };
-
-let hostFixtureInputs!: HostFixtureInputs;
-let databasePath!: string;
 let database!: Database;
 let store!: HostStateStore;
 let preserveHostFixtureRoot: boolean | 'expected UNKNOWN' | 'case failed or timed out' = false;
-const handles: Database[] = [];
-const admittedHostDatabases = new WeakSet<Database>();
-const children: import('node:child_process').ChildProcess[] = [];
-const producerRoots: string[] = [];
-const failedProducerRoots = new Set<string>();
 // SAFETY: structuredClone deep-clones the runtime value unchanged; DeepMutable<T> only relaxes readonly modifiers, so the clone introduces no shape change.
 
 const clone = <T>(value: T): DeepMutable<T> => structuredClone(value) as DeepMutable<T>;
@@ -898,14 +888,6 @@ function arrayAt(record: Record<string, unknown>, key: string): unknown[] {
   if (!Array.isArray(value)) throw new Error(`expected array at ${key}`);
 
   return value;
-}
-
-function firstOf<T>(values: readonly T[], label: string): T {
-  const first = values[0];
-
-  if (first === undefined) throw new Error(`${label} fixture is missing`);
-
-  return first;
 }
 
 function atIndex<T>(values: readonly T[], index: number, label: string): T {
@@ -14957,112 +14939,19 @@ function reconciliationAuthorization(
   return createWorkflowReconciliationAuthorization('runtime:test-verifier', request, state);
 }
 
-beforeAll(() => {
-  configuredInstructionRoot = configuredTestContext().repositoryRoot;
-  hostFixtureInputs = {
-    instructions: readFileSync(path.join(configuredInstructionRoot, 'AGENTS.md')),
-    sidecar: readFileSync(path.join(configuredInstructionRoot, 'AGENT.sidecar.md')),
-    runtimeTemplate: readFileSync(path.join(bundleRoot, 'templates/agent-runtime.config.template.v1.yaml'), 'utf8'),
-  };
-});
-
-beforeEach(async () => {
-  preserveHostFixtureRoot = false;
-  root = await mkdtemp(path.join(tmpdir(), 'host-state-'));
-
-  try {
-    writeFileSync(path.join(root, 'AGENTS.md'), hostFixtureInputs.instructions);
-    writeFileSync(path.join(root, 'AGENT.sidecar.md'), hostFixtureInputs.sidecar);
-    const policyRoot = path.join(root, 'docs/agent-instructions');
-    mkdirSync(policyRoot, { recursive: true });
-    writeFileSync(
-      path.join(policyRoot, 'documentation-policy.v1.json'),
-      JSON.stringify(
-        {
-          schema: 'DocumentationPolicy/v1',
-          policy_id: 'host-state-test-documentation',
-          project_id: firstOf(identity.project_ids, 'fixture project identity'),
-          source_path: 'docs/agent-instructions/documentation-policy.v1.json',
-          owner: 'project:host-state-test',
-          required: true,
-          canonical_roots: ['docs/agent-instructions'],
-          map_paths: ['docs/agent-instructions/index.md'],
-          excluded_roots: ['.agent', '.planning'],
-          changelog_required: false,
-          changelog_path: null,
-          relations: ['documents'],
-          updated_at: '2026-10-13T00:00:00.000Z',
-        },
-        null,
-        2,
-      ) + '\n',
-    );
-    writeFileSync(path.join(policyRoot, 'index.md'), '# Fixture documentation map\n');
-
-    const runtimeTemplate = hostFixtureInputs.runtimeTemplate
-      .replaceAll('{{REPOSITORY}}', identity.repository_id)
-      .replaceAll('{{REPOSITORY_PREFIX}}', runtimeConfigPrefix(identity.repository_id))
-      .replaceAll('{{PROJECT}}', firstOf(identity.project_ids, 'project identity'))
-      .replaceAll('{{PRODUCT_PREFIX}}', runtimeConfigPrefix(firstOf(identity.project_ids, 'project identity')))
-      .replaceAll('{{BUNDLE}}', 'vida-agent');
-
-    writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), runtimeTemplate);
-    // The configured development-lifecycle source is package-owned and is resolved through runtimePackageAccess.
-    sourceLeaseConfig = loadRuntimeConfig(root);
-    databasePath = path.join(root, 'authority.db');
-    database = openHostStateDatabase(root, 'authority.db', workspace);
-    admittedHostDatabases.add(database);
-    handles.push(database);
-    store = new HostStateStore(database, workspace);
-  } catch (error) {
-    preserveHostFixtureRoot = true;
-    throw error;
-  }
-});
-
-afterEach(async () => {
-  identity.integrations_digest = 'e'.repeat(64);
-
-  for (const child of children.splice(0)) if (child.exitCode === null) child.kill();
-
-  for (const handle of handles.splice(0)) {
-    if (admittedHostDatabases.has(handle)) closeWorkspaceDatabaseWithAdmission(handle);
-    else handle.close();
-  }
-
-  for (const fixtureRoot of producerRoots.splice(0)) {
-    if (
-      path.dirname(fixtureRoot) !== path.resolve(tmpdir()) ||
-      !path.basename(fixtureRoot).startsWith('vida-producer-')
-    )
-      throw new Error('unsafe producer fixture cleanup');
-
-    if (failedProducerRoots.delete(fixtureRoot)) {
-      console.error('Failed producer fixture retained: ' + fixtureRoot);
-      continue;
-    }
-
-    try {
-      await rm(fixtureRoot, { recursive: true, force: true });
-    } catch (error) {
-      if (!(error instanceof Error) || !('code' in error) || error.code !== 'EBUSY') throw error;
-      console.error('Closed producer fixture retained (OS EBUSY): ' + fixtureRoot);
-    }
-  }
-
-  const relative = path.relative(path.resolve(tmpdir()), path.resolve(root));
-
-  if (!relative.startsWith('host-state-') || relative.includes(path.sep)) throw new Error('unsafe scratch cleanup');
-
-  if (preserveHostFixtureRoot) {
-    const reason = isStringValue(preserveHostFixtureRoot) ? preserveHostFixtureRoot : 'setup failed';
-    preserveHostFixtureRoot = false;
-    console.error(`Host fixture ${reason}; scratch root retained: ${root}`);
-
-    return;
-  }
-
-  await rm(root, { recursive: true, force: true });
+registerHostStateFixtureHooks({
+  getStore: () => store,
+  setStore: (value) => {
+    store = value;
+  },
+  getDatabase: () => database,
+  setDatabase: (value) => {
+    database = value;
+  },
+  getPreserveHostFixtureRoot: () => preserveHostFixtureRoot,
+  setPreserveHostFixtureRoot: (value) => {
+    preserveHostFixtureRoot = value;
+  },
 });
 
 async function producerFixture(name = 'producer'): Promise<{
@@ -23437,8 +23326,6 @@ function resourceFreeFixture(id = 'work', resource = 'file:src/task.ts') {
 
   return seed;
 }
-
-let sourceLeaseConfig: ReturnType<typeof loadRuntimeConfig>;
 
 async function writerFixture(
   id = 'work',
