@@ -891,6 +891,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'tests/initial-source-continuation.test.ts',
         'tests/initial-source-continuation-recovery-none.test.ts',
         'tests/initial-source-continuation-recovery-guards.test.ts',
+        'tests/initial-source-continuation-recovery-tail.test.ts',
         'tests/delivered-work-continuation.test.ts',
         'tests/historical-terminal-synthesis-capture.test.ts',
         'tests/historical-normalization-resume.test.ts',
