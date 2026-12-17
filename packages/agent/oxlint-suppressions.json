@@ -2038,14 +2038,11 @@
     }
   },
   "tests/run-entrypoint-mutation.test.ts": {
-    "anti-slop/no-known-value-widening": {
-      "count": 4
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 4
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 13
+      "count": 9
     }
   },
   "tests/run-entrypoint-recovery.test.ts": {
@@ -2062,14 +2059,11 @@
     }
   },
   "tests/run-entrypoint.test.ts": {
-    "anti-slop/no-known-value-widening": {
-      "count": 3
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 33
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 23
+      "count": 20
     }
   },
   "tests/runtime-config-rebind-limits.test.ts": {

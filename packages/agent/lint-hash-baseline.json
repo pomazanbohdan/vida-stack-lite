@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-17 errors=2531",
+  "generatedFrom": "oxlint json 2026-12-17 errors=2517",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -1865,20 +1865,11 @@
     "tests/run-entrypoint-fast-checks.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 4
     },
-    "tests/run-entrypoint-mutation.test.ts|anti-slop(no-known-value-widening)|2049e2da2919": {
-      "count": 1
-    },
-    "tests/run-entrypoint-mutation.test.ts|anti-slop(no-known-value-widening)|5935f140f814": {
-      "count": 1
-    },
-    "tests/run-entrypoint-mutation.test.ts|anti-slop(no-known-value-widening)|afd9de14df3b": {
-      "count": 2
-    },
     "tests/run-entrypoint-mutation.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 4
     },
     "tests/run-entrypoint-mutation.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 13
+      "count": 9
     },
     "tests/run-entrypoint-recovery.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
@@ -1887,15 +1878,6 @@
       "count": 3
     },
     "tests/run-entrypoint-unprepared-recovery.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 1
-    },
-    "tests/run-entrypoint.test.ts|anti-slop(no-known-value-widening)|c14e2f706353": {
-      "count": 1
-    },
-    "tests/run-entrypoint.test.ts|anti-slop(no-known-value-widening)|c308a2320ec7": {
-      "count": 1
-    },
-    "tests/run-entrypoint.test.ts|anti-slop(no-known-value-widening)|e6708660d2a5": {
       "count": 1
     },
     "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|030ae1c8565f": {
@@ -1915,9 +1897,6 @@
     },
     "tests/run-entrypoint.test.ts|anti-slop(no-unknown-parameters)|f84ecc45964e": {
       "count": 26
-    },
-    "tests/run-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|6e987ee3e1ac": {
-      "count": 3
     },
     "tests/run-entrypoint.test.ts|anti-slop(no-unsafe-dictionary-type)|7fbd2673d12d": {
       "count": 1
