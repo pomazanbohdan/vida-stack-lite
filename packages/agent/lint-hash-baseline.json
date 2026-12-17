@@ -893,23 +893,29 @@
     "tests/bun/host-state-expired-issued-source-report-recovery.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 5
     },
+    "tests/bun/host-state-session-producer.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/bun/host-state-session-producer.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 1
+    },
     "tests/bun/host-state.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
-      "count": 5
+      "count": 4
     },
     "tests/bun/host-state.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
       "count": 4
     },
     "tests/bun/host-state.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 15
+      "count": 10
     },
     "tests/bun/host-state.test.ts|anti-slop(no-unknown-returns)|b4bb3fec5c95": {
       "count": 1
     },
     "tests/bun/host-state.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
-      "count": 4
+      "count": 2
     },
     "tests/bun/host-state.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 8
+      "count": 6
     },
     "tests/bun/ordinary-terminal-code-adoption.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
       "count": 3
@@ -1226,8 +1232,17 @@
     "tests/helpers/fs-safe-native-binding.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
       "count": 2
     },
+    "tests/helpers/host-state-test-shared.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/helpers/host-state-test-shared.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 4
+    },
+    "tests/helpers/host-state-test-shared.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 2
+    },
     "tests/helpers/host-state-test-shared.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 9
+      "count": 10
     },
     "tests/helpers/initial-source-continuation-shared.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 1

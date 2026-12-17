@@ -70,7 +70,11 @@ const hostStateReviewedTestInputs = [
     path: 'tests/bun/host-state-expired-issued-source-report-recovery.test.ts',
     sha256: 'ebc53083bf7ad994f998697c898c93b1035c450527b5a702312639ee0a5a7d52',
   },
-  { path: 'tests/bun/host-state.test.ts', sha256: '61f956da69ee1cf08f86ae4f62ae52ed71d54fee221075077ef28e68a2e87056' },
+  {
+    path: 'tests/bun/host-state-session-producer.test.ts',
+    sha256: '63d1739b5b89f84c7a3e784b480b7746e667e1990368678a8d8069026727ae94',
+  },
+  { path: 'tests/bun/host-state.test.ts', sha256: '2d20bdee6c6f17137be3b297135de06e4f87d85b9af6fca2e11b260aeb4d2168' },
   {
     path: 'tests/bun/task-source-writer-report.test.ts',
     sha256: 'b163e252328574bbd93f1ae23ea9f9aaf599243755cfd9dae3df55d7539b7836',
@@ -812,18 +816,23 @@ describe('prepareCurrentCoverageShardLaunches', () => {
       tests.includes('tests/bun/host-state-expired-issued-source-report-recovery.test.ts'),
     );
 
+    const sessionProducer = assignments?.find(({ tests }) =>
+      tests.includes('tests/bun/host-state-session-producer.test.ts'),
+    );
+
     expect(host?.shard_id).toBeDefined();
     expect(stopped?.shard_id).toBeDefined();
     expect(extracted?.shard_id).toBe(host?.shard_id);
     expect(frontier?.shard_id).toBe(host?.shard_id);
     expect(expiredIssued?.shard_id).toBe(host?.shard_id);
-    expect(stopped?.shard_id).toBe(host?.shard_id);
+    expect(sessionProducer?.shard_id).toBe(host?.shard_id);
+    expect(stopped?.shard_id).not.toBe(host?.shard_id);
 
     const callerNamespace = 'namespace:' + consumer.root_identity_sha256;
     const packageTmpNamespace = 'namespace:' + sha256(hostScope.package_root_identity_sha256 + '\0.tmp');
 
-    expect(host?.shared_resources).toEqual([callerNamespace, packageTmpNamespace]);
-    expect(stopped?.shared_resources).toEqual([callerNamespace, packageTmpNamespace]);
+    expect(host?.shared_resources).toEqual([callerNamespace]);
+    expect(stopped?.shared_resources).toEqual([packageTmpNamespace]);
     expect(callback({ metadata, scope: hostScope })).toBeNull();
     expect(
       callback({ metadata, scope: { ...hostScope, platform: 'win32' }, consumer_configuration: consumer }),

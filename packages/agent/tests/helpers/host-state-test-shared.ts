@@ -5,7 +5,7 @@
 
 import { afterEach, beforeAll, beforeEach, expect } from 'bun:test';
 import type { Database, SQLQueryBindings } from 'bun:sqlite';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -13,12 +13,18 @@ import { fileURLToPath } from 'node:url';
 import {
   HostStateStore,
   openHostStateDatabase,
+  type CoordinationClaim,
   type CoordinationLedger,
+  type CoordinationTicket,
   type HostStateSnapshot,
+  type MaintenanceFenceBinding,
+  type MaintenanceReleaseVerifier,
   type StateVersion,
   type WorkIdentity,
   type WorkState,
 } from '../../src/host-state.ts';
+import { validateLifecycleAggregate, type LifecycleState } from '../../src/lifecycle/lifecycle-state.ts';
+import { validateCoordinationLedgerV1 } from '../../src/contracts/envelopes.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../../src/config/storage-read-admission.ts';
 import { configuredTestContext } from '../configured-context.ts';
 import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
@@ -28,6 +34,14 @@ import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts'
 import { validateInitialSourceContinuationLineage } from '../../src/orchestration/admitted-development-packet.ts';
 import { acquireLocalSourceWriterLease, admitLocalSessionWork } from '../../src/orchestration/local-work-admission.ts';
 import { expectRejection } from '../helpers/expect-rejection.ts';
+import { deriveWorkspaceId } from '../../src/workspace-identity.ts';
+import { sessionHandoffDatabaseRelativePath } from '../../src/config/project-paths.ts';
+import { bindControlledRuntimeInitialization } from '../helpers/controlled-runtime-initialization-fixture.ts';
+import { MastraSessionBridge } from '../../src/orchestration/mastra-session-bridge.ts';
+import {
+  openConfiguredMastraSessionLedger,
+  type MastraSessionLedger,
+} from '../../src/orchestration/persistent-session-handoff.ts';
 import {
   createInitialSourceWorkFixture,
   hostDatabase as initialSourceHostDatabase,
@@ -269,6 +283,21 @@ export type RevisionPayloadDigestSqlRow = {
   readonly payload: string;
   readonly digest: string;
 };
+
+export type ProducerInput = Parameters<HostStateStore['beginSessionProducer']>[1];
+
+type ProducerOperationSqlRow = { readonly revision: number; readonly payload: string };
+
+type BridgeOpenArgs = Parameters<typeof MastraSessionBridge.open>[0];
+
+type ProducerInputBase = Omit<
+  ProducerInput,
+  'phase' | 'runId' | 'expectedWork' | 'expectedLedger' | 'expectedJournal' | 'maintenanceGeneration'
+>;
+
+export type MutableHostStateWrite = DeepMutable<HostStateWrite>;
+
+export type WorkBinding = WorkState['binding'];
 
 export function readFixtureHostRows(db: Database) {
   return {
@@ -549,6 +578,318 @@ export function requiredLease(
   if (!lease) throw new Error('fixture lease is missing');
 
   return lease;
+}
+
+// SAFETY: structuredClone deep-clones the runtime value unchanged; DeepMutable<T> only relaxes readonly modifiers, so the clone introduces no shape change.
+
+export const clone = <T>(value: T): DeepMutable<T> => structuredClone(value) as DeepMutable<T>;
+
+function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
+  return typeof value === 'function';
+}
+
+export function invokeUnknownFunction(target: unknown, receiver: unknown, args: readonly unknown[]): unknown {
+  if (!isUnknownFunction(target)) throw new Error('Host-state delegation target is not callable');
+
+  return target.call(receiver, ...args);
+}
+
+export function arrayAt(record: Record<string, unknown>, key: string): unknown[] {
+  const value = record[key];
+
+  if (!Array.isArray(value)) throw new Error(`expected array at ${key}`);
+
+  return value;
+}
+
+export function requiredRuntimeWorkflow(
+  config: ReturnType<typeof loadRuntimeConfig>,
+  workflowId: string,
+): NonNullable<ReturnType<typeof loadRuntimeConfig>['workflows'][string]> {
+  const workflow = config.workflows[workflowId];
+
+  if (!workflow) throw new Error(`runtime fixture workflow ${workflowId} is missing`);
+
+  return workflow;
+}
+
+export function setFixtureField<Target extends object>(target: Target, key: PropertyKey, value: unknown): void {
+  if (!Reflect.set(target, key, value)) throw new Error(`could not set malformed fixture field ${String(key)}`);
+}
+
+export function lifecycle(binding: WorkBinding, revision = 1): DeepMutable<LifecycleState> {
+  return {
+    schema: 'LifecycleState/v1',
+    revision,
+    phase: 'INTAKE',
+    source_revision: binding.work_source_revision,
+    next_action: 'Trace the accepted work request.',
+    route: 'R3',
+    risk: 'high',
+    change_kind: 'migration',
+    config_binding: {
+      config_digest: binding.config_digest,
+      schema_digest: binding.schema_digest,
+      runtime_code_digest: binding.runtime_code_digest,
+    },
+    scope: {
+      scope_id: binding.scope_id,
+      allowed_paths: binding.allowed_resources
+        .filter((value) => value.startsWith('file:'))
+        .map((value) => value.slice(5)),
+      fingerprint_paths: binding.implementation_paths,
+      implementation_paths: binding.implementation_paths,
+      documentation_paths: [],
+    },
+    seal: null,
+    assurance: {
+      epoch: 'epoch-1',
+      review_generation: 0,
+      correction_count: 0,
+      review_failure_count: 0,
+      delivery_cycle_id: null,
+    },
+    references: [],
+  } satisfies DeepMutable<LifecycleState>;
+}
+
+export function fixture(id = 'work', resource = 'file:src/task.ts'): MutableHostStateWrite {
+  const binding = {
+    repository_id: 'project-repository',
+    project_ids: ['project'],
+    integrations_digest: 'e'.repeat(64),
+    team_id: 'team',
+    workflow_id: 'bug_fix',
+    provider_work_item_id: 'external-' + id,
+    lifecycle_work_id: id,
+    work_item_digest: 'b'.repeat(64),
+    work_source_revision: 'source',
+    scope_id: 'scope-' + id,
+    scope_contract_digest: 'c'.repeat(64),
+    acceptance_manifest_digest: 'd'.repeat(64),
+    ac_ids: ['AC-1'],
+    implementation_paths: [resource.slice(5)],
+    allowed_resources: [resource],
+    config_digest: 'e'.repeat(64),
+    runtime_source_revision: 'runtime-source',
+    schema_digest: 'f'.repeat(64),
+    runtime_code_digest: '0'.repeat(64),
+  } satisfies DeepMutable<WorkState>['binding'];
+
+  const leaseExpiresAt = new Date(Date.now() + 3600_000).toISOString();
+
+  const claim = {
+    schema: 'WorkstreamClaim/v1',
+    claim_id: 'claim-' + id,
+    ticket_id: 'ticket-' + id,
+    work_id: id,
+    thread_id: 'thread',
+    generation: 1,
+    resources: [resource],
+    lease_expires_at: leaseExpiresAt,
+    status: 'active',
+    created_at: new Date().toISOString(),
+    renewed_at: new Date().toISOString(),
+  } satisfies DeepMutable<CoordinationClaim>;
+
+  const ticket = {
+    schema: 'CoordinationTicket/v1',
+    ticket_id: 'ticket-' + id,
+    repository_id: 'project-repository',
+    project_ids: ['project'],
+    integrations_digest: 'e'.repeat(64),
+    work_id: id,
+    thread_id: 'thread',
+    source_revision: 'source',
+    generation: 1,
+    sequence: 1,
+    contour_keys: ['tenant:tenant', 'project:tenant/project', resource],
+    exclusive_resources: [resource],
+    status: 'active',
+    claim_ids: [claim.claim_id],
+    expires_at: leaseExpiresAt,
+    active_resources: [resource],
+    blocked_resources: [],
+    created_at: new Date().toISOString(),
+  } satisfies DeepMutable<CoordinationTicket>;
+
+  const value: MutableHostStateWrite = {
+    expectedWork: null,
+    expectedLedger: null,
+    nextWork: {
+      schema: 'WorkState/v1',
+      workspace_id: workspace,
+      revision: 1,
+      binding,
+      contracts: {
+        scope: { schema: 'ImplementationScope/v1', path: '.agent/scope.json', sha256: binding.scope_contract_digest },
+        acceptance: {
+          schema: 'AcceptanceManifest/v1',
+          path: '.agent/acceptance.json',
+          sha256: binding.acceptance_manifest_digest,
+        },
+        decisions: [],
+      },
+      lease: { ticket_id: ticket.ticket_id, thread_id: ticket.thread_id, generation: ticket.generation },
+      execution: {
+        run_id: 'run-' + id,
+        input_digest: '1'.repeat(64),
+        phase: 'implementation',
+        status: 'active',
+        assignment_attempts: [],
+      },
+      lifecycle: lifecycle(binding),
+      artifacts: [],
+    },
+    nextLedger: {
+      schema: 'CoordinationLedger/v1',
+      workspace_id: workspace,
+      revision: 1,
+      open_generation: 1,
+      next_sequence: 2,
+      tickets: [ticket],
+      claims: [claim],
+      notices: [],
+      dispositions: [],
+      contours: [],
+      batches: [],
+      rebinds: [],
+      operations: [],
+      retirements: [],
+    },
+  };
+
+  const checkedLedger = validateCoordinationLedgerV1(value.nextLedger);
+
+  if (!checkedLedger.ok) throw new Error('Host fixture CoordinationLedger is invalid');
+  validateLifecycleAggregate(value.nextWork);
+
+  return value;
+}
+
+export const maintenanceBinding = (): MaintenanceFenceBinding => ({
+  schema: 'MaintenanceFenceBinding/v1',
+  project_ids: ['project'],
+  operation_id: 'reconcile-work',
+  manifest_digest: '2'.repeat(64),
+  request_digest: '3'.repeat(64),
+  bindings_digest: '4'.repeat(64),
+  closure_digest: '5'.repeat(64),
+  bundle_digest: '4'.repeat(64),
+});
+
+export const maintenanceVerifier: MaintenanceReleaseVerifier = {
+  principal: 'fixture:maintenance-host',
+  projectIds: ['project'],
+  verify: (fence) => ({
+    schema: 'MaintenanceReleaseAuthorization/v1',
+    principal: 'fixture:maintenance-host',
+    fence_digest: canonicalJsonDigest(fence),
+    closure_digest: fence.binding.closure_digest,
+    bundle_digest: fence.binding.bundle_digest,
+  }),
+};
+
+export async function producerFixture(name = 'producer'): Promise<{
+  readonly args: BridgeOpenArgs;
+  readonly input: ProducerInputBase;
+  readonly ledger: MastraSessionLedger;
+  readonly rows: () => ProducerOperationSqlRow[];
+  readonly enginePath: string;
+}> {
+  const repositoryRoot = mkdtempSync(path.join(tmpdir(), 'vida-producer-' + name + '-'));
+  producerRoots.push(repositoryRoot);
+  writeFileSync(
+    path.join(repositoryRoot, 'agent-runtime.config.v1.yaml'),
+    readFileSync(path.join(bundleRoot, 'templates/agent-runtime.config.template.v1.yaml'), 'utf8')
+      .replaceAll('{{REPOSITORY}}', 'producer-repository')
+      .replaceAll('{{REPOSITORY_PREFIX}}', 'PRODUCERREPOSITORY')
+      .replaceAll('{{PRODUCT_PREFIX}}', 'PROJECT')
+      .replaceAll('{{PROJECT}}', 'project')
+      .replaceAll('{{BUNDLE}}', 'vida-agent'),
+  );
+  writeFileSync(path.join(repositoryRoot, 'AGENTS.md'), 'Fixture policy');
+  writeFileSync(path.join(repositoryRoot, 'AGENT.sidecar.md'), 'Fixture source map');
+  mkdirSync(path.join(repositoryRoot, 'docs/agent-instructions'), { recursive: true });
+  writeFileSync(path.join(repositoryRoot, 'docs/agent-instructions/documentation-policy.v1.json'), '{}');
+
+  const config = loadRuntimeConfig(repositoryRoot),
+    workspace = deriveWorkspaceId(config.repository.repository_id, repositoryRoot),
+    databaseRelativePath = sessionHandoffDatabaseRelativePath(config);
+
+  mkdirSync(path.dirname(path.join(repositoryRoot, databaseRelativePath)), { recursive: true });
+  const initializationDatabase = openHostStateDatabase(repositoryRoot, databaseRelativePath, workspace);
+
+  try {
+    await bindControlledRuntimeInitialization(
+      repositoryRoot,
+      config,
+      new HostStateStore(initializationDatabase, workspace),
+    );
+  } finally {
+    closeWorkspaceDatabaseWithAdmission(initializationDatabase);
+  }
+
+  const ledger = openConfiguredMastraSessionLedger(repositoryRoot);
+  handles.push(ledger.sessionProducerBinding().database);
+
+  const args: BridgeOpenArgs = {
+    repositoryRoot,
+    config,
+    ledger,
+    projectIds: ['project'],
+    selection: {
+      team: 'default-development',
+      kind: 'task',
+      intent: 'task_execution',
+      project: 'project',
+      risk_flags: [],
+      labels: [],
+    },
+    context: { work_id: 'producer', attempt: 1, scope_digest: 'c'.repeat(64) },
+    workflowId: 'task_execution',
+    workspaceId: deriveWorkspaceId(config.repository.repository_id, repositoryRoot),
+  };
+
+  const rows = (): ProducerOperationSqlRow[] =>
+    ledger
+      .sessionProducerBinding()
+      .database.query<ProducerOperationSqlRow, []>(
+        "SELECT revision,payload FROM agent_host_governance WHERE store_id='vida-session-producers' AND kind='operation'",
+      )
+      .all();
+
+  const { ledger: _ledger, workspaceId: _workspaceId, ...input } = args;
+
+  return {
+    args,
+    input,
+    ledger,
+    rows,
+    enginePath: path.join(repositoryRoot, config.control.work_root, 'mastra-workflows.v1.sqlite'),
+  };
+}
+
+export async function withProducerFixtureCustody<T>(
+  body: (f: Awaited<ReturnType<typeof producerFixture>>) => T | Promise<T>,
+  name?: string,
+): Promise<T> {
+  const rootsBefore = producerRoots.length;
+  let f: Awaited<ReturnType<typeof producerFixture>>;
+
+  try {
+    f = await producerFixture(name);
+  } catch (error) {
+    for (const fixtureRoot of producerRoots.slice(rootsBefore)) failedProducerRoots.add(fixtureRoot);
+    throw error;
+  }
+
+  try {
+    return await body(f);
+  } catch (error) {
+    failedProducerRoots.add(f.args.repositoryRoot);
+    throw error;
+  }
 }
 
 export function completeReadonlyFixtureHostPreparation(
