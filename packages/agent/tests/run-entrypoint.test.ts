@@ -3788,8 +3788,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       };
 
       const withoutForwardSourceAdmission = () => {
-        const plan: Record<string, unknown> = { ...transitionPlan, source_admission: null };
-        plan.fence_binding = documentationPolicyTransitionFence(plan);
+        const plan = { ...transitionPlan, source_admission: null };
+
+        Object.assign(plan, { fence_binding: documentationPolicyTransitionFence(plan) });
 
         return rebindForwardTransition({ plan, plan_digest: canonicalJsonDigest(plan) });
       };
@@ -6160,7 +6161,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
         const version = (digest: string) => ({ revision: 1, digest });
 
-        const input: Record<string, unknown> = {
+        const input = {
           identity,
           attempt: 1,
           baselinePath: 'fixture-baseline.json',
@@ -6170,27 +6171,29 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         };
 
         if (mode !== 'prepare') {
-          input.request = {
-            identity: { ...identity },
-            attempt: 1,
-            callerSession: 'fixture-session',
-            controllerId: 'fixture-controller',
-            userInstructionRef: 'fixture:pointer',
-            historicalOwner: 'fixture-historical-owner',
-            expectedWork: version('fixture-work-version'),
-            expectedLedger: version('fixture-ledger-version'),
-            expectedJournal: version('fixture-journal-version'),
-            maintenanceGeneration: 1,
-            source: {
-              schema: 'ScopedSourceSnapshot/v1',
-              entries: [{ path: 'fixture/source', exists: true, bytes: 0, sha256: 'fixture-source-entry' }],
-              digest: 'fixture-source-snapshot',
+          Object.assign(input, {
+            request: {
+              identity: { ...identity },
+              attempt: 1,
+              callerSession: 'fixture-session',
+              controllerId: 'fixture-controller',
+              userInstructionRef: 'fixture:pointer',
+              historicalOwner: 'fixture-historical-owner',
+              expectedWork: version('fixture-work-version'),
+              expectedLedger: version('fixture-ledger-version'),
+              expectedJournal: version('fixture-journal-version'),
+              maintenanceGeneration: 1,
+              source: {
+                schema: 'ScopedSourceSnapshot/v1',
+                entries: [{ path: 'fixture/source', exists: true, bytes: 0, sha256: 'fixture-source-entry' }],
+                digest: 'fixture-source-snapshot',
+              },
+              context: {},
             },
-            context: {},
-          };
+          });
         }
 
-        if (mode === 'complete') input.observation = { fixture: 'unaccepted-observation' };
+        if (mode === 'complete') Object.assign(input, { observation: { fixture: 'unaccepted-observation' } });
 
         return input;
       };
@@ -6555,7 +6558,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
         if (!predicate) throw new Error('historical owner release predicate is missing');
 
-        const request: Record<string, unknown> = {
+        const request = {
           schema: selector.schema,
           identity: { ...identity },
           attempt: 1,
@@ -6564,22 +6567,24 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           predicate,
         };
 
-        if (predicate === 'settled_writer_failed_validators') request.preimage_ref = 'preimage.json';
+        if (predicate === 'settled_writer_failed_validators') Object.assign(request, { preimage_ref: 'preimage.json' });
 
         if (mode === 'apply') {
-          request.inspection = {
-            expectedWork: { revision: 1, digest: 'fixture-work-version' },
-            expectedLedger: { revision: 1, digest: 'fixture-ledger-version' },
-            expectedJournal: { revision: 1, digest: 'fixture-journal-version' },
-            expectedMaintenanceGeneration: 1,
-            baseline_binding: 'fixture-baseline-binding',
-            receipt_binding: 'fixture-receipt-binding',
-            current_config_binding: 'fixture-config-binding',
-            engine_binding: 'fixture-engine-binding',
-            request_binding: 'fixture-request-binding',
-            preimage_binding: null,
-            nativeSessionHandle: 'fixture-native-session',
-          };
+          Object.assign(request, {
+            inspection: {
+              expectedWork: { revision: 1, digest: 'fixture-work-version' },
+              expectedLedger: { revision: 1, digest: 'fixture-ledger-version' },
+              expectedJournal: { revision: 1, digest: 'fixture-journal-version' },
+              expectedMaintenanceGeneration: 1,
+              baseline_binding: 'fixture-baseline-binding',
+              receipt_binding: 'fixture-receipt-binding',
+              current_config_binding: 'fixture-config-binding',
+              engine_binding: 'fixture-engine-binding',
+              request_binding: 'fixture-request-binding',
+              preimage_binding: null,
+              nativeSessionHandle: 'fixture-native-session',
+            },
+          });
         }
 
         return request;

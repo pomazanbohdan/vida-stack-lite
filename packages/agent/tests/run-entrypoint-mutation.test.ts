@@ -5246,15 +5246,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               if (index !== 1) return item;
               const itemRecord = requireRecord(item, 'persisted journal item');
 
-              const unprepared: Record<string, unknown> = {
-                ...itemRecord,
-                issue_id: null,
-                observation: null,
-              };
-
-              delete unprepared.host_reservation;
-              delete unprepared.research_activation;
-              delete unprepared.research_normalization;
+              const unprepared = Object.fromEntries(
+                Object.entries({ ...itemRecord, issue_id: null, observation: null }).filter(
+                  ([key]) =>
+                    key !== 'host_reservation' && key !== 'research_activation' && key !== 'research_normalization',
+                ),
+              );
 
               return unprepared;
             }),
@@ -7023,10 +7020,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               try {
                 for (const [name, schema] of repairRecords)
                   writeFileSync(path.join(generationRoot, name), record({ schema }));
-                const incompleteRepairSelector: Record<string, unknown> = { ...selector };
-                delete incompleteRepairSelector.payload_manifest_sha256;
-                delete incompleteRepairSelector.state_policy;
-                delete incompleteRepairSelector.activation_decision_sha256;
+
+                const incompleteRepairSelector = Object.fromEntries(
+                  Object.entries(selector).filter(
+                    ([key]) =>
+                      key !== 'payload_manifest_sha256' &&
+                      key !== 'state_policy' &&
+                      key !== 'activation_decision_sha256',
+                  ),
+                );
+
                 writeFileSync(selectorPath, record(incompleteRepairSelector));
                 await expectReadOnlyRefusal({
                   code: 'GAP-VIDA-RUN-SELECTOR-001',
@@ -7148,10 +7151,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             const stagedGeneration = `staged-${randomUUID()}`;
             const stagedRoot = path.join(root, '.agent', 'cutover', stagedGeneration);
             mkdirSync(stagedRoot);
-            const stagedSelector: Record<string, unknown> = { ...selector, generation: stagedGeneration };
-            delete stagedSelector.payload_manifest_sha256;
-            delete stagedSelector.state_policy;
-            delete stagedSelector.activation_decision_sha256;
+
+            const stagedSelector = Object.fromEntries(
+              Object.entries({ ...selector, generation: stagedGeneration }).filter(
+                ([key]) =>
+                  key !== 'payload_manifest_sha256' && key !== 'state_policy' && key !== 'activation_decision_sha256',
+              ),
+            );
 
             const stagedJournal = {
               schema: 'VidaCutoverStageJournal/v1',
@@ -7162,8 +7168,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
               status: 'staged',
             };
 
-            const stagedLock: Record<string, unknown> = { ...releasedLock, cutover_id: stagedGeneration };
-            delete stagedLock.payload_manifest_sha256;
+            const stagedLock = Object.fromEntries(
+              Object.entries({ ...releasedLock, cutover_id: stagedGeneration }).filter(
+                ([key]) => key !== 'payload_manifest_sha256',
+              ),
+            );
 
             const stagedReceipt = {
               ...release,
