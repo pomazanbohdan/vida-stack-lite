@@ -29,8 +29,7 @@ test('bundled scope denies missing fields, unknown fields and duplicate paths', 
   expect(expectReturned(() => validateImplementationScope(scope))).toBe(true);
 
   for (const key of Object.keys(scope)) {
-    const incomplete: Record<string, unknown> = { ...scope };
-    delete incomplete[key];
+    const incomplete = Object.fromEntries(Object.entries(scope).filter(([field]) => field !== key));
     expect(expectReturned(() => validateImplementationScope(incomplete))).toBe(false);
   }
 

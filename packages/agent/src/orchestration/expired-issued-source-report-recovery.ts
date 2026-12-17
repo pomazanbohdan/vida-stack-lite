@@ -124,21 +124,21 @@ function exactEnvelope(value: unknown, keys: readonly string[], label: string) {
       actualKeys.every((key) => isStringValue(key) && keys.some((expected) => expected === key)),
     `${label} fields differ`,
   );
-  const fields: Record<string, unknown> = { __proto__: null };
 
-  for (const key of keys) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    requireRecovery(
-      descriptor?.enumerable &&
-        Object.hasOwn(descriptor, 'value') &&
-        descriptor.get === undefined &&
-        descriptor.set === undefined,
-      `${label} fields must be data properties`,
-    );
-    fields[key] = descriptor.value;
-  }
+  return Object.fromEntries(
+    keys.map((key): readonly [string, unknown] => {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      requireRecovery(
+        descriptor?.enumerable &&
+          Object.hasOwn(descriptor, 'value') &&
+          descriptor.get === undefined &&
+          descriptor.set === undefined,
+        `${label} fields must be data properties`,
+      );
 
-  return fields;
+      return [key, descriptor.value];
+    }),
+  );
 }
 
 function parseHash(value: unknown, label: string): string {

@@ -1714,7 +1714,7 @@ function retiredSourceDeclaredEditPaths(event: RetiredSourceItem, command: strin
 }
 
 /** Legacy bin readRetiredSourceFileChange verbatim: the completion gate, the change guard and the per-change completeness gate with the relative-path normalization, in legacy order. */
-export function readRetiredSourceFileChange(root: string, item: RetiredSourceItem): { ref: string; paths: string[] } {
+export function readRetiredSourceFileChange(root: string, item: RetiredSourceItem) {
   if (item.status !== 'completed' || !Array.isArray(item.changes) || !item.changes.every(isRetiredSourceChange))
     throw Error('Retired-source file-change event is unresolved');
 

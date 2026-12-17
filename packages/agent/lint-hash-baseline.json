@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-17 errors=2517",
+  "generatedFrom": "oxlint json 2026-12-17 errors=2503",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -422,9 +422,6 @@
     "src/config/project-upgrade.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
-    "src/config/run-boundary.ts|anti-slop(no-known-value-widening)|972d7e801fcb": {
-      "count": 1
-    },
     "src/config/run-boundary.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
@@ -618,7 +615,7 @@
       "count": 1
     },
     "src/orchestration/admitted-development-packet.ts|anti-slop(no-known-value-widening)|d2e2adf7177b": {
-      "count": 2
+      "count": 1
     },
     "src/orchestration/admitted-development-packet.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 10
@@ -659,14 +656,11 @@
     "src/orchestration/delivered-work-continuation.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "src/orchestration/expired-issued-source-report-recovery.ts|anti-slop(no-known-value-widening)|67a207a9ad21": {
-      "count": 1
-    },
     "src/orchestration/expired-issued-source-report-recovery.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 14
     },
     "src/orchestration/expired-issued-source-report-recovery.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 2
+      "count": 1
     },
     "src/orchestration/failed-prewriter-recovery.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -1547,12 +1541,6 @@
     "tests/host-capability-boundary.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
       "count": 1
     },
-    "tests/implementation-scope.test.ts|anti-slop(no-known-value-widening)|5935f140f814": {
-      "count": 1
-    },
-    "tests/implementation-scope.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 1
-    },
     "tests/init-entrypoint-v8.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 2
     },
@@ -1636,12 +1624,6 @@
     },
     "tests/mastra-continuation-bridge.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 5
-    },
-    "tests/mastra-ledger-codec.property.test.ts|anti-slop(no-known-value-widening)|e96b5aa696de": {
-      "count": 1
-    },
-    "tests/mastra-ledger-codec.property.test.ts|anti-slop(no-unsafe-dictionary-type)|7584555a8a3e": {
-      "count": 1
     },
     "tests/mutation-async-assertion.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
@@ -1802,9 +1784,6 @@
     "tests/reclaim-quarantine-contention.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "tests/reconcile-readonly-dispatch.test.ts|anti-slop(no-known-value-widening)|7dbc62b96d8e": {
-      "count": 1
-    },
     "tests/reconcile-readonly-dispatch.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 2
     },
@@ -1815,7 +1794,7 @@
       "count": 2
     },
     "tests/reconcile-readonly-dispatch.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 2
+      "count": 1
     },
     "tests/release-ci-producer.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 5
@@ -1930,9 +1909,6 @@
     },
     "tests/runtime-config-rebind-limits.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
       "count": 3
-    },
-    "tests/runtime-config-rebind.test.ts|anti-slop(no-known-value-widening)|d2e2adf7177b": {
-      "count": 2
     },
     "tests/runtime-config-rebind.test.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
       "count": 3
@@ -2129,9 +2105,6 @@
     "tests/stopped-source-capture.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
-    "tests/synthetic-coverage-fixture.ts|anti-slop(no-known-value-widening)|cecbe210ecb4": {
-      "count": 1
-    },
     "tests/synthetic-coverage-fixture.ts|anti-slop(no-unsafe-dictionary-type)|d2e2adf7177b": {
       "count": 4
     },
@@ -2146,9 +2119,6 @@
     },
     "tests/task-source-binding-operations.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 4
-    },
-    "tests/terminal-owner-release.test.ts|anti-slop(no-known-value-widening)|ca06fefb4edf": {
-      "count": 1
     },
     "tests/terminal-owner-release.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 3

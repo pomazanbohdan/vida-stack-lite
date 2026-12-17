@@ -576,8 +576,11 @@ async function runWithReadAndCloseErrors(
         invokeUnknownFunction(originalFsExports.closeSync, originalFsExports, args);
       };
 
-      const isReadSync = (value: unknown): value is typeof fs.readSync => typeof value === 'function';
-      const isCloseSync = (value: unknown): value is typeof fs.closeSync => typeof value === 'function';
+      const isReadSync = (value: (...args: never[]) => void): value is typeof fs.readSync =>
+        typeof value === 'function';
+
+      const isCloseSync = (value: (...args: never[]) => void): value is typeof fs.closeSync =>
+        typeof value === 'function';
 
       if (!isReadSync(readSyncImpl) || !isCloseSync(closeSyncImpl))
         throw new Error('Filesystem mock implementations are not callable');

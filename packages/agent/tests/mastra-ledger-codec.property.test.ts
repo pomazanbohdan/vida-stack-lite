@@ -139,8 +139,7 @@ test('ledger codec property: exact shape rejects unknown keys and every missing 
     fc.property(model, unknownKey, fc.constantFrom(...requiredKeys), (value, extra, missing) => {
       const input = inputFor(value);
       expect(() => parseMastraSessionLedgerState({ ...input, [extra]: null })).toThrow(/state shape/);
-      const incomplete: Record<string, unknown> = { ...input };
-      delete incomplete[missing];
+      const incomplete = Object.fromEntries(Object.entries(input).filter(([field]) => field !== missing));
       expect(() => parseMastraSessionLedgerState(incomplete)).toThrow(/state shape/);
       expect(() =>
         parseMastraSessionLedgerState({ ...input, completed: [{ step_id: value.work, items: [], [extra]: null }] }),

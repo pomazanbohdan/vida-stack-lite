@@ -234,7 +234,9 @@ export function isInitialSourceContinuationReceipt(value: unknown): value is Ini
   return isPacketRecord(value) && value.schema === 'InitialSourceContinuationReceipt/v1';
 }
 
-export function isInitialSourceContinuationLineageView(value: unknown): value is InitialSourceContinuationLineageView {
+export function isInitialSourceContinuationLineageView(
+  value: AcceptedSourceContinuation | null | undefined,
+): value is InitialSourceContinuationLineageView {
   return (
     isPacketRecord(value) &&
     [

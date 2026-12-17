@@ -123,8 +123,10 @@ async function correctiveFixture(testerPass: boolean) {
     observations: [],
   });
 
-  const engineContext: Record<string, unknown> = { input: prior },
+  const engineContext: Record<string, unknown> = {},
     completed: Array<MastraSessionLedgerState['completed'][number]> = [];
+
+  engineContext.input = prior;
 
   const projector = createSessionActionProjector(config, selection, work.binding.workflow_id, work.lifecycle.risk);
   const waves = projector.executableWaveIndices(stageIds);

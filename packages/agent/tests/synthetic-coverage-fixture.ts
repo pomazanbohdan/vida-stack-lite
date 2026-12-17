@@ -356,13 +356,15 @@ export async function createSyntheticCoverageFixture(
     const processPath = processPaths[0]!.processPath;
     const reportPath = path.join(root, 'untrusted-report.json');
 
-    const report: JsonRecord = {
+    const report: JsonRecord = {};
+
+    Object.assign(report, {
       schema: options.focused
         ? 'VidaBunFocusedCoverageDiagnostic/v1'
         : options.versionedShards
           ? 'VidaBunCoverageReport/v2'
           : 'VidaBunCoverageReport/v1',
-    };
+    });
 
     if (options.focused)
       Object.assign(report, {

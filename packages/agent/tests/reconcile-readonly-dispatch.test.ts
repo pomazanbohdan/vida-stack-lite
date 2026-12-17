@@ -816,9 +816,13 @@ test('persisted v1 read-only dispatch plans remain readable', async () => {
 
       if (!isRecord(parsedPlan) || !isStringValue(parsedPlan.digest))
         throw new Error('persisted read-only dispatch plan is malformed');
-      const legacyPlan: Record<string, unknown> = { ...parsedPlan, schema: 'VidaReadOnlyDispatchRepairPlan/v1' };
-      delete legacyPlan.maintenance_generation;
-      delete legacyPlan.digest;
+
+      const legacyPlan = Object.fromEntries(
+        Object.entries({ ...parsedPlan, schema: 'VidaReadOnlyDispatchRepairPlan/v1' }).filter(
+          ([key]) => key !== 'maintenance_generation' && key !== 'digest',
+        ),
+      );
+
       const digest = canonicalJsonDigest(legacyPlan);
       legacyPlan.digest = digest;
 

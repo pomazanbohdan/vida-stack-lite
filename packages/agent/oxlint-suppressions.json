@@ -491,9 +491,6 @@
     }
   },
   "src/config/run-boundary.ts": {
-    "anti-slop/no-known-value-widening": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 1
     },
@@ -687,7 +684,7 @@
   },
   "src/orchestration/admitted-development-packet.ts": {
     "anti-slop/no-known-value-widening": {
-      "count": 2
+      "count": 1
     },
     "anti-slop/no-unknown-parameters": {
       "count": 10
@@ -731,14 +728,11 @@
     }
   },
   "src/orchestration/expired-issued-source-report-recovery.ts": {
-    "anti-slop/no-known-value-widening": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 14
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 2
+      "count": 1
     }
   },
   "src/orchestration/failed-prewriter-recovery.ts": {
@@ -1672,14 +1666,6 @@
       "count": 1
     }
   },
-  "tests/implementation-scope.test.ts": {
-    "anti-slop/no-known-value-widening": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
-    }
-  },
   "tests/init-entrypoint-v8.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 3
@@ -1783,14 +1769,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 5
-    }
-  },
-  "tests/mastra-ledger-codec.property.test.ts": {
-    "anti-slop/no-known-value-widening": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
     }
   },
   "tests/mutation-async-assertion.test.ts": {
@@ -1967,9 +1945,6 @@
     }
   },
   "tests/reconcile-readonly-dispatch.test.ts": {
-    "anti-slop/no-known-value-widening": {
-      "count": 1
-    },
     "anti-slop/no-runtime-typeof": {
       "count": 2
     },
@@ -1980,7 +1955,7 @@
       "count": 2
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 2
+      "count": 1
     }
   },
   "tests/release-ci-producer.test.ts": {
@@ -2083,9 +2058,6 @@
     }
   },
   "tests/runtime-config-rebind.test.ts": {
-    "anti-slop/no-known-value-widening": {
-      "count": 2
-    },
     "anti-slop/no-runtime-typeof": {
       "count": 3
     },
@@ -2293,9 +2265,6 @@
     }
   },
   "tests/synthetic-coverage-fixture.ts": {
-    "anti-slop/no-known-value-widening": {
-      "count": 1
-    },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 5
     }
@@ -2309,9 +2278,6 @@
     }
   },
   "tests/terminal-owner-release.test.ts": {
-    "anti-slop/no-known-value-widening": {
-      "count": 1
-    },
     "anti-slop/no-unknown-parameters": {
       "count": 3
     },
