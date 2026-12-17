@@ -60,11 +60,13 @@ import {
   type ReadObservation,
   type StandaloneManifest,
 } from '../src/config/repair-release-retarget-boundary.ts';
-import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
+import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type InventoryCapture = Map<string, { bytes: Buffer; sha256: string } | null>;
 
+// Producer: eligible() spreads the digest-bound releaseState read and re-declares the identity fields after
+// assertEligibleIdentity/assertEligibleMetadata; the closed record is the full eligible-release contract.
 type EligibleRelease = {
   operation_id: string;
   version: string;
@@ -74,10 +76,14 @@ type EligibleRelease = {
   pack_metadata: [PackMetadataEntry];
   install_basis?: InstallBasis;
   install_started?: unknown;
-} & Record<string, unknown>;
+};
 
-type PackFile = { path: string; size: number } & Record<string, unknown>;
+// Producer: parseReleasePackFile (local-release-artifacts-boundary) validates path/size on the parsed record;
+// the packed-file contract is exactly path and size.
+type PackFile = { path: string; size: number };
 
+// Producer: nativeCandidate() gates the parsed candidate via keys() + identity requires and re-declares every
+// field; the candidate contract is exactly the declared fields.
 type NativeCandidate = {
   schema: string;
   operation_id: string;
@@ -86,10 +92,14 @@ type NativeCandidate = {
   archive: string;
   pack_metadata: [PackMetadataEntry];
   target?: 'bun-linux-x64' | 'bun-windows-x64';
-} & Record<string, unknown>;
+};
 
-type PackMetadataEntry = { filename: string; files: PackFile[] } & Record<string, unknown>;
+// Producer: parseReleasePackMetadata (local-release-artifacts-boundary) validates filename/files on the parsed
+// entry; the pack-entry contract is exactly filename and files.
+type PackMetadataEntry = { filename: string; files: PackFile[] };
 
+// Producer: candidateSeal() unseals the digest-bound stage file (assertCandidateSealFields gates the schema and
+// field family) and re-declares pack_metadata; the sealed contract is exactly the declared fields.
 type RetargetSeal = {
   schema: 'VidaNativeRetargetStage/v1' | 'VidaNativeRetargetStage/v2';
   operation_id: string;
@@ -99,8 +109,10 @@ type RetargetSeal = {
   archive_sha256: string;
   entries: Array<{ path: string; sha256: string }>;
   digest: string;
-} & Record<string, unknown>;
+};
 
+// Producer: loadPlan() unseals the digest-bound plan behind the keys-exact planFields gate and
+// assertRetargetPlan validates every field family; the plan contract is exactly the declared fields.
 type RetargetPlan = {
   schema: 'VidaReleaseRetargetPlan/v1';
   operation_id: string;
@@ -114,7 +126,7 @@ type RetargetPlan = {
   archive_before: string;
   archive_after: string;
   digest: string;
-} & Record<string, unknown>;
+};
 
 type RetargetPlanBody = Pick<
   RetargetPlan,
@@ -1078,7 +1090,7 @@ export async function inspectReleaseRetarget({
   root: string;
   operation: string;
   sourceRoot?: string | undefined;
-}): Promise<Record<string, unknown>> {
+}): Promise<Record<string, CanonicalJsonValue>> {
   const original = eligible(root, operation, sourceRoot);
   const file = repair(operation) + '/plan.json';
 
@@ -1087,7 +1099,7 @@ export async function inspectReleaseRetarget({
     const state = planningState(root, operation, plan);
 
     return {
-      status: state?.phase ?? 'unknown_missing_phase',
+      status: structuredJsonValue(state?.phase ?? 'unknown_missing_phase'),
       operation_id: operation,
       version: plan.version,
       qualified: false,
@@ -1222,7 +1234,7 @@ export async function planReleaseRetarget(
     sourceRoot,
   }: { root: string; operation: string; actor: unknown; sourceRoot?: string | undefined },
   { onPhase, guard, boundSource }: RetargetPhaseOptions = {},
-): Promise<Record<string, unknown>> {
+): Promise<Record<string, CanonicalJsonValue>> {
   require(isStringValue(actor) && actor.trim() && actor.length <= 256, 'repair actor missing');
   const existing = repair(operation) + '/plan.json';
 
@@ -1313,7 +1325,7 @@ export async function planReleaseRetarget(
 export async function applyReleaseRetarget(
   { root, operation, sourceRoot }: { root: string; operation: string; sourceRoot?: string | undefined },
   { onPhase, guard, boundSource }: RetargetPhaseOptions = {},
-): Promise<Record<string, unknown>> {
+): Promise<Record<string, CanonicalJsonValue>> {
   const sourceTree = sourceRoot ?? root;
   const plan = loadPlan(root, operation);
   const phase = planningState(root, operation, plan);
@@ -1808,7 +1820,7 @@ function retargetArgument(
 export async function runReleaseRetarget(
   args: readonly string[],
   options: { onPhase?: ((phase: string) => void | Promise<void>) | undefined },
-): Promise<Record<string, unknown>> {
+): Promise<Record<string, CanonicalJsonValue>> {
   const values: Record<string, string> = {};
   const allowedOptions = reconcileAllowedOptions('release-retarget');
   require(args.length % 2 === 0, 'retarget argument pairs differ');

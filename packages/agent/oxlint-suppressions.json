@@ -267,11 +267,6 @@
       "count": 1
     }
   },
-  "bin/repair-release-retarget.ts": {
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 10
-    }
-  },
   "bin/repair-research-records.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 3
@@ -1997,9 +1992,6 @@
     },
     "anti-slop/no-unknown-returns": {
       "count": 2
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 14
     }
   },
   "tests/repair-cli-behavior.test.ts": {
@@ -2016,9 +2008,6 @@
   "tests/retarget-handoff-verifier.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 2
     }
   },
   "tests/run-entrypoint-fast-checks.test.ts": {

@@ -86,6 +86,7 @@ import {
 } from '../../../tooling/agent/release-assurance.ts';
 import * as releaseAssurance from '../../../tooling/agent/release-assurance.ts';
 import { isRecord as isFixtureRecord } from '../src/contracts/forward-controller-values.ts';
+import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import {
   type verifyCIDeliveryFormationPair,
   readConfirmedCIDeliveryFormation,
@@ -140,7 +141,9 @@ let activeCases = 0,
 
 type RetargetFixture = {
   root: string;
-  original: Record<string, unknown>;
+  // Producer: the fixture() release.json literal below; every member is a JSON.parse-representable value and the
+  // only mutation rewrites source_binding with a binding string.
+  original: Record<string, CanonicalJsonValue>;
   oldBytes: Buffer;
   bytes: Buffer;
   input: { root: string; operation: string };
@@ -149,7 +152,9 @@ type RetargetFixture = {
 
 type RetargetPlanFixture = {
   custody: Array<{ copy: string; path: string; sha256: string }>;
-  release_after: Record<string, unknown>;
+  // Producer: retargetPlan() reads the digest-bound plan.json behind isRetargetPlanFixture; parsed JSON members
+  // are structural canonical values and the only mutation rewrites elapsed_ms with a number.
+  release_after: Record<string, CanonicalJsonValue>;
   digest: string;
 };
 
@@ -193,7 +198,15 @@ type RunCommandOptions = {
 const runCommandWithReleaseOptions: (command: string, args: string[], options?: RunCommandOptions) => Promise<string> =
   runCommand;
 
-type CIPhaseMutation = (record: Record<string, unknown>) => void;
+// Producer: the receipts fixture literal (VidaCIPhaseResult/v2 receipts, structuredClone per mutation case
+// below); each mutation perturbs exactly these fields and may add the skip marker the validator rejects on.
+type CIPhaseMutation = (record: {
+  status: string;
+  run_attempt: number;
+  archive_sha256: string;
+  phase: string;
+  skip?: boolean;
+}) => void;
 
 type DependencyCacheEvidence = {
   id: number;
@@ -307,12 +320,16 @@ afterEach(() => {
 
 const read = (root: string, file: string) => readFileSync(path.join(root, file));
 
-function fixtureJSONRecord(text: string, message: string): Record<string, unknown> {
+// Producer: JSON.parse of a fixture file behind the isFixtureRecord gate; parsed JSON members are structural
+// canonical values (canonical-json-core domain).
+function fixtureJSONRecord(text: string, message: string): Record<string, CanonicalJsonValue> {
   const value: unknown = JSON.parse(text);
 
   if (!isFixtureRecord(value)) throw new Error(message);
 
-  return value;
+  // SAFETY: the fixture text is JSON.parse output, so its members are structural canonical values; the record
+  // gate cannot narrow to canonical, so assert at this single producer gate for the manifest readers below.
+  return value as Record<string, CanonicalJsonValue>;
 }
 
 type FixtureCallable = (this: unknown, ...args: unknown[]) => unknown;
@@ -353,18 +370,21 @@ function typedFixtureIO<T>(text: string, validate: (value: unknown) => value is 
   return value;
 }
 
-function fixtureRecord(value: unknown): value is Record<string, unknown> {
+// Producer: typedFixtureIO JSON.parses the fixture file behind this gate; parsed JSON members are structural
+// canonical values (canonical-json-core domain).
+function fixtureRecord(value: unknown): value is Record<string, CanonicalJsonValue> {
   return isFixtureRecord(value);
 }
 
-const obj = (root: string, file: string): Record<string, unknown> =>
+const obj = (root: string, file: string): Record<string, CanonicalJsonValue> =>
   typedFixtureIO(read(root, file).toString('utf8'), fixtureRecord);
 
 function isStringRecord(value: unknown): value is Record<string, string> {
   return isFixtureRecord(value) && Object.values(value).every((entry) => isStringValue(entry));
 }
 
-function hasFixtureKeys(value: Record<string, unknown>, required: readonly string[], optional: readonly string[] = []) {
+// The key-set check is value-agnostic: the caller's record value domain flows through the type parameter.
+function hasFixtureKeys<V>(value: Record<string, V>, required: readonly string[], optional: readonly string[] = []) {
   const keys = Object.keys(value);
   const allowed = new Set([...required, ...optional]);
 
@@ -527,7 +547,7 @@ test('release state accepts supported JSON data and preserves its persisted repr
 test('release state rejects unsupported JSON data with the stable diagnostic', () => {
   const valid = { schema: 'VidaLocalReleaseState/v1', operation_id: operation, version, status: 'running' };
 
-  const invalidStates: Array<[string, Record<string, unknown>]> = [
+  const invalidStates: Array<[string, Record<string, CanonicalJsonValue>]> = [
     ['numeric version', { ...valid, version: 1 }],
     ['null version', { ...valid, version: null }],
     ['missing version', { schema: valid.schema, operation_id: valid.operation_id, status: valid.status }],
@@ -1426,7 +1446,8 @@ test('ordinary command failures retain bounded stdout and stderr diagnostics wit
     const observed = typedFixtureIO(readFileSync(path.join(root, mode + '-observed.json'), 'utf8'), fixtureRecord);
     assert.equal(typeof observed.message, 'string', 'Nonzero command must reject');
     assert.deepEqual(observed.args, args);
-    const message = String(observed.message);
+    // SAFETY: the typeof assert above checks string at runtime; assert.equal cannot narrow the type system.
+    const message = observed.message as string;
     const body = message.slice(message.indexOf('\n') + 1);
     assert.ok(body.includes('\nstdout:\n'), 'Output must be in the diagnostic body, not literal command arguments');
     assert.ok(body.includes('stderr:\n'));
@@ -3160,7 +3181,7 @@ function committedFixtureBinding(root: string, commit: string): string {
   return withCommittedReleaseSource(root, commit, (sourceRoot) => releaseSourceBinding(sourceRoot).source_binding);
 }
 
-async function nativePairFixture(config?: string, manifestExtra: Record<string, unknown> = {}) {
+async function nativePairFixture(config?: string, manifestExtra: Record<string, CanonicalJsonValue> = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-retarget-state-'));
   roots.add(root);
 
@@ -4122,7 +4143,7 @@ test('committed release recipe binds the exact pre-version commit and expected f
   assert.notEqual(releaseSourceBinding(value.root).source_binding, result.recipe.expected_source_binding);
 });
 
-async function preparedNativePairFixture(manifestExtra: Record<string, unknown> = {}) {
+async function preparedNativePairFixture(manifestExtra: Record<string, CanonicalJsonValue> = {}) {
   const { committedReleaseRecipe } = releasePreparation;
   const value = await nativePairFixture(undefined, manifestExtra);
 
@@ -4463,7 +4484,8 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
     steps: [{ name: 'native-build', status: 'completed', conclusion: 'success' }],
   }));
 
-  const artifacts: Record<string, unknown> = {};
+  // Producer: the GitHub artifact fixture literals below; every member is a JSON.parse-representable value.
+  const artifacts: Record<string, CanonicalJsonValue> = {};
   const selected: Array<{ request_id: string; artifact_id: string; transport_path: string }> = [];
   const requests = { 'bun-linux-x64': pair.linux, 'bun-windows-x64': pair.windows };
 
@@ -5206,7 +5228,7 @@ async function withPairProvider(
 
   const members = new Map<string, Buffer>();
   const transports = new Map<string, Buffer>();
-  const artifacts = new Map<string, Record<string, unknown>>();
+  const artifacts = new Map<string, Record<string, CanonicalJsonValue>>();
   const producers = [];
   const proofCandidates = [];
   const sharedInputs = boundProducers ? undefined : captureTargetFixtureInputs(value.root);
@@ -8100,7 +8122,9 @@ test('formation profile validates build identity without installation tests and 
   const result = typedFixtureIO(proof.observation.result_bytes.toString('utf8'), fixtureRecord);
 
   if (!isFixtureRecord(result.asset)) throw new Error('CI result fixture asset must be an object.');
-  const asset = result.asset;
+  // SAFETY: the CI result fixture is JSON.parse output, so its members are structural canonical values; the
+  // record gate cannot narrow to canonical, so assert at this single producer gate for the tamper writes below.
+  const asset = result.asset as Record<string, CanonicalJsonValue>;
   asset.sha256 = '0'.repeat(64);
   result.asset = asset;
   assert.throws(
@@ -9031,7 +9055,8 @@ test('the approved pair stages provider-bound targets before retarget and format
     steps: [{ name: 'native-build', status: 'completed', conclusion: 'success' }],
   }));
 
-  const artifacts: Record<string, unknown> = {};
+  // Producer: the GitHub artifact fixture literals below; every member is a JSON.parse-representable value.
+  const artifacts: Record<string, CanonicalJsonValue> = {};
   const selected: Array<{ request_id: string; artifact_id: string; transport_path: string }> = [];
 
   for (const [index, target] of (['bun-linux-x64', 'bun-windows-x64'] as const).entries()) {
@@ -10512,7 +10537,8 @@ async function formationPairCase(
       steps: [{ name: 'native-build', status: 'completed', conclusion: 'success' }],
     }));
 
-    const artifacts: Record<string, unknown> = {};
+    // Producer: the GitHub artifact fixture literals below; every member is a JSON.parse-representable value.
+    const artifacts: Record<string, CanonicalJsonValue> = {};
     const transportPaths: string[] = [];
 
     for (const [index, target] of targets.entries()) {

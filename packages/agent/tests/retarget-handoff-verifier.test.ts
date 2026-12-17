@@ -20,6 +20,7 @@ import {
   verifyCompletedReleaseRetargetHandoff,
 } from '../bin/repair-release-retarget.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
+import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 
 const operation = 'handoff-verifier',
   version = '0.1.2',
@@ -276,7 +277,9 @@ test('completed handoff yields a frozen receipt and changed archive is held read
     const planValue: unknown = JSON.parse(planBytes.toString('utf8'));
 
     if (!isPlainRecord(planValue)) throw new Error('Retarget plan fixture is not an object');
-    const plan = planValue;
+    // SAFETY: the plan fixture is JSON.parse output, so its members are structural canonical values; the
+    // isPlainRecord gate cannot narrow to canonical, so assert at this single producer gate for reseal below.
+    const plan = planValue as Record<string, CanonicalJsonValue>;
     const beforeEntries: unknown = plan.before;
 
     if (!Array.isArray(beforeEntries)) throw new Error('Retarget plan fixture has no before entries');
@@ -288,7 +291,9 @@ test('completed handoff yields a frozen receipt and changed archive is held read
     const stateValue: unknown = JSON.parse(stateBytes.toString('utf8'));
 
     if (!isPlainRecord(stateValue)) throw new Error('Retarget state fixture is not an object');
-    const state = stateValue;
+    // SAFETY: the state fixture is JSON.parse output, so its members are structural canonical values; the
+    // isPlainRecord gate cannot narrow to canonical, so assert at this single producer gate for reseal below.
+    const state = stateValue as Record<string, CanonicalJsonValue>;
     state.plan_digest = resealedPlan.digest;
     write(value.root, planPath, releaseJSON(resealedPlan));
     write(value.root, statePath, releaseJSON(reseal(state)));
@@ -310,7 +315,9 @@ test('completed handoff yields a frozen receipt and changed archive is held read
   }
 });
 
-function reseal(value: Record<string, unknown>): Record<string, unknown> & { digest: string } {
+// Producer: the resealed plan/state records are JSON.parse output behind their producer gates above; parsed JSON
+// members are structural canonical values (canonical-json-core domain).
+function reseal(value: Record<string, CanonicalJsonValue>): Record<string, CanonicalJsonValue> & { digest: string } {
   const body = { ...value };
   delete body.digest;
 
@@ -339,7 +346,10 @@ test('inspect preserves a sealed unknown phase read-only and apply keeps the exa
       !isStringValue(rawJSON.digest)
     )
       throw new Error('Fixture retarget state does not satisfy its contract.');
-    write(value.root, statePath, releaseJSON(reseal({ ...rawJSON, phase: 'sealed-unknown-phase' })));
+    // SAFETY: the state fixture is JSON.parse output, so its members are structural canonical values; the exact-key
+    // and string gates above cannot narrow to canonical, so assert at this single producer gate for reseal below.
+    const stateRecord = rawJSON as Record<string, CanonicalJsonValue>;
+    write(value.root, statePath, releaseJSON(reseal({ ...stateRecord, phase: 'sealed-unknown-phase' })));
 
     const source = releaseSourceBinding(value.root, true);
 
