@@ -66,7 +66,11 @@ const hostStateReviewedTestInputs = [
     path: 'tests/bun/host-state-completed-source-report-recovery.test.ts',
     sha256: 'a0db0e4681485dd441ef5b58036e7db51abcb16d393aa6aaded2d78d3b6c0892',
   },
-  { path: 'tests/bun/host-state.test.ts', sha256: '11e6a2589ef1ac392946621b42554bd7d3bb3154d091626ed30a7f3575477a18' },
+  {
+    path: 'tests/bun/host-state-expired-issued-source-report-recovery.test.ts',
+    sha256: 'ebc53083bf7ad994f998697c898c93b1035c450527b5a702312639ee0a5a7d52',
+  },
+  { path: 'tests/bun/host-state.test.ts', sha256: '61f956da69ee1cf08f86ae4f62ae52ed71d54fee221075077ef28e68a2e87056' },
   {
     path: 'tests/bun/task-source-writer-report.test.ts',
     sha256: 'b163e252328574bbd93f1ae23ea9f9aaf599243755cfd9dae3df55d7539b7836',
@@ -804,17 +808,22 @@ describe('prepareCurrentCoverageShardLaunches', () => {
       tests.includes('tests/bun/host-state-completed-source-report-recovery-frontier.test.ts'),
     );
 
+    const expiredIssued = assignments?.find(({ tests }) =>
+      tests.includes('tests/bun/host-state-expired-issued-source-report-recovery.test.ts'),
+    );
+
     expect(host?.shard_id).toBeDefined();
     expect(stopped?.shard_id).toBeDefined();
     expect(extracted?.shard_id).toBe(host?.shard_id);
     expect(frontier?.shard_id).toBe(host?.shard_id);
-    expect(stopped?.shard_id).not.toBe(host?.shard_id);
+    expect(expiredIssued?.shard_id).toBe(host?.shard_id);
+    expect(stopped?.shard_id).toBe(host?.shard_id);
 
     const callerNamespace = 'namespace:' + consumer.root_identity_sha256;
     const packageTmpNamespace = 'namespace:' + sha256(hostScope.package_root_identity_sha256 + '\0.tmp');
 
-    expect(host?.shared_resources).toEqual([callerNamespace]);
-    expect(stopped?.shared_resources).toEqual([packageTmpNamespace]);
+    expect(host?.shared_resources).toEqual([callerNamespace, packageTmpNamespace]);
+    expect(stopped?.shared_resources).toEqual([callerNamespace, packageTmpNamespace]);
     expect(callback({ metadata, scope: hostScope })).toBeNull();
     expect(
       callback({ metadata, scope: { ...hostScope, platform: 'win32' }, consumer_configuration: consumer }),

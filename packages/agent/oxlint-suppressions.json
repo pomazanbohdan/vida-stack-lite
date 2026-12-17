@@ -1107,7 +1107,7 @@
       "count": 5
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 13
+      "count": 8
     }
   },
   "tests/bun/ordinary-terminal-code-adoption.test.ts": {
@@ -2790,6 +2790,11 @@
   "tooling/windows-owned-process.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 1
+    }
+  },
+  "tests/bun/host-state-expired-issued-source-report-recovery.test.ts": {
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 5
     }
   }
 }

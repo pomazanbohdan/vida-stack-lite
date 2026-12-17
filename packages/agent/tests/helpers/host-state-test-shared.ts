@@ -214,6 +214,9 @@ export function registerHostStateFixtureHooks(accessors: HostStateFixtureHookAcc
 
 export const nativeHostWorkflowCaseTimeoutMs = 60_000;
 
+export const failedFinalHostCaseTimeoutMs = 20_000;
+// These integration cases exercise the real workflow and writer reservation during setup.
+
 export type HostStateWrite = Parameters<HostStateStore['compareAndSwapHostState']>[0];
 
 export type DeepMutable<T> = T extends (...args: never[]) => infer _FunctionReturn

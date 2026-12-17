@@ -1040,6 +1040,9 @@
     "tests/bun/historical-corrective-rebind.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
     },
+    "tests/bun/host-state-expired-issued-source-report-recovery.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 5
+    },
     "tests/bun/host-state.test.ts|anti-slop(no-runtime-typeof)|32d512e5f7c6": {
       "count": 1
     },
@@ -1073,11 +1076,8 @@
     "tests/bun/host-state.test.ts|anti-slop(no-unsafe-dictionary-type)|70ac276ae901": {
       "count": 3
     },
-    "tests/bun/host-state.test.ts|anti-slop(no-unsafe-dictionary-type)|84214a2ae135": {
-      "count": 1
-    },
     "tests/bun/host-state.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 9
+      "count": 5
     },
     "tests/bun/ordinary-terminal-code-adoption.test.ts|anti-slop(no-runtime-typeof)|7ae25c42c686": {
       "count": 3
