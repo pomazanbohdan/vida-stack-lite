@@ -2043,9 +2043,6 @@
   "tests/run-entrypoint.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 33
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 20
     }
   },
   "tests/runtime-config-rebind-limits.test.ts": {

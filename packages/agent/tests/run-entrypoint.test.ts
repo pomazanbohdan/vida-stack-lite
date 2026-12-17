@@ -1220,6 +1220,7 @@ test('lease recovery eligibility denies repeat advice while retaining expiry, CA
 });
 
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../src/contracts/public-ingress.ts';
+import type { CanonicalJsonObject, CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { deriveWorkspaceId, loadRuntimeConfig, runtimeConfigDigest } from '../src/index.ts';
 import type { WorkItemSelection } from '../src/config/runtime-config.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
@@ -1866,8 +1867,18 @@ if (!mutationMode && !v8CoverageMode && !nativeCoverageMode) {
           '--workflow',
           fixture.producerInput.workflowId,
         ],
-        publicRun = async (args: string[]): Promise<Record<string, unknown> & { state_version: StateVersion }> => {
-          const result = requireRecord(await run([...runArgs, ...args]), 'public final assurance operation result');
+        // Producer: the run payload is the CLI's VidaAgentRunResult/v1 JSON contract (parseTestRunPayload below
+        // validates its identity members); every member is emitted as a structural JSON value.
+        publicRun = async (
+          args: string[],
+        ): Promise<Record<string, CanonicalJsonValue> & { state_version: StateVersion }> => {
+          // SAFETY: the run result is the emitted JSON payload contract, so its members are structural canonical
+          // values; the shared requireRecord gate cannot narrow to canonical, so assert at this single producer
+          // gate for the spread return below.
+          const result = requireRecord(
+            await run([...runArgs, ...args]),
+            'public final assurance operation result',
+          ) as Record<string, CanonicalJsonValue>;
 
           const typedResult = parseTestRunPayload({
             schema: result.schema,
@@ -1875,7 +1886,13 @@ if (!mutationMode && !v8CoverageMode && !nativeCoverageMode) {
             state_version: result.state_version,
           });
 
-          return { ...result, state_version: requireStateVersion(typedResult.state_version) };
+          // SAFETY: state_version is the payload's validated JSON member (requireStateVersion checks its shape);
+          // the object it returns is a structural JSON record, so satisfy the canonical index contract of the
+          // narrowed return annotation.
+          return {
+            ...result,
+            state_version: requireStateVersion(typedResult.state_version) as StateVersion & CanonicalJsonObject,
+          };
         };
 
       const terminalHost = fixture.store.readHostStateSnapshot(fixture.identity);
@@ -1921,7 +1938,15 @@ if (!mutationMode && !v8CoverageMode && !nativeCoverageMode) {
         test_execution_verified: false,
       });
       expect(requireRecord(terminal.test_receipt_status, 'terminal test receipt').receipt_id).toBeTypeOf('string');
-      const instruction = requireRecord(terminal.delivery_instruction, 'terminal delivery instruction');
+      // SAFETY: terminal.delivery_instruction is a member of the emitted JSON payload contract (narrowed above),
+      // so its members are structural canonical values; the shared requireRecord gate cannot narrow to canonical,
+      // so assert at this single producer gate for the toEqual comparisons below.
+
+      const instruction = requireRecord(terminal.delivery_instruction, 'terminal delivery instruction') as Record<
+        string,
+        CanonicalJsonValue
+      >;
+
       expect(instruction).toMatchObject({
         implementation_fingerprint: sourceScope.digest,
         destination: deliveryProposal.destination,
@@ -2607,13 +2632,16 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     expect(() => parseForwardJournal('[]')).toThrow('leaf forward journal event is invalid');
   });
 
+  // Producer: the plan/authorization/parent/evidence literals below; every member is a JSON.parse-representable
+  // value, the fixtures round-trip through record() (JSON.stringify), and each change case perturbs only these
+  // fields with JSON-representable values.
   const buildForwardRefusalFixture = (
     root: string,
     change: (records: {
-      plan: Record<string, unknown>;
-      authorization: Record<string, unknown>;
-      parent: Record<string, unknown>;
-      evidence: Record<string, unknown>[];
+      plan: Record<string, CanonicalJsonValue>;
+      authorization: Record<string, CanonicalJsonValue>;
+      parent: Record<string, CanonicalJsonValue>;
+      evidence: Record<string, CanonicalJsonValue>[];
     }) => void,
   ) => {
     const digestRecord = (value: unknown) => createHash('sha256').update(record(value)).digest('hex');
@@ -2646,7 +2674,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       },
     ];
 
-    const evidence: Record<string, unknown>[] = [
+    // Producer: the evidence entries below are JSON.parse-representable literals serialized into the
+    // authorization fixture via record().
+    const evidence: Record<string, CanonicalJsonValue>[] = [
       {
         kind: 'assurance',
         path: 'fixture-assurance.json',
@@ -2902,7 +2932,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     };
 
     const planSha = digestBytes(record(plan));
-    const evidence: Record<string, unknown>[] = [];
+    // Producer: the evidence entries pushed below are JSON.parse-representable literals serialized into the
+    // authorization fixture via record().
+    const evidence: Record<string, CanonicalJsonValue>[] = [];
 
     for (const kind of ['assurance', 'correctness', 'security'] as const) {
       const reviewPath = `.agent/cutover/${generation}/${kind}-review.json`;
@@ -3507,7 +3539,15 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       const transitionFile = path.join(root, ...transitionPath.split('/'));
       const transitionBytes = readFileSync(transitionFile);
       const transition = requireRecord(JSON.parse(transitionBytes.toString('utf8')), 'applied policy transition');
-      const transitionPlan = requireRecord(transition.plan, 'applied policy transition plan');
+      // SAFETY: the transition file is JSON.parse output written by the CLI, so its plan member is a structural
+      // canonical value; the shared requireRecord gate cannot narrow to canonical, so assert at this single gate
+      // for the rebind updates below.
+
+      const transitionPlan = requireRecord(transition.plan, 'applied policy transition plan') as Record<
+        string,
+        CanonicalJsonValue
+      >;
+
       const historyPlan = requireRecord(JSON.parse(historyIntentBytes.toString('utf8')), 'forward history plan');
       const sourceAdmission = requireRecord(transitionPlan.source_admission, 'verified forward source admission');
       const closeout = requireRecord(transition.closeout, 'applied policy closeout');
@@ -3625,7 +3665,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expectReadOnly(before);
       };
 
-      const rebindForwardTransition = (updates: Record<string, unknown>) => {
+      // Producer: the withoutForwardSourceAdmission/withoutForwardCloseout call sites below pass
+      // JSON-representable update literals that round-trip through record() into the transition file.
+      const rebindForwardTransition = (updates: Record<string, CanonicalJsonValue>) => {
         const { operation_digest: _operationDigest, ...operationBody } = transition;
         const nextBody = { ...operationBody, ...updates };
 
@@ -4107,7 +4149,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     const changedMemberFieldCases: readonly [
       string,
       'path' | 'old_sha256' | 'new_sha256' | 'old_size' | 'new_size',
-      unknown,
+      CanonicalJsonValue,
     ][] = [
       ['path', 'path', null],
       ['old digest', 'old_sha256', 7],
@@ -4172,7 +4214,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       },
       ...changedMemberFieldCases.map(([fieldName, field, value]) => ({
         name: `changed collection member ${fieldName} type`,
-        change: ({ plan }: { plan: Record<string, unknown> }) => {
+        change: ({ plan }: { plan: Record<string, CanonicalJsonValue> }) => {
           plan.changed = [
             {
               path: 'vida-agent/bin/run.mjs',
@@ -5535,7 +5577,9 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
   test('interrupted source retirement decoders reject malformed requests before database access', async () => {
     type Mode = 'inspect' | 'apply';
 
-    type DecoderCase = { mode: Mode; change: (input: Record<string, unknown>) => void };
+    // Producer: makeInput() below builds the JSON.parse-representable request literal; each change case perturbs
+    // only canonical members, and the mutated input round-trips through record() into the CLI's JSON.parse gate.
+    type DecoderCase = { mode: Mode; change: (input: Record<string, CanonicalJsonValue>) => void };
 
     const cases: DecoderCase[] = [];
 
@@ -5826,10 +5870,12 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
   });
 
   test('recovery review caller-history decoder refuses malformed nested shapes before workspace effects', async () => {
+    // Producer: makeInput() below builds the JSON.parse-representable request literal; each mutate case perturbs
+    // only canonical members, and the mutated input round-trips through record() into the CLI's JSON.parse gate.
     type DecoderCase = {
       name: string;
       mode: 'prepare' | 'begin' | 'complete' | 'inspect';
-      mutate: (input: Record<string, unknown>) => void;
+      mutate: (input: Record<string, CanonicalJsonValue>) => void;
     };
 
     const cases: DecoderCase[] = [];
@@ -5837,20 +5883,23 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
     const add = (name: string, mode: DecoderCase['mode'], mutate: DecoderCase['mutate']) =>
       cases.push({ name, mode, mutate });
 
-    const objectAt = (value: Record<string, unknown>, key: string) =>
-      requireRecord(value[key], `recovery decoder fixture ${key}`);
+    // SAFETY: the fixture input round-trips through record() (JSON.stringify) into the CLI's JSON.parse gate, so
+    // nested record members are structural canonical values; the shared requireRecord gate cannot narrow to
+    // canonical, so assert at this single navigation gate for the chain helpers below.
+    const objectAt = (value: Record<string, CanonicalJsonValue>, key: string) =>
+      requireRecord(value[key], `recovery decoder fixture ${key}`) as Record<string, CanonicalJsonValue>;
 
-    const requestAt = (value: Record<string, unknown>) => objectAt(value, 'request');
-    const sourceAt = (value: Record<string, unknown>) => objectAt(requestAt(value), 'source');
+    const requestAt = (value: Record<string, CanonicalJsonValue>) => objectAt(value, 'request');
+    const sourceAt = (value: Record<string, CanonicalJsonValue>) => objectAt(requestAt(value), 'source');
 
-    const entryAt = (value: Record<string, unknown>) => {
+    const entryAt = (value: Record<string, CanonicalJsonValue>) => {
       const entries = sourceAt(value).entries;
       assert.ok(Array.isArray(entries), 'recovery decoder fixture entries');
 
       return requireRecord(entries[0], 'recovery decoder fixture entry');
     };
 
-    const versionAt = (value: Record<string, unknown>, key: string) => objectAt(requestAt(value), key);
+    const versionAt = (value: Record<string, CanonicalJsonValue>, key: string) => objectAt(requestAt(value), key);
 
     for (const key of ['identity', 'attempt', 'baselinePath', 'callerSession', 'controllerId', 'userInstructionRef']) {
       add(`outer missing ${key}`, 'inspect', (input) => delete input[key]);
@@ -6078,13 +6127,18 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
       predicates: readonly string[];
     };
 
+    // Producer: makeRequest() below builds the JSON.parse-representable request literal; each mutate case perturbs
+    // only canonical members, and the mutated request round-trips through record() into the CLI's JSON.parse gate.
     type DecoderCase = {
       name: string;
       selector: SelectorContract;
       mode: 'inspect' | 'apply';
       argv?: (args: string[]) => string[];
       error?: string;
-    } & ({ mutate: (request: Record<string, unknown>) => void; raw?: never } | { raw: string; mutate?: never });
+    } & (
+      | { mutate: (request: Record<string, CanonicalJsonValue>) => void; raw?: never }
+      | { raw: string; mutate?: never }
+    );
 
     const selectors: readonly SelectorContract[] = [
       {
@@ -6122,13 +6176,13 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
     if (!historical) throw new Error('historical owner release selector contract is missing');
 
-    const identityAt = (request: Record<string, unknown>) =>
+    const identityAt = (request: Record<string, CanonicalJsonValue>) =>
       requireRecord(request.identity, 'historical owner release identity');
 
-    const inspectionAt = (request: Record<string, unknown>) =>
+    const inspectionAt = (request: Record<string, CanonicalJsonValue>) =>
       requireRecord(request.inspection, 'historical owner release inspection');
 
-    const versionAt = (request: Record<string, unknown>, key: string) =>
+    const versionAt = (request: Record<string, CanonicalJsonValue>, key: string) =>
       requireRecord(inspectionAt(request)[key], `historical owner release ${key}`);
 
     cases.push({ name: 'malformed JSON', selector: historical, mode: 'inspect', raw: '{' });
