@@ -187,9 +187,9 @@ const pinnedWindowsRecipeSource =
 const maxRepositoryReadBytes = 8 * 1024 * 1024;
 const boundedReadChunkBytes = 64 * 1024;
 const any = (...values: readonly unknown[]): boolean => values.some(Boolean);
-const choose = <T>(condition: unknown, yes: Thunk<T>, no: Thunk<T>): T => [no, yes][Number(Boolean(condition))]!();
+const choose = <T>(condition: boolean, yes: Thunk<T>, no: Thunk<T>): T => [no, yes][Number(Boolean(condition))]!();
 const all = (...values: readonly unknown[]): boolean => values.every(Boolean);
-const reject = (condition: unknown, message: string): void =>
+const reject = (condition: boolean, message: string): void =>
   choose(
     condition,
     () => fail(message),
@@ -204,12 +204,16 @@ const windowsNativeMethods = [
   'sha256File',
 ] as const satisfies readonly (keyof WindowsNativeBinding)[];
 
-function windowsNativeMethodValues(binding: WindowsNativeBinding): readonly unknown[] {
-  return windowsNativeMethods.map((key): unknown => Object.getOwnPropertyDescriptor(binding, key)?.value);
+function windowsNativeMethodValues(binding: WindowsNativeBinding): readonly WindowsNativeMethodValue[] {
+  return windowsNativeMethods.map((key): WindowsNativeMethodValue => {
+    const value: unknown = Object.getOwnPropertyDescriptor(binding, key)?.value;
+
+    return isWindowsNativeMethod(value) ? value : undefined;
+  });
 }
 
 let qualifiedWindowsBinding: WindowsNativeBinding | undefined;
-let qualifiedWindowsMethods: readonly unknown[] | undefined;
+let qualifiedWindowsMethods: readonly WindowsNativeMethodValue[] | undefined;
 interface QualifiedWindowsModules {
   readonly jsKey: string;
   readonly nativeKey: string;
@@ -245,7 +249,7 @@ function assertAncestorChain(root: string, label: string): void {
     ancestor = parent;
   }
 }
-function windowsOpenRoot(root: string, label: string): { readonly fd: number; readonly stat: Stats } {
+function windowsOpenRoot(root: string, label: string) {
   const opened = openRootFileSync({
     absolutePath: root,
     rootPath: root,
@@ -274,7 +278,8 @@ function windowsCheckReadRoot(directory: string, fd: number, label: string): voi
   );
 }
 function windowsNativeOpenFlags(flags: number): number {
-  return flags | (fsConstants.O_CLOEXEC ?? 0);
+  const cloexecValue: unknown = Object.getOwnPropertyDescriptor(fsConstants, 'O_CLOEXEC')?.value;
+  return flags | (isNumberValue(cloexecValue) ? cloexecValue : 0);
 }
 function sameFsSafeCaptureMetadata(left: BigIntStats, right: BigIntStats): boolean {
   return (
@@ -508,23 +513,20 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
   const requiredNativeModule: unknown =
     modules?.exports ?? moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js'));
   const isNativeModuleExports = (value: unknown): value is QualifiedWindowsModules['exports'] =>
-    object(value) &&
-    (!('getNativeBinding' in value) ||
-      value.getNativeBinding === undefined ||
-      typeof value.getNativeBinding === 'function');
+    isRecordValue(value) &&
+    (!('getNativeBinding' in value) || value.getNativeBinding === undefined || isFunctionValue(value.getNativeBinding));
 
   if (!isNativeModuleExports(requiredNativeModule)) return undefined;
   const nativeModule = requiredNativeModule;
   const getterValue: unknown = Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value;
-  const isNativeGetter = (value: unknown): value is QualifiedWindowsModules['getter'] =>
-    typeof value === 'function';
+  const isNativeGetter = (value: unknown): value is QualifiedWindowsModules['getter'] => isFunctionValue(value);
   const getter = modules?.getter ?? (isNativeGetter(getterValue) ? getterValue : undefined);
 
-  if (typeof getter !== 'function') return undefined;
+  if (!isFunctionValue(getter)) return undefined;
   const binding = getter.call(nativeModule);
   if (!binding) return undefined;
   const methods = windowsNativeMethodValues(binding);
-  if (methods.some((method) => typeof method !== 'function')) return undefined;
+  if (methods.some((method) => !isFunctionValue(method))) return undefined;
   if (
     qualifiedWindowsBinding &&
     (binding !== qualifiedWindowsBinding || methods.some((method, index) => method !== qualifiedWindowsMethods![index]))
@@ -611,9 +613,9 @@ function windowsCacheCalls(
 ): WindowsCacheCalls | null {
   const module = initializer(loader, 3);
   const load = module?.type === 'LogicalExpression' ? erased(module.right) : null;
-  const attested = initializer(loader, 13);
+  const attested = initializer(loader, 18);
   const qualifiedRoot = initializer(matcher, 1);
-  const cache = loader?.body.body[15];
+  const cache = loader?.body.body[20];
 
   const attempt =
     cache?.type === 'IfStatement' && cache.consequent.type === 'BlockStatement' ? cache.consequent.body[0] : undefined;
@@ -799,7 +801,7 @@ function hasClosedBoundaryReferences(
       register(windowsCache.nativeRoot);
       register(windowsCache.qualifiedRoot);
     } else {
-      const still = initializer(functions.get(name), 4);
+      const still = initializer(functions.get(name), name === 'loadLinuxNativeBinding' ? 6 : 18);
 
       if (still?.type === 'LogicalExpression' && still.right.type === 'BinaryExpression') register(still.right.left);
     }
@@ -1069,7 +1071,14 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
             'root',
             call(member(id('path'), 'resolve'), call(member(id('path'), 'dirname'), id('entry')), text('..')),
           ),
-          variable('metadata', metadata(id('root'))),
+          variable('metadataValue', metadata(id('root'))),
+          {
+            type: 'IfStatement',
+            test: unary('!', call(id('isRecordValue'), id('metadataValue'))),
+            consequent: expression(call(id('fail'), text('fs-safe package identity is invalid'))),
+            alternate: null,
+          },
+          variable('metadata', id('metadataValue')),
           reject(
             call(
               id('any'),
@@ -1092,7 +1101,14 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
           ),
           variable('entry', call(id('realpathSync'), call(member(id('packageRequire'), 'resolve'), id('name')))),
           variable('nativeRoot', call(member(id('path'), 'dirname'), id('entry'))),
-          variable('metadata', metadata(id('nativeRoot'))),
+          variable('metadataValue', metadata(id('nativeRoot'))),
+          {
+            type: 'IfStatement',
+            test: unary('!', call(id('isRecordValue'), id('metadataValue'))),
+            consequent: expression(call(id('fail'), text('fs-safe native package identity is invalid'))),
+            alternate: null,
+          },
+          variable('metadata', id('metadataValue')),
           reject(
             call(
               id('any'),
@@ -1165,7 +1181,7 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
         targetFn,
         [],
         [
-          variable('report', {
+          variable('reportValue', {
             type: 'ConditionalExpression',
             test: binary('===', member(id('process'), 'platform'), text('linux')),
             consequent: {
@@ -1182,26 +1198,21 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
             },
             alternate: id('undefined'),
           }),
+          variable('glibcVersionRuntime', {
+            type: 'ConditionalExpression',
+            test: logical(
+              '&&',
+              call(id('isRecordValue'), id('reportValue')),
+              call(id('isRecordValue'), member(id('reportValue'), 'header')),
+            ),
+            consequent: member(member(id('reportValue'), 'header'), 'glibcVersionRuntime'),
+            alternate: id('undefined'),
+          }),
           variable('libc', {
             type: 'MemberExpression',
             computed: true,
             object: { type: 'ArrayExpression', elements: [text('musl'), text('gnu')] },
-            property: call(
-              id('Number'),
-              call(id('Boolean'), {
-                type: 'OptionalMemberExpression',
-                computed: false,
-                optional: true,
-                object: {
-                  type: 'OptionalMemberExpression',
-                  computed: false,
-                  optional: true,
-                  object: id('report'),
-                  property: id('header'),
-                },
-                property: id('glibcVersionRuntime'),
-              }),
-            ),
+            property: call(id('Number'), call(id('Boolean'), id('glibcVersionRuntime'))),
           }),
 
           variable('targets', {
@@ -1271,14 +1282,26 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
               alternate: null,
             },
             variable(
-              'nativeModule',
+              'requiredNativeModule',
               call(id('moduleRequire'), call(member(id('path'), 'join'), root, text('dist'), text('native.js'))),
             ),
+            variable('linuxGetterValue', {
+              type: 'ConditionalExpression',
+              test: call(id('isRecordValue'), id('requiredNativeModule')),
+              consequent: member(id('requiredNativeModule'), 'getNativeBinding'),
+              alternate: id('undefined'),
+            }),
+            variable('isLinuxGetter', {
+              type: 'ArrowFunctionExpression',
+              async: false,
+              params: [id('value')],
+              body: call(id('isFunctionValue'), id('value')),
+            }),
             variable('binding', {
-              type: 'OptionalCallExpression',
-              optional: true,
-              callee: member(id('nativeModule'), 'getNativeBinding'),
-              arguments: [],
+              type: 'ConditionalExpression',
+              test: call(id('isLinuxGetter'), id('linuxGetterValue')),
+              consequent: call(id('linuxGetterValue')),
+              alternate: id('undefined'),
             }),
             variable('expected', digest),
             variable(
@@ -1293,16 +1316,15 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
                 still,
                 call(id('matchesAttestedNativeBinding'), id('binding'), still),
                 ...methods.map((method) =>
-                  binary(
-                    '===',
-                    unary('typeof', {
+                  call(
+                    id('isFunctionValue'),
+                    {
                       type: 'OptionalMemberExpression',
                       optional: true,
                       computed: false,
                       object: id('binding'),
                       property: id(method),
-                    }),
-                    text('function'),
+                    },
                   ),
                 ),
               ),

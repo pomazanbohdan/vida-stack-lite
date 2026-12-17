@@ -405,6 +405,8 @@ test('sealed admission supports the maintained attested fs-safe root and native 
     '@openclaw/fs-safe/file-lock',
     '@openclaw/fs-safe/errors',
     './fs-safe-attestation.js',
+    '../contracts/forward-controller-values.js',
+    '../contracts/predicate-primitives.js',
     // Literal root resolution, bounded native resolution, binary identity, both loads and two Windows cache keys.
     '@openclaw/fs-safe',
     '@openclaw/fs-safe',
@@ -683,8 +685,8 @@ for (const source of [
   });
 
 for (const [before, after] of [
-  ['Number(Boolean(report?.header?.glibcVersionRuntime))', 'Number(Boolean(true))'],
-  ['Number(Boolean(report?.header?.glibcVersionRuntime))', "Number(Boolean(process.arch === 'x64'))"],
+  ['Number(Boolean(glibcVersionRuntime))', 'Number(Boolean(true))'],
+  ['Number(Boolean(glibcVersionRuntime))', "Number(Boolean(process.arch === 'x64'))"],
   ['.report?.getReport?.()', '.report?.otherReport?.()'],
 ] as const)
   test('new review rejects altered ABI selector: ' + after, () => {
