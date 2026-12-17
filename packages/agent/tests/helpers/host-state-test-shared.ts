@@ -39,6 +39,7 @@ import { configuredTestContext } from '../configured-context.ts';
 import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../../src/config/runtime-config.ts';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.ts';
+import type { CanonicalJsonValue } from '../../src/contracts/canonical-json-core.ts';
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
 import { validateInitialSourceContinuationLineage } from '../../src/orchestration/admitted-development-packet.ts';
 import { acquireLocalSourceWriterLease, admitLocalSessionWork } from '../../src/orchestration/local-work-admission.ts';
@@ -458,6 +459,11 @@ export function presentSnapshot(snapshot: HostSnapshot): PresentHostSnapshot {
   };
 }
 
+// Producer note: the fixture payload strings callers pass are parsed below; every parsed member is a
+// structural JSON value (canonical-json-core domain). The return type stays Record<string, unknown>
+// because consumers compare parsed members against domain-typed expected values (toEqual propagates the
+// actual type) and write non-canonical members back; narrowing to CanonicalJsonValue would require edits
+// in the consuming test files (out of this lane's write scope).
 export function parseJsonRecord(source: string): Record<string, unknown> {
   const parsed: unknown = JSON.parse(source);
 
@@ -485,7 +491,10 @@ function withTaskSourceProofCorruption(
   identity: WorkIdentity,
   operationId: string,
   kind: 'receipt' | 'prepared',
-  mutate: ((value: Record<string, unknown>) => void) | undefined,
+  // Producer: the payload row holds canonical JSON (written by the host-state producer fixtures and
+  // re-serialized through canonicalJson in this helper's rehash path); the SAFETY cast below asserts that
+  // domain for the mutate callbacks, which perturb only canonical members with JSON-representable values.
+  mutate: ((value: Record<string, CanonicalJsonValue>) => void) | undefined,
   error: string,
   rehash = true,
 ): void {
@@ -506,7 +515,10 @@ function withTaskSourceProofCorruption(
 
   if (!isStringValue(original.payload) || !isStringValue(original.digest))
     throw new Error('TaskSource fixture proof lacks canonical payload/digest strings');
-  const changed = parseJsonRecord(original.payload);
+  // SAFETY: the payload row holds canonical JSON (see the producer note on mutate above), so its members
+  // are structural canonical values; parseJsonRecord's shared gate cannot narrow to canonical, so assert
+  // at this single boundary for the mutate callbacks below.
+  const changed = parseJsonRecord(original.payload) as Record<string, CanonicalJsonValue>;
   mutate?.(changed);
 
   const payload = canonicalJson(changed),
@@ -583,7 +595,14 @@ function withTaskSourceProofCorruption(
   }
 }
 
-export function recordAt(record: Record<string, unknown>, key: string): Record<string, unknown> {
+// Producer: callers feed canonical fixture records (parseJsonRecord output, recordAt chains, and
+// isPlainRecord-gated members of JSON-parsed journals); the looked-up member is gated by isPlainRecord
+// below. The generic constraint keeps the input contract opaque because callers type arguments through
+// isPlainRecord predicates and the SnapshotMutation alias (both Record<string, unknown>). The return type
+// stays Record<string, unknown> because consumers write readonly tuples and unknown-typed members back
+// into returned records; narrowing to CanonicalJsonValue would require edits in the consuming test files
+// (out of this lane's write scope).
+export function recordAt<R extends Record<string, unknown>>(record: R, key: string): Record<string, unknown> {
   const value = record[key];
 
   if (!isPlainRecord(value)) throw new Error(`expected record at ${key}`);
@@ -623,7 +642,10 @@ export function invokeUnknownFunction(target: unknown, receiver: unknown, args: 
   return target.call(receiver, ...args);
 }
 
-export function arrayAt(record: Record<string, unknown>, key: string): unknown[] {
+// Producer: the same canonical fixture records as recordAt above; members are structural canonical values.
+// The generic constraint keeps the input contract opaque because callers type arguments through
+// isPlainRecord predicates (both Record<string, unknown>).
+export function arrayAt<R extends Record<string, unknown>>(record: R, key: string): unknown[] {
   const value = record[key];
 
   if (!Array.isArray(value)) throw new Error(`expected array at ${key}`);
@@ -994,34 +1016,36 @@ export async function prepareSameWorkQueuedTaskSource(f: Awaited<ReturnType<type
 
   for (const variant of [
     {
-      mutate: (value: Record<string, unknown>) => {
+      mutate: (value: Record<string, CanonicalJsonValue>) => {
         value.authority_digest = '0'.repeat(64);
       },
       error: 'prepared request or authority differs',
     },
     {
-      mutate: (value: Record<string, unknown>) => {
+      mutate: (value: Record<string, CanonicalJsonValue>) => {
         value.successor_binding_digest = '0'.repeat(64);
       },
       error: 'does not match successor Work/binding',
     },
     {
-      mutate: (value: Record<string, unknown>) => {
+      mutate: (value: Record<string, CanonicalJsonValue>) => {
         value.added_resources = ['branch:foreign'];
       },
       error: 'receipt addition is not request-derived',
     },
     {
-      mutate: (value: Record<string, unknown>) => {
+      mutate: (value: Record<string, CanonicalJsonValue>) => {
         const addedResources: unknown = value.added_resources;
 
         if (!isUnknownArray(addedResources)) throw new Error('fixture added_resources is invalid');
-        value.added_resources = [...addedResources, addedResources[0]];
+        // SAFETY: addedResources passed the isUnknownArray gate and originated from value.added_resources
+        // (canonical fixture record), so the extended array holds canonical members.
+        value.added_resources = [...addedResources, addedResources[0]] as CanonicalJsonValue[];
       },
       error: 'receipt schema invalid',
     },
     {
-      mutate: (value: Record<string, unknown>) => {
+      mutate: (value: Record<string, CanonicalJsonValue>) => {
         value.unexpected = true;
       },
       error: 'receipt schema invalid',
