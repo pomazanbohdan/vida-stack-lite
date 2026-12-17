@@ -189,11 +189,6 @@ registerFixtureTest(
 );
 
 registerFixtureTest(
-  'recovers the exact completed Initial Source writer report into a readonly follow-up under current code',
-  completedSourceRecoveryCase('none'),
-);
-
-registerFixtureTest(
   'refreshes SAME prepared code plan with unchanged Host state and guarded crash concurrency',
   completedSourceRecoveryCase('guards'),
 );

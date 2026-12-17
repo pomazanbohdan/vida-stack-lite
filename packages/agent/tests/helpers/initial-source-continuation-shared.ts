@@ -388,7 +388,7 @@ export function expectNoChange(f: InitialWorkFixture, request: InitialSourceCont
   expect(hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1)).toBeNull();
 }
 
-async function runOwnedInitialSourceFixture(name: string) {
+async function runOwnedInitialSourceFixture(name: string, childTarget: string) {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-initial-source-owned-'));
   let successfulExitObserved = false;
   await withCleanup(
@@ -404,7 +404,7 @@ async function runOwnedInitialSourceFixture(name: string) {
           '60000',
           '--test-name-pattern',
           '^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$',
-          fileURLToPath(new URL('../initial-source-continuation.test.ts', import.meta.url)),
+          childTarget,
         ],
         {
           cwd: bundle,
@@ -443,9 +443,13 @@ async function runOwnedInitialSourceFixture(name: string) {
 
 // Each real Host case owns its child and cleanup; existing case/child bounds stay fixed.
 
-export function registerFixtureTest(name: string, operation: () => Promise<void>) {
+export function registerFixtureTest(
+  name: string,
+  operation: () => Promise<void>,
+  childTarget = fileURLToPath(new URL('../initial-source-continuation.test.ts', import.meta.url)),
+) {
   if (fixtureChild) test(name, operation);
-  else test(name, () => runOwnedInitialSourceFixture(name), 190_000);
+  else test(name, () => runOwnedInitialSourceFixture(name, childTarget), 190_000);
 }
 
 /** Public inspect/apply preparation stops at the real same-run unissued wave-1 frontier. */

@@ -887,6 +887,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'tests/bun-sqlite-client.test.ts',
         'tests/session-bridge-contract.test.ts',
         'tests/initial-source-continuation.test.ts',
+        'tests/initial-source-continuation-recovery-none.test.ts',
         'tests/delivered-work-continuation.test.ts',
         'tests/historical-terminal-synthesis-capture.test.ts',
         'tests/historical-normalization-resume.test.ts',
