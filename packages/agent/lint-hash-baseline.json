@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-17 errors=2279",
+  "generatedFrom": "oxlint json 2026-12-18 errors=2271",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -2179,9 +2179,6 @@
     },
     "tooling/quality-git-snapshot.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
-    },
-    "tooling/quality-git-snapshot.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 8
     },
     "tooling/quality-runtime-root.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 8

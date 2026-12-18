@@ -2710,9 +2710,6 @@
   "tooling/quality-git-snapshot.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 8
     }
   },
   "tooling/quality-runtime-root.ts": {

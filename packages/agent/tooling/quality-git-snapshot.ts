@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
+import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.js';
 
@@ -225,14 +226,17 @@ type SnapshotInput = {
   blobs: unknown[];
 };
 
-function hasExactKeys(value: Record<string, unknown>, keys: string[]): boolean {
+function hasExactKeys(value: Record<string, CanonicalJsonValue>, keys: string[]): boolean {
   return Object.keys(value).sort().join(',') === [...keys].sort().join(',');
 }
 
-function hasSnapshotKeys(value: unknown): value is Record<string, unknown> {
+function hasSnapshotKeys(value: unknown): value is Record<string, CanonicalJsonValue> {
+  // SAFETY: sole caller path is readQualityGitSnapshot, whose value is crap-gate.ts's JSON.parse of the
+  // SHA-256-digested retained snapshot; record members are structural canonical JSON values
+  // (canonical-json-core domain) and isRecord above proves record-ness with exact keys.
   return (
     isRecord(value) &&
-    hasExactKeys(value, [
+    hasExactKeys(value as Record<string, CanonicalJsonValue>, [
       'schema',
       'baselineRef',
       'baselineCommit',
@@ -244,7 +248,7 @@ function hasSnapshotKeys(value: unknown): value is Record<string, unknown> {
   );
 }
 
-function hasPinnedBaseline(value: Record<string, unknown>): boolean {
+function hasPinnedBaseline(value: Record<string, CanonicalJsonValue>): boolean {
   return (
     value.schema === 'VidaQualityGitSnapshot/v1' &&
     value.baselineRef === QUALITY_BASELINE_REF &&
@@ -252,7 +256,7 @@ function hasPinnedBaseline(value: Record<string, unknown>): boolean {
   );
 }
 
-function hasPinnedBudget(value: Record<string, unknown>, expectedBudgetRef?: string): boolean {
+function hasPinnedBudget(value: Record<string, CanonicalJsonValue>, expectedBudgetRef?: string): boolean {
   return (
     isStringValue(value.budgetRef) &&
     /^[0-9a-f]{40}$/u.test(value.budgetRef) &&
@@ -261,7 +265,7 @@ function hasPinnedBudget(value: Record<string, unknown>, expectedBudgetRef?: str
   );
 }
 
-function hasSnapshotArrays(value: Record<string, unknown>): boolean {
+function hasSnapshotArrays(value: Record<string, CanonicalJsonValue>): boolean {
   return (
     Array.isArray(value.baselinePaths) &&
     value.baselinePaths.every((item) => isStringValue(item)) &&
@@ -275,11 +279,17 @@ function isSnapshotHeader(value: unknown, expectedBudgetRef?: string): value is 
   return hasPinnedBaseline(value) && hasPinnedBudget(value, expectedBudgetRef) && hasSnapshotArrays(value);
 }
 
-function hasBlobKeys(value: unknown): value is Record<string, unknown> {
-  return isRecord(value) && hasExactKeys(value, ['commit', 'path', 'mode', 'oid', 'sha256', 'bytes']);
+function hasBlobKeys(value: unknown): value is Record<string, CanonicalJsonValue> {
+  // SAFETY: reached only via isValidBlob over readQualityGitSnapshot's JSON.parse ingress (crap-gate.ts,
+  // SHA-256-digested retained snapshot); record members are structural canonical JSON values
+  // (canonical-json-core domain) and isRecord above proves record-ness with exact keys.
+  return (
+    isRecord(value) &&
+    hasExactKeys(value as Record<string, CanonicalJsonValue>, ['commit', 'path', 'mode', 'oid', 'sha256', 'bytes'])
+  );
 }
 
-function hasBlobMetadata(value: Record<string, unknown>): boolean {
+function hasBlobMetadata(value: Record<string, CanonicalJsonValue>): boolean {
   return (
     isStringValue(value.commit) &&
     isStringValue(value.path) &&
@@ -293,7 +303,7 @@ function hasBlobMetadata(value: Record<string, unknown>): boolean {
   );
 }
 
-function belongsToPinnedCommit(value: Record<string, unknown>, snapshot: SnapshotInput): boolean {
+function belongsToPinnedCommit(value: Record<string, CanonicalJsonValue>, snapshot: SnapshotInput): boolean {
   if (value.commit === QUALITY_BASELINE_COMMIT)
     return isStringValue(value.path) && value.path.startsWith('packages/agent/');
 
