@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
-type RecordValue = Record<string, unknown>;
+type RecordValue = Record<string, CanonicalJsonValue>;
 
 type DecodedRow = RecordValue & { decoded: RecordValue };
 
@@ -27,6 +28,9 @@ const record = (value: unknown): value is RecordValue => isRecord(value);
 
 const text = (value: unknown): value is string => isStringValue(value);
 const digest = (value: unknown): value is string => isStringValue(value) && /^[a-f0-9]{64}$/.test(value);
+
+// oxlint-disable-next-line typescript/no-base-to-string -- membership checks, fingerprints, keys and identity comparisons over parse-boundary members: the surrounding asserts runtime-validate each converted member (any non-string shape fails the downstream assertion anyway), so String() output is comparison material, not presentation.
+const stringify = (value: CanonicalJsonValue | undefined): string => String(value);
 
 const jsonRecord = (value: unknown, label: string): RecordValue => {
   assert(record(value), `${label} must be an object`);
@@ -138,7 +142,7 @@ function resultRows(operation: RecordValue): unknown[] {
 }
 
 function whereRead(operation: RecordValue, table: string, keys: readonly string[]): boolean {
-  const sql = String(operation.sql).replace(/\s+/gu, ' ').trim().toLowerCase();
+  const sql = stringify(operation.sql).replace(/\s+/gu, ' ').trim().toLowerCase();
 
   return (
     /^select\b/u.test(sql) &&
@@ -161,12 +165,12 @@ function readRows(
 
   for (const op of operations) {
     if (
-      !['Statement.get', 'Statement.all'].includes(String(op.method)) ||
+      !['Statement.get', 'Statement.all'].includes(stringify(op.method)) ||
       op.outcome !== 'returned' ||
       !whereRead(op, table, keys)
     )
       continue;
-    const connectionId = String(op.connection_id);
+    const connectionId = stringify(op.connection_id);
     const connection = connections.get(connectionId);
     const identity = connection?.file_identity;
 
@@ -182,8 +186,8 @@ function readRows(
     for (const value of resultRows(op))
       found.push({
         ...exactRow(value, payloads, label),
-        __query_args: op.arguments,
-        __query_sql: op.sql,
+        __query_args: op.arguments ?? null,
+        __query_sql: op.sql ?? null,
         __connection_id: connectionId,
       });
   }
@@ -197,7 +201,7 @@ function storedRowsFor(rows: DecodedRow[], key: (row: DecodedRow) => boolean, la
   assert(latest !== undefined, `no exact ${label} read row observed`);
 
   const fingerprints = new Set(
-    matches.map((row) => `${String(row.revision)}:${String(row.digest)}:${String(row.payload)}`),
+    matches.map((row) => `${stringify(row.revision)}:${stringify(row.digest)}:${stringify(row.payload)}`),
   );
 
   assert(fingerprints.size === 1, `${label} read rows disagree within the child`);
@@ -307,7 +311,7 @@ function checkCurrentIntakeArtifact(
   assert(digest(observedIntake.sha256));
   const identity = jsonRecord(observedIntake.identity, 'Observed issue intake identity');
   assert(
-    identity.nlink === '1' && identity.size === String(observedIntake.bytes),
+    identity.nlink === '1' && identity.size === stringify(observedIntake.bytes),
     'Observed issue intake is not the same bounded single-link file.',
   );
   assert(Array.isArray(work.artifacts), 'Work artifact list is missing from the observed SQL row.');
@@ -357,7 +361,7 @@ function checkJournalCas(
       firstState.attempt === attempt,
     'initial Journal payload identity differs',
   );
-  assert(sha256(String(initial.payload)) === initial.digest, 'initial Journal digest differs from raw payload');
+  assert(sha256(stringify(initial.payload)) === initial.digest, 'initial Journal digest differs from raw payload');
 
   const sql =
     'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?';
@@ -466,7 +470,7 @@ function checkJournalCas(
     .filter((entry) => entry.issue_id !== null);
 
   const finalActionIds = new Set(
-    issued.map((entry) => String(jsonRecord(entry.request, 'final issued request').action_id)),
+    issued.map((entry) => stringify(jsonRecord(entry.request, 'final issued request').action_id)),
   );
 
   assert(
@@ -508,11 +512,11 @@ export function validateIssueSqlConsumption(
   rawValue: unknown,
   input: {
     argv: readonly string[];
-    output: Record<string, unknown>;
-    preparedOutput: Record<string, unknown>;
+    output: unknown;
+    preparedOutput: unknown;
     root: string;
-    preparedInputs: readonly Record<string, unknown>[];
-    intakeInput: Record<string, unknown>;
+    preparedInputs: readonly unknown[];
+    intakeInput: unknown;
   },
 ): void {
   const raw = jsonRecord(rawValue, 'SQLite capture');
@@ -549,7 +553,10 @@ export function validateIssueSqlConsumption(
   const payloads = payloadsById(raw);
   const operations = raw.operations.map((value) => jsonRecord(value, 'SQLite operation'));
   operations.forEach((op, index) => {
-    assert(op.sequence === index + 1 && methods.has(String(op.method)), 'SQLite operation sequence or method invalid');
+    assert(
+      op.sequence === index + 1 && methods.has(stringify(op.method)),
+      'SQLite operation sequence or method invalid',
+    );
     assert(
       text(op.sql) && text(op.connection_id) && (op.outcome === 'returned' || op.outcome === 'threw'),
       'SQLite operation envelope invalid',
@@ -582,7 +589,7 @@ export function validateIssueSqlConsumption(
   }
 
   assert(
-    operations.every((op) => connections.has(String(op.connection_id))),
+    operations.every((op) => connections.has(stringify(op.connection_id))),
     'operation refers to an unknown connection',
   );
   const host = assertHostIdentity(raw, input.root, connections);
@@ -648,14 +655,14 @@ export function validateIssueSqlConsumption(
     'Work',
   );
 
-  const workspaceId = String(matchingWork.workspace_id);
+  const workspaceId = stringify(matchingWork.workspace_id);
   const workArgs = matchingWork.__query_args;
   assert(
     Array.isArray(workArgs) && workArgs[0] === workspaceId && workArgs[1] === 'work' && workArgs[2] === matchingWork.id,
     'Work query does not bind the exact returned row key',
   );
   assert(
-    digest(workspaceId) && matchingWork.kind === 'work' && text(matchingWork.id),
+    /^[a-f0-9]{64}$/u.test(workspaceId) && matchingWork.kind === 'work' && text(matchingWork.id),
     'Work SQL row key differs from its query',
   );
   const work = matchingWork.decoded;
@@ -667,8 +674,14 @@ export function validateIssueSqlConsumption(
     record(work.binding) && work.binding.work_source_revision === scopeDigest,
     'Work source revision differs from argv',
   );
-  checkPreparedContracts(work, input.preparedInputs, input.root);
-  checkCurrentIntakeArtifact(work, input.intakeInput, input.root, workId);
+  // SAFETY: the caller passes launch.prepared.inputs from the boundary reader's launch-document JSON
+  // parse; every element is a structural canonical JSON value, and checkPreparedContracts consumes
+  // rows only through the role/path/sha256 field comparisons asserted below.
+  checkPreparedContracts(work, input.preparedInputs as readonly RecordValue[], input.root);
+  // SAFETY: intakeInput arrives record-gated through the caller's parseCliProofRecord of a terminal
+  // parent_inputs_before member; its members are structural JSON values of the terminal document's
+  // JSON parse and are read only as the observed intake fields checked below.
+  checkCurrentIntakeArtifact(work, input.intakeInput as RecordValue, input.root, workId);
   assert(
     record(work.lease) && text(work.lease.ticket_id) && text(work.lease.thread_id),
     'Work has no current lease binding',

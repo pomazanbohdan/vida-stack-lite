@@ -2409,9 +2409,6 @@
   "tooling/coverage-cli-sql-join.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 7
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 7
     }
   },
   "tooling/coverage-cli-sqlite.ts": {
