@@ -4775,6 +4775,13 @@ Diff self-check before reporting: every moved legacy assert must remain
   generic-first recurrences were caught only at verify/port review)
 Run bun run check:fast + named targeted suite(s) only
 No full suite / typecheck:pinned / verify in delegate worktree
+Do NOT touch the lint-hash baseline: never regenerate or modify
+  lint-hash-baseline.json and never run `lint-hash-baseline.ts generate`/`check`
+  as a lane gate. The coordinator owns canonical baseline regeneration from the
+  full-tree raw census at landing (same commit); a lane regen on the lane base
+  conflicts at cherry-pick (bz155/bz154 recurrences). Validate the census delta
+  with the raw census instead (target-rule findings = 0 at owned files).
+  Removing stale oxlint-suppressions.json entries for findings you fixed is allowed.
 Type-only diffs (annotations/imports/verbatim moves): a failure signature
   matching the Environmental failure signatures registry above is recorded,
   not A/B-rerun by the lane; coordinator still re-validates centrally
