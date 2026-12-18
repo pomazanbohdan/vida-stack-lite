@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedFrom": "oxlint json 2026-12-18 errors=2264",
+  "generatedFrom": "oxlint json 2026-12-18 errors=2257",
   "entries": {
     "bin/bun.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
@@ -418,9 +418,6 @@
     },
     "src/contracts/envelopes.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 8
-    },
-    "src/contracts/envelopes.ts|anti-slop(no-unsafe-dictionary-type)|1b4479f0515e": {
-      "count": 7
     },
     "src/contracts/forward-controller-values.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2

@@ -551,9 +551,6 @@
   "src/contracts/envelopes.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 8
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 7
     }
   },
   "src/contracts/forward-controller-values.ts": {

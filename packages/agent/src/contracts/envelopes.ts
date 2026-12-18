@@ -254,6 +254,17 @@ export interface CoordinationClaim {
   readonly renewed_at: string;
 }
 
+// Ledger history members stay open records: captureCoordinationLedgerV1 and coordinationLedgerJson
+// canonicalize input before CoordinationLedger/v1 schema validation, and the semantic view below narrows
+// each family for validation reads, so the runtime contract is guarded at the boundary. The declared value
+// type is genuinely non-assignable to CanonicalJsonValue and canonicalizing re-breaks consumers
+// (readonly-array members in the semantic records and construction literals cannot flow to its mutable
+// array branch; four consumer reads narrow through Array.isArray's any[] permissiveness into
+// sameCoordinationStrings; DeepMutable/MutableFixture fixture helpers degrade when the value domain
+// recurses) - bz141/bz150 adjudication.
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- open ledger history records; canonicalizing re-breaks consumers - bz141/bz150
+type CoordinationLedgerHistoryRecord = Readonly<Record<string, unknown>>;
+
 export interface CoordinationLedger {
   readonly schema: 'CoordinationLedger/v1';
   readonly workspace_id: string;
@@ -262,13 +273,13 @@ export interface CoordinationLedger {
   readonly next_sequence: number;
   readonly tickets: readonly CoordinationTicket[];
   readonly claims: readonly CoordinationClaim[];
-  readonly notices: readonly Readonly<Record<string, unknown>>[];
-  readonly dispositions: readonly Readonly<Record<string, unknown>>[];
-  readonly contours: readonly Readonly<Record<string, unknown>>[];
-  readonly batches: readonly Readonly<Record<string, unknown>>[];
-  readonly rebinds: readonly Readonly<Record<string, unknown>>[];
-  readonly operations: readonly Readonly<Record<string, unknown>>[];
-  readonly retirements: readonly Readonly<Record<string, unknown>>[];
+  readonly notices: readonly CoordinationLedgerHistoryRecord[];
+  readonly dispositions: readonly CoordinationLedgerHistoryRecord[];
+  readonly contours: readonly CoordinationLedgerHistoryRecord[];
+  readonly batches: readonly CoordinationLedgerHistoryRecord[];
+  readonly rebinds: readonly CoordinationLedgerHistoryRecord[];
+  readonly operations: readonly CoordinationLedgerHistoryRecord[];
+  readonly retirements: readonly CoordinationLedgerHistoryRecord[];
 }
 
 interface CoordinationLedgerValidationIssue {
