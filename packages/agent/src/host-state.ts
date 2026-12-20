@@ -53,6 +53,8 @@ import {
 } from './config/storage-read-admission.js';
 import { withWorkspaceDatabaseClose } from './config/workspace-database-raw.js';
 import { validateWorkState as validateWork } from './contracts/work-state-schema.js';
+import { validateImplementationScope } from './contracts/implementation-scope.js';
+import { validateAcceptanceManifestSchema } from './contracts/acceptance-manifest-schema.js';
 import {
   safeHistoricalWorkflowOwnedPath,
   safeWorkflowOwnedPath,
@@ -568,12 +570,27 @@ export interface RecoveryReviewHandle {
   readonly operation: OperationReservation;
 }
 
-export interface UnpreparedWorkRecoveryContext {
+interface UnpreparedWorkAuthorityContext {
   readonly identity: WorkIdentity;
   readonly attempt: number;
   readonly operatorHandle: string;
-  readonly decisionPointer: string;
   readonly config: import('./config/runtime-config.js').AgentRuntimeConfig;
+}
+
+export interface UnpreparedWorkRecoveryContext extends UnpreparedWorkAuthorityContext {
+  readonly decisionPointer: string;
+}
+
+export interface UnpreparedWorkPreparationInput extends UnpreparedWorkAuthorityContext {
+  readonly intakePath: string;
+  readonly expectedWork: StateVersion;
+  readonly expectedLedger: StateVersion;
+  readonly expectedMaintenanceGeneration: number;
+}
+
+export interface UnpreparedWorkPreparationResult {
+  readonly host: HostStateSnapshot;
+  readonly journal: WorkSessionJournalSnapshot;
 }
 
 export interface UnpreparedWorkRecoveryRequest {
@@ -7459,8 +7476,14 @@ export class HostStateStore {
     });
   }
 
-  #assertUnpreparedWorkContext(input: UnpreparedWorkRecoveryContext, original: WorkState): void {
+  #assertUnpreparedWorkAuthority(
+    input: UnpreparedWorkAuthorityContext & { readonly decisionPointer?: string },
+    original: WorkState,
+    requireDecisionPointer: boolean,
+  ) {
     this.#assertReconciliationWritesAllowed();
+
+    const decisionPointer = input.decisionPointer;
 
     if (
       !(
@@ -7468,8 +7491,8 @@ export class HostStateStore {
         input.operatorHandle.trim().length > 0 &&
         input.operatorHandle.length <= 256 &&
         !/\p{Cc}/u.test(input.operatorHandle) &&
-        input.decisionPointer.trim().length > 0 &&
-        input.decisionPointer.length <= 512 &&
+        (!requireDecisionPointer ||
+          (isStringValue(decisionPointer) && decisionPointer.trim().length > 0 && decisionPointer.length <= 512)) &&
         Number.isSafeInteger(input.attempt) &&
         input.attempt > 0
       )
@@ -7551,14 +7574,13 @@ export class HostStateStore {
           canonicalJsonDigest({ workspaceId: this.#workspaceId, context, workflowId: original.binding.workflow_id }),
       'unprepared recovery original attempt differs',
     );
-    requireState(
-      !this.#database
-        .query('SELECT 1 FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? LIMIT 1')
-        .get(this.#workspaceId, input.identity.work_id),
-      'unprepared recovery journal exists',
-    );
+
+    return { intakeRef, intakeBytes: bytes };
+  }
+
+  #assertUnpreparedSessionEngineAbsent(input: UnpreparedWorkAuthorityContext, original: WorkState): void {
     assertUnpreparedSessionEngineAbsent({
-      repositoryRoot: this.#repositoryRoot,
+      repositoryRoot: this.#repositoryRoot!,
       config: input.config,
       hostDatabase: this.#database,
       workspaceId: this.#workspaceId,
@@ -7567,12 +7589,260 @@ export class HostStateStore {
     });
   }
 
-  #unpreparedWorkOwner(input: UnpreparedWorkRecoveryContext, before: HostStateSnapshot) {
+  #assertUnpreparedWorkContext(input: UnpreparedWorkRecoveryContext, original: WorkState): void {
+    this.#assertUnpreparedWorkAuthority(input, original, true);
+    requireState(
+      !this.#database
+        .query('SELECT 1 FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? LIMIT 1')
+        .get(this.#workspaceId, input.identity.work_id),
+      'unprepared recovery journal exists',
+    );
+    this.#assertUnpreparedSessionEngineAbsent(input, original);
+  }
+
+  #assertUnpreparedWorkPreparationEvidence(
+    input: UnpreparedWorkPreparationInput,
+    work: WorkState,
+    intakeRef: WorkArtifactReference,
+    intakeBytes: Buffer,
+  ): ScopedSourceSnapshot {
+    const root = this.#repositoryRoot;
+
+    if (!root) throw new HostStateError('unprepared recovery caller or intent invalid');
+
+    requireState(
+      runtimeConfigDigest(loadRuntimeConfig(root)) === work.binding.config_digest,
+      'unprepared preparation current configuration differs',
+    );
+
+    const access = requireSafeRepositoryAccess(root),
+      intakeText = intakeBytes.toString('utf8'),
+      intakeValue = parseStoredRecord(intakeText, 'unprepared preparation retained intake');
+
+    requireState(
+      intakeValue.schema === 'VidaLocalSessionIntake/v1' &&
+        intakeRef.path === `.agent/work/${input.identity.work_id}/local-session-intake.v1.json` &&
+        intakeRef.stage_id === 'intake' &&
+        intakeRef.source_revision === work.binding.work_source_revision &&
+        intakeRef.scope_id === work.binding.scope_id &&
+        sameJson(intakeRef.ac_ids, work.binding.ac_ids) &&
+        canonicalJson(intakeValue) === intakeText,
+      'unprepared preparation retained intake path or normalized bytes differ',
+    );
+    const runtimeCodePaths: unknown = intakeValue.runtime_code_paths;
+
+    requireState(
+      Array.isArray(runtimeCodePaths) &&
+        runtimeCodePaths.length > 0 &&
+        runtimeCodePaths.every(isStringValue) &&
+        sameJson(runtimeCodePaths, [...new Set(runtimeCodePaths)].sort()),
+      'unprepared preparation retained intake runtime paths differ',
+    );
+    const requestedBytes = access.readBytes(input.intakePath, 'unprepared preparation requested intake');
+    requireState(requestedBytes.length <= 32768, 'unprepared preparation requested intake exceeds the bound');
+
+    const requested = parseStoredRecord(requestedBytes.toString('utf8'), 'unprepared preparation requested intake');
+    requireState(
+      canonicalJson({ ...requested, runtime_code_paths: runtimeCodePaths }) === intakeText,
+      'unprepared preparation requested intake differs',
+    );
+
+    const scopeBytes = access.readBytes(work.contracts.scope.path, 'unprepared preparation retained scope'),
+      acceptanceBytes = access.readBytes(work.contracts.acceptance.path, 'unprepared preparation retained acceptance'),
+      digestBytes = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+
+    requireState(
+      digestBytes(scopeBytes) === work.contracts.scope.sha256 &&
+        work.contracts.scope.sha256 === work.binding.scope_contract_digest &&
+        digestBytes(acceptanceBytes) === work.contracts.acceptance.sha256 &&
+        work.contracts.acceptance.sha256 === work.binding.acceptance_manifest_digest &&
+        work.contracts.scope.schema === 'ImplementationScope/v1' &&
+        work.contracts.acceptance.schema === 'AcceptanceManifest/v1',
+      'unprepared preparation retained scope or acceptance changed',
+    );
+
+    const scopeValue = parseStoredRecord(scopeBytes.toString('utf8'), 'unprepared preparation retained scope'),
+      acceptanceValue = parseStoredRecord(
+        acceptanceBytes.toString('utf8'),
+        'unprepared preparation retained acceptance',
+      );
+
+    requireState(validateImplementationScope(scopeValue), 'unprepared preparation retained scope invalid');
+    requireState(
+      validateAcceptanceManifestSchema(acceptanceValue),
+      'unprepared preparation retained acceptance invalid',
+    );
+    requireState(
+      scopeValue.schema === 'ImplementationScope/v1' &&
+        scopeValue.work_id === work.binding.lifecycle_work_id &&
+        scopeValue.scope_id === work.binding.scope_id &&
+        scopeValue.source_revision === work.binding.work_source_revision &&
+        sameJson(scopeValue.ac_ids, work.binding.ac_ids) &&
+        sameJson(scopeValue.implementation_paths, work.binding.implementation_paths) &&
+        sameJson(scopeValue.allowed_paths, work.lifecycle.scope.allowed_paths) &&
+        sameJson(scopeValue.documentation_paths ?? [], work.lifecycle.scope.documentation_paths) &&
+        isPlainRecord(scopeValue.attribution) &&
+        scopeValue.attribution.thread_id === input.operatorHandle &&
+        acceptanceValue.schema === 'AcceptanceManifest/v1' &&
+        acceptanceValue.scope === work.binding.scope_id &&
+        acceptanceValue.source_revision === work.binding.work_source_revision &&
+        sameJson(acceptanceValue.ac_ids, work.binding.ac_ids),
+      'unprepared preparation retained scope or acceptance differs',
+    );
+
+    const sourceRef = work.artifacts.find(
+      (item) => item.artifact_id === 'admission-source-snapshot' && item.schema === 'ScopedSourceSnapshot/v1',
+    );
+
+    if (!sourceRef) throw new HostStateError('unprepared preparation admission source snapshot missing');
+    requireState(
+      sourceRef.stage_id === 'intake' &&
+        sourceRef.source_revision === work.binding.work_source_revision &&
+        sourceRef.scope_id === work.binding.scope_id &&
+        sameJson(sourceRef.ac_ids, work.binding.ac_ids) &&
+        sourceRef.path ===
+          `${input.config.control.work_root}/${input.identity.work_id}/scoped-source-attempt-${input.attempt}.v1.json`,
+      'unprepared preparation admission source reference differs',
+    );
+
+    const sourceBytes = access.readBytes(sourceRef.path, 'unprepared preparation retained admission source');
+
+    requireState(
+      digestBytes(sourceBytes) === sourceRef.sha256,
+      'unprepared preparation retained admission source changed',
+    );
+
+    const sourceText = sourceBytes.toString('utf8'),
+      source = validateTaskSourceJournalScope(parseStoredRecord(sourceText, 'unprepared preparation retained source'));
+
+    requireState(
+      canonicalJson(source) === sourceText &&
+        source.digest === work.binding.work_source_revision &&
+        sameJson(
+          source.entries.map((entry) => entry.path),
+          [...work.lifecycle.scope.allowed_paths].sort(),
+        ),
+      'unprepared preparation retained admission source differs',
+    );
+
+    return source;
+  }
+
+  /** Persist one blocked pre-engine preparation Journal without changing Work, Ledger, lease or engine. */
+  prepareUnpreparedWork(input: UnpreparedWorkPreparationInput): UnpreparedWorkPreparationResult {
+    requireState(
+      input !== null && isObjectValue(input) && !this.#database.inTransaction,
+      'nested unprepared preparation forbidden',
+    );
+
+    return this.#transactionWithProducerFence(() => {
+      this.#assertMaintenanceAvailable();
+      this.#assertMaintenanceGeneration(input.expectedMaintenanceGeneration);
+
+      const before = this.#read(input.identity);
+
+      matchesExpected(before.workVersion, input.expectedWork);
+      matchesExpected(before.ledgerVersion, input.expectedLedger);
+
+      const owned = this.#unpreparedWorkOwner(input, before, (work) =>
+        this.#assertUnpreparedWorkAuthority(input, work, false),
+      );
+
+      const work = owned.work,
+        claim = owned.claims[0]!,
+        now = Date.now();
+
+      requireState(
+        owned.ticket.source_revision === work.binding.work_source_revision &&
+          owned.ticket.expires_at !== null &&
+          timestamp(owned.ticket.expires_at) > now &&
+          claim.work_id === input.identity.work_id &&
+          timestamp(claim.lease_expires_at) > now,
+        'unprepared preparation owner lease or claim is not live',
+      );
+
+      const source = this.#assertUnpreparedWorkPreparationEvidence(
+          input,
+          work,
+          owned.context.intakeRef,
+          owned.context.intakeBytes,
+        ),
+        runId = work.execution.run_id;
+
+      requireState(isStringValue(runId) && runId.length > 0, 'unprepared recovery original attempt differs');
+
+      const preparedState = parseMastraSessionLedgerState({
+        schema: 'MastraSessionLedger/v1',
+        workspace_id: this.#workspaceId,
+        work_id: input.identity.work_id,
+        attempt: input.attempt,
+        run_id: runId,
+        pre_engine_preparation: true,
+        source_scope: source,
+        step_id: null,
+        items: [],
+        completed: [],
+      });
+
+      const journalRows = this.#database
+        .query<{ attempt: number }, [string, string]>(
+          'SELECT attempt FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? LIMIT 2',
+        )
+        .all(this.#workspaceId, input.identity.work_id);
+
+      const digest = canonicalJsonDigest(preparedState);
+
+      this.#assertUnpreparedSessionEngineAbsent(input, work);
+
+      if (journalRows.length > 0) {
+        requireState(
+          journalRows.length === 1 && journalRows[0]!.attempt === input.attempt,
+          'unprepared preparation journal differs',
+        );
+        const journal = this.#readWorkSessionJournal(input.identity, work, input.attempt);
+
+        requireState(
+          journal?.version.revision === 1 &&
+            journal.version.digest === digest &&
+            sameJson(journal.state, preparedState),
+          'unprepared preparation journal differs',
+        );
+
+        return { host: before, journal };
+      }
+
+      const payload = canonicalJson(preparedState),
+        inserted = this.#database
+          .query(
+            'INSERT INTO agent_host_mastra_session_ledger (workspace_id,work_id,attempt,revision,payload,digest) VALUES (?,?,?,?,?,?)',
+          )
+          .run(this.#workspaceId, input.identity.work_id, input.attempt, 1, payload, digest);
+
+      requireState(inserted.changes === 1, 'unprepared preparation journal write differs');
+      const created = this.#readWorkSessionJournal(input.identity, work, input.attempt);
+
+      requireState(
+        created !== null &&
+          sameJson(created.state, preparedState) &&
+          created.version.revision === 1 &&
+          created.version.digest === digest,
+        'unprepared preparation journal readback differs',
+      );
+
+      return { host: before, journal: created };
+    }).immediate();
+  }
+
+  #unpreparedWorkOwner<Context>(
+    input: UnpreparedWorkAuthorityContext,
+    before: HostStateSnapshot,
+    checkContext: (work: WorkState) => Context,
+  ) {
     const work = before.work,
       ledger = before.ledger;
 
     if (!(work && ledger && work.lease)) throw new HostStateError('unprepared recovery owner missing');
-    this.#assertUnpreparedWorkContext(input, work);
+    const context = checkContext(work);
 
     const ticket = ledger.tickets.find((item) => item.ticket_id === work.lease!.ticket_id),
       claims = ledger.claims.filter((item) => item.ticket_id === ticket?.ticket_id && item.status === 'active'),
@@ -7605,7 +7875,7 @@ export class HostStateStore {
       'unprepared recovery pending ownership or FIFO conflict',
     );
 
-    return { work, ledger, ticket, claims };
+    return { work, ledger, ticket, claims, context };
   }
 
   /** Read-only eligibility only. Apply rechecks under the existing immediate producer fence. */
@@ -7615,7 +7885,7 @@ export class HostStateStore {
     return this.#database
       .transaction(() => {
         const before = this.#read(input.identity),
-          owned = this.#unpreparedWorkOwner(input, before);
+          owned = this.#unpreparedWorkOwner(input, before, (work) => this.#assertUnpreparedWorkContext(input, work));
 
         return snapshotEncoded(
           {
@@ -7728,7 +7998,7 @@ export class HostStateStore {
 
       matchesExpected(before.workVersion, request.expectedWork);
       matchesExpected(before.ledgerVersion, request.expectedLedger);
-      const owned = this.#unpreparedWorkOwner(input, before);
+      const owned = this.#unpreparedWorkOwner(input, before, (work) => this.#assertUnpreparedWorkContext(input, work));
       requireState(
         sameJson(owned.work, request.originalWork) &&
           sameJson(owned.ticket, request.originalTicket, coordinationComponentJson) &&
