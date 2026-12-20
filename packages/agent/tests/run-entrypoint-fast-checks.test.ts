@@ -20,6 +20,7 @@ import {
   launcher,
   packageRoot,
   repositoryRoot,
+  setupFixture,
   type ActiveSelectorState,
 } from './helpers/run-entrypoint-shared.ts';
 
@@ -49,6 +50,7 @@ describe('vida-agent run entrypoint fast checks', () => {
   });
 
   test('unknown public child result retains the shared uninitialized fixture at cleanup', () => {
+    if (!existsSync(path.join(repositoryRoot, 'agent-runtime.config.v1.yaml'))) setupFixture();
     const program = path.join(repositoryRoot, 'inert-timeout-fixture.ts');
     const configFile = path.join(repositoryRoot, 'agent-runtime.config.v1.yaml');
     const before = readFileSync(configFile);
@@ -151,22 +153,15 @@ describe('vida-agent run entrypoint fast checks', () => {
 
     const record = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
     const recordDigest = (value: unknown) => createHash('sha256').update(record(value)).digest('hex');
+    const activeMaintenancePath = path.join(root, 'maintenance-lock.v1.json');
 
     try {
-      writeFileSync(path.join(root, 'maintenance-lock.v1.json'), '{}\n');
-      let blocked: unknown;
-
-      try {
-        assertNoActiveCutoverMaintenance(selectedGeneration);
-      } catch (error) {
-        blocked = error;
-      }
-
-      expect(blocked).toMatchObject({
+      writeFileSync(activeMaintenancePath, '{}\n');
+      assert.throws(() => assertNoActiveCutoverMaintenance(selectedGeneration), {
         code: 'GAP-VIDA-RUN-SELECTOR-001',
         message: 'Cutover maintenance is still active.',
       });
-      unlinkSync(path.join(root, 'maintenance-lock.v1.json'));
+      unlinkSync(activeMaintenancePath);
       expect(() => assertNoActiveCutoverMaintenance(selectedGeneration)).toThrow('Cutover authority is missing.');
 
       const releasedLock = {
@@ -215,6 +210,7 @@ describe('vida-agent run entrypoint fast checks', () => {
         { ...releasedLock, plan: { ...releasedLock.plan, plan_sha256: 'f'.repeat(64) } },
         { ...releasedLock, archive_manifest: null },
         { ...releasedLock, archive_manifest: { manifest_sha256: 'f'.repeat(64) } },
+        { ...releasedLock, activation_decision_sha256: 'f'.repeat(64) },
       ];
 
       for (const lock of invalidBindings) {
@@ -224,12 +220,6 @@ describe('vida-agent run entrypoint fast checks', () => {
         );
       }
 
-      writeProof({ ...releasedLock, activation_decision_sha256: 'f'.repeat(64) });
-      expect(() => assertNoActiveCutoverMaintenance(selectedGeneration)).toThrow(
-        'Cutover maintenance release proof is invalid.',
-      );
-
-      const activeMaintenancePath = path.join(root, 'maintenance-lock.v1.json');
       const activeMaintenanceBytes = Buffer.from('{"fixture":"forward authority already validated"}\n');
       writeFileSync(activeMaintenancePath, activeMaintenanceBytes);
       const forwardSelector = { ...selectedGeneration, forward: true };
