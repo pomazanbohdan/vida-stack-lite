@@ -12,6 +12,7 @@ import type { StagedGitSnapshotContext } from './staged-git-snapshot.js';
 import { validateReleaseSourceJUnit } from './windows-push-profile.js';
 import { junitOutcome } from './mutation-evidence.js';
 import { isRunnableMutationPartition, mutationPartitions, mutationPartitionSources } from './mutation-partitions.js';
+import { selectedTestsRequireSdkArtifacts } from './bun-coverage-evidence.js';
 
 const ignored = new Set([
   'start',
@@ -335,6 +336,11 @@ export function runTaskProof(
 
   if (pending.length) batches.unshift({ file: '', prefix: 'packages/agent/', files: pending });
 
+  const agentFiles = batches.filter(({ prefix }) => prefix === 'packages/agent/').flatMap(({ files }) => files);
+
+  if (selectedTestsRequireSdkArtifacts(agentFiles))
+    execute(bun, ['tooling/build-package.ts'], path.join(root, 'packages/agent'), env);
+
   for (const [index, { file, prefix, files }] of batches.entries()) {
     const cwd = path.join(root, prefix);
     const report = path.join(path.dirname(root), 'suite-' + index + '.xml');
@@ -343,8 +349,6 @@ export function runTaskProof(
     const cases = proof.focused.get(file);
     const filter = cases ? ['-t', '^(' + cases.join('|') + ')'] : [];
     const start = performance.now();
-
-    if (file === correctionSuite) execute(bun, ['tooling/build-package.ts'], cwd, env);
 
     execute(
       bun,

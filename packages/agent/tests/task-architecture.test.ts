@@ -143,18 +143,25 @@ test('type-only tasks retain gate controls once without requesting mutation', ()
   const root = path.join(dir, 'snapshot');
   const selected = 'tests/task-architecture.test.ts';
   const seen: string[] = [];
+  let builds = 0;
   let incomplete = false;
 
   try {
     mkdirSync(path.join(root, 'packages/agent/tests'), { recursive: true });
 
-    const run = () =>
+    const run = (tests = [selected]) =>
       runTaskProof(
-        { ...plan, tests: ['packages/agent/' + selected] },
+        { ...plan, tests: tests.map((file) => 'packages/agent/' + file) },
         root,
         'bun',
         {},
         (_, args, cwd) => {
+          if (args[0] === 'tooling/build-package.ts') {
+            builds++;
+
+            return;
+          }
+
           expect(args[0]).toBe('test');
           const files = args.slice(3).map((arg) => arg.slice(2));
           seen.push(...files);
@@ -175,12 +182,15 @@ test('type-only tasks retain gate controls once without requesting mutation', ()
       );
 
     run();
+    expect(builds).toBe(0);
     expect(seen.sort()).toEqual([
       'tests/campaign-evidence.test.ts',
       'tests/contour-measurements.test.ts',
       'tests/final-crap-evidence.test.ts',
       selected,
     ]);
+    run(['tests/run-entrypoint-prepared-work.test.ts', 'tests/run-entrypoint.test.ts']);
+    expect(builds).toBe(1);
     incomplete = true;
     expect(run).toThrow(/Incomplete gate control/u);
   } finally {

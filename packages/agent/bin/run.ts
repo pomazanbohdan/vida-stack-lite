@@ -6168,6 +6168,124 @@ async function prepareExpiredTerminalAssurance(args: readonly string[]) {
   );
 }
 
+type ExistingWorkPreparationInput = {
+  readonly values: StandardRunOptions;
+  readonly config: import('../src/config/runtime-config.ts').AgentRuntimeConfig;
+  readonly intake: LocalSessionIntake | null;
+  readonly identity: WorkIdentity;
+  readonly attempt: number;
+  readonly selection: WorkItemSelection;
+  readonly configDigest: string;
+  readonly initializationStatus: 'pending' | 'bound';
+};
+
+async function resolveExistingWorkPreparation(input: ExistingWorkPreparationInput) {
+  const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
+  const { sessionHandoffDatabaseRelativePath } = await import('../src/config/project-paths.ts');
+  const access = requireSafeRepositoryAccess(input.values.project_root);
+
+  if (!access.fileExists(sessionHandoffDatabaseRelativePath(input.config), 'existing preparation inspection'))
+    return null;
+
+  const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');
+  const inspection = openConfiguredMastraSessionLedger(input.values.project_root, { config: input.config });
+
+  if (!inspection) return null;
+  let snapshot: ReturnType<typeof inspection.hostState.readWorkSessionSnapshot>;
+
+  try {
+    snapshot = inspection.hostState.readWorkSessionSnapshot(input.identity, input.attempt);
+  } finally {
+    inspection.close();
+  }
+
+  const work = snapshot.host.work;
+
+  if (!work) return null;
+
+  const { journal } = snapshot;
+  const { values, intake } = input;
+
+  if (intake && values.intake && !values.continuation && (!journal || journal.state.pre_engine_preparation)) {
+    const relative = path.relative(values.project_root, values.intake).split(path.sep).join('/');
+
+    if (!relative || relative === '..' || relative.startsWith('../') || path.isAbsolute(relative))
+      fail('GAP-VIDA-RUN-CONTEXT-001', 'Requested intake is outside the project root.');
+    const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
+
+    if (
+      !(
+        values.repository === work.binding.repository_id &&
+        isDeepStrictEqual([...work.binding.project_ids].sort(), [...values.projects].sort()) &&
+        work.binding.team_id === input.selection.team &&
+        work.binding.workflow_id === values.workflow &&
+        work.binding.config_digest === input.configDigest &&
+        work.binding.work_source_revision === values.scope_digest &&
+        (values.scope_paths.length === 0 ||
+          isDeepStrictEqual([...values.scope_paths].sort(), [...work.lifecycle.scope.allowed_paths].sort())) &&
+        intake.work_item.id === values.work_id &&
+        intake.work_item.canonical_kind === input.selection.kind &&
+        intake.work_item.intent === input.selection.intent &&
+        intake.work_item.project_id === input.selection.project &&
+        canonicalJsonDigest(intake.work_item) === work.binding.work_item_digest
+      )
+    )
+      fail('GAP-VIDA-RUN-CONTEXT-001', 'Existing preparation selection, project or scope differs.');
+
+    const expectedWork = snapshot.host.workVersion,
+      expectedLedger = snapshot.host.ledgerVersion;
+
+    if (!expectedWork || !expectedLedger)
+      fail('GAP-VIDA-RUN-CONTEXT-001', 'Existing preparation CAS versions are unavailable.');
+    const ledger = openConfiguredMastraSessionLedger(input.values.project_root);
+    let closeOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
+
+    try {
+      const prepared = ledger.hostState.prepareUnpreparedWork({
+        identity: input.identity,
+        intakePath: relative,
+        attempt: input.attempt,
+        operatorHandle: intake.native_session_handle,
+        config: input.config,
+        expectedWork,
+        expectedLedger,
+        expectedMaintenanceGeneration: snapshot.host.maintenanceGeneration,
+      });
+
+      return {
+        schema: 'VidaAgentRunResult/v1' as const,
+        status: 'prepared' as const,
+        workflow: input.values.workflow,
+        mastra_run_id: prepared.journal.state.run_id,
+        mastra_step_id: null,
+        resume_status: 'blocked' as const,
+        state_version: prepared.journal.version,
+        next_actions: [],
+        issued_actions: [],
+        initialization_status: input.initializationStatus,
+      };
+    } catch (error) {
+      closeOutcome = { ok: false, error };
+      throw error;
+    } finally {
+      finishWorkspaceDatabaseClose(
+        ledger,
+        closeOutcome,
+        (owner) => owner.close(),
+        'Run operation and owned ledger close both failed',
+      );
+    }
+  }
+
+  if (journal === null && work.lease)
+    fail(
+      'GAP-VIDA-RUN-PREPARATION-001',
+      'Existing preparation has no journal. Inspect --recover-unprepared-work before any new issue; producer and engine proof remain required.',
+    );
+
+  return null;
+}
+
 export async function run(args: string[] = process.argv.slice(2)) {
   const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
   const { assertAdmittedRuntimeCodeCurrent } = await import('../src/orchestration/admitted-session-execution.ts');
@@ -6438,11 +6556,9 @@ export async function run(args: string[] = process.argv.slice(2)) {
   /** @type {WorkItem | undefined} */
   let selectedWorkItem: WorkItem | undefined;
 
-  if (values.intake)
-    selectedWorkItem = parseWorkflowWorkItem(
-      workflowWorkItemSchema,
-      (await readLocalSessionIntake(values.intake)).work_item,
-    );
+  const requestedIntake = values.intake ? await readLocalSessionIntake(values.intake) : null;
+
+  if (requestedIntake) selectedWorkItem = parseWorkflowWorkItem(workflowWorkItemSchema, requestedIntake.work_item);
   else {
     const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');
     const { loadProjectSetContext } = await import('../src/config/project-context.ts');
@@ -7196,33 +7312,29 @@ export async function run(args: string[] = process.argv.slice(2)) {
   }
 
   if (!values.inspect) {
-    const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
-    const { sessionHandoffDatabaseRelativePath } = await import('../src/config/project-paths.ts');
-    const access = requireSafeRepositoryAccess(values.project_root);
+    const { loadProjectSetContext } = await import('../src/config/project-context.ts');
 
-    if (access.fileExists(sessionHandoffDatabaseRelativePath(config), 'existing preparation inspection')) {
-      const { inspectLocalSession } = await import('../src/orchestration/inspect-local-session.ts');
-      const { loadProjectSetContext } = await import('../src/config/project-context.ts');
-
-      const project = loadProjectSetContext(values.project_root, config, config.repository.repository_id, [
+    const project = loadProjectSetContext(values.project_root, config, config.repository.repository_id, [
         pathProject.project_id,
-      ]);
-
-      const prior = inspectLocalSession({
-        repositoryRoot: values.project_root,
+      ]),
+      identity = {
+        repository_id: project.repository_id,
+        project_ids: project.project_ids,
+        integrations_digest: project.integrations_digest,
+        work_id: values.work_id,
+      },
+      prepared = await resolveExistingWorkPreparation({
+        values,
         config,
-        projectIds: project.project_ids,
-        integrationsDigest: project.integrations_digest,
-        workId: values.work_id,
+        intake: requestedIntake,
+        identity,
         attempt: Number(values.attempt),
+        selection: { ...selectionBase, project: pathProject.project_id },
+        configDigest,
+        initializationStatus: initialization.workspace_binding_status,
       });
 
-      if (prior.work_version && !prior.journal_version && prior.lease)
-        fail(
-          'GAP-VIDA-RUN-PREPARATION-001',
-          'Existing preparation has no journal. Inspect --recover-unprepared-work before any new issue; producer and engine proof remain required.',
-        );
-    }
+    if (prepared) return prepared;
   }
 
   if (

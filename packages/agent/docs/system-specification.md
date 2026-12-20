@@ -2277,11 +2277,24 @@ run/attempt, contracts, artifacts, FAIL/UNKNOWN and other owners remain unchange
 Exact lost-ack retry verifies the retained request and released postcondition;
 changed request, stale CAS or later same-work progress denies. Unrelated ledger
 progress is preserved. No new lease, Source rights, journal, Mastra run, configuration
-adoption, release qualification or Runtime acceptance is granted. Ordinary run
-recognizes the partial preparation before new issue/engine preparation and
-returns `GAP-VIDA-RUN-PREPARATION-001` with this inspection route. Current configuration
-admission remains separate. Host and Mastra commits are distinct; this fence does
-not claim a distributed transaction or physical isolation from hostile writers.
+adoption, release qualification or Runtime acceptance is granted.
+
+Ordinary `run` with the exact retained `--intake` may complete existing
+same-owner unsealed INTAKE preparation before new admission or engine effects.
+Host validates the current binding, live ticket and claim, retained intake,
+scope, acceptance and Source snapshot under the existing maintenance and producer
+fences. It requires positive engine-absence evidence and matching Work/Ledger
+versions. Only the initial blocked Journal is written. The result contains no
+actions. Exact retry returns the same Journal version after the same checks.
+Ordinary preparation without an eligible intake remains subject to
+`GAP-VIDA-RUN-PREPARATION-001` and the existing release path.
+
+A separate ordinary run without intake may start the prepared Journal through
+the existing protected producer. A live start handle and the persisted first
+suspended engine wave are required before Journal CAS promotes it. An exact
+intake retry after that transition reads the current wave through ordinary
+admission. Host and Mastra commits remain distinct. Pending or UNKNOWN effects
+fence replay under the existing producer contract.
 
 Foreign/orphan ownership, uncertain writer/governance effects, surviving engine
 outcomes and unsupported corrective shapes remain blocked. Build/install evidence
