@@ -335,6 +335,7 @@ const scopedBudgetReviews = new Map([
     '435816c21507e1d42caa77f57f299defe1fdc251:execution-catalog-task1-structural',
     'scope_review_execution_catalog_task1_structural_20261124',
   ],
+  ['ebdc0e433f8cc6814bd373dea48a23785b3c3ec2:bun-cli-installer', 'scope_review_bun_cli_installer_20261220'],
 ]);
 
 /** Last registered review wins. Append newer contour reviews after older ones; exact bytes/roles are still validated. */
