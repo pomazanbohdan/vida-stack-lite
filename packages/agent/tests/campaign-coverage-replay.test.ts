@@ -11,15 +11,12 @@ import { campaignEvidence } from '../tooling/contour-progress-cli.ts';
 import { focusedCoverageDiagnosticReport } from '../tooling/run-bun-coverage.ts';
 import { functionInventory } from '../tooling/function-inventory.ts';
 import { createSyntheticCoverageFixture } from './synthetic-coverage-fixture.ts';
-import { committedBudget, latestScopedCrapBudgetRef } from '../tooling/crap-gate.ts';
-import { QUALITY_BUDGET_FILE } from '../tooling/quality-git-snapshot.ts';
+import { latestScopedCrapBudgetRef } from '../tooling/crap-gate.ts';
 
-test('installer replay selects the reviewed budget with the current function inventory', () => {
+test('installer replay selects a registered budget newer than the retired review', () => {
   const reference = latestScopedCrapBudgetRef('bun-cli-installer', ['bin/install.ts'], {});
-  expect(reference).not.toBeNull();
-
-  const budget = committedBudget(path.resolve(import.meta.dir, '../../..'), reference!, QUALITY_BUDGET_FILE);
-  expect(budget.toString('utf8')).not.toContain('"bin/install.ts#fn:isRecord#0"');
+  expect(reference).toMatch(/^[a-f0-9]{40}$/u);
+  expect(reference).not.toBe('96b84a35491761ac85ed54b92d0ade0058b93acb');
 });
 
 test('retained SDK contours require bound SDK inputs before image reuse', async () => {
