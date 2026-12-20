@@ -1075,14 +1075,6 @@
       "count": 5
     }
   },
-  "tests/bun/host-state-session-producer.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
-    }
-  },
   "tests/bun/host-state.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 8
