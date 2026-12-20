@@ -635,15 +635,21 @@ async function main(mode: string | undefined): Promise<void> {
   const pkg = path.join(root, 'packages/agent');
   const env = environment(pkg);
 
-  if (mode === 'pre-commit') {
+  if (mode === 'pre-commit' || mode === 'task' || mode === 'task-mutation') {
     const bun = installedBun(pkg, env);
     const { runPreCommit } = await import('./knip-precommit.js');
-    await runPreCommit({ repositoryRoot: root, bunExecutable: bun, rejectFocusedTests });
+    await runPreCommit({
+      repositoryRoot: root,
+      bunExecutable: bun,
+      rejectFocusedTests,
+      requireImplementation: mode !== 'pre-commit',
+      mutate: mode === 'task-mutation',
+    });
 
     return;
   }
 
-  if (mode !== 'pre-push') throw new Error('Expected pre-commit or pre-push.');
+  if (mode !== 'pre-push') throw new Error('Expected pre-commit, task, task-mutation or pre-push.');
   const head = git(root, ['rev-parse', 'HEAD']).trim();
 
   if (!pushedHead(readFileSync(0, 'utf8'), head)) return;

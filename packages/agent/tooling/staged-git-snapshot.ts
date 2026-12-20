@@ -26,8 +26,11 @@ interface StagedDependencyMount {
   readonly installedNodeModules: string;
 }
 
-interface StagedGitSnapshotContext {
+export interface StagedGitSnapshotContext {
+  readonly previousBlob: (oid: string) => string;
+  readonly stagedText: (file: string) => string | undefined;
   readonly snapshotRoot: string;
+  readonly stagedDelta: string;
   readonly trackedFiles: readonly string[];
   readonly env: Readonly<NodeJS.ProcessEnv>;
 }
@@ -293,7 +296,11 @@ function parseBlobBatch(output: Buffer, oids: readonly string[]): Map<string, Bu
   return blobs;
 }
 
-function rawBlobs(root: string, entries: readonly GitEntry[], env: NodeJS.ProcessEnv): Map<string, Buffer> {
+function rawBlobs(
+  root: string,
+  entries: readonly Pick<GitEntry, 'oid'>[],
+  env: NodeJS.ProcessEnv,
+): Map<string, Buffer> {
   const oids = [...new Set(entries.map((entry) => entry.oid))];
   const input = Buffer.from(oids.map((oid) => `${oid}\n`).join(''));
   const maxBuffer = maximumSnapshotBytes + entries.length * 128 + 1024;
@@ -394,8 +401,23 @@ async function runSnapshot<T>(
   materializeSnapshot(snapshotRoot, entries, blobs);
   mountDependencies(snapshotRoot, options.dependencyMounts ?? []);
 
+  const ids = new Map(entries.map((entry) => [entry.path, entry.oid]));
+
   return options.run({
+    stagedText: (file) => blobs.get(ids.get(file) ?? '')?.toString('utf8'),
+    previousBlob: (oid) => {
+      if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(oid)) throw new Error('Invalid prior blob.');
+      const previous = rawBlobs(root, [{ oid }], gitEnv).get(oid);
+
+      if (!previous) throw new Error('Missing prior blob.');
+
+      return previous.toString('utf8');
+    },
     snapshotRoot,
+    stagedDelta: git(root, ['diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', '-z'], {
+      ...gitEnv,
+      GIT_INDEX_FILE: copiedIndex,
+    }).toString('utf8'),
     trackedFiles: entries.map((entry) => entry.path),
     env: isolatedToolEnvironment(gitEnv),
   });

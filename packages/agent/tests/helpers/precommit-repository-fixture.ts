@@ -131,6 +131,10 @@ export function createPrecommitFixture(
     path.join(pkg, 'src/index.ts'),
     "import { parse } from '@babel/parser';\nexport const value = parse('true');\n",
   );
+  writeFileSync(
+    path.join(pkg, 'tests/value.test.ts'),
+    "import { test, expect } from 'bun:test';\nimport { value } from '../src/index.js';\n\ntest('parsed file',()=>expect(value.type).toBe('File'));\n",
+  );
   writeFileSync(path.join(pkg, '.oxfmtrc.json'), '{}\n');
   writeFileSync(
     path.join(pkg, 'oxlint.config.json'),
@@ -139,8 +143,8 @@ export function createPrecommitFixture(
   writeFileSync(path.join(pkg, 'oxlint.anti-slop.config.json'), '{"extends":["./oxlint.config.json"]}\n');
 
   const config = {
-    compilerOptions: { strict: true, target: 'ES2024', module: 'NodeNext', types: [] },
-    include: ['src/**/*.ts'],
+    compilerOptions: { strict: true, target: 'ES2024', module: 'NodeNext', types: ['bun'] },
+    include: ['src/**/*.ts', 'tests/**/*.ts'],
   };
 
   writeFileSync(path.join(pkg, 'tsconfig.json'), JSON.stringify(config));
@@ -163,8 +167,14 @@ export function createPrecommitFixture(
   fixtureGit(root, ['add', '.']);
   // Installed tools are an external input; the staged tree contains only source/config.
   mkdirSync(path.join(pkg, 'node_modules'), { recursive: true });
-  formatPrecommitFixture(root, ['knip.config.ts', 'src/index.ts']);
-  fixtureGit(root, ['add', '--', 'packages/agent/knip.config.ts', 'packages/agent/src/index.ts']);
+  formatPrecommitFixture(root, ['knip.config.ts', 'src/index.ts', 'tests/value.test.ts']);
+  fixtureGit(root, [
+    'add',
+    '--',
+    'packages/agent/knip.config.ts',
+    'packages/agent/src/index.ts',
+    'packages/agent/tests/value.test.ts',
+  ]);
 
   return root;
 }

@@ -17,6 +17,9 @@ export const installerProtectedFiles = Object.freeze<readonly ['package.json', .
 export const standaloneDiscoveryFiles = [
   ...installerProtectedFiles,
   'bin/vida-agent.ts',
+  'bin/run-request-fields.ts',
+  'src/contracts/predicate-primitives.ts',
+  'src/contracts/forward-controller-values.ts',
   'bin/clean-init.ts',
   'bin/cli-metadata.ts',
   'bin/cli-command-contracts.ts',

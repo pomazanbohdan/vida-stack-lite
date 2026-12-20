@@ -1,3 +1,4 @@
+import { rejects } from 'node:assert/strict';
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import {
@@ -12,6 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { stagedTaskProof } from '../tooling/task-proof.js';
 import { withStagedGitSnapshot } from '../tooling/staged-git-snapshot.js';
 
 interface Fixture {
@@ -51,6 +53,88 @@ function indexFile(root: string): string {
 }
 
 describe('staged Git snapshot', () => {
+  test('requires staged implementation and test content in the same task snapshot', async () => {
+    const current = fixture();
+
+    try {
+      const stage = (file: string, body: string) => {
+        const target = path.join(current.root, 'packages/agent', file);
+        mkdirSync(path.dirname(target), { recursive: true });
+        writeFileSync(target, body);
+        command(current.root, ['add', '--', target]);
+      };
+
+      const check = () =>
+        withStagedGitSnapshot({
+          repositoryRoot: current.root,
+          run: (snapshot) => stagedTaskProof(snapshot, true),
+        });
+
+      await rejects(check(), /implementation task/u);
+      stage('src/value.ts', 'export const value = true;');
+      stage('tests/helpers/value.ts', 'export const fixture = true;');
+      await rejects(check(), /matching test architecture/u);
+      const file = 'tests/value.test.ts';
+      const suite = "import {test,expect} from 'bun:test'; import { value } from '../src/value'; ";
+      const body = "test('value', () => expect(value).toBe(true));";
+
+      const proof = (source: string, module = 'value.ts', extra = '') =>
+        stagedTaskProof(
+          {
+            snapshotRoot: current.root,
+            env: {},
+            trackedFiles: ['packages/agent/src/' + module, 'packages/agent/' + file],
+            stagedDelta:
+              ':000000 100644 000 abc A\0packages/agent/src/' +
+              module +
+              '\0:000000 100644 000 def A\0packages/agent/tests/value.test.ts\0' +
+              extra,
+            previousBlob: () => {
+              throw new Error('Unexpected preimage');
+            },
+            stagedText: (name) => (name.endsWith(file) ? source : 'export const value=true;'),
+          },
+          true,
+        );
+
+      for (const [source, message] of [
+        [suite.replace('{ value }', '{ type value }') + body, /unrelated/u],
+        [suite + "test('empty',()=>{});", /empty test/u],
+        [suite.replace('../src/value', '../src/other') + body, /unrelated/u],
+        [suite + body + body.replace("'value'", "'copy'"), /duplicate/u],
+        [suite + body.replace('test(', 'test.skip('), /disabled/u],
+        [suite + body.replace('test(', 'test.if(false)('), /disabled/u],
+        [suite + body.replace('test(', 'test.skipIf(true)('), /disabled/u],
+        [suite + "describe.skip('group',()=>{" + body + '});', /disabled/u],
+        [suite + 'export const helper = value;', /registration/u],
+      ] as const) {
+        expect(() => proof(source)).toThrow(message);
+      }
+
+      expect(() => proof(suite + body, 'value.ts', ':000000 100644 000 aaa A\0packages/agent/src/other.ts\0')).toThrow(
+        /Uncovered staged sources/u,
+      );
+      expect(proof(suite.replace('../src/value', '../src/value.js') + body, 'value.tsx')?.sources).toEqual([
+        'packages/agent/src/value.tsx',
+      ]);
+      const table = proof(suite + "test.each([true,false])('case %s',v=>expect(value).toBe(v));");
+      expect(table?.registrations).toEqual([{ file: 'packages/agent/' + file, before: 0, after: 1 }]);
+      stage(file, suite + body + "test('negative',()=>expect(value).not.toBe(false));");
+      await check();
+      command(current.root, ['commit', '-qm', 'baseline']);
+      stage('src/value.ts', 'export const value = false;');
+      stage(
+        file,
+        suite + body.replace("'value'", "'new label'") + "test('negative',()=>expect(value).not.toBe(false));  ",
+      );
+      await rejects(check(), /cosmetic/u);
+      stage(file, suite + body.replace('true', 'false'));
+      expect((await check())?.reduced).toBe(true);
+    } finally {
+      current.cleanup();
+    }
+  });
+
   test('materializes exact staged bytes and deletions while preserving partial staging and index custody', async () => {
     const current = fixture();
 

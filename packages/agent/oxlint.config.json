@@ -62,6 +62,26 @@
   },
   "overrides": [
     {
+      "files": ["**/*.pure.ts"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          { "patterns": ["node:*", "bun", "bun:*", "fs", "fs/*", "child_process", "http", "https", "net"] }
+        ],
+        "eslint/no-restricted-globals": [
+          "error",
+          "Bun",
+          "process",
+          "fetch",
+          "Date",
+          "crypto",
+          "performance",
+          "require"
+        ],
+        "eslint/no-restricted-properties": ["error", { "object": "Math", "property": "random" }]
+      }
+    },
+    {
       "files": ["bin/**/*.ts", "src/**/*.ts", "tooling/**/*.ts"],
       "rules": { "typescript/no-unnecessary-type-parameters": "error" }
     }

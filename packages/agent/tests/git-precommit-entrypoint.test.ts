@@ -11,8 +11,11 @@ const repositoryRoot = path.resolve(packageRoot, '../..');
 function installedHookFixture(entries?: readonly string[]): string {
   const root = createPrecommitFixture(entries);
   const pkg = path.join(root, 'packages/agent');
-  // The real gate implementation is an installed external input, like its tools.
-  // Staged Source/config are the small fixture graph, not a copy of product suites.
+  const plugin = 'tooling/lint-plugins/no-comments.ts';
+  mkdirSync(path.dirname(path.join(pkg, plugin)), { recursive: true });
+  copyFileSync(path.join(packageRoot, plugin), path.join(pkg, plugin));
+  formatPrecommitFixture(root, [plugin]);
+  fixtureGit(root, ['add', '--', 'packages/agent/' + plugin]);
 
   for (const directory of ['node_modules', 'tooling']) {
     rmSync(path.join(pkg, directory), { recursive: true });
@@ -43,12 +46,26 @@ function installedHookFixture(entries?: readonly string[]): string {
   fixtureGit(root, ['config', 'core.hooksPath', '.githooks']);
   const bin = path.join(root, 'runtime-bin');
   mkdirSync(bin);
-  symlinkSync(process.execPath, path.join(bin, process.platform === 'win32' ? 'bun.exe' : 'bun'), 'file');
+
+  if (process.platform === 'win32') copyFileSync(process.execPath, path.join(bin, 'bun.exe'));
+  else symlinkSync(process.execPath, path.join(bin, 'bun'), 'file');
 
   return root;
 }
 
 const cases: ReadonlyArray<readonly [string, string, string, RegExp]> = [
+  [
+    'implementation without a test change',
+    'src/index.ts',
+    "import { parse } from '@babel/parser';\n\nexport const value = parse('false');\n",
+    /matching test architecture/u,
+  ],
+  [
+    'impure decision',
+    'src/value.pure.ts',
+    'export const now = Date.now();\n',
+    /no-restricted-globals|Unexpected use of 'Date'/u,
+  ],
   [
     'unformatted staged TypeScript',
     'src/index.ts',
@@ -88,14 +105,14 @@ const cases: ReadonlyArray<readonly [string, string, string, RegExp]> = [
   [
     'loop that cannot reach a second iteration',
     'src/index.ts',
-    "import { parse } from '@babel/parser';\n\nexport function firstValue() {\n  for (const value of ['true', 'false']) return parse(value);\n}\n",
+    "import { parse } from '@babel/parser';\n\nexport const value = parse('true');\n\nexport function firstValue() {\n  for (const value of ['true', 'false']) return parse(value);\n}\n",
     /no-unreachable-loop/u,
   ],
   ['external Node invocation', 'bin/external-runtime.ts', "Bun.spawn(['node', '--version']);\n", /no-external-node/u],
   [
     'catch wrapper that loses the original error',
     'src/index.ts',
-    "import { parse } from '@babel/parser';\n\nexport function parseFixture() {\n  try {\n    return parse('true');\n  } catch (error) {\n    throw new Error(String(error));\n  }\n}\n",
+    "import { parse } from '@babel/parser';\n\nexport const value = parse('true');\n\nexport function parseFixture() {\n  try {\n    return parse('true');\n  } catch (error) {\n    throw new Error(String(error));\n  }\n}\n",
     /preserve-caught-error/u,
   ],
 ];
@@ -109,13 +126,44 @@ test('checked-in pre-commit accepts valid staged bytes while retaining broken un
     writeFileSync(file, 'import { parse } from "@babel/parser";\n\nexport const value = parse("false");\n');
     formatPrecommitFixture(root, ['src/index.ts']);
     const staged = readFileSync(file, 'utf8');
-    fixtureGit(root, ['add', '--', relative]);
+    writeFileSync(
+      path.join(root, 'packages/agent/tests/value.test.ts'),
+      "import {test, expect} from 'bun:test';\nimport { value } from '../src/index.js';\n\ntest('one statement',()=>expect(value.program.body).toHaveLength(1));\n",
+    );
+    formatPrecommitFixture(root, ['tests/value.test.ts']);
+    fixtureGit(root, ['add', '--', relative, 'packages/agent/tests/value.test.ts']);
     const worktree = 'deliberately invalid unstaged TypeScript';
     writeFileSync(file, worktree);
     writeFileSync(path.join(root, 'unrelated.txt'), 'staged unrelated bytes\n');
     fixtureGit(root, ['add', '--', 'unrelated.txt']);
     writeFileSync(path.join(root, 'unrelated.txt'), 'unstaged unrelated bytes\n');
     writeFileSync(path.join(root, 'untracked.txt'), 'untracked bytes\n');
+
+    const runTask = () =>
+      spawnSync(process.execPath, [path.join(packageRoot, 'tooling/git-quality-hooks.ts'), 'task'], {
+        cwd: root,
+        env: prependEnvironmentPath({ ...process.env }, path.join(root, 'runtime-bin')),
+        encoding: 'utf8',
+        timeout: 30_000,
+        windowsHide: true,
+      });
+
+    const suite = path.join(root, 'packages/agent/tests/value.test.ts');
+    const valid = readFileSync(suite, 'utf8');
+    writeFileSync(
+      suite,
+      valid + "\ntest.if(value.program.body.length === 0)('skipped',()=>expect(value).toBeDefined());\n",
+    );
+    formatPrecommitFixture(root, ['tests/value.test.ts']);
+    fixtureGit(root, ['add', '--', suite]);
+    const skipped = runTask();
+    expect(skipped.status, skipped.stdout + skipped.stderr).toBe(1);
+    expect(skipped.stderr).toContain('New disabled tests');
+    writeFileSync(suite, valid);
+    fixtureGit(root, ['add', '--', suite]);
+    const task = runTask();
+    expect(task.status, task.stdout + task.stderr).toBe(0);
+    expect(task.stdout).toContain('"passed":1');
 
     const result = spawnSync('git', ['commit', '-qm', 'accept staged snapshot'], {
       cwd: root,
@@ -128,6 +176,9 @@ test('checked-in pre-commit accepts valid staged bytes while retaining broken un
     if (result.error || result.signal || result.status === null)
       throw new Error(`Uncertain commit: ${result.error?.message ?? result.signal}`);
     expect(result.status).toBe(0);
+    const empty = runTask();
+    expect(empty.status).toBe(1);
+    expect(empty.stderr).toContain('Stage one Agent implementation task');
     expect(fixtureGit(root, ['show', `HEAD:${relative}`])).toBe(staged);
     expect(readFileSync(file, 'utf8')).toBe(worktree);
     expect(fixtureGit(root, ['show', 'HEAD:unrelated.txt'])).toBe('staged unrelated bytes\n');

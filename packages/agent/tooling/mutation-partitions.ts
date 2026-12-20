@@ -29,6 +29,14 @@ type MutationBatchPilotSelection = {
   maximumWorkers?: number;
 };
 
+export function isRunnableMutationPartition(partition: MutationPartition): boolean {
+  return (
+    partition.environment !== 'static' &&
+    partition.environment !== 'pending' &&
+    Boolean(partition.report && partition.tests?.length && mutationPartitionSources(partition).length)
+  );
+}
+
 export function requireRunnableMutationPartition(
   name: string | undefined,
   partitions: readonly MutationPartition[],
@@ -36,15 +44,7 @@ export function requireRunnableMutationPartition(
   const matches = partitions.filter((partition) => partition.name === name);
   const partition = matches[0];
 
-  if (
-    matches.length !== 1 ||
-    !partition ||
-    partition.environment === 'static' ||
-    partition.environment === 'pending' ||
-    !partition.report ||
-    !partition.tests?.length ||
-    !mutationPartitionSources(partition).length
-  )
+  if (matches.length !== 1 || !partition || !isRunnableMutationPartition(partition))
     throw new Error('Mutation pilot requires exactly one declared runnable partition.');
 
   return partition;

@@ -1,0 +1,349 @@
+import { z } from 'zod';
+import { parse } from '@babel/parser';
+import { traverse, type Node } from '@babel/types';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { typescriptSyntaxPlugins } from './babel-syntax.js';
+import { testRegistrationSites } from './test-function-audit.js';
+import { architecture } from './task-architecture.js';
+import { requireTaskPair } from './task-pair.pure.js';
+import type { StagedGitSnapshotContext } from './staged-git-snapshot.js';
+import { validateReleaseSourceJUnit } from './windows-push-profile.js';
+import { isRunnableMutationPartition, mutationPartitions, mutationPartitionSources } from './mutation-partitions.js';
+
+const ignored = new Set([
+  'start',
+  'end',
+  'loc',
+  'extra',
+  'comments',
+  'leadingComments',
+  'innerComments',
+  'trailingComments',
+  'errors',
+]);
+
+function fingerprint(value: Node | readonly (Node | undefined)[]) {
+  return JSON.stringify(value, <T>(key: string, item: T): T | undefined => (ignored.has(key) ? undefined : item));
+}
+
+function disabledCall(call: Node): boolean {
+  if (call.type !== 'CallExpression') return false;
+  const target = call.callee;
+
+  if (target.type === 'CallExpression') return disabledCall(target);
+
+  if (target.type !== 'MemberExpression') return false;
+
+  const modifier =
+    target.property.type === 'Identifier'
+      ? target.property.name
+      : target.property.type === 'StringLiteral'
+        ? target.property.value
+        : '';
+
+  if (['skip', 'todo', 'failing', 'only'].includes(modifier)) return true;
+  const condition = call.arguments[0];
+
+  if (['if', 'skipIf', 'todoIf'].includes(modifier))
+    return condition?.type !== 'BooleanLiteral' || condition.value !== (modifier === 'if');
+
+  return (
+    disabledCall(target.object) ||
+    (target.object.type === 'MemberExpression' &&
+      target.object.property.type === 'Identifier' &&
+      ['skip', 'todo', 'only', 'failing'].includes(target.object.property.name))
+  );
+}
+
+const testLimits = { lines: 500, bytes: 32768, caseLines: 100, registrations: 20 };
+
+function testSize(file: string, text: string) {
+  const sites = testRegistrationSites(text, file);
+  const lines = (source: string) => source.trimEnd().split(/\r?\n/u).length;
+  const caseLines = sites.reduce((max, site) => Math.max(max, lines(text.slice(site.start, site.end))), 0);
+  const size = { lines: lines(text), bytes: Buffer.byteLength(text), caseLines, registrations: sites.length };
+
+  const values = new Map(Object.entries(size));
+
+  const over = Object.entries(testLimits).flatMap(([key, limit]) => {
+    const actual = values.get(key) ?? 0;
+
+    return actual > limit ? [key + ' ' + actual + '/' + limit] : [];
+  });
+
+  return { ...size, over };
+}
+
+function requireSize(file: string, text: string) {
+  const result = testSize(file, text);
+
+  if (result.over.length)
+    throw new Error('Split test by behavior or role: ' + file + ' (' + result.over.join(', ') + ')');
+
+  return result;
+}
+
+function inspectSuite(file: string, text: string) {
+  const ast = parse(text, { sourceType: 'unambiguous', plugins: typescriptSyntaxPlugins(file) });
+  const sites = new Set(testRegistrationSites(text, file).map((site) => site.start));
+  const bodies = new Map<string, number>();
+  const disabled = new Set<string>();
+  let empty = 0;
+  traverse(ast, (node, parents) => {
+    if (node.type !== 'CallExpression' || node.start == null || !sites.has(node.start)) return;
+    const callee = node.callee;
+
+    if (disabledCall(node) || parents.some((parent) => disabledCall(parent.node))) disabled.add(fingerprint(node));
+    const callback = node.arguments[1];
+
+    if (callback && (callback.type === 'ArrowFunctionExpression' || callback.type === 'FunctionExpression')) {
+      if (callback.body.type === 'BlockStatement' && !callback.body.body.length) empty++;
+
+      const scopes = parents.flatMap(({ node: parent }) =>
+        parent.type === 'CallExpression' ? [parent.arguments[0]] : [],
+      );
+
+      const key = fingerprint([...scopes, callee, callback]);
+      bodies.set(key, (bodies.get(key) ?? 0) + 1);
+    }
+
+    node.arguments.shift();
+  });
+
+  return { signature: fingerprint(ast.program), bodies, disabled, empty, count: sites.size };
+}
+
+function sourceLinks(sources: Set<string>, links: (file: string) => string[]) {
+  const missing = new Set(sources);
+
+  function check(test: string) {
+    if (!sources.size) return;
+    let related = false;
+    const queue = new Set([test]);
+
+    for (const file of queue) {
+      if (sources.has(file)) {
+        related = true;
+        missing.delete(file);
+
+        if (!missing.size) return;
+      }
+
+      for (const next of links(file)) queue.add(next);
+    }
+
+    if (!related) throw new Error('Changed test is unrelated to staged implementation: ' + test);
+  }
+
+  return { missing, check };
+}
+
+export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = false) {
+  const pair = requireTaskPair(snapshot.stagedDelta, mandatory);
+
+  if (!pair) return undefined;
+
+  const sizes = new Map(
+    pair.tests.map((test) => [test.file, requireSize(test.file, snapshot.stagedText(test.file) ?? '')]),
+  );
+
+  const analysis = architecture(snapshot, pair.sources, pair.previous);
+  const links = sourceLinks(analysis.runtime, analysis.links);
+  const selected = new Set(pair.tests.map((test) => test.file));
+
+  for (const file of analysis.automatic) {
+    if (!selected.has(file)) links.check(file);
+    selected.add(file);
+  }
+
+  if (!selected.size && analysis.runtime.size)
+    throw new Error(
+      'Stage the matching test architecture change for this Agent task: ' + [...analysis.runtime].join(', '),
+    );
+  const registrations = [];
+
+  const changes = [...pair.removed].map(([file, id]) => ({
+    file,
+    beforeBytes: Buffer.byteLength(snapshot.previousBlob(id)),
+    afterBytes: 0,
+    lines: 0,
+    longestCase: 0,
+  }));
+
+  let reduced = pair.removed.size > 0 || pair.retired.length > 0;
+
+  for (const { file, before } of pair.tests) {
+    const text = snapshot.stagedText(file) ?? '';
+    const size = sizes.get(file)!;
+    const current = inspectSuite(file, text);
+
+    if (!current.count) throw new Error('Missing Bun test registration: ' + file);
+    const previous = /^0+$/u.test(before) ? '' : snapshot.previousBlob(before);
+    const prior = inspectSuite(file, previous);
+    changes.push({
+      file,
+      beforeBytes: Buffer.byteLength(previous),
+      afterBytes: size.bytes,
+      lines: size.lines,
+      longestCase: size.caseLines,
+    });
+
+    if (current.signature === prior.signature) throw new Error('Only cosmetic test changes: ' + file);
+
+    if (current.empty > prior.empty) throw new Error('New empty test: ' + file);
+
+    if ([...current.disabled].some((key) => !prior.disabled.has(key))) throw new Error('New disabled tests: ' + file);
+
+    for (const [body, count] of current.bodies) {
+      if (count > Math.max(1, prior.bodies.get(body) ?? 0)) throw new Error('New duplicate test body: ' + file);
+    }
+
+    if (current.count < prior.count) reduced = true;
+
+    links.check(file);
+    registrations.push({ file, before: prior.count, after: current.count });
+  }
+
+  if (!pair.sources.length && !pair.retired.length) return undefined;
+
+  if (links.missing.size) throw new Error('Uncovered staged sources: ' + [...links.missing].join(', '));
+
+  return {
+    changes,
+    types: analysis.types,
+    schemas: [...analysis.schemas],
+    automatic: [...analysis.automatic],
+    generated: [...analysis.generated],
+    retired: pair.retired,
+    tests: [...selected],
+    sources: pair.sources,
+    reduced,
+    registrations,
+    delta: snapshot.stagedDelta,
+  };
+}
+
+const propertyRun = z.object({
+  seed: z.number().int(),
+  runs: z.number().int().positive(),
+  failed: z.literal(false),
+  interrupted: z.literal(false),
+  shrinks: z.number().int().nonnegative(),
+});
+
+export function runTaskProof(
+  proof: NonNullable<ReturnType<typeof stagedTaskProof>>,
+  root: string,
+  bun: string,
+  env: NodeJS.ProcessEnv,
+  execute: (exe: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv) => void,
+  mutate = false,
+) {
+  const partitions = mutationPartitions().filter(
+    (partition) =>
+      isRunnableMutationPartition(partition) &&
+      mutationPartitionSources(partition).some((file) => proof.sources.includes('packages/agent/' + file)),
+  );
+
+  const runs = [];
+
+  for (const [index, file] of proof.tests.entries()) {
+    const prefix = file.startsWith('packages/agent/') ? 'packages/agent/' : '';
+    const files = [file.slice(prefix.length)];
+    const cwd = path.join(root, prefix);
+    const report = path.join(path.dirname(root), 'suite-' + index + '.xml');
+    const observation = path.join(path.dirname(root), 'property-' + index + '.jsonl');
+    const generated = proof.generated.includes(file);
+    const start = performance.now();
+    execute(
+      bun,
+      ['test', '--reporter=junit', '--reporter-outfile=' + report, ...files.map((file) => './' + file)],
+      cwd,
+      generated ? { ...env, VIDA_BUN_FUZZ_RESULT_FILE: observation } : env,
+    );
+    const result = validateReleaseSourceJUnit(readFileSync(report, 'utf8'), files);
+
+    if (result.totals.skipped) throw new Error('Skipped cases in staged JUnit: ' + files.join(', '));
+
+    const properties = generated
+      ? readFileSync(observation, 'utf8')
+          .trim()
+          .split(/\r?\n/u)
+          .map((line) => propertyRun.parse(JSON.parse(line)))
+      : [];
+
+    runs.push({ prefix, properties, elapsedMs: Math.round(performance.now() - start), ...result });
+  }
+
+  const mutationRequested = mutate && proof.sources.some((file) => !proof.types.includes(file));
+
+  if (mutationRequested) {
+    const covered = new Set(
+      partitions.flatMap((partition) => mutationPartitionSources(partition).map((name) => 'packages/agent/' + name)),
+    );
+
+    const missing = proof.sources.filter((file) => !proof.types.includes(file) && !covered.has(file));
+
+    if (missing.length || !partitions.length) throw new Error('No runnable mutation coverage: ' + missing.join(', '));
+
+    for (const partition of partitions)
+      execute(
+        bun,
+        ['tooling/mutation-gate.ts', '--pilot-partition', partition.name],
+        path.join(root, 'packages/agent'),
+        env,
+      );
+  }
+
+  console.log(
+    JSON.stringify({
+      mutationExecuted: mutationRequested,
+      typeOnly: proof.types,
+      schemas: proof.schemas,
+      automatic: proof.automatic,
+      testBytes: proof.changes,
+      testByteDelta: proof.changes.reduce((total, item) => total + item.afterBytes - item.beforeBytes, 0),
+      deltaSha256: createHash('sha256').update(proof.delta).digest('hex'),
+      registrations: proof.registrations,
+      retired: proof.retired,
+      runs,
+      reviewRequired: proof.reduced ? 'replacement equivalence' : 'distinct defect',
+      mutationCandidates: partitions.map((partition) => partition.name),
+    }),
+  );
+}
+
+if (import.meta.main) {
+  const root = path.resolve(import.meta.dirname, '..', '..', '..');
+
+  const files = ['packages/agent/tests', 'tests/agent']
+    .flatMap((dir) => {
+      const cwd = path.join(root, dir);
+
+      if (!existsSync(cwd)) return [];
+
+      return [
+        ...new Bun.Glob('**/*.{test,spec}.{ts,tsx,cts,mts}').scanSync({ cwd, onlyFiles: true, followSymlinks: false }),
+      ].map((name) => dir + '/' + name.replaceAll('\\', '/'));
+    })
+    .sort();
+
+  if (!files.length) throw new Error('No test suites found.');
+  const results = files.map((file) => ({ file, ...testSize(file, readFileSync(path.join(root, file), 'utf8')) }));
+  const oversized = results.filter((result) => result.over.length).sort((a, b) => b.lines - a.lines);
+  console.log(
+    JSON.stringify(
+      {
+        limits: testLimits,
+        total: files.length,
+        bytes: results.reduce((sum, item) => sum + item.bytes, 0),
+        oversized: oversized.length,
+        files: oversized,
+      },
+      null,
+      2,
+    ),
+  );
+}

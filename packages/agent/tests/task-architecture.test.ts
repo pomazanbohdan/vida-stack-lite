@@ -1,0 +1,92 @@
+import { expect, test } from 'bun:test';
+import { stagedTaskProof, runTaskProof } from '../tooling/task-proof.js';
+import type { StagedGitSnapshotContext } from '../tooling/staged-git-snapshot.js';
+
+const source = 'packages/agent/src/value.ts';
+const suite = 'packages/agent/tests/value.test.ts';
+const header = "import {test,expect} from 'bun:test';import {value} from '../src/value.js';";
+const example = header + "test('one',()=>expect(value).toBe(1));";
+
+function snapshot(files: Record<string, string>, changed: string[]): StagedGitSnapshotContext {
+  return {
+    env: {},
+    snapshotRoot: 'fixture',
+    trackedFiles: Object.keys(files),
+    stagedText: (file) => files[file],
+    previousBlob: () => {
+      throw new Error('unexpected prior revision');
+    },
+    stagedDelta: changed.map((file, index) => ':000000 100644 000 ' + (index + 1) + ' A\0' + file + '\0').join(''),
+  };
+}
+
+test('erased declarations need strict compilation while runtime changes require evidence', () => {
+  const plan = (text: string) => stagedTaskProof(snapshot({ [source]: text }, [source]), true);
+  expect(plan("export type Phase = 'ready'|'failed';")?.types).toEqual([source]);
+
+  for (const code of ['export const value=1;', 'export enum Phase { Ready }', "import './boot';export type Phase=1;"])
+    expect(() => plan(code)).toThrow(/matching test architecture/u);
+  expect(() => plan('export const value=JSON.parse(input);')).toThrow(/schema decoder/u);
+});
+
+test('selects a real rejection suite for a schema and a generated model for transitions', () => {
+  const proof = (code: string, tests: string) =>
+    stagedTaskProof(snapshot({ [source]: code, [suite]: header + tests }, [source]), true);
+
+  const schema = "import {z} from 'zod';export const value=z.string();";
+  expect(proof(schema, "test('reject',()=>expect(()=>value.parse(null)).toThrow());")?.automatic).toEqual([suite]);
+  const transition = 'export function transitionValue(n:number){return n+1;}';
+  expect(() => proof(transition, '')).toThrow(/model/u);
+
+  const generator =
+    "import fc from 'fast-check';import {assertProperty} from './helpers/assert-property.js';test('model',()=>assertProperty(fc.property(fc.commands([op]), cmds=>fc.modelRun(()=>({model:{},real:value}),cmds))));";
+
+  expect(() => proof(transition, generator.replace('()=>assertProperty(', '()=>void ('))).toThrow(/model/u);
+  expect(() => proof(schema, "test('unrelated',()=>expect(()=>other.parse(null)).toThrow());")).toThrow(
+    /matching test/u,
+  );
+  expect(proof(transition, generator)?.automatic).toEqual([suite]);
+});
+
+test('an indirect I/O dependency fails even when only the helper changed', () => {
+  const files = {
+    'packages/agent/src/core.pure.ts': "import {value} from './value.js';export const get=()=>value;",
+    [source]: "import {readFile} from 'node:fs';export const value=readFile;",
+    [suite]: example,
+  };
+
+  expect(() => stagedTaskProof(snapshot(files, [source, suite]), true)).toThrow(/Unverified pure dependency/u);
+});
+
+test('file and scenario budgets apply even to test-only commits', () => {
+  const check = (text: string) => stagedTaskProof(snapshot({ [suite]: text }, [suite]));
+
+  for (const [body, reason] of [
+    ['\n'.repeat(501) + example, /lines/u],
+    [header + "test('long',()=>{" + '\n'.repeat(101) + '});', /caseLines/u],
+    [header + "test('a',()=>expect(value).toBe(1));".repeat(21), /registrations/u],
+    [' '.repeat(32768) + example, /bytes/u],
+  ] as const)
+    expect(() => check(body)).toThrow(reason);
+  expect(check(example)).toBeUndefined();
+  expect(() => check(example.replace('test(', 'test.skipIf(flag)('))).toThrow(/disabled/u);
+  expect(() => check(header + "test('empty',()=>{});")).toThrow(/empty test/u);
+});
+
+test('type-only proof never dispatches a mutation pilot', () => {
+  const plan = stagedTaskProof(snapshot({ [source]: 'export type Value=1;' }, [source]), true);
+
+  if (!plan) throw new Error('missing proof');
+  expect(() =>
+    runTaskProof(
+      plan,
+      'fixture',
+      'bun',
+      {},
+      () => {
+        throw new Error('unexpected execution');
+      },
+      true,
+    ),
+  ).not.toThrow();
+});

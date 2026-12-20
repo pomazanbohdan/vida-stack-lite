@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseCloudToolLock } from '../../../tooling/agent/cloud-tooling-contracts.js';
+import { stagedTaskProof, runTaskProof } from './task-proof.js';
 import { withStagedGitSnapshot } from './staged-git-snapshot.js';
 import { classifyMaintainedSourcePath, findMaintainedJavaScriptViolations } from './ts-only-source-gate.js';
 import { createCompilerProject } from './quality-current.js';
@@ -16,6 +17,8 @@ export interface FocusedTestGuard {
 export interface KnipPrecommitOptions {
   readonly repositoryRoot: string;
   readonly bunExecutable: string;
+  readonly requireImplementation?: boolean;
+  readonly mutate?: boolean;
   readonly rejectFocusedTests: FocusedTestGuard;
 }
 
@@ -471,8 +474,11 @@ export async function runPreCommit(options: KnipPrecommitOptions): Promise<void>
   await withStagedGitSnapshot({
     repositoryRoot,
     dependencyMounts: [{ workspaceRelativePath: 'packages/agent', installedNodeModules: dependencyRoot }],
-    run: async ({ snapshotRoot, env: stagedEnv, trackedFiles }) => {
+    run: async (snapshot) => {
+      const { snapshotRoot, env: stagedEnv, trackedFiles } = snapshot;
       rejectStagedJavaScriptSources(trackedFiles);
+
+      const proof = options.requireImplementation ? stagedTaskProof(snapshot, true) : undefined;
       const packageRoot = path.join(snapshotRoot, 'packages/agent');
       const env = isolatedEnvironment({ ...stagedEnv }, packageRoot);
       const manifest = packageManifest(snapshotRoot);
@@ -498,6 +504,9 @@ export async function runPreCommit(options: KnipPrecommitOptions): Promise<void>
       const testFiles = trackedFiles.filter(isTestFile).map((file) => path.join(snapshotRoot, file));
       await options.rejectFocusedTests(packageRoot, testFiles);
       runStaticGates(snapshotRoot, bunExecutable, env, tools, trackedFiles);
+
+      if (proof) runTaskProof(proof, snapshotRoot, bunExecutable, env, execute, options.mutate);
+      else stagedTaskProof(snapshot);
     },
   });
 }
