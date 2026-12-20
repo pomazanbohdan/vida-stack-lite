@@ -330,7 +330,7 @@ export async function campaignSelection(
   const attempts: typeof snapshot.attempts = [];
   const selected = selectContourCampaign(snapshot, options.mode, commit, phase, (proof) => attempts.push(...proof));
   await campaignEvidence(attempts, packageRoot, async (partition) => {
-    const image = await campaignImage(campaignPartition(partition), undefined, true);
+    const image = await prepareQualityExecutionImage(campaignImageRequest(campaignPartition(partition)));
 
     if (image.source_repository !== repositoryRoot || image.source_commit !== commit)
       throw new Error('Retained coverage image differs from the campaign Source commit.');
@@ -350,12 +350,15 @@ function writeRecord(directory: string, file: string, record: unknown): void {
   writeFileSync(path.join(directory, file), JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
 }
 
-async function campaignImage(
-  partition: MutationPartition,
-  prepareSdkInputs: Parameters<typeof prepareQualityExecutionImage>[0]['prepareSdkInputs'],
-  reuseOnly = false,
-): Promise<QualityExecutionImage> {
-  const request: Parameters<typeof prepareQualityExecutionImage>[0] = {
+type PrepareSdkInputs = NonNullable<Parameters<typeof prepareQualityExecutionImage>[0]['prepareSdkInputs']>;
+
+const prepareSelectedSdkInputs: PrepareSdkInputs = async (input) => {
+  const { ensureSdkCoverageInputsForTests } = await import('../../../tooling/agent/sdk-coverage-readiness.ts');
+  await ensureSdkCoverageInputsForTests(input);
+};
+
+export function campaignImageRequest(partition: MutationPartition, prepareForLaunch?: PrepareSdkInputs) {
+  return {
     sourcePackageRoot: packageRoot,
     storeRoot: path.join(path.dirname(repositoryRoot), '.vida-quality-inputs'),
     selection: {
@@ -370,12 +373,9 @@ async function campaignImage(
       'tooling/contour-stage.ts',
       'tooling/quality-execution-image.ts',
     ],
-    reuseOnly,
-  };
-
-  if (prepareSdkInputs) request.prepareSdkInputs = prepareSdkInputs;
-
-  return prepareQualityExecutionImage(request);
+    reuseOnly: prepareForLaunch === undefined,
+    prepareSdkInputs: prepareForLaunch ?? prepareSelectedSdkInputs,
+  } satisfies Parameters<typeof prepareQualityExecutionImage>[0];
 }
 
 function campaignNativeReport(stdout: string): string {
@@ -687,19 +687,11 @@ async function main(): Promise<void> {
 
   let sdkInputsReady: Promise<void> | undefined;
 
-  const prepareCampaignSdkInputs = (input: {
-    root: string;
-    tests: readonly string[];
-    selectedInputs: ReadonlyMap<string, Buffer>;
-  }): Promise<void> => {
-    sdkInputsReady ??= (async () => {
-      const { ensureSdkCoverageInputsForTests } = await import('../../../tooling/agent/sdk-coverage-readiness.ts');
-      await ensureSdkCoverageInputsForTests({
-        root: input.root,
-        tests: [...new Set(partitions.flatMap((partition) => partition.tests ?? []))],
-        selectedInputs: input.selectedInputs,
-      });
-    })();
+  const prepareCampaignSdkInputs: PrepareSdkInputs = (input) => {
+    sdkInputsReady ??= prepareSelectedSdkInputs({
+      ...input,
+      tests: [...new Set(partitions.flatMap((partition) => partition.tests ?? []))],
+    });
 
     return sdkInputsReady;
   };
@@ -839,7 +831,7 @@ async function main(): Promise<void> {
 
         try {
           if (!image) {
-            image = await campaignImage(partition, prepareCampaignSdkInputs);
+            image = await prepareQualityExecutionImage(campaignImageRequest(partition, prepareCampaignSdkInputs));
 
             if (image.source_repository !== repositoryRoot || image.source_commit !== commit)
               throw new Error('Execution image does not bind the campaign Source commit.');

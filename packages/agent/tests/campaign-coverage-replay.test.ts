@@ -1,5 +1,7 @@
 import { expectRejection } from './helpers/expect-rejection.ts';
-import { test } from 'bun:test';
+import { expect, test } from 'bun:test';
+import { campaignImageRequest, campaignPartition } from '../tooling/contour-campaign.ts';
+import { mutationPartitions } from '../tooling/mutation-partitions.ts';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { contourAttempts, mergeContourProgress } from '../tooling/contour-progress.ts';
@@ -9,6 +11,16 @@ import { campaignEvidence } from '../tooling/contour-progress-cli.ts';
 import { focusedCoverageDiagnosticReport } from '../tooling/run-bun-coverage.ts';
 import { functionInventory } from '../tooling/function-inventory.ts';
 import { createSyntheticCoverageFixture } from './synthetic-coverage-fixture.ts';
+
+test('retained SDK contours require bound SDK inputs before image reuse', async () => {
+  const partition = campaignPartition(mutationPartitions().find((row) => row.name === 'bun-cli-run')!);
+  const request = campaignImageRequest(partition);
+  expect(request.reuseOnly).toBe(true);
+  await expectRejection(
+    request.prepareSdkInputs({ root: 'foreign', tests: request.selection.tests, selectedInputs: new Map() }),
+    /bound to the VIDA agent package root/u,
+  );
+});
 
 test('campaign replay checks the measured function against source even after the report digest is updated', async () => {
   const contour = {
