@@ -44,7 +44,7 @@ Preserve the reported existing code deletions and historical migration receipts.
 
 ## Current runtime resolution
 
-[The repository delivery decision](../../AGENT.sidecar.md#native-only-public-delivery-decision)
+[The repository delivery decision](../../packages/agent/docs/system-specification.md)
 selects one native executable with embedded Bun. npm artifacts serve SDK imports.
 Consumer runtime commands use the selected installed executable, not copied
 local MJS entrypoints or a newly installed SDK.

@@ -1,5 +1,7 @@
 # Перевірки runtime
 
+- [Мінімальні перевірки поведінки](minimal-tests.md) — як поєднати код і тест у межах одного AC.
+
 ## Qualification
 
 - [Numeric qualification](numeric-qualification.md) — current full-scope owner, inventory, SDK readiness та відкриті coverage/CRAP gates.

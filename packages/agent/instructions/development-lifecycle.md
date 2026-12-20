@@ -1,10 +1,9 @@
 # Development lifecycle
 
-This is the portable lifecycle contract for the runtime named by the project
-configuration. The root `AGENTS.md` is the bootstrap entry and the project
-`AGENT.sidecar.md` supplies product sources and exceptions. Project data and
-work records stay outside the runtime bundle. The active runtime selector binds
-the installed bundle; a copied bundle alone does not change lifecycle authority.
+The installed selector binds authority. Project data and work records stay
+outside the bundle. A copied bundle grants no authority. Execution and
+evidence apply to governed work. Self-development and cutover apply only
+when their respective operations are in scope.
 
 ## Execution and evidence
 
@@ -217,23 +216,12 @@ effects. This CLI invokes no external provider, Desktop/API, App Server, MCP,
 plugin or agent-host service. Runtime acceptance remains attributable to the
 user's testing of the delivered version.
 
-Use one strict current v1 schema for each active artifact. Before a future
-current-v1 schema change, implement and ship one functional bundle-owned
-artifact repair command for all affected active files and dependencies,
-including atomic application and recovery. Until it exists, stop before
-changing active artifacts. Runtime readers accept only current v1; archived
-old state never becomes production input or a reader fallback.
-
-Final-state-only development. Do not add transitional v2/v3 successors,
-dual-read paths, version matrices or long-lived legacy support. The final state
-keeps one schema; do not add a versioned successor just to preserve old readers.
-Build the one final state directly. Existing artifacts may be migrated by one
-temporary bundle-owned repair command with exact beforeimage, authorization,
-CAS and recovery; record its removal condition and delete it, the superseded
-readers, schemas and fallbacks after the final state is active. When a fresher
-successor or replacement exists, remove the legacy path instead of preserving
-it. Migration evidence stays in the work record and does not become a second
-production reader.
+One strict current v1 schema and reader per active artifact. No transitional
+successors, version matrices, dual reads or archived input. Active changes
+require a shipped temporary bundle-owned repair covering affected files and
+dependencies, exact beforeimages, authorization, CAS, atomic application and
+recovery. Activation retires the repair, superseded readers, schemas and
+fallbacks under its recorded removal condition. Evidence stays in the work record.
 
 The fixed `native-delivery-evidence` repair resets only stale tests, source-seal
 and assurance joins for an original uninstalled `awaiting_assurance` operation.
@@ -310,15 +298,11 @@ preservation is checked against safe current configuration after selected
 bundle integrity validation. Retirement never authorizes filesystem deletion,
 template replacement or an arbitrary mutable-output exception.
 
-For a code-producing task, establish its B/S/C trace and exact scope. Run
-focused behavior checks while developing and the full applicable task suite
-once after corrections. Perform the independent reviews required by the
-changed risk once for that task. Keep security, data and explicitly required
-quality checks in this development lane. Reuse current evidence; invalidate
-only proof affected by changed inputs. Reconcile changed documentation once.
-Formation and installation do not rerun these tasks or require another review,
-coverage, mutation, reverse-validation or documentation cycle. Delivery cannot
-grant user Runtime acceptance.
+Code work binds B/S/C and scope to focused checks, one full applicable suite
+after correction, required independent risk reviews, security, data, quality
+and documentation reconciliation. Formation and installation reuse current
+proof without additional reviews, coverage, mutation, reverse validation or
+documentation passes. Delivery cannot grant user Runtime acceptance.
 
 Cutover rollback
 closes when the durable cutoff witness records the first admitted new-work
@@ -331,16 +315,10 @@ No PID/age deletion, power-loss or SQL/filesystem atomicity claim is implied.
 
 ## Self-development protocol
 
-Use the latest stable published version of every package and development tool.
-Before adoption, retrieve current official package metadata, release notes and
-API documentation. Adapt affected code to breaking or behavioral changes and
-use new capabilities when they improve the authorized task. Qualify the adapted
-behavior before adoption; do not preserve an obsolete version merely to avoid
-the necessary code correction. After qualification, retain exact version, lock
-and immutable action bindings for reproducible execution; floating `latest`
-references do not establish an up-to-date or qualified installation. Record
-available, prepared, qualified and installed versions separately, with explicit
-GAPs when the current environment or accepted Source has not been updated.
+Adoption requires current official stable metadata, release notes and APIs,
+adapted callers and qualified behavior. Latest stable packages and tools
+retain exact versions, locks and immutable actions. Available, prepared,
+qualified and installed versions have distinct evidence and explicit gaps.
 
 Keep all reusable VIDA behavior host-independent. Never introduce a mandatory
 dependency on a particular machine, operating system, desktop application or
@@ -383,35 +361,22 @@ required review and fresh ownership gates without asking the same permission
 again. Human-authorized app reports do not substitute for native issuance,
 Source rights or Runtime acceptance; reconcile uncertain sends before retrying.
 
-Immediately save research results, accepted decisions and discussion outcomes
-in the corresponding current product or project document. Separate verified
-facts, proposals, accepted decisions and open questions; register ownership,
-maps and lineage together. Chat or a work record alone is not the product
-source of truth, and a research note is not a fabricated runtime receipt.
+Current product documents immediately distinguish verified facts, proposals,
+accepted decisions and open questions with owners, maps and lineage.
+`docs/system-specification.md` owns architecture. Research cannot serve as
+a runtime receipt.
 
-The agent product architecture is owned by `docs/system-specification.md` in
-the source package. This protocol owns execution policy, not a second product
-architecture specification.
+Development SDK inputs require the TESTING readiness owner, captured fresh
+inputs, verified outputs and a test-only receipt before a producer or immutable
+image starts. No formation in tests, suite during formation or delivery claim.
 
-Development SDK test inputs use the internal readiness/build owner declared in
-TESTING. They are locally formed from captured inputs before a test producer or
-immutable execution image starts, never within a test body. Formation runs no
-suite, retains the test-only receipt identity, validates input freshness and
-output integrity, and establishes no product delivery or Runtime acceptance.
-Native release formation and installation keep their separate CI/CD owners.
-
-Select dependency-ready self-development work by one prior qualitative estimate
-of the largest workflow, execution-step and token benefit. Shared developer
-unblocking takes priority; respect installation dependencies before migration
-or new functionality. Freeze one whole dependency-ready engineering outcome.
-Subfixes, tests and reports are not separate completed tasks. Preserve acceptance
-and authorization boundaries; Source smoke does not imply installed readiness.
-
-When changing the agent runtime, load the project sidecar, this section,
-`TESTING.md` and the focused instruction before planning or editing. Reuse a
-source-bound context while its bytes and authority remain current. Keep one
-writer for overlapping paths. Use bounded independent agents for research and
-required review; do not create a separate agent for each helper or file.
+For runtime changes the sidecar, this section, TESTING and applicable focused
+instructions precede planning. Current source-bound context is reusable.
+One dependency-ready outcome includes code, tests and reporting. One prior
+qualitative estimate ranks workflow, step and token benefit. Shared developer
+unblocking and installation prerequisites precede migration and new features.
+Overlapping writes have one owner. Independent research and reviews are bounded
+by responsibility. Source smoke cannot establish installed readiness.
 
 Ordinary consumer and host runtime Source work uses the configured VIDA runtime lifecycle. When
 that lifecycle is blocked, repair its cause locally as an architectural Source
@@ -448,59 +413,33 @@ working directory for those calls. Keep configuration, intake and operational
 state in the canonical Host root. The projection does not grant Source rights;
 current ownership and policy checks still apply at the effect boundary.
 
-The main optimization target is fewer agent execution steps without loss of
-required quality. Remove repeated discovery, handoffs, state writes and test
-runs, while preserving each authorization, CAS boundary, failure state, review
-and evidence class. Batch mechanical host operations only when the same checks
-and recoverability remain observable. Run only focused agent behavior checks while editing
-and run the full applicable current task suite once after its corrections are
-complete. Reuse that current evidence in the mandatory installation assurance
-wave; do not repeat the full suite after each subfix.
-Collect terminal failures and review findings before starting a correction batch.
-Join disjoint writers before checking the batch. Workers do not each launch the
-same checks. One selected completion run may also serve as the regression check;
-do not run the same cases again under another command name. After a failed full
-run, recheck changed behavior and its direct callers only. Retain the failed run
-and reuse passing evidence only where its affected inputs remain current.
-Do not add a full candidate cycle solely to score an individual outcome or
-interrupt a long check already running. Reuse accepted evidence only while its
-inputs remain current; changed inputs invalidate their affected proof.
+Optimization preserves authorization, CAS, recovery, failure states,
+reviews, security, data and numeric gates. Mechanical batching requires
+equivalent observable checks. Current inputs permit evidence reuse.
+One stable correction batch joins disjoint writers and terminal findings
+before a single applicable completion run, reusable in installation assurance.
+After failure, only changed behavior and direct callers need rechecking.
+No duplicate runs, interrupted checks or candidate cycles for scoring.
 
-Keep files and context proportional to one responsibility. Use size and observed
-co-change as review triggers, not hard line or token caps. Extract cohesive pure
-contracts and validators before transaction code; HostState remains the single
-CAS owner. Command entrypoints route to existing focused handlers. Tests split
-by behavior and share fixture setup only when semantics match. Each document has one owner.
-Read the relevant symbol or section first; use typed IDs and compact status
-projections, then retrieve exact evidence only when required. Do not copy large
-work, Ledger or receipt bodies into prompts or parallel summaries. Preserve
-current passing proof through one correction batch and one delivery checkpoint.
-Use the directly returned CI run ID and current operation; do not scan history
-for routine correlation. Do not create extra architecture or benchmark lanes
-solely to reduce context. A split must reduce repeated reads or change coupling.
+One owner per document and responsibility. Size and co-change trigger review,
+not hard caps. HostState owns CAS. Pure validators precede transactions.
+Entrypoints route to existing handlers. Tests share only equivalent setup.
+Bounded context uses relevant sections, typed IDs, compact results and direct
+CI run IDs. Large Ledger, work and receipt bodies stay at their source.
+Splits must reduce coupling or repeated reads.
 
-For authorized agent execution optimization, use at most ten iterations.
-Find one evidenced bottleneck, apply its smallest portable correction, run its
-focused regression, then inspect the remaining path. Reuse existing execution
-logs; do not start a separate scoring lane. Stop when no safe useful correction
-remains, and record the remaining limits. Run the full applicable task suite once
-when the corrections are stable, then perform current final assurance.
+Authorized optimization stops at ten iterations or earlier when no safe
+useful correction remains. Each addresses one observed bottleneck with a
+portable correction, focused regression and remaining limits. Existing logs
+support measured claims. Estimates rank work only. No scoring, ROI, benchmark,
+token-accounting or OPT19 lane. Larger timeouts and skipped checks prove nothing.
 
-Select exact affected test files/cases and direct callers during development,
-including configuration/schema/filesystem/subprocess dependencies outside static
-import graphs. Reuse current build outputs and immutable prepared fixtures while
-their inputs remain unchanged; mutable consumer state and required live integrity
-checks remain separate. The launcher and ordinary test phases have no implicit
-total-duration limit. Explicit caller/host deadlines and operation-specific case,
-probe, install and cleanup/report bounds remain binding; malformed input rejects
-before effects. An unbounded command does not serialize Infinity into a native
-timeout or deadline metadata. A removed limit is not measured speed improvement.
-
-Use the prior estimate only to rank ready work. Do not create a separate achieved-
-savings, ROI, benchmark, token-accounting or repeated optimization-scoring lane,
-including OPT19. Estimated benefit is never measured evidence. Preserve every
-functional, security, data and mandatory numeric quality gate; increased
-timeouts, skipped checks and weakened verification do not establish improvement.
+Focused scope includes direct callers and non-import dependencies such as
+configuration, schemas, filesystems and subprocesses. Only fresh builds and
+immutable fixtures are reusable. Mutable state and live integrity stay separate.
+No implicit launcher or ordinary suite deadline. Explicit caller, host, case,
+probe, installation, cleanup and reporting bounds apply. Invalid inputs fail
+before effects. Unbounded native commands never serialize Infinity.
 
 After each whole verified engineering outcome, update the authorized local
 system agent with the selected exact artifact and its declared version.
@@ -690,19 +629,12 @@ installer execution and the required readiness check when those phases run.
 When the required checks pass within their hard bounds, record a missed
 performance target for follow-up and continue from the verified result.
 
-Keep every public CLI command and option discoverable through root and
-command-specific help. Update the shared declarations, help and contract checks
-in the same change. Help must explain required values and valid combinations
-without Source access and must run before project initialization or effects.
-The system specification owns this behavior; TESTING.md owns its parity gate.
-
-Agents do not calculate, copy, paste, request or enumerate hashes as manual
-work steps in prompts, work records, reviews or routine handoffs. Pass the
-runtime's returned version and typed identity through its public operation;
-the runtime computes essential byte and content bindings at the trust boundary.
-An expected in-scope source edit does not start a new work attempt. It
-invalidates only evidence and assurances that depended on the prior bytes,
-which the lifecycle rechecks before delivery.
+Public CLI declarations, help and parity checks change together. Root and
+command help expose required values and valid combinations before initialization
+or effects, without Source access. The specification owns behavior and TESTING
+owns parity. Runtime operations carry returned versions and typed identities.
+Hashes belong at trust boundaries, never in manual agent steps. In-scope
+edits retain the attempt and invalidate only dependent evidence before delivery.
 
 When distinct read-only configured roles can inspect the same frozen input and
 do not require independence, one actual Luna invocation may return separately
@@ -717,82 +649,47 @@ absolute target or its explicit working directory. An inherited working
 directory or mirror is not target authority. Negative findings name the actual
 target and bounded searched scope; inactive copies are labelled provenance.
 
-For every reported defect, perform a bounded web search of current official
-specifications relevant to the failure, including external agent frameworks in
-`docs/research/agent-framework-reference-registry.md`; do not limit research to
-installed dependencies or require every listed framework for every defect.
-Record verified sources, applicability and the chosen invariant in current
-product research and decision documents. After finding a defect, search the
-entire affected contour for the same failure pattern before closing its repair.
-Check shared helpers, direct callers and analogous state transitions; verify
-the actual outcome and cleanup path rather than treating a text match as a
-defect. Record the reviewed scope, confirmed analogues and unresolved limits.
-Repair the shared root cause and its
-single state or contract owner, reconcile affected callers, and retain one
-behavioral regression. Reuse existing framework primitives; an architectural
-fix does not require new abstractions. Reduce agent execution steps, commands
-and handoffs, streamline existing commands and keep outputs compact and
-actionable while preserving authorization, recovery and evidence semantics.
-Apply safe call and token reductions during the current correction: batch
-independent reads, reuse still-current results, and return bounded findings or
-diffs. Do not defer an evident simplification to a separate optimization lane.
-For the standalone agent, prefer public Bun-native APIs and Web platform APIs
-implemented by Bun over Node compatibility calls. Inspect actual callers and
-official contracts before replacing them. Preserve no-follow access, atomic
-writes, CAS, subprocess completion, cancellation and UNKNOWN custody. Retain a
-needed compatibility adapter when Bun has no equivalent supported primitive;
-do not add a second execution engine or host-specific requirement. Group related
-migrations into the current storage, execution, delivery and testing tasks.
-Existing execution diagnostics remain separate from estimates; fewer steps or
-larger timeouts alone prove no speed improvement. References inform mechanics;
-current approved local contracts retain authority. An inaccessible relevant
-source is an explicit research GAP, never fabricated support.
-A user directive updates its existing instruction owner and
-maintained template in the same authorized work, with attribution in the work
-record. Do not create a competing agent memory document or an additional
-schema version to avoid repairing current artifacts.
+Every defect needs bounded current official web evidence, including relevant
+external frameworks from `docs/research/agent-framework-reference-registry.md`.
+Current research and decisions record sources, applicability, invariant and
+unavailable evidence. Approved local contracts retain authority.
+Closure requires an affected-contour check of helpers, callers, analogous
+transitions, actual effects and cleanup. Findings identify confirmed analogues,
+limits, one responsible owner, corrected callers and a behavioral regression.
 
-Run the final applicable behavior check and numeric checks sequentially on
-stable Source. Keep one writer for coverage, CRAP and mutation outputs. If
-concurrent heavy runs caused a case timeout, inspect its child outcome and run
-the exact affected case in isolation before changing its declared bound.
-Retain failed and UNKNOWN evidence; an isolated pass does not erase either.
+Existing primitives and supported Bun or Web APIs are preferred after caller
+and official contract checks. Necessary compatibility adapters preserve
+no-follow, atomic writes, CAS, cancellation, subprocess completion and UNKNOWN.
+No second engine or host dependency. Related migrations and safe reductions
+belong to the current scoped correction.
 
-Agent behavior tests, coverage and CRAP run locally. Build, packaging and
-installation checks belong to CI/CD and are not local agent test tasks. Do not
-create or run build/install test suites, compiler probes or copied-package
-installation harnesses. CI/CD may run the fixed release-assurance tests and
-delivery checks; full coverage, CRAP and mutation remain separate. Mutation requires an explicit manual
-launch. Missing local or CI/CD evidence remains a GAP, never a pass. Tests and
-comments describe the current architecture and supported behavior, without
-narratives about absent legacy implementations. The approved pre-commit includes
-formatter, Source type, lint, focused-test and staged-byte checks; activate it
-after those checks pass. Pre-push coverage/CRAP and automatic mutation remain
-outside that authorization.
+A user directive updates its existing instruction owner and maintained
+template together, with attribution in the work record. No parallel memory
+or new schema version to bypass repair.
 
-Apply `TESTING.md#new-and-modified-files` to every new or modified production
-file. Developers author and correct the tests for their feature/fix within their
-owned scope; independent validation remains separate. Vida-Test escalates
-discovered product/runtime defects and test-tooling blockers during refactoring
-to TeamLead with reproducible evidence instead of taking over production fixes.
-Unchanged legacy improvement remains separately scoped, with affected gaps explicit.
+Final behavior and numeric checks run sequentially on stable Source.
+Coverage, CRAP and mutation outputs have one writer. A loaded timeout needs
+child observation and an isolated case before any bound change. FAIL and
+UNKNOWN survive isolated passes.
 
-`TESTING.md#evidence-and-quality-gates` owns the frozen per-function/risk CRAP
-and complexity budget, non-regression baseline and independent coverage/mutation
-criteria. The historical fixed executable CRAP gate remains an implementation
-GAP until its separately qualified reconciliation. Do not claim a documentation
-update implements a gate, changes a current installed instruction, or qualifies
-missing numeric evidence. Verify actual runtime/runner versions for every check
-and distinguish adapter, Source and installed executable observations.
+Local development owns behavior, coverage and CRAP. Mutation requires explicit
+manual launch. CI/CD owns build, packaging, installation and fixed release
+assurance. No local build/install suites, compiler probes or copied-package
+installation harnesses. Pre-commit activation requires passing formatter, Source
+types, lint, focused tests and staged-byte checks. No pre-push coverage/CRAP
+or automatic mutation authority follows.
 
-Exact coverage/mutation targets and frozen budgets govern development and
-truthful completion of its checks. They add no numeric barrier to the minimum
-native formation/install profile or supported developer unblocking. Follow this
-protocol's formation and installation policy without suites or repeated task
-checks or reviews solely for those operations. Keep missing measurements pending
-or GAP, separate from delivery and Runtime acceptance. Causal functional defects,
-Source rights, CAS, UNKNOWN custody and integrity remain with their current
-owners and required controls.
+`TESTING.md#new-and-modified-files` governs every changed production file.
+Developers own scoped code and tests. Vida-Test escalates reproducible product
+and tooling failures to TeamLead. Independent verification remains separate.
+`TESTING.md#evidence-and-quality-gates` owns numeric targets, frozen per-function
+risk and complexity budgets, non-regression and independent coverage/mutation
+criteria. The historical fixed CRAP gate remains a GAP pending qualification.
+Missing measurements stay explicit. They add no numeric barrier to minimum
+native formation, installation or supported developer unblocking.
+No repeated tests or reviews solely for those operations. Actual runner versions,
+adapter, Source, installed evidence and acceptance remain distinct. Causal defects,
+Source rights, integrity, CAS and UNKNOWN controls remain binding.
 
 An explicit human standing instruction scoped to a Source repository may satisfy
 its Git commit/push permission requirement. Apply that repository's Sidecar

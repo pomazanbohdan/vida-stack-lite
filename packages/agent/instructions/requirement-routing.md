@@ -1,21 +1,16 @@
 # Requirement routing
 
-The normative trace is `BR → SR → AC → evidence/GAP`: BR is owner intent; SR is
-observable system behavior; AC is a verifiable condition; GAP is unresolved
-intent, behavior or proof. A source plan records sources, impact, verification,
-scope, rollback/cleanup and fingerprint before mutation. The living
-specification owns accepted state; a work order is an approved bounded delta.
+`BR → SR → AC → evidence/GAP` links owner intent, observable behavior,
+verifiable conditions and proof or unresolved gaps. The living specification
+owns accepted state. An approved work order bounds its delta. Before mutation
+the source plan binds sources, fingerprint, impact, scope, checks and recovery.
 
-Evidence classes are independent: Decision (attributable intent), Code (current
-implementation), Static (attributable executable/inspection proof), Runtime
-(attributable observed behavior), and GAP. Code/Static cannot close Runtime.
+Decision, Code, Static and Runtime evidence retain separate attribution.
+Runtime requires attributable observed behavior. Defects need expected and actual results,
+reproduction, impact, evidence, cause or hypotheses, options, acceptance and gaps.
+A workaround requires explicit decision, owner, scope, risk, rollback, expiry
+and cleanup. Safety and outstanding defect and delivery obligations remain.
 
-A defect report records actual and expected behavior, reproduction, impact,
-evidence, cause/hypotheses, options, acceptance and remaining runtime GAPs. A
-workaround needs explicit decision, owner, scope, risk, rollback, expiry and
-cleanup; it never closes the defect/delivery GAP or bypasses safety controls.
-
-External task systems are adapters: discover/read/write/transition/link/reconcile
-with an ordinary source revision token and drift detection. They are derived projections,
-never BR/SR/AC/GAP authority. Backlog.md completion never closes approval,
-delivery or runtime status.
+External task adapters retain revision tokens and drift detection across
+discovery, reads, writes, transitions, links and reconciliation. Backlog.md
+and other projections cannot approve or close delivery or Runtime.

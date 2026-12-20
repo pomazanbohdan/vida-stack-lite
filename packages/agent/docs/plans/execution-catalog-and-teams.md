@@ -5,7 +5,7 @@ title: Execution catalog and teams
 
 # Execution catalog and teams implementation plan
 
-> **For agentic workers:** use superpowers:executing-plans for Root implementation task-by-task. Independent research/review/test agents receive bounded read-only scopes. Steps use checkboxes; this plan issues no Source rights.
+> Apply the [development task](../../TESTING.md#development-task) to every implementation leaf. Each leaf delivers a code change and a related test design improvement. Independent review remains separate. This plan grants no Source rights.
 
 **Goal:** initialize one editable local execution catalog and run one generic research-to-delivery chain through three team compositions, plus one fixed VIDA chain.
 
@@ -15,11 +15,11 @@ title: Execution catalog and teams
 
 **Spec:** [approved architecture](../research/configuration/execution-catalog-and-teams.md), [decisions](../decisions/configuration/execution-catalog-and-teams.md), [system behavior](../system-specification.md#dynamic-engine-requirements). This plan is derived; changes to observable intent return to those owners.
 
-Status: implementation NOT_RUN. User approved the split/origin/metadata/product-routing revision on 2026-11-10 and requested implementation through repository init preserving current settings. User selected Devin/swe-2-flash-medium for development and Codex/gpt-6-luna at max for validations. Previous frozen-plan PASS binds the earlier layout only. Requested SWE-2 Flash and DeepSeek 4.1 Flash split reviews completed APPROVE_WITH_CHANGES; Root corrected three Important. Those corrections are not a new independent PASS. Historical reports/inputs retained.
+Status and open prerequisites belong to the [active queue](../next-actions.md#agent). Prior reviews bind only their reviewed inputs.
 
 ## Runtime-first delivery cycles
 
-Follow [one task per runtime-first delivery cycle](../decisions/work-items/runtime-first-development.md). This is the whole program's dependency map, not permission to implement all tasks before the first release. Task 0 is the repeated pre-Source gate; start with one admitted Task 1 work, then only its causal prerequisites. Obtain supported admission → issue → actual tool result → report on the installed runtime. A correct refusal, missing permission or future feature is not a proven runtime defect and grants no fallback.
+Follow [one task per runtime-first delivery cycle](../decisions/work-items/runtime-first-development.md). This is the whole program's dependency map, not permission to implement all tasks before the first release. Task 0 is the repeated pre-Source gate; start with the current admitted work in the queue, then only its causal prerequisites. Obtain supported admission → issue → actual tool result → report on the installed runtime. A correct refusal, missing permission or future feature is not a proven runtime defect and grants no fallback.
 
 Each implementation task ends with its bounded accepted deliverable, normal Root integration, owner-selected PATCH delivery/system update and current Markdown before the next task begins through that updated runtime. Tasks 1–8 may deliver pure final-value/repair/qualification capabilities without activating final cfg; they must leave the ordinary current reader usable on its current selected format. There is no ordinary old/new fallback. If a task cannot be delivered without an unqualified schema switch or an independent task's implementation, record that concrete dependency and reconcile scope through its owner before writing; do not silently execute the remainder of this plan.
 

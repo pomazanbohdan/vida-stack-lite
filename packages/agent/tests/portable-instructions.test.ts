@@ -46,7 +46,7 @@ beforeAll(() => {
 
     const agents = readFileSync(path.join(bundleRoot, 'templates/AGENTS.template.md'), 'utf8').replaceAll(
       '{{BUNDLE}}',
-      'vida-agent',
+      bundleName,
     );
 
     writeFileSync(path.join(consumer, 'AGENTS.md'), agents);
@@ -63,11 +63,13 @@ for (const bundleName of ['npm-package', 'vida agent-\u0454']) {
   test(`portable AGENTS template remains portable after relocation: ${bundleName}`, () => {
     const { consumer, bundle, agents } = fixtures.get(bundleName)!;
     expect(agents).not.toContain('{{BUNDLE}}');
+    expect(agents).toContain(`runtime-package: ${bundleName}`);
     expect(agents).toContain('vida-agent instructions --path development-lifecycle');
     expect(agents).toContain('vida-agent instructions --path NAME');
 
-    for (const name of required) expect(agents).toContain(name);
     const bootstrapSection = agents.slice(0, agents.indexOf('## Trace intent to implementation'));
+
+    expect(bootstrapSection).toContain('Mandatory bootstrap');
 
     for (const name of required) expect(bootstrapSection).toContain(name);
     expect(existsSync(path.join(consumer, 'vida-agent'))).toBe(false);

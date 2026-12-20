@@ -1,41 +1,26 @@
 # Agent allocation
 
-The current session owns planning and overlapping writes by default. Logical
-roles are perspectives, not automatically separate processes. Spawn a bounded
-specialist only when an independent task has a frozen input, disjoint write
-scope or read-only mandate, a concrete output and a defined join. Independent
-plan, correctness, security and evidence reviews use fresh history-isolated
-agents after the payload is sealed. Reviewers do not write the reviewed code.
+The lead owns planning, overlapping writes and verification. Roles alone
+create no processes. A specialist needs authorized frozen input, disjoint
+paths or read-only scope, an output and a join. Research is read-only.
+Plan, correctness, security and evidence reviews use fresh history-isolated
+agents on sealed inputs. Reviewers cannot author the reviewed change.
+Implementation packets bind the current project verification contract and affected suites.
 
-The project YAML selects roles, model profiles, tools, workflow stages, write
-policy and operations. An assignment is valid only when its role and operation
-are configured, its work and project binding match the host checkpoint, and
-its capability is issued by the trusted host. The runtime does not infer
-model, command or authorization defaults from this document. Changes to YAML
-block running attempts until explicit rebind.
+Project YAML owns roles, models, tools, operations, stages and write policy.
+Valid assignments must match configured role and operation, work, project, host
+checkpoint and trusted issued capability. Configuration drift blocks until rebind.
+The host verifies source, scope, configuration, schema, bundle, project, work,
+attempt and lease digests before provider effects and on return.
 
-Keep one writer on each exact shared file. The host-owned coordination ledger
-and work checkpoint jointly govern ticket, claim, lease and release state;
-neither a model declaration nor a filesystem lock grants ownership. Acquire
-the current ticket's exact resources through typed operations and CAS. A
-queued or foreign live claim blocks writes. An expired claim is recovered
-through an attributable typed operation, not by editing ledger JSON. Do not
-create an alternate worktree to evade FIFO ownership. The trusted host owns
-maintenance fencing and rejects stale leases after restart.
+One writer per file. Host ledger and checkpoint jointly bind typed ticket
+resources under CAS. Queued or foreign live claims block writes. Expiry needs
+attributable typed recovery. Locks, alternate worktrees and ledger edits cannot
+bypass FIFO or maintenance fencing. Restart invalidates stale leases.
+Unknown effects remain blocked. Worker output is evidence only and grants
+no no-effect disposition, acceptance or approval.
 
-An agent dispatch binds source, scope, configuration, schemas, bundle,
-project, work, attempt and lease digests. The host validates these bindings
-before a provider side effect and when the result returns. Unknown outcomes
-remain blocked; an untrusted worker cannot declare no-effect, acceptance or
-approval. Agent results are evidence for host validation, not state changes by
-themselves.
-
-Use Ponytail only in code-producing execution and debugging, lightly in
-implementation planning, and never to trim business meaning, independent
-verification or security review. Research agents inspect sources without
-writing; the primary session remains the sole writer when paths overlap.
-
-Reduce execution steps by combining discovery questions and reusing fresh
-source-bound evidence. Do not repeat final assurance unless affected bytes,
-scope, contracts, configuration or schemas change. Record real before/after
-step counts when claiming an optimization.
+Ponytail is limited to implementation and debugging, lightly in implementation
+planning. Intent, security and independent verification remain intact.
+Current evidence is reusable until relevant bytes, scope, contracts, configuration
+or schemas change. Optimization claims need observed before/after step counts.
