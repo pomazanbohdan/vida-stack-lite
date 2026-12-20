@@ -109,14 +109,15 @@ A bounded assignment identifies the revision, files, AC, test improvement,
 baseline, limits and evidence. The [worktree owner](tooling/setup-delegate-worktree.ts)
 controls dependency reuse. Linked inputs require identical locks and shared build
 output requires identical HEAD. Source walks require physical copies where links
-are rejected. Delegates own focused checks only. Root owns broad validation,
+are rejected. Delegate evidence includes focused tests and a clean lint delta
+on touched files before broad checks. Root owns broad validation,
 baseline reconciliation, integration and commits.
 Two identical inconclusive probes end that approach. Further work requires
 a new hypothesis and a distinguishing check, or a recorded blocker.
 
-Local Pi admission depends on recorded free physical RAM. Below 4 GiB no lane
-or heavy checks, 4 to under 8 GiB one writer and serial checks, otherwise at
-most three writers without a coordinator build or check. One heavy foreground
+Local admission depends on recorded free physical RAM. Below 4 GiB no lane
+or heavy checks, 4 to under 8 GiB one writer and serial checks only.
+The anti-slop campaign runs one pilot at a time. One heavy foreground
 operation at a time. A memory stop requires a fresh measurement.
 
 ## Specialist references
