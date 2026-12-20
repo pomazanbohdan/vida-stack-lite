@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { isRecord } from './run-request-fields.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -147,8 +148,7 @@ type SqliteConnection = import('bun:sqlite').Database | import('node:sqlite').Da
 
 export const releaseIdPattern = /^[a-z0-9][a-z0-9-]{0,95}$/;
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
-export function parseReleaseFileIdentity(value: unknown): SourceIdentity {
+const releaseFileIdentity = z.transform((value): SourceIdentity => {
   requireRelease(isUnknownArray(value) && value.length === 5, 'release file identity invalid');
 
   return [
@@ -158,6 +158,10 @@ export function parseReleaseFileIdentity(value: unknown): SourceIdentity {
     finiteReleaseIdentityNumber(value[3]),
     finiteReleaseIdentityNumber(value[4]),
   ];
+});
+
+export function parseReleaseFileIdentity(value: z.input<typeof releaseFileIdentity>): SourceIdentity {
+  return releaseFileIdentity.parse(value);
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; the owning schema gates each field inside.
