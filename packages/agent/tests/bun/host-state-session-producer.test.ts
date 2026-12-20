@@ -1,3 +1,4 @@
+import { captureMethod } from '../helpers/capture-method.js';
 // Session-producer cluster split from the host-state suite (lane B-E20bz131).
 // Fixture lifecycle state mirrors host-state.test.ts via registerHostStateFixtureHooks.
 import { expect, test } from 'bun:test';
@@ -201,9 +202,7 @@ for (const rootName of ['literal%20', 'standalone%', 'fragment#', 'space path', 
 
 test('session producer reuses the validated Journal only inside each acquisition or settlement transaction', async () => {
   const f = await producerFixture('journal-read');
-  // KEEP unbound reference: the capture precedes the spy installed below; the spy delegates via
-  // .apply(this, args) with the live receiver, so a call-time read would recurse into the spy.
-  const originalResume = MastraSessionLedger.prototype.resume;
+  const originalResume = captureMethod(MastraSessionLedger.prototype, 'resume');
   let reads = 0;
   MastraSessionLedger.prototype.resume = function (...args) {
     if (this === f.ledger) reads += 1;
@@ -728,7 +727,7 @@ for (const phase of [
       const pause = () => {writeFileSync(${JSON.stringify(marker)}, 'actual protected producer reached'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);};
       const phase = ${JSON.stringify(phase)};
       if (phase === 'before-seed' || phase === 'before-init') {
-        const init = LibSQLStore.prototype.init;
+        const init = captureMethod(LibSQLStore.prototype, 'init');
         LibSQLStore.prototype.init = async function() {
           const placed = existsSync(${JSON.stringify(f.enginePath)});
           if (placed === (phase === 'before-init')) pause();

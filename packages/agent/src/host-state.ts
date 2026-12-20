@@ -5066,7 +5066,11 @@ function appendOnly<T>(
 // Readonly<Record<string, unknown>> (a separate owner file); the generic constraint keeps the input contract
 // opaque because the ledger domain members genuinely cannot narrow to canonical at this boundary. The field
 // name is typed as keyof R so the parameter proves it only reads keys of the passed record.
-function recordId<R extends Readonly<Record<string, unknown>>>(value: R, field: keyof R & string, label: string): string {
+function recordId<R extends Readonly<Record<string, unknown>>>(
+  value: R,
+  field: keyof R & string,
+  label: string,
+): string {
   const id = value[field];
   requireState(isStringValue(id) && id.length > 0, label + ' identifier missing');
 

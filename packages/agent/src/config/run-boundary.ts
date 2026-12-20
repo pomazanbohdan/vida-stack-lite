@@ -1224,7 +1224,7 @@ export function isRetiredSourceItem(value: unknown): value is RetiredSourceItem 
 }
 
 /** Legacy isRetiredSourceChange verbatim: the record gate, the change path, the diff record gate and the diff text and truncated flags in legacy order. */
-export function isRetiredSourceChange(value: unknown): value is RetiredSourceChange {
+function isRetiredSourceChange(value: unknown): value is RetiredSourceChange {
   return (
     isRecord(value) &&
     isStringValue(value.path) &&

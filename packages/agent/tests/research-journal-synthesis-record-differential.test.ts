@@ -217,10 +217,12 @@ describe('validateSynthesis legacy golden behaviors', () => {
       });
     }
 
-    expect(capture(() => validateResearchSynthesis({ ...makeSynthesis(), findings: corruptFunctionMember() }))).toEqual({
-      message: 'non-JSON value cannot be structured as a JSON value',
-      code: '',
-    });
+    expect(capture(() => validateResearchSynthesis({ ...makeSynthesis(), findings: corruptFunctionMember() }))).toEqual(
+      {
+        message: 'non-JSON value cannot be structured as a JSON value',
+        code: '',
+      },
+    );
   });
 
   test('schema identity gate precedes everything else', () => {

@@ -1,3 +1,4 @@
+import { captureMethod } from '../helpers/capture-method.js';
 import {
   readConfiguredContinuationSessionEngineSnapshot,
   readRetainedUnissuedSessionEngineSnapshot,
@@ -2364,7 +2365,9 @@ test(
         ),
       );
 
-      expect(recovery.original_journal).toEqual(structuredJsonValue({ version: journal.version, state: journal.state }));
+      expect(recovery.original_journal).toEqual(
+        structuredJsonValue({ version: journal.version, state: journal.state }),
+      );
       expect(recovery.original_work).toEqual(structuredJsonValue(after.work));
       expect(() => reopened.authorizeCorrectiveExecution(correctionRequest)).toThrow('state compare-and-swap conflict');
       expect(reopened.readHostStateSnapshot(f.identity)).toEqual(corrected);
@@ -12713,9 +12716,7 @@ test.each([
     const isLibSQLInit = (value: unknown): value is InstanceType<typeof LibSQLStore>['init'] =>
       typeof value === 'function';
 
-    // KEEP unbound reference: captured before spyOn below replaces init; the spy delegates via
-    // initialize.call(this) with the live receiver.
-    const rawInitialize: unknown = LibSQLStore.prototype.init;
+    const rawInitialize: unknown = captureMethod(LibSQLStore.prototype, 'init');
 
     if (!isLibSQLInit(rawInitialize)) throw new Error('LibSQLStore.prototype.init is unavailable');
 

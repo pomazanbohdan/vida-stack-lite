@@ -8980,7 +8980,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
             (artifactSchema === 'ResearchResult/v1'
               ? validateResearchResult(parseAdmitted()).digest
               : (await import('../src/research-decision.ts')).validateResearchSynthesis(parseAdmitted()).digest) !==
-                admittedPlan.result_digest
+              admittedPlan.result_digest
           )
             fail('GAP-VIDA-RUN-EXECUTION-001', 'Admitted research record changed after normalization.');
           continue;

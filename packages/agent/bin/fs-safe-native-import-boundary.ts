@@ -1316,16 +1316,13 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
                 still,
                 call(id('matchesAttestedNativeBinding'), id('binding'), still),
                 ...methods.map((method) =>
-                  call(
-                    id('isFunctionValue'),
-                    {
-                      type: 'OptionalMemberExpression',
-                      optional: true,
-                      computed: false,
-                      object: id('binding'),
-                      property: id(method),
-                    },
-                  ),
+                  call(id('isFunctionValue'), {
+                    type: 'OptionalMemberExpression',
+                    optional: true,
+                    computed: false,
+                    object: id('binding'),
+                    property: id(method),
+                  }),
                 ),
               ),
             ),

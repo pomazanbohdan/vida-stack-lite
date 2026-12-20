@@ -3,10 +3,7 @@
   "generated": "2026-12-15",
   "method": "AST literal collection from new Error/HostStateError sites in bin/run.ts + src/host-state.ts via typescript/unstable/sync; exact-substring consumer search over tests/** and src/**+bin/** (excluding the two origin files). Regex-assert variants NOT covered: Tier2 candidates require regex-sweep before any demotion.",
   "scope": {
-    "files": [
-      "bin/run.ts",
-      "src/host-state.ts"
-    ],
+    "files": ["bin/run.ts", "src/host-state.ts"],
     "distinctLiteralMessages": 224,
     "templatedSites": 2
   },

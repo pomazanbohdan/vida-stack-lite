@@ -37,6 +37,9 @@ const config = {
         'bin/development-controller.ts',
         // Explicit child/preload paths and compiler/declaration inputs.
         'tooling/git-quality-hooks.ts',
+        'tooling/lint-hash-baseline.ts',
+        'tooling/profile-workload.ts',
+        'tooling/test-shard.ts',
         'tooling/no-link-test-preload.ts',
         'tooling/quality-runtime-root.ts',
         'tooling/development-controller-qualification.ts',

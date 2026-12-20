@@ -1,30 +1,18 @@
 import { isFunctionValue, isObjectValue } from '../src/contracts/predicate-primitives.ts';
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
-  return isFunctionValue(value);
+
+interface CliErrorFields {
+  readonly message?: unknown;
+  readonly cliCode?: unknown;
+  readonly code?: unknown;
+  readonly details?: unknown;
+  readonly timedOut?: unknown;
+  readonly exitCode?: unknown;
 }
 
-/** Read caught error data without assigning runtime authority. */
-export function readCliErrorProperty(error: unknown, key: string): unknown {
-  let current: unknown = error;
+function supportsPropertyRead(value: unknown): value is CliErrorFields {
+  return value !== null && (isObjectValue(value) || isFunctionValue(value));
+}
 
-  while (current !== null && (isObjectValue(current) || isFunctionValue(current))) {
-    const descriptor = Object.getOwnPropertyDescriptor(current, key);
-
-    if (descriptor !== undefined) {
-      if ('value' in descriptor) return descriptor.value;
-
-      // KEEP unbound reference: the getter is detached intentionally and invoked below via
-      // .call(error) with the explicit receiver. The flagged read is the lib descriptor.get
-      // property; no annotation-only fix covers it, so this src site keeps the descriptor walk.
-      const getter: unknown = descriptor.get;
-
-      if (!isUnknownFunction(getter)) return undefined;
-
-      return getter.call(error);
-    }
-
-    current = Object.getPrototypeOf(current);
-  }
-
-  return undefined;
+export function readCliErrorProperty(error: unknown, key: keyof CliErrorFields): unknown {
+  return supportsPropertyRead(error) ? error[key] : undefined;
 }

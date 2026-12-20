@@ -1,3 +1,4 @@
+import { captureMethod } from '../helpers/capture-method.js';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -212,10 +213,8 @@ test('exact expired-owner consent prepares assurance and preserves execution own
       const approved: unknown = JSON.parse(approvedBytes.toString('utf8'));
       assert.ok(approved && isObjectValue(approved) && !Array.isArray(approved));
       const replacement = { ...approved, record_id: 'fixture-unapproved-prerequisite' };
-      // KEEP unbound references: captured before the spies below replace the methods; the spies
-      // delegate via .apply(this, args) with the live receiver.
-      const originalRead = HostStateStore.prototype.readFinalAssurance;
-      const originalTransition = HostStateStore.prototype.projectLifecycleTransition;
+      const originalRead = captureMethod(HostStateStore.prototype, 'readFinalAssurance');
+      const originalTransition = captureMethod(HostStateStore.prototype, 'projectLifecycleTransition');
 
       const swap = spyOn(HostStateStore.prototype, 'readFinalAssurance').mockImplementationOnce(function (
         this: HostStateStore,

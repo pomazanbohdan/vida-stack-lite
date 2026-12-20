@@ -93,7 +93,7 @@ export interface InitialSourceContinuationReceipt {
   readonly status: 'initial_request_ready';
 }
 
-export type InitialContinuationComparable =
+type InitialContinuationComparable =
   | WorkIdentity
   | StateVersion
   | WorkState['binding']
@@ -110,7 +110,7 @@ export type InitialContinuationComparable =
   | null
   | undefined;
 
-export function sameInitialContinuationValue(
+function sameInitialContinuationValue(
   left: InitialContinuationComparable,
   right: InitialContinuationComparable,
 ): boolean {

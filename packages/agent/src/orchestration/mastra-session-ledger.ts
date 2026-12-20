@@ -93,7 +93,6 @@ import type {
   WorkflowAttemptApprovalRequest,
 } from '../host-state-types.js';
 import type { DeliveredContinuationProof, DeliveredWorkContinuationAction } from './delivered-work-continuation.js';
-import { HostStateError, hashPattern } from './host-state-error.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 // Maintenance-fence contracts and checked parsers moved verbatim to the
 // maintenance-fence leaf (B-E20bz4 SCC segment); the ledger keeps its fence
@@ -104,18 +103,6 @@ import { checkedMaintenanceFence } from './maintenance-fence.js';
 // leaf (B-E20bz10 SCC segment 2b, strategy v4 Track 3); the ledger keeps its
 // local-session-inspection call sites by importing the validator from the leaf.
 import { validateWorkSessionBinding } from './work-session-binding.js';
-
-// Host-state brand registry: definitions moved verbatim to research-journal-contract
-// (B-D16-retry) so the moved research validator cluster can brand-check stores without a
-// ledger value edge; this module re-exports both names for their existing consumers
-// (host-state registers each constructed instance; the static brand check delegates).
-export { isRegisteredHostStateStore, registerHostStateStoreInstance } from '../research-journal-contract.js';
-
-// HostStateError and hashPattern: definitions moved verbatim to the host-state-error
-// leaf (B-E18aj) so the config payload-boundary modules import them without the
-// ledger value edge; this module re-exports both names for their existing consumers
-// (host-state and this file's own fence/digest gates keep identical identity).
-export { HostStateError, hashPattern };
 
 type Row = { revision: number; payload: string; digest: string; value: unknown };
 

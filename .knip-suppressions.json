@@ -131,8 +131,7 @@
         "ACTIVATION_PHASES": {},
         "RESEARCH_ACTIVATION_TRIGGERS": {},
         "USE_ID": {},
-        "registryDigest": {},
-        "validateInstructionRegistry": {}
+        "registryDigest": {}
       },
       "types": {
         "InstructionActivationCompletenessGap": {},

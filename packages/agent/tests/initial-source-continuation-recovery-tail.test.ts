@@ -1,3 +1,4 @@
+import { captureMethod } from './helpers/capture-method.js';
 // ISC recovery tail chunk extracted from tests/initial-source-continuation.test.ts
 // (lane B-E20bz125, S10-P2 chunk 3). The registrations below are verbatim from the
 // original file modulo the explicit child re-run target: this chunk file spawns itself
@@ -321,9 +322,7 @@ registerFixtureTest(
       if (Buffer.from(configDriftBytes).equals(configBefore))
         throw new Error('Initial Source config drift fixture did not change the repository identifier');
       const beforeProducerFence = producerFenceState();
-      // KEEP unbound reference: captured before the spy below replaces resume; the spy delegates via
-      // actualResume.apply(this, args) with the live receiver.
-      const actualResume = MastraSessionLedger.prototype.resume;
+      const actualResume = captureMethod(MastraSessionLedger.prototype, 'resume');
 
       const driftResumeSpy = spyOn(MastraSessionLedger.prototype, 'resume').mockImplementation(function (
         this: MastraSessionLedgerType,

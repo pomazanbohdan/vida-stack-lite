@@ -215,7 +215,11 @@ function buildMultiset(diags: Diagnostic[]): Map<string, number> {
     const span = d.labels?.[0]?.span;
 
     if (!span || !d.filename || !d.code) continue;
-    const snip = readRel(d.filename).subarray(span.offset, span.offset + span.length).toString('utf8');
+
+    const snip = readRel(d.filename)
+      .subarray(span.offset, span.offset + span.length)
+      .toString('utf8');
+
     const key = `${d.filename}|${d.code}|${sha8(normalizeSnippet(snip))}`;
     map.set(key, (map.get(key) ?? 0) + 1);
   }

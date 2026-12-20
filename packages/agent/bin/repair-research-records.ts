@@ -303,10 +303,7 @@ function validateRecord(raw: Buffer, schema: ResearchSchema, runtimeRoot: string
   return validateSourceRecord(value, schema);
 }
 
-function validateSourceRecord(
-  value: CanonicalJsonValue,
-  schema: ResearchSchema,
-): ResearchResult | ResearchSynthesis {
+function validateSourceRecord(value: CanonicalJsonValue, schema: ResearchSchema): ResearchResult | ResearchSynthesis {
   return schema === 'ResearchResult/v1' ? validateResearchResult(value) : validateResearchSynthesis(value);
 }
 

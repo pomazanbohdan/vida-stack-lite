@@ -1,3 +1,4 @@
+import { captureMethod } from './helpers/capture-method.js';
 import assert from 'node:assert/strict';
 import { spyOn, test } from 'bun:test';
 import { Ajv2020 } from 'ajv/dist/2020.js';
@@ -60,9 +61,7 @@ const formatterSchemaIds = new Set([
 ]);
 
 test('public ingress retains diagnostic fallbacks after a real Ajv rejection', async () => {
-  // KEEP unbound reference: the real compile is captured before spyOn below replaces it and wrapped
-  // as the Proxy target; the apply trap calls it with the caller's receiver.
-  const original: unknown = Ajv2020.prototype.compile;
+  const original: unknown = captureMethod(Ajv2020.prototype, 'compile');
 
   if (!isAjvCompile(original)) throw new Error('Ajv compile method is unavailable');
   const originalCompile = original;
@@ -146,9 +145,7 @@ test('public ingress retains diagnostic fallbacks after a real Ajv rejection', a
     compileSpy.mockRestore();
   }
 
-  // KEEP unbound reference: identity comparison against the captured original requires reading the
-  // restored prototype method directly; no call is made through it.
-  const restoredCompile: unknown = Ajv2020.prototype.compile;
+  const restoredCompile: unknown = captureMethod(Ajv2020.prototype, 'compile');
   assert.equal(restoredCompile, originalCompile);
   assert.ok(faultIngress);
 

@@ -632,7 +632,9 @@ function bindingTextBasicValid(value: unknown, maximum: number): value is string
   return isStringValue(value) && value.trim().length > 0 && value.length <= maximum && !/[\r\n]/u.test(value);
 }
 
-export function validateObservedBinding(value: CanonicalJsonValue | ObservedResearchBinding | undefined): ObservedResearchBinding {
+export function validateObservedBinding(
+  value: CanonicalJsonValue | ObservedResearchBinding | undefined,
+): ObservedResearchBinding {
   const binding = asRecord(value, 'observed binding');
 
   if (
@@ -724,6 +726,8 @@ const observedRecordPlanSchema = z.strictObject({
   digest: z.string().regex(DIGEST),
 });
 
+const researchKey = z.unknown().transform(String);
+
 /** Shape and digest check only; the persisted ledger and host must still prove authority. */
 export function validateObservedResearchRecordPlan(
   value: CanonicalJsonValue | ObservedResearchRecordPlan | undefined,
@@ -734,7 +738,7 @@ export function validateObservedResearchRecordPlan(
   if (
     Object.keys(plan).length !== OBSERVED_PLAN_KEYS.size ||
     Object.keys(plan).some((key) => !OBSERVED_PLAN_KEYS.has(key)) ||
-    !['ObservedResearchRecordPlan/v1', 'ObservedSynthesisRecordPlan/v1'].includes(String(plan.schema))
+    !['ObservedResearchRecordPlan/v1', 'ObservedSynthesisRecordPlan/v1'].includes(researchKey.parse(plan.schema))
   )
     fail('observed research plan shape is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
 
@@ -2026,7 +2030,9 @@ function assertExternalMinimum(value: JsonRecord, countedSources: JsonRecord[] |
 }
 
 function assertExternalGroups(countedSources: JsonRecord[], minimum: number): void {
-  const groups = new Set(countedSources.map((source) => String(source.independence_group || source.source_id))).size;
+  const groups = new Set(
+    countedSources.map((source) => researchKey.parse(source.independence_group || source.source_id)),
+  ).size;
 
   if (groups < minimum) fail('web validation requires independent source groups', 'GAP-WVP-INDEPENDENCE-001');
 }
@@ -2621,7 +2627,7 @@ function validateRecommendation(
   exactKeys(value, RECOMMENDATION_KEYS, 'recommendation');
 
   // the membership cross-field gate fires before the own-field shape checks, exactly as legacy
-  if (!optionSet.has(String(value.option_id))) fail('recommendation option missing');
+  if (!optionSet.has(researchKey.parse(value.option_id))) fail('recommendation option missing');
 
   const parsed = recommendationSchema.safeParse(value);
 
@@ -3032,7 +3038,9 @@ function validateRegistryInstructionEntries(
   });
 }
 
-export function validateInstructionRegistry(value: CanonicalJsonValue | InstructionRegistry | undefined): InstructionRegistry {
+export function validateInstructionRegistry(
+  value: CanonicalJsonValue | InstructionRegistry | undefined,
+): InstructionRegistry {
   const registry = asRecord(value, 'instruction registry');
 
   if (registry.schema !== 'InstructionRegistry/v1')
@@ -3769,7 +3777,9 @@ export function validateResearchResult(value: CanonicalJsonValue | ResearchResul
   return record;
 }
 
-export function validateResearchSynthesis(value: CanonicalJsonValue | ResearchSynthesis | undefined): ResearchSynthesis {
+export function validateResearchSynthesis(
+  value: CanonicalJsonValue | ResearchSynthesis | undefined,
+): ResearchSynthesis {
   const record = asRecord(value, 'ResearchSynthesis');
 
   validateSynthesis(record);

@@ -1,3 +1,4 @@
+import { captureMethod } from './capture-method.js';
 import { spyOn } from 'bun:test';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
@@ -14,9 +15,7 @@ function isUnknownArray(value: unknown): value is unknown[] {
 /** Observes real compiles without changing their receiver, arguments or result. */
 export function observeAjvCompiles(select: (schema: unknown) => boolean) {
   const schemas: unknown[] = [];
-  // KEEP unbound reference: the real compile is captured before spyOn below replaces it and wrapped
-  // as the Proxy target; the apply trap calls it with the caller's receiver.
-  const originalCompile = Ajv2020.prototype.compile;
+  const originalCompile = captureMethod(Ajv2020.prototype, 'compile');
   const spy = spyOn(Ajv2020.prototype, 'compile');
   spy.mockImplementation(
     new Proxy(originalCompile, {

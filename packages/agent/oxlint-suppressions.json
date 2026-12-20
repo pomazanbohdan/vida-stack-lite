@@ -22,12 +22,9 @@
   },
   "bin/cli-error-properties.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 2
+      "count": 1
     },
     "anti-slop/no-unknown-returns": {
-      "count": 2
-    },
-    "anti-slop/require-readable-spacing": {
       "count": 1
     }
   },

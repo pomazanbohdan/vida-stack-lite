@@ -327,7 +327,7 @@ type ProducerInputBase = Omit<
 
 export type MutableHostStateWrite = DeepMutable<HostStateWrite>;
 
-export type WorkBinding = WorkState['binding'];
+type WorkBinding = WorkState['binding'];
 
 export function readFixtureHostRows(db: Database) {
   return {
@@ -597,7 +597,10 @@ function withTaskSourceProofCorruption(
 // isPlainRecord-gated members of JSON-parsed journals); the looked-up member is gated by isPlainRecord
 // below. The generic constraint keeps the input contract opaque because callers type arguments through
 // isPlainRecord predicates and the SnapshotMutation alias (both Record<string, unknown>).
-export function recordAt<R extends Record<string, unknown>>(record: R, key: string): Record<string, CanonicalJsonValue> {
+export function recordAt<R extends Record<string, unknown>>(
+  record: R,
+  key: string,
+): Record<string, CanonicalJsonValue> {
   const value = record[key];
 
   if (!isPlainRecord(value)) throw new Error(`expected record at ${key}`);
@@ -665,7 +668,7 @@ export function setFixtureField<Target extends object>(target: Target, key: Prop
   if (!Reflect.set(target, key, value)) throw new Error(`could not set malformed fixture field ${String(key)}`);
 }
 
-export function lifecycle(binding: WorkBinding, revision = 1): DeepMutable<LifecycleState> {
+function lifecycle(binding: WorkBinding, revision = 1): DeepMutable<LifecycleState> {
   return {
     schema: 'LifecycleState/v1',
     revision,
@@ -1935,7 +1938,7 @@ export const reconciliationBinding = (saved: { workVersion: StateVersion }): Rec
 export const maintenanceStore = (handle = requireFixtureHookAccessors().getDatabase()) =>
   new HostStateStore(handle, workspace, undefined, undefined, undefined, maintenanceVerifier);
 
-export function resourceFreeFixture(id = 'work', resource = 'file:src/task.ts') {
+function resourceFreeFixture(id = 'work', resource = 'file:src/task.ts') {
   const seed = fixture(id, resource);
   const ticket = firstTicket(seed.nextLedger);
   const resources = ['execution:' + id];
