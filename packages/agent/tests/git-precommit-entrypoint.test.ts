@@ -1,6 +1,15 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { prependEnvironmentPath } from '../tooling/environment-path.js';
 import { taskProofControls } from '../tooling/task-proof.js';
@@ -151,10 +160,15 @@ test('checked-in pre-commit accepts valid staged bytes while retaining broken un
     writeFileSync(path.join(root, 'unrelated.txt'), 'unstaged unrelated bytes\n');
     writeFileSync(path.join(root, 'untracked.txt'), 'untracked bytes\n');
 
+    const proofFile = path.join(root, 'task-proof.json');
+
     const runTask = () =>
       spawnSync(process.execPath, [path.join(packageRoot, 'tooling/git-quality-hooks.ts'), 'task'], {
         cwd: root,
-        env: prependEnvironmentPath({ ...process.env }, path.join(root, 'runtime-bin')),
+        env: prependEnvironmentPath(
+          { ...process.env, VIDA_TASK_PROOF_FILE: proofFile },
+          path.join(root, 'runtime-bin'),
+        ),
         encoding: 'utf8',
         timeout: 30_000,
         windowsHide: true,
@@ -171,12 +185,14 @@ test('checked-in pre-commit accepts valid staged bytes while retaining broken un
     const skipped = runTask();
     expect(skipped.status, skipped.stdout + skipped.stderr).toBe(1);
     expect(skipped.stderr).toContain('New disabled tests');
+    expect(existsSync(proofFile)).toBe(false);
     writeFileSync(suite, valid);
     fixtureGit(root, ['add', '--', suite]);
     const task = runTask();
     expect(task.status, task.stdout + task.stderr).toBe(0);
     expect(task.stdout).toContain('"passed":1');
     expect(task.stdout).toContain('"gateControls":[{"file":');
+    expect(task.stdout.trimEnd().split(/\r?\n/u).at(-1)).toBe(readFileSync(proofFile, 'utf8').trimEnd());
 
     const result = spawnSync('git', ['commit', '-qm', 'accept staged snapshot'], {
       cwd: root,

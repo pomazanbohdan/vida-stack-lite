@@ -600,9 +600,9 @@ JSON/schema defaults are validated as UTF-8/JSON data, hashed once and never
 parsed with Babel or inventoried as functions; named JSON exports stay unsupported.
 Package-owned Stryker configuration remains a captured JS export subject. Source,
 tests, helpers, matrices and configuration use lossless fatal UTF-8 decoding.
-The audit reads pinned matcher declarations through the package root. Use a
-physical `node_modules` directory in WSL audit fixtures so the protected reader
-can capture `node_modules/bun-types/test.d.ts`.
+The audit resolves pinned Bun matcher declarations through the installed
+`@types/bun` dependency on `bun-types`. It captures `test.d.ts` under the logical
+configuration key `node_modules/bun-types/test.d.ts` across install layouts.
 Parser metrics count actual invocations, including failed attempts. Helper bodies do not transfer
 execution or assertion evidence to Source. Runtime values, class identities and
 function rows are distinct: a direct `new` links only an explicit inventoried

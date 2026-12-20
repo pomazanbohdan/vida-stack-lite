@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { closeSync, readdirSync, lstatSync, realpathSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -271,6 +272,7 @@ type TestIndex = {
 const validPatternStates = new Set<PatternState>(['present', 'missing', 'not-applicable', 'unreviewed']);
 const hash = (text: string): string => createHash('sha256').update(text).digest('hex');
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const capturedFileMaxBytes = 8 * 1024 * 1024;
 
 type Utf8Reader = (root: string, file: string, limit?: number) => string;
 
@@ -283,7 +285,10 @@ function capturedUtf8Reader(): Utf8Reader {
     if (!access) {
       access = nativeCaptureAccess
         ? nativeCaptureAccess(root)
-        : { readCapturedBytes: (file, label, limit = 8388608) => portableCapturedBytes(root, file, label, limit) };
+        : {
+            readCapturedBytes: (file, label, limit = capturedFileMaxBytes) =>
+              portableCapturedBytes(root, file, label, limit),
+          };
       accesses.set(root, access);
     }
 
@@ -291,13 +296,19 @@ function capturedUtf8Reader(): Utf8Reader {
   };
 }
 
-function portableCapturedBytes(root: string, file: string, label: string, limit: number): Buffer {
+function portableCapturedBytes(
+  root: string,
+  file: string,
+  label: string,
+  limit: number,
+  rejectHardlinks = true,
+): Buffer {
   const opened = openRootFileSync({
     absolutePath: path.resolve(root, file),
     rootPath: root,
     boundaryLabel: label,
     maxBytes: limit,
-    rejectHardlinks: true,
+    rejectHardlinks,
     rejectSymlinks: true,
     allowedType: 'file',
   });
@@ -323,6 +334,18 @@ function portableCapturedBytes(root: string, file: string, label: string, limit:
   if (failures.length > 1) throw new AggregateError(failures, 'Audit input read and descriptor cleanup failed');
 
   return result!;
+}
+
+const matcherDeclarationKey = 'node_modules/bun-types/test.d.ts';
+
+function readMatcherDeclaration(): string {
+  const bunTypesWrapper = createRequire(import.meta.url).resolve('@types/bun/package.json');
+  const manifest = createRequire(bunTypesWrapper).resolve('bun-types/package.json');
+  const dependencyRoot = realpathSync(path.dirname(manifest));
+
+  return utf8.decode(
+    portableCapturedBytes(dependencyRoot, 'test.d.ts', 'Bun matcher declaration', capturedFileMaxBytes, false),
+  );
 }
 
 function parseFile(text: string, file: string, sourceType: 'unambiguous' | 'module' = 'unambiguous'): BabelFile {
@@ -841,8 +864,6 @@ function nodeAssertionModule(modulePath: string): boolean {
 }
 
 const expectationModifiers = new Set(['not', 'resolves', 'rejects']);
-// Built-in runtime matcher names from the pinned bun-types@1.4.2 MatchersBuiltin<T> declaration.
-// `node_modules/bun-types/test.d.ts` is bound into the audit configuration digest below.
 
 type BuiltinExpectationMatcherName = Extract<keyof import('bun:test').MatchersBuiltin<unknown>, string>;
 
@@ -2063,10 +2084,15 @@ function captureInputs(
 
   for (const file of configurationFiles) {
     try {
-      const matchingRoot = root === packageRoot;
-      configHashes[file] =
-        (matchingRoot ? (sourceHashes[file] ?? testHashes[file] ?? resolutionHashes[file]) : undefined) ??
-        hash(read(packageRoot, file));
+      if (file === matcherDeclarationKey) {
+        configHashes[file] = hash(readMatcherDeclaration());
+        continue;
+      }
+
+      const capturedHash =
+        root === packageRoot ? (sourceHashes[file] ?? testHashes[file] ?? resolutionHashes[file]) : undefined;
+
+      configHashes[file] = capturedHash ?? hash(read(packageRoot, file));
     } catch (error) {
       diagnostics.push({ code: 'config-read', file, message: String(error) });
     }
@@ -2106,7 +2132,7 @@ function captureInputs(
 export const configurationFiles = [
   'package.json',
   'bun.lock',
-  'node_modules/bun-types/test.d.ts',
+  matcherDeclarationKey,
   'tooling/test-function-audit.ts',
   'tooling/function-inventory.ts',
   'tooling/babel-syntax.ts',
@@ -2137,7 +2163,7 @@ export function configurationDigest(
         policy: 'captured-manifest-package-scope-exports/v7',
         repository,
         packageSourcePaths: [...packageSourcePaths].sort(),
-        capturedFileMaxBytes: 8388608,
+        capturedFileMaxBytes,
         resolutionFileMaxBytes: 1048576,
         maxFiles: 256,
         maxBytes: 8388608,

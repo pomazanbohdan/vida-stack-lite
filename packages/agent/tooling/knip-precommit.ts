@@ -51,7 +51,7 @@ function isolatedEnvironment(source: NodeJS.ProcessEnv, packageRoot: string): No
 
   for (const key of Object.keys(env))
     if (
-      /^(?:NODE_OPTIONS|NODE_PATH|BUN_OPTIONS|BUN_INSTALL|VIDA_STANDALONE_.*|VIDA_TASK_REUSE|BUN_BE_BUN|COVERAGE_GATE_ROOT|CRAP_GATE_ROOT|BUN_NATIVE_COVERAGE_.*)$/iu.test(
+      /^(?:NODE_OPTIONS|NODE_PATH|BUN_OPTIONS|BUN_INSTALL|VIDA_STANDALONE_.*|VIDA_TASK_(?:REUSE|PROOF_FILE)|BUN_BE_BUN|COVERAGE_GATE_ROOT|CRAP_GATE_ROOT|BUN_NATIVE_COVERAGE_.*)$/iu.test(
         key,
       )
     )
@@ -472,7 +472,12 @@ export async function runPreCommit(options: KnipPrecommitOptions): Promise<void>
   const bunExecutable = realpathSync(options.bunExecutable);
   const dependencyRoot = path.join(repositoryRoot, 'packages/agent/node_modules');
   const reuse = process.env.VIDA_TASK_REUSE;
-  await withStagedGitSnapshot({
+  const proofFile = options.requireImplementation ? process.env.VIDA_TASK_PROOF_FILE : undefined;
+
+  if (proofFile !== undefined && !path.isAbsolute(proofFile))
+    throw new Error('VIDA_TASK_PROOF_FILE must be an absolute path to a new file.');
+
+  const report = await withStagedGitSnapshot({
     repositoryRoot,
     dependencyMounts: [{ workspaceRelativePath: 'packages/agent', installedNodeModules: dependencyRoot }],
     run: async (snapshot) => {
@@ -508,10 +513,16 @@ export async function runPreCommit(options: KnipPrecommitOptions): Promise<void>
       await options.rejectFocusedTests(packageRoot, testFiles);
       runStaticGates(snapshotRoot, bunExecutable, env, tools, trackedFiles);
 
-      if (proof) runTaskProof(proof, snapshotRoot, bunExecutable, env, execute, options.mutate);
-      else stagedTaskProof(snapshot);
+      if (proof) return runTaskProof(proof, snapshotRoot, bunExecutable, env, execute, options.mutate);
+      stagedTaskProof(snapshot);
     },
   });
+
+  if (!report) return;
+  const json = JSON.stringify(report);
+
+  if (proofFile !== undefined) writeFileSync(proofFile, json + '\n', { flag: 'wx', mode: 0o600 });
+  console.log(json);
 }
 
 if (import.meta.main) {

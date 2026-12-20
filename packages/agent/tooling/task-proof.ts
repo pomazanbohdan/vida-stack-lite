@@ -643,27 +643,25 @@ export function runTaskProof(
       );
   }
 
-  console.log(
-    JSON.stringify({
-      scope: 'staged-task',
-      gateControls,
-      fullQualification: false,
-      mutationExecuted: mutationRequested,
-      typeOnly: proof.types,
-      schemas: proof.schemas,
-      automatic: proof.automatic,
-      reused: proof.declarations,
-      replacements: proof.replacements,
-      testBytes: proof.changes,
-      testByteDelta: proof.changes.reduce((total, item) => total + item.afterBytes - item.beforeBytes, 0),
-      deltaSha256: createHash('sha256').update(proof.delta).digest('hex'),
-      registrations: proof.registrations,
-      retired: proof.retired,
-      runs,
-      reviewRequired: proof.reduced ? 'replacement equivalence' : 'distinct defect',
-      mutationCandidates: partitions.map((partition) => partition.name),
-    }),
-  );
+  return {
+    scope: 'staged-task',
+    gateControls,
+    fullQualification: false,
+    mutationExecuted: mutationRequested,
+    typeOnly: proof.types,
+    schemas: proof.schemas,
+    automatic: proof.automatic,
+    reused: proof.declarations,
+    replacements: proof.replacements,
+    testBytes: proof.changes,
+    testByteDelta: proof.changes.reduce((total, item) => total + item.afterBytes - item.beforeBytes, 0),
+    deltaSha256: createHash('sha256').update(proof.delta).digest('hex'),
+    registrations: proof.registrations,
+    retired: proof.retired,
+    runs,
+    reviewRequired: proof.reduced ? 'replacement equivalence' : 'distinct defect',
+    mutationCandidates: partitions.map((partition) => partition.name),
+  };
 }
 
 if (import.meta.main) {

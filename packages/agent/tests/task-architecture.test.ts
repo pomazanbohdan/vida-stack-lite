@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { stagedTaskProof, runTaskProof, requireExecutedProof, requireFocusedCases } from '../tooling/task-proof.js';
 import type { StagedGitSnapshotContext } from '../tooling/staged-git-snapshot.js';
+import { releaseSourceProfileFiles } from '../tooling/windows-push-profile.js';
 
 const source = 'packages/agent/src/value.ts';
 const suite = 'packages/agent/tests/value.test.ts';
@@ -64,6 +65,19 @@ test('Bun filtering can skip only cases outside the selected scope', () => {
   expect(() => verify(['chosen'])).not.toThrow();
   expect(() => verify(['chosen', 'other'])).toThrow(/Unexpected focused/u);
   expect(() => verify(['chosen', 'missing'])).toThrow(/Incomplete focused/u);
+});
+
+test('release assurance includes configured context, issued recovery, and archive checks', () => {
+  for (const platform of ['linux-x64', 'win32-x64'] as const) {
+    const files = releaseSourceProfileFiles(platform);
+
+    for (const suite of [
+      'tests/configured-context.test.ts',
+      'tests/recover-issued-source-report-cli.test.ts',
+      'tests/host-ledger-archive.test.ts',
+    ])
+      expect(files, platform).toContain(suite);
+  }
 });
 
 test('existing correction scenarios cannot discharge unrelated Host changes', () => {

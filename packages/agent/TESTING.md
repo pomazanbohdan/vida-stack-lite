@@ -66,6 +66,8 @@ The gate lists unmapped registrations with their original Git coordinates.
 The survivor can be unchanged or staged. The report binds both versions.
 Review compares the original failure mode with the surviving assertion and
 checks changes to generated or imported inputs beyond the staged registration inventory.
+For review, set `VIDA_TASK_PROOF_FILE` to a new absolute path when running
+`quality:task`. Attach the resulting JSON and bind the verdict to its staged delta digest.
 
 New and touched suites fit the [size limits](tooling/task-proof.ts). `quality:test-size` lists the migration backlog. Each file
 owns a behavior or role and runs independently via `test:targeted`. Shared

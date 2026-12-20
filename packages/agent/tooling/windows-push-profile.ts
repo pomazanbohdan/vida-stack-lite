@@ -159,6 +159,9 @@ const assuranceExtraTests = [
   'tests/portable-instructions.test.ts',
   'tests/mutation-async-assertion.test.ts',
   'tests/bun/runtime-initialization.test.ts',
+  'tests/configured-context.test.ts',
+  'tests/recover-issued-source-report-cli.test.ts',
+  'tests/host-ledger-archive.test.ts',
 ];
 
 const assuranceHash = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
