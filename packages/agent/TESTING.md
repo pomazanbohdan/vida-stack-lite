@@ -42,7 +42,9 @@ Unchanged unrelated debt stays outside the task.
 
 The [manifest](package.json) owns available commands and [Bun pin](.bun-version) owns runtime identity.
 [Pre-commit](tooling/knip-precommit.ts) checks staged code and test budgets.
-Root's `quality:task` runs the [selected proof](tooling/task-proof.ts) on the same snapshot.
+Root's `quality:task` runs the [selected proof](tooling/task-proof.ts) and gate controls
+on the same snapshot. Each control suite runs once. A missing or skipped control
+blocks completion. Controls cannot fill gaps in the task's own evidence.
 Strict compilation suffices for erased declarations with no runtime change.
 Runtime modules need linked, passing suites without skips. [Selection](tooling/task-architecture.ts)
 can reuse existing properties, models or schema rejection checks. Indirect I/O

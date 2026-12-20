@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { stagedTaskProof, runTaskProof, requireExecutedProof } from '../tooling/task-proof.js';
 import type { StagedGitSnapshotContext } from '../tooling/staged-git-snapshot.js';
 
@@ -73,22 +76,57 @@ test('file and scenario budgets apply even to test-only commits', () => {
   expect(() => check(header + "test('empty',()=>{});")).toThrow(/empty test/u);
 });
 
-test('type-only proof never dispatches a mutation pilot', () => {
+test('type-only tasks retain gate controls once without requesting mutation', () => {
   const plan = stagedTaskProof(snapshot({ [source]: 'export type Value=1;' }, [source]), true);
 
   if (!plan) throw new Error('missing proof');
-  expect(() =>
-    runTaskProof(
-      plan,
-      'fixture',
-      'bun',
-      {},
-      () => {
-        throw new Error('unexpected execution');
-      },
-      true,
-    ),
-  ).not.toThrow();
+  const dir = mkdtempSync(path.join(tmpdir(), 'task-controls-'));
+  const root = path.join(dir, 'snapshot');
+  const selected = 'tests/task-architecture.test.ts';
+  const seen: string[] = [];
+  let incomplete = false;
+
+  try {
+    mkdirSync(path.join(root, 'packages/agent/tests'), { recursive: true });
+
+    const run = () =>
+      runTaskProof(
+        { ...plan, tests: ['packages/agent/' + selected] },
+        root,
+        'bun',
+        {},
+        (_, args, cwd) => {
+          expect(args[0]).toBe('test');
+          const files = args.slice(3).map((arg) => arg.slice(2));
+          seen.push(...files);
+
+          const suites = files.map((file) => {
+            const extra = incomplete && file === 'tests/campaign-evidence.test.ts';
+            writeFileSync(path.join(cwd, file), example + (extra ? "test('two',()=>expect(value).toBe(2));" : ''));
+
+            return `<testsuite name="${file}" file="${file}" tests="1" assertions="1" failures="0" skipped="0" errors="0"><testcase file="${file}" name="one" assertions="1"/></testsuite>`;
+          });
+
+          writeFileSync(
+            args[2]!.slice('--reporter-outfile='.length),
+            `<testsuites name="bun test" tests="${files.length}" assertions="${files.length}" failures="0" skipped="0" errors="0">${suites.join('')}</testsuites>`,
+          );
+        },
+        true,
+      );
+
+    run();
+    expect(seen.sort()).toEqual([
+      'tests/campaign-evidence.test.ts',
+      'tests/contour-measurements.test.ts',
+      'tests/final-crap-evidence.test.ts',
+      selected,
+    ]);
+    incomplete = true;
+    expect(run).toThrow(/Incomplete gate control/u);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('a shorter suite must execute its retained cases and requested generated runs', () => {

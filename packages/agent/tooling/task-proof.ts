@@ -247,6 +247,13 @@ export function requireExecutedProof(registered: number, passed: number, observa
   });
 }
 
+const controls = [
+  'tests/task-architecture.test.ts',
+  'tests/campaign-evidence.test.ts',
+  'tests/contour-measurements.test.ts',
+  'tests/final-crap-evidence.test.ts',
+];
+
 export function runTaskProof(
   proof: NonNullable<ReturnType<typeof stagedTaskProof>>,
   root: string,
@@ -261,11 +268,20 @@ export function runTaskProof(
       mutationPartitionSources(partition).some((file) => proof.sources.includes('packages/agent/' + file)),
   );
 
+  const pending = controls.filter((file) => !proof.tests.includes('packages/agent/' + file));
+  const mutationRequested = mutate && proof.sources.some((file) => !proof.types.includes(file));
+  const gateControls = [];
   const runs = [];
 
-  for (const [index, file] of proof.tests.entries()) {
+  const batches = proof.tests.map((file) => {
     const prefix = file.startsWith('packages/agent/') ? 'packages/agent/' : '';
-    const files = [file.slice(prefix.length)];
+
+    return { file, prefix, files: [file.slice(prefix.length)] };
+  });
+
+  if (pending.length) batches.unshift({ file: '', prefix: 'packages/agent/', files: pending });
+
+  for (const [index, { file, prefix, files }] of batches.entries()) {
     const cwd = path.join(root, prefix);
     const report = path.join(path.dirname(root), 'suite-' + index + '.xml');
     const observation = path.join(path.dirname(root), 'property-' + index + '.jsonl');
@@ -281,6 +297,14 @@ export function runTaskProof(
 
     if (result.totals.skipped) throw new Error('Skipped cases in staged JUnit: ' + files.join(', '));
 
+    for (const row of result.files) {
+      if (prefix !== 'packages/agent/' || !controls.includes(row.file)) continue;
+      const registered = inspectSuite(row.file, readFileSync(path.join(cwd, row.file), 'utf8')).count;
+
+      if (!registered || row.counts.passed !== registered) throw new Error('Incomplete gate control: ' + row.file);
+      gateControls.push({ file: row.file, registered, passed: row.counts.passed });
+    }
+
     const registered = proof.registrations.find((entry) => entry.file === file)?.after ?? 1;
 
     const properties = requireExecutedProof(
@@ -291,8 +315,6 @@ export function runTaskProof(
 
     runs.push({ prefix, properties, elapsedMs: Math.round(performance.now() - start), ...result });
   }
-
-  const mutationRequested = mutate && proof.sources.some((file) => !proof.types.includes(file));
 
   if (mutationRequested) {
     const covered = new Set(
@@ -315,6 +337,7 @@ export function runTaskProof(
   console.log(
     JSON.stringify({
       scope: 'staged-task',
+      gateControls,
       fullQualification: false,
       mutationExecuted: mutationRequested,
       typeOnly: proof.types,
