@@ -502,8 +502,20 @@ export async function campaignEvidence(
     if (!observed || canonicalJson(observed) !== canonicalJson(row))
       throw new Error('Campaign coverage differs from retained evidence.');
     const outcome = coverageRun(row.artifact, value);
+    const terminal = contourRecord(outcome.value);
 
-    if (contourRecord(outcome.value).status !== 'PASS') throw new Error('Campaign coverage outcome is not PASS.');
+    if (
+      terminal.status !== 'BLOCKED' ||
+      terminal.phase !== 'complete' ||
+      terminal.execution_complete !== true ||
+      terminal.reservation_safe_to_release !== true ||
+      terminal.report_rejected !== false ||
+      terminal.report_validated !== null ||
+      terminal.quality_complete !== false ||
+      terminal.original_error_diagnostic !== null
+    )
+      throw new Error('Campaign coverage outcome is not a completed focused diagnostic.');
+
     const partition = mutationPartitions().find((entry) => entry.name === row.contour);
 
     if (!partition?.tests) throw new Error('Unregistered campaign coverage selection.');

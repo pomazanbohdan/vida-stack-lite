@@ -48,7 +48,14 @@ test('only a matching retained coverage run can remove a contour from the work q
     const operation = {
       schema: 'VidaBunCoverageOperationOutcome/v1',
       run_id: 'run',
-      status: 'PASS',
+      status: 'BLOCKED',
+      phase: 'complete',
+      execution_complete: true,
+      reservation_safe_to_release: true,
+      report_rejected: false,
+      report_validated: null,
+      quality_complete: false,
+      original_error_diagnostic: null,
       selection: { contour, fingerprint: hash },
       input_fingerprints: { source: hash, tests: hash, tools: hash },
     };
@@ -62,6 +69,8 @@ test('only a matching retained coverage run can remove a contour from the work q
 
     await expectRejection(select(), /not canonical/u);
     writeFileSync(outcome, JSON.stringify({ ...operation, status: 'UNKNOWN' }));
+    await expectRejection(select(), /outcome/u);
+    writeFileSync(outcome, JSON.stringify({ ...operation, execution_complete: false }));
     await expectRejection(select(), /outcome/u);
     writeFileSync(outcome, JSON.stringify(operation));
     snapshot.attempts[0]!.max_cc = 9;

@@ -63,7 +63,14 @@ test('campaign replay checks the measured function against source even after the
       JSON.stringify({
         schema: 'VidaBunCoverageOperationOutcome/v1',
         run_id: run,
-        status: 'PASS',
+        status: 'BLOCKED',
+        phase: 'complete',
+        execution_complete: true,
+        reservation_safe_to_release: true,
+        report_rejected: false,
+        report_validated: null,
+        quality_complete: false,
+        original_error_diagnostic: null,
         selection: { contour: contour.name, fingerprint: inputs.test_fingerprint },
         input_fingerprints: {
           source: inputs.source_fingerprint,
