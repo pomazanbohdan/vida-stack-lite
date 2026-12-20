@@ -267,7 +267,12 @@ function resolve(file: string, spec: string, tracked: Set<string>) {
   ].find((candidate) => tracked.has(candidate) && /\.[cm]?tsx?$/u.test(candidate));
 }
 
-export function architecture(snapshot: StagedGitSnapshotContext, sources: string[], previous: Map<string, string>) {
+export function architecture(
+  snapshot: StagedGitSnapshotContext,
+  sources: string[],
+  previous: Map<string, string>,
+  replacementSuites: ReadonlySet<string>,
+) {
   const tracked = new Set(snapshot.trackedFiles);
   const cache = new Map<string, ReturnType<typeof moduleFacts>>();
 
@@ -341,6 +346,8 @@ export function architecture(snapshot: StagedGitSnapshotContext, sources: string
     const test = facts(file);
 
     if (file.endsWith('.unit.test.ts') && test.effect) throw new Error('Keep I/O in an adapter suite: ' + file);
+
+    if (test.property && replacementSuites.has(file)) generated.add(file);
 
     for (const spec of test.preloads) {
       const target = resolve(file, spec, tracked);

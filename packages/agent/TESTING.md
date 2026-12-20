@@ -59,6 +59,14 @@ reuse, `quality:task` and pre-commit use the same executable proof. Keep the
 declaration in the command environment through commit. Independent review binds
 each named case to the changed behavior and its regression risk.
 
+Removing a test registration requires an equivalent surviving case. In the same
+`VIDA_TASK_REUSE` array, use `test`, `case`, `criterion` and
+`replaces: { "test": "<old path>", "line": 1, "column": 1 }` in place of `source`.
+The gate lists unmapped registrations with their original Git coordinates.
+The survivor can be unchanged or staged. The report binds both versions.
+Review compares the original failure mode with the surviving assertion and
+checks changes to generated or imported inputs beyond the staged registration inventory.
+
 New and touched suites fit the [size limits](tooling/task-proof.ts). `quality:test-size` lists the migration backlog. Each file
 owns a behavior or role and runs independently via `test:targeted`. Shared
 fixtures have no test registrations. Generated checks use [assertProperty](tests/helpers/assert-property.ts) for execution and replay evidence. Measure bytes, cases and elapsed time separately.

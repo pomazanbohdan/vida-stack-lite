@@ -1,7 +1,7 @@
 const implementation = /^(?:packages\/agent\/(?:src|bin|tooling)|tooling\/agent)\/.+\.(?:[cm]?ts|tsx)$/u;
 const suite = /^(?:packages\/agent\/tests|tests\/agent)\/.+\.(?:test|spec)\.(?:[cm]?ts|tsx)$/u;
 
-export function requireTaskPair(delta: string, requireImplementation = false) {
+export function requireTaskPair(delta: string) {
   const fields = delta.split('\0');
 
   if (fields.pop() !== '' || fields.length % 2 !== 0) throw new Error('Incomplete staged task delta.');
@@ -34,17 +34,12 @@ export function requireTaskPair(delta: string, requireImplementation = false) {
     if (suite.test(file) && status !== 'D') tests.push({ file, before, after });
   }
 
-  if (!sources.length && !retired.length) {
-    if (requireImplementation) throw new Error('Stage one Agent implementation task before closeout.');
-
-    if (!tests.length && !removed.size) return undefined;
-  }
+  if (!sources.length && !retired.length && !tests.length && !removed.size) return undefined;
 
   const oldIds = new Set(removed.values());
-  const changed = tests.filter(({ after }) => !oldIds.has(after));
 
-  if (!changed.length && (removed.size || retired.length))
+  if (retired.length && !tests.some(({ after }) => !oldIds.has(after)))
     throw new Error('Stage the matching test architecture change for this Agent task:\n' + sources.join('\n'));
 
-  return { sources, previous, retired, tests: changed, removed };
+  return { sources, previous, retired, tests, removed };
 }

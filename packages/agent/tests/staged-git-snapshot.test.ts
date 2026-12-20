@@ -64,10 +64,10 @@ describe('staged Git snapshot', () => {
         command(current.root, ['add', '--', target]);
       };
 
-      const check = () =>
+      const check = (reuse?: string) =>
         withStagedGitSnapshot({
           repositoryRoot: current.root,
-          run: (snapshot) => stagedTaskProof(snapshot, true),
+          run: (snapshot) => stagedTaskProof(snapshot, true, reuse),
         });
 
       await rejects(check(), /implementation task/u);
@@ -128,8 +128,22 @@ describe('staged Git snapshot', () => {
         suite + body.replace("'value'", "'new label'") + "test('negative',()=>expect(value).not.toBe(false));  ",
       );
       await rejects(check(), /cosmetic/u);
-      stage(file, suite + body.replace('true', 'false'));
-      expect((await check())?.reduced).toBe(true);
+      stage('src/value.ts', 'export const value: boolean = true;');
+      stage(file, suite + body);
+      await rejects(check(), /Removed test registrations need equivalent replacement proof/u);
+
+      const testPath = 'packages/agent/' + file;
+
+      const proofRecord = {
+        test: testPath,
+        case: 'value',
+        criterion: 'The value is true and therefore never false.',
+        replaces: { test: testPath, line: 1, column: suite.length + body.length + 1 },
+      };
+
+      const result = await check(JSON.stringify([proofRecord]));
+
+      expect(result?.replacements).toMatchObject([{ ...proofRecord, removedTitle: "'negative'" }]);
     } finally {
       current.cleanup();
     }

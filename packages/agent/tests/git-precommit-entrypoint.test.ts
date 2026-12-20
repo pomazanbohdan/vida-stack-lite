@@ -3,12 +3,13 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { prependEnvironmentPath } from '../tooling/environment-path.js';
+import { taskProofControls } from '../tooling/task-proof.js';
 import { createPrecommitFixture, fixtureGit, formatPrecommitFixture } from './helpers/precommit-repository-fixture.js';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 const repositoryRoot = path.resolve(packageRoot, '../..');
 
-function installedHookFixture(entries?: readonly string[]): string {
+function installedHookFixture(entries?: readonly string[], taskControls: readonly string[] = []): string {
   const root = createPrecommitFixture(entries);
   const pkg = path.join(root, 'packages/agent');
   const plugin = 'tooling/lint-plugins/no-comments.ts';
@@ -16,6 +17,17 @@ function installedHookFixture(entries?: readonly string[]): string {
   copyFileSync(path.join(packageRoot, plugin), path.join(pkg, plugin));
   formatPrecommitFixture(root, [plugin]);
   fixtureGit(root, ['add', '--', 'packages/agent/' + plugin]);
+
+  if (taskControls.length) {
+    for (const file of taskControls)
+      writeFileSync(
+        path.join(pkg, file),
+        "import { test, expect } from 'bun:test';\n\ntest('fixture gate control', () => expect(1).toBe(1));\n",
+      );
+
+    formatPrecommitFixture(root, taskControls);
+    fixtureGit(root, ['add', '--', ...taskControls.map((file) => 'packages/agent/' + file)]);
+  }
 
   for (const directory of ['node_modules', 'tooling']) {
     rmSync(path.join(pkg, directory), { recursive: true });
@@ -118,7 +130,7 @@ const cases: ReadonlyArray<readonly [string, string, string, RegExp]> = [
 ];
 
 test('checked-in pre-commit accepts valid staged bytes while retaining broken unstaged bytes and unrelated data', () => {
-  const root = installedHookFixture();
+  const root = installedHookFixture(undefined, taskProofControls);
 
   try {
     const relative = 'packages/agent/src/index.ts';
@@ -128,7 +140,7 @@ test('checked-in pre-commit accepts valid staged bytes while retaining broken un
     const staged = readFileSync(file, 'utf8');
     writeFileSync(
       path.join(root, 'packages/agent/tests/value.test.ts'),
-      "import {test, expect} from 'bun:test';\nimport { value } from '../src/index.js';\n\ntest('one statement',()=>expect(value.program.body).toHaveLength(1));\n",
+      "import {test, expect} from 'bun:test';\nimport { value } from '../src/index.js';\n\ntest('parsed file',()=>{expect(value.type).toBe('File');expect(value.program.body).toHaveLength(1);});\n",
     );
     formatPrecommitFixture(root, ['tests/value.test.ts']);
     fixtureGit(root, ['add', '--', relative, 'packages/agent/tests/value.test.ts']);
@@ -164,6 +176,7 @@ test('checked-in pre-commit accepts valid staged bytes while retaining broken un
     const task = runTask();
     expect(task.status, task.stdout + task.stderr).toBe(0);
     expect(task.stdout).toContain('"passed":1');
+    expect(task.stdout).toContain('"gateControls":[{"file":');
 
     const result = spawnSync('git', ['commit', '-qm', 'accept staged snapshot'], {
       cwd: root,

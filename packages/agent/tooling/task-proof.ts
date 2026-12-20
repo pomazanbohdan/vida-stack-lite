@@ -88,25 +88,90 @@ function requireSize(file: string, text: string) {
   return result;
 }
 
+type Registration = {
+  line: number;
+  column: number;
+  title: string;
+  identity: string;
+  fingerprint: string;
+};
+
+function registrationInput(input: Node | undefined, ancestors: readonly Node[]) {
+  if (input?.type !== 'Identifier') return input;
+
+  for (const scope of ancestors) {
+    if (scope.type !== 'BlockStatement' && scope.type !== 'Program') continue;
+
+    for (const statement of scope.body) {
+      if (statement.type !== 'VariableDeclaration' || statement.kind !== 'const') continue;
+
+      const binding = statement.declarations.find(
+        (entry) => entry.id.type === 'Identifier' && entry.id.name === input.name,
+      );
+
+      if (binding) return binding.init ?? input;
+    }
+  }
+
+  return input;
+}
+
+function registrationFactories(call: Node, ancestors: readonly Node[]) {
+  if (call.type !== 'CallExpression') return [];
+  const factory = call.callee;
+
+  if (factory.type !== 'MemberExpression') return [];
+  const name = factory.property;
+
+  if (name.type !== 'Identifier' || !['each', 'if', 'skipIf', 'todoIf'].includes(name.name)) return [];
+
+  return call.arguments.map((argument) => registrationInput(argument, ancestors));
+}
+
 function inspectSuite(file: string, text: string) {
   const ast = parse(text, { sourceType: 'unambiguous', plugins: typescriptSyntaxPlugins(file) });
-  const sites = new Set(testRegistrationSites(text, file).map((site) => site.start));
+  const sites = new Map(testRegistrationSites(text, file).map((site) => [site.start, site]));
+  const registrations: Registration[] = [];
   const bodies = new Map<string, number>();
   const disabled = new Set<string>();
   let empty = 0;
   traverse(ast, (node, parents) => {
-    if (node.type !== 'CallExpression' || node.start == null || !sites.has(node.start)) return;
+    if (node.type !== 'CallExpression' || node.start == null) return;
+    const site = sites.get(node.start);
+
+    if (!site || node.end !== site.end) return;
     const callee = node.callee;
+    const ancestors = parents.map((parent) => parent.node).reverse();
+    const scopes = ancestors.flatMap((parent) => (parent.type === 'CallExpression' ? [parent.arguments[0]] : []));
+
+    const expansion = ancestors.flatMap((parent) => {
+      if (parent.type === 'ForOfStatement' || parent.type === 'ForInStatement')
+        return [registrationInput(parent.right, ancestors)];
+
+      return parent.type === 'CallExpression' ? registrationFactories(parent.callee, ancestors) : [];
+    });
+
+    const title = node.arguments[0];
+
+    registrations.push({
+      line: site.line,
+      column: site.column,
+      title: text.slice(site.title_start, site.title_end),
+      identity: fingerprint([
+        ...scopes.filter((scope) => scope?.type === 'StringLiteral' || scope?.type === 'TemplateLiteral'),
+        ...expansion,
+        callee.type === 'Identifier' ? undefined : callee,
+        ...registrationFactories(callee, ancestors),
+        registrationInput(title, ancestors),
+      ]),
+      fingerprint: fingerprint(node),
+    });
 
     if (disabledCall(node) || parents.some((parent) => disabledCall(parent.node))) disabled.add(fingerprint(node));
     const callback = node.arguments[1];
 
     if (callback && (callback.type === 'ArrowFunctionExpression' || callback.type === 'FunctionExpression')) {
       if (callback.body.type === 'BlockStatement' && !callback.body.body.length) empty++;
-
-      const scopes = parents.flatMap(({ node: parent }) =>
-        parent.type === 'CallExpression' ? [parent.arguments[0]] : [],
-      );
 
       const key = fingerprint([...scopes, callee, callback]);
       bodies.set(key, (bodies.get(key) ?? 0) + 1);
@@ -115,7 +180,38 @@ function inspectSuite(file: string, text: string) {
     node.arguments.shift();
   });
 
-  return { signature: fingerprint(ast.program), bodies, disabled, empty, count: sites.size };
+  return { signature: fingerprint(ast.program), bodies, disabled, empty, count: sites.size, registrations };
+}
+
+function registrationCounts(keys: Iterable<string>) {
+  const counts = new Map<string, number>();
+
+  for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
+
+  return counts;
+}
+
+function removedRegistrations(prior: Registration[], current: Registration[]): Registration[] {
+  const before = registrationCounts(prior.map(({ identity }) => identity));
+  const after = registrationCounts(current.map(({ identity }) => identity));
+
+  const key = (item: Registration) =>
+    (before.get(item.identity) ?? 0) > 1 || (after.get(item.identity) ?? 0) > 1
+      ? JSON.stringify([item.identity, item.fingerprint])
+      : item.identity;
+
+  const retained = registrationCounts(current.map(key));
+
+  return prior.filter((item) => {
+    const identity = key(item);
+    const count = retained.get(identity) ?? 0;
+
+    if (!count) return true;
+
+    retained.set(identity, count - 1);
+
+    return false;
+  });
 }
 
 function sourceLinks(sources: Set<string>, links: (file: string) => string[]) {
@@ -165,27 +261,49 @@ function outsideCorrection(text: string) {
   return methods.length === 1 ? methods[0] : undefined;
 }
 
-const reuseDeclaration = z
+const namedProof = z.strictObject({
+  test: z.string().trim().min(1),
+  case: z.string().refine((title) => title.trim().length > 0),
+  criterion: z.string().trim().min(1),
+});
+
+const removedLocation = z.strictObject({
+  test: z.string().trim().min(1),
+  line: z.number().int().positive(),
+  column: z.number().int().positive(),
+});
+
+const proofDeclaration = z
   .array(
-    z.strictObject({
-      source: z.string().trim().min(1),
-      test: z.string().trim().min(1),
-      case: z.string().refine((title) => title.trim().length > 0),
-      criterion: z.string().trim().min(1),
-    }),
+    z.union([
+      namedProof.extend({ source: z.string().trim().min(1) }),
+      namedProof.extend({ replaces: removedLocation }),
+    ]),
   )
   .min(1);
 
-export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = false, reuse?: string) {
-  const pair = requireTaskPair(snapshot.stagedDelta, mandatory);
+function registrationLocation(test: string, { line, column }: { line: number; column: number }) {
+  return `${test}:${line}:${column}`;
+}
 
-  if (!pair) return undefined;
+export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = false, reuse?: string) {
+  const declarations = reuse === undefined ? [] : proofDeclaration.parse(JSON.parse(reuse));
+  const pair = requireTaskPair(snapshot.stagedDelta);
+
+  if (!pair) {
+    if (declarations.length) throw new Error('Declared test proof requires a staged change.');
+
+    if (mandatory) throw new Error('Stage one Agent implementation task before closeout.');
+
+    return undefined;
+  }
 
   const sizes = new Map(
     pair.tests.map((test) => [test.file, requireSize(test.file, snapshot.stagedText(test.file) ?? '')]),
   );
 
-  const analysis = architecture(snapshot, pair.sources, pair.previous);
+  const replacementSuites = new Set(declarations.flatMap((entry) => ('replaces' in entry ? [entry.test] : [])));
+  const analysis = architecture(snapshot, pair.sources, pair.previous, replacementSuites);
   const links = sourceLinks(analysis.runtime, analysis.links);
   const selected = new Set(pair.tests.map((test) => test.file));
   const oldHost = pair.previous.get(correctionHost);
@@ -210,58 +328,30 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
     selected.add(file);
   }
 
-  const declarations = reuse === undefined ? [] : reuseDeclaration.parse(JSON.parse(reuse));
   const reused = new Map<string, Set<string>>();
   const identities = new Set<string>();
   const evidence = [];
+  const replacements = [];
   const changedPaths = new Set(snapshot.stagedDelta.split('\0').filter((_, index) => index % 2 === 1));
+  const removed = new Map<string, { title: string; blob: string }>();
 
-  for (const declaration of declarations) {
-    const { source, test, case: scenario } = declaration;
-    const identity = JSON.stringify([source, test, scenario]);
-
-    if (identities.has(identity)) throw new Error('Duplicate reused proof declaration: ' + identity);
-
-    identities.add(identity);
-
-    if (!analysis.runtime.has(source)) throw new Error('Reused proof must name a changed runtime source: ' + source);
-
-    const text = snapshot.stagedText(test);
-
-    if (
-      !/^(?:packages\/agent\/tests|tests\/agent)\/.+\.(?:test|spec)\.[cm]?tsx?$/u.test(test) ||
-      changedPaths.has(test) ||
-      !snapshot.trackedFiles.includes(test) ||
-      text === undefined
-    )
-      throw new Error('Reused proof must name an unchanged tracked suite: ' + test);
-
-    if (focused.has(test))
-      throw new Error('Reused proof requires a suite that runs without a separate case filter: ' + test);
-
-    links.check(test, source);
-    selected.add(test);
-    const cases = reused.get(test) ?? new Set<string>();
-    cases.add(scenario);
-    reused.set(test, cases);
-    evidence.push({ ...declaration, testSha256: createHash('sha256').update(text).digest('hex') });
+  function rememberRemoved(test: string, blob: string, prior: Registration[], current: Registration[]) {
+    for (const item of removedRegistrations(prior, current))
+      removed.set(registrationLocation(test, item), { title: item.title, blob });
   }
 
-  if (!selected.size && analysis.runtime.size)
-    throw new Error(
-      'Stage the matching test architecture change for this Agent task: ' + [...analysis.runtime].join(', '),
-    );
   const registrations = [];
 
-  const changes = [...pair.removed].map(([file, id]) => ({
-    file,
-    beforeBytes: Buffer.byteLength(snapshot.previousBlob(id)),
-    afterBytes: 0,
-    lines: 0,
-    longestCase: 0,
-  }));
+  const changes = [...pair.removed].map(([file, id]) => {
+    const previous = snapshot.previousBlob(id);
+    const prior = inspectSuite(file, previous);
 
-  let reduced = pair.removed.size > 0 || pair.retired.length > 0;
+    if (!prior.count) throw new Error('Cannot inventory the removed test suite: ' + file);
+
+    rememberRemoved(file, id, prior.registrations, []);
+
+    return { file, beforeBytes: Buffer.byteLength(previous), afterBytes: 0, lines: 0, longestCase: 0 };
+  });
 
   for (const { file, before } of pair.tests) {
     const text = snapshot.stagedText(file) ?? '';
@@ -289,13 +379,84 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
       if (count > Math.max(1, prior.bodies.get(body) ?? 0)) throw new Error('New duplicate test body: ' + file);
     }
 
-    if (current.count < prior.count) reduced = true;
+    rememberRemoved(file, before, prior.registrations, current.registrations);
 
     links.check(file);
     registrations.push({ file, before: prior.count, after: current.count });
   }
 
-  if (!pair.sources.length && !pair.retired.length) return undefined;
+  for (const declaration of declarations) {
+    const { test, case: scenario } = declaration;
+    const replacement = 'replaces' in declaration;
+    const text = snapshot.stagedText(test);
+
+    if (
+      !/^(?:packages\/agent\/tests|tests\/agent)\/.+\.(?:test|spec)\.[cm]?tsx?$/u.test(test) ||
+      (!replacement && changedPaths.has(test)) ||
+      !snapshot.trackedFiles.includes(test) ||
+      text === undefined
+    )
+      throw new Error(
+        replacement
+          ? 'Replacement proof must name a tracked surviving suite: ' + test
+          : 'Reused proof must name an unchanged tracked suite: ' + test,
+      );
+
+    if (focused.has(test))
+      throw new Error('Declared proof requires a suite that runs without a separate case filter: ' + test);
+
+    const testSha256 = createHash('sha256').update(text).digest('hex');
+
+    if (replacement) {
+      const location = registrationLocation(declaration.replaces.test, declaration.replaces);
+      const original = removed.get(location);
+
+      if (!original) throw new Error('Replacement must name one staged removed registration: ' + location);
+
+      removed.delete(location);
+      replacements.push({
+        ...declaration,
+        testSha256,
+        removedBlob: original.blob,
+        removedTitle: original.title,
+      });
+      links.check(test);
+    } else {
+      const { source } = declaration;
+      const identity = JSON.stringify([source, test, scenario]);
+
+      if (identities.has(identity)) throw new Error('Duplicate reused proof declaration: ' + identity);
+
+      identities.add(identity);
+
+      if (!analysis.runtime.has(source)) throw new Error('Reused proof must name a changed runtime source: ' + source);
+
+      links.check(test, source);
+      evidence.push({ ...declaration, testSha256 });
+    }
+
+    selected.add(test);
+    const cases = reused.get(test) ?? new Set<string>();
+    cases.add(scenario);
+    reused.set(test, cases);
+  }
+
+  if (removed.size)
+    throw new Error(
+      'Removed test registrations need equivalent replacement proof:\n' +
+        [...removed].map(([location, item]) => `${location} ${item.title}`).join('\n'),
+    );
+
+  if (!selected.size && analysis.runtime.size)
+    throw new Error(
+      'Stage the matching test architecture change for this Agent task: ' + [...analysis.runtime].join(', '),
+    );
+
+  if (!pair.sources.length && !pair.retired.length && !replacements.length) {
+    if (mandatory) throw new Error('Stage one Agent implementation task before closeout.');
+
+    return undefined;
+  }
 
   if (links.missing.size) throw new Error('Uncovered staged sources: ' + [...links.missing].join(', '));
 
@@ -306,12 +467,13 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
     automatic: [...analysis.automatic],
     generated: [...analysis.generated],
     declarations: evidence,
+    replacements,
     reused,
     retired: pair.retired,
     tests: [...selected],
     focused,
     sources: pair.sources,
-    reduced,
+    reduced: replacements.length > 0 || pair.retired.length > 0,
     registrations,
     delta: snapshot.stagedDelta,
   };
@@ -339,7 +501,7 @@ export function requireExecutedProof(registered: number, passed: number, observa
   });
 }
 
-const controls = [
+export const taskProofControls = [
   'tests/task-architecture.test.ts',
   'tests/campaign-evidence.test.ts',
   'tests/contour-measurements.test.ts',
@@ -391,7 +553,7 @@ export function runTaskProof(
       mutationPartitionSources(partition).some((file) => proof.sources.includes('packages/agent/' + file)),
   );
 
-  const pending = controls.filter((file) => !proof.tests.includes('packages/agent/' + file));
+  const pending = taskProofControls.filter((file) => !proof.tests.includes('packages/agent/' + file));
   const mutationRequested = mutate && proof.sources.some((file) => !proof.types.includes(file));
   const gateControls = [];
   const runs = [];
@@ -434,7 +596,7 @@ export function runTaskProof(
     if (reusedCases) requireReusedCases(xml, files, reusedCases);
 
     for (const row of result.files) {
-      if (prefix !== 'packages/agent/' || !controls.includes(row.file)) continue;
+      if (prefix !== 'packages/agent/' || !taskProofControls.includes(row.file)) continue;
       const registered = inspectSuite(row.file, readFileSync(path.join(cwd, row.file), 'utf8')).count;
 
       if (!registered || row.counts.passed !== registered) throw new Error('Incomplete gate control: ' + row.file);
@@ -444,7 +606,7 @@ export function runTaskProof(
     const plannedCount = cases?.length ?? proof.registrations.find((entry) => entry.file === file)?.after;
 
     const suite =
-      plannedCount === undefined && file
+      file && (plannedCount === undefined || reusedCases)
         ? inspectSuite(file.slice(prefix.length), readFileSync(path.join(root, file), 'utf8'))
         : undefined;
 
@@ -491,6 +653,7 @@ export function runTaskProof(
       schemas: proof.schemas,
       automatic: proof.automatic,
       reused: proof.declarations,
+      replacements: proof.replacements,
       testBytes: proof.changes,
       testByteDelta: proof.changes.reduce((total, item) => total + item.afterBytes - item.beforeBytes, 0),
       deltaSha256: createHash('sha256').update(proof.delta).digest('hex'),

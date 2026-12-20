@@ -9,6 +9,7 @@ const source = 'packages/agent/src/value.ts';
 const suite = 'packages/agent/tests/value.test.ts';
 const header = "import {test,expect} from 'bun:test';import {value} from '../src/value.js';";
 const example = header + "test('one',()=>expect(value).toBe(1));";
+const other = 'packages/agent/tests/other.test.ts';
 
 function snapshot(files: Record<string, string>, changed: string[]): StagedGitSnapshotContext {
   return {
@@ -20,6 +21,14 @@ function snapshot(files: Record<string, string>, changed: string[]): StagedGitSn
       throw new Error('unexpected prior revision');
     },
     stagedDelta: changed.map((file, index) => ':000000 100644 000 ' + (index + 1) + ' A\0' + file + '\0').join(''),
+  };
+}
+
+function reduceSuite(before: string, after?: string) {
+  return {
+    ...snapshot(after === undefined ? { [other]: example } : { [suite]: after }, []),
+    previousBlob: () => before,
+    stagedDelta: (after === undefined ? ':100644 000000 abc 000 D\0' : ':100644 100644 abc def M\0') + suite + '\0',
   };
 }
 
@@ -280,6 +289,18 @@ test('existing proof suites execute their registrations and named reused cases',
   expect(() => run(exact, example, [' one &amp; two '])).not.toThrow();
   expect(() => run(reused, example, ['one', 'one'])).toThrow(/did not pass exactly once/u);
   expect(() => run(reused, header + "test('one',()=>{});", ['one'])).toThrow(/Empty test in reused suite/u);
+
+  const replacement = stagedTaskProof(
+    reduceSuite(header + "\ntest('old',()=>expect(value).toEqual(1));", example),
+    true,
+    JSON.stringify([
+      { test: suite, case: 'one', criterion: 'Value remains one', replaces: { test: suite, line: 2, column: 1 } },
+    ]),
+  );
+
+  if (!replacement) throw new Error('missing replacement proof');
+  expect(() => run(replacement, example, ['one'])).not.toThrow();
+  expect(() => run(replacement, example, ['another passing case'])).toThrow(/Reused test case is missing/u);
 });
 
 test('explicit reuse is bound to unchanged suites and their linked staged runtime sources', () => {
@@ -313,4 +334,51 @@ test('explicit reuse is bound to unchanged suites and their linked staged runtim
   const trace = JSON.stringify([declaration, { ...declaration, source: extra }]);
 
   expect(stagedTaskProof(snapshot(combined, [source, extra]), true, trace)?.tests).toEqual([suite]);
+});
+
+test('retired registrations need exact, complete replacement evidence even when counts are unchanged', () => {
+  const before = header + "\ntest('old',()=>expect(value).toEqual(1));\ntest('second',()=>expect(value).toBe(2));";
+  const removed = reduceSuite(before);
+  const replaced = reduceSuite(before, example + "\ntest('second',()=>expect(value).toBe(2));");
+
+  const withName = (file: string) => ({
+    test: file,
+    case: 'one',
+    criterion: 'Value is one',
+    replaces: { test: suite, line: 2, column: 1 },
+  });
+
+  const first = withName(other);
+  const second = { ...first, replaces: { ...first.replaces, line: 3 } };
+  const declare = JSON.stringify;
+
+  expect(() => stagedTaskProof(replaced)).toThrow(/value\.test\.ts:2:1 'old'/u);
+  expect(() => stagedTaskProof(removed, false, declare([first]))).toThrow(/value\.test\.ts:3:1 'second'/u);
+  expect(() => stagedTaskProof(removed, true, declare([first, first]))).toThrow(/one staged removed registration/u);
+  expect(() => stagedTaskProof(removed, true, declare([withName(suite)]))).toThrow(/tracked surviving suite/u);
+  expect(stagedTaskProof(removed, true, declare([first, second]))?.replacements).toMatchObject([
+    { ...first, removedBlob: 'abc', removedTitle: "'old'" },
+    { ...second, removedBlob: 'abc', removedTitle: "'second'" },
+  ]);
+  expect(stagedTaskProof(replaced, true, declare([withName(suite)]))?.registrations).toEqual([
+    { file: suite, before: 2, after: 2 },
+  ]);
+});
+
+test('local registration inputs reveal row removal and location shifts preserve existing cases', () => {
+  const register = "\ntest.each(rows)('row %s',(n)=>expect(value).toBe(n));";
+  const before = header + '\nconst rows=[1,2];' + register;
+  const subset = before.replace('[1,2]', '[1]');
+
+  expect(() => stagedTaskProof(reduceSuite(before, subset))).toThrow(/value\.test\.ts:3:1 'row %s'/u);
+  expect(stagedTaskProof(reduceSuite(before, '\n' + before.replace('toBe', 'toEqual')))).toBeUndefined();
+  expect(() =>
+    stagedTaskProof(
+      reduceSuite(before, subset),
+      true,
+      JSON.stringify([
+        { test: suite, case: 'row 1', criterion: 'Value is one', replaces: { test: suite, line: 2, column: 1 } },
+      ]),
+    ),
+  ).toThrow(/one staged removed registration/u);
 });
