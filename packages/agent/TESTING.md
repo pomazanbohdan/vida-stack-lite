@@ -117,7 +117,8 @@ a new hypothesis and a distinguishing check, or a recorded blocker.
 
 Local admission depends on recorded free physical RAM. Below 4 GiB no lane
 or heavy checks, 4 to under 8 GiB one writer and serial checks only.
-The anti-slop campaign runs one pilot at a time. One heavy foreground
+The anti-slop campaign runs one implementation pilot at a time.
+Independent read-only reviews may run in parallel. One heavy foreground
 operation at a time. A memory stop requires a fresh measurement.
 
 ## Specialist references
