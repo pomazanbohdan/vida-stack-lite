@@ -13,6 +13,7 @@ import {
   renderContourProgress,
   serializeContourProgress,
 } from './contour-progress.ts';
+import { verifyScopedBudget } from './crap-gate.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { canonicalJson, structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { completeOwnedCleanup } from './owned-cleanup-completion.ts';
@@ -443,6 +444,73 @@ function readStageOutcome(file: string, commit: string, recorded_at: string): Re
   return contourAttempts(report, { artifact: file, commit, recorded_at });
 }
 
+async function readCampaignNative(file: string, packageRoot: string) {
+  const bytes = await readBoundedMutationArtifact(path.dirname(file), path.basename(file), mutationArtifactByteLimit);
+  const report: unknown = JSON.parse(fatalDecoder.decode(bytes));
+
+  if (!isRecord(report) || !isRecord(report.binding) || !isStringValue(report.binding.partition))
+    throw new Error('Native report does not bind a declared partition.');
+  const partitionName = report.binding.partition;
+  const partition = mutationPartitions().find((row) => row.name === partitionName);
+
+  if (!partition || partition.environment === 'static' || partition.environment === 'retired')
+    throw new Error('Native report does not bind an active executable partition.');
+
+  return readNativeMutationPartitionProof({
+    packageRoot,
+    artifactDirectory: path.dirname(file),
+    report,
+    expectedPartition: partition,
+  });
+}
+
+export async function campaignEvidence(attempts: ReturnType<typeof contourAttempts>, packageRoot: string) {
+  const measured = new Map<string, ReturnType<typeof measurementRows>>();
+
+  for (const row of attempts) {
+    if (row.lane !== 'coverage') continue;
+    const { value, sha256 } = load(row.artifact, true);
+    const receipt = { commit: row.commit, artifact: row.artifact, recorded_at: row.recorded_at };
+    const [observed] = contourAttempts(value, receipt, sha256);
+
+    if (!observed || canonicalJson(observed) !== canonicalJson(row))
+      throw new Error('Campaign coverage differs from retained evidence.');
+    const outcome = coverageRun(row.artifact, value);
+
+    if (contourRecord(outcome.value).status !== 'PASS') throw new Error('Campaign coverage outcome is not PASS.');
+    measured.set(sha256, measurementRows(value, 'coverage'));
+  }
+
+  for (const row of attempts) {
+    if (row.lane === 'coverage') continue;
+    const receipt = { commit: row.commit, artifact: row.artifact, recorded_at: row.recorded_at };
+
+    if (row.lane === 'native-mutation') {
+      const native = nativeMutationAttempt(await readCampaignNative(row.artifact, packageRoot), receipt);
+
+      if (canonicalJson(native) !== canonicalJson(row)) throw new Error('Campaign native proof differs.');
+      continue;
+    }
+
+    const value = load(row.artifact);
+    const observed = contourAttempts(value, receipt);
+
+    if (!observed.some((attempt) => canonicalJson(attempt) === canonicalJson(row)))
+      throw new Error('Campaign proof differs from retained evidence.');
+
+    if (row.lane !== 'frozen-crap') continue;
+    const paired = row.coverage_binding && measured.get(row.coverage_binding.report_sha256);
+
+    if (!paired) throw new Error('Campaign CRAP lacks matching coverage.');
+    verifyScopedBudget(
+      contourRecord(value),
+      path.resolve(packageRoot, '../..'),
+      row.sources.map((source) => source.path),
+    );
+    assertMatchingMeasurements(paired, measurementRows(value, 'frozen-crap'));
+  }
+}
+
 /** Single final-check owner publishes after terminal producers; never called by build/install or a Git hook. */
 export function runContourProgress(
   args: string[],
@@ -676,25 +744,9 @@ export async function runContourProgressWithNative(
   for (const file of stageOutcomeFiles) attempts.push(...readStageOutcome(file, commit, recorded_at));
 
   for (const file of nativeFiles) {
-    const bytes = await readBoundedMutationArtifact(path.dirname(file), path.basename(file), mutationArtifactByteLimit);
-    const report: unknown = JSON.parse(fatalDecoder.decode(bytes));
-
-    if (!isRecord(report) || !isRecord(report.binding) || !isStringValue(report.binding.partition))
-      throw new Error('Native report does not bind a declared partition.');
-    const partitionName = report.binding.partition;
-    const partition = mutationPartitions().find((row) => row.name === partitionName);
-
-    if (!partition || partition.environment === 'static' || partition.environment === 'retired')
-      throw new Error('Native report does not bind an active executable partition.');
-
-    const read = await readNativeMutationPartitionProof({
-      packageRoot,
-      artifactDirectory: path.dirname(file),
-      report,
-      expectedPartition: partition,
-    });
-
-    attempts.push(nativeMutationAttempt(read, { artifact: file, commit, recorded_at }));
+    attempts.push(
+      nativeMutationAttempt(await readCampaignNative(file, packageRoot), { artifact: file, commit, recorded_at }),
+    );
   }
 
   const output = runContourProgress(ordinary, root, attempts);

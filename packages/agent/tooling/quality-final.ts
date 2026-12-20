@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { mutationToolInputs, executeMutationCommand } from './mutation-evidence.js';
 import { qualityInputProjections, qualityFingerprint, readBunPin, sha256 } from './bun-coverage-evidence.ts';
 import { validateCurrentCoverageReportWithInputs } from './bun-coverage-report-validator.js';
-import { assertCrapPlanPrerequisites } from './crap-gate.ts';
+import { assertCrapPlanPrerequisites, committedBudget, recomputeCrapDigest } from './crap-gate.ts';
 import { assertGlobalMutationMap } from './mutation-map.ts';
 import { withOwnedHandle } from './owned-cleanup-completion.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
@@ -120,6 +120,10 @@ export async function readBudgetPlan(): Promise<Budget> {
   const bytes = await readBoundedRegularFile(file, 'Frozen CRAP budget plan', 4 * 1024 * 1024);
   const value = parseRecord(bytes, 'Frozen CRAP budget plan');
   assertCrapPlanPrerequisites(value, repositoryRoot);
+
+  const frozen = committedBudget(repositoryRoot, 'HEAD', '.agent/work/core-runtime-reactivation/crap-budgets.v1.json');
+
+  if (!bytes.equals(frozen)) throw new Error('CRAP plan differs from committed frozen budget.');
 
   return { path: file, sha256: sha256(bytes) };
 }
@@ -392,6 +396,14 @@ function assertCrapIdentity(
     throw new Error('CRAP evidence is stale or does not bind fresh coverage and frozen budget.');
 }
 
+export function requireRecomputedCrap(report: Buffer, expectedDigest: string): string {
+  const digest = sha256(report);
+
+  if (digest !== expectedDigest) throw new Error('CRAP report differs from validated coverage and frozen budgets.');
+
+  return digest;
+}
+
 async function readCoverageAndCrap(budget: Budget, expectedRunId: string | null = null): Promise<QualityReports> {
   const currentBudget = await readBudgetPlan();
 
@@ -420,7 +432,9 @@ async function readCoverageAndCrap(budget: Budget, expectedRunId: string | null 
   const crap = parseRecord(crapBytes, 'CRAP gate report');
   assertCrapIdentity(crap, coverage, budget, expectedRunId);
 
-  return { coverage, coverageMetrics, crap, crapSha256: sha256(crapBytes), inputs };
+  const crapSha256 = requireRecomputedCrap(crapBytes, await recomputeCrapDigest(validated));
+
+  return { coverage, coverageMetrics, crap, crapSha256, inputs };
 }
 
 function assertInventoryComplete(inventory: Record<string, CanonicalJsonValue>): void {

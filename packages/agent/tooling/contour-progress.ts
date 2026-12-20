@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { entryCrap } from './coverage-math.ts';
 import { Ajv } from 'ajv';
 import { canonicalJson } from '../src/contracts/canonical-json-core.ts';
 import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
@@ -956,6 +957,57 @@ function assertStageOutcomeObservation(attempt: Attempt): void {
     throw new Error('Stage outcome is not admitted evidence.');
 }
 
+export function focusedMeasurements(measurements: ReturnType<typeof rows>) {
+  const coverage: Coverage = {
+    functions: { covered: 0, total: 0 },
+    lines: { covered: 0, total: 0 },
+    statements: { covered: 0, total: 0 },
+    branches: { covered: 0, total: 0 },
+  };
+
+  const identities = new Set<string>();
+
+  const functions = measurements.flatMap((row) => {
+    const counters = object(row.coverage);
+    const entries = rows(row.functions);
+    let hits = 0;
+
+    for (const entry of entries) {
+      const identity = text(entry.identity);
+
+      if (identities.has(identity)) throw new Error('Duplicate coverage function identity.');
+      identities.add(identity);
+      const fraction = entry.coverage;
+
+      if (fraction !== 0 && fraction !== 1) throw new Error('Invalid binary function coverage.');
+
+      if (entry.crap !== entryCrap(positiveInteger(entry.complexity), fraction))
+        throw new Error('Scoped CRAP measurements differ from bound coverage.');
+      hits += fraction;
+    }
+
+    for (const [key, aggregate] of Object.entries(coverage)) {
+      const counter = object(counters[key]);
+      const total = number(counter.total);
+      const covered = number(counter.covered);
+
+      if (!Number.isSafeInteger(total) || !Number.isSafeInteger(covered) || covered > total)
+        throw new Error('Invalid file coverage counter: ' + key);
+
+      if (key === 'functions' && (entries.length !== total || hits !== covered))
+        throw new Error('Coverage function inventory differs.');
+      aggregate.total += total;
+      aggregate.covered += covered;
+
+      if (!Number.isSafeInteger(aggregate.total)) throw new Error('Coverage counter overflow.');
+    }
+
+    return entries;
+  });
+
+  return { coverage, functions };
+}
+
 function scopedCoverageBinding(report: Record<string, CanonicalJsonValue>): NonNullable<Attempt['coverage_binding']> {
   const reportSha256 = text(report.coverage_report_sha256);
   const manifestSha256 = text(report.manifest_sha256);
@@ -1088,28 +1140,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
     )
       throw new Error('Coverage metrics differ from declared Sources.');
 
-    const metric = (name: keyof Coverage): Counter => {
-      const counters = measurements.map((row) => object(object(row.coverage)[name]));
-
-      return {
-        covered: counters.reduce((sum, row) => sum + number(row.covered), 0),
-        total: counters.reduce((sum, row) => sum + number(row.total), 0),
-      };
-    };
-
-    const coverage: Coverage = {
-      functions: metric('functions'),
-      lines: metric('lines'),
-      statements: metric('statements'),
-      branches: metric('branches'),
-    };
-
-    const functions = measurements.flatMap((row) => rows(row.functions));
-
-    if (new Set(functions.map((row) => text(row.identity))).size !== functions.length)
-      throw new Error('Duplicate coverage function identity.');
-
-    if (functions.length !== coverage.functions.total) throw new Error('Coverage function inventory differs.');
+    const { coverage, functions } = focusedMeasurements(measurements);
 
     const accepted =
       report.qualification_scope === 'focused-diagnostic' &&
@@ -2078,6 +2109,8 @@ function compatibleScopedMeasurement(coverage: Attempt, crap: Attempt): boolean 
 export function compatibleFrozenCrap(coverage: Attempt, crap: Attempt): boolean {
   return (
     crap.lane === 'frozen-crap' &&
+    coverage.lane === 'coverage' &&
+    coverage.contour === crap.contour &&
     crap.function_count === coverage.coverage?.functions.total &&
     compatibleScopedMeasurement(coverage, crap)
   );
@@ -2315,6 +2348,7 @@ export function selectContourCampaign(
   mode: 'all' | 'unclosed',
   commit: string,
   phase: 'all' | 'coverage-only' = 'all',
+  onReuse?: (proof: readonly Attempt[]) => void,
 ) {
   const currentByContour =
     mode === 'unclosed'
@@ -2340,27 +2374,32 @@ export function selectContourCampaign(
     const coverage = current.filter((row) => row.lane === 'coverage');
 
     if (phase === 'coverage-only') {
-      const exactCoverage = coverage.some(
+      const exactCoverage = coverage.find(
         (row) => contourCoverageSatisfied(row) && row.selection_complete && row.coverage_binding !== undefined,
       );
+
+      if (exactCoverage) onReuse?.([exactCoverage]);
 
       return !exactCoverage;
     }
 
     const mutation = current.filter((row) => row.lane === 'mutation' || row.lane === 'native-mutation');
 
-    return (
-      !lastCompleteTripleClosure(
+    const proof =
+      lastCompleteTripleClosure(
         coverage,
         mutation,
         current.filter((row) => row.lane === 'frozen-crap'),
-      ) &&
-      !reviewedDataOnlyClosure(
+      ) ??
+      reviewedDataOnlyClosure(
         coverage,
         mutation,
         current.filter((row) => row.lane === 'crap-applicability'),
-      )
-    );
+      );
+
+    if (proof) onReuse?.(proof);
+
+    return !proof;
   });
 }
 

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { stagedTaskProof, runTaskProof } from '../tooling/task-proof.js';
+import { stagedTaskProof, runTaskProof, requireExecutedProof } from '../tooling/task-proof.js';
 import type { StagedGitSnapshotContext } from '../tooling/staged-git-snapshot.js';
 
 const source = 'packages/agent/src/value.ts';
@@ -89,4 +89,12 @@ test('type-only proof never dispatches a mutation pilot', () => {
       true,
     ),
   ).not.toThrow();
+});
+
+test('a shorter suite must execute its retained cases and requested generated runs', () => {
+  const run = { seed: 42, requested: 8, runs: 8, failed: false, interrupted: false, shrinks: 0 };
+
+  expect(requireExecutedProof(1, 3, [JSON.stringify(run)])[0]?.runs).toBe(8);
+  expect(() => requireExecutedProof(2, 1, [])).toThrow('Missing executed');
+  expect(() => requireExecutedProof(1, 1, [JSON.stringify({ ...run, runs: 7 })])).toThrow('Incomplete generated');
 });

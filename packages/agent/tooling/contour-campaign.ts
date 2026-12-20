@@ -11,7 +11,12 @@ import {
   mergeContourProgress,
   selectContourCampaign,
 } from './contour-progress.ts';
-import { readContourArtifact, runContourProgressWithNative, writeContourOutput } from './contour-progress-cli.ts';
+import {
+  campaignEvidence,
+  readContourArtifact,
+  runContourProgressWithNative,
+  writeContourOutput,
+} from './contour-progress-cli.ts';
 import { fsSafeApplicabilityReview, latestScopedCrapBudgetRef } from './crap-gate.ts';
 import { executeMutationCommand, mutationToolInputs, type MutationProcessResult } from './mutation-evidence.ts';
 import { mutationLimits } from './mutation-limits.ts';
@@ -313,6 +318,20 @@ function git(args: string[]): string {
     timeout: 5000,
     maxBuffer: 4 * 1024 * 1024,
   }).trim();
+}
+
+export async function campaignSelection(
+  snapshot: ReturnType<typeof mergeContourProgress>,
+  commit: string,
+  options: CampaignOptions,
+) {
+  const phase = options.coverageOnly ? 'coverage-only' : 'all';
+
+  const attempts: typeof snapshot.attempts = [];
+  const selected = selectContourCampaign(snapshot, options.mode, commit, phase, (proof) => attempts.push(...proof));
+  await campaignEvidence(attempts, packageRoot);
+
+  return selected;
 }
 
 function assertCleanCommit(commit: string): void {
@@ -641,8 +660,7 @@ async function main(): Promise<void> {
   assertCleanCommit(commit);
   const snapshotPath = path.join(statusDirectory, 'CONTOUR-STATUS.json');
   const snapshot = mergeContourProgress(jsonFile(snapshotPath), []);
-  const phase = options.coverageOnly ? 'coverage-only' : 'all';
-  const selected = selectContourCampaign(snapshot, options.mode, commit, phase);
+  const selected = await campaignSelection(snapshot, commit, options);
 
   const lineage = options.coverageOnly
     ? undefined
@@ -769,6 +787,7 @@ async function main(): Promise<void> {
 
   const isolationTools = { tini: tools.tini, bwrap: tools.bwrap };
   const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+  const freshReports = new Set<string>();
   const coverageReports = new Map<string, string>();
   const images = new Map<string, QualityExecutionImage>();
   let index = 0;
@@ -1008,6 +1027,8 @@ async function main(): Promise<void> {
                   (lane === 'coverage' ? contourCoverageSatisfied(row) : contourAttemptMaximum(row))),
           );
 
+          if (stageSatisfied) freshReports.add(report);
+
           if (state === 'completed' && !stageSatisfied) return { state: 'failed', detail: stageDirectory, report };
 
           return { state, detail: stageDirectory, report };
@@ -1029,7 +1050,12 @@ async function main(): Promise<void> {
     assertCleanCommit(commit);
     const currentProgress = mergeContourProgress(jsonFile(snapshotPath), []);
 
-    const remaining = selectContourCampaign(currentProgress, 'unclosed', commit, phase)
+    const current = {
+      ...currentProgress,
+      attempts: currentProgress.attempts.filter((row) => freshReports.has(row.artifact)),
+    };
+
+    const remaining = (await campaignSelection(current, commit, { ...options, mode: 'unclosed' }))
       .filter((partition) => partitions.some((selected) => selected.name === partition.name))
       .map((partition) => partition.name);
 

@@ -56,6 +56,10 @@ export interface BaselineFunctionEvidence {
   };
 }
 
+export function entryCrap(complexity: number, fraction: 0 | 1): number {
+  return complexity ** 2 * (1 - fraction) ** 3 + complexity;
+}
+
 /** Join the exact Babel body geometry to Istanbul once, preserving every inventory row. */
 export function baselineFunctionEvidenceForSource(
   file: string,
@@ -114,7 +118,7 @@ export function baselineFunctionEvidenceForSource(
     if (!Object.hasOwn(coverage.f, id) || !isNumberValue(counter) || !Number.isSafeInteger(counter) || counter < 0)
       throw new Error(`Published baseline function counter is invalid: ${row.identity}`);
     const fraction = counter > 0 ? 1 : 0;
-    const crap = row.complexity ** 2 * (1 - fraction) ** 3 + row.complexity;
+    const crap = entryCrap(row.complexity, fraction);
     functions.push({
       identity: row.identity,
       complexity: row.complexity,

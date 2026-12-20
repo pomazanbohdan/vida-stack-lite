@@ -82,6 +82,10 @@ Completion requires independent coverage and mutation evidence where authorized
 and applicable. The frozen per-function and risk budgets for complexity and CRAP,
 non-regression baseline, applicable scenario matrix and exact input bindings remain
 mandatory. Focused results cannot establish whole-product qualification.
+`quality:task` proves only the staged scope. A campaign may skip a contour
+only with matching retained evidence. Frozen CRAP requires the registered Git
+budget and matching measurements. Full qualification requires the complete
+budget at HEAD and a report reproducible from validated coverage.
 No mutation without authority. [Qualification contracts](docs/verification/qualification.md)
 and [contour contracts](docs/verification/contours.md) govern their respective scopes.
 

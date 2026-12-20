@@ -227,11 +227,25 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
 
 const propertyRun = z.object({
   seed: z.number().int(),
+  requested: z.number().int().positive().nullable(),
   runs: z.number().int().positive(),
   failed: z.literal(false),
   interrupted: z.literal(false),
   shrinks: z.number().int().nonnegative(),
 });
+
+export function requireExecutedProof(registered: number, passed: number, observations: readonly string[]) {
+  if (passed < registered) throw new Error('Missing executed test registrations in staged JUnit.');
+
+  return observations.map((line) => {
+    const run = propertyRun.parse(JSON.parse(line));
+
+    if (run.requested !== null && run.requested !== run.runs)
+      throw new Error('Incomplete generated proof: executed runs differ from requested runs.');
+
+    return run;
+  });
+}
 
 export function runTaskProof(
   proof: NonNullable<ReturnType<typeof stagedTaskProof>>,
@@ -267,12 +281,13 @@ export function runTaskProof(
 
     if (result.totals.skipped) throw new Error('Skipped cases in staged JUnit: ' + files.join(', '));
 
-    const properties = generated
-      ? readFileSync(observation, 'utf8')
-          .trim()
-          .split(/\r?\n/u)
-          .map((line) => propertyRun.parse(JSON.parse(line)))
-      : [];
+    const registered = proof.registrations.find((entry) => entry.file === file)?.after ?? 1;
+
+    const properties = requireExecutedProof(
+      registered,
+      result.totals.passed,
+      generated ? readFileSync(observation, 'utf8').trim().split(/\r?\n/u) : [],
+    );
 
     runs.push({ prefix, properties, elapsedMs: Math.round(performance.now() - start), ...result });
   }
@@ -299,6 +314,8 @@ export function runTaskProof(
 
   console.log(
     JSON.stringify({
+      scope: 'staged-task',
+      fullQualification: false,
       mutationExecuted: mutationRequested,
       typeOnly: proof.types,
       schemas: proof.schemas,

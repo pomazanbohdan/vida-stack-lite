@@ -10,6 +10,7 @@ import { validateCoverageReport, validateHistoricalBaselineCoverageReport } from
 import { baselineFunctionEvidenceForSource, exactFullCoverage, validateCoverageLocations } from './coverage-math.js';
 import type { BaselineFunctionEvidence } from './coverage-math.js';
 import { QUALITY_BUDGET_FILE, QUALITY_BASELINE_COMMIT, readQualityGitSnapshot } from './quality-git-snapshot.js';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import {
@@ -356,6 +357,110 @@ export function latestScopedCrapBudgetRef(contour: string, sources: readonly str
   }
 
   return null;
+}
+
+function reviewedBudget(bytes: string) {
+  const budget: unknown = JSON.parse(bytes);
+  assertReviewedCrapLineagePlanBudget(budget);
+
+  return budget;
+}
+
+export function verifyScopedBudget(
+  report: Record<string, CanonicalJsonValue>,
+  repository: string,
+  paths: readonly string[],
+) {
+  const ref = report.budget_commit;
+  const contour = report.contour;
+
+  if (
+    !isStringValue(ref) ||
+    !isStringValue(contour) ||
+    report.budget_file !== QUALITY_BUDGET_FILE ||
+    report.baseline_commit !== QUALITY_BASELINE_COMMIT
+  )
+    throw new Error('Invalid scoped budget origin.');
+  const key = scopedBudgetReviews.get(ref + ':' + contour) ?? scopedBudgetReviews.get(ref);
+
+  if (!key) throw new Error('No registered budget review for contour.');
+  const bytes = committedBudget(repository, ref, QUALITY_BUDGET_FILE);
+
+  if (sha256(bytes) !== report.budget_sha256) throw new Error('Scoped budget digest differs from Git.');
+  const budget = reviewedBudget(bytes.toString('utf8'));
+
+  if (!paths.length || !Array.isArray(report.sources) || !Array.isArray(report.functions))
+    throw new Error('Scoped budget requires declared sources and functions.');
+
+  const sources = report.sources.map((source: CanonicalJsonValue) => {
+    if (!isRecord(source) || !isStringValue(source.path) || !isStringValue(source.sha256))
+      throw new Error('Malformed scoped Source binding.');
+
+    return { path: source.path, sha256: source.sha256 };
+  });
+
+  const review = lineageReviewEntry(budget, key);
+  assertReviewedCurrentSourceBindings(review, paths, sources);
+  const legacy = report.schema === 'VidaScopedCrapBudgetReport/v1';
+  const originals = legacy ? [...paths] : isRecord(review) ? review.files : undefined;
+  assertReviewedV2OriginalSourceInventory(originals);
+  const selected = new Set(paths);
+
+  const retained = budget.baseline_functions.filter((item) =>
+    legacy
+      ? frozenRowNamesSelectedSource(item, selected)
+      : isRecord(item) &&
+        (identityInSources(item.identity, originals) || identityInSources(item.current_identity, paths)),
+  );
+
+  const added =
+    !legacy && Array.isArray(budget.new_functions)
+      ? budget.new_functions.filter(
+          (item: CanonicalJsonValue) => isRecord(item) && identityInSources(item.identity, paths),
+        )
+      : [];
+
+  const removed =
+    !legacy && Array.isArray(budget.removed_functions)
+      ? budget.removed_functions.filter(
+          (item: CanonicalJsonValue) => isRecord(item) && identityInSources(item.identity, originals),
+        )
+      : [];
+
+  if (report.functions.length !== retained.length + added.length + removed.length)
+    throw new Error('Scoped function inventory differs from Git.');
+
+  for (const row of report.functions) {
+    if (!isRecord(row)) throw new Error('Invalid function disposition.');
+
+    const group = row.kind === 'removed' ? removed : row.kind === 'new' ? added : retained;
+    const matches = group.filter((item: CanonicalJsonValue) => isRecord(item) && item.identity === row.identity);
+    const expected = matches[0];
+
+    if (matches.length !== 1 || !isRecord(expected) || expected.rationale !== row.rationale)
+      throw new Error('Scoped function rationale or identity differs from Git.');
+
+    if (
+      row.kind !== 'removed' &&
+      (row.current_identity !== (expected.current_identity ?? expected.identity) ||
+        row.maximum_complexity !== expected.max_complexity ||
+        row.maximum_crap !== expected.max_crap)
+    )
+      throw new Error('Scoped function ceilings or correspondence differ from Git.');
+  }
+}
+
+export function committedBudget(repository: string, ref: string, file: string): Buffer {
+  const result = spawnSync('git', ['--no-replace-objects', 'show', ref + ':' + file], {
+    cwd: repository,
+    timeout: 5000,
+    windowsHide: true,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+
+  if (result.status !== 0 || result.error || result.signal) throw new Error('Committed CRAP budget unavailable.');
+
+  return result.stdout;
 }
 
 /** Conservative local proof: original Source CC is a lower bound on original CRAP for every coverage fraction. */
@@ -805,9 +910,11 @@ export function scopedCrapDispositionProof(
   return result;
 }
 
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+type VerifiedCoverage = Awaited<ReturnType<typeof validateCoverageReport>>;
+
+async function evaluateCrapGate(verified?: VerifiedCoverage) {
   const snapshotPath = process.env.VIDA_QUALITY_GIT_SNAPSHOT;
-  const snapshotEnabled = Object.hasOwn(process.env, 'VIDA_QUALITY_GIT_SNAPSHOT');
+  const snapshotEnabled = !verified && Object.hasOwn(process.env, 'VIDA_QUALITY_GIT_SNAPSHOT');
 
   if (snapshotEnabled && (!snapshotPath || !path.isAbsolute(snapshotPath)))
     throw new Error('Quality Git snapshot path must be absolute.');
@@ -835,11 +942,9 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     process.env.VIDA_BUN_COVERAGE_REPORT ?? path.join(root, 'coverage/bun-unified/coverage-final.json'),
   );
 
-  const reportPath = path.join(root, 'coverage', 'bun-unified', 'crap-budget-report.json');
-
   const maintainedSources = maintainedSourceInventory(root).mutationSources;
 
-  if (process.argv[2] === '--inventory') {
+  if (!verified && process.argv[2] === '--inventory') {
     const requested = process.argv.slice(3);
 
     if (new Set(requested).size !== requested.length || requested.some((file) => !maintainedSources.includes(file)))
@@ -873,7 +978,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     process.exit(0);
   }
 
-  const scopedArguments = process.argv.slice(2);
+  const scopedArguments = verified ? [] : process.argv.slice(2);
   const scoped = scopedArguments[0] === '--contour';
   const applicabilityNA = scopedArguments[4] === '--applicability-na';
 
@@ -1290,6 +1395,12 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     const removed = checkedRemovals(value.removed_functions);
     requireExactBaseline(baselineFunctions, evidence, removed);
     const baselineByCurrent = baselineCurrentCorrespondence(baselineFunctions);
+    const newFunctions = checkedNewFunctions(value.new_functions);
+
+    for (const identity of newFunctions.keys()) {
+      if (removed.has(identity) || baselineByCurrent.has(identity))
+        throw new Error('Conflicting frozen function dispositions: ' + identity);
+    }
 
     return {
       baselineCoverageReportRef: value.baseline_coverage_report_ref,
@@ -1297,7 +1408,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       baselineFunctions,
       baselineByCurrent,
       publishedFunctions,
-      newFunctions: checkedNewFunctions(value.new_functions),
+      newFunctions,
       removed,
       newSources: checkedSourceEntries(value.new_sources, 'new'),
       removedSources: checkedSourceEntries(value.removed_sources, 'removed'),
@@ -1436,9 +1547,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
 
     if (budgetBytes === null) throw new Error('Pinned CRAP budget bytes are absent.');
     const budgetSha256 = sha256(budgetBytes);
-    const budget: unknown = JSON.parse(budgetBytes);
-
-    assertReviewedCrapLineagePlanBudget(budget);
+    const budget = reviewedBudget(budgetBytes);
     const review = lineageReviewEntry(budget, reviewKey);
     const reviewedNA = isRecord(review) && review.schema === 'VidaReviewedCrapApplicabilityNA/v1';
 
@@ -1836,11 +1945,11 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
 
   if (baselineCheck && (baselineCheck.status !== 0 || baselineCheck.signal || baselineCheck.error))
     throw new Error('Published CRAP baseline commit is unavailable.');
-  const currentCoverage = await validateCoverageReport(coveragePath, root);
+  const currentCoverage = verified ?? (await validateCoverageReport(coveragePath, root));
   // This diagnostic records the validator's completed work even if the later
   // budget-plan or CRAP check fails. It grants no numeric quality admission.
 
-  if (process.env.VIDA_COVERAGE_RECORD_VALIDATION === '1') {
+  if (!verified && process.env.VIDA_COVERAGE_RECORD_VALIDATION === '1') {
     const report = currentCoverage.report;
 
     const observationPath = path.join(
@@ -2062,7 +2171,17 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     functions: rows,
   };
 
+  return JSON.stringify(result, null, 2) + '\n';
+}
+
+export async function recomputeCrapDigest(coverage: VerifiedCoverage): Promise<string> {
+  return sha256(Buffer.from(await evaluateCrapGate(coverage)));
+}
+
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  const reportPath = path.join(root, 'coverage', 'bun-unified', 'crap-budget-report.json');
+  const output = await evaluateCrapGate();
   await mkdir(path.dirname(reportPath), { recursive: true });
-  await writeFile(reportPath, JSON.stringify(result, null, 2) + '\n');
-  process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+  await writeFile(reportPath, output);
+  process.stdout.write(output);
 }
