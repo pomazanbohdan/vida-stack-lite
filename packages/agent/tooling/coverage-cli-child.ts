@@ -837,6 +837,31 @@ function preparedInputSnapshot(
   return [...captured.values()].map(({ row }) => row);
 }
 
+export function foreignSpawnSyncResult(result: SpawnSyncReturns<string | Buffer>): SpawnSyncReturns<string | Buffer> {
+  const observed: unknown = result;
+
+  if (isSpawnSyncResult(observed)) return observed;
+
+  if (
+    isRecord(observed) &&
+    observed.status === null &&
+    observed.signal === null &&
+    observed.output === null &&
+    observed.error instanceof Error
+  )
+    return {
+      pid: 0,
+      status: null,
+      signal: null,
+      error: observed.error,
+      stdout: '',
+      stderr: '',
+      output: [null, null, null],
+    };
+
+  throw new Error('Foreign CLI spawn did not return a spawn result.');
+}
+
 export function createCliCoverageObserver(
   context: CliCoverageContext,
   actual: {
@@ -902,11 +927,8 @@ export function createCliCoverageObserver(
         }
 
         if (!isSpawnSyncCallable(otherSpawn)) throw new Error('Foreign CLI spawn is not callable.');
-        const applied: unknown = otherSpawn.call(actual, ...call);
 
-        if (!isSpawnSyncResult(applied)) throw new Error('Foreign CLI spawn did not return a spawn result.');
-
-        return applied;
+        return foreignSpawnSyncResult(otherSpawn.call(actual, ...call));
       }
 
       const key = subjectKey(subject);
