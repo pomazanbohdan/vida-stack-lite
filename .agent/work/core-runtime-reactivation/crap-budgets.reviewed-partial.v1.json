@@ -417,12 +417,6 @@
       "rationale": "The immutable baseline lacks this Source. The independent review holds this role at its exact current CC of 1 and requires measured full coverage."
     },
     {
-      "identity": "bin/install.ts#fn:isRecord#0",
-      "max_complexity": 10,
-      "max_crap": 10,
-      "rationale": "New installation responsibility introduced by typed option parsing, package-manifest validation, native Bun path, or extracted argument validation; bounded as its own callable."
-    },
-    {
       "identity": "bin/install.ts#fn:isStringRecord#0",
       "max_complexity": 10,
       "max_crap": 10,
@@ -580,7 +574,7 @@
       }
     ]
   },
-  "scope_review_bun_cli_installer_20261206": {
+  "scope_review_bun_cli_installer_20261220": {
     "files": [
       "bin/install.mjs"
     ],
@@ -594,7 +588,7 @@
     "current_source_bindings": [
       {
         "file": "bin/install.ts",
-        "sha256": "d89874e0f52885dadc78d34dfc3c716699d9fce1be0f8c6b0d71f808538e4cdd"
+        "sha256": "b0b99dcbe4c7f91b27a07f8838419c2141d883ca4cc8fc615a5f0327de1b8325"
       }
     ]
   }
