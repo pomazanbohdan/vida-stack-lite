@@ -10,7 +10,8 @@ import { architecture } from './task-architecture.js';
 import { requireTaskPair } from './task-pair.pure.js';
 import type { StagedGitSnapshotContext } from './staged-git-snapshot.js';
 import { validateReleaseSourceJUnit } from './windows-push-profile.js';
-import { junitOutcome } from './mutation-evidence.js';
+import { junitOutcome, observeJUnitCases } from './mutation-evidence.js';
+import { junitTitle } from './coverage-test-cases.js';
 import { isRunnableMutationPartition, mutationPartitions, mutationPartitionSources } from './mutation-partitions.js';
 import { selectedTestsRequireSdkArtifacts } from './bun-coverage-evidence.js';
 
@@ -164,7 +165,18 @@ function outsideCorrection(text: string) {
   return methods.length === 1 ? methods[0] : undefined;
 }
 
-export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = false) {
+const reuseDeclaration = z
+  .array(
+    z.strictObject({
+      source: z.string().trim().min(1),
+      test: z.string().trim().min(1),
+      case: z.string().refine((title) => title.trim().length > 0),
+      criterion: z.string().trim().min(1),
+    }),
+  )
+  .min(1);
+
+export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = false, reuse?: string) {
   const pair = requireTaskPair(snapshot.stagedDelta, mandatory);
 
   if (!pair) return undefined;
@@ -196,6 +208,43 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
   for (const file of analysis.automatic) {
     if (!selected.has(file)) links.check(file, focused.has(file) ? correctionHost : undefined);
     selected.add(file);
+  }
+
+  const declarations = reuse === undefined ? [] : reuseDeclaration.parse(JSON.parse(reuse));
+  const reused = new Map<string, Set<string>>();
+  const identities = new Set<string>();
+  const evidence = [];
+  const changedPaths = new Set(snapshot.stagedDelta.split('\0').filter((_, index) => index % 2 === 1));
+
+  for (const declaration of declarations) {
+    const { source, test, case: scenario } = declaration;
+    const identity = JSON.stringify([source, test, scenario]);
+
+    if (identities.has(identity)) throw new Error('Duplicate reused proof declaration: ' + identity);
+
+    identities.add(identity);
+
+    if (!analysis.runtime.has(source)) throw new Error('Reused proof must name a changed runtime source: ' + source);
+
+    const text = snapshot.stagedText(test);
+
+    if (
+      !/^(?:packages\/agent\/tests|tests\/agent)\/.+\.(?:test|spec)\.[cm]?tsx?$/u.test(test) ||
+      changedPaths.has(test) ||
+      !snapshot.trackedFiles.includes(test) ||
+      text === undefined
+    )
+      throw new Error('Reused proof must name an unchanged tracked suite: ' + test);
+
+    if (focused.has(test))
+      throw new Error('Reused proof requires a suite that runs without a separate case filter: ' + test);
+
+    links.check(test, source);
+    selected.add(test);
+    const cases = reused.get(test) ?? new Set<string>();
+    cases.add(scenario);
+    reused.set(test, cases);
+    evidence.push({ ...declaration, testSha256: createHash('sha256').update(text).digest('hex') });
   }
 
   if (!selected.size && analysis.runtime.size)
@@ -256,6 +305,8 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
     schemas: [...analysis.schemas],
     automatic: [...analysis.automatic],
     generated: [...analysis.generated],
+    declarations: evidence,
+    reused,
     retired: pair.retired,
     tests: [...selected],
     focused,
@@ -307,6 +358,23 @@ export function requireFocusedCases(xml: string, files: string[], cases: string[
   });
 
   if (remaining.size) throw new Error('Incomplete focused task cases: ' + [...remaining].join(', '));
+}
+
+function requireReusedCases(xml: string, files: string[], cases: ReadonlySet<string>) {
+  const remaining = new Set(cases);
+  observeJUnitCases(
+    xml,
+    files,
+    (row) => {
+      const title = junitTitle(row.name);
+
+      if (cases.has(title) && (row.outcome !== 'passed' || !remaining.delete(title)))
+        throw new Error('Reused test case did not pass exactly once: ' + title);
+    },
+    true,
+  );
+
+  if (remaining.size) throw new Error('Reused test case is missing: ' + [...remaining].join(', '));
 }
 
 export function runTaskProof(
@@ -361,6 +429,9 @@ export function runTaskProof(
 
     if (cases) requireFocusedCases(xml, files, cases);
     else if (result.totals.skipped) throw new Error('Skipped cases in staged JUnit: ' + files.join(', '));
+    const reusedCases = proof.reused.get(file);
+
+    if (reusedCases) requireReusedCases(xml, files, reusedCases);
 
     for (const row of result.files) {
       if (prefix !== 'packages/agent/' || !controls.includes(row.file)) continue;
@@ -370,7 +441,18 @@ export function runTaskProof(
       gateControls.push({ file: row.file, registered, passed: row.counts.passed });
     }
 
-    const registered = cases?.length ?? proof.registrations.find((entry) => entry.file === file)?.after ?? 1;
+    const plannedCount = cases?.length ?? proof.registrations.find((entry) => entry.file === file)?.after;
+
+    const suite =
+      plannedCount === undefined && file
+        ? inspectSuite(file.slice(prefix.length), readFileSync(path.join(root, file), 'utf8'))
+        : undefined;
+
+    const registered = plannedCount ?? suite?.count ?? 1;
+
+    if (!registered) throw new Error('Missing Bun test registration: ' + file);
+
+    if (reusedCases && suite?.empty) throw new Error('Empty test in reused suite: ' + file);
 
     const properties = requireExecutedProof(
       registered,
@@ -408,6 +490,7 @@ export function runTaskProof(
       typeOnly: proof.types,
       schemas: proof.schemas,
       automatic: proof.automatic,
+      reused: proof.declarations,
       testBytes: proof.changes,
       testByteDelta: proof.changes.reduce((total, item) => total + item.afterBytes - item.beforeBytes, 0),
       deltaSha256: createHash('sha256').update(proof.delta).digest('hex'),

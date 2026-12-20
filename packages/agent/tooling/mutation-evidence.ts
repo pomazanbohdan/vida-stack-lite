@@ -4,7 +4,7 @@ import { open, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parse } from '@babel/parser';
 import { typescriptSyntaxPlugins } from './babel-syntax.js';
-import { XMLParser, XMLValidator } from 'fast-xml-parser';
+import { XMLParser, XMLValidator, type X2jOptions } from 'fast-xml-parser';
 import { observeOwnedProcessGroup } from './owned-process-group.ts';
 import {
   spawnWindowsOwnedProcess,
@@ -89,12 +89,15 @@ export type MutationProcessResult = {
     | { complete: false; errors?: { stream: 'stdout' | 'stderr'; codes: string[] }[] };
 };
 
-const parser = new XMLParser({
+const parserOptions: X2jOptions = {
   ignoreAttributes: false,
   isArray: (name) => name === 'testcase' || name === 'testsuite',
   parseAttributeValue: false,
   processEntities: false,
-});
+};
+
+const parser = new XMLParser(parserOptions);
+const literalParser = new XMLParser({ ...parserOptions, trimValues: false });
 
 function entries(value: unknown): unknown[] {
   return value === undefined ? [] : Array.isArray(value) ? value : [value];
@@ -551,9 +554,9 @@ export function nativeMutationActivationHitCount(
   return hitCount;
 }
 
-function readJUnitDocument(xml: string): Record<string, CanonicalJsonValue> {
+function readJUnitDocument(xml: string, preserveWhitespace = false): Record<string, CanonicalJsonValue> {
   if (XMLValidator.validate(xml) !== true) throw new Error('JUnit XML is malformed.');
-  const document: unknown = parser.parse(xml);
+  const document: unknown = (preserveWhitespace ? literalParser : parser).parse(xml);
 
   if (!isCanonicalRecord(document)) throw new Error('JUnit root is malformed.');
 
@@ -561,8 +564,13 @@ function readJUnitDocument(xml: string): Record<string, CanonicalJsonValue> {
 }
 
 /** Read observed test outcomes using the same selected-file and counter checks as mutation. */
-export function observeJUnitCases(xml: string, expectedTests: string[], observe: CaseObserver) {
-  return collectJUnitReport(readJUnitDocument(xml), expectedTests, { observe }).totals;
+export function observeJUnitCases(
+  xml: string,
+  expectedTests: string[],
+  observe: CaseObserver,
+  preserveWhitespace = false,
+) {
+  return collectJUnitReport(readJUnitDocument(xml, preserveWhitespace), expectedTests, { observe }).totals;
 }
 
 export function junitOutcome(

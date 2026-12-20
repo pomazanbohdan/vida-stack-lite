@@ -51,7 +51,7 @@ function isolatedEnvironment(source: NodeJS.ProcessEnv, packageRoot: string): No
 
   for (const key of Object.keys(env))
     if (
-      /^(?:NODE_OPTIONS|NODE_PATH|BUN_OPTIONS|BUN_INSTALL|VIDA_STANDALONE_.*|BUN_BE_BUN|COVERAGE_GATE_ROOT|CRAP_GATE_ROOT|BUN_NATIVE_COVERAGE_.*)$/iu.test(
+      /^(?:NODE_OPTIONS|NODE_PATH|BUN_OPTIONS|BUN_INSTALL|VIDA_STANDALONE_.*|VIDA_TASK_REUSE|BUN_BE_BUN|COVERAGE_GATE_ROOT|CRAP_GATE_ROOT|BUN_NATIVE_COVERAGE_.*)$/iu.test(
         key,
       )
     )
@@ -471,6 +471,7 @@ export async function runPreCommit(options: KnipPrecommitOptions): Promise<void>
   const repositoryRoot = realpathSync(options.repositoryRoot);
   const bunExecutable = realpathSync(options.bunExecutable);
   const dependencyRoot = path.join(repositoryRoot, 'packages/agent/node_modules');
+  const reuse = process.env.VIDA_TASK_REUSE;
   await withStagedGitSnapshot({
     repositoryRoot,
     dependencyMounts: [{ workspaceRelativePath: 'packages/agent', installedNodeModules: dependencyRoot }],
@@ -478,7 +479,9 @@ export async function runPreCommit(options: KnipPrecommitOptions): Promise<void>
       const { snapshotRoot, env: stagedEnv, trackedFiles } = snapshot;
       rejectStagedJavaScriptSources(trackedFiles);
 
-      const proof = options.requireImplementation ? stagedTaskProof(snapshot, true) : undefined;
+      const proof =
+        options.requireImplementation || reuse !== undefined ? stagedTaskProof(snapshot, true, reuse) : undefined;
+
       const packageRoot = path.join(snapshotRoot, 'packages/agent');
       const env = isolatedEnvironment({ ...stagedEnv }, packageRoot);
       const manifest = packageManifest(snapshotRoot);

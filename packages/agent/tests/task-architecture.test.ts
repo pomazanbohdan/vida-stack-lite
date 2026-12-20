@@ -205,3 +205,112 @@ test('a shorter suite must execute its retained cases and requested generated ru
   expect(() => requireExecutedProof(2, 1, [])).toThrow('Missing executed');
   expect(() => requireExecutedProof(1, 1, [JSON.stringify({ ...run, runs: 7 })])).toThrow('Incomplete generated');
 });
+
+test('existing proof suites execute their registrations and named reused cases', () => {
+  const schema = "import {z} from 'zod';export const value=z.string();";
+
+  const multi =
+    header +
+    "test('reject one',()=>expect(()=>value.parse(null)).toThrow());test('reject two',()=>expect(()=>value.parse(null)).toThrow());";
+
+  const automatic = stagedTaskProof(snapshot({ [source]: schema, [suite]: multi }, [source]), true);
+  const selected = stagedTaskProof(snapshot({ [source]: 'export type Value=1;', [suite]: header }, [source]), true);
+  const reuse = JSON.stringify([{ source, test: suite, case: 'one', criterion: 'Value remains one' }]);
+
+  const reused = stagedTaskProof(
+    snapshot({ [source]: 'export const value=1;', [suite]: example }, [source]),
+    true,
+    reuse,
+  );
+
+  if (!automatic || !selected || !reused) throw new Error('missing proof');
+  expect(reused.tests).toEqual([suite]);
+  expect(reused.registrations).toEqual([]);
+  const relative = suite.slice('packages/agent/'.length);
+
+  const run = (plan: typeof automatic, suiteText: string, names: readonly string[]) => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'task-automatic-'));
+    const root = path.join(dir, 'snapshot');
+
+    try {
+      mkdirSync(path.join(root, 'packages/agent/tests'), { recursive: true });
+
+      return runTaskProof({ ...plan, tests: [suite] }, root, 'bun', {}, (_, args, cwd) => {
+        expect(args[0]).toBe('test');
+        const files = args.slice(3).map((arg) => arg.slice(2));
+        let total = 0;
+
+        const suites = files.map((file) => {
+          const caseNames = file === relative ? names : ['control'];
+          const current = caseNames.length;
+          total += current;
+          writeFileSync(path.join(cwd, file), file === relative ? suiteText : example);
+
+          const cases = caseNames.map((name) => `<testcase file="${file}" name="${name}" assertions="1"/>`).join('');
+
+          const counts = `tests="${current}" assertions="${current}" failures="0" skipped="0" errors="0"`;
+
+          return `<testsuite name="${file}" file="${file}" ${counts}>${cases}</testsuite>`;
+        });
+
+        writeFileSync(
+          args[2]!.slice('--reporter-outfile='.length),
+          `<testsuites name="bun test" tests="${total}" assertions="${total}" failures="0" skipped="0" errors="0">${suites.join('')}</testsuites>`,
+        );
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  expect(() => run(automatic, multi, ['reject one'])).toThrow(/Missing executed test registrations/u);
+  expect(() => run(selected, header, ['one'])).toThrow(/Missing Bun test registration/u);
+  expect(() => run(automatic, multi, ['reject one', 'reject two'])).not.toThrow();
+  expect(() => run(reused, example, ['one'])).not.toThrow();
+  expect(() => run(reused, example, ['one extra'])).toThrow(/Reused test case is missing/u);
+  expect(() => run(reused, example, [' one '])).toThrow(/Reused test case is missing/u);
+
+  const exact = stagedTaskProof(
+    snapshot({ [source]: 'export const value=1;', [suite]: example }, [source]),
+    true,
+    reuse.replace('"one"', '" one & two "'),
+  );
+
+  if (!exact) throw new Error('missing exact reuse proof');
+  expect(() => run(exact, example, [' one &amp; two '])).not.toThrow();
+  expect(() => run(reused, example, ['one', 'one'])).toThrow(/did not pass exactly once/u);
+  expect(() => run(reused, header + "test('one',()=>{});", ['one'])).toThrow(/Empty test in reused suite/u);
+});
+
+test('explicit reuse is bound to unchanged suites and their linked staged runtime sources', () => {
+  const files = { [source]: 'export const value=1;', [suite]: example };
+  const declaration = { source, test: suite, case: 'one', criterion: 'Value remains one' };
+
+  const plan = (entry = declaration, staged = [source], current = files) =>
+    stagedTaskProof(snapshot(current, staged), true, JSON.stringify([entry]));
+
+  expect(() => plan({ ...declaration, source: 'packages/agent/src/foreign.ts' })).toThrow(/changed runtime source/u);
+  expect(() => plan({ ...declaration, test: 'packages/agent/tests/absent.test.ts' })).toThrow(
+    /unchanged tracked suite/u,
+  );
+  expect(() => plan(declaration, [source, suite])).toThrow(/unchanged tracked suite/u);
+  expect(() =>
+    plan(declaration, [source], { ...files, [suite]: "import {test} from 'bun:test';test('one',()=>{});" }),
+  ).toThrow(/unrelated/u);
+  expect(() => plan({ ...declaration, criterion: '' })).toThrow();
+  expect(() => stagedTaskProof(snapshot(files, [source]), true, JSON.stringify([declaration, declaration]))).toThrow(
+    /Duplicate reused proof declaration/u,
+  );
+
+  const extra = 'packages/agent/src/extra.ts';
+
+  const combined = {
+    ...files,
+    [extra]: 'export const extra=2;',
+    [suite]: header + "import {extra} from '../src/extra.js';test('one',()=>expect(value+extra).toBe(3));",
+  };
+
+  const trace = JSON.stringify([declaration, { ...declaration, source: extra }]);
+
+  expect(stagedTaskProof(snapshot(combined, [source, extra]), true, trace)?.tests).toEqual([suite]);
+});

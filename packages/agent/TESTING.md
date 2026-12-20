@@ -50,6 +50,15 @@ Runtime modules need linked, passing suites without skips. [Selection](tooling/t
 can reuse existing properties, models or schema rejection checks. Indirect I/O
 in pure code and unvalidated external input remain review blockers.
 
+An unchanged suite can supply runtime proof through `VIDA_TASK_REUSE`.
+Use a JSON array of records with `source` and `test` as repository-relative paths,
+`case` as the exact Bun JUnit case name, and `criterion` as the acceptance condition.
+The gate runs the entire named suite from the index. Each named case passes exactly
+once, and the report records the declaration, suite digest and staged delta digest. With explicit
+reuse, `quality:task` and pre-commit use the same executable proof. Keep the
+declaration in the command environment through commit. Independent review binds
+each named case to the changed behavior and its regression risk.
+
 New and touched suites fit the [size limits](tooling/task-proof.ts). `quality:test-size` lists the migration backlog. Each file
 owns a behavior or role and runs independently via `test:targeted`. Shared
 fixtures have no test registrations. Generated checks use [assertProperty](tests/helpers/assert-property.ts) for execution and replay evidence. Measure bytes, cases and elapsed time separately.

@@ -32,7 +32,7 @@ const xmlTitleEntities = new Map([
   ['&quot;', '"'],
 ]);
 
-function junitTitle(value: string): string {
+export function junitTitle(value: string): string {
   return value.replace(/&(?:amp|apos|gt|lt|quot);/gu, (entity) => xmlTitleEntities.get(entity) ?? entity);
 }
 
