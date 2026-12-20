@@ -7,6 +7,10 @@ import path from 'node:path';
 import { coordinationLedgerJson, type CoordinationLedger } from '../src/contracts/envelopes.ts';
 import { canonicalJson } from '../src/contracts/public-ingress.ts';
 import { HostStateStore } from '../src/host-state.ts';
+import {
+  assertNoPausedLocalContenders,
+  validatePausedLocalReleaseProvenance,
+} from '../src/orchestration/resume-paused-local-work.ts';
 
 const workspace_id = 'a'.repeat(64);
 
@@ -161,6 +165,74 @@ test('historical lookup binds the final closed head without changing the active 
       /another workspace/u,
     );
     expect(database.serialize()).toEqual(before);
+  }));
+
+test('archive release provenance validates independently from active contender eligibility', () =>
+  withArchiveDatabase((database) => {
+    const { store, key } = fixture(database);
+    const archived = store.readHistoricalCoordinationLedger(key);
+    const prior = historical.tickets[0]!;
+    const oldClaim = historical.claims[0]!;
+    const release = historical.operations[0]!;
+
+    expect(release.to_ledger_revision).toBeLessThan(archived.revision);
+
+    const provenance = validatePausedLocalReleaseProvenance(
+      [resource],
+      archived,
+      identity,
+      owner.thread_id,
+      'source-1',
+      owner.ticket_id,
+    );
+
+    expect(provenance).toEqual({ prior, oldClaim });
+    expect(() =>
+      validatePausedLocalReleaseProvenance(
+        [resource],
+        archived,
+        identity,
+        owner.thread_id,
+        'source-1',
+        'foreign-ticket',
+      ),
+    ).toThrow(/no exact owner-attributed released ticket is available/);
+    expect(() => assertNoPausedLocalContenders(emptyLedger, provenance.prior)).not.toThrow();
+
+    const contender = {
+      ...prior,
+      ticket_id: 'live-contender-ticket',
+      work_id: 'competing-work',
+      thread_id: 'live-contender-thread',
+      generation: emptyLedger.open_generation,
+      sequence: emptyLedger.next_sequence,
+      claim_ids: [],
+      blocked_resources: [resource],
+      status: 'queued' as const,
+    };
+
+    const active: CoordinationLedger = {
+      ...emptyLedger,
+      next_sequence: emptyLedger.next_sequence + 1,
+      tickets: [contender],
+    };
+
+    const activePayload = coordinationLedgerJson(active);
+
+    database
+      .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='ledger'")
+      .run(activePayload, digest(activePayload));
+
+    expect(archived.tickets.some((ticket) => ticket.ticket_id === contender.ticket_id)).toBe(false);
+    const current = store.readHostStateSnapshot(identity).ledger;
+
+    expect(current).toEqual(active);
+
+    if (!current) throw new Error('current contender Ledger missing');
+
+    expect(() => assertNoPausedLocalContenders(current, provenance.prior)).toThrow(
+      /overlapping earlier owner must be queued or reconciled/,
+    );
   }));
 
 test('historical lookup refuses altered bytes and an otherwise valid receipt for a different head', () =>

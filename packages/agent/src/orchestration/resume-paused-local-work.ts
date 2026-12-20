@@ -66,25 +66,24 @@ function assertReleaseHistory(ledger: CoordinationLedger, ticket: ReleasedTicket
   );
 }
 
-/** Select the same proven released owner before intent publication and lease reacquisition. */
-export function selectPausedLocalOwner(
-  work: WorkState,
+function resolvePausedLocalRelease(
+  allowedResources: readonly string[],
   ledger: CoordinationLedger,
   identity: WorkIdentity,
   nativeSessionHandle: string,
   sourceDigest: string,
+  ticketId?: string,
 ) {
-  const prior = [...ledger.tickets]
-    .reverse()
-    .find(
-      (ticket) =>
-        ticket.work_id === identity.work_id &&
-        ticket.repository_id === identity.repository_id &&
-        same(ticket.project_ids, identity.project_ids) &&
-        ticket.integrations_digest === identity.integrations_digest &&
-        ticket.thread_id === nativeSessionHandle &&
-        ticket.status === 'released',
-    );
+  const prior = ledger.tickets.findLast(
+    (ticket) =>
+      (ticketId === undefined || ticket.ticket_id === ticketId) &&
+      ticket.work_id === identity.work_id &&
+      ticket.repository_id === identity.repository_id &&
+      same(ticket.project_ids, identity.project_ids) &&
+      ticket.integrations_digest === identity.integrations_digest &&
+      ticket.thread_id === nativeSessionHandle &&
+      ticket.status === 'released',
+  );
 
   const release = ledger.operations.find(
     (operation) =>
@@ -99,7 +98,7 @@ export function selectPausedLocalOwner(
       release &&
       oldClaim &&
       prior.source_revision === sourceDigest &&
-      prior.exclusive_resources.every((resource) => work.binding.allowed_resources.includes(resource)) &&
+      prior.exclusive_resources.every((resource) => allowedResources.includes(resource)) &&
       prior.exclusive_resources.every(
         (resource) => resource.startsWith('file:') || resource === 'execution:' + identity.work_id,
       ),
@@ -109,16 +108,51 @@ export function selectPausedLocalOwner(
   assertOwnerRelease(prior, release);
   assertReleaseHistory(ledger, prior, release);
 
-  const contenders = ledger.tickets.filter(
+  return { prior, oldClaim };
+}
+
+export function validatePausedLocalReleaseProvenance(
+  allowedResources: readonly string[],
+  ledger: CoordinationLedger,
+  identity: WorkIdentity,
+  nativeSessionHandle: string,
+  sourceDigest: string,
+  ticketId: string,
+) {
+  requireResume(ticketId, 'exact released ticket is required');
+
+  return resolvePausedLocalRelease(allowedResources, ledger, identity, nativeSessionHandle, sourceDigest, ticketId);
+}
+
+export function assertNoPausedLocalContenders(activeLedger: CoordinationLedger, prior: ReleasedTicket): void {
+  const contenders = activeLedger.tickets.filter(
     (ticket) =>
-      ticket.ticket_id !== prior.ticket_id &&
       ['active', 'queued', 'ready_for_handoff', 'blocked'].includes(ticket.status) &&
       ticket.exclusive_resources.some((resource) => prior.exclusive_resources.includes(resource)),
   );
 
   requireResume(contenders.length === 0, 'overlapping earlier owner must be queued or reconciled');
+}
 
-  return { prior, oldClaim };
+/** Select the same proven released owner before intent publication and lease reacquisition. */
+export function selectPausedLocalOwner(
+  work: WorkState,
+  ledger: CoordinationLedger,
+  identity: WorkIdentity,
+  nativeSessionHandle: string,
+  sourceDigest: string,
+) {
+  const owner = resolvePausedLocalRelease(
+    work.binding.allowed_resources,
+    ledger,
+    identity,
+    nativeSessionHandle,
+    sourceDigest,
+  );
+
+  assertNoPausedLocalContenders(ledger, owner.prior);
+
+  return owner;
 }
 
 /** Reacquire exact source rights after a cooperative pause; never infer release from expiry. */
