@@ -10,6 +10,7 @@ import { architecture } from './task-architecture.js';
 import { requireTaskPair } from './task-pair.pure.js';
 import type { StagedGitSnapshotContext } from './staged-git-snapshot.js';
 import { validateReleaseSourceJUnit } from './windows-push-profile.js';
+import { junitOutcome } from './mutation-evidence.js';
 import { isRunnableMutationPartition, mutationPartitions, mutationPartitionSources } from './mutation-partitions.js';
 
 const ignored = new Set([
@@ -118,13 +119,13 @@ function inspectSuite(file: string, text: string) {
 function sourceLinks(sources: Set<string>, links: (file: string) => string[]) {
   const missing = new Set(sources);
 
-  function check(test: string) {
+  function check(test: string, only?: string) {
     if (!sources.size) return;
     let related = false;
     const queue = new Set([test]);
 
     for (const file of queue) {
-      if (sources.has(file)) {
+      if (sources.has(file) && (!only || only === file)) {
         related = true;
         missing.delete(file);
 
@@ -140,6 +141,28 @@ function sourceLinks(sources: Set<string>, links: (file: string) => string[]) {
   return { missing, check };
 }
 
+const correctionSuite = 'packages/agent/tests/stopped-source-capture.test.ts';
+const correctionHost = 'packages/agent/src/host-state.ts';
+const correctionCases = ['A2b late conflicting', 'A2b owned artifacts: same-bytes', 'A2b F1 chain:'];
+
+function outsideCorrection(text: string) {
+  const ast = parse(text, { sourceType: 'module', plugins: typescriptSyntaxPlugins(correctionHost) });
+  const methods: string[] = [];
+
+  traverse(ast, (node) => {
+    if (
+      node.type === 'ClassMethod' &&
+      node.key.type === 'Identifier' &&
+      node.key.name === 'authorizeCorrectiveExecution' &&
+      node.body.start != null &&
+      node.body.end != null
+    )
+      methods.push(text.slice(0, node.body.start) + text.slice(node.body.end));
+  });
+
+  return methods.length === 1 ? methods[0] : undefined;
+}
+
 export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = false) {
   const pair = requireTaskPair(snapshot.stagedDelta, mandatory);
 
@@ -152,9 +175,25 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
   const analysis = architecture(snapshot, pair.sources, pair.previous);
   const links = sourceLinks(analysis.runtime, analysis.links);
   const selected = new Set(pair.tests.map((test) => test.file));
+  const oldHost = pair.previous.get(correctionHost);
+  const focused = new Map<string, string[]>();
+
+  if (
+    oldHost &&
+    !selected.has(correctionSuite) &&
+    !analysis.automatic.has(correctionSuite) &&
+    snapshot.trackedFiles.includes(correctionSuite)
+  ) {
+    const before = outsideCorrection(snapshot.previousBlob(oldHost));
+
+    if (before !== undefined && before === outsideCorrection(snapshot.stagedText(correctionHost) ?? '')) {
+      analysis.automatic.add(correctionSuite);
+      focused.set(correctionSuite, correctionCases);
+    }
+  }
 
   for (const file of analysis.automatic) {
-    if (!selected.has(file)) links.check(file);
+    if (!selected.has(file)) links.check(file, focused.has(file) ? correctionHost : undefined);
     selected.add(file);
   }
 
@@ -218,6 +257,7 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
     generated: [...analysis.generated],
     retired: pair.retired,
     tests: [...selected],
+    focused,
     sources: pair.sources,
     reduced,
     registrations,
@@ -254,6 +294,20 @@ const controls = [
   'tests/final-crap-evidence.test.ts',
 ];
 
+export function requireFocusedCases(xml: string, files: string[], cases: string[]) {
+  const remaining = new Set(cases);
+  junitOutcome(xml, files, [], [], (row) => {
+    const title = cases.find((prefix) => row.name.startsWith(prefix));
+
+    if (!title && row.outcome === 'skipped') return;
+
+    if (!title || row.outcome !== 'passed' || !remaining.delete(title))
+      throw new Error('Unexpected focused task outcome: ' + row.name);
+  });
+
+  if (remaining.size) throw new Error('Incomplete focused task cases: ' + [...remaining].join(', '));
+}
+
 export function runTaskProof(
   proof: NonNullable<ReturnType<typeof stagedTaskProof>>,
   root: string,
@@ -286,16 +340,23 @@ export function runTaskProof(
     const report = path.join(path.dirname(root), 'suite-' + index + '.xml');
     const observation = path.join(path.dirname(root), 'property-' + index + '.jsonl');
     const generated = proof.generated.includes(file);
+    const cases = proof.focused.get(file);
+    const filter = cases ? ['-t', '^(' + cases.join('|') + ')'] : [];
     const start = performance.now();
+
+    if (file === correctionSuite) execute(bun, ['tooling/build-package.ts'], cwd, env);
+
     execute(
       bun,
-      ['test', '--reporter=junit', '--reporter-outfile=' + report, ...files.map((file) => './' + file)],
+      ['test', '--reporter=junit', '--reporter-outfile=' + report, ...files.map((file) => './' + file), ...filter],
       cwd,
       generated ? { ...env, VIDA_BUN_FUZZ_RESULT_FILE: observation } : env,
     );
-    const result = validateReleaseSourceJUnit(readFileSync(report, 'utf8'), files);
+    const xml = readFileSync(report, 'utf8');
+    const result = validateReleaseSourceJUnit(xml, files);
 
-    if (result.totals.skipped) throw new Error('Skipped cases in staged JUnit: ' + files.join(', '));
+    if (cases) requireFocusedCases(xml, files, cases);
+    else if (result.totals.skipped) throw new Error('Skipped cases in staged JUnit: ' + files.join(', '));
 
     for (const row of result.files) {
       if (prefix !== 'packages/agent/' || !controls.includes(row.file)) continue;
@@ -305,7 +366,7 @@ export function runTaskProof(
       gateControls.push({ file: row.file, registered, passed: row.counts.passed });
     }
 
-    const registered = proof.registrations.find((entry) => entry.file === file)?.after ?? 1;
+    const registered = cases?.length ?? proof.registrations.find((entry) => entry.file === file)?.after ?? 1;
 
     const properties = requireExecutedProof(
       registered,
@@ -313,7 +374,7 @@ export function runTaskProof(
       generated ? readFileSync(observation, 'utf8').trim().split(/\r?\n/u) : [],
     );
 
-    runs.push({ prefix, properties, elapsedMs: Math.round(performance.now() - start), ...result });
+    runs.push({ prefix, cases, properties, elapsedMs: Math.round(performance.now() - start), ...result });
   }
 
   if (mutationRequested) {

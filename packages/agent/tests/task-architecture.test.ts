@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { stagedTaskProof, runTaskProof, requireExecutedProof } from '../tooling/task-proof.js';
+import { stagedTaskProof, runTaskProof, requireExecutedProof, requireFocusedCases } from '../tooling/task-proof.js';
 import type { StagedGitSnapshotContext } from '../tooling/staged-git-snapshot.js';
 
 const source = 'packages/agent/src/value.ts';
@@ -22,6 +22,45 @@ function snapshot(files: Record<string, string>, changed: string[]): StagedGitSn
     stagedDelta: changed.map((file, index) => ':000000 100644 000 ' + (index + 1) + ' A\0' + file + '\0').join(''),
   };
 }
+
+test('Bun filtering can skip only cases outside the selected scope', () => {
+  const counts = 'tests="2" assertions="1" failures="0" skipped="1" errors="0"';
+
+  const xml = `<testsuites name="bun test" ${counts}><testsuite name="a.ts" file="a.ts" ${counts}>
+    <testcase file="a.ts" name="chosen" assertions="1"/>
+    <testcase file="a.ts" name="other" assertions="0"><skipped/></testcase></testsuite></testsuites>`;
+
+  const verify = (names: string[]) => requireFocusedCases(xml, ['a.ts'], names);
+
+  expect(() => verify(['chosen'])).not.toThrow();
+  expect(() => verify(['chosen', 'other'])).toThrow(/Unexpected focused/u);
+  expect(() => verify(['chosen', 'missing'])).toThrow(/Incomplete focused/u);
+});
+
+test('existing correction scenarios cannot discharge unrelated Host changes', () => {
+  const host = 'packages/agent/src/host-state.ts';
+  const capture = 'packages/agent/tests/stopped-source-capture.test.ts';
+  const before = 'export class HostStateStore { authorizeCorrectiveExecution(){return 1;} }';
+
+  const plan = (extra: string) =>
+    stagedTaskProof(
+      {
+        ...snapshot(
+          {
+            [host]: before.replace('return 1', 'return 2') + extra,
+            [capture]: "import {HostStateStore} from '../src/host-state.ts';",
+          },
+          [],
+        ),
+        previousBlob: () => before,
+        stagedDelta: ':100644 100644 abc def M\0' + host + '\0',
+      },
+      true,
+    );
+
+  expect(plan('')?.focused.get(capture)).toContain('A2b late conflicting');
+  expect(() => plan('export const unrelated=1;')).toThrow(/matching test architecture/u);
+});
 
 test('erased declarations need strict compilation while runtime changes require evidence', () => {
   const plan = (text: string) => stagedTaskProof(snapshot({ [source]: text }, [source]), true);

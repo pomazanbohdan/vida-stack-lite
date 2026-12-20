@@ -17715,17 +17715,13 @@ export class HostStateStore {
         allowWriterCorrection: writerCapture !== null,
       });
 
-      // Middle-state validation passed; only now may artifacts be written,
-      // so a denied authorization leaves generation files absent or unchanged.
-      // The projected transition below increments the correction count, and
-      // the corrective writer-grant guard reads the authorization artifact
-      // from disk on that count change, so the generation set must be
-      // persisted before that validation runs. A persistence denial
-      // (conflicting bytes appearing after the describe checks) restores this
-      // invocation's own files, preserving foreign bytes. Once all three
-      // projected artifacts are persisted, a later DB/journal failure retains
-      // them byte-identical as the proposed-retry basis (exact-retry reuse),
-      // with no DB refs recorded.
+      const next = this.projectLifecycleTransition(
+          middle,
+          writerCapture ? middle.lifecycle.phase : 'EXECUTE',
+          'Issue only the Host-authorized corrective configured stages; preserve original terminal evidence.',
+        ),
+        nextLedger = { ...middleLedger, revision: middleLedger.revision + 1 };
+
       try {
         persist(authorityFile);
         persist(recoveryFile);
@@ -17736,13 +17732,6 @@ export class HostStateStore {
         restoreWrittenArtifacts(error);
         throw error;
       }
-
-      const next = this.projectLifecycleTransition(
-          middle,
-          writerCapture ? middle.lifecycle.phase : 'EXECUTE',
-          'Issue only the Host-authorized corrective configured stages; preserve original terminal evidence.',
-        ),
-        nextLedger = { ...middleLedger, revision: middleLedger.revision + 1 };
 
       try {
         this.#validateProgress(
