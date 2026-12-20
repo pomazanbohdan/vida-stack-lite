@@ -1,7 +1,10 @@
 {
   "$schema": "https://oxc.rs/schema/oxlint.json",
   "plugins": ["eslint", "import", "oxc", "typescript", "vitest"],
-  "jsPlugins": [{ "name": "anti-slop", "specifier": "@aranlucas/oxlint-plugin-anti-slop" }],
+  "jsPlugins": [
+    { "name": "anti-slop", "specifier": "@aranlucas/oxlint-plugin-anti-slop" },
+    { "name": "repo", "specifier": "./tooling/lint-plugins/no-comments.ts" }
+  ],
   "env": { "node": true, "es2024": true },
   "globals": { "Bun": "readonly" },
   "options": { "reportUnusedDisableDirectives": "error" },
