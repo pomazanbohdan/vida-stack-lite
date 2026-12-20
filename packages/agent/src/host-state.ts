@@ -8049,6 +8049,72 @@ export class HostStateStore {
     }).immediate();
   }
 
+  assertSessionProducerPreparedStart(
+    ledger: MastraSessionLedger,
+    handle: SessionProducerHandle,
+    next: MastraSessionLedgerState,
+  ): void {
+    this.assertSessionProducerWriteAllowed(handle);
+    const entry = this.#sessionProducers.get(handle);
+
+    requireState(
+      this.#database.inTransaction && entry?.ledger === ledger && entry.input.phase === 'start',
+      'Mastra preparation requires the protected engine start',
+    );
+
+    const { config, journal, host, identity, continuation, initialContinuation } = this.#assertSessionProducerContext(
+      ledger,
+      entry.input,
+      entry.input.expectedJournal,
+    );
+
+    requireState(
+      host.work !== null &&
+        !initialContinuation &&
+        !continuation &&
+        this.#isPreparedSessionJournal(journal, host.work) &&
+        next.work_id === identity.work_id &&
+        next.attempt === entry.input.context.attempt &&
+        next.run_id === entry.input.runId,
+      'prepared session producer journal differs',
+    );
+
+    const engine = this.#readSessionProducerEngineSnapshot(
+      { ...entry.input, config },
+      journal,
+      identity,
+      continuation,
+      initialContinuation,
+      host,
+    );
+
+    requireState(
+      engine?.status === 'suspended' &&
+        engine.step_id === next.step_id &&
+        engine.observations.length === 0 &&
+        sameJson(
+          engine.requests,
+          next.items.map((item) => item.request),
+        ),
+      'prepared session producer requires the persisted first engine wave',
+    );
+  }
+
+  #isPreparedSessionJournal(journal: { readonly state: MastraSessionLedgerState } | null, work: WorkState): boolean {
+    return (
+      journal?.state.pre_engine_preparation === true &&
+      journal.state.run_id === work.execution.run_id &&
+      journal.state.source_scope?.schema === 'ScopedSourceSnapshot/v1' &&
+      journal.state.source_scope.digest === work.binding.work_source_revision &&
+      work.lifecycle.phase === 'INTAKE' &&
+      work.lifecycle.seal === null &&
+      work.lifecycle.assurance.correction_count === 0 &&
+      work.execution.status === 'active' &&
+      work.execution.assignment_attempts.length === 0 &&
+      work.lease !== null
+    );
+  }
+
   #assertSessionProducerContext(
     ledger: MastraSessionLedger,
     input: SessionProducerInput,
@@ -8457,19 +8523,36 @@ export class HostStateStore {
             );
         }
 
-        if (input.phase === 'start') {
-          if (
-            !(
+        if (journal?.state.pre_engine_preparation) {
+          requireState(
+            input.phase !== 'resume' &&
               !initialContinuation &&
+              !continuation &&
               !engine &&
-              (!journal ||
-                (journal.state.corrective_execution &&
-                  journal.state.step_id === null &&
-                  journal.state.items.length === 0 &&
-                  journal.state.completed.length === 0))
-            )
-          )
-            throw new HostStateError('session producer run already exists');
+              host.work !== null &&
+              this.#isPreparedSessionJournal(journal, host.work),
+            'prepared session producer journal differs',
+          );
+          assertUnpreparedSessionEngineAbsent({
+            repositoryRoot: input.repositoryRoot,
+            config,
+            hostDatabase: this.#database,
+            workspaceId: this.#workspaceId,
+            work: host.work,
+            attempt: input.context.attempt,
+          });
+        }
+
+        const mayStartWithoutEngine =
+          !journal ||
+          journal.state.pre_engine_preparation === true ||
+          (Boolean(journal.state.corrective_execution) &&
+            journal.state.step_id === null &&
+            journal.state.items.length === 0 &&
+            journal.state.completed.length === 0);
+
+        if (input.phase === 'start') {
+          requireState(!initialContinuation && !engine && mayStartWithoutEngine, 'session producer run already exists');
         } else if (input.phase === 'resume') {
           requireState(
             engine?.status === 'suspended' &&
@@ -8496,12 +8579,9 @@ export class HostStateStore {
 
           if (
             !(!engine
-              ? !journal ||
-                (journal.state.corrective_execution &&
-                  journal.state.step_id === null &&
-                  journal.state.items.length === 0 &&
-                  journal.state.completed.length === 0)
+              ? mayStartWithoutEngine
               : journal &&
+                !journal.state.pre_engine_preparation &&
                 engine.run_id === journal.state.run_id &&
                 engine.step_id === journal.state.step_id &&
                 sameJson(
@@ -8629,6 +8709,11 @@ export class HostStateStore {
         );
 
         if (!engine) {
+          const settledPreparedJournal =
+            journal?.state.pre_engine_preparation === true &&
+            host.work !== null &&
+            this.#isPreparedSessionJournal(journal, host.work);
+
           if (
             !(
               entry.input.phase === 'initialize' &&
@@ -8637,7 +8722,8 @@ export class HostStateStore {
                 (journal.state.corrective_execution &&
                   journal.state.step_id === null &&
                   journal.state.completed.length === 0 &&
-                  journal.state.items.length === 0))
+                  journal.state.items.length === 0) ||
+                settledPreparedJournal)
             )
           )
             throw new HostStateError('producer engine absence differs from journal');
@@ -8645,6 +8731,7 @@ export class HostStateStore {
           if (
             !(
               journal &&
+              !journal.state.pre_engine_preparation &&
               engine.run_id === journal.state.run_id &&
               engine.step_id === journal.state.step_id &&
               sameJson(

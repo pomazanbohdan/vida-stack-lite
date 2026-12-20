@@ -1357,20 +1357,27 @@ export class MastraSessionLedger {
     attempt: number,
     expected: StateVersion,
     update: (state: MastraSessionLedgerState) => MastraSessionLedgerState,
+    preparedStart?: SessionProducerHandle,
   ): MastraSessionLedgerSnapshot {
     requireState(!this.#database.inTransaction, 'nested Mastra ledger transaction is forbidden');
 
     return this.#database
       .transaction(() => {
-        this.#assertJournalWritesAllowed();
+        if (!preparedStart) this.#assertJournalWritesAllowed();
         this.#assertWorkingGeneration();
         const current = this.#read(workId, attempt);
         requireState(
           current?.version.revision === expected.revision && current.version.digest === expected.digest,
           'Mastra session ledger compare-and-swap conflict',
         );
-        requireState(!current.state.pre_engine_preparation, 'Mastra preparation has no engine wave');
+        requireState(
+          Boolean(current.state.pre_engine_preparation) === Boolean(preparedStart),
+          'Mastra preparation has no engine wave',
+        );
         const state = update(current.state);
+
+        if (preparedStart) this.hostState.assertSessionProducerPreparedStart(this, preparedStart, state);
+
         this.#assertFreshConfig();
         const digest = canonicalJsonDigest(state);
 
@@ -1944,7 +1951,40 @@ export class MastraSessionLedger {
       'Mastra session snapshot has invalid suspended requests',
     );
     const current = this.#read(workId, attempt);
-    requireState(!current?.state.pre_engine_preparation, 'Mastra preparation requires the protected engine start');
+
+    if (current?.state.pre_engine_preparation) {
+      requireState(this.#producerSync !== undefined, 'Mastra preparation requires the protected engine start');
+      const preparedSource = current.state.source_scope;
+
+      requireState(preparedSource !== null && preparedSource !== undefined, 'Mastra preparation source scope missing');
+      requireState(
+        stepId !== null && workflowStatus === 'suspended',
+        'Mastra preparation must reach its first suspended wave',
+      );
+      requireState(current.state.run_id === runId, 'Mastra session run id differs from ledger');
+      requireState(
+        sourceScope !== null && sourceScope.digest === preparedSource.digest,
+        'Mastra session scoped source changed; affected evidence must be revalidated',
+      );
+      requireState(
+        requests.every((request) =>
+          sameJson(request.corrective_execution ?? null, current.state.corrective_execution ?? null),
+        ),
+        'Mastra corrective request authority differs',
+      );
+
+      return this.#change(
+        workId,
+        attempt,
+        current.version,
+        ({ pre_engine_preparation: _prepared, ...state }) => ({
+          ...state,
+          step_id: stepId,
+          items: requests.map((request) => ({ request, issue_id: null, observation: null })),
+        }),
+        this.#producerSync,
+      );
+    }
 
     if (!current) {
       requireState(stepId !== null, 'Mastra session cannot start with a terminal snapshot');
