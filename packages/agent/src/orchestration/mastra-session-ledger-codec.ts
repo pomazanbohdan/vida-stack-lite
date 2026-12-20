@@ -32,7 +32,12 @@ const stateRequiredKeys = [
   'completed',
 ] as const;
 
-const stateOptionalKeys = ['corrective_execution', 'source_scope', 'research_wave_exposure'] as const;
+const stateOptionalKeys = [
+  'corrective_execution',
+  'source_scope',
+  'research_wave_exposure',
+  'pre_engine_preparation',
+] as const;
 
 export function parseMastraLedgerItem(value: unknown): MastraLedgerItem {
   assertCanonicalJsonValue(value, '$.mastra_ledger_item');
@@ -62,6 +67,20 @@ function parseStateFields(value: Record<string, unknown>): MastraSessionLedgerSt
 
   if (Object.hasOwn(value, 'research_wave_exposure'))
     Object.assign(result, { research_wave_exposure: parseExposure(value.research_wave_exposure) });
+
+  if (Object.hasOwn(value, 'pre_engine_preparation')) {
+    if (
+      value.pre_engine_preparation !== true ||
+      result.step_id !== null ||
+      result.items.length !== 0 ||
+      result.completed.length !== 0 ||
+      result.corrective_execution !== undefined ||
+      result.research_wave_exposure !== undefined
+    )
+      throw new Error('Mastra pre-engine preparation journal is invalid');
+
+    Object.assign(result, { pre_engine_preparation: true });
+  }
 
   return result;
 }

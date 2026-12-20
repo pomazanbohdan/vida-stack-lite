@@ -3,10 +3,11 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import { canonicalJson, canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../src/config/runtime-config.ts';
 import { openHostStateDatabase, HostStateStore } from '../src/host-state.ts';
 import { MastraSessionLedger } from '../src/orchestration/persistent-session-handoff.ts';
+import { parseMastraSessionLedgerState } from '../src/orchestration/mastra-session-ledger-codec.ts';
 import {
   parseSessionBridgeRequest,
   type SessionBridgeObservation,
@@ -52,6 +53,8 @@ function fixture() {
 
   return {
     root,
+    db,
+    workspace,
     ledger,
     request,
     close() {
@@ -64,6 +67,64 @@ function fixture() {
     },
   };
 }
+
+test('pre-engine preparation stays blocked until a protected first wave replaces it', () => {
+  const f = fixture();
+
+  try {
+    const prepared = {
+      schema: 'MastraSessionLedger/v1',
+      workspace_id: f.workspace,
+      work_id: 'test',
+      attempt: 1,
+      run_id: 'run-test',
+      pre_engine_preparation: true,
+      step_id: null,
+      items: [],
+      completed: [],
+    };
+
+    for (const invalid of [
+      { pre_engine_preparation: false },
+      { step_id: 'wave0' },
+      { items: [{ request: f.request('1'), issue_id: null, observation: null }] },
+      { completed: [{ step_id: 'wave0', items: [] }] },
+      { corrective_execution: null },
+      { research_wave_exposure: 'possible' },
+    ])
+      expect(() => parseMastraSessionLedgerState({ ...prepared, ...invalid })).toThrow(/preparation journal/u);
+
+    const state = parseMastraSessionLedgerState(prepared);
+    const version = { revision: 1, digest: canonicalJsonDigest(state) };
+    f.db
+      .query(
+        'INSERT INTO agent_host_mastra_session_ledger (workspace_id,work_id,attempt,revision,payload,digest) VALUES (?,?,?,?,?,?)',
+      )
+      .run(f.workspace, 'test', 1, version.revision, canonicalJson(state), version.digest);
+
+    const snapshot = { state, version, resume_status: 'blocked' } as const;
+    expect(f.ledger.resume('test', 1)).toEqual(snapshot);
+    expect(() => f.ledger.issueWave('test', 1, version)).toThrow(/no engine wave/u);
+    expect(() =>
+      f.ledger.report('test', 1, version, {
+        schema: 'VidaSessionObservation/v1',
+        action_id: f.request('1').action_id,
+        issue_id: 'fixture-issue',
+        agent_id: 'fixture-native-agent',
+        tool_call_ref: 'fixture-call',
+        status: 'reported_complete',
+        summary: 'Fixture result',
+        output_digest: canonicalJsonDigest('Fixture result'),
+        evidence_refs: [],
+      }),
+    ).toThrow(/no engine wave/u);
+    expect(() => f.ledger.sync('test', 1, 'run-test', null, [], null, 'success')).toThrow(/protected engine start/u);
+    expect(() => f.ledger.sync('test', 1, 'run-test', 'wave0', [f.request('1')])).toThrow(/protected engine start/u);
+    expect(f.ledger.resume('test', 1)).toEqual(snapshot);
+  } finally {
+    f.close();
+  }
+});
 
 test('exact reported observation retry survives lost ACK and wave advancement, while conflicting payload remains denied', () => {
   const f = fixture();

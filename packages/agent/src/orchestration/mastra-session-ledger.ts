@@ -799,6 +799,7 @@ export interface MastraSessionLedgerState {
   readonly work_id: string;
   readonly attempt: number;
   readonly run_id: string;
+  readonly pre_engine_preparation?: true;
   readonly corrective_execution?: CorrectiveExecution | null;
   readonly source_scope?: ScopedSourceSnapshot | null;
   /** Current research wave: local preparation is resumable until exposure may have occurred. */
@@ -1368,6 +1369,7 @@ export class MastraSessionLedger {
           current?.version.revision === expected.revision && current.version.digest === expected.digest,
           'Mastra session ledger compare-and-swap conflict',
         );
+        requireState(!current.state.pre_engine_preparation, 'Mastra preparation has no engine wave');
         const state = update(current.state);
         this.#assertFreshConfig();
         const digest = canonicalJsonDigest(state);
@@ -1942,6 +1944,7 @@ export class MastraSessionLedger {
       'Mastra session snapshot has invalid suspended requests',
     );
     const current = this.#read(workId, attempt);
+    requireState(!current?.state.pre_engine_preparation, 'Mastra preparation requires the protected engine start');
 
     if (!current) {
       requireState(stepId !== null, 'Mastra session cannot start with a terminal snapshot');
