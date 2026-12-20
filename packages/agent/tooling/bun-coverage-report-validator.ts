@@ -5,6 +5,7 @@ import {
   parseHistoricalReference,
 } from './published-baseline-reference.js';
 import coverageApi from 'istanbul-lib-coverage';
+import type { QualityExecutionImage } from './quality-execution-image.ts';
 import z from 'zod';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.js';
 import { validateIstanbulFileCoverage as validateFileCoverage } from './coverage-counters.js';
@@ -41,6 +42,7 @@ import {
   canonicalTestSelection,
   capturedModuleAbsolutePath,
   capturedModuleInputs,
+  checkedImageProjection,
   coverageInputs,
   instrumentSource,
   isExternalModulePath,
@@ -1444,6 +1446,7 @@ function validateCoverageReportInternal(
   finalProjections: undefined,
   historicalRuntimeExecutablePath: undefined,
   focusedSelection: FocusedDiagnosticSelection,
+  image?: QualityExecutionImage,
 ): Promise<CoverageResult>;
 function validateCoverageReportInternal(
   reportPath: string,
@@ -1465,6 +1468,7 @@ async function validateCoverageReportInternal(
   finalProjections?: FinalProjections,
   historicalRuntimeExecutablePath?: string,
   focusedSelection?: FocusedDiagnosticSelection,
+  image?: QualityExecutionImage,
 ) {
   const selectionMode = checkedSelectionMode(options);
 
@@ -1489,13 +1493,23 @@ async function validateCoverageReportInternal(
     throw new Error('Focused diagnostic reports require the focused coverage validator.');
   const inputProjections = finalProjections ? await qualityInputProjections(root, finalProjections) : undefined;
 
+  const imageInputs = image
+    ? await (await import('./quality-execution-image.ts')).readQualityExecutionImageInputs(image)
+    : undefined;
+
+  if (imageInputs) {
+    if (root !== image?.packageRoot || !focusedSelection) throw new Error('Invalid focused coverage image root.');
+    checkedImageProjection(imageInputs, [], focusedSelection);
+  }
+
   const current =
+    imageInputs ??
     inputProjections?.coverage ??
     (historicalRuntimeExecutablePath
       ? await historicalSnapshotInputs(root, run.report, run.manifest)
       : await captureRunInputs(root, run.report, run.manifest, focusedSelection ?? selectionMode));
 
-  if (inputProjections) {
+  if (inputProjections || imageInputs) {
     verifyInputBindings(run.report, run.manifest, current);
     verifySnapshotFiles(root, run.report, run.manifest, current);
   } else if (historicalRuntimeExecutablePath) {
@@ -1620,6 +1634,7 @@ export async function validateFocusedCoverageCounters(
   reportPath: string,
   root: string,
   selection: FocusedDiagnosticSelection,
+  image?: QualityExecutionImage,
 ) {
   const validated = await validateCoverageReportInternal(
     reportPath,
@@ -1628,6 +1643,7 @@ export async function validateFocusedCoverageCounters(
     undefined,
     undefined,
     selection,
+    image,
   );
 
   return { ...validated, numeric_coverage_admission: false as const };

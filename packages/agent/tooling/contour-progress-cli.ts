@@ -18,7 +18,10 @@ import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { canonicalJson, structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { completeOwnedCleanup } from './owned-cleanup-completion.ts';
 import { readBoundedMutationArtifact, mutationArtifactByteLimit } from './mutation-artifact-reader.ts';
-import { mutationPartitions } from './mutation-partitions.ts';
+import { mutationPartitions, mutationPartitionSources, type MutationPartition } from './mutation-partitions.ts';
+import { validateFocusedCoverageCounters } from './bun-coverage-report-validator.ts';
+import { functionInventory } from './function-inventory.ts';
+import type { QualityExecutionImage } from './quality-execution-image.ts';
 import { readNativeMutationPartitionProof } from './native-mutation-proof-reader.ts';
 import { isMutationInputDescriptorSchema } from './mutation-command-runner.ts';
 import { readFileDescriptorBoundedSync } from '@openclaw/fs-safe/advanced';
@@ -197,7 +200,7 @@ function coverageRun(file: string, report: CanonicalJsonValue) {
   )
     throw new Error('Coverage operation outcome differs from its diagnostic.');
 
-  return { file: outcomeFile, value: outcome };
+  return { file: outcomeFile, value: outcome, runId: report.run_id };
 }
 
 /** Retain only function measurements from already parsed local reports. */
@@ -464,7 +467,30 @@ async function readCampaignNative(file: string, packageRoot: string) {
   });
 }
 
-export async function campaignEvidence(attempts: ReturnType<typeof contourAttempts>, packageRoot: string) {
+async function verifyCampaignMetrics(
+  root: string,
+  validated: Awaited<ReturnType<typeof validateFocusedCoverageCounters>>,
+  digest: string,
+) {
+  if (validated.report_sha256 !== digest) throw new Error('Campaign coverage bytes changed during validation.');
+  const { focusedCoverageDiagnosticReport } = await import('./run-bun-coverage.ts');
+  const { inputs, report, coverage, canonical_source_maps: sourceMaps } = validated;
+
+  const functions = new Map(
+    inputs.sources.map(({ path: file }) => [file, functionInventory(inputs.input_bytes[file]!.toString('utf8'), file)]),
+  );
+
+  const projected = focusedCoverageDiagnosticReport({ root, inputs, report, coverage, sourceMaps, functions });
+
+  if (canonicalJson(structuredJsonValue(projected.metrics)) !== canonicalJson(structuredJsonValue(report.metrics)))
+    throw new Error('Campaign metrics differ from validated shard counters and Source.');
+}
+
+export async function campaignEvidence(
+  attempts: ReturnType<typeof contourAttempts>,
+  packageRoot: string,
+  retainedImage: (partition: MutationPartition) => Promise<QualityExecutionImage>,
+) {
   const measured = new Map<string, ReturnType<typeof measurementRows>>();
 
   for (const row of attempts) {
@@ -478,6 +504,37 @@ export async function campaignEvidence(attempts: ReturnType<typeof contourAttemp
     const outcome = coverageRun(row.artifact, value);
 
     if (contourRecord(outcome.value).status !== 'PASS') throw new Error('Campaign coverage outcome is not PASS.');
+    const partition = mutationPartitions().find((entry) => entry.name === row.contour);
+
+    if (!partition?.tests) throw new Error('Unregistered campaign coverage selection.');
+    const root = path.resolve(path.dirname(row.artifact), '../../..');
+
+    const expected = path.join(
+      root,
+      'coverage',
+      'bun-unified',
+      'diagnostics',
+      outcome.runId + '.focused-coverage.json',
+    );
+
+    if (path.resolve(row.artifact) !== expected) throw new Error('Campaign coverage path is not canonical.');
+    const image = root === packageRoot ? undefined : await retainedImage(partition);
+
+    if (image && root !== image.packageRoot) throw new Error('Campaign coverage path differs from retained image.');
+
+    const validated = await validateFocusedCoverageCounters(
+      expected,
+      root,
+      {
+        mode: 'focused-diagnostic',
+        contour: partition.name,
+        sources: mutationPartitionSources(partition),
+        tests: partition.tests,
+      },
+      image,
+    );
+
+    await verifyCampaignMetrics(root, validated, sha256);
     measured.set(sha256, measurementRows(value, 'coverage'));
   }
 

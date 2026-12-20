@@ -1,5 +1,5 @@
 import { expectRejection } from './helpers/expect-rejection.ts';
-import { expect, test } from 'bun:test';
+import { test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -60,7 +60,7 @@ test('only a matching retained coverage run can remove a contour from the work q
     const select = () =>
       campaignSelection(snapshot, receipt.commit, { mode: 'unclosed', coverageOnly: true, plan: true });
 
-    expect((await select()).some((row) => row.name === contour)).toBe(false);
+    await expectRejection(select(), /not canonical/u);
     writeFileSync(outcome, JSON.stringify({ ...operation, status: 'UNKNOWN' }));
     await expectRejection(select(), /outcome/u);
     writeFileSync(outcome, JSON.stringify(operation));

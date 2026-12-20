@@ -49,7 +49,6 @@ const bootstrapPaths = [
 
 const executionScope = { kind: 'synthetic-validator-fixture' };
 export const syntheticFixtureTestPath = 'tests/fixture.test.ts';
-const activeArgv = ['bun', 'test', syntheticFixtureTestPath];
 
 export type SyntheticFixture = {
   readonly root: string;
@@ -77,7 +76,12 @@ function clone<T>(value: T): T {
 }
 
 export async function createSyntheticCoverageFixture(
-  options: { legacyManifest?: boolean; versionedShards?: boolean; focused?: boolean } = {},
+  options: {
+    legacyManifest?: boolean;
+    versionedShards?: boolean;
+    focused?: boolean;
+    contour?: { name: string; source: string; test: string };
+  } = {},
 ): Promise<SyntheticFixture> {
   const root = mkdtempSync(path.join(os.tmpdir(), 'untrusted-coverage-validator-'));
   let succeeded = false;
@@ -93,8 +97,12 @@ export async function createSyntheticCoverageFixture(
       ? 'export function fixture(): boolean { return true; }\n'
       : 'export const fixture = true;\n';
 
-    for (const source of sourcePaths) write(root, source, fixtureSource);
-    write(root, syntheticFixtureTestPath, "import { test } from 'bun:test'; test('inert fixture', () => {});\n");
+    const sources = options.contour ? [options.contour.source] : sourcePaths;
+    const suite = options.contour?.test ?? syntheticFixtureTestPath;
+    const activeArgv = ['bun', 'test', suite];
+
+    for (const source of new Set([...sourcePaths, ...sources])) write(root, source, fixtureSource);
+    write(root, suite, "import { test } from 'bun:test'; test('inert fixture', () => {});\n");
 
     if (options.versionedShards)
       write(
@@ -104,7 +112,7 @@ export async function createSyntheticCoverageFixture(
       );
 
     for (const file of coverageToolInputs) {
-      if (file === '.bun-version' || file === 'package.json' || sourcePaths.includes(file)) continue;
+      if (file === '.bun-version' || file === 'package.json' || sources.includes(file)) continue;
       write(
         root,
         file,
@@ -124,11 +132,9 @@ export async function createSyntheticCoverageFixture(
       options.focused
         ? {
             mode: 'focused-diagnostic',
-            contour: 'synthetic-validator-contour',
-            sources: sourcePaths,
-            tests: options.versionedShards
-              ? [syntheticFixtureTestPath, 'tests/fixture-extra.spec.ts']
-              : [syntheticFixtureTestPath],
+            contour: options.contour?.name ?? 'synthetic-validator-contour',
+            sources,
+            tests: options.versionedShards ? [suite, 'tests/fixture-extra.spec.ts'] : [suite],
           }
         : 'current',
     );
@@ -269,7 +275,7 @@ export async function createSyntheticCoverageFixture(
                 ...bootstrapPaths,
                 'tooling/coverage-shard-evidence.ts',
                 'tooling/coverage-counters.ts',
-                inputs.sources[index === 0 ? 0 : sourcePaths.length - 1]!.path,
+                inputs.sources[index === 0 ? 0 : sources.length - 1]!.path,
               ]),
             ].map((file) => {
               const digest = boundByPath.get(file);
@@ -280,8 +286,8 @@ export async function createSyntheticCoverageFixture(
             });
 
             const sparseCoverage = {
-              [Object.keys(sourceMaps)[index === 0 ? 0 : sourcePaths.length - 1]!]: clone(
-                Object.values(sourceMaps)[index === 0 ? 0 : sourcePaths.length - 1]!,
+              [Object.keys(sourceMaps)[index === 0 ? 0 : sources.length - 1]!]: clone(
+                Object.values(sourceMaps)[index === 0 ? 0 : sources.length - 1]!,
               ),
             };
 

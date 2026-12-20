@@ -329,7 +329,14 @@ export async function campaignSelection(
 
   const attempts: typeof snapshot.attempts = [];
   const selected = selectContourCampaign(snapshot, options.mode, commit, phase, (proof) => attempts.push(...proof));
-  await campaignEvidence(attempts, packageRoot);
+  await campaignEvidence(attempts, packageRoot, async (partition) => {
+    const image = await campaignImage(campaignPartition(partition), undefined, true);
+
+    if (image.source_repository !== repositoryRoot || image.source_commit !== commit)
+      throw new Error('Retained coverage image differs from the campaign Source commit.');
+
+    return image;
+  });
 
   return selected;
 }
@@ -345,13 +352,10 @@ function writeRecord(directory: string, file: string, record: unknown): void {
 
 async function campaignImage(
   partition: MutationPartition,
-  prepareSdkInputs: (input: {
-    root: string;
-    tests: readonly string[];
-    selectedInputs: ReadonlyMap<string, Buffer>;
-  }) => Promise<void>,
+  prepareSdkInputs: Parameters<typeof prepareQualityExecutionImage>[0]['prepareSdkInputs'],
+  reuseOnly = false,
 ): Promise<QualityExecutionImage> {
-  return prepareQualityExecutionImage({
+  const request: Parameters<typeof prepareQualityExecutionImage>[0] = {
     sourcePackageRoot: packageRoot,
     storeRoot: path.join(path.dirname(repositoryRoot), '.vida-quality-inputs'),
     selection: {
@@ -366,8 +370,12 @@ async function campaignImage(
       'tooling/contour-stage.ts',
       'tooling/quality-execution-image.ts',
     ],
-    prepareSdkInputs,
-  });
+    reuseOnly,
+  };
+
+  if (prepareSdkInputs) request.prepareSdkInputs = prepareSdkInputs;
+
+  return prepareQualityExecutionImage(request);
 }
 
 function campaignNativeReport(stdout: string): string {

@@ -2161,7 +2161,7 @@ export async function qualityInputs(
   );
 }
 
-function checkedImageProjection(
+export function checkedImageProjection(
   inputs: CoverageInputs,
   tools: readonly string[],
   selection: QualityInputSelectionMode,

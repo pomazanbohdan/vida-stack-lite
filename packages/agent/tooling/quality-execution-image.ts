@@ -764,6 +764,7 @@ async function reuseExistingImage(
 }
 
 export async function prepareQualityExecutionImage(args: {
+  reuseOnly?: boolean;
   sourcePackageRoot: string;
   storeRoot: string;
   selection: FocusedDiagnosticSelection;
@@ -885,6 +886,8 @@ export async function prepareQualityExecutionImage(args: {
   const reused = await reuseExistingImage(imageRepository, imagePackage, manifestFile, imageDirectory, payload);
 
   if (reused !== null) return reused;
+
+  if (args.reuseOnly) throw new Error('No retained execution image for the current Source inputs.');
   await materializeImage(imageRepository, imagePackage, image, payload, captured.bytes, inputs);
   await verifyQualityExecutionImage(image);
 
