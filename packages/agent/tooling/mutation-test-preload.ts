@@ -8,8 +8,27 @@ import { afterAll } from 'bun:test';
 import { isRecord, isRecord as record } from '../src/contracts/forward-controller-values.ts';
 import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
-const adapterSource = fileURLToPath(new URL('./mutation-test-adapter.ts', import.meta.url));
-const adapterTemplate = readFileSync(adapterSource, 'utf8');
+function adapterSource(origin: URL) {
+  const file = fileURLToPath(origin);
+  const source = readFileSync(file, 'utf8');
+  const tree = parse(source, { sourceType: 'module', plugins: typescriptSyntaxPlugins(file) });
+  let output = source;
+
+  for (const statement of tree.program.body.reverse()) {
+    if (statement.type !== 'ImportDeclaration' || statement.importKind === 'type') continue;
+    const { value, start, end } = statement.source;
+
+    if (!value.startsWith('../src/')) continue;
+
+    if (start == null || end == null) throw new Error('Missing adapter import range.');
+    const url = new URL(value.replace(/\.js$/u, '.ts'), origin);
+    output = output.slice(0, start) + JSON.stringify(url.href) + output.slice(end);
+  }
+
+  return output;
+}
+
+const adapterTemplate = adapterSource(new URL('./mutation-test-adapter.ts', import.meta.url));
 const bodyReceiptFile = process.env.AGENT_MUTATION_BODY_RECEIPTS;
 const adapterDirectorySetting = process.env.AGENT_MUTATION_ADAPTER_DIRECTORY;
 const perTestCapture = process.env.AGENT_MUTATION_PER_TEST_CAPTURE;
@@ -72,7 +91,7 @@ const contextPath = path.join(adapterDirectory, 'mutation-assertion-context.ts')
 
 writeBoundAdapterModule(
   contextPath,
-  readFileSync(fileURLToPath(new URL('./mutation-assertion-context.ts', import.meta.url)), 'utf8').replace(
+  adapterSource(new URL('./mutation-assertion-context.ts', import.meta.url)).replace(
     'const captureFile: string | undefined = undefined;',
     `const captureFile: string | undefined = ${perTestCapture === '1' ? JSON.stringify(path.join(adapterDirectory, 'per-test-coverage.json')) : 'undefined'};`,
   ),

@@ -23,6 +23,26 @@ function snapshot(files: Record<string, string>, changed: string[]): StagedGitSn
   };
 }
 
+test('a child preload is selected only when passed to the Bun process', () => {
+  const harness =
+    "import {fileURLToPath} from 'node:url';const file=fileURLToPath(new URL('../src/value.ts',import.meta.url));";
+
+  const plan = (arg: string) =>
+    stagedTaskProof(
+      snapshot(
+        {
+          [source]: 'export const value=1;',
+          [suite]: harness + "Bun.spawn([process.execPath,'test','--preload'," + arg + ']);',
+        },
+        [source],
+      ),
+      true,
+    );
+
+  expect(plan('file')?.automatic).toEqual([suite]);
+  expect(() => plan('other')).toThrow(/matching test architecture/u);
+});
+
 test('Bun filtering can skip only cases outside the selected scope', () => {
   const counts = 'tests="2" assertions="1" failures="0" skipped="1" errors="0"';
 

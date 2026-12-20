@@ -56,8 +56,35 @@ function moduleFacts(file: string, text: string) {
   const imports = new Set<string>();
   const suite = /\.(?:test|spec)\.[cm]?tsx?$/u.test(file);
   const importsByName = new Map<string, string>();
+  const preloadPaths = new Map<string, string>();
+  const preloads = new Set<string>();
 
   for (const statement of ast.program.body) {
+    if (suite && statement.type === 'VariableDeclaration' && statement.kind === 'const') {
+      for (const { id, init } of statement.declarations) {
+        if (
+          id.type !== 'Identifier' ||
+          init?.type !== 'CallExpression' ||
+          init.callee.type !== 'Identifier' ||
+          init.callee.name !== 'fileURLToPath'
+        )
+          continue;
+        const url = init.arguments[0];
+
+        if (url?.type !== 'NewExpression' || url.callee.type !== 'Identifier' || url.callee.name !== 'URL') continue;
+        const [spec, base] = url.arguments;
+
+        if (
+          spec?.type === 'StringLiteral' &&
+          base?.type === 'MemberExpression' &&
+          base.object.type === 'MetaProperty' &&
+          base.property.type === 'Identifier' &&
+          base.property.name === 'url'
+        )
+          preloadPaths.set(id.name, spec.value);
+      }
+    }
+
     if (statement.type !== 'ImportDeclaration' || statement.importKind === 'type') continue;
 
     for (const part of statement.specifiers) {
@@ -76,6 +103,31 @@ function moduleFacts(file: string, text: string) {
 
   let transition = false;
   traverse(ast, (node, parents) => {
+    if (
+      suite &&
+      node.type === 'CallExpression' &&
+      node.callee.type === 'MemberExpression' &&
+      node.callee.object.type === 'Identifier' &&
+      node.callee.object.name === 'Bun' &&
+      node.callee.property.type === 'Identifier' &&
+      node.callee.property.name === 'spawn' &&
+      node.arguments[0]?.type === 'ArrayExpression'
+    ) {
+      const args = node.arguments[0].elements;
+
+      for (const [index, arg] of args.entries()) {
+        const next = args[index + 1];
+
+        if (arg?.type !== 'StringLiteral' || arg.value !== '--preload' || next?.type !== 'Identifier') continue;
+        const spec = preloadPaths.get(next.name);
+
+        if (spec) {
+          imports.add(spec);
+          preloads.add(spec);
+        }
+      }
+    }
+
     if (
       node.type === 'ImportDeclaration' &&
       node.importKind !== 'type' &&
@@ -188,6 +240,7 @@ function moduleFacts(file: string, text: string) {
 
   return {
     imports,
+    preloads,
     effect,
     raw,
     rejected,
@@ -283,10 +336,17 @@ export function architecture(snapshot: StagedGitSnapshotContext, sources: string
 
     if (!text) continue;
 
-    if (!text.includes('fast-check') && !schemas.size && !file.endsWith('.unit.test.ts')) continue;
+    if (!text.includes('fast-check') && !schemas.size && !file.endsWith('.unit.test.ts') && !text.includes('--preload'))
+      continue;
     const test = facts(file);
 
     if (file.endsWith('.unit.test.ts') && test.effect) throw new Error('Keep I/O in an adapter suite: ' + file);
+
+    for (const spec of test.preloads) {
+      const target = resolve(file, spec, tracked);
+
+      if (target && runtime.has(target)) automatic.add(file);
+    }
 
     if (!test.property && !schemas.size) continue;
 

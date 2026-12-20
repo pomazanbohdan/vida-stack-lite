@@ -8,12 +8,13 @@ $tokens = $null
 $parseErrors = $null
 $scriptAst = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $Installer), [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
+$functions = $scriptAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] }, $true)
 foreach ($name in @(
     'Assert-SafePath', 'Get-InstallFileItem', 'Get-FileDigest', 'Restore-InstallReplacement',
     'Copy-Limited', 'Read-InstallFileCapture', 'Read-InstallManifestBytes', 'Read-InstallReceipt',
     'New-HttpsRequest', 'Save-HttpsFile', 'Get-LatestNativeRelease'
 )) {
-    $definitions = @($scriptAst.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $name }, $true))
+    $definitions = @($functions.Where({ $_.Name -ceq $name }))
     if ($definitions.Count -ne 1) { throw "Expected one maintained function: $name" }
     . ([scriptblock]::Create($definitions[0].Extent.Text))
 }
