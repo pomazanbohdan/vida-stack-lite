@@ -7,6 +7,7 @@ import {
   type CanonicalJsonValue,
 } from './contracts/canonical-json-core.js';
 import { validateWorkState } from './contracts/work-state-schema.js';
+import { readWorkspaceLedgerArchive, type LedgerArchiveKey } from './config/host-ledger-archive.js';
 import { isRecord as isObjectRecord } from './contracts/forward-controller-values.js';
 import { qualifiedRuntimeCodeHistoryJson } from './orchestration/qualified-runtime-code-continuation.js';
 import { parseRuntimeCodeRebindRequest } from './orchestration/runtime-code-rebind-contract.js';
@@ -10386,6 +10387,13 @@ export class HostStateStore {
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
     return this.#database.transaction(() => this.#read(identity)).deferred();
+  }
+  readHistoricalCoordinationLedger(locator: LedgerArchiveKey): CoordinationLedger {
+    requireState(!this.#database.inTransaction, 'nested historical Ledger transaction forbidden');
+
+    return this.#database
+      .transaction(() => readWorkspaceLedgerArchive(this.#database, this.#workspaceId, locator))
+      .deferred();
   }
   /** Inspect closed ownership against an exact captured fence; no working capability escapes this read. */
   readTerminalHostStateSnapshot(identity: WorkIdentity, expectedFence: MaintenanceFence | null): HostStateSnapshot {
