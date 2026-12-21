@@ -46,13 +46,15 @@ test('bounded subprocess preserves forwarding failure and requests termination o
   const helper = new URL('./helpers/bounded-subprocess.ts', import.meta.url).href;
 
   const program = `
-    import { closeSync } from 'node:fs';
-    import { runBoundedSubprocess } from ${JSON.stringify(helper)};
-    const pending = runBoundedSubprocess(${JSON.stringify(process.execPath)}, ['-e', "process.stderr.write('progress'); setInterval(() => {}, 1000);"], {
+    import { mock } from 'bun:test'; import * as fs from 'node:fs';
+    mock.module('node:fs', () => ({ ...fs, write(fd, chunk, offset, length, callback) {
+      if (fd === 2) { callback(Object.assign(new Error('EBADF'), { code: 'EBADF' })); return; }
+      return fs.write(fd, chunk, offset, length, callback);
+    } }));
+    const { runBoundedSubprocess } = await import(${JSON.stringify(helper)});
+    const result = await runBoundedSubprocess(${JSON.stringify(process.execPath)}, ['-e', "process.stderr.write('progress'); setInterval(() => {}, 1000);"], {
       timeoutMs: 1000, forwardStderrProgress: true,
     });
-    closeSync(2);
-    const result = await pending;
     process.stdout.write(JSON.stringify({
       timedOut: result.timedOut, captured: result.stderr.toString(), signal: result.signal,
       failed: result.stderrForwardingError?.includes('EBADF') === true,
@@ -70,7 +72,7 @@ test('bounded subprocess preserves forwarding failure and requests termination o
   assert.deepEqual(observed, {
     timedOut: false,
     captured: 'progress',
-    signal: 'SIGKILL',
+    signal: process.platform === 'win32' ? null : 'SIGKILL',
     failed: true,
     termination: true,
     terminationError: null,
@@ -202,8 +204,10 @@ test('bounded subprocess retains a live-child error until its bounded terminal o
     const actualSpawn = actualProcess.spawn;
     mock.module('node:child_process', () => ({ ...actualProcess, spawn(command, args, options) {
       const child = actualSpawn(command, args, options);
-      process.stderr.write('owned live-child PID=' + child.pid + '\\n');
-      setTimeout(() => child.emit('error', new Error('owned live-child termination denied')), 20);
+      if (command === process.execPath) {
+        process.stderr.write('owned live-child PID=' + child.pid + '\\n');
+        setTimeout(() => child.emit('error', new Error('owned live-child termination denied')), 20);
+      }
       return child;
     }}));
     const { runBoundedSubprocess } = await import(${JSON.stringify(helper)});

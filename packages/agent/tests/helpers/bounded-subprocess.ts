@@ -55,6 +55,7 @@ interface SubprocessTerminalState {
 }
 
 const OUTPUT_LIMIT = 64 * 1024;
+const TERMINATION_GRACE_MS = 600;
 
 function append(chunks: Buffer[], chunk: Uint8Array, state: OutputState, limit: number): Buffer | null {
   if (chunk.byteLength > limit - state.bytes) state.truncated = true;
@@ -137,7 +138,7 @@ async function terminateTree(child: ChildProcess, deadlineAt: number): Promise<T
 
           finish({ confirmed: false, error });
         },
-        Math.max(0, deadlineAt - performance.now()),
+        Math.max(0, deadlineAt + TERMINATION_GRACE_MS - performance.now()),
       );
 
       killer.once('error', (error) => finish({ confirmed: false, error: error.message }));
@@ -269,14 +270,7 @@ export async function runBoundedSubprocess(
     ]);
     await Promise.race([terminal.stderrDrain, deadline]);
 
-    if (terminal.termination !== null)
-      termination = await Promise.race([
-        terminal.termination,
-        deadline.then(() => ({
-          confirmed: false,
-          error: 'Termination result not observed before subprocess deadline',
-        })),
-      ]);
+    if (terminal.termination !== null) termination = await terminal.termination;
   } finally {
     terminal.settled = true;
     clearTimeout(timeout);
