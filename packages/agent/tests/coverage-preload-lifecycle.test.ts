@@ -10,7 +10,6 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
-  symlinkSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -44,6 +43,7 @@ import {
 import * as runBunCoverageModule from '../tooling/run-bun-coverage.ts';
 import { canonicalCoverageReviewScope } from '../tooling/coverage-shard-eligibility.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { linkCoverageDependencies } from './helpers/coverage-fixture.ts';
 
 const packageRoot = fileURLToPath(new URL('../', import.meta.url));
 const capturedTools = new Map(coverageToolInputs.map((file) => [file, readFileSync(path.join(packageRoot, file))]));
@@ -108,7 +108,7 @@ for (const outcome of [
 
         if (outcome === 'uncaptured-query')
           writeFileSync(path.join(root, 'src/unbound.ts'), 'export const unbound = true;\n');
-        symlinkSync(path.join(packageRoot, 'node_modules'), path.join(root, 'node_modules'), 'dir');
+        linkCoverageDependencies(root, packageRoot);
 
         if (outcome === 'report-write-failure') writeFileSync(reports, 'owned obstruction');
 
@@ -241,7 +241,7 @@ for (const outcome of [
           expect(readFileSync(reports, 'utf8')).toBe('owned obstruction');
         } else if (outcome === 'uncaptured-query') {
           expect(result.stderr).toContain('Uncaptured query-bearing module input requested by test execution:');
-          expect(result.stderr).toContain('src/unbound.ts?fresh=');
+          expect(result.stderr).toContain(path.join('src', 'unbound.ts') + '?fresh=');
           expect(readFileSync(path.join(root, 'src/unbound.ts'), 'utf8')).toBe('export const unbound = true;\n');
         } else if (outcome === 'bail-assertion-failure' || outcome === 'environment-mismatch') {
           expect(existsSync(reports)).toBe(false);
@@ -309,7 +309,7 @@ test.each([
       }
 
       writeFileSync(path.join(root, 'bunfig.toml'), '[test]\n');
-      symlinkSync(path.join(packageRoot, 'node_modules'), path.join(root, 'node_modules'), 'dir');
+      linkCoverageDependencies(root, packageRoot);
 
       const digestRows = (files: readonly string[]) =>
         files.map((file) => {
@@ -540,7 +540,7 @@ test('captured preload denies a sibling after bootstrap changes the assigned-tes
     }
 
     writeFileSync(path.join(root, 'bunfig.toml'), '[test]\n');
-    symlinkSync(path.join(packageRoot, 'node_modules'), path.join(root, 'node_modules'), 'dir');
+    linkCoverageDependencies(root, packageRoot);
 
     const digestRows = (files: readonly string[]) =>
       files.map((file) => {
@@ -801,7 +801,7 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
     }
 
     writeFileSync(path.join(root, 'bunfig.toml'), '[test]\n');
-    symlinkSync(path.join(packageRoot, 'node_modules'), path.join(root, 'node_modules'), 'dir');
+    linkCoverageDependencies(root, packageRoot);
 
     const digestRows = (files: readonly string[]) =>
       files.map((file) => {
@@ -1131,7 +1131,7 @@ test('synthetic two-shard pilot joins supervised Bun terminals to real v2 receip
       expect(processReceipt).toBeDefined();
 
       if (!processReceipt) throw new Error('Coverage report omitted a pilot process receipt.');
-      expect(processReceipt.file).toBe(path.join(outcome.shard_id, receiptFiles[0]!));
+      expect(processReceipt.file).toBe(path.posix.join(outcome.shard_id, receiptFiles[0]!));
       const receiptBytes = readFileSync(path.join(runDirectory, 'processes', processReceipt.file));
       expect(processReceipt.sha256).toBe(sha256(receiptBytes));
       expect<number | null>(processReceipt.pid).toBe(outcome.producer_pid);

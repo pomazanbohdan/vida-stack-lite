@@ -1,6 +1,14 @@
-import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { captureRuntimeInputClosure, coverageToolInputs } from '../../tooling/bun-coverage-evidence.ts';
+
+export function linkCoverageDependencies(root: string, packageRoot: string): void {
+  symlinkSync(
+    path.join(packageRoot, 'node_modules'),
+    path.join(root, 'node_modules'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+}
 
 /** Materialize the actual runner import closure and inert current typecheck input. */
 export async function prepareCoverageRunnerInputs(
@@ -29,7 +37,7 @@ export async function prepareCoverageRunnerInputs(
   for (const file of coverageToolInputs) {
     if (file === '.bun-version' || file === 'package.json') continue;
 
-    if (file.startsWith('tooling/') || file.startsWith('bin/')) {
+    if (file.startsWith('tooling/') || file.startsWith('bin/') || file.startsWith('src/contracts/')) {
       runtimeBytes.set(file, readFileSync(path.join(packageRoot, file)));
     } else write(file, 'inert fixture capture input\n');
   }

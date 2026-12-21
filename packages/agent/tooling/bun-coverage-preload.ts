@@ -365,6 +365,11 @@ function snapshotBytes(relative: string, expected: string) {
 }
 
 const toolDigests = new Map(manifest.tool_inputs.map((entry) => [entry.path, entry.sha256]));
+
+const capturedInputDigests = new Map(
+  [...manifest.sources, ...manifest.test_inputs, ...manifest.tool_inputs].map((entry) => [entry.path, entry.sha256]),
+);
+
 const preloadDigest = toolDigests.get('tooling/bun-coverage-preload.ts');
 
 if (!preloadDigest || path.resolve(preloadPath) !== path.join(snapshotRoot, 'tooling', 'bun-coverage-preload.ts'))
@@ -396,9 +401,9 @@ const bootstrapInputs = [
     ? ['tooling/coverage-shard-evidence.ts', 'tooling/coverage-counters.ts']
     : []),
 ].map((file) => {
-  const expectedHash = toolDigests.get(file);
+  const expectedHash = capturedInputDigests.get(file);
 
-  if (!expectedHash) throw new Error('Coverage bootstrap dependency is absent from tooling custody: ' + file);
+  if (!expectedHash) throw new Error('Coverage bootstrap dependency is absent from captured inputs: ' + file);
 
   if (!preverifiedBootstrap.has(file)) snapshotBytes(file, expectedHash);
 

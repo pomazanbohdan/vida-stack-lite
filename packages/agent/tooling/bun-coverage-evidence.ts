@@ -183,6 +183,9 @@ export const coverageToolInputs: string[] = [
   // Some legacy service tests select this adapter through a computed import,
   // so static runtime-import traversal cannot discover it before execution.
   'bin/local-release-artifacts.ts',
+  // The preload imports these before any runtime-import closure exists.
+  'src/contracts/forward-controller-values.ts',
+  'src/contracts/predicate-primitives.ts',
 ];
 
 const executionImageConfigInputs = [
