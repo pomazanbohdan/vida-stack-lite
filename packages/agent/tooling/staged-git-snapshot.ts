@@ -19,6 +19,7 @@ import {
 import type { BigIntStats } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { assertTemporaryArtifactBudget } from './clean.js';
 import { isolatedToolEnvironment } from './environment-path.js';
 
 interface StagedDependencyMount {
@@ -395,8 +396,13 @@ async function runSnapshot<T>(
   const copiedIndex = path.join(temporaryRoot, 'index');
   const snapshotRoot = path.join(temporaryRoot, 'tree');
   writeFileSync(copiedIndex, capturedIndex, { flag: 'wx', mode: 0o600 });
-  mkdirSync(snapshotRoot);
+
   const entries = readCopiedIndexEntries(root, copiedIndex, gitEnv);
+  const trackedFiles = entries.map((entry) => entry.path);
+
+  assertTemporaryArtifactBudget(root, { stagedPaths: trackedFiles });
+  mkdirSync(snapshotRoot);
+
   const blobs = rawBlobs(root, entries, gitEnv);
   materializeSnapshot(snapshotRoot, entries, blobs);
   mountDependencies(snapshotRoot, options.dependencyMounts ?? []);
@@ -418,7 +424,7 @@ async function runSnapshot<T>(
       ...gitEnv,
       GIT_INDEX_FILE: copiedIndex,
     }).toString('utf8'),
-    trackedFiles: entries.map((entry) => entry.path),
+    trackedFiles,
     env: isolatedToolEnvironment(gitEnv),
   });
 }

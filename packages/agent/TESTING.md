@@ -116,6 +116,13 @@ and [contour contracts](docs/verification/contours.md) govern their respective s
 and suites. Native observations and synthetic fixtures remain distinct.
 Build and installation do not run test suites.
 
+`quality:task` and pre-commit share the [artifact gate](tooling/clean.ts).
+Clear local builds, package inspection output, and obsolete Bun caches before
+committing. Agent build cleanup uses `bun run clean:dist`. Keep generated
+artifacts outside the Git index. Retain rollback state and failed or uncertain evidence.
+Scratch limits count file bytes: 256 MiB written within seven days per entry,
+512 MiB written within seven days in total, and 4 GiB of all scratch files.
+
 ## Process, timeout and fixture safety
 
 [Isolation contracts](docs/verification/isolation.md) govern native resources,

@@ -2353,11 +2353,6 @@
       "count": 1
     }
   },
-  "tooling/clean.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
   "tooling/contour-campaign.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 7
