@@ -156,6 +156,13 @@ test('file and scenario budgets apply even to test-only commits', () => {
   expect(check(example)).toBeUndefined();
   expect(() => check(example.replace('test(', 'test.skipIf(flag)('))).toThrow(/disabled/u);
   expect(() => check(header + "test('empty',()=>{});")).toThrow(/empty test/u);
+
+  const long = example + '\n'.repeat(520) + '// end';
+  const edit = (text: string) => stagedTaskProof(reduceSuite(long, text));
+
+  expect(() => edit(long.replace('\n', '').replace('toBe(1)', 'toBe(2)'))).not.toThrow();
+  expect(() => edit(long.replace('toBe(1)', 'toBe(2)'))).toThrow(/lines/u);
+  expect(() => edit(long.replace('toBe(1)', 'toBe(2)') + '\n// more')).toThrow(/lines/u);
 });
 
 test('type-only tasks retain gate controls once without requesting mutation', () => {

@@ -79,13 +79,29 @@ function testSize(file: string, text: string) {
   return { ...size, over };
 }
 
-function requireSize(file: string, text: string) {
+/** Touching a suite that is over a limit must shrink it: no exceeded measure grows and one decreases. */
+function requireSize(file: string, text: string, previous: string) {
   const result = testSize(file, text);
+  const prior = new Map(previous ? Object.entries(testSize(file, previous)) : []);
+  const current = new Map(Object.entries(result));
 
-  if (result.over.length)
-    throw new Error('Split test by behavior or role: ' + file + ' (' + result.over.join(', ') + ')');
+  const changes = result.over.map((entry) => {
+    const key = entry.slice(0, entry.indexOf(' '));
+
+    return Number(current.get(key)) - Number(prior.get(key) ?? 0);
+  });
+
+  const shrunk = changes.every((change) => change <= 0) && changes.some((change) => change < 0);
+
+  if (result.over.length && !shrunk)
+    throw new Error('Split or shrink the test suite: ' + file + ' (' + result.over.join(', ') + ')');
 
   return result;
+}
+
+/** New disabled cases are refused statically, so declared ones predate this task or are unchanged. */
+function declaresDisabledCases(cwd: string, file: string) {
+  return inspectSuite(file, readFileSync(path.join(cwd, file), 'utf8')).disabled.size > 0;
 }
 
 type Registration = {
@@ -299,7 +315,11 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
   }
 
   const sizes = new Map(
-    pair.tests.map((test) => [test.file, requireSize(test.file, snapshot.stagedText(test.file) ?? '')]),
+    pair.tests.map(({ file, before }) => {
+      const previous = /^0+$/u.test(before) ? '' : snapshot.previousBlob(before);
+
+      return [file, requireSize(file, snapshot.stagedText(file) ?? '', previous)];
+    }),
   );
 
   const replacementSuites = new Set(declarations.flatMap((entry) => ('replaces' in entry ? [entry.test] : [])));
@@ -590,7 +610,8 @@ export function runTaskProof(
     const result = validateReleaseSourceJUnit(xml, files);
 
     if (cases) requireFocusedCases(xml, files, cases);
-    else if (result.totals.skipped) throw new Error('Skipped cases in staged JUnit: ' + files.join(', '));
+    else if (result.totals.skipped && !files.every((item) => declaresDisabledCases(cwd, item)))
+      throw new Error('Skipped cases in staged JUnit: ' + files.join(', '));
     const reusedCases = proof.reused.get(file);
 
     if (reusedCases) requireReusedCases(xml, files, reusedCases);

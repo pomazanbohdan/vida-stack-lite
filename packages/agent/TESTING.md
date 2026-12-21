@@ -38,6 +38,13 @@ Unchanged unrelated debt stays outside the task.
 
 [Boundary-specific cases](docs/verification/boundaries.md) apply only to affected contracts.
 
+## Suite budgets
+
+A test file is limited to 500 lines, 32 KiB, 100 lines per case and 20
+registrations. New files must fit. Changing a file already over a limit must
+shrink it: no exceeded measure grows and at least one decreases. Platform skips that the suite already declares
+do not block a task; adding a disabled case still does.
+
 ## Completion commands
 
 The [manifest](package.json) owns available commands and [Bun pin](.bun-version) owns runtime identity.
@@ -46,7 +53,7 @@ Root's `quality:task` runs the [selected proof](tooling/task-proof.ts) and gate 
 on the same snapshot. Each control suite runs once. A missing or skipped control
 blocks completion. Controls cannot fill gaps in the task's own evidence.
 Strict compilation suffices for erased declarations with no runtime change.
-Runtime modules need linked, passing suites without skips. [Selection](tooling/task-architecture.ts)
+Runtime modules need linked, passing suites without new skips. [Selection](tooling/task-architecture.ts)
 can reuse existing properties, models or schema rejection checks. Indirect I/O
 in pure code and unvalidated external input remain review blockers.
 
