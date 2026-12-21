@@ -30,7 +30,7 @@ mock.module('node:fs', () => ({ ...fs, mkdtempSync() {
 mock.module('node:child_process', () => ({ ...cp, spawnSync(command, args, options) {
   launches++;
   timeout = options.timeout;
-  if (command !== process.execPath || !args[0].endsWith('/bin/documentation-clear.ts'))
+  if (command !== process.execPath || !args[0].replaceAll(String.fromCharCode(92), '/').endsWith('/bin/documentation-clear.ts'))
     throw new Error('Wrong CLI boundary');
   const outcome = ${JSON.stringify(outcome)};
   return { pid: 123, output: [], stdout: '', stderr: 'controlled child outcome',

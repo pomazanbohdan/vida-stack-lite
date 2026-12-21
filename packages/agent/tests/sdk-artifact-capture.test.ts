@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { sha256 } from '../tooling/bun-coverage-evidence.ts';
@@ -167,9 +167,17 @@ test('rejects a linked emitted JavaScript member through the bounded reader', as
 
   if (!member) throw new Error('fixture output is missing');
   rmSync(path.join(value.root, member.path));
-  const target = path.join(value.root, 'outside.js');
-  writeFileSync(target, member.bytes);
-  symlinkSync(target, path.join(value.root, member.path));
+
+  if (process.platform === 'win32') {
+    const target = path.join(value.root, 'outside');
+    mkdirSync(target);
+    symlinkSync(target, path.join(value.root, member.path), 'junction');
+  } else {
+    const target = path.join(value.root, 'outside.js');
+    writeFileSync(target, member.bytes);
+    symlinkSync(target, path.join(value.root, member.path));
+  }
+
   await expectRejection(
     captureSelectedSdkJavascriptOutputs(value.root, value.selectedInputs),
     /Coverage input rejected/u,

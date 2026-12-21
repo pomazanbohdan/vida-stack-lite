@@ -60,7 +60,15 @@ test('rejects symbolic links, hard links, directories and absent evidence', asyn
     await fs.mkdir(reports);
     const outside = path.join(root, 'outside.bin');
     await fs.writeFile(outside, 'outside');
-    await fs.symlink(outside, path.join(reports, 'linked.bin'));
+
+    if (process.platform === 'win32') {
+      const directory = path.join(root, 'outside-directory');
+      await fs.mkdir(directory);
+      await fs.symlink(directory, path.join(reports, 'linked.bin'), 'junction');
+    } else {
+      await fs.symlink(outside, path.join(reports, 'linked.bin'));
+    }
+
     await expectRejection(readBoundedMutationArtifact(reports, 'linked.bin'), 'linked');
     await fs.link(outside, path.join(reports, 'hard-linked.bin'));
     await expectRejection(readBoundedMutationArtifact(reports, 'hard-linked.bin'), 'linked');

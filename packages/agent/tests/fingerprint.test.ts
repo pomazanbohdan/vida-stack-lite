@@ -71,10 +71,13 @@ describe('CandidateFingerprint/v1 filesystem capture', () => {
       chmodSync(path.join(candidate, 'a.ts'), 0o755);
       const output = await captureFingerprint(candidate);
 
+      const readonlyMode = process.platform === 'win32' ? 0o666 : 0o644;
+      const executableMode = process.platform === 'win32' ? 0o666 : 0o755;
+
       const expected = [
-        { path: 'agent-runtime.config.v1.yaml', mode: 0o644, text: 'fixture-config\n' },
-        { path: 'packages/agent/a.ts', mode: 0o755, text: 'abc' },
-        { path: 'packages/agent/z.ts', mode: 0o644, text: 'unicode-é東京\n' },
+        { path: 'agent-runtime.config.v1.yaml', mode: readonlyMode, text: 'fixture-config\n' },
+        { path: 'packages/agent/a.ts', mode: executableMode, text: 'abc' },
+        { path: 'packages/agent/z.ts', mode: readonlyMode, text: 'unicode-é東京\n' },
       ].map(({ path: file, mode, text }) => ({
         path: file,
         mode,
@@ -90,9 +93,10 @@ describe('CandidateFingerprint/v1 filesystem capture', () => {
         '{"absence":[]}';
 
       expect(output.fingerprint).toBe(createHash('sha256').update(preimage).digest('hex'));
-      chmodSync(path.join(candidate, 'a.ts'), 0o644);
+      chmodSync(path.join(candidate, 'a.ts'), process.platform === 'win32' ? 0o444 : 0o644);
       const changedMode = await captureFingerprint(candidate);
       expect(changedMode.fingerprint).not.toBe(output.fingerprint);
+      chmodSync(path.join(candidate, 'a.ts'), 0o644);
       writeFileSync(path.join(candidate, 'a.ts'), 'abd');
       const changedContent = await captureFingerprint(candidate);
       expect(changedContent.fingerprint).not.toBe(changedMode.fingerprint);
@@ -116,8 +120,15 @@ describe('CandidateFingerprint/v1 filesystem capture', () => {
     const { root, candidate } = fixture();
 
     try {
-      writeFileSync(path.join(root, 'outside.ts'), 'outside');
-      symlinkSync(path.join(root, 'outside.ts'), path.join(candidate, 'linked.ts'));
+      if (process.platform === 'win32') {
+        const outside = path.join(root, 'outside');
+        mkdirSync(outside);
+        symlinkSync(outside, path.join(candidate, 'linked.ts'), 'junction');
+      } else {
+        writeFileSync(path.join(root, 'outside.ts'), 'outside');
+        symlinkSync(path.join(root, 'outside.ts'), path.join(candidate, 'linked.ts'));
+      }
+
       await expectRejection(captureFingerprint(candidate), 'fingerprint refuses symbolic-link/reparse entry');
     } finally {
       rmSync(root, { recursive: true, force: true });

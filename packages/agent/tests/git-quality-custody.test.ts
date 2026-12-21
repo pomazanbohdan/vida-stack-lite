@@ -3,6 +3,7 @@ import { spawnSync, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncRetur
 import {
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -83,6 +84,12 @@ function fixture(profileInputs: ReadonlyMap<string, Buffer>): string {
     writeFileSync(target, bytes);
   }
 
+  for (const file of ['forward-controller-values.ts', 'predicate-primitives.ts']) {
+    const relative = `src/contracts/${file}`;
+    mkdirSync(path.join(pkg, 'src/contracts'), { recursive: true });
+    copyFileSync(path.join(packageRoot, relative), path.join(pkg, relative));
+  }
+
   for (const file of ['pre-commit', 'pre-push'])
     copyFileSync(path.join(repositoryRoot, '.githooks', file), path.join(root, '.githooks', file));
   symlinkSync(
@@ -151,7 +158,11 @@ function push(root: string, input: string): SpawnSyncReturns<string> {
   mkdirSync(bin, { recursive: true });
   const alias = path.join(bin, process.platform === 'win32' ? 'bun.exe' : 'bun');
 
-  if (!existsSync(alias)) symlinkSync(process.execPath, alias, 'file');
+  if (!existsSync(alias)) {
+    if (process.platform === 'win32') linkSync(process.execPath, alias);
+    else symlinkSync(process.execPath, alias, 'file');
+  }
+
   const shell = process.platform === 'win32' ? 'C:/Program Files/Git/bin/sh.exe' : 'sh';
 
   return execute(root, shell, ['.githooks/pre-push', 'origin', 'unused'], {

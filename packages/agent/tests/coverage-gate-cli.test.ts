@@ -25,6 +25,8 @@ test.each([
       JSON.stringify({
         schema: 'VidaBunCoverageReport/v1',
         run_id: '00000000-0000-0000-0000-000000000000',
+        manifest_path: 'noncanonical-manifest.json',
+        manifest_sha256: '0'.repeat(64),
         runtime_executable_sha256: '0'.repeat(64),
         sources: [null],
         tests: [],

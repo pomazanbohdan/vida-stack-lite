@@ -48,7 +48,7 @@ test('deep property command uses the current Bun executable without a PATH runti
   expect({ exitCode, stdout, stderr }).toMatchObject({ exitCode: 0 });
   expect(stderr).toMatch(/\b[1-9]\d* pass\b/u);
   expect(stderr).toContain('0 fail');
-  expect(stderr).toContain('configured authorization rejects malformed requests with matched trusted identity');
+  expect(stderr).toMatch(/Ran [1-9]\d* tests across 4 files/u);
 });
 
 test.each([

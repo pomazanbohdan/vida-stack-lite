@@ -88,7 +88,7 @@ describe('TS-only maintained source gate', () => {
       const target = path.join(root, 'external', relative.replaceAll('/', '-'));
       mkdirSync(target, { recursive: true });
       writeFileSync(path.join(target, 'vendor.js'), 'export const vendor = true;\n');
-      symlinkSync(target, path.join(root, relative), 'dir');
+      symlinkSync(target, path.join(root, relative), process.platform === 'win32' ? 'junction' : 'dir');
     }
 
     const result = scanMaintainedSources(root);
@@ -114,7 +114,7 @@ describe('TS-only maintained source gate', () => {
       mkdirSync(target, { recursive: true });
       const link = path.join(root, relative);
       mkdirSync(path.dirname(link), { recursive: true });
-      symlinkSync(target, link, 'dir');
+      symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
 
       expect(() => scanMaintainedSources(root)).toThrow(/symbolic link/i);
     }
@@ -136,7 +136,7 @@ describe('TS-only maintained source gate', () => {
     symlinkSync(
       path.join(root, 'packages/codex'),
       path.join(root, 'packages/agent/.tmp/mutation-evidence/sandbox/node_modules'),
-      'dir',
+      process.platform === 'win32' ? 'junction' : 'dir',
     );
     put(root, 'packages/codex/.tmp/diagnostic.js');
     put(root, 'packages/agent/src/.tmp/handwritten.js');
@@ -239,10 +239,16 @@ describe('TS-only maintained source gate', () => {
       'tooling/ts-only-source-gate.ts',
       'tooling/owned-cleanup-completion.ts',
       'bin/bun.ts',
+      'bin/run-request-fields.ts',
       'bin/cli-error-properties.ts',
+      'src/contracts/predicate-primitives.ts',
     ])
       put(root, `packages/agent/${file}`, readFileSync(path.join(maintainedPackage, file), 'utf8'));
-    symlinkSync(path.join(maintainedPackage, 'node_modules'), path.join(packageRoot, 'node_modules'), 'dir');
+    symlinkSync(
+      path.join(maintainedPackage, 'node_modules'),
+      path.join(packageRoot, 'node_modules'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
 
     const run = async (name: string) =>
       executeMutationCommand([process.execPath, 'tooling/quality-current.ts'], packageRoot, 30_000, {
@@ -251,6 +257,11 @@ describe('TS-only maintained source gate', () => {
         stderrFile: path.join(root, `${name}.stderr.log`),
       });
 
+    put(
+      root,
+      'packages/agent/src/host-state.ts',
+      'export type StateVersion = { revision: number; digest: string };\nexport type WorkIdentity = { repository_id: string; project_ids: string[]; integrations_digest: string; work_id: string };\n',
+    );
     const success = await run('success');
     expect(success.exitCode).toBe(0);
     expect(success.output_capture?.complete).toBe(true);
@@ -284,7 +295,11 @@ describe('TS-only maintained source gate', () => {
     mkdirSync(outside);
     put(root, 'outside/escaped.js');
     mkdirSync(path.join(root, 'packages/agent/src'), { recursive: true });
-    symlinkSync(outside, path.join(root, 'packages/agent/src/linked'), 'dir');
+    symlinkSync(
+      outside,
+      path.join(root, 'packages/agent/src/linked'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
 
     expect(() => scanMaintainedSources(root)).toThrow(/symbolic link/i);
     expect(() => scanMaintainedSources(root, ['../outside'])).toThrow(/unknown|escape/i);
