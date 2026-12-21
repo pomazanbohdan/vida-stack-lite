@@ -26,6 +26,10 @@ async function withCleanFixture(action: (root: string, script: string) => Promis
     const script = path.join(root, entry);
     await writeFile(script, await readFile(path.join(packageRoot, entry)));
 
+    const predicates = 'src/contracts/predicate-primitives.ts';
+    await mkdir(path.join(root, 'src/contracts'), { recursive: true });
+    await writeFile(path.join(root, predicates), await readFile(path.join(packageRoot, predicates)));
+
     for (const directory of generated) {
       await mkdir(path.join(root, directory));
       await writeFile(path.join(root, directory, 'sentinel'), directory);
