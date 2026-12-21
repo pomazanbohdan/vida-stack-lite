@@ -8,6 +8,7 @@ import {
 } from './contracts/canonical-json-core.js';
 import { validateWorkState } from './contracts/work-state-schema.js';
 import { readWorkspaceLedgerArchive, type LedgerArchiveKey } from './config/host-ledger-archive.js';
+import { assertLedgerRolloverSchema } from './config/host-ledger-rollover-schema.js';
 import { isRecord as isObjectRecord } from './contracts/forward-controller-values.js';
 import { qualifiedRuntimeCodeHistoryJson } from './orchestration/qualified-runtime-code-continuation.js';
 import { parseRuntimeCodeRebindRequest } from './orchestration/runtime-code-rebind-contract.js';
@@ -9359,6 +9360,51 @@ export class HostStateStore {
   }
   /** A durable, pre-recorded token closes the crash window before a repair can save its receipt. */
   acquireMaintenanceFenceWithRecordedToken(binding: MaintenanceFenceBinding, token: string): MaintenanceFenceReceipt {
+    return this.#acquireMaintenanceFenceWithRecordedToken(binding, token);
+  }
+
+  #ledgerRolloverPriorDigest(binding: MaintenanceFenceBinding, prior: MaintenanceFence | null): string | null {
+    assertLedgerRolloverSchema(this.#database);
+    requireState(
+      this.#verifyMaintenanceAcquisition !== undefined,
+      'Ledger rollover requires a maintenance acquisition verifier',
+    );
+    requireState(prior?.status !== 'released', 'Ledger rollover cannot replace an unretired maintenance release proof');
+
+    if (prior === null) return null;
+
+    requireState(
+      canonicalJsonDigest(prior.binding) === canonicalJsonDigest(binding),
+      'held maintenance fence belongs to another operation',
+    );
+
+    return canonicalJsonDigest(prior);
+  }
+
+  preflightLedgerRolloverFence(binding: MaintenanceFenceBinding): string | null {
+    const input = checkedMaintenanceBinding(snapshot(binding));
+    requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
+
+    return this.#database
+      .transaction(() => this.#ledgerRolloverPriorDigest(input, this.#readMaintenanceFence()))
+      .deferred();
+  }
+
+  acquireLedgerRolloverFence(
+    binding: MaintenanceFenceBinding,
+    token: string,
+    expectedPriorDigest: string | null,
+  ): MaintenanceFenceReceipt {
+    requireState(expectedPriorDigest !== undefined, 'Ledger rollover needs its exact preflight observation');
+
+    return this.#acquireMaintenanceFenceWithRecordedToken(binding, token, expectedPriorDigest);
+  }
+
+  #acquireMaintenanceFenceWithRecordedToken(
+    binding: MaintenanceFenceBinding,
+    token: string,
+    expectedRolloverPriorDigest?: string | null,
+  ): MaintenanceFenceReceipt {
     const input = checkedMaintenanceBinding(snapshot(binding));
 
     if (!(this.#verifyMaintenanceRelease && uuidPattern.test(token)))
@@ -9367,6 +9413,14 @@ export class HostStateStore {
 
     return this.#transactionWithProducerFence(() => {
       const prior = this.#readMaintenanceFence();
+
+      if (expectedRolloverPriorDigest !== undefined) {
+        requireState(
+          this.#ledgerRolloverPriorDigest(input, prior) === expectedRolloverPriorDigest,
+          'Ledger rollover preflight maintenance fence changed',
+        );
+      }
+
       this.#assertMaintenanceAcquisition(input, prior);
 
       if (prior?.status === 'held') {

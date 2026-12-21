@@ -1,0 +1,362 @@
+import { expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import {
+  assertLedgerRolloverSchema,
+  installLedgerRolloverSchemaOnCopy,
+} from '../src/config/host-ledger-rollover-schema.ts';
+import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import {
+  HostStateStore,
+  initializeHostDatabaseSchema,
+  type MaintenanceFenceBinding,
+  type MaintenanceFenceReceipt,
+} from '../src/host-state.ts';
+
+const workspace = 'a'.repeat(64);
+
+const rolloverTables = [
+  'agent_host_ledger_archive',
+  'agent_host_ledger_archive_locator',
+  'agent_host_ledger_rollover_pending',
+];
+
+const maintenanceVerifier = {
+  principal: 'fixture:ledger-rollover',
+  projectIds: ['fixture-project'],
+  verifyAcquisition: () => {},
+  verify: (fence: MaintenanceFenceReceipt['fence']) => ({
+    schema: 'MaintenanceReleaseAuthorization/v1' as const,
+    principal: 'fixture:ledger-rollover',
+    fence_digest: canonicalJsonDigest(fence),
+    closure_digest: fence.binding.closure_digest,
+    bundle_digest: fence.binding.bundle_digest,
+  }),
+};
+
+function maintenanceBinding(operationId = 'rollover-rehearsal'): MaintenanceFenceBinding {
+  return {
+    schema: 'MaintenanceFenceBinding/v1',
+    project_ids: ['fixture-project'],
+    operation_id: operationId,
+    manifest_digest: 'b'.repeat(64),
+    request_digest: 'c'.repeat(64),
+    bindings_digest: 'd'.repeat(64),
+    closure_digest: 'e'.repeat(64),
+    bundle_digest: 'f'.repeat(64),
+  };
+}
+
+function databaseDigest(database: Database): string {
+  return createHash('sha256').update(database.serialize()).digest('hex');
+}
+
+async function withHostDatabase<T>(run: (database: Database) => T | Promise<T>): Promise<T> {
+  const root = mkdtempSync(path.join(tmpdir(), 'vida-ledger-rollover-'));
+  const database = new Database(path.join(root, 'host.sqlite'), { strict: true });
+
+  try {
+    database.exec('PRAGMA journal_mode=DELETE');
+    database.exec('PRAGMA synchronous=FULL');
+    initializeHostDatabaseSchema(database);
+
+    return await run(database);
+  } finally {
+    database.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function rolloverTableNames(database: Database): string[] {
+  return database
+    .query<{ name: string }, []>("SELECT name FROM main.sqlite_schema WHERE type = 'table' ORDER BY name")
+    .all()
+    .map((row) => row.name)
+    .filter((name) => rolloverTables.includes(name));
+}
+
+function installRolloverSchema(database: Database): void {
+  installLedgerRolloverSchemaOnCopy(database, databaseDigest(database));
+}
+
+function seedSentinel(database: Database): void {
+  database
+    .query('INSERT INTO agent_host_state VALUES (?,?,?,?,?,?)')
+    .run(workspace, 'fixture', 'sentinel', 1, '{}', '0'.repeat(64));
+}
+
+function protectedRows(database: Database) {
+  return {
+    database: databaseDigest(database),
+    maintenance: database.query('SELECT * FROM agent_host_maintenance ORDER BY workspace_id').all(),
+    state: database.query('SELECT * FROM agent_host_state ORDER BY kind,id').all(),
+  };
+}
+
+function openStore(database: Database): HostStateStore {
+  return new HostStateStore(database, workspace, undefined, undefined, undefined, maintenanceVerifier);
+}
+
+test('rollover schema copy install refuses a wrong beforeimage digest and preserves bytes', async () => {
+  await withHostDatabase((database) => {
+    const before = database.serialize();
+    const actual = databaseDigest(database);
+    const wrong = (actual.startsWith('0') ? '1' : '0') + actual.slice(1);
+    expect(wrong).not.toBe(actual);
+    expect(() => installLedgerRolloverSchemaOnCopy(database, wrong)).toThrow(
+      'Ledger rollover SQLite beforeimage differs',
+    );
+    expect(database.serialize()).toEqual(before);
+    expect(rolloverTableNames(database)).toEqual([]);
+    expect(database.inTransaction).toBe(false);
+  });
+});
+
+test('rollover schema copy install creates the three tables with their exact columns', async () => {
+  await withHostDatabase((database) => {
+    installLedgerRolloverSchemaOnCopy(database, databaseDigest(database));
+    expect(rolloverTableNames(database)).toEqual(rolloverTables);
+    expect(
+      database
+        .query<{ name: string }, []>('PRAGMA table_info(agent_host_ledger_rollover_pending)')
+        .all()
+        .map((column) => column.name),
+    ).toEqual(['workspace_id', 'revision', 'payload', 'digest']);
+    expect(
+      database
+        .query<{ name: string }, []>('PRAGMA table_info(agent_host_ledger_archive)')
+        .all()
+        .map((column) => column.name),
+    ).toEqual([
+      'workspace_id',
+      'archived_revision',
+      'archived_digest',
+      'operation_id',
+      'ledger_bytes',
+      'receipt_payload',
+      'receipt_digest',
+    ]);
+    expect(
+      database
+        .query<{ name: string }, []>('PRAGMA table_info(agent_host_ledger_archive_locator)')
+        .all()
+        .map((column) => column.name),
+    ).toEqual([
+      'workspace_id',
+      'kind',
+      'work_id',
+      'attempt',
+      'run_id',
+      'work_revision',
+      'operation_id',
+      'archived_revision',
+      'archived_digest',
+      'payload',
+      'digest',
+    ]);
+    expect(() => assertLedgerRolloverSchema(database)).not.toThrow();
+  });
+});
+
+test('rollover schema copy install repeats idempotently with the post-install digest', async () => {
+  await withHostDatabase((database) => {
+    const beforeImage = databaseDigest(database);
+    installLedgerRolloverSchemaOnCopy(database, beforeImage);
+    const installed = database.serialize();
+    const installedDigest = databaseDigest(database);
+    expect(installedDigest).not.toBe(beforeImage);
+    expect(() => installLedgerRolloverSchemaOnCopy(database, installedDigest)).not.toThrow();
+    expect(database.serialize()).toEqual(installed);
+    expect(() => installLedgerRolloverSchemaOnCopy(database, beforeImage)).toThrow(
+      'Ledger rollover SQLite beforeimage differs',
+    );
+    expect(database.serialize()).toEqual(installed);
+    expect(rolloverTableNames(database)).toEqual(rolloverTables);
+  });
+});
+
+test('rollover schema copy install rejects a differing pre-existing table and preserves bytes', async () => {
+  await withHostDatabase((database) => {
+    database.exec('CREATE TABLE agent_host_ledger_rollover_pending (workspace_id TEXT PRIMARY KEY)');
+    const before = database.serialize();
+    const beforeImage = databaseDigest(database);
+    expect(() => installLedgerRolloverSchemaOnCopy(database, beforeImage)).toThrow(
+      'Ledger rollover schema differs from the bundle',
+    );
+    expect(database.serialize()).toEqual(before);
+    expect(rolloverTableNames(database)).toEqual(['agent_host_ledger_rollover_pending']);
+    expect(
+      database
+        .query<{ sql: string | null }, []>(
+          "SELECT sql FROM main.sqlite_schema WHERE type = 'table' AND name = 'agent_host_ledger_rollover_pending'",
+        )
+        .get()?.sql,
+    ).toContain('workspace_id TEXT PRIMARY KEY');
+  });
+});
+
+test('rollover fence methods refuse without the installed rollover schema', async () => {
+  await withHostDatabase((database) => {
+    seedSentinel(database);
+    const store = openStore(database);
+    const binding = maintenanceBinding();
+    const before = protectedRows(database);
+    expect(() => assertLedgerRolloverSchema(database)).toThrow('Ledger rollover schema is unavailable');
+    expect(() => store.preflightLedgerRolloverFence(binding)).toThrow('Ledger rollover schema is unavailable');
+    expect(() => store.acquireLedgerRolloverFence(binding, randomUUID(), null)).toThrow(
+      'Ledger rollover schema is unavailable',
+    );
+    expect(protectedRows(database)).toEqual(before);
+    expect(database.inTransaction).toBe(false);
+  });
+});
+
+test('rollover fence requires an acquisition verifier and rolls back when it throws', async () => {
+  await withHostDatabase((database) => {
+    installRolloverSchema(database);
+    seedSentinel(database);
+    const binding = maintenanceBinding();
+    const before = protectedRows(database);
+    const { verifyAcquisition: _omitted, ...withoutAcquisition } = maintenanceVerifier;
+    const unverified = new HostStateStore(database, workspace, undefined, undefined, undefined, withoutAcquisition);
+    const refusal = 'Ledger rollover requires a maintenance acquisition verifier';
+    expect(() => unverified.preflightLedgerRolloverFence(binding)).toThrow(refusal);
+    expect(() => unverified.acquireLedgerRolloverFence(binding, randomUUID(), null)).toThrow(refusal);
+
+    const drifted = new HostStateStore(database, workspace, undefined, undefined, undefined, {
+      ...maintenanceVerifier,
+      verifyAcquisition: () => {
+        throw new Error('fixture dependency drift');
+      },
+    });
+
+    expect(() => drifted.acquireLedgerRolloverFence(binding, randomUUID(), null)).toThrow('fixture dependency drift');
+    expect(protectedRows(database)).toEqual(before);
+  });
+});
+
+test('rollover guard refuses nested transactions, temporary shadows and a missing Host base schema', async () => {
+  await withHostDatabase((database) => {
+    installRolloverSchema(database);
+    const store = openStore(database);
+
+    database.transaction(() => {
+      expect(() => store.preflightLedgerRolloverFence(maintenanceBinding())).toThrow(
+        'nested host state transaction forbidden',
+      );
+    })();
+
+    database.exec('CREATE TEMP TABLE agent_host_ledger_archive (workspace_id TEXT)');
+    expect(() => assertLedgerRolloverSchema(database)).toThrow('shadowed by a temporary object');
+    database.exec('DROP TABLE temp.agent_host_ledger_archive');
+    database.exec('DROP TABLE main.agent_host_maintenance');
+    expect(() => installRolloverSchema(database)).toThrow('agent_host_maintenance');
+  });
+});
+
+test('rollover fence preflight is null and acquisition creates the first fence when no prior exists', async () => {
+  await withHostDatabase((database) => {
+    installRolloverSchema(database);
+    seedSentinel(database);
+    const store = openStore(database);
+    const binding = maintenanceBinding();
+    const token = randomUUID();
+    const before = protectedRows(database);
+    expect(store.preflightLedgerRolloverFence(binding)).toBeNull();
+    const receipt = store.acquireLedgerRolloverFence(binding, token, null);
+    expect(receipt.token).toBe(token);
+    expect(receipt.fence).toMatchObject({
+      schema: 'MaintenanceFence/v1',
+      workspace_id: workspace,
+      revision: 1,
+      generation: 1,
+      status: 'held',
+      binding,
+    });
+    expect(store.readMaintenanceFence()).toEqual(receipt.fence);
+    expect(protectedRows(database).state).toEqual(before.state);
+    expect(database.inTransaction).toBe(false);
+  });
+});
+
+test('rollover fence preflight digests a held same-binding fence and acquisition reacquires it', async () => {
+  await withHostDatabase((database) => {
+    installRolloverSchema(database);
+    seedSentinel(database);
+    const store = openStore(database);
+    const binding = maintenanceBinding();
+    const token = randomUUID();
+    const initial = store.acquireLedgerRolloverFence(binding, token, null);
+    const before = protectedRows(database);
+    const priorDigest = store.preflightLedgerRolloverFence(binding);
+    expect(priorDigest).toBe(canonicalJsonDigest(initial.fence));
+    const reacquired = store.acquireLedgerRolloverFence(binding, token, priorDigest);
+    expect(reacquired).toEqual(initial);
+    expect(protectedRows(database)).toEqual(before);
+    expect(database.inTransaction).toBe(false);
+  });
+});
+
+test('rollover fence refuses a foreign held fence without changing maintenance or host state', async () => {
+  await withHostDatabase((database) => {
+    installRolloverSchema(database);
+    seedSentinel(database);
+    const store = openStore(database);
+    const foreignBinding = maintenanceBinding('foreign-operation');
+    const foreign = store.acquireMaintenanceFence(foreignBinding);
+    const before = protectedRows(database);
+    expect(() => store.preflightLedgerRolloverFence(maintenanceBinding())).toThrow(
+      'held maintenance fence belongs to another operation',
+    );
+    expect(() =>
+      store.acquireLedgerRolloverFence(maintenanceBinding(), randomUUID(), canonicalJsonDigest(foreign.fence)),
+    ).toThrow('held maintenance fence belongs to another operation');
+    expect(protectedRows(database)).toEqual(before);
+    expect(database.inTransaction).toBe(false);
+  });
+});
+
+test('rollover fence refuses a released prior without changing maintenance or host state', async () => {
+  await withHostDatabase(async (database) => {
+    installRolloverSchema(database);
+    seedSentinel(database);
+    const store = openStore(database);
+    const binding = maintenanceBinding();
+    const released = await store.releaseMaintenanceFence(store.acquireMaintenanceFence(binding));
+    const before = protectedRows(database);
+    expect(() => store.preflightLedgerRolloverFence(binding)).toThrow(
+      'Ledger rollover cannot replace an unretired maintenance release proof',
+    );
+    expect(() => store.acquireLedgerRolloverFence(binding, randomUUID(), canonicalJsonDigest(released))).toThrow(
+      'Ledger rollover cannot replace an unretired maintenance release proof',
+    );
+    expect(protectedRows(database)).toEqual(before);
+    expect(store.readMaintenanceFence()).toEqual(released);
+    expect(database.inTransaction).toBe(false);
+  });
+});
+
+test('rollover fence refuses when the prior fence changes between preflight and acquisition', async () => {
+  await withHostDatabase(async (database) => {
+    installRolloverSchema(database);
+    seedSentinel(database);
+    const store = openStore(database);
+    const binding = maintenanceBinding();
+    const initial = store.acquireMaintenanceFence(binding);
+    const priorDigest = store.preflightLedgerRolloverFence(binding);
+    expect(priorDigest).toBe(canonicalJsonDigest(initial.fence));
+    await store.releaseMaintenanceFence(initial);
+    const replacement = store.acquireMaintenanceFence(binding);
+    expect(canonicalJsonDigest(replacement.fence)).not.toBe(priorDigest);
+    const before = protectedRows(database);
+    expect(() => store.acquireLedgerRolloverFence(binding, randomUUID(), priorDigest)).toThrow(
+      'Ledger rollover preflight maintenance fence changed',
+    );
+    expect(protectedRows(database)).toEqual(before);
+    expect(store.readMaintenanceFence()).toEqual(replacement.fence);
+    expect(database.inTransaction).toBe(false);
+  });
+});
