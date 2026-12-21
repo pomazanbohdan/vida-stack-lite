@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import path from 'node:path';
 import { planCoverageShards } from '../tooling/coverage-shard-plan.ts';
 import { coverageEnvironmentSha256 } from '../tooling/bun-coverage-evidence.ts';
 import {
@@ -12,6 +13,7 @@ import {
   type CoverageShardTerminalEvidence,
 } from '../tooling/coverage-shard-evidence.ts';
 
+const synthetic = (relative: string): string => path.resolve('/synthetic', relative);
 const source = 'src/kept.ts';
 const secondSource = 'src/sparse.ts';
 
@@ -36,21 +38,21 @@ function invocationsFor(shardPlan: typeof plan): CoverageShardInvocation[] {
         '5000',
         ...assignment.tests.map((file) => `./${file}`),
       ],
-      cwd: '/synthetic/package',
+      cwd: synthetic('package'),
       environment_sha256: '3'.repeat(64),
       output_paths: {
-        coverage_directory: `/synthetic/runs/${runId}/shards/${assignment.shard_id}/coverage`,
-        junit_file: `/synthetic/runs/${runId}/shards/${assignment.shard_id}/suite.junit.xml`,
-        log_file: `/synthetic/runs/${runId}/shards/${assignment.shard_id}/child.log`,
-        receipt_directory: `/synthetic/runs/${runId}/processes/${assignment.shard_id}`,
-        temp_directory: `/synthetic/runs/${runId}/shards/${assignment.shard_id}/tmp`,
+        coverage_directory: synthetic(`runs/${runId}/shards/${assignment.shard_id}/coverage`),
+        junit_file: synthetic(`runs/${runId}/shards/${assignment.shard_id}/suite.junit.xml`),
+        log_file: synthetic(`runs/${runId}/shards/${assignment.shard_id}/child.log`),
+        receipt_directory: synthetic(`runs/${runId}/processes/${assignment.shard_id}`),
+        temp_directory: synthetic(`runs/${runId}/shards/${assignment.shard_id}/tmp`),
       },
     })),
   );
 }
 
 const invocations = invocationsFor(plan);
-const snapshotDirectory = `/synthetic/runs/${runId}/snapshot`;
+const snapshotDirectory = synthetic(`runs/${runId}/snapshot`);
 
 const run: CoverageShardRunBinding = {
   schema: 'VidaBunCoverageRun/v3',
@@ -289,7 +291,7 @@ describe('versioned coverage shard evidence (structural synthetic controls only)
       (argv: string[]) =>
         argv.push(`--config=${snapshotDirectory}/bunfig.toml`, `--config=${snapshotDirectory}/bunfig.toml`),
     ],
-    ['foreign config path', (argv: string[]) => argv.push('--config=/synthetic/foreign/bunfig.toml')],
+    ['foreign config path', (argv: string[]) => argv.push(`--config=${synthetic('foreign/bunfig.toml')}`)],
     [
       'duplicate preload path',
       (argv: string[]) =>
@@ -310,7 +312,10 @@ describe('versioned coverage shard evidence (structural synthetic controls only)
           `--reporter-outfile=${invocations[0]!.output_paths.junit_file}`,
         ),
     ],
-    ['foreign junit output path', (argv: string[]) => argv.push('--reporter-outfile=/synthetic/foreign/report.xml')],
+    [
+      'foreign junit output path',
+      (argv: string[]) => argv.push(`--reporter-outfile=${synthetic('foreign/report.xml')}`),
+    ],
   ])('rejects %s', (_label, mutate) => {
     expectUnsafeArgvRejected(mutate);
   });
@@ -346,7 +351,7 @@ describe('versioned coverage shard evidence (structural synthetic controls only)
   test('rejects overlapping output roles within one shard while preserving its other valid receipts', () => {
     const changedInvocations = structuredClone(invocations);
     const first = changedInvocations[0]!;
-    first.output_paths.junit_file = `${first.output_paths.coverage_directory}/suite.junit.xml`;
+    first.output_paths.junit_file = path.join(first.output_paths.coverage_directory, 'suite.junit.xml');
 
     const changedRun = {
       ...run,

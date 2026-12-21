@@ -39,7 +39,11 @@ function createFixture() {
   writeFileSync(path.join(installed, 'package.json'), '{"name":"vida-agent-fixture"}\n');
   // The loader resolves only @babel/parser from the repository package context;
   // it must never import the synthetic staged Source modules in these cases.
-  symlinkSync(path.join(packageRoot, 'node_modules'), path.join(installed, 'node_modules'), 'dir');
+  symlinkSync(
+    path.join(packageRoot, 'node_modules'),
+    path.join(installed, 'node_modules'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
   const manifestFiles = [];
 
   for (const [relative, source] of Object.entries(files)) {
