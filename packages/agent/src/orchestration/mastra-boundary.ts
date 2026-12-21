@@ -2062,7 +2062,19 @@ export async function runLibSqlSmoke(): Promise<LibSqlSmokeResult> {
 async function cleanupLibSqlSmokeResources(owner: LibSqlSmokeCleanupOwner): Promise<void> {
   try {
     if (owner.store) await owner.store.close();
-    await rm(owner.root, { recursive: true, force: true });
+
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await rm(owner.root, { recursive: true, force: true });
+
+        return;
+      } catch (error) {
+        if (attempt >= 20 || !(error instanceof Error && 'code' in error && error.code === 'EBUSY')) throw error;
+        // libSQL releases its Windows file handle only when the closed client is collected.
+        globalThis.Bun?.gc(true);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
   } catch (error) {
     const message = `LibSQL smoke cleanup failed; retained temporary root: ${owner.root}`;
     throw new AggregateError([error], message, { cause: error });

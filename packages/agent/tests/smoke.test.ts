@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { configuredTestContext } from './configured-context.ts';
 import * as runtime from '../src/index.ts';
 import * as facade from '../src/lifecycle/runtime-facade.ts';
@@ -172,3 +173,45 @@ describe('clean v1 package surface', () => {
     expect(result.cleanupDeferred).toBe(false);
   });
 });
+
+const boundary = new URL('../src/orchestration/mastra-boundary.ts', import.meta.url).href;
+
+function runSmokeWithBusyRemovals(busyRemovals: number) {
+  const program = `
+    import { mock } from 'bun:test';
+    import * as fs from 'node:fs/promises';
+    const remove = fs.rm;
+    let attempts = 0;
+    mock.module('node:fs/promises', () => ({ ...fs, async rm(target, options) {
+      attempts += 1;
+      if (attempts <= ${busyRemovals}) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+      return remove(target, options);
+    } }));
+    const { runLibSqlSmoke } = await import(${JSON.stringify(boundary)});
+    const outcome = await runLibSqlSmoke().then(() => 'removed', (error) => error.message);
+    process.stdout.write(JSON.stringify({ attempts, outcome }));
+  `;
+
+  const child = spawnSync(process.execPath, ['--no-env-file', '-e', program], {
+    cwd: path.resolve(import.meta.dir, '..'),
+    encoding: 'utf8',
+    timeout: 20_000,
+  });
+
+  expect({ status: child.status, stderr: child.stderr }).toMatchObject({ status: 0 });
+
+  const observed: unknown = JSON.parse(child.stdout);
+
+  return observed;
+}
+
+test('LibSQL smoke cleanup removes its root after a transient busy handle', () => {
+  // A real Windows handle may still add its own busy attempts after the injected two.
+  expect(runSmokeWithBusyRemovals(2)).toMatchObject({ outcome: 'removed' });
+}, 30_000);
+
+test('LibSQL smoke cleanup stays bounded and reports a retained root when the handle stays busy', () => {
+  const retained = /"attempts":21,"outcome":"[^"]*retained temporary root/u;
+
+  expect(JSON.stringify(runSmokeWithBusyRemovals(1_000))).toMatch(retained);
+}, 30_000);
