@@ -1,7 +1,7 @@
 import { spyOn } from 'bun:test';
 import { isBigIntValue } from '../src/contracts/predicate-primitives.js';
 import * as fs from 'node:fs';
-import { copyFileSync, mkdirSync, renameSync, symlinkSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, renameSync, symlinkSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -30,6 +30,12 @@ export function replaceAdmissionGate(fixture: { readonly root: string }): void {
   replacedGateRoots.add(fixture.root);
 
   if (!restoreGateStat) installGateStatSpy();
+}
+
+/** Replace a fixture file even when the existing target carries a readonly attribute on Windows. */
+export function replaceFixtureFile(replacement: string, target: string): void {
+  if (process.platform === 'win32') chmodSync(target, 0o600);
+  renameSync(replacement, target);
 }
 
 /** Copy selected package files into an isolated fixture package root. */

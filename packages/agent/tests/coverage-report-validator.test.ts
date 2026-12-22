@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import z from 'zod';
+import { linkFixturePath, replaceFixtureFile } from '../tooling/admission-gate-fixture.js';
 import {
   assertCoverageSnapshotBytes,
   validateCoverageReport,
@@ -403,7 +404,6 @@ async function historicalBootstrapFixture(
       publishedFixture.inputs,
       runtimeBytes,
     );
-    // The historical receipt attests the original module filename, not a loose alias.
 
     const loadedInputs = child.loaded_inputs.filter((entry) => {
       const file = entry.path;
@@ -585,10 +585,10 @@ test('snapshot byte guard covers both roots and rejects replacement despite read
         replacement = target + '.replacement';
 
       writeFileSync(replacement, 'changed', { mode: 0o400 });
-      renameSync(replacement, target);
+      replaceFixtureFile(replacement, target);
       expect(() => assertCoverageSnapshotBytes(root, expected)).toThrow(/differs from its snapshot/);
       writeFileSync(replacement, bytes, { mode: 0o400 });
-      renameSync(replacement, target);
+      replaceFixtureFile(replacement, target);
     }
 
     rmSync(path.join(root, 'published-fixture', 'TESTING.md'));
@@ -598,7 +598,6 @@ test('snapshot byte guard covers both roots and rejects replacement despite read
   }
 });
 
-// Untrusted denial-only data: no successful producer receipt or passing coverage is claimed.
 test('decoded manifest shape and its SHA do not establish runtime or coverage provenance', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'coverage-report-denial-'));
   const runId = '00000000-0000-0000-0000-000000000000';
@@ -804,7 +803,7 @@ test('public historical consumer rejects a symlinked retained runtime', async ()
   const symlinkPath = path.join(fixture.root, 'runtime-link');
 
   try {
-    symlinkSync(fixture.runtimePath, symlinkPath);
+    linkFixturePath(symlinkPath, path.join(fixture.root, 'coverage'));
     await expectRejection(
       validateHistoricalBaselineCoverageReport(fixture.reportPath, fixture.root, symlinkPath),
       /regular file, not a symlink/u,
