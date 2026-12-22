@@ -779,6 +779,9 @@ export async function writeContourOutput(
   write: (target: typeof Bun.stdout, value: string) => Promise<number> = async (target, value) =>
     Bun.write(target, value),
 ): Promise<void> {
+  // An empty Bun.write truncates its target, which a Windows pipe rejects with EINVAL.
+  if (text === '') return;
+
   if ((await write(stream === 'stdout' ? Bun.stdout : Bun.stderr, text)) !== Buffer.byteLength(text))
     throw new Error(`Incomplete contour ${stream} output.`);
 }

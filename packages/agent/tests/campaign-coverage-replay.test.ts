@@ -7,7 +7,7 @@ import path from 'node:path';
 import { contourAttempts, mergeContourProgress } from '../tooling/contour-progress.ts';
 import { sha256 } from '../tooling/bun-coverage-evidence.ts';
 import { validateFocusedCoverageCounters } from '../tooling/bun-coverage-report-validator.ts';
-import { campaignEvidence } from '../tooling/contour-progress-cli.ts';
+import { campaignEvidence, writeContourOutput } from '../tooling/contour-progress-cli.ts';
 import { focusedCoverageDiagnosticReport } from '../tooling/run-bun-coverage.ts';
 import { functionInventory } from '../tooling/function-inventory.ts';
 import { createSyntheticCoverageFixture } from './synthetic-coverage-fixture.ts';
@@ -17,6 +17,15 @@ test('installer replay selects a registered budget newer than the retired review
   const reference = latestScopedCrapBudgetRef('bun-cli-installer', ['bin/install.ts'], {});
   expect(reference).toMatch(/^[a-f0-9]{40}$/u);
   expect(reference).not.toBe('96b84a35491761ac85ed54b92d0ade0058b93acb');
+});
+
+test('empty contour output never reaches a stream that rejects truncation', async () => {
+  let writes = 0;
+  await writeContourOutput('stdout', '', async () => {
+    writes++;
+    throw new Error('EINVAL: invalid argument, ftruncate');
+  });
+  expect(writes).toBe(0);
 });
 
 test('retained SDK contours require bound SDK inputs before image reuse', async () => {
