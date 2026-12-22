@@ -1,29 +1,15 @@
-import { Ajv2020 } from 'ajv/dist/2020.js';
 import { configuredTestContext } from './configured-context.ts';
 import { describe, expect, test } from 'bun:test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as runtime from '../src/index.ts';
-import documentationClearCheckpointSchema from '../schemas/documentation-clear-checkpoint.v1.schema.json' with { type: 'json' };
 import type { DocumentationClearCheckpoint, DocumentationClearInput } from '../src/documentation/clear.ts';
-import {
-  documentationRelativePath,
-  validateDocumentationPolicy,
-  type DocumentationPolicy,
-} from '../src/documentation/policy.ts';
+import { documentationRelativePath, validateDocumentationPolicy } from '../src/documentation/policy.ts';
+import { linkFixtureFile } from '../tooling/admission-gate-fixture.js';
+import { parseDocumentationPolicyFixture, readCheckpoint } from './helpers/documentation-clear-checkpoint.ts';
 import { expectAsyncReturned, expectReturned } from './helpers/expect-rejection.ts';
 import { prepareAuditedPolicyTransition } from './helpers/documentation-policy-cycle.ts';
 import { runReconcileArtifacts } from '../bin/reconcile-artifacts.ts';
@@ -37,11 +23,6 @@ test('public CLEAR verifies an authorized map after an audited policy transition
 
 const packageRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
 const { repositoryRoot, config, context } = configuredTestContext();
-
-const validateDocumentationClearCheckpointFixture = new Ajv2020({
-  strict: true,
-  allErrors: true,
-}).compile<DocumentationClearCheckpoint>(documentationClearCheckpointSchema);
 
 const clearFixtureSourceText: Readonly<
   Record<'AGENTS.md' | 'AGENT.sidecar.md' | 'agent-runtime.config.v1.yaml', string>
@@ -136,21 +117,6 @@ function documentationClearFixture(
     write,
     cleanup: () => rmSync(root, { recursive: true, force: true }),
   };
-}
-
-function readCheckpoint(filename: string): DocumentationClearCheckpoint {
-  const value: unknown = JSON.parse(readFileSync(filename, 'utf8'));
-
-  if (!validateDocumentationClearCheckpointFixture(value))
-    throw new Error('CLEAR checkpoint fixture has an invalid shape.');
-
-  return value;
-}
-
-function parseDocumentationPolicyFixture(serialized: string, expectedPath: string): DocumentationPolicy {
-  const value: unknown = JSON.parse(serialized);
-
-  return validateDocumentationPolicy(value, expectedPath);
 }
 
 async function documentationCloseout(fixture: DocumentationClearFixture): Promise<{
@@ -725,7 +691,7 @@ describe('documentation CLEAR public ZOMBIES boundary', () => {
       const target = path.join(fixture.root, 'docs/agent-instructions/current.md');
       const targetBytes = readFileSync(target);
       const link = path.join(fixture.root, 'docs/agent-instructions/link.md');
-      symlinkSync('current.md', link);
+      linkFixtureFile(link, target);
       expect(() => runtime.produceDocumentationClearCheckpoint({ ...fixture.input, phase: 'baseline' })).toThrow(
         'documentation inventory contains a reparse point',
       );

@@ -23,6 +23,7 @@ import {
   parseReleaseSourceObservation,
   withReleaseRepairLocks,
 } from '../bin/local-release-artifacts.ts';
+import { treeSnapshot } from './helpers/native-delivery-repair-fixture.ts';
 import { releaseJSON as json } from '../src/config/local-release-artifacts-boundary.ts';
 import { runReconcileArtifacts } from '../bin/reconcile-artifacts.ts';
 import { verifyForwardReviewSet } from '../bin/forward-review-proof.ts';
@@ -182,29 +183,6 @@ async function inspectRepair(root: string): Promise<RepairInspection> {
   }
 
   return { status: result.status, blockers };
-}
-
-function treeSnapshot(directory: string) {
-  const files: Array<[string, string]> = [];
-  const directories: string[] = [];
-
-  const visit = (current: string, relative = ''): void => {
-    directories.push(relative);
-
-    for (const entry of readdirSync(current, { withFileTypes: true }).sort((left, right) =>
-      left.name.localeCompare(right.name),
-    )) {
-      const child = relative ? relative + '/' + entry.name : entry.name;
-
-      if (entry.isDirectory()) visit(path.join(current, entry.name), child);
-      else if (!/^worker\.sqlite(?:-wal|-shm|-journal)?$/.test(entry.name))
-        files.push([child, readFileSync(path.join(current, entry.name)).toString('base64')]);
-    }
-  };
-
-  visit(directory);
-
-  return { files, directories };
 }
 
 function fixture({
@@ -651,9 +629,9 @@ test('a declared Source-tree overflow blocks inspection and planning before repa
 
   const inspected = await inspectRepair(f.root);
   assert.equal(inspected.status, 'blocked');
-  assert.match(firstBlocker(inspected), /Source enumeration.*bounded inventory/i);
+  assert.match(firstBlocker(inspected), /Source enumeration exceeds bounded inventory/u);
   assert.equal(existsSync(path.join(f.root, base + '/native-delivery-evidence')), false);
-  await Promise.resolve(assert.rejects(() => plan(f.root), /Source enumeration.*bounded inventory/i));
+  await Promise.resolve(assert.rejects(() => plan(f.root), /Source enumeration exceeds bounded inventory/u));
   assert.equal(existsSync(path.join(f.root, base + '/native-delivery-evidence')), false);
 });
 
@@ -765,7 +743,7 @@ test('completed-reset current test input overflow blocks without changing namesp
 
   const inspected = await inspectRepair(f.root);
   assert.equal(inspected.status, 'blocked');
-  assert.match(firstBlocker(inspected), /Source enumeration.*bounded inventory/i);
+  assert.match(firstBlocker(inspected), /Source enumeration exceeds bounded inventory/u);
   await Promise.resolve(
     assert.rejects(() => applyNativeDeliveryEvidenceRepair(input(f.root)), /Source enumeration.*bounded inventory/i),
   );

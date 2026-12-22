@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { spyOn, test } from 'bun:test';
 import * as releaseArtifacts from '../bin/local-release-artifacts.ts';
@@ -16,6 +15,8 @@ import {
   runReleasePreparation,
 } from '../bin/release-preparation.ts';
 import { withReleaseAdmission } from '../bin/local-release-artifacts.ts';
+import { linkFixtureFile } from '../tooling/admission-gate-fixture.js';
+import { makeManifest, ownedRoot, readJson, writeBytes } from './helpers/release-preparation-fixture.ts';
 import { releaseJSON } from '../src/config/local-release-artifacts-boundary.ts';
 import * as releaseBoundary from '../src/config/local-release-artifacts-boundary.ts';
 import {
@@ -28,7 +29,6 @@ import {
   reserveServiceOperationLaunch,
 } from '../src/config/service-operation-custody.ts';
 import { openCustodyFixture } from './helpers/service-custody-fixture.ts';
-import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 
 type PreparedRelease = Parameters<typeof publishReleasePreparation>[1];
@@ -46,39 +46,12 @@ const manifestPath = 'packages/agent/package.json';
 const pendingPath = '.agent/work/agent-local-release/pending.json';
 const byteLimit = 8 * 1024 * 1024;
 
-function ownedRoot(): string {
-  return mkdtempSync(path.join(tmpdir(), 'vida-release-preparation-v465-'));
-}
-
-function writeBytes(root: string, relative: string, bytes: Uint8Array): void {
-  const file = path.join(root, relative);
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, bytes);
-}
-
-function readJson(root: string, relative: string): CanonicalJsonValue {
-  const value: unknown = JSON.parse(readFileSync(path.join(root, relative), 'utf8'));
-
-  return structuredJsonValue(value);
-}
-
 function makePrepared(operationId: string, version: string): PreparedRelease {
   return {
     schema: 'VidaLocalReleaseState/v1',
     operation_id: operationId,
     version,
     status: 'awaiting_assurance',
-  };
-}
-
-function makeManifest(version: string) {
-  return {
-    name: 'vida-agent',
-    version,
-    bin: { 'vida-agent': './bin/vida-agent.ts' },
-    engines: { bun: '1.4.2' },
-    packageManager: 'bun@1.4.2',
-    private: false,
   };
 }
 
@@ -487,7 +460,7 @@ test('linked manifest paths fail closed before publishing an intent', () => {
     const target = path.join(root, 'manifest-target.json');
     writeFileSync(target, releaseJSON(makeManifest('0.1.2')));
     mkdirSync(path.dirname(path.join(root, manifestPath)), { recursive: true });
-    symlinkSync(target, path.join(root, manifestPath));
+    linkFixtureFile(path.join(root, manifestPath), target);
     const prepared = makePrepared('preparation-linked-manifest', '0.1.3');
 
     assert.throws(

@@ -68,6 +68,10 @@ export function nativeProducerPeerTarget(): 'bun-linux-x64' | 'bun-windows-x64' 
   return process.platform === 'win32' ? 'bun-linux-x64' : 'bun-windows-x64';
 }
 
+export function isLinuxHost(): boolean {
+  return process.platform === 'linux';
+}
+
 const ownedRequirements = 'Business requirements: docs/requirements.md.';
 
 /** Mark an initialization fixture sidecar's requirements as project-owned. */

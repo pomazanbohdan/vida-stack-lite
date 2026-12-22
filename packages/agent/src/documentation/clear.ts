@@ -116,7 +116,13 @@ function inventory(repositoryRoot: string, policy: Policy): DocumentHash[] {
 
     for (const name of names) {
       const file = `${directory}/${name}`;
-      const stat = lstatSync(path.join(repositoryRoot, file));
+      let stat: ReturnType<typeof lstatSync>;
+
+      try {
+        stat = lstatSync(path.join(repositoryRoot, file));
+      } catch (cause) {
+        throw new Error('documentation inventory contains an unsupported path', { cause });
+      }
 
       if (stat.isSymbolicLink()) throw new Error('documentation inventory contains a reparse point');
 

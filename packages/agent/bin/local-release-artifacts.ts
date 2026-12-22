@@ -539,10 +539,10 @@ function registerRepairSourceNode(state: RepairSourceState, relative: string, fi
   requireRelease(stat.isFile() ? stat.nlink === 1 : stat.isDirectory(), 'source is not regular');
 
   const physicalKey =
-    Number.isFinite(stat.ino) && stat.ino !== 0
-      ? JSON.stringify([stat.dev, stat.ino])
-      : process.platform === 'win32'
-        ? path.resolve(file).toLowerCase()
+    process.platform === 'win32'
+      ? path.resolve(file).toLowerCase()
+      : Number.isFinite(stat.ino) && stat.ino !== 0
+        ? JSON.stringify([stat.dev, stat.ino])
         : path.resolve(file);
 
   const previous = state.nodePaths.get(relative);

@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, readdir
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { isLinuxHost } from '../tooling/admission-gate-fixture.js';
 
 const script = join(import.meta.dir, '../../../install/install.sh');
 const manifestName = 'vida-agent-bun-linux-x64.manifest.json';
@@ -144,12 +145,16 @@ function staged(f: ReturnType<typeof fixture>) {
 }
 
 test('rejects local binaries until the build owner can verify them', () => {
+  if (!isLinuxHost()) return;
+
   const f = fixture();
   expect(f.run(['--binary', f.binary]).status).not.toBe(0);
   expect(readdirSync(f.home)).toEqual(['.vida']);
 });
 
 test('freezes the release tag and installs the two checksum-bound assets', () => {
+  if (!isLinuxHost()) return;
+
   const f = fixture('1.2.3', false, 'home\\slash"quote');
   const env = releaseMock(f);
   const result = f.run([], env);
@@ -175,6 +180,8 @@ test('freezes the release tag and installs the two checksum-bound assets', () =>
 });
 
 test('refuses an unrelated existing executable', () => {
+  if (!isLinuxHost()) return;
+
   const f = fixture();
   mkdirSync(join(f.home, '.local/bin'), { recursive: true });
   writeFileSync(f.command, 'unrelated');
@@ -183,6 +190,8 @@ test('refuses an unrelated existing executable', () => {
 });
 
 test('reuses the exact installed Linux executable without transferring or replacing it', () => {
+  if (!isLinuxHost()) return;
+
   const f = fixture();
   expect(f.run([], releaseMock(f)).status).toBe(0);
   const executableInode = statSync(f.command).ino;
@@ -206,6 +215,8 @@ test('reuses the exact installed Linux executable without transferring or replac
 });
 
 test('refuses drift during exact-repeat release discovery before running installed bytes', () => {
+  if (!isLinuxHost()) return;
+
   const f = fixture();
   expect(f.run([], releaseMock(f)).status).toBe(0);
   const before = readFileSync(f.receipt, 'utf8');
@@ -217,6 +228,8 @@ test('refuses drift during exact-repeat release discovery before running install
 });
 
 test('postcheck failure restores owned bytes and retains a retry fence', () => {
+  if (!isLinuxHost()) return;
+
   const f = fixture();
   const next = fixture('2.0.0', true);
   const env = releaseMock(f);
@@ -230,6 +243,8 @@ test('postcheck failure restores owned bytes and retains a retry fence', () => {
 });
 
 test('release and checksum failures preserve installed bytes and retain evidence', () => {
+  if (!isLinuxHost()) return;
+
   for (const mode of [
     'offline',
     'timeout',
@@ -258,6 +273,8 @@ test('release and checksum failures preserve installed bytes and retain evidence
 });
 
 test('limits streaming responses before they fill staging', () => {
+  if (!isLinuxHost()) return;
+
   for (const [mode, name, limit] of [
     ['oversize-sums', sumsName, 1024],
     ['oversize-manifest', manifestName, 1048576],
@@ -269,6 +286,8 @@ test('limits streaming responses before they fill staging', () => {
 });
 
 test('detects executable and receipt drift during backup without replacing them', () => {
+  if (!isLinuxHost()) return;
+
   for (const part of ['command', 'receipt'] as const) {
     const f = fixture();
     const env = releaseMock(f);
@@ -290,6 +309,8 @@ test('detects executable and receipt drift during backup without replacing them'
 });
 
 test('rejects a release with an incompatible native identity', () => {
+  if (!isLinuxHost()) return;
+
   const f = fixture();
   const env = releaseMock(f);
   expect(f.run([], env).status).toBe(0);
@@ -300,6 +321,8 @@ test('rejects a release with an incompatible native identity', () => {
 });
 
 test('uncertain publish or receipt effects retain state and block retry', () => {
+  if (!isLinuxHost()) return;
+
   for (const target of ['first-publish', 'update-publish', 'receipt']) {
     const f = fixture();
     const env = releaseMock(f);
@@ -324,6 +347,8 @@ test('uncertain publish or receipt effects retain state and block retry', () => 
 });
 
 test('a killed installer retains its in-flight marker and refuses a new operation', () => {
+  if (!isLinuxHost()) return;
+
   for (const part of ['publish', 'receipt'] as const) {
     const f = fixture();
     const env = releaseMock(f);
@@ -346,6 +371,8 @@ test('a killed installer retains its in-flight marker and refuses a new operatio
 });
 
 test('rejects an unsupported architecture before creating installer state', () => {
+  if (!isLinuxHost()) return;
+
   const f = fixture();
   const uname = join(f.tools, 'uname');
   writeFileSync(uname, '#!/bin/sh\n[ "$1" = -s ] && echo Linux || echo aarch64\n');
@@ -355,6 +382,8 @@ test('rejects an unsupported architecture before creating installer state', () =
 });
 
 test('limits native identity output while the command is running', () => {
+  if (!isLinuxHost()) return;
+
   const f = fixture();
   writeFileSync(f.binary, '#!/bin/sh\nhead -c 1048576 /dev/zero\n');
   const result = f.run([], releaseMock(f));

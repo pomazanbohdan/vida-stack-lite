@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeFixtureFile } from '../tooling/admission-gate-fixture.js';
 import { capturedModuleInputs, coverageInputs, coverageToolInputs, sha256 } from '../tooling/bun-coverage-evidence.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -34,13 +35,10 @@ async function captureTest(
   let passed = false;
 
   try {
-    const write = (file: string, bytes: string | Buffer): void => {
-      const target = path.join(root, file);
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(target, bytes);
-    };
+    const write = (file: string, bytes: string | Buffer): void => writeFixtureFile(root, file, bytes);
 
-    for (const file of coverageToolInputs) write(file, 'inert captured tool input\n');
+    for (const file of coverageToolInputs)
+      write(file, /\.(?:[cm]?[jt]sx?)$/u.test(file) ? 'export {};\n' : 'inert captured tool input\n');
     write('package.json', JSON.stringify({ files: ['src/**', 'bin/**'], scripts: {} }));
     write('.bun-version', readFileSync(path.join(packageRoot, '.bun-version')));
     write('src/fixture.ts', 'export const fixture = true;\n');
