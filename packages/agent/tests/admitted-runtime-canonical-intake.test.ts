@@ -7,6 +7,7 @@ import { runtimePackageCodePaths } from '../src/config/runtime-config.js';
 import {
   assertAdmittedRuntimeCodeCurrent,
   readAdmittedSessionExecutionContext,
+  readAdmittedSessionIntakeForWork,
 } from '../src/orchestration/admitted-session-execution.js';
 import { assertAdmittedRuntimeWithSingleSnapshot } from './helpers/admitted-runtime-snapshot-observer.js';
 import { createAutomaticWorkAdmissionFixture as fixture } from './helpers/automatic-work-admission-fixture.js';
@@ -93,6 +94,61 @@ test.each(['runtime', 'context'] as const)(
     }
   },
 );
+
+test('admitted session intake preserves and validates its optional Source authorization path', () => {
+  const f = fixture(false, true);
+
+  try {
+    const input = f.prepare('source-authorization', 'user:source-authorization');
+    input.intakePath = '.agent/work/source-authorization/raw-intake.json';
+    const sourceAuthorizationPath = '.agent/work/source-authorization/authorization.json';
+
+    const rawIntake = {
+      schema: 'VidaLocalSessionIntake/v1',
+      work_item: input.workItem,
+      native_session_handle: input.nativeSessionHandle,
+      scope_path: input.scopePath,
+      acceptance_path: input.acceptancePath,
+      source_authorization_path: sourceAuthorizationPath,
+      runtime_code_paths: input.runtimeCodePaths,
+      route: input.route,
+      risk: input.risk,
+      change_kind: input.changeKind,
+    };
+
+    writeFileSync(path.join(f.root, input.intakePath), JSON.stringify(rawIntake));
+    const result = f.admit(input);
+
+    if (result.host.work === null) throw new Error('Admitted fixture has no Host work');
+
+    const work = result.host.work,
+      reference = work.artifacts.find((artifact) => artifact.artifact_id === 'local-session-intake');
+
+    if (reference === undefined) throw new Error('Canonical intake artifact is missing');
+    const preserved = readAdmittedSessionIntakeForWork(f.root, work);
+    expect('source_authorization_path' in preserved ? preserved.source_authorization_path : undefined).toBe(
+      sourceAuthorizationPath,
+    );
+
+    for (const invalid of ['', 42] as const) {
+      const bytes = Buffer.from(JSON.stringify({ ...rawIntake, source_authorization_path: invalid }));
+      writeFileSync(path.join(f.root, reference.path), bytes);
+
+      const invalidWork = {
+        ...work,
+        artifacts: work.artifacts.map((artifact) =>
+          artifact === reference ? { ...artifact, sha256: createHash('sha256').update(bytes).digest('hex') } : artifact,
+        ),
+      };
+
+      expect(() => readAdmittedSessionIntakeForWork(f.root, invalidWork)).toThrow(
+        'admitted local session intake Source authorization path is invalid',
+      );
+    }
+  } finally {
+    f.close();
+  }
+});
 
 test('admitted runtime guard denies a stale-inventory intake with no successor or continuation join', () => {
   const f = fixture(false, true);

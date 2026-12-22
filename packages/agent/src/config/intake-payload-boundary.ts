@@ -653,7 +653,23 @@ export function readAdmittedSessionIntakeForWork(
     'admitted local session intake identity or protected runtime path inventory differs',
   );
 
-  return { work_item: workItem, runtime_code_paths: runtimeCodePaths, native_session_handle: nativeSessionHandle };
+  const sourceAuthorizationPath: unknown = parsedIntake.source_authorization_path;
+
+  requireIntakeBoundaryExecution(
+    sourceAuthorizationPath === undefined ||
+      (isStringValue(sourceAuthorizationPath) && sourceAuthorizationPath.length > 0),
+    'admitted local session intake Source authorization path is invalid',
+  );
+
+  const intake = {
+    work_item: workItem,
+    runtime_code_paths: runtimeCodePaths,
+    native_session_handle: nativeSessionHandle,
+  };
+
+  if (sourceAuthorizationPath === undefined) return intake;
+
+  return { ...intake, source_authorization_path: sourceAuthorizationPath };
 }
 
 // Verbatim local copy of the session-engine-snapshot unknownArray guard (B-E18am):
