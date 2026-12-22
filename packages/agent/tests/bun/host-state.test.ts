@@ -300,6 +300,7 @@ import {
   previewHostStateStore,
   quiescentJournal,
 } from '../helpers/owner-recovery-fixture.ts';
+import { consumerMigrationRow } from '../helpers/consumer-migration-fixture.ts';
 import { withContinuationCleanup } from '../helpers/host-state-continuation-case.ts';
 
 // Keep a stable export snapshot because Bun updates live builtin namespaces when
@@ -12457,14 +12458,6 @@ test.each([
     );
   },
 );
-
-function consumerMigrationRow(database: Database, workspace: string, operationId: string) {
-  const query = database.query<{ payload: string; digest: string }, [string, string]>(
-    'SELECT payload,digest FROM agent_host_consumer_migration WHERE workspace_id=? AND operation_id=?',
-  );
-
-  return query.get(workspace, operationId);
-}
 
 test('consumer migration rejects incomplete beforeimages before invoking the file callback', async () => {
   preserveHostFixtureRoot = 'case failed or timed out';

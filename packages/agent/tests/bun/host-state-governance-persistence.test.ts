@@ -26,6 +26,7 @@ import {
 import { reserveRequiredOperation } from '../helpers/continuation-fixture.ts';
 import { governanceStoreRows } from '../helpers/session-ledger-readers.ts';
 import { rejectionReason } from '../helpers/expect-rejection.ts';
+import { consumeApprovalCounting } from '../helpers/consumer-migration-fixture.ts';
 
 let database!: Database;
 let store!: HostStateStore;
@@ -47,12 +48,6 @@ registerHostStateFixtureHooks({
 });
 
 const resultDigest = '8'.repeat(64);
-
-function consumeApprovalCounting(store: HostStateStore, onConsume: () => void) {
-  return store.consumeApproval('approvals', approvalBinding(), async () => {
-    onConsume();
-  });
-}
 
 describe('host SQLite governance persistence', () => {
   test('rejects malformed namespaces and approval records before any persistent state exists', async () => {
