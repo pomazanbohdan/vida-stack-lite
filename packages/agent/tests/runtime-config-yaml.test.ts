@@ -8,6 +8,7 @@ import { LibSQLStore } from '@mastra/libsql';
 import * as libsql from '@mastra/libsql';
 import { Workflow } from '@mastra/core/workflows';
 
+import { removeFixtureRoot } from '../tooling/admission-gate-fixture.js';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -104,7 +105,6 @@ const fixtureBundle = configuredAuthorityBytes
 const authorityText = configuredAuthorityBytes
   ? configuredAuthorityBytes.toString('utf8')
   : portableRuntimeConfigText(templateText);
-// TEST SETUP: the template is fixture data, never a runtime configuration fallback.
 
 const repositoryRoot = configuredRoot ?? (await fixtureRoot(authorityText));
 
@@ -3359,7 +3359,7 @@ function assertLibSqlSmokeDeadline(deadline: number, stage: string): void {
 
 async function removeRetainedLibSqlSmokeRoot(root: string, deadline: number): Promise<void> {
   assertLibSqlSmokeDeadline(deadline, 'before retained-root cleanup');
-  await rm(root, { recursive: true, force: true });
+  await removeFixtureRoot(root);
   assertLibSqlSmokeDeadline(deadline, 'after retained-root cleanup');
 
   if (await libSqlSmokeRootExists(root)) throw new Error(`LibSQL smoke root remained after cleanup: ${root}`);

@@ -2,6 +2,7 @@ import { spyOn } from 'bun:test';
 import { isBigIntValue } from '../src/contracts/predicate-primitives.js';
 import * as fs from 'node:fs';
 import { copyFileSync, renameSync, symlinkSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 
 const replacedGateRoots = new Set<string>();
@@ -29,6 +30,21 @@ export function replaceAdmissionGate(fixture: { readonly root: string }): void {
   replacedGateRoots.add(fixture.root);
 
   if (!restoreGateStat) installGateStatSpy();
+}
+
+/** Remove an owned fixture root after libSQL releases its Windows handle on collection. */
+export async function removeFixtureRoot(root: string): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rm(root, { recursive: true, force: true });
+
+      return;
+    } catch (error) {
+      if (attempt >= 20 || !(error instanceof Error && 'code' in error && error.code === 'EBUSY')) throw error;
+      globalThis.Bun?.gc(true);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
 }
 
 export function restoreAdmissionGateReplacements(): void {
