@@ -286,6 +286,17 @@ import {
   runtimeCodeRebindVerifier,
   suspendPresent,
 } from '../helpers/continuation-fixture.ts';
+import {
+  governanceCount,
+  governanceStoreRows,
+  hostStateRows,
+  hostStateRowsByWorkspace,
+  nativeSessionLedgerRow,
+  orderedGovernanceRows,
+  replaceSessionLedgerRow,
+  sessionLedgerRow,
+  sessionLedgerRows,
+} from '../helpers/session-ledger-readers.ts';
 import { withContinuationCleanup } from '../helpers/host-state-continuation-case.ts';
 
 // Keep a stable export snapshot because Bun updates live builtin namespaces when
@@ -335,13 +346,6 @@ function isLstatResult(value: unknown): value is { nlink: number | bigint } {
     (isNumberValue(value.nlink) || typeof value.nlink === 'bigint')
   );
 }
-
-type GovernanceStoreSqlRow = {
-  readonly store_id: string;
-  readonly generation: string;
-  readonly revision: number;
-  readonly digest: string;
-};
 
 test('Host state fixture preserves captured root instruction bytes', () => {
   for (const name of ['AGENTS.md', 'AGENT.sidecar.md']) {
@@ -5491,30 +5495,6 @@ test('historical capture releases its original owner while preserving the same-o
   );
 });
 
-function replaceSessionLedgerRow(
-  database: Database,
-  payload: string,
-  digest: string,
-  workspaceId: string,
-  workId: string,
-  revision: SQLQueryBindings,
-  expectedDigest: SQLQueryBindings,
-) {
-  return database
-    .query<never, SQLQueryBindings[]>(
-      'UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND revision=? AND digest=?',
-    )
-    .run(payload, digest, workspaceId, workId, revision, expectedDigest);
-}
-
-function nativeSessionLedgerRow(database: Database, workspaceId: string, workId: string) {
-  return database
-    .query<RevisionPayloadDigestSqlRow, [string, string]>(
-      'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=1',
-    )
-    .get(workspaceId, workId);
-}
-
 test('configured continuation lookup exposes the complete prewriter wave and each retained issue status', async () => {
   preserveHostFixtureRoot = 'case failed or timed out';
   await withConfiguredFrontierHostFixture((f, { workspaceId, input }) => {
@@ -5745,36 +5725,6 @@ test('configured code adoption refuses retained Source ownership before endpoint
   });
   preserveHostFixtureRoot = false;
 });
-
-function governanceCount(database: Database) {
-  return database.query<ScalarCountRow, []>('SELECT count(*) AS count FROM agent_host_governance').get()?.count;
-}
-
-function hostStateRows(database: Database): HostStateSqlRow[] {
-  return database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id').all();
-}
-
-function sessionLedgerRows(database: Database): SessionLedgerSqlRow[] {
-  return database.query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger').all();
-}
-
-function sessionLedgerRow(database: Database) {
-  return database.query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger').get();
-}
-
-function governanceStoreRows(database: Database) {
-  return database.query<GovernanceStoreSqlRow, []>('SELECT * FROM agent_host_governance_stores').all();
-}
-
-function hostStateRowsByWorkspace(database: Database) {
-  return database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY workspace_id,kind,id').all();
-}
-
-function orderedGovernanceRows(database: Database): GovernanceSqlRow[] {
-  return database
-    .query<GovernanceSqlRow, []>('SELECT * FROM agent_host_governance ORDER BY workspace_id,store_id,kind,record_key')
-    .all();
-}
 
 test('configured continuation digest repair preserves linked state, fences native producers and resumes exact UNKNOWN', async () => {
   preserveHostFixtureRoot = 'case failed or timed out';
