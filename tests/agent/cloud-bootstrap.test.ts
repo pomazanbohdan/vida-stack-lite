@@ -14,6 +14,34 @@ const parts = patch.script.split('bun tooling/agent/cloud-tooling-setup.ts\n');
 assert.equal(parts.length, 2);
 const prelude = parts[0]!;
 
+function posixPath(value: string): string {
+  if (process.platform !== 'win32') return value;
+
+  return value
+    .replace(/\\/g, '/')
+    .replace(/^([A-Za-z]):/, (_match, drive: string) => '/' + drive.toLowerCase());
+}
+
+function posixSearchPath(): string {
+  if (process.platform !== 'win32') return process.env.PATH ?? '';
+
+  return ['/ucrt64/bin', '/usr/bin', '/bin', '/mingw64/bin', '/cmd'].join(':');
+}
+
+function bashExecutable(): string {
+  if (process.platform !== 'win32') return 'bash';
+
+  const gitBash = path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'bin', 'bash.exe');
+
+  return existsSync(gitBash) ? gitBash : 'bash';
+}
+
+const shellTimeoutMs = process.platform === 'win32' ? 20_000 : 5000;
+
+function shellQuote(value: string): string {
+  return "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
 for (const mode of ['matching', 'valid', 'bad-checksum', 'wrong-version'] as const) {
   test(`Cloud Bun bootstrap preserves its installation contract for ${mode}`, () => {
     const root = mkdtempSync(path.join(tmpdir(), 'vida-bun-bootstrap-'));
@@ -47,19 +75,22 @@ for (const mode of ['matching', 'valid', 'bad-checksum', 'wrong-version'] as con
     try {
       const initialized = Bun.spawnSync(['git', 'init', '--quiet', root], { stdout: 'pipe', stderr: 'pipe' });
       assert.equal(initialized.exitCode, 0, initialized.stderr.toString());
-      const result = Bun.spawnSync(['bash', '-c', prelude], {
-        cwd: root,
-        env: {
-          ...process.env,
-          HOME: home,
-          TMPDIR: scratch,
-          PATH: commands + ':' + process.env.PATH,
-          VIDA_BOOTSTRAP_CONTROL: root,
+      const result = Bun.spawnSync(
+        [bashExecutable(), '-c', `export PATH=${shellQuote(posixPath(commands))}:"$PATH"\n${prelude}`],
+        {
+          cwd: root,
+          env: {
+            ...process.env,
+            HOME: posixPath(home),
+            TMPDIR: posixPath(scratch),
+            PATH: [posixPath(commands), posixSearchPath()].join(':'),
+            VIDA_BOOTSTRAP_CONTROL: posixPath(root),
+          },
+          stdout: 'pipe',
+          stderr: 'pipe',
+          timeout: shellTimeoutMs,
         },
-        stdout: 'pipe',
-        stderr: 'pipe',
-        timeout: 5000,
-      });
+      );
       assert.equal(result.signalCode, undefined);
       for (const key of ['maintenance.autoDetach', 'gc.autoDetach']) {
         const configured = Bun.spawnSync(['git', 'config', '--local', '--get', key], {
@@ -83,7 +114,7 @@ for (const mode of ['matching', 'valid', 'bad-checksum', 'wrong-version'] as con
     } finally {
       if (verified) rmSync(root, { recursive: true });
     }
-  });
+  }, shellTimeoutMs * 2);
 }
 
 test('Cloud plugin setup rejects invalid provisioning options before running its installers', () => {
