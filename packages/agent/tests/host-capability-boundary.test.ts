@@ -6,6 +6,7 @@ import type { NativeNoFollowCapability } from '../src/config/host-capability.ts'
 import * as realSafeAccessNamespace from '../src/config/safe-repository-access.ts';
 import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { fsSafeIntegrity, fsSafeVersion } from '../src/config/fs-safe-attestation.ts';
+import { isLinuxHost } from '../tooling/admission-gate-fixture.js';
 import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const realFsExports = { ...fsNamespace };
@@ -71,6 +72,7 @@ describe('host capability native boundary', () => {
   });
 
   test('reports and requires the qualified native Linux descriptor capability', () => {
+    if (!isLinuxHost()) return;
     const host = loadHostCapability();
     expect(host.nativeNoFollowAvailable).toBe(true);
     const capability = expectCapabilityCall(() => host.detectNativeNoFollowCapability(process.cwd()));

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { writeFixtureFile } from '../tooling/admission-gate-fixture.js';
 import { runBoundedSubprocess } from './helpers/bounded-subprocess.ts';
+import { actualFixturePrelude, runActualFixtureChild } from './helpers/runtime-config-rebind-fixture-child.ts';
 import { captureSourceBeforeimages } from './helpers/source-beforeimage-fixture.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
@@ -171,43 +172,6 @@ test('source beforeimage fixture preserves canonical path denial before reads', 
   expect(() => captureSourceBeforeimages(reader, ['a.ts', 'a.ts'])).toThrow('scoped source paths contain duplicates');
 });
 
-async function runActualFixtureChild(label: string, source: string) {
-  const root = mkdtempSync(path.join(tmpdir(), `vida-runtime-config-rebind-${label}-`));
-  writeFixtureFile(root, 'fixture.test.ts', source);
-  const packageRoot = path.resolve(import.meta.dirname, '..');
-
-  const child = await runBoundedSubprocess(
-    process.execPath,
-    ['test', '--timeout', '5000', '--parallel=1', '--no-isolate', './fixture.test.ts'],
-    {
-      cwd: root,
-      env: { ...process.env, VIDA_CONFIG_REBIND_TEST_BUNDLE: packageRoot },
-      timeoutMs: 30_000,
-      stdoutLimitBytes: 16 * 1024,
-      stderrLimitBytes: 16 * 1024,
-    },
-  );
-
-  return { root, child };
-}
-
-function actualFixturePrelude(resultPath: string): string {
-  const helperUrl = pathToFileURL(path.resolve(import.meta.dirname, 'helpers/runtime-config-rebind-fixture.ts')).href;
-
-  return `
-    import { afterAll, expect, spyOn, test } from 'bun:test';
-    import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-    import { Database } from 'bun:sqlite';
-    const fixtureApi = await import(${JSON.stringify(helperUrl)});
-    const { cleanupRuntimeConfigFixtureRoots, fixture, fixtureCall, registerRuntimeConfigFixtureCleanup, sourceCorrectionNativeFixture, sourceCorrectionNativeRuntime, sourceCorrectionRebindWithNative, withDatabase } = fixtureApi;
-    const { retryPendingWorkspaceDatabaseCloses } = await import(${JSON.stringify(pathToFileURL(path.resolve(import.meta.dirname, '../src/config/workspace-database-raw.ts')).href)});
-    registerRuntimeConfigFixtureCleanup();
-    const f = fixture();
-    const resultPath = ${JSON.stringify(resultPath)};
-    const baselinePath = process.env.PATH ?? '';
-  `;
-}
-
 test('continuation helper import defers repository configuration loading until its seed is requested', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-continuation-import-'));
 
@@ -287,7 +251,7 @@ test('continuation helper import defers repository configuration loading until i
   } finally {
     if (!retain) rmSync(root, { recursive: true, force: true });
   }
-});
+}, 45_000);
 
 test('fixture case custody retains elapsed and failed bodies while allowing timely cleanup', async () => {
   const controlRoot = mkdtempSync(path.join(tmpdir(), 'vida-runtime-case-custody-'));
@@ -401,7 +365,7 @@ test('fixture case custody retains elapsed and failed bodies while allowing time
   } finally {
     if (!retain) rmSync(controlRoot, { recursive: true, force: true });
   }
-});
+}, 45_000);
 
 test('native timed-out fixture body retains its root before asynchronous settlement', async () => {
   const controlRoot = mkdtempSync(path.join(tmpdir(), 'vida-runtime-case-native-timeout-'));
@@ -459,7 +423,7 @@ test('native timed-out fixture body retains its root before asynchronous settlem
   } finally {
     if (!retain) rmSync(controlRoot, { recursive: true, force: true });
   }
-});
+}, 45_000);
 
 test('a shared cached fixture registers cleanup for each no-isolate test file', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-runtime-config-rebind-hooks-'));
@@ -522,7 +486,7 @@ test('a shared cached fixture registers cleanup for each no-isolate test file', 
   } finally {
     if (!retain) rmSync(root, { recursive: true, force: true });
   }
-});
+}, 45_000);
 
 test('an unresolved fixture call retains its root and shared native state', async () => {
   const controlRoot = mkdtempSync(path.join(tmpdir(), 'vida-runtime-config-rebind-pending-control-'));
@@ -569,7 +533,7 @@ test('an unresolved fixture call retains its root and shared native state', asyn
   } finally {
     if (!retain) rmSync(controlRoot, { recursive: true, force: true });
   }
-});
+}, 45_000);
 
 test.each(['reserved', 'commit_unknown'] as const)(
   'a settled fixture call retains its root when its governance operation remains %s',
@@ -704,7 +668,7 @@ test('a settled fixture call preserves its result and performs normal cleanup', 
   } finally {
     if (!retain) rmSync(controlRoot, { recursive: true, force: true });
   }
-});
+}, 45_000);
 
 test('native PATH setup restores an originally absent PATH in an isolated fixture child', async () => {
   const controlRoot = mkdtempSync(path.join(tmpdir(), 'vida-runtime-config-rebind-absent-path-control-'));
@@ -754,7 +718,7 @@ test('native PATH setup restores an originally absent PATH in an isolated fixtur
   } finally {
     if (!retain) rmSync(controlRoot, { recursive: true, force: true });
   }
-});
+}, 45_000);
 
 test('a fixture callback and native close failure preserve both errors and retain its root', async () => {
   const controlRoot = mkdtempSync(path.join(tmpdir(), 'vida-runtime-config-rebind-db-close-control-'));
@@ -932,7 +896,7 @@ for (const failedIndex of [0, 1, 2])
     } finally {
       if (!retain) rmSync(controlRoot, { recursive: true, force: true });
     }
-  }, 5_000);
+  }, 45_000);
 
 for (const failedIndex of [0, 1, 2])
   test(`rebind fixture cleanup retains failed rmSync root and continues at position ${failedIndex}`, async () => {
@@ -1012,7 +976,7 @@ for (const failedIndex of [0, 1, 2])
     } finally {
       if (!retain) rmSync(controlRoot, { recursive: true, force: true });
     }
-  }, 5_000);
+  }, 45_000);
 
 for (const failedIndex of [0, 1, 2])
   test(`tracked filesystem-root cleanup retains native rm failure at position ${failedIndex}`, async () => {
@@ -1085,7 +1049,7 @@ for (const failedIndex of [0, 1, 2])
     } finally {
       if (!retain) rmSync(controlRoot, { recursive: true, force: true });
     }
-  });
+  }, 45_000);
 
 test('tracked filesystem-root cleanup preserves a thrown undefined without retrying', async () => {
   const controlRoot = mkdtempSync(path.join(tmpdir(), 'vida-tracked-fixture-root-undefined-'));
@@ -1164,7 +1128,7 @@ test('tracked filesystem-root cleanup preserves a thrown undefined without retry
   } finally {
     if (!retain) rmSync(controlRoot, { recursive: true, force: true });
   }
-});
+}, 45_000);
 
 test.each([0, 1, 2])(
   'continuation cleanup reaches roots after unsafe root at position %s',

@@ -4,6 +4,7 @@ import {
   runTaskSynthesisPublicActions,
   runSourcePrewriterPublicActions,
 } from './helpers/public-prewriter-fixture.ts';
+import { fixtureModuleExports } from '../tooling/admission-gate-fixture.js';
 import { run } from '../bin/run.ts';
 import { expectRejection, rejectionReason } from './helpers/expect-rejection.ts';
 import { test, expect, spyOn } from 'bun:test';
@@ -13,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../src/contracts/public-ingress.ts';
+import { canonicalJson, canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../src/config/runtime-config.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
@@ -28,7 +29,6 @@ import {
   openConfiguredMastraSessionLedger,
   type MastraSessionLedger,
   type MastraLedgerItem,
-  type MastraSessionLedgerState,
 } from '../src/orchestration/persistent-session-handoff.ts';
 import { MastraSessionBridge } from '../src/orchestration/mastra-session-bridge.ts';
 import {
@@ -39,12 +39,9 @@ import {
   type WorkflowExecutionCapability,
   type WorkflowSessionReservation,
 } from '../src/runtime-kernel.ts';
-import { parseWorkflowApprovalConsumptionRecord } from '../src/governance/workflow-approval-consumption-contract.ts';
 import type {
   AssignmentAttempt,
   InterruptedSourceRetirementRequest,
-  StateVersion,
-  WorkIdentity,
   WorkflowAttemptApprovalAuthorization,
   HostStateSnapshot,
 } from '../src/host-state.ts';
@@ -53,177 +50,24 @@ import type { Database } from 'bun:sqlite';
 import type { AgentRuntimeConfig, WorkItemSelection } from '../src/config/runtime-config.ts';
 import type { LocalWorkAdmissionInput } from '../src/orchestration/local-work-admission.ts';
 import type { SessionBridgeObservation } from '../src/orchestration/mastra-session-bridge-contract.ts';
-import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import {
+  hasReservation,
+  isUnknownFunction,
+  legacyJournalState,
+  readPersistedApproval,
+  requireFunction,
+  requireRecord,
+  requireRetirementInspection,
+  requireValue,
+  withoutCorrectionFields,
+  type GovernanceApprovalRow,
+} from './helpers/interrupted-source-retirement-records.ts';
 
 type MastraSessionBridgeInstance = Awaited<ReturnType<typeof MastraSessionBridge.open>>;
-
-function hasReservation(
-  item: MastraLedgerItem | undefined,
-): item is MastraLedgerItem & { readonly host_reservation: WorkflowSessionReservation } {
-  return item?.host_reservation !== undefined;
-}
-
-function legacyJournalState(state: MastraSessionLedgerState) {
-  const legacyItems = (items: readonly MastraLedgerItem[]) =>
-    items.map((item) => {
-      if (!hasReservation(item)) return item;
-
-      const reservation = item.host_reservation,
-        authorization = reservation.authorization;
-
-      return {
-        ...item,
-        host_reservation: {
-          ...reservation,
-          receipt: { ...reservation.receipt, attempt: withoutCorrectionFields(reservation.receipt.attempt) },
-          authorization:
-            authorization === null
-              ? null
-              : {
-                  ...authorization,
-                  receipt: {
-                    ...authorization.receipt,
-                    attempt: withoutCorrectionFields(authorization.receipt.attempt),
-                  },
-                },
-        },
-      };
-    });
-
-  return {
-    ...state,
-    items: legacyItems(state.items),
-    completed: state.completed.map((step) => ({ ...step, items: legacyItems(step.items) })),
-  };
-}
-
-function requireValue<T>(value: T | null | undefined, label: string): T {
-  if (value === null || value === undefined) throw new Error(`Missing ${label} in synthetic fixture`);
-
-  return value;
-}
-
-function requireRecord(value: unknown, label: string): Record<string, unknown> {
-  if (!isPlainRecord(value)) throw new Error(`Invalid ${label} in synthetic fixture`);
-
-  return value;
-}
-
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
-  return typeof value === 'function';
-}
-
-function requireFunction(value: unknown, label: string): (...args: unknown[]) => unknown {
-  if (!isUnknownFunction(value)) throw new Error(`Invalid ${label} in synthetic fixture`);
-
-  return (...args: unknown[]) => value.call(undefined, ...args);
-}
-
-function withoutCorrectionFields(attempt: AssignmentAttempt) {
-  const { correction_generation: _generation, correction_authorization: _authorization, ...legacyAttempt } = attempt;
-
-  return legacyAttempt;
-}
-
-function requireString(value: unknown, label: string): string {
-  if (!isStringValue(value)) throw new Error(`Invalid ${label} in synthetic fixture`);
-
-  return value;
-}
-
-function requireStrings(value: unknown, label: string): string[] {
-  if (!Array.isArray(value)) throw new Error(`Invalid ${label} in synthetic fixture`);
-
-  return value.map((entry) => requireString(entry, label));
-}
-
-function requireStateVersion(value: unknown, label: string): StateVersion {
-  const version = requireRecord(value, label);
-
-  if (!isNumberValue(version.revision) || !Number.isSafeInteger(version.revision) || !isStringValue(version.digest))
-    throw new Error(`Invalid ${label} in synthetic fixture`);
-
-  return { revision: version.revision, digest: version.digest };
-}
-
-function requireRetirementInspection(value: unknown) {
-  const result = requireRecord(value, 'retirement inspection'),
-    request = requireRecord(result.request, 'retirement inspection request'),
-    identity = requireRecord(request.identity, 'retirement identity'),
-    projectIds = requireStrings(identity.project_ids, 'project IDs');
-
-  if (
-    result.status !== 'interrupted_source_retirement_inspected' ||
-    !isNumberValue(request.attempt) ||
-    !Number.isSafeInteger(request.attempt) ||
-    !isNumberValue(request.expectedMaintenanceGeneration) ||
-    !Number.isSafeInteger(request.expectedMaintenanceGeneration)
-  )
-    throw new Error('Invalid retirement inspection in synthetic fixture');
-
-  const workIdentity: WorkIdentity = {
-    repository_id: requireString(identity.repository_id, 'repository ID'),
-    project_ids: projectIds,
-    integrations_digest: requireString(identity.integrations_digest, 'integrations digest'),
-    work_id: requireString(identity.work_id, 'work ID'),
-  };
-
-  return {
-    status: 'interrupted_source_retirement_inspected',
-    owner_thread_id: requireString(result.owner_thread_id, 'owner thread ID'),
-    request: {
-      identity: workIdentity,
-      attempt: request.attempt,
-      actionId: requireString(request.actionId, 'action ID'),
-      issueId: requireString(request.issueId, 'issue ID'),
-      expectedWork: requireStateVersion(request.expectedWork, 'work version'),
-      expectedLedger: requireStateVersion(request.expectedLedger, 'ledger version'),
-      expectedJournal: requireStateVersion(request.expectedJournal, 'journal version'),
-      expectedMaintenanceGeneration: request.expectedMaintenanceGeneration,
-    },
-  };
-}
 
 type HostWorkRow = { readonly id: string; readonly payload: string };
 
 type SessionJournalRow = { readonly payload: string };
-
-type GovernanceApprovalRow = {
-  readonly store_id: string;
-  readonly record_key: string;
-  readonly revision: number;
-  readonly payload: string;
-  readonly digest: string;
-};
-
-function readPersistedApproval(
-  database: Database,
-  workspace: string,
-  approval: ReturnType<typeof parseWorkflowApprovalConsumptionRecord>,
-) {
-  const row = requireValue(
-    database
-      .query<GovernanceApprovalRow, [string, string, string]>(
-        "SELECT store_id,record_key,revision,payload,digest FROM agent_host_governance WHERE workspace_id=? AND store_id=? AND kind='approval' AND record_key=?",
-      )
-      .get(workspace, approval.store_id, canonicalJsonDigest(approval.binding)),
-    'persisted protected approval',
-  );
-
-  const record = parseWorkflowApprovalConsumptionRecord(JSON.parse(row.payload));
-  expect(row.digest).toBe(
-    canonicalJsonDigest({
-      workspace_id: workspace,
-      store_id: row.store_id,
-      kind: 'approval',
-      record_key: row.record_key,
-      revision: row.revision,
-      payload: record,
-    }),
-  );
-
-  return { row, record };
-}
 
 const bundle = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const traceFixturePhases = process.env.VIDA_TEST_FIXTURE_PHASES === '1';
@@ -1479,11 +1323,10 @@ test('public owner retirement restarts after lease expiry and package drift with
     await f.closeConnections();
     f.executionCapability = undefined;
     Date.now = () => realNow() + 3 * 60 * 60 * 1000;
-    const cliModule: unknown = await import(pathToFileURL(path.join(packageRoot, 'bin/run.ts')).href);
+    const loaded: unknown = await import(pathToFileURL(path.join(packageRoot, 'bin/run.ts')).href);
+    const cliModule = fixtureModuleExports(loaded);
 
-    if (!isPlainRecord(cliModule)) throw new Error('Invalid public CLI module');
-
-    const run = requireFunction(cliModule['run'], 'public CLI entry point'),
+    const run = requireFunction(cliModule.run, 'public CLI entry point'),
       requestRef = '.agent/work/stopped/retirement.json',
       cli = async (mode: 'inspect' | 'apply', handle: string = f.input.nativeSessionHandle) =>
         requireRecord(

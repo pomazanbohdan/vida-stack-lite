@@ -1,5 +1,5 @@
 import { spyOn } from 'bun:test';
-import { isBigIntValue } from '../src/contracts/predicate-primitives.js';
+import { isBigIntValue, isObjectValue } from '../src/contracts/predicate-primitives.js';
 import * as fs from 'node:fs';
 import {
   chmodSync,
@@ -66,6 +66,14 @@ export function nativeProducerJob(): 'native-linux-x64' | 'native-windows-x64' {
 
 export function nativeProducerPeerTarget(): 'bun-linux-x64' | 'bun-windows-x64' {
   return process.platform === 'win32' ? 'bun-linux-x64' : 'bun-windows-x64';
+}
+
+/** Copy an instantiated module namespace into a plain record across Bun host differences. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- dynamic import supplies an unparsed namespace across Bun hosts; each export is validated by the caller.
+export function fixtureModuleExports(value: unknown): { readonly run?: object } {
+  if (!isObjectValue(value)) throw new Error('Module namespace must be an object.');
+
+  return Object.assign({}, value);
 }
 
 export function fixtureCaseTimeout(standardMs: number, windowsMs: number): number {

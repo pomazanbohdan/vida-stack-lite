@@ -1035,7 +1035,7 @@
   },
   "tests/bun-coverage-report-validator.synthetic.test.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 4
+      "count": 1
     }
   },
   "tests/bun-sqlite-client.test.ts": {
@@ -1445,6 +1445,11 @@
       "count": 1
     }
   },
+  "tests/helpers/coverage-synthetic-validator.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
+    }
+  },
   "tests/helpers/crap-applicability-fixture.ts": {
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 3
@@ -1519,12 +1524,37 @@
       "count": 1
     }
   },
+  "tests/helpers/interrupted-source-retirement-records.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 1
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 7
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 2
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
   "tests/helpers/ledger-cache-observer.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 4
     },
     "anti-slop/no-unknown-parameters": {
       "count": 3
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    }
+  },
+  "tests/helpers/linux-simulation-observation.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 5
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
     },
     "anti-slop/no-unknown-returns": {
       "count": 1
@@ -1601,6 +1631,14 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 6
+    }
+  },
+  "tests/helpers/safe-repository-linux-simulation-suite.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    },
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
     }
   },
   "tests/helpers/session-authorization-rebind-child.ts": {
@@ -1707,16 +1745,10 @@
   },
   "tests/interrupted-source-retirement.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 10
-    },
-    "anti-slop/no-unknown-returns": {
       "count": 2
     },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
+    "anti-slop/no-unknown-parameters": {
+      "count": 3
     }
   },
   "tests/knip-precommit.test.ts": {
@@ -2136,17 +2168,6 @@
   "tests/safe-repository-large-file-custody.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 2
-    }
-  },
-  "tests/safe-repository-linux-simulation.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 7
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 8
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 1
     }
   },
   "tests/scoped-source-snapshot.test.ts": {
