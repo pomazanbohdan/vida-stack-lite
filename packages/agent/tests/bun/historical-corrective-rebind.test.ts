@@ -72,6 +72,7 @@ import {
   withDatabase,
   type MutableFixture,
 } from '../helpers/runtime-config-rebind-fixture.ts';
+import { agentHostRowSnapshot, expectRowsUnchanged } from '../helpers/agent-host-row-snapshot.ts';
 import { isRecord } from '../../src/contracts/forward-controller-values.ts';
 import { isObjectValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
@@ -664,22 +665,6 @@ function historicalRebindProof(input: {
   };
 }
 
-function rawRows(database: Database) {
-  const successorTable = database
-    .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_historical_corrective_successor'")
-    .get();
-
-  return {
-    host: database.query('SELECT * FROM agent_host_state ORDER BY kind,id').all(),
-    journal: database.query('SELECT * FROM agent_host_mastra_session_ledger ORDER BY work_id,attempt').all(),
-    successor: successorTable
-      ? database
-          .query('SELECT * FROM agent_host_historical_corrective_successor ORDER BY work_id,attempt,prior_revision')
-          .all()
-      : [],
-  };
-}
-
 test('A2 S-D tester generation-0: successor, reacquisition, prepare and authorize under B', async () => {
   const f = await createFailedFinalCorrectionFixture('failed-tester', { preparationInputs: false });
   let completed = false;
@@ -740,9 +725,9 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
       };
     // Live lease: no released entry yet → denied at successor, no CAS write.
 
-    const beforeLive = rawRows(f.database);
+    const beforeLive = agentHostRowSnapshot(f.database);
     expect(() => f.store.commitHistoricalCorrectiveSuccessor(successorRequest())).toThrow(/still holds a live lease/);
-    expect(rawRows(f.database)).toEqual(beforeLive);
+    expect(agentHostRowSnapshot(f.database)).toEqual(beforeLive);
 
     // Supported A-side entry release (existing owner): ordinary failed-tester disposal.
     const ticket = initial.host.ledger.tickets.find((entry) => entry.ticket_id === work0.lease!.ticket_id);
@@ -811,7 +796,7 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
         preparation_path: `.agent/work/${f.identity.work_id}/preparation.json`,
       }),
     );
-    const rowsBeforeCliDeny = rawRows(f.database);
+    const rowsBeforeCliDeny = agentHostRowSnapshot(f.database);
     await assert.rejects(
       run([
         '--project-root',
@@ -845,16 +830,16 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
       ]),
       /Historical corrective successor requires/,
     );
-    expect(rawRows(f.database)).toEqual(rowsBeforeCliDeny);
+    expect(agentHostRowSnapshot(f.database)).toEqual(rowsBeforeCliDeny);
 
     // The proven transition's released fence is the Host retained fence record.
     if (proof.status !== 'closed_config_transition_proven') throw new Error('Fixture proof shape missing');
     setHostFence(f.database, f.store.workspaceId, proof.transition.fence);
 
     const deniedSuccessor = (request: HistoricalCorrectiveSuccessorRequest, pattern: RegExp) => {
-      const before = rawRows(f.database);
-      expect(() => f.store.commitHistoricalCorrectiveSuccessor(request)).toThrow(pattern);
-      expect(rawRows(f.database)).toEqual(before);
+      expectRowsUnchanged(f.database, () => {
+        expect(() => f.store.commitHistoricalCorrectiveSuccessor(request)).toThrow(pattern);
+      });
     };
     // Unproven baseline.
 
@@ -1070,7 +1055,7 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
     );
     // A verifier returning a foreign authorization is denied by the Host
     // comparison before any CAS write.
-    const rowsBeforeStub = rawRows(f.database);
+    const rowsBeforeStub = agentHostRowSnapshot(f.database);
 
     const stubStore = new HostStateStore(
       f.database,
@@ -1098,7 +1083,7 @@ test('A2 S-D tester generation-0: successor, reacquisition, prepare and authoriz
     expect(() => stubStore.commitHistoricalCorrectiveSuccessor(successorRequest())).toThrow(
       /trusted transition authorization differs/,
     );
-    expect(rawRows(f.database)).toEqual(rowsBeforeStub);
+    expect(agentHostRowSnapshot(f.database)).toEqual(rowsBeforeStub);
     // Held maintenance fence in the Host retained fence record blocks the transaction.
     const heldRequest = successorRequest();
     setHostFence(f.database, f.store.workspaceId, {
@@ -1803,7 +1788,7 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
       .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work'")
       .run(canonicalJson(tamperedWorkRow), canonicalJsonDigest(tamperedWorkRow));
 
-    const rowsBeforeArchivedDeny = rawRows(database),
+    const rowsBeforeArchivedDeny = agentHostRowSnapshot(database),
       denySnap = store.readHostStateSnapshot(subject.identity),
       denyJournal = store.readWorkSessionJournal(subject.identity)!;
 
@@ -1822,7 +1807,7 @@ test('A2 S-D2-write settled gen-1: lineage join at journal read, prepare and arc
         sourceTransition: proof,
       }),
     ).toThrow(/assignment-index role differs/);
-    expect(rawRows(database)).toEqual(rowsBeforeArchivedDeny);
+    expect(agentHostRowSnapshot(database)).toEqual(rowsBeforeArchivedDeny);
     writeFileSync(archiveDenyPath, archiveDenyBytes);
     database
       .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work'")
@@ -1997,7 +1982,7 @@ test('A2 probe: entry-denied shapes deny at the successor transaction without CA
         journal = store.readWorkSessionJournal(subject.identity)!,
         configB = withProfileModel(subject.config, 'fixture-model-b');
 
-      const before = rawRows(database);
+      const before = agentHostRowSnapshot(database);
       expect(() =>
         store.commitHistoricalCorrectiveSuccessor({
           identity: subject.identity,
@@ -2024,7 +2009,7 @@ test('A2 probe: entry-denied shapes deny at the successor transaction without CA
           }),
         }),
       ).toThrow(entry.pattern);
-      expect(rawRows(database)).toEqual(before);
+      expect(agentHostRowSnapshot(database)).toEqual(before);
     } finally {
       database.close();
     }
@@ -2043,7 +2028,7 @@ test('A2 probe: entry-denied shapes deny at the successor transaction without CA
       journal = store.readWorkSessionJournal(subject.request.identity)!,
       configB = withProfileModel(configA, 'fixture-model-b');
 
-    const before = rawRows(database);
+    const before = agentHostRowSnapshot(database);
     expect(() =>
       store.commitHistoricalCorrectiveSuccessor({
         identity: subject.request.identity,
@@ -2070,7 +2055,7 @@ test('A2 probe: entry-denied shapes deny at the successor transaction without CA
         }),
       }),
     ).toThrow(/no supported release route/);
-    expect(rawRows(database)).toEqual(before);
+    expect(agentHostRowSnapshot(database)).toEqual(before);
   } finally {
     database.close();
   }
@@ -2101,7 +2086,7 @@ test('A2 probe: entry-denied shapes deny at the successor transaction without CA
       partlyJournalSnap = partlyStore.readWorkSessionJournal(partly.identity)!,
       partlyConfigB = withProfileModel(partly.config, 'fixture-model-b');
 
-    const partlyBefore = rawRows(partlyDb);
+    const partlyBefore = agentHostRowSnapshot(partlyDb);
     expect(() =>
       partlyStore.commitHistoricalCorrectiveSuccessor({
         identity: partly.identity,
@@ -2128,7 +2113,7 @@ test('A2 probe: entry-denied shapes deny at the successor transaction without CA
         }),
       }),
     ).toThrow(/unfinished issued effects/);
-    expect(rawRows(partlyDb)).toEqual(partlyBefore);
+    expect(agentHostRowSnapshot(partlyDb)).toEqual(partlyBefore);
     // A store constructed without the trusted verifier cannot commit at all.
 
     const bareStore = new HostStateStore(
@@ -2167,7 +2152,7 @@ test('A2 probe: entry-denied shapes deny at the successor transaction without CA
         }),
       }),
     ).toThrow(/trusted historical corrective successor verifier required/);
-    expect(rawRows(partlyDb)).toEqual(partlyBefore);
+    expect(agentHostRowSnapshot(partlyDb)).toEqual(partlyBefore);
   } finally {
     partlyDb.close();
   }
@@ -2379,12 +2364,12 @@ test('A2 CLI --correct: single invocation completes successor+authorize; stale p
     // Caller expected-version mismatch against PRE-successor state denies
     // before the successor commits (no blind retry hiding real conflicts).
 
-    const rowsBeforeStale = rawRows(f.database);
+    const rowsBeforeStale = agentHostRowSnapshot(f.database);
     await assert.rejects(
       run(correctArgs(String(released.journal!.version.revision), digestOf('stale-digest'))),
       /Correction journal version is stale/,
     );
-    expect(rawRows(f.database)).toEqual(rowsBeforeStale);
+    expect(agentHostRowSnapshot(f.database)).toEqual(rowsBeforeStale);
     // Happy path: one --correct invocation commits the successor (journal
     // revision +1) and completes prepare+authorize under B.
 
@@ -3427,9 +3412,9 @@ test('A2 rebind branch: successor moves config+code+schema under closed_config_r
         };
       },
       deniedRebind = (request: HistoricalCorrectiveSuccessorRequest, pattern: RegExp) => {
-        const before = rawRows(database);
-        expect(() => store.commitHistoricalCorrectiveSuccessor(request)).toThrow(pattern);
-        expect(rawRows(database)).toEqual(before);
+        expectRowsUnchanged(database, () => {
+          expect(() => store.commitHistoricalCorrectiveSuccessor(request)).toThrow(pattern);
+        });
       };
     // Rebind-branch fence negative: Host fence binding closure differs from
     // fenceBinding(plan, plan_digest) — the verifier denies in-branch.
