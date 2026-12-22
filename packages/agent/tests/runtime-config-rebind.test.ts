@@ -1,4 +1,4 @@
-import { test, expect, mock, spyOn } from 'bun:test';
+import { test, expect, spyOn } from 'bun:test';
 import { expectRejection } from './helpers/expect-rejection.ts';
 import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
@@ -15,7 +15,6 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import * as fs from 'node:fs';
 import { spawnSync, type SpawnSyncOptionsWithStringEncoding } from 'node:child_process';
 import {
   cooperativeReadonlyAssignments,
@@ -70,6 +69,7 @@ import {
   checkedResearchChangelogEvent,
   checkedSqliteInteger,
   checkedString,
+  checkedStringArray,
   cliChildDiagnostic,
   configureProfile,
   databaseState,
@@ -149,17 +149,9 @@ import type {
   RuntimeWorkflowAssignments,
   SessionLedgerPayloadRow,
 } from './helpers/runtime-config-rebind-fixture.ts';
-import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
-
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
-  return typeof value === 'function';
-}
-
-function invokeUnknownFunction(target: unknown, receiver: unknown, args: readonly unknown[]): unknown {
-  if (!isUnknownFunction(target)) throw new Error('Filesystem delegation target is not callable');
-
-  return target.call(receiver, ...args);
-}
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { expectCloseRegression, runWithReadAndCloseErrors } from './helpers/runtime-config-rebind-close-regression.ts';
+import { rebindPlanSubstitutions } from './helpers/rebind-plan-substitutions.ts';
 
 registerRuntimeConfigFixtureCleanup();
 
@@ -511,127 +503,6 @@ test.each(persistedEffectDenialCases)(
   },
 );
 
-const originalFsExports = { ...fs };
-
-type CloseRegressionStage =
-  | { readonly kind: 'not-run' }
-  | { readonly kind: 'succeeded' }
-  | { readonly kind: 'failed'; readonly error: unknown };
-
-type CloseRegressionOutcome =
-  | { readonly kind: 'not-run' }
-  | { readonly kind: 'returned'; readonly value: unknown }
-  | { readonly kind: 'threw'; readonly error: unknown };
-
-async function runWithReadAndCloseErrors(
-  fixture: Awaited<ReturnType<typeof retainedSourceCorrectionFixture>>,
-  targetPath: string,
-  bodyError: unknown,
-): Promise<{
-  readonly setup: CloseRegressionStage;
-  readonly operation: CloseRegressionOutcome;
-  readonly restoration: CloseRegressionStage;
-  readonly events: readonly string[];
-  readonly closeError: Error;
-}> {
-  const closeError = Error('injected descriptor close failure');
-  const events: string[] = [];
-  let targetFd: number | undefined;
-  let setup: CloseRegressionStage = { kind: 'not-run' };
-  let operation: CloseRegressionOutcome = { kind: 'not-run' };
-  let restoration: CloseRegressionStage = { kind: 'not-run' };
-
-  try {
-    try {
-      const target = originalFsExports.statSync(targetPath, { bigint: true });
-
-      const readSyncImpl = (...args: Parameters<typeof fs.readSync>): number => {
-        const fd = args[0];
-        const descriptor = originalFsExports.fstatSync(fd, { bigint: true });
-
-        if (descriptor.dev === target.dev && descriptor.ino === target.ino) {
-          targetFd = fd;
-          events.push('target-read');
-          throw bodyError;
-        }
-
-        const rawCount: unknown = invokeUnknownFunction(originalFsExports.readSync, originalFsExports, args);
-
-        if (!isNumberValue(rawCount)) throw new TypeError('readSync did not return a byte count');
-
-        return rawCount;
-      };
-
-      const closeSyncImpl = (...args: Parameters<typeof fs.closeSync>): void => {
-        const fd = args[0];
-
-        if (fd === targetFd) {
-          targetFd = undefined;
-          invokeUnknownFunction(originalFsExports.closeSync, originalFsExports, args);
-          events.push('real-close-completed');
-          events.push('injected-close-error');
-          throw closeError;
-        }
-
-        invokeUnknownFunction(originalFsExports.closeSync, originalFsExports, args);
-      };
-
-      const isReadSync = (value: (...args: never[]) => void): value is typeof fs.readSync =>
-        typeof value === 'function';
-
-      const isCloseSync = (value: (...args: never[]) => void): value is typeof fs.closeSync =>
-        typeof value === 'function';
-
-      if (!isReadSync(readSyncImpl) || !isCloseSync(closeSyncImpl))
-        throw new Error('Filesystem mock implementations are not callable');
-      const replacement = { ...originalFsExports, readSync: readSyncImpl, closeSync: closeSyncImpl };
-
-      await mock.module('node:fs', () => replacement);
-      const runner = await sourceCorrectionRebindWithNative(fixture.native.runtime);
-      setup = { kind: 'succeeded' };
-
-      try {
-        operation = {
-          kind: 'returned',
-          value: await fixture.read(runner),
-        };
-      } catch (error) {
-        operation = { kind: 'threw', error };
-      }
-    } catch (error) {
-      setup = { kind: 'failed', error };
-    }
-  } finally {
-    try {
-      await mock.module('node:fs', () => originalFsExports);
-      restoration = { kind: 'succeeded' };
-    } catch (error) {
-      restoration = { kind: 'failed', error };
-    }
-  }
-
-  return { setup, operation, restoration, events, closeError };
-}
-
-function expectCloseRegression(
-  result: Awaited<ReturnType<typeof runWithReadAndCloseErrors>>,
-  bodyError: unknown,
-): void {
-  expect(result.setup.kind).toBe('succeeded');
-  expect(result.restoration.kind).toBe('succeeded');
-  expect(result.events).toEqual(['target-read', 'real-close-completed', 'injected-close-error']);
-  expect(result.operation.kind).toBe('threw');
-
-  if (result.operation.kind !== 'threw') return;
-  expect(result.operation.error).toBeInstanceOf(AggregateError);
-
-  if (!(result.operation.error instanceof AggregateError)) return;
-  expect(Array.isArray(result.operation.error.errors)).toBe(true);
-  expect(result.operation.error.errors).toHaveLength(2);
-  expect(result.operation.error.errors[0]).toBe(bodyError);
-  expect(result.operation.error.errors[1]).toBe(result.closeError);
-}
-
 test.each(['PASS', 'FAIL'])(
   'internal recovery %s settles only its review and preserves original rights',
   async (status: 'PASS' | 'FAIL') => {
@@ -961,6 +832,53 @@ testProfile('closed Source transition survives later Host progress and denies ch
   await expectRejection(read(), /closed source delivery current Source differs/);
   f.put(changedPath, sourceBytes);
   expect((await read()).transition).toEqual(completion);
+
+  const operationRecord = checkedRecord(
+    parseFixtureJson(new TextDecoder('utf-8', { fatal: true }).decode(operation)),
+    'retained operation record',
+  );
+
+  const operationPlan = requiredCliObject(operationRecord, 'plan', 'retained operation plan');
+  const planDigest = requiredCliString(operationRecord, 'plan_digest', 'retained operation plan digest');
+
+  const retainedResult = checkedRecord(await read(), 'retained closed transition result');
+  const retainedTransition = checkedRecord(retainedResult.transition, 'retained closed transition');
+  const retainedFence = checkedRecord(retainedTransition.fence, 'retained closed transition fence');
+
+  expect(retainedFence.binding).toEqual({
+    schema: 'MaintenanceFenceBinding/v1',
+    project_ids: checkedStringArray(operationPlan.project_ids, 'retained plan project IDs'),
+    operation_id: requiredCliString(operationPlan, 'operation_id', 'retained plan operation ID'),
+    manifest_digest: planDigest,
+    request_digest: planDigest,
+    bindings_digest: canonicalJsonDigest({
+      selector: requiredCliString(operationPlan, 'selector_digest', 'retained plan selector'),
+      state: requiredCliString(operationPlan, 'state_digest', 'retained plan state'),
+    }),
+    closure_digest: canonicalJsonDigest({
+      old_receipt: requiredCliString(operationPlan, 'baseline_receipt', 'retained plan baseline receipt'),
+      target: requiredCliString(operationPlan, 'target_config_digest', 'retained plan target'),
+    }),
+    bundle_digest: requiredCliString(operationPlan, 'bundle_digest', 'retained plan bundle'),
+  });
+
+  for (const mutate of rebindPlanSubstitutions) {
+    const tampered = checkedRecord(
+      parseFixtureJson(new TextDecoder('utf-8', { fatal: true }).decode(operation)),
+      'retained operation record',
+    );
+
+    const plan = requiredCliObject(tampered, 'plan', 'retained operation plan');
+    mutate(plan);
+    tampered.plan_digest = canonicalJsonDigest({ schema: 'SourceDeliveryConfigRebindOperation/v1', plan });
+    f.put(operationPath, json(tampered));
+    await expectRejection(
+      read(),
+      /frozen operation invalid or foreign|source delivery close operation differs from its retained original bytes/,
+    );
+    f.put(operationPath, operation);
+  }
+
   expect(readFileSync(path.join(f.root, operationPath))).toEqual(operation);
   expect(readFileSync(path.join(f.root, sidecarPath))).toEqual(sidecar);
   expect(databaseState(f)).toEqual(after);

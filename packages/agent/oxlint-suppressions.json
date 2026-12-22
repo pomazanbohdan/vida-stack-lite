@@ -1062,7 +1062,7 @@
       "count": 4
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 5
+      "count": 4
     }
   },
   "tests/bun/host-state-current-v1.test.ts": {
@@ -2057,17 +2057,6 @@
     },
     "anti-slop/no-unknown-returns": {
       "count": 3
-    }
-  },
-  "tests/runtime-config-rebind.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 5
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 2
     }
   },
   "tests/runtime-config-yaml.test.ts": {
