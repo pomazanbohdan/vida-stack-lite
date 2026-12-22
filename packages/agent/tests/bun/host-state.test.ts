@@ -301,6 +301,7 @@ import {
   taskSourceBindingSideTables,
   workStateRepairRow,
 } from '../helpers/task-source-binding-rows.ts';
+import { currentConfigHostFixture, stripFixtureAssignmentAuthority } from '../helpers/host-state-config-fixture.ts';
 import { withContinuationCleanup } from '../helpers/host-state-continuation-case.ts';
 
 // Keep a stable export snapshot because Bun updates live builtin namespaces when
@@ -9181,20 +9182,6 @@ test('Host and readonly inspection share a lazy WorkState schema without caching
   }
 });
 
-function currentConfigHostFixture(id = 'work', resource = 'file:src/task.ts'): MutableHostStateWrite {
-  const seed = fixture(id, resource);
-  const configDigest = runtimeConfigDigest(loadRuntimeConfig(root));
-  const sourceRevision = '6'.repeat(64);
-  seed.nextWork.binding.team_id = 'default-development';
-  seed.nextWork.binding.config_digest = configDigest;
-  seed.nextWork.lifecycle.config_binding.config_digest = configDigest;
-  seed.nextWork.binding.work_source_revision = sourceRevision;
-  seed.nextWork.lifecycle.source_revision = sourceRevision;
-  firstTicket(seed.nextLedger).source_revision = sourceRevision;
-
-  return seed;
-}
-
 test('successor admission atomically releases predecessor rights and rejects changed retry or stale CAS', () => {
   preserveHostFixtureRoot = 'case failed or timed out';
   const active = commitHostState(currentConfigHostFixture('work', 'file:src/one.ts'));
@@ -9637,14 +9624,6 @@ test.each(['applied', 'planned'] as const)(
     preserveHostFixtureRoot = false;
   },
 );
-
-function stripFixtureAssignmentAuthority(value: unknown): void {
-  if (!isPlainRecord(value)) throw new Error('Assignment authority preimage is not a record.');
-  expect(Object.hasOwn(value, 'correction_generation')).toBe(true);
-  expect(Object.hasOwn(value, 'correction_authorization')).toBe(true);
-  Reflect.deleteProperty(value, 'correction_generation');
-  Reflect.deleteProperty(value, 'correction_authorization');
-}
 
 test(
   'correction-generation repair preserves a genuinely issued unknown writer and its approval custody',
