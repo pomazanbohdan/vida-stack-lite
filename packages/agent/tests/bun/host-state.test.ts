@@ -525,6 +525,27 @@ function invokeMalformedTrustedHostInput(input: unknown): unknown {
   return invokeUnknownFunction(createTestTrustedHostLauncherCapability, undefined, [input]);
 }
 
+function runtimeCodeRebindVerifier(
+  principal: string,
+  pointer: (
+    request: RuntimeCodeRebindRequest,
+  ) => Partial<Record<'owner_no_call_pointer' | 'owner_correction_pointer' | 'synthesis_correction_digest', string>>,
+  authorizationPrincipal: (request: RuntimeCodeRebindRequest) => string = () => principal,
+): RuntimeCodeRebindVerifier {
+  return {
+    principal,
+    verify: (request) => ({
+      schema: 'VidaRuntimeCodeRebindAuthorization/v1',
+      request_digest: canonicalJsonDigest(request),
+      principal: authorizationPrincipal(request),
+      forward_operation_id: request.forwardOperationId,
+      parent_manifest_digest: request.parentManifestDigest,
+      successor_manifest_digest: request.successorManifestDigest,
+      ...pointer(request),
+    }),
+  };
+}
+
 function suspendPresent(request: Parameters<typeof suspendLocalWork>[0]): PresentHostSnapshot {
   return presentSnapshot(suspendLocalWork(request));
 }
@@ -2080,18 +2101,11 @@ test(
       let rejectAuthorization = false;
       // Controlled qualification seam only; this does not attest installed runtime code.
 
-      const verifier: RuntimeCodeRebindVerifier = {
+      const verifier = runtimeCodeRebindVerifier(
         principal,
-        verify: (request) => ({
-          schema: 'VidaRuntimeCodeRebindAuthorization/v1',
-          request_digest: canonicalJsonDigest(request),
-          principal: rejectAuthorization ? 'fixture:foreign-rebind' : principal,
-          forward_operation_id: request.forwardOperationId,
-          parent_manifest_digest: request.parentManifestDigest,
-          successor_manifest_digest: request.successorManifestDigest,
-          owner_correction_pointer: request.focusedFailureCorrection!.ownerCorrectionPointer,
-        }),
-      };
+        (request) => ({ owner_correction_pointer: request.focusedFailureCorrection!.ownerCorrectionPointer }),
+        () => (rejectAuthorization ? 'fixture:foreign-rebind' : principal),
+      );
 
       const checked = new HostStateStore(
         f.database,
@@ -2871,6 +2885,24 @@ function workStateRepairRow(database: Database, workspaceId: string, operationId
     .get(workspaceId, operationId);
 }
 
+function taskSourceBindingReport(
+  request: Pick<TaskSourceBindingReport, 'operation' | 'operation_id' | 'request_id' | 'expected_host'>,
+  report_id: string,
+  status: TaskSourceBindingReport['status'],
+  binding: TaskSourceBindingReport['binding'],
+): TaskSourceBindingReport {
+  return {
+    schema: 'TaskSourceBindingReport/v1',
+    operation: request.operation,
+    operation_id: request.operation_id,
+    request_id: request.request_id,
+    report_id,
+    expected_host: request.expected_host,
+    status,
+    binding,
+  };
+}
+
 function taskSourceBindingSideTables(database: Database): unknown[] {
   return database
     .query(
@@ -3165,16 +3197,12 @@ test('task-source inspection preserves ownership and permits a distinct proposal
       'Issued inspection state version',
     );
 
-    const report: TaskSourceBindingReport = {
-      schema: 'TaskSourceBindingReport/v1',
-      operation: request.operation,
-      operation_id: request.operation_id,
-      request_id: request.request_id,
-      report_id: 'fixture:observed-inspection',
-      expected_host: request.expected_host,
-      status: 'observed',
+    const report = taskSourceBindingReport(
+      request,
+      'fixture:observed-inspection',
+      'observed',
       // Controlled Git observation, not an executed Git command or Source effect.
-      binding: createTaskSourceBinding({
+      createTaskSourceBinding({
         request,
         source_scope: requiredValue(f.journal.source_scope, 'Inspection Source scope'),
         canonical_host_common_dir: path.join(f.root, '.git'),
@@ -3186,7 +3214,7 @@ test('task-source inspection preserves ownership and permits a distinct proposal
           cwd: f.root,
         },
       }),
-    };
+    );
 
     const reportInput = { ...input, report, expectedActionStateVersion: actionVersion };
     const observed = f.store.reportTaskSourceBindingOperation(reportInput);
@@ -3459,15 +3487,8 @@ test('task-source issued and UNKNOWN actions retain reservations without exposin
     expect(f.store.inspectTaskSourceBindingAction(observation)).toEqual({ ...issued, command_argv: null });
     expect(policy).toHaveBeenCalledTimes(1);
 
-    const unknown: TaskSourceBindingReport = {
-      schema: 'TaskSourceBindingReport/v1',
-      operation: f.request.operation,
-      operation_id: f.request.operation_id,
-      request_id: f.request.request_id,
-      report_id: 'native-unit-unknown',
-      expected_host: f.request.expected_host,
-      status: 'unknown',
-      binding: null,
+    const unknown = {
+      ...taskSourceBindingReport(f.request, 'native-unit-unknown', 'unknown', null),
       reason: 'controlled cooperative report, no command executed',
     };
 
@@ -3618,15 +3639,11 @@ test.each(['direct', 'recovered-unknown'] as const)(
       const inspected = f.store.reportTaskSourceBindingOperation({
         ...inspectInput,
         expectedActionStateVersion: inspectVersion,
-        report: {
-          schema: 'TaskSourceBindingReport/v1',
-          operation: inspectRequest.operation,
-          operation_id: inspectRequest.operation_id,
-          request_id: inspectRequest.request_id,
-          report_id: 'cooperative-unit-host-inspected',
-          expected_host: inspectRequest.expected_host,
-          status: 'observed',
-          binding: createTaskSourceBinding({
+        report: taskSourceBindingReport(
+          inspectRequest,
+          'cooperative-unit-host-inspected',
+          'observed',
+          createTaskSourceBinding({
             request: inspectRequest,
             source_scope: sourceScope,
             canonical_host_common_dir: path.join(root, '.git'),
@@ -3638,7 +3655,7 @@ test.each(['direct', 'recovered-unknown'] as const)(
               cwd: root,
             },
           }),
-        },
+        ),
       });
 
       expect(inspected.status).toBe('reported');
@@ -3668,14 +3685,7 @@ test.each(['direct', 'recovered-unknown'] as const)(
       const unknownReport: TaskSourceBindingReport | null =
         reportMode === 'recovered-unknown'
           ? {
-              schema: 'TaskSourceBindingReport/v1',
-              operation: f.request.operation,
-              operation_id: f.request.operation_id,
-              request_id: f.request.request_id,
-              report_id: 'cooperative-unit-pending-observation',
-              expected_host: f.request.expected_host,
-              status: 'unknown',
-              binding: null,
+              ...taskSourceBindingReport(f.request, 'cooperative-unit-pending-observation', 'unknown', null),
               reason: 'fresh fixture observation pending; no command executed',
             }
           : null;
@@ -3711,15 +3721,11 @@ test.each(['direct', 'recovered-unknown'] as const)(
         version = uncertainVersion;
       }
 
-      const report: TaskSourceBindingReport = {
-        schema: 'TaskSourceBindingReport/v1',
-        operation: f.request.operation,
-        operation_id: f.request.operation_id,
-        request_id: f.request.request_id,
-        report_id: 'cooperative-unit-observed',
-        expected_host: f.request.expected_host,
-        status: 'observed',
-        binding: createTaskSourceBinding({
+      const report = taskSourceBindingReport(
+        f.request,
+        'cooperative-unit-observed',
+        'observed',
+        createTaskSourceBinding({
           request: f.request,
           source_scope: requiredValue(f.journal.source_scope, 'journal scope'),
           canonical_host_common_dir: path.join(root, '.git'),
@@ -3731,7 +3737,7 @@ test.each(['direct', 'recovered-unknown'] as const)(
             cwd: taskRoot,
           },
         }),
-      };
+      );
 
       const reportInput = { request: f.request, identity: f.identity, expectedActionStateVersion: version, report };
       expect(() =>
@@ -7134,18 +7140,9 @@ test('native readonly replacement runtime rebind retires only its admitted sourc
     const principal = 'fixture:readonly-runtime-rebind';
     // Host consistency proof only, not attestation of installed runtime bytes.
 
-    const verifier: RuntimeCodeRebindVerifier = {
-      principal,
-      verify: (request) => ({
-        schema: 'VidaRuntimeCodeRebindAuthorization/v1',
-        request_digest: canonicalJsonDigest(request),
-        principal,
-        forward_operation_id: request.forwardOperationId,
-        parent_manifest_digest: request.parentManifestDigest,
-        successor_manifest_digest: request.successorManifestDigest,
-        owner_no_call_pointer: request.ownerNoCallPointer!,
-      }),
-    };
+    const verifier = runtimeCodeRebindVerifier(principal, (request) => ({
+      owner_no_call_pointer: request.ownerNoCallPointer!,
+    }));
 
     const checked = new HostStateStore(
       db,
@@ -7335,19 +7332,10 @@ test('native synthesis correction runtime rebind preserves admitted research and
       expect(approvals).toHaveLength(1);
       const principal = 'fixture:native-synthesis-runtime-rebind';
 
-      const verifier: RuntimeCodeRebindVerifier = {
-        principal,
-        verify: (request) => ({
-          schema: 'VidaRuntimeCodeRebindAuthorization/v1',
-          request_digest: canonicalJsonDigest(request),
-          principal,
-          forward_operation_id: request.forwardOperationId,
-          parent_manifest_digest: request.parentManifestDigest,
-          successor_manifest_digest: request.successorManifestDigest,
-          owner_correction_pointer: request.synthesisCorrection!.ownerCorrectionPointer,
-          synthesis_correction_digest: request.synthesisCorrection!.correctionDigest,
-        }),
-      };
+      const verifier = runtimeCodeRebindVerifier(principal, (request) => ({
+        owner_correction_pointer: request.synthesisCorrection!.ownerCorrectionPointer,
+        synthesis_correction_digest: request.synthesisCorrection!.correctionDigest,
+      }));
 
       const db = initialSourceHostDatabase(current);
 
