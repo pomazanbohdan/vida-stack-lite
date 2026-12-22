@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { withOwnedRequirements } from '../tooling/admission-gate-fixture.js';
 import { initializeProject, main } from '../bin/init.ts';
 import { initializeProjectFromBundle } from '../bin/init-core.ts';
 import * as pinnedBun from '../bin/bun.ts';
@@ -1313,10 +1314,7 @@ test('bundle initializer writes a receipt and preserves project-owned files on r
       bundle: 'vida-agent',
     });
 
-    const ownedSidecar = readFileSync(sidecar, 'utf8').replace(
-      'Business requirements: not yet supplied by the project owner.',
-      'Business requirements: docs/requirements.md.',
-    );
+    const ownedSidecar = withOwnedRequirements(sidecar);
 
     expect(ownedSidecar).toContain('Business requirements: docs/requirements.md.');
     writeFileSync(sidecar, ownedSidecar);
@@ -1392,10 +1390,7 @@ test('copied public initializer preserves project-owned integration values on a 
     expect(readFileSync(yaml, 'utf8')).toContain('project_id: outside-project');
     expect(JSON.parse(readFileSync(receipt, 'utf8'))).toMatchObject({ repository_id: 'safe-repository' });
 
-    const ownedSidecar = readFileSync(sidecar, 'utf8').replace(
-      'Business requirements: not yet supplied by the project owner.',
-      'Business requirements: docs/requirements.md.',
-    );
+    const ownedSidecar = withOwnedRequirements(sidecar);
 
     const ownedYaml = readFileSync(yaml, 'utf8').replace(
       'namespace: outside-project',

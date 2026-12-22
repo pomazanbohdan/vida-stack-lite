@@ -8,16 +8,8 @@ import {
   type SpawnSyncReturns,
 } from 'node:child_process';
 import * as childProcess from 'node:child_process';
-import {
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { linkOutside } from '../tooling/admission-gate-fixture.js';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -221,18 +213,18 @@ type EmbeddedCliInvocation = (
   root?: string,
 ) => Promise<{ stdout: string; stderr: string; exitCode: NodeJS.Process['exitCode'] }>;
 
-async function withEmbeddedCliData(check: (dataRoot: string, invoke: EmbeddedCliInvocation) => Promise<void>) {
+async function withEmbeddedCliData(check: (base: string, invoke: EmbeddedCliInvocation) => Promise<void>) {
   const parent = realpathSync(tmpdir());
-  const dataRoot = realpathSync(mkdtempSync(path.join(parent, 'public-cli-data-')));
+  const base = realpathSync(mkdtempSync(path.join(parent, 'public-cli-data-')));
   const variables = ['BUN_BE_BUN', 'VIDA_STANDALONE_ROOT', 'VIDA_STANDALONE_EXECUTABLE'] as const;
   const before = variables.map((key) => process.env[key]);
   const output: string[] = [];
   const errors: string[] = [];
 
   try {
-    writeFileSync(path.join(dataRoot, '.bun-version'), manifest.engines.bun + '\n');
-    writeFileSync(path.join(dataRoot, 'package.json'), JSON.stringify(manifest));
-    mkdirSync(path.join(dataRoot, 'instructions'));
+    writeFileSync(path.join(base, '.bun-version'), manifest.engines.bun + '\n');
+    writeFileSync(path.join(base, 'package.json'), JSON.stringify(manifest));
+    mkdirSync(path.join(base, 'instructions'));
     const stdout = spyOn(process.stdout, 'write');
 
     try {
@@ -251,7 +243,7 @@ async function withEmbeddedCliData(check: (dataRoot: string, invoke: EmbeddedCli
         });
         process.env.BUN_BE_BUN = '1';
         process.env.VIDA_STANDALONE_EXECUTABLE = process.execPath;
-        await check(dataRoot, async (args, root = dataRoot) => {
+        await check(base, async (args, root = base) => {
           output.length = 0;
           errors.length = 0;
           process.env.VIDA_STANDALONE_ROOT = root;
@@ -267,7 +259,7 @@ async function withEmbeddedCliData(check: (dataRoot: string, invoke: EmbeddedCli
       stdout.mockRestore();
     }
   } catch (error) {
-    console.error('Retained failed embedded CLI data fixture at ' + dataRoot);
+    console.error('Retained failed embedded CLI data fixture at ' + base);
     throw error;
   } finally {
     for (const [index, key] of variables.entries()) {
@@ -278,22 +270,22 @@ async function withEmbeddedCliData(check: (dataRoot: string, invoke: EmbeddedCli
     }
   }
 
-  const resolved = realpathSync(dataRoot);
+  const resolved = realpathSync(base);
 
-  if (resolved !== dataRoot || path.dirname(resolved) !== parent)
-    throw new Error('Embedded CLI fixture root changed at ' + dataRoot);
-  rmSync(dataRoot, { recursive: true, force: true });
+  if (resolved !== base || path.dirname(resolved) !== parent)
+    throw new Error('Embedded CLI fixture root changed at ' + base);
+  rmSync(base, { recursive: true, force: true });
 }
 
 test('public CLI resolves each validated embedded context and rejects unsafe package data', async () => {
-  await withEmbeddedCliData(async (dataRoot, invoke) => {
+  await withEmbeddedCliData(async (base, invoke) => {
     const packageRoot = path.resolve(import.meta.dirname, '..');
     const help = cliMetadataResult(['--help'], manifest);
     expect(JSON.parse((await invoke(['--help'], packageRoot)).stdout)).toEqual(help);
     expect((await invoke(['scope', '--project-root', 'relative'], packageRoot)).exitCode).toBe(1);
     expect(JSON.parse((await invoke(['--help'])).stdout)).toEqual(help);
 
-    mkdirSync(path.join(dataRoot, 'instructions/directory.md'));
+    mkdirSync(path.join(base, 'instructions/directory.md'));
     const rejected = await invoke(['instructions', '--path', 'directory']);
     expect(rejected.exitCode).toBe(1);
     expect(rejected.stdout).toBe('');
@@ -303,17 +295,17 @@ test('public CLI resolves each validated embedded context and rejects unsafe pac
     });
 
     for (const bin of [null, [], 'invalid-bin']) {
-      writeFileSync(path.join(dataRoot, 'package.json'), JSON.stringify({ ...manifest, bin }));
+      writeFileSync(path.join(base, 'package.json'), JSON.stringify({ ...manifest, bin }));
       await expectRejection(invoke(['--help']), 'CLI package manifest is invalid');
     }
   });
 });
 
 test('public CLI refuses an instruction reached through a real file symlink', async () => {
-  await withEmbeddedCliData(async (dataRoot, invoke) => {
-    const target = path.join(dataRoot, 'outside.md');
+  await withEmbeddedCliData(async (base, invoke) => {
+    const target = path.join(base, 'outside.md');
     writeFileSync(target, 'regular external instruction target');
-    symlinkSync(target, path.join(dataRoot, 'instructions/linked.md'), 'file');
+    linkOutside(target, path.join(base, 'instructions/linked.md'));
     const rejected = await invoke(['instructions', '--path', 'linked']);
     expect(rejected.exitCode).toBe(1);
     expect(rejected.stdout).toBe('');

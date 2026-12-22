@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
+import { writeFixtureFile } from '../tooling/admission-gate-fixture.js';
 import { runBoundedSubprocess } from './helpers/bounded-subprocess.ts';
 import { captureSourceBeforeimages } from './helpers/source-beforeimage-fixture.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
@@ -172,7 +173,7 @@ test('source beforeimage fixture preserves canonical path denial before reads', 
 
 async function runActualFixtureChild(label: string, source: string) {
   const root = mkdtempSync(path.join(tmpdir(), `vida-runtime-config-rebind-${label}-`));
-  writeFileSync(path.join(root, 'fixture.test.ts'), source);
+  writeFixtureFile(root, 'fixture.test.ts', source);
   const packageRoot = path.resolve(import.meta.dirname, '..');
 
   const child = await runBoundedSubprocess(
@@ -464,7 +465,6 @@ test('a shared cached fixture registers cleanup for each no-isolate test file', 
   const root = mkdtempSync(path.join(tmpdir(), 'vida-runtime-config-rebind-hooks-'));
   const testDir = path.join(root, 'tests');
   const captureDir = path.join(root, 'captures');
-  const helper = path.join(root, 'fixture.ts');
 
   const makeTest = (id: string): string => `
     import { registerCleanup, state } from '../fixture.ts';
@@ -489,9 +489,9 @@ test('a shared cached fixture registers cleanup for each no-isolate test file', 
 
   mkdirSync(testDir, { recursive: true });
   mkdirSync(captureDir, { recursive: true });
-  writeFileSync(helper, helperSource);
-  writeFileSync(path.join(testDir, 'a.test.ts'), makeTest('a'));
-  writeFileSync(path.join(testDir, 'b.test.ts'), makeTest('b'));
+  writeFixtureFile(root, 'fixture.ts', helperSource);
+  writeFixtureFile(testDir, 'a.test.ts', makeTest('a'));
+  writeFixtureFile(testDir, 'b.test.ts', makeTest('b'));
 
   let retain = true;
 
@@ -1182,18 +1182,18 @@ test.each([0, 1, 2])(
     import path from 'node:path';
     import { tmpdir } from 'node:os';
     const { cleanupContinuationFixtures, trackContinuationFixtureRoot } = await import(${JSON.stringify(helperUrl)});
-    const destination = mkdtempSync(path.join(tmpdir(), 'vida-continuation-root-destination-'));
+    const dest = mkdtempSync(path.join(tmpdir(), 'vida-continuation-root-destination-'));
     const roots = [mkdtempSync(path.join(tmpdir(), 'vida-continuation-root-')), mkdtempSync(path.join(tmpdir(), 'vida-continuation-root-'))];
     const unsafeRoot = path.join(tmpdir(), 'vida-continuation-unsafe-' + process.pid + '-' + ${JSON.stringify(String(failedIndex))});
     rmSync(unsafeRoot, { recursive: true, force: true });
-    symlinkSync(destination, unsafeRoot);
+    symlinkSync(dest, unsafeRoot, 'junction');
     roots.splice(${failedIndex}, 0, unsafeRoot);
-    for (const root of roots) trackContinuationFixtureRoot(root);
+    roots.forEach((root) => trackContinuationFixtureRoot(root));
     let captured;
     afterAll(() => {
       writeFileSync(${JSON.stringify(resultPath)}, JSON.stringify(captured));
       rmSync(unsafeRoot, { recursive: true, force: true });
-      rmSync(destination, { recursive: true, force: true });
+      rmSync(dest, { recursive: true, force: true });
     });
     test('retain the unsafe root while cleaning every safe root', () => {
       let caught;
@@ -1201,7 +1201,7 @@ test.each([0, 1, 2])(
       expect(caught).toBeInstanceOf(AggregateError);
       captured = {
         roots: roots.map((root) => ({ root, exists: existsSync(root) })),
-        destinationExists: existsSync(destination),
+        destinationExists: existsSync(dest),
       };
     });
   `;

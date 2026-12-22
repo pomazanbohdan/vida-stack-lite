@@ -6,15 +6,16 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { computeWriteOperationHash, type TrustedProjectIdentity } from '../src/contracts/public-ingress.ts';
 import { configuredTestContext } from './configured-context.ts';
 import { defaultRuntimeClock, type RuntimeTimingEvent } from '../src/runtime-timing.ts';
 import { createRuntimeKernel, createRuntimeKernelHost } from '../src/runtime-kernel.ts';
 import type { RuntimeKernelHostBindings } from '../src/runtime-kernel.ts';
-import { nativeNoFollowAvailable } from '../src/config/host-capability.ts';
+import { safeRepositoryProviderAvailable } from '../src/config/safe-repository-access.ts';
 
 import { HostStateStore } from '../src/host-state.ts';
+import { removeFixtureRootSync } from '../tooling/admission-gate-fixture.js';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
 
 const packageRoot = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
@@ -59,7 +60,7 @@ describe('direct maintained-source completeness', () => {
         registry_hash: project.registry_hash,
       });
 
-    expect(nativeNoFollowAvailable).toBe(true);
+    expect(safeRepositoryProviderAvailable).toBe(true);
     const caseDeadline = performance.now() + 5_000;
     const temporaryRoot = mkdtempSync(path.join(os.tmpdir(), 'agent-runtime-kernel-host-'));
     let database: Database | undefined;
@@ -270,12 +271,10 @@ describe('direct maintained-source completeness', () => {
         casWriter: () => null,
       });
 
-      {
-        const failure = await rejectionReason(createRuntimeKernel(repositoryRoot, otherRootHost));
-        expect(() => {
-          throw failure;
-        }).toThrow(/different repository/);
-      }
+      const failure = await rejectionReason(createRuntimeKernel(repositoryRoot, otherRootHost));
+      expect(() => {
+        throw failure;
+      }).toThrow(/different repository/);
 
       caseSucceeded = true;
     } catch (error) {
@@ -298,7 +297,7 @@ describe('direct maintained-source completeness', () => {
               return undefined;
             }
 
-            rmSync(temporaryRoot, { recursive: true, force: true });
+            removeFixtureRootSync(temporaryRoot);
 
             return 'removed';
           },

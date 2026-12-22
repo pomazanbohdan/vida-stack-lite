@@ -1,7 +1,16 @@
 import { spyOn } from 'bun:test';
 import { isBigIntValue } from '../src/contracts/predicate-primitives.js';
 import * as fs from 'node:fs';
-import { chmodSync, copyFileSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -19,6 +28,23 @@ export function writeFixtureFile(root: string, relative: string, contents: strin
 export function linkFixturePath(linkPath: string, targetDirectory: string): void {
   // Junction targets must be directories, which every fixture link target already is.
   symlinkSync(targetDirectory, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+}
+
+/** Link an outside fixture file; Windows uses a junction to the file's directory. */
+export function linkOutside(outsideFile: string, link: string): void {
+  if (process.platform === 'win32') symlinkSync(path.dirname(outsideFile), link, 'junction');
+  else symlinkSync(outsideFile, link, 'file');
+}
+
+export function readOutsideLink(outsideFile: string, link: string): Buffer {
+  return readFileSync(process.platform === 'win32' ? path.join(link, path.basename(outsideFile)) : link);
+}
+
+const ownedRequirements = 'Business requirements: docs/requirements.md.';
+
+/** Mark an initialization fixture sidecar's requirements as project-owned. */
+export function withOwnedRequirements(sidecar: string): string {
+  return readFileSync(sidecar, 'utf8').replace(/Business requirements.*/u, ownedRequirements);
 }
 
 /** Replace a live admission gate path portably, reporting a new inode on Windows. */
@@ -81,6 +107,11 @@ export async function removeFixtureRoot(root: string): Promise<void> {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
+}
+
+/** Remove a temporary fixture root synchronously. */
+export function removeFixtureRootSync(root: string): void {
+  rmSync(root, { recursive: true, force: true });
 }
 
 export function restoreAdmissionGateReplacements(): void {

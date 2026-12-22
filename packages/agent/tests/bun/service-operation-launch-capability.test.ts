@@ -9,7 +9,7 @@ import {
 } from '../../src/config/service-operation-launch-capability.js';
 import * as storageAdmission from '../../src/config/storage-read-admission.js';
 import * as workspaceRaw from '../../src/config/workspace-database-raw.js';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -29,6 +29,7 @@ import {
 } from '../../src/config/service-operation-custody.js';
 import { expectAsyncReturned, expectRejection, expectReturned } from '../helpers/expect-rejection.js';
 import { openCustodyFixture, serviceCustodyFixtureSql } from '../helpers/service-custody-fixture.js';
+import { replaceAdmissionGate } from '../../tooling/admission-gate-fixture.js';
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.js';
 import { isObjectValue } from '../../src/contracts/predicate-primitives.ts';
 
@@ -3587,7 +3588,6 @@ test('receipt failure presence is preserved when gate replacement blocks UNKNOWN
         readServiceOperationCustodyForOperation(fixture.database, fixture.workspaceId, operationId),
       );
 
-      const gate = path.join(fixture.root, '.vida/storage-admission.v1.sqlite');
       let gateLost = false;
       let openedAfterGateLoss = 0;
       const nativeOpen = workspaceRaw.openUnadmittedWorkspaceDatabase;
@@ -3610,8 +3610,7 @@ test('receipt failure presence is preserved when gate replacement blocks UNKNOWN
         requestDigest,
         async () => {
           await Promise.resolve();
-          renameSync(gate, gate + '.retained');
-          copyFileSync(gate + '.retained', gate);
+          replaceAdmissionGate(fixture);
           gateLost = true;
           throw receiptFailure;
         },

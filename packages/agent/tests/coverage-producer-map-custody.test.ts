@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,7 +8,7 @@ import { captureCoverageConsumerBinding } from '../tooling/coverage-consumer-bin
 import { expectRejection } from './helpers/expect-rejection.ts';
 import { instrumentSource, repositoryTestContextFiles, sha256 } from '../tooling/bun-coverage-evidence.ts';
 import { validateCoverageReport } from '../tooling/bun-coverage-report-validator.ts';
-import { prepareCoverageRunnerInputs, restoreOwnedCoverageDirectoryWrites } from './helpers/coverage-fixture.ts';
+import * as coverageFixture from './helpers/coverage-fixture.ts';
 import { isRecord as isFixtureRecord } from '../src/contracts/forward-controller-values.ts';
 import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
@@ -37,7 +37,7 @@ test('real producer and consumer preserve pristine initialization maps while mer
   try {
     for (const file of repositoryTestContextFiles)
       write(fixtureRoot, file, readFileSync(path.resolve(packageRoot, '../..', file)));
-    await prepareCoverageRunnerInputs(root, packageRoot, ['src/**']);
+    await coverageFixture.prepareCoverageRunnerInputs(root, packageRoot, ['src/**']);
     write(root, 'src/sum.ts', 'export function sum(a: number, b: number): number { return a + b; }\n');
     write(
       root,
@@ -54,8 +54,7 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 export function assertConfiguredContext(): void {
-  const repositoryRoot = process.env.AGENT_RUNTIME_TEST_REPOSITORY_ROOT;
-  const manifestPath = process.env.VIDA_BUN_COVERAGE_MANIFEST;
+  const repositoryRoot = process.env.AGENT_RUNTIME_TEST_REPOSITORY_ROOT, manifestPath = process.env.VIDA_BUN_COVERAGE_MANIFEST;
   if (!repositoryRoot || !manifestPath) throw new Error('Captured consumer root was not propagated to the test child.');
   const manifest = record(JSON.parse(readFileSync(manifestPath, 'utf8')));
   const scope = record(manifest.execution_scope);
@@ -70,7 +69,7 @@ export function assertConfiguredContext(): void {
     write(root, 'schemas/inert.json', '{}\n');
     write(root, 'templates/inert.yaml', 'inert: true\n');
     write(root, 'instructions/inert.md', 'inert\n');
-    symlinkSync(path.join(packageRoot, 'node_modules'), path.join(root, 'node_modules'), 'dir');
+    coverageFixture.linkCoverageDependencies(root, packageRoot);
     const observationPath = path.join(root, 'coverage-launch-observations.json');
     const capturePath = path.join(root, 'coverage-capture-observation.json');
     const preloadPath = path.join(root, 'tooling/coverage-launch-observer-preload.ts');
@@ -131,10 +130,10 @@ mock.module('node:child_process', () => ({
   },
 }));
 let captureCalls = 0;
-const captureInputs = evidence.coverageInputs;
+const captureInputs = evidence.qualityInputs;
 mock.module('./bun-coverage-evidence.ts', () => ({
   ...evidence,
-  async coverageInputs(...args: Parameters<typeof evidence.coverageInputs>) {
+  async qualityInputs(...args: Parameters<typeof evidence.qualityInputs>) {
     captureCalls += 1;
     const captured = await captureInputs(...args);
     writeFileSync(${JSON.stringify(capturePath)}, JSON.stringify({ calls: captureCalls }));
@@ -367,7 +366,7 @@ mock.module('./bun-coverage-evidence.ts', () => ({
     passed = true;
   } finally {
     if (passed) {
-      restoreOwnedCoverageDirectoryWrites(fixtureRoot);
+      coverageFixture.restoreOwnedCoverageDirectoryWrites(fixtureRoot);
       rmSync(fixtureRoot, { recursive: true, force: true });
     } else console.error('Preserved failed real map fixture: ' + root);
   }

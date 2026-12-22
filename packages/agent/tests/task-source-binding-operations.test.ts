@@ -4,17 +4,8 @@ import { expectAsyncReturned, expectRejection } from './helpers/expect-rejection
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  lstatSync,
-  linkSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, lstatSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { linkOutside, readOutsideLink } from '../tooling/admission-gate-fixture.js';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -2087,16 +2078,15 @@ describe('TaskSource Host database filesystem identity', () => {
   test('rejects a real symlink before following its outside target and accepts the in-root database', () => {
     withTaskSourceHostIdentityFixture(({ hostRoot, hostDatabasePath, outsideDatabasePath, outsideBytes }) => {
       assert.ok(outsideDatabasePath && outsideBytes);
-      const symlinkPath = path.join(hostRoot, 'host-symlink.sqlite');
-      symlinkSync(outsideDatabasePath, symlinkPath);
+      const link = path.join(hostRoot, 'host-symlink.sqlite');
+      linkOutside(outsideDatabasePath, link);
 
-      expect(lstatSync(symlinkPath).isSymbolicLink()).toBe(true);
-      expect(() => assertExistingTaskSourceHostDatabase(hostRoot, symlinkPath)).toThrow(/database is unsafe/);
-      expect(existsSync(symlinkPath)).toBe(true);
+      expect(lstatSync(link).isSymbolicLink()).toBe(true);
+      expect(() => assertExistingTaskSourceHostDatabase(hostRoot, link)).toThrow(/database is unsafe/);
       expect(readFileSync(outsideDatabasePath)).toEqual(outsideBytes);
-      expect(readFileSync(symlinkPath)).toEqual(outsideBytes);
+      expect(readOutsideLink(outsideDatabasePath, link)).toEqual(outsideBytes);
 
-      rmSync(symlinkPath);
+      rmSync(link);
       expect(readFileSync(outsideDatabasePath)).toEqual(outsideBytes);
       expect(() => assertExistingTaskSourceHostDatabase(hostRoot, hostDatabasePath)).not.toThrow();
     }, true);
