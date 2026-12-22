@@ -252,6 +252,7 @@ import {
   type SqliteNameRow,
   type TestJournal,
 } from '../helpers/host-state-test-shared.ts';
+import { withContinuationCleanup } from '../helpers/host-state-continuation-case.ts';
 
 // Keep a stable export snapshot because Bun updates live builtin namespaces when
 // a scoped module mock is registered.
@@ -5590,11 +5591,7 @@ test('captured native research predecessors remain completed through historical 
 }, 20_000);
 
 test('captured pending synthesis refuses detached predecessor refs without changing native state', async () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'delivered-work-continuation-'));
-  retainContinuationFixtureRoot(root);
-  let primaryFailure: { error: unknown } | undefined;
-
-  try {
+  await withContinuationCleanup(async (root) => {
     const f = await continuationFixture({
       root,
       capturedPending: true,
@@ -5619,19 +5616,7 @@ test('captured pending synthesis refuses detached predecessor refs without chang
     expect(readFixtureHostRows(f.db)).toEqual(rows);
     expect(f.store.readDeliveredWorkContinuationReceipt(f.identity, 1)).toBeNull();
     expect(f.db.inTransaction).toBe(false);
-  } catch (error) {
-    primaryFailure = { error };
-    throw error;
-  } finally {
-    completeOwnedCleanup(
-      [
-        () => {
-          cleanupContinuationFixtures();
-        },
-      ],
-      primaryFailure,
-    );
-  }
+  });
 });
 
 test.each([
@@ -5642,11 +5627,7 @@ test.each([
   'unissued-sibling',
   'pending-sibling',
 ] as const)('captured pending synthesis refuses %s without changing native state', async (variant) => {
-  const root = mkdtempSync(path.join(tmpdir(), 'delivered-work-continuation-'));
-  retainContinuationFixtureRoot(root);
-  let primaryFailure: { error: unknown } | undefined;
-
-  try {
+  await withContinuationCleanup(async (root) => {
     const f = await continuationFixture({
       root,
       capturedPending: true,
@@ -5690,27 +5671,11 @@ test.each([
     expect(f.store.readHistoricalTerminalSynthesisCapture(f.identity, 1, f.capture.action_id)).toEqual(capture);
     expect(f.store.readDeliveredWorkContinuation(f.identity, 1)).toBeNull();
     expect(f.db.inTransaction).toBe(false);
-  } catch (error) {
-    primaryFailure = { error };
-    throw error;
-  } finally {
-    completeOwnedCleanup(
-      [
-        () => {
-          cleanupContinuationFixtures();
-        },
-      ],
-      primaryFailure,
-    );
-  }
+  });
 });
 
 test('A1 captured pending item with research normalization denies continuation without changing native state', async () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'delivered-work-continuation-'));
-  retainContinuationFixtureRoot(root);
-  let primaryFailure: { error: unknown } | undefined;
-
-  try {
+  await withContinuationCleanup(async (root) => {
     const f = await continuationFixture({
       root,
       capturedPending: true,
@@ -5767,19 +5732,7 @@ test('A1 captured pending item with research normalization denies continuation w
     expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journal);
     expect(f.store.readDeliveredWorkContinuationReceipt(f.identity, 1)).toBeNull();
     expect(f.db.inTransaction).toBe(false);
-  } catch (error) {
-    primaryFailure = { error };
-    throw error;
-  } finally {
-    completeOwnedCleanup(
-      [
-        () => {
-          cleanupContinuationFixtures();
-        },
-      ],
-      primaryFailure,
-    );
-  }
+  });
 });
 
 test('historical capture releases its original owner while preserving the same-owner queue and denying continuation', async () => {
@@ -16208,6 +16161,29 @@ test('ten quiescent same-thread follow-ups release only their prior exact claim 
   // Ten real CLEAR baseline/closeout cycles share a finite integration budget under the full suite.
 }, 120_000);
 
+function completedReadOnlyRequest(
+  initial: PresentHostSnapshot,
+  journal: TestJournal,
+  userRequestPointer: string,
+): Parameters<typeof suspendLocalWork>[0] {
+  return {
+    store,
+    identity: { ...identity },
+    journal,
+    expectedWork: initial.workVersion,
+    expectedLedger: initial.ledgerVersion,
+    nativeSessionHandle: 'thread',
+    userRequestPointer,
+    requestIntent: 'linked_correction',
+    documentationContext: {
+      repository_root: root,
+      repository_id: identity.repository_id,
+      project_id: firstOf(identity.project_ids, 'completed readonly project'),
+      work_id: identity.work_id,
+    },
+  };
+}
+
 test('completed readonly owner release closes an expired exact lease without phase or rights change', async () => {
   const prepared = await writerFixture();
   const seed = prepared.seed;
@@ -16218,22 +16194,7 @@ test('completed readonly owner release closes an expired exact lease without pha
   await Bun.sleep(180);
   const journal = completedCurrentWorkflowJournal(prepared.source);
 
-  const request: Parameters<typeof suspendLocalWork>[0] = {
-    store,
-    identity: { ...identity },
-    journal,
-    expectedWork: initial.workVersion,
-    expectedLedger: initial.ledgerVersion,
-    nativeSessionHandle: 'thread',
-    userRequestPointer: 'user:completed-readonly',
-    requestIntent: 'linked_correction',
-    documentationContext: {
-      repository_root: root,
-      repository_id: identity.repository_id,
-      project_id: firstOf(identity.project_ids, 'completed readonly project'),
-      work_id: identity.work_id,
-    },
-  };
+  const request = completedReadOnlyRequest(initial, journal, 'user:completed-readonly');
 
   expect(() => suspendLocalWork(request)).toThrow('expired');
   const released = presentSnapshot(suspendCompletedReadOnlyWork(request));
@@ -16257,22 +16218,7 @@ test('completed readonly owner release denies missing, reserved, failed and fore
   const initial = commitHostState(prepared.seed);
   const journal = completedCurrentWorkflowJournal(prepared.source);
 
-  const request: Parameters<typeof suspendLocalWork>[0] = {
-    store,
-    identity: { ...identity },
-    journal,
-    expectedWork: initial.workVersion,
-    expectedLedger: initial.ledgerVersion,
-    nativeSessionHandle: 'thread',
-    userRequestPointer: 'user:completed-readonly-negative',
-    requestIntent: 'linked_correction',
-    documentationContext: {
-      repository_root: root,
-      repository_id: identity.repository_id,
-      project_id: firstOf(identity.project_ids, 'completed readonly project'),
-      work_id: identity.work_id,
-    },
-  };
+  const request = completedReadOnlyRequest(initial, journal, 'user:completed-readonly-negative');
 
   for (const change of [
     { observation: null },
@@ -16301,22 +16247,7 @@ test('completed readonly owner release denies stale CAS and a newer queued confl
   const initial = commitHostState(prepared.seed);
   const journal = clone(completedCurrentWorkflowJournal(prepared.source));
 
-  const request: Parameters<typeof suspendCompletedReadOnlyWork>[0] = {
-    store,
-    identity: { ...identity },
-    journal,
-    expectedWork: initial.workVersion,
-    expectedLedger: initial.ledgerVersion,
-    nativeSessionHandle: 'thread',
-    userRequestPointer: 'user:completed-readonly-fifo',
-    requestIntent: 'linked_correction',
-    documentationContext: {
-      repository_root: root,
-      repository_id: identity.repository_id,
-      project_id: firstOf(identity.project_ids, 'completed readonly project'),
-      work_id: identity.work_id,
-    },
-  };
+  const request = completedReadOnlyRequest(initial, journal, 'user:completed-readonly-fifo');
 
   expect(() =>
     suspendCompletedReadOnlyWork({ ...request, expectedWork: { ...initial.workVersion, revision: 0 } }),
