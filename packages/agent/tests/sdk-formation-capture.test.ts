@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { captureSdkFormationInputs, projectSdkFormationInputBytes } from '../tooling/build-package.ts';
+import { linkFixturePath, writeFixtureFile } from '../tooling/admission-gate-fixture.js';
 import { readPin } from '../bin/bun.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
 import {
@@ -72,39 +73,35 @@ describe('SDK formation capture projection', () => {
     async (mode, sdkTest) => {
       const root = fixtureRoot();
 
-      const write = (relative: string, bytes: string | Buffer): void => {
-        const target = path.join(root, relative);
-        mkdirSync(path.dirname(target), { recursive: true });
-        writeFileSync(target, bytes);
-      };
-
       for (const file of coverageToolInputs) {
         if (['package.json', 'bun.lock', '.bun-version', 'bunfig.toml'].includes(file)) continue;
-        write(file, 'export const inert = true;\n');
+        writeFixtureFile(root, file, 'export const inert = true;\n');
       }
 
-      write(
+      writeFixtureFile(
+        root,
         'package.json',
         JSON.stringify({ version: '1.2.3', files: ['src/**', 'bin/**'], engines: { node: '24.x' }, scripts: {} }),
       );
-      write('bin/cli-metadata.ts', 'export const inert = true;\n');
-      write('tests/sdk-package-compatibility.test.ts', "import '../bin/cli-metadata.ts';\n");
-      write('tests/paused-replacement-entrypoint.test.ts', "import '../bin/cli-metadata.ts';\n");
-      write(
+      writeFixtureFile(root, 'bin/cli-metadata.ts', 'export const inert = true;\n');
+      writeFixtureFile(root, 'tests/sdk-package-compatibility.test.ts', "import '../bin/cli-metadata.ts';\n");
+      writeFixtureFile(root, 'tests/paused-replacement-entrypoint.test.ts', "import '../bin/cli-metadata.ts';\n");
+      writeFixtureFile(
+        root,
         sdkTest,
         `import ${JSON.stringify(path.posix.relative(path.posix.dirname(sdkTest), 'bin/cli-metadata.ts'))};\n`,
       );
-      write('TESTING.md', '# Captured launcher fixture contract\n');
-      write('templates/inert.yaml', 'inert: true\n');
-      write('instructions/inert.md', 'inert\n');
-      write('tooling/build-package.ts', "import './sdk-leaf.ts';\n");
-      write('tooling/sdk-leaf.ts', "import './build-package.ts';\n");
+      writeFixtureFile(root, 'TESTING.md', '# Captured launcher fixture contract\n');
+      writeFixtureFile(root, 'templates/inert.yaml', 'inert: true\n');
+      writeFixtureFile(root, 'instructions/inert.md', 'inert\n');
+      writeFixtureFile(root, 'tooling/build-package.ts', "import './sdk-leaf.ts';\n");
+      writeFixtureFile(root, 'tooling/sdk-leaf.ts', "import './build-package.ts';\n");
       const sdkInputs = await captureSdkFormationInputs(root);
 
       const outputs = expectedJavascriptFiles.map((member) => {
         const file = 'dist/src/' + member;
         const bytes = Buffer.from('export const inert = true;\n');
-        write(file, bytes);
+        writeFixtureFile(root, file, bytes);
 
         return { path: file, bytes: bytes.length, sha256: sha256(bytes) };
       });
@@ -125,7 +122,7 @@ describe('SDK formation capture projection', () => {
           'External node_modules is linked; selected manifest and frozen lock are captured, dependency bytes are outside snapshot custody.',
       };
 
-      write('dist/sdk-formation.json', JSON.stringify(receipt));
+      writeFixtureFile(root, 'dist/sdk-formation.json', JSON.stringify(receipt));
       const selectedSource = mode === 'focused-bin' ? 'bin/cli-metadata.ts' : 'src/index.ts';
 
       const selection =
@@ -143,14 +140,14 @@ describe('SDK formation capture projection', () => {
       if (mode === 'focused-launcher') {
         expect(inputs.input_bytes['TESTING.md']?.toString()).toBe('# Captured launcher fixture contract\n');
         expect(inputs.tool_inputs.filter((entry) => entry.path === 'TESTING.md')).toHaveLength(1);
-        write('TESTING.md', '# Changed launcher fixture contract\n');
+        writeFixtureFile(root, 'TESTING.md', '# Changed launcher fixture contract\n');
         const changed = await qualityInputs(root, [], selection);
         expect(changed.source_fingerprint).toBe(inputs.source_fingerprint);
         expect(changed.test_fingerprint).toBe(inputs.test_fingerprint);
         expect(changed.tool_fingerprint).not.toBe(inputs.tool_fingerprint);
         rmSync(path.join(root, 'TESTING.md'));
         await expectRejected(() => qualityInputs(root, [], selection), /TESTING\.md/u);
-        write('TESTING.md', '# Captured launcher fixture contract\n');
+        writeFixtureFile(root, 'TESTING.md', '# Captured launcher fixture contract\n');
       }
 
       const projected = sdkFormationInputsFromQualityCapture(inputs);
@@ -186,7 +183,7 @@ describe('SDK formation capture projection', () => {
           test_selection: { mode: 'published-baseline-bun-native', tests: inputs.tests },
         }),
       ).not.toThrow();
-      write('src/value.ts', 'changed live Source bytes\n');
+      writeFixtureFile(root, 'src/value.ts', 'changed live Source bytes\n');
       expect(() => assertCurrentCoverageSdkFreshness(root, inputs)).not.toThrow();
       const member = inputs.input_bytes['dist/src/index.js'];
 
@@ -292,8 +289,8 @@ describe('SDK formation capture projection', () => {
     mkdirSync(path.join(root, 'tests'), { recursive: true });
     mkdirSync(path.join(root, 'dist'), { recursive: true });
     // These links would fail capture if the projection walked either tree.
-    symlinkSync(path.join(root, 'missing-test-target'), path.join(root, 'tests', 'unselected.test.ts'));
-    symlinkSync(path.join(root, 'missing-dist-target'), path.join(root, 'dist', 'generated.js'));
+    linkFixturePath(path.join(root, 'tests', 'unselected.test.ts'), path.join(root, 'schemas'));
+    linkFixturePath(path.join(root, 'dist', 'generated.js'), path.join(root, 'schemas'));
     const captured = await captureSdkFormationInputs(root);
     expect([...captured.keys()].some((file) => file.startsWith('tests/') || file.startsWith('dist/'))).toBe(false);
     expect(captured.has('src/.fixture.cas.lock')).toBe(false);
@@ -306,7 +303,7 @@ describe('SDK formation capture projection', () => {
 
     writeFileSync(path.join(root, 'bun.lock'), 'lock fixture\n');
     writeFileSync(path.join(root, 'tooling/target.ts'), 'target\n');
-    symlinkSync(path.join(root, 'tooling/target.ts'), path.join(root, 'tooling/link.ts'));
+    linkFixturePath(path.join(root, 'tooling/link.ts'), path.join(root, 'schemas'));
     writeFileSync(path.join(root, 'tooling/build-package.ts'), "import './link.js';\n");
     await expectRejected(() => captureSdkFormationInputs(root), /rejected/u);
 
@@ -337,11 +334,7 @@ describe('SDK formation capture projection', () => {
       const root = fixtureRoot();
       rmSync(path.join(root, selected), { recursive: true });
       const foreignRoot = fixtureRoot();
-      symlinkSync(
-        path.join(foreignRoot, selected),
-        path.join(root, selected),
-        process.platform === 'win32' ? 'junction' : 'dir',
-      );
+      linkFixturePath(path.join(root, selected), path.join(foreignRoot, selected));
       await expectRejected(() => captureSdkFormationInputs(root), /tree root must be a real directory/u);
       rmSync(path.join(root, selected));
       writeFileSync(path.join(root, selected), 'wrong tree type\n');

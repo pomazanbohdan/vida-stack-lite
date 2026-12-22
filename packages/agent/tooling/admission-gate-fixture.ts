@@ -1,12 +1,19 @@
 import { spyOn } from 'bun:test';
 import { isBigIntValue } from '../src/contracts/predicate-primitives.js';
 import * as fs from 'node:fs';
-import { chmodSync, copyFileSync, mkdirSync, renameSync, symlinkSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 
 const replacedGateRoots = new Set<string>();
 let restoreGateStat: (() => void) | undefined;
+
+/** Write one fixture file after creating its parent directory. */
+export function writeFixtureFile(root: string, relative: string, contents: string | Uint8Array): void {
+  const target = path.join(root, relative);
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, contents);
+}
 
 /** Link a fixture path to an existing directory without needing file-symlink privilege on Windows. */
 export function linkFixturePath(linkPath: string, targetDirectory: string): void {
