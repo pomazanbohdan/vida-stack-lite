@@ -102,7 +102,6 @@ import type {
   WorkIdentity,
   WorkState,
   HostStateSnapshot,
-  StateVersion,
 } from '../../src/host-state.ts';
 import type {
   MastraSessionLedgerSnapshot,
@@ -295,6 +294,13 @@ import {
   sessionLedgerRows,
 } from '../helpers/session-ledger-readers.ts';
 import { assertHistoricalCaptureRefusals, capturedPendingActivation } from '../helpers/captured-research-fixture.ts';
+import {
+  completeRetainedClose,
+  taskSourceBindingActionVersion,
+  taskSourceBindingReport,
+  taskSourceBindingSideTables,
+  workStateRepairRow,
+} from '../helpers/task-source-binding-rows.ts';
 import { withContinuationCleanup } from '../helpers/host-state-continuation-case.ts';
 
 // Keep a stable export snapshot because Bun updates live builtin namespaces when
@@ -2180,21 +2186,6 @@ test(
   failedFinalHostCaseTimeoutMs,
 );
 
-function completeRetainedClose(
-  f: { close(o: { retainRoot?: boolean }): void },
-  completed: boolean,
-  primaryFailure?: { error: unknown },
-): void {
-  completeOwnedCleanup(
-    [
-      () => {
-        f.close({ retainRoot: !completed });
-      },
-    ],
-    primaryFailure,
-  );
-}
-
 test('Host artifact mutation preserves primary and rollback failures with native transaction custody', async () => {
   const f = createAutomaticWorkAdmissionFixture(false, true);
   let completed = false;
@@ -2649,48 +2640,6 @@ test('fresh task-source projection preserves the admitted owner and rejects nonc
     completeRetainedClose(f, completed, primaryFailure);
   }
 });
-
-function taskSourceBindingActionVersion(database: Database, operationId: string) {
-  return database
-    .query<StateVersion, [string]>(
-      'SELECT revision,digest FROM agent_host_task_source_binding_action WHERE operation_id=?',
-    )
-    .get(operationId);
-}
-
-function workStateRepairRow(database: Database, workspaceId: string, operationId: string) {
-  return database
-    .query<{ payload: string; digest: string }, [string, string]>(
-      'SELECT payload,digest FROM agent_host_work_state_repair WHERE workspace_id=? AND operation_id=?',
-    )
-    .get(workspaceId, operationId);
-}
-
-function taskSourceBindingReport(
-  request: Pick<TaskSourceBindingReport, 'operation' | 'operation_id' | 'request_id' | 'expected_host'>,
-  report_id: string,
-  status: TaskSourceBindingReport['status'],
-  binding: TaskSourceBindingReport['binding'],
-): TaskSourceBindingReport {
-  return {
-    schema: 'TaskSourceBindingReport/v1',
-    operation: request.operation,
-    operation_id: request.operation_id,
-    request_id: request.request_id,
-    report_id,
-    expected_host: request.expected_host,
-    status,
-    binding,
-  };
-}
-
-function taskSourceBindingSideTables(database: Database): unknown[] {
-  return database
-    .query(
-      "SELECT name FROM sqlite_master WHERE name IN ('agent_host_task_source_binding_action','agent_host_task_source_binding_claim')",
-    )
-    .all();
-}
 
 test('task-source preparation and inspection persist one retry-stable operation without action effects', () => {
   const deadline = performance.now() + 5_000;
