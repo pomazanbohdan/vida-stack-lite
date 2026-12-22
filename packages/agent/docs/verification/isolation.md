@@ -422,20 +422,46 @@ its unique kernel comm for absence among both live and zombie processes.
 Missing Linux isolation tools leave native qualification open; a skipped control
 does not establish it. Preserve native signal, timeout and capture outcomes.
 
-Parallel coverage remains pending; it is not a supported flag override. The pure
-`tooling/coverage-shard-plan.ts` scheduler does not activate parallel production.
-The deployed serial v2 run/v1 process receipts require the whole selected set
-per process. Versioned v3 run/v2 process primitives are a separate foundation,
-not activation of parallel producers or resource-wave supervision. Historical references also bind
-one PID and fixture-child observations. Native
-Bun worker/JUnit merging does not satisfy these contracts. Keep current and
-historical commands serial until the versioned protocol, custody and bounded
-pilot qualify. Keep historical baseline execution serial after current-mode
-parallelism qualifies. Before changing the runner or parallel eligibility,
-read the archived design and implementation plan with `git show` at
-`ed5062a37953769265f761482f0b83b72d9b8ed5`. Both are under
-`.agent/work/core-runtime-reactivation/` as `PARALLEL-TESTING-DESIGN-20261012.md`
-and `PARALLEL-TESTING-IMPLEMENTATION-20261012.md`.
+Parallel test execution is allowed only as bounded multi-child assignments
+under this contract; runner flags alone never qualify it. This section is the
+agreed contract and qualification ladder, not evidence that any selection is
+production-qualified today. The sanctioned architecture is the archived design
+at `ed5062a37953769265f761482f0b83b72d9b8ed5` (read with `git show` before any
+runner or eligibility change; both files under
+`.agent/work/core-runtime-reactivation/`): one owner seals one captured input
+snapshot and one deterministic assignment plan (explicit `./` paths, shard IDs,
+resource reviews), launches at most two direct Bun producers initially, and
+validates receipts and merges counters once globally. Each child stays serial
+internally (`--parallel=1 --no-isolate`, `--timeout 5000`; no global
+`--concurrent`, `test.concurrent`, or concurrent describes), and per-shard
+timeouts never reset the global deadline. Every shard owns disjoint
+coverage/JUnit/log/receipt/temp outputs under its run/shard root, with aliases
+and collisions rejected before launch. Admission requires one valid terminal
+receipt per shard joined by run/shard/PID; missing, duplicate, stale, foreign,
+or incomplete evidence denies admission and retains serial fallback. Native Bun
+worker/JUnit merging, aggregate counters without shard receipts, and partial
+reporter rows never substitute for this admission. The deployed serial v2
+run/v1 receipts and the pure `tooling/coverage-shard-plan.ts` scheduler remain
+the serial fallback grammar, not parallel activation by themselves.
+
+Eligibility is per selection, never global: a complete current
+`VidaCoverageShardEligibility/v1` review bound to captured Source/test/tool/
+config/runtime/platform/provider/owner digests (below), canonical resource IDs
+with no sharing across concurrent assignments, and shared-resource or
+global-exclusive files serialized within one assignment or a later wave. A
+single large test file distributes only at file granularity until a
+case-identity-preserving domain split qualifies it: capture registration
+identities first, move each case once, and preserve names, callbacks, arguments,
+assertions, timeouts, and fixture semantics. Qualification ladder per selection:
+the existing fixture pilot, then a measured same-scope pilot (complete serial
+baseline vs. a two-child run over the identical sealed selection with equal
+registered/pass/fail counts, joined receipts, bounded resources, and no
+surviving descendants), then production qualification on an authoritative
+current resource review with complete PASS receipts. Producer bounds rise only
+stepwise, each step on fresh evidence. Until a selection is production-qualified
+its maintained command defaults to serial; historical baseline execution stays
+serial after qualification. Duration weights replace path/index tie-breaks only
+after complete same-scope per-file timing evidence.
 
 The target is one final-check owner, one run/reservation, one captured input
 snapshot and instrumented map set, and initially two direct Bun producers.
