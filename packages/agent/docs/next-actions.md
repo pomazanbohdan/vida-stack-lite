@@ -1,6 +1,6 @@
 # Runtime next actions
 
-Owner: repository maintainers. Updated: 2026-12-20.
+Owner: repository maintainers. Updated: 2026-12-22.
 Class: derived task queue for Agent, Plugin and Powers. The [system specification](system-specification.md),
 [development lifecycle](../instructions/development-lifecycle.md) and
 [testing policy](../TESTING.md) retain their contract ownership.
@@ -26,7 +26,12 @@ Powers має власні [правила](../../powers/AGENTS.md) і [крит
 **Перший результат** — підтвердити на встановленій версії корекцію після
 відомого збою writer. Реалізація A2b у `683a5a6c` вже входить до main.
 Відсутність квитанцій prewriter не визначає наслідків роботи writer.
-UNKNOWN лишається для інспекції без повтору.
+UNKNOWN лишається для інспекції без повтору. **A2b.1 Source:** на ревізії
+`95d34a20c` повну перевірку Source пройдено — `stopped-source-capture`,
+`lifecycle-state`, `runtime-config-rebind` (224 pass / 0 fail) і повний набір
+`test:host-state` (382 pass + 1 skip); докази в
+`.agent/work/a2b1-source-verification-20261222/WORK.md`. A2b.2 Runtime лишається
+відкритою до дозволеної поставки цієї ревізії.
 
 | Задача | Залежність | Доказ закриття |
 | --- | --- | --- |
