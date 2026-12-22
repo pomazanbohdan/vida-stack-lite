@@ -1248,12 +1248,9 @@ test(
         const payload = canonicalJson(state),
           digest = canonicalJsonDigest(state);
 
-        const rewrite = f.database.query<never, SQLQueryBindings[]>(
-          'UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND revision=? AND digest=?',
-        );
-
         expect(
-          rewrite.run(
+          replaceSessionLedgerRow(
+            f.database,
             payload,
             digest,
             f.store.workspaceId,
@@ -1266,7 +1263,8 @@ test(
         expect(() => inspectWorkspace()).toThrow();
         expect(readFixtureHostRows(f.database)).toEqual(changedRows);
         expect(
-          rewrite.run(
+          replaceSessionLedgerRow(
+            f.database,
             authorizedJournal.payload,
             authorizedJournal.digest,
             f.store.workspaceId,
@@ -1375,12 +1373,9 @@ test(
       const probePayload = canonicalJson(withoutExecution),
         probeDigest = canonicalJsonDigest(withoutExecution);
 
-      const replaceJournal = f.database.query(
-        'UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND revision=? AND digest=?',
-      );
-
       expect(
-        replaceJournal.run(
+        replaceSessionLedgerRow(
+          f.database,
           probePayload,
           probeDigest,
           f.store.workspaceId,
@@ -1412,7 +1407,8 @@ test(
           [
             () => {
               expect(
-                replaceJournal.run(
+                replaceSessionLedgerRow(
+                  f.database,
                   authorizedJournal.payload,
                   authorizedJournal.digest,
                   f.store.workspaceId,
@@ -2859,6 +2855,22 @@ test('fresh task-source projection preserves the admitted owner and rejects nonc
   }
 });
 
+function taskSourceBindingActionVersion(database: Database, operationId: string) {
+  return database
+    .query<StateVersion, [string]>(
+      'SELECT revision,digest FROM agent_host_task_source_binding_action WHERE operation_id=?',
+    )
+    .get(operationId);
+}
+
+function workStateRepairRow(database: Database, workspaceId: string, operationId: string) {
+  return database
+    .query<{ payload: string; digest: string }, [string, string]>(
+      'SELECT payload,digest FROM agent_host_work_state_repair WHERE workspace_id=? AND operation_id=?',
+    )
+    .get(workspaceId, operationId);
+}
+
 function taskSourceBindingSideTables(database: Database): unknown[] {
   return database
     .query(
@@ -3149,11 +3161,7 @@ test('task-source inspection preserves ownership and permits a distinct proposal
     });
 
     const actionVersion = requiredValue(
-      f.database
-        .query<StateVersion, [string]>(
-          'SELECT revision,digest FROM agent_host_task_source_binding_action WHERE operation_id=?',
-        )
-        .get(request.operation_id),
+      taskSourceBindingActionVersion(f.database, request.operation_id),
       'Issued inspection state version',
     );
 
@@ -3339,11 +3347,7 @@ test('task-source issued and UNKNOWN actions retain reservations without exposin
     });
     const issued = await f.store.issueTaskSourceBindingOperation(input);
 
-    const version = f.database
-      .query<StateVersion, [string]>(
-        'SELECT revision,digest FROM agent_host_task_source_binding_action WHERE operation_id=?',
-      )
-      .get(f.request.operation_id);
+    const version = taskSourceBindingActionVersion(f.database, f.request.operation_id);
 
     if (!version) throw new Error('Expected one native issued Task-source action.');
     expect(issued).toMatchObject({
@@ -3607,11 +3611,7 @@ test.each(['direct', 'recovered-unknown'] as const)(
       expect((await f.store.issueTaskSourceBindingOperation(inspectInput)).status).toBe('issued');
 
       const inspectVersion = requiredValue(
-        f.database
-          .query<StateVersion, [string]>(
-            'SELECT revision,digest FROM agent_host_task_source_binding_action WHERE operation_id=?',
-          )
-          .get(inspectRequest.operation_id),
+        taskSourceBindingActionVersion(f.database, inspectRequest.operation_id),
         'historical fixture inspection version',
       );
 
@@ -3689,11 +3689,7 @@ test.each(['direct', 'recovered-unknown'] as const)(
         });
 
         const uncertainVersion = requiredValue(
-          f.database
-            .query<StateVersion, [string]>(
-              'SELECT revision,digest FROM agent_host_task_source_binding_action WHERE operation_id=?',
-            )
-            .get(f.request.operation_id),
+          taskSourceBindingActionVersion(f.database, f.request.operation_id),
           'fresh unknown action version',
         );
 
@@ -5775,6 +5771,22 @@ test('historical capture releases its original owner while preserving the same-o
   }
 });
 
+function replaceSessionLedgerRow(
+  database: Database,
+  payload: string,
+  digest: string,
+  workspaceId: string,
+  workId: string,
+  revision: SQLQueryBindings,
+  expectedDigest: SQLQueryBindings,
+) {
+  return database
+    .query<never, SQLQueryBindings[]>(
+      'UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND revision=? AND digest=?',
+    )
+    .run(payload, digest, workspaceId, workId, revision, expectedDigest);
+}
+
 function nativeSessionLedgerRow(database: Database, workspaceId: string, workId: string) {
   return database
     .query<RevisionPayloadDigestSqlRow, [string, string]>(
@@ -6013,6 +6025,22 @@ test('configured code adoption refuses retained Source ownership before endpoint
   });
   preserveHostFixtureRoot = false;
 });
+
+function governanceCount(database: Database) {
+  return database.query<ScalarCountRow, []>('SELECT count(*) AS count FROM agent_host_governance').get()?.count;
+}
+
+function hostStateRows(database: Database): HostStateSqlRow[] {
+  return database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id').all();
+}
+
+function sessionLedgerRows(database: Database): SessionLedgerSqlRow[] {
+  return database.query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger').all();
+}
+
+function sessionLedgerRow(database: Database) {
+  return database.query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger').get();
+}
 
 function orderedGovernanceRows(database: Database): GovernanceSqlRow[] {
   return database
@@ -9992,11 +10020,7 @@ test('bundled work-state repair plans atomically, resumes exact postimages and r
   expect(readFixtureHostRows(database)).toEqual(retained);
 
   const cancelledRow = requiredValue(
-    database
-      .query<{ payload: string; digest: string }, [string, string]>(
-        'SELECT payload,digest FROM agent_host_work_state_repair WHERE workspace_id=? AND operation_id=?',
-      )
-      .get(store.workspaceId, cancelledRequest.operationId),
+    workStateRepairRow(database, store.workspaceId, cancelledRequest.operationId),
     'cancelled repair persisted postimage',
   );
 
@@ -10155,23 +10179,17 @@ test.each(['applied', 'planned'] as const)(
     database
       .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='ledger'")
       .run(canonicalJson(releasedLedger), canonicalJsonDigest(releasedLedger));
-    const retained = database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id').all();
+    const retained = hostStateRows(database);
 
-    const retainedJournal = database
-      .query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger')
-      .all();
+    const retainedJournal = sessionLedgerRows(database);
 
     expect(() => store.readHostStateSnapshot(identity)).toThrow('work record must match current WorkState/v1');
     const request = { operationId: 'terminal-generation-repair' };
     const inspected = store.repairCorrectionGeneration({ ...request, mode: 'inspect' });
     expect(inspected.changed_work).toHaveLength(1);
     expect(inspected.changed_journals).toBe(0);
-    expect(database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id').all()).toEqual(
-      retained,
-    );
-    expect(database.query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger').all()).toEqual(
-      retainedJournal,
-    );
+    expect(hostStateRows(database)).toEqual(retained);
+    expect(sessionLedgerRows(database)).toEqual(retainedJournal);
 
     const planned = store.repairCorrectionGeneration({
       ...request,
@@ -10190,12 +10208,8 @@ test.each(['applied', 'planned'] as const)(
       store.repairCorrectionGeneration({ ...request, mode: 'plan', actor: 'fixture:foreign-repair-owner' }),
     ).toThrow('repair attribution differs');
     expect(orderedGovernanceRows(database)).toEqual(plannedGovernance);
-    expect(database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id').all()).toEqual(
-      retained,
-    );
-    expect(database.query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger').all()).toEqual(
-      retainedJournal,
-    );
+    expect(hostStateRows(database)).toEqual(retained);
+    expect(sessionLedgerRows(database)).toEqual(retainedJournal);
 
     if (mode === 'applied') {
       const applied = store.repairCorrectionGeneration({ ...request, mode: 'apply' });
@@ -10219,9 +10233,7 @@ test.each(['applied', 'planned'] as const)(
     expect(after.work.lifecycle.revision).toBe(terminal.work.lifecycle.revision + revisionAdvance);
     expect(after.ledger).toEqual(releasedLedger);
     expect(store.readWorkSessionJournal(identity)?.state).toEqual(journal.state);
-    expect(database.query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger').all()).toEqual(
-      retainedJournal,
-    );
+    expect(sessionLedgerRows(database)).toEqual(retainedJournal);
     expect(store.repairCorrectionGeneration({ ...request, mode: 'restore' })).toEqual(restored);
     preserveHostFixtureRoot = false;
   },
@@ -10484,18 +10496,15 @@ test(
         expect(db.query("SELECT name FROM sqlite_master WHERE name='agent_host_work_state_repair'").get()).toBeNull();
         expect(db.inTransaction).toBe(false);
         expect(
-          db
-            .query(
-              'UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND revision=? AND digest=?',
-            )
-            .run(
-              canonicalJson(legacyJournal),
-              canonicalJsonDigest(legacyJournal),
-              host.workspaceId,
-              f.identity.work_id,
-              journal.version.revision,
-              journal.version.digest,
-            ).changes,
+          replaceSessionLedgerRow(
+            db,
+            canonicalJson(legacyJournal),
+            canonicalJsonDigest(legacyJournal),
+            host.workspaceId,
+            f.identity.work_id,
+            journal.version.revision,
+            journal.version.digest,
+          ).changes,
         ).toBe(1);
         const retained = readFixtureHostRows(db);
         const peerWorkPayload = canonicalJson(peerHost.work);
@@ -10562,10 +10571,6 @@ test(
           'unknown repair Journal preimage',
         );
 
-        const replaceJournal = db.query(
-          'UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND revision=? AND digest=?',
-        );
-
         for (const variant of [
           { kind: 'receipt', message: 'receipt' },
           { kind: 'receipt-attempt', message: 'attempt' },
@@ -10598,7 +10603,8 @@ test(
             digest = canonicalJsonDigest(changed);
 
           expect(
-            replaceJournal.run(
+            replaceSessionLedgerRow(
+              db,
               payload,
               digest,
               host.workspaceId,
@@ -10628,7 +10634,8 @@ test(
               [
                 () => {
                   expect(
-                    replaceJournal.run(
+                    replaceSessionLedgerRow(
+                      db,
                       retainedJournal.payload,
                       retainedJournal.digest,
                       host.workspaceId,
@@ -10928,7 +10935,7 @@ test(
       f.database
         .query('UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE work_id=?')
         .run(canonicalJson(legacyJournal), canonicalJsonDigest(legacyJournal), f.identity.work_id);
-      const rows = () => f.database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id').all();
+      const rows = () => hostStateRows(f.database);
 
       const journals = () =>
         f.database
@@ -11157,11 +11164,7 @@ test('stored repair decoder rejects malformed changes, foreign identity and extr
   const original = commitHostState(fixture());
   store.repairRequestTransitionFields({ mode: 'plan', operationId: 'decoder-regression', actor: 'fixture-owner' });
 
-  const query = database.query<{ payload: string; digest: string }, [string, string]>(
-    'SELECT payload,digest FROM agent_host_work_state_repair WHERE workspace_id=? AND operation_id=?',
-  );
-
-  const row = query.get(workspace, 'decoder-regression');
+  const row = workStateRepairRow(database, workspace, 'decoder-regression');
 
   if (!row) throw Error('Frozen repair operation missing');
   const body: unknown = parseJsonRecord(row.payload);
@@ -11199,7 +11202,7 @@ test('stored repair decoder rejects malformed changes, foreign identity and extr
       candidate === malformedBinding ? 'work record must match current WorkState/v1' : undefined,
     );
     expect(store.readHostStateSnapshot(identity)).toEqual(original);
-    expect(query.get(workspace, 'decoder-regression')).toEqual({ payload, digest });
+    expect(workStateRepairRow(database, workspace, 'decoder-regression')).toEqual({ payload, digest });
   }
 });
 
@@ -11207,11 +11210,7 @@ test('stored repair plan retry validates its transformation before returning a f
   const original = commitHostState(fixture());
   store.repairRequestTransitionFields({ mode: 'plan', operationId: 'decoder-retry', actor: 'fixture-owner' });
 
-  const query = database.query<{ payload: string; digest: string }, [string, string]>(
-    'SELECT payload,digest FROM agent_host_work_state_repair WHERE workspace_id=? AND operation_id=?',
-  );
-
-  const row = query.get(workspace, 'decoder-retry');
+  const row = workStateRepairRow(database, workspace, 'decoder-retry');
 
   if (!row) throw Error('Frozen repair operation missing');
   const candidate: unknown = parseJsonRecord(row.payload);
@@ -11248,7 +11247,7 @@ test('stored repair plan retry validates its transformation before returning a f
     store.repairRequestTransitionFields({ mode: 'plan', operationId: 'decoder-retry', actor: 'fixture-owner' }),
   ).toThrow(/frozen transformation differs/);
   expect(store.readHostStateSnapshot(identity)).toEqual(original);
-  expect(query.get(workspace, 'decoder-retry')).toEqual({ payload, digest });
+  expect(workStateRepairRow(database, workspace, 'decoder-retry')).toEqual({ payload, digest });
 });
 
 test('restored repair plan retry rejects a changed restored list without canonicalizing its custody', () => {
@@ -11258,11 +11257,7 @@ test('restored repair plan retry rejects a changed restored list without canonic
   store.repairRequestTransitionFields({ mode: 'restore', operationId: 'decoder-restored' });
   const before = readPresentSnapshot(store, identity);
 
-  const query = database.query<{ payload: string; digest: string }, [string, string]>(
-    'SELECT payload,digest FROM agent_host_work_state_repair WHERE workspace_id=? AND operation_id=?',
-  );
-
-  const row = query.get(workspace, 'decoder-restored');
+  const row = workStateRepairRow(database, workspace, 'decoder-restored');
 
   if (!row) throw Error('Restored operation missing');
   const body: unknown = parseJsonRecord(row.payload);
@@ -11281,7 +11276,7 @@ test('restored repair plan retry rejects a changed restored list without canonic
     store.repairRequestTransitionFields({ mode: 'plan', operationId: 'decoder-restored', actor: 'fixture-owner' }),
   ).toThrow(/restored list differs/);
   expect(store.readHostStateSnapshot(identity)).toEqual(before);
-  expect(query.get(workspace, 'decoder-restored')).toEqual({ payload, digest });
+  expect(workStateRepairRow(database, workspace, 'decoder-restored')).toEqual({ payload, digest });
 });
 
 test('readonly canonical workspace inspection preserves populated governance and database bytes', async () => {
@@ -13454,6 +13449,12 @@ test.each([
   },
 );
 
+function consumeApprovalCounting(store: HostStateStore, onConsume: () => void) {
+  return store.consumeApproval('approvals', approvalBinding(), async () => {
+    onConsume();
+  });
+}
+
 function consumerMigrationRow(database: Database, workspace: string, operationId: string) {
   const query = database.query<{ payload: string; digest: string }, [string, string]>(
     'SELECT payload,digest FROM agent_host_consumer_migration WHERE workspace_id=? AND operation_id=?',
@@ -13811,9 +13812,7 @@ test('consumer migration archives individually bounded governance rows beyond th
 
   expect(governanceDecodes).toBeGreaterThanOrEqual(rows.length);
   expect(governanceDecodes).toBeLessThanOrEqual(rows.length * 2);
-  expect(database.query<ScalarCountRow, []>('SELECT count(*) AS count FROM agent_host_governance').get()?.count).toBe(
-    0,
-  );
+  expect(governanceCount(database)).toBe(0);
   expect(migration.consumerMigrationState(fence, 'restore', () => undefined).status).toBe('restored');
   expect(
     database
@@ -13889,7 +13888,7 @@ test('consumer migration rejects issued unknown journals before baseline filesys
 
   expect(journal.state.items.length).toBeGreaterThan(0);
   expect(journal.state.items.every((item) => item.issue_id !== null && item.observation === null)).toBe(true);
-  const before = database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id').all();
+  const before = hostStateRows(database);
 
   const migration = maintenanceStore(),
     fence = migration.acquireMaintenanceFence(maintenanceBinding());
@@ -13901,7 +13900,7 @@ test('consumer migration rejects issued unknown journals before baseline filesys
     }),
   ).toThrow(/outcome remains unknown/);
   expect(called).toBe(false);
-  expect(database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id').all()).toEqual(before);
+  expect(hostStateRows(database)).toEqual(before);
   expect(database.query<PayloadSqlRow, []>('SELECT payload FROM agent_host_mastra_session_ledger').get()?.payload).toBe(
     canonicalJson(journal.state),
   );
@@ -14106,9 +14105,7 @@ describe('host-owned durable maintenance fence', () => {
     expect(checked.assertMaintenancePlanningAuthority(binding)).toBeUndefined();
     expect(calls).toBe(3);
     expect(checked.readMaintenanceFence()).toBeNull();
-    expect(database.query<ScalarCountRow, []>('SELECT count(*) AS count FROM agent_host_governance').get()?.count).toBe(
-      0,
-    );
+    expect(governanceCount(database)).toBe(0);
     preserveHostFixtureRoot = false;
   });
 
@@ -14280,9 +14277,7 @@ describe('host-owned durable maintenance fence', () => {
     );
     expect(observations).toBe(1);
     expect(checked.readMaintenanceFence()).toBeNull();
-    expect(database.query<ScalarCountRow, []>('SELECT count(*) AS count FROM agent_host_governance').get()?.count).toBe(
-      0,
-    );
+    expect(governanceCount(database)).toBe(0);
   });
   test('maintenance acquisition rejects asynchronous or boolean owner checks before fence effects', () => {
     preserveHostFixtureRoot = 'case failed or timed out';
@@ -14337,9 +14332,7 @@ describe('host-owned durable maintenance fence', () => {
 
     expect(retry).toEqual(first);
     expect(maintenanceGenerations).toEqual([0, 1]);
-    expect(database.query<ScalarCountRow, []>('SELECT count(*) AS count FROM agent_host_governance').get()?.count).toBe(
-      0,
-    );
+    expect(governanceCount(database)).toBe(0);
   });
   test('ordinary nested Host reads remain denied and a throwing verifier clears its scoped read context', () => {
     let checked!: HostStateStore;
@@ -14409,9 +14402,7 @@ describe('host-owned durable maintenance fence', () => {
       .deferred();
     expect(checked.readTerminalHostStateSnapshot(identity, receipt.fence)).toEqual(terminal);
     expect(hostRows.all()).toEqual(retainedRows);
-    expect(database.query<ScalarCountRow, []>('SELECT count(*) AS count FROM agent_host_governance').get()?.count).toBe(
-      0,
-    );
+    expect(governanceCount(database)).toBe(0);
     await checked.releaseMaintenanceFence(receipt);
     expect(() => checked.readTerminalHostStateSnapshot(identity, receipt.fence)).toThrow(
       'terminal maintenance snapshot drift',
@@ -15553,7 +15544,7 @@ describe('host SQLite governance persistence', () => {
     let calls = 0;
     await Promise.resolve(
       expect(
-        store.consumeApproval('approvals', approvalBinding(), async () => {
+        consumeApprovalCounting(store, () => {
           calls++;
         }),
       ).rejects.toThrow(/injected/),
@@ -15563,7 +15554,7 @@ describe('host SQLite governance persistence', () => {
     database.exec('DROP TRIGGER reject_governance_update');
     await Promise.resolve(
       expect(
-        store.consumeApproval('approvals', approvalBinding(), async () => {
+        consumeApprovalCounting(store, () => {
           calls++;
         }),
       ).rejects.toThrow(/replay/),
@@ -15660,7 +15651,7 @@ describe('host SQLite governance persistence', () => {
     let calls = 0;
     await Promise.resolve(
       expect(
-        store.consumeApproval('approvals', approvalBinding(), async () => {
+        consumeApprovalCounting(store, () => {
           calls++;
         }),
       ).rejects.toThrow(/final commit/),
@@ -15669,7 +15660,7 @@ describe('host SQLite governance persistence', () => {
     expect(parseJsonRecord(governanceRows()[0]?.payload ?? '').status).toBe('commit_unknown');
     await Promise.resolve(
       expect(
-        store.consumeApproval('approvals', approvalBinding(), async () => {
+        consumeApprovalCounting(store, () => {
           calls++;
         }),
       ).rejects.toThrow(/replay/),
@@ -16360,7 +16351,7 @@ test.each(['reported_complete', 'reported_failed'])(
         'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=?',
       )
       .run(3, canonicalJson(journal.state), canonicalJsonDigest(journal.state));
-    const beforeRow = database.query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger').get();
+    const beforeRow = sessionLedgerRow(database);
     const suspendRequest = { ...request, journal: stale };
     Reflect.deleteProperty(suspendRequest, 'config');
 
@@ -16368,15 +16359,13 @@ test.each(['reported_complete', 'reported_failed'])(
       expect(() => suspendCompletedReadOnlyWork(suspendRequest)).toThrow('session journal CAS changed');
     else expect(() => suspendLocalWork(suspendRequest)).toThrow('session journal CAS changed');
     expect(store.readHostStateSnapshot(identity)).toEqual(initial);
-    expect(database.query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger').get()).toEqual(
-      beforeRow,
-    );
+    expect(sessionLedgerRow(database)).toEqual(beforeRow);
   },
 );
 
 test('issued readonly release: expired exact owner retires claims and preserves unknown journal bytes', async () => {
   const { initial, journal, request } = await unknownReadonlyFixture();
-  const row = database.query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger').get();
+  const row = sessionLedgerRow(database);
   ownerRecoveryPreviewExpired(() => {
     const released = suspendPresent(request);
     expect(released.work.lease).toBeNull();
@@ -16387,9 +16376,7 @@ test('issued readonly release: expired exact owner retires claims and preserves 
     expect(firstClaim(released.ledger).status).toBe('released');
     expect(firstJournalItem(journal).issue_id).toBe('old-issued-unknown');
     expect(firstJournalItem(journal).observation).toBeNull();
-    expect(database.query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger').get()).toEqual(
-      row,
-    );
+    expect(sessionLedgerRow(database)).toEqual(row);
     expect(suspendLocalWork(request).workVersion).toEqual(released.workVersion);
   });
 });
@@ -16674,7 +16661,7 @@ test('issued readonly release: completed official-docs predecessor does not bloc
   database
     .query<never, [number, string, string]>('UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=?')
     .run(2, canonicalJson(journal.state), journal.version.digest);
-  const beforeRow = database.query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger').get();
+  const beforeRow = sessionLedgerRow(database);
   const failed = clone(journal);
   const completedStep = atIndex(failed.state.completed, 0, 'completed docs step');
   const completedItem = atIndex(completedStep.items, 0, 'completed docs item');
@@ -16691,9 +16678,7 @@ test('issued readonly release: completed official-docs predecessor does not bloc
     expect(atIndex(atIndex(journal.state.completed, 0, 'completed docs step').items, 0, 'completed docs item')).toEqual(
       prior,
     );
-    expect(database.query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger').get()).toEqual(
-      beforeRow,
-    );
+    expect(sessionLedgerRow(database)).toEqual(beforeRow);
   });
 });
 
