@@ -1,7 +1,7 @@
 import { spyOn } from 'bun:test';
 import { isBigIntValue } from '../src/contracts/predicate-primitives.js';
 import * as fs from 'node:fs';
-import { copyFileSync, renameSync, symlinkSync } from 'node:fs';
+import { copyFileSync, mkdirSync, renameSync, symlinkSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -30,6 +30,29 @@ export function replaceAdmissionGate(fixture: { readonly root: string }): void {
   replacedGateRoots.add(fixture.root);
 
   if (!restoreGateStat) installGateStatSpy();
+}
+
+/** Copy selected package files into an isolated fixture package root. */
+function copyFixtureFiles(sourceRoot: string, targetRoot: string, files: readonly string[]): void {
+  for (const file of files) {
+    const target = path.join(targetRoot, file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    copyFileSync(path.join(sourceRoot, file), target);
+  }
+}
+
+/** Copy an isolated controller observation package with its runtime imports. */
+export function createPrivateControllerPackage(controllerRoot: string, packageRoot: string) {
+  const root = path.join(controllerRoot, 'private-package');
+  const observer = path.join(root, 'bin/development-controller-observation.ts');
+  copyFixtureFiles(packageRoot, root, [
+    'bin/development-controller-observation.ts',
+    'bin/run-request-fields.ts',
+    'src/contracts/predicate-primitives.ts',
+    '.bun-version',
+  ]);
+
+  return { root, observer };
 }
 
 /** Remove an owned fixture root after libSQL releases its Windows handle on collection. */

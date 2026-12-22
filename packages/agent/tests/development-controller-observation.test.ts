@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -23,6 +22,7 @@ import {
   invokeObservedControllerChild,
 } from '../bin/development-controller-observation.ts';
 import { prepareDevelopmentController } from '../bin/development-controller.ts';
+import { createPrivateControllerPackage, linkFixturePath } from '../tooling/admission-gate-fixture.js';
 import { isRecord as isJsonRecord } from '../src/contracts/forward-controller-values.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
@@ -342,19 +342,9 @@ for (const mode of ['invalid-api', 'foreign-bundle', 'loader-error', 'loader-und
     }
   });
 
-function privatePackage(controllerRoot: string) {
-  const root = path.join(controllerRoot, 'private-package');
-  mkdirSync(path.join(root, 'bin'), { recursive: true });
-  const observer = path.join(root, 'bin/development-controller-observation.ts');
-  copyFileSync(path.join(packageRoot, 'bin/development-controller-observation.ts'), observer);
-  copyFileSync(path.join(packageRoot, '.bun-version'), path.join(root, '.bun-version'));
-
-  return { root, observer };
-}
-
 test('captures launch runtime context before a child removes its private package pin', () => {
   const controllerRoot = fixtureRoot();
-  const fixture = privatePackage(controllerRoot);
+  const fixture = createPrivateControllerPackage(controllerRoot, packageRoot);
   const stdout = Buffer.from([0x00, 0x70, 0xff, 0x0a]);
   const stderr = Buffer.from([0x65, 0x00, 0xc3, 0x28]);
   const pin = path.join(fixture.root, '.bun-version');
@@ -386,8 +376,7 @@ test('captures launch runtime context before a child removes its private package
     timeout: 10_000,
   });
 
-  // The parent driver completes and the fixture pin is gone, proving deletion
-  // happened after the observer had already launched the child.
+  // The driver completes and the pin is gone, proving deletion after observer launch.
   if (attempt.status !== 0) preserve.add(controllerRoot);
   assert.equal(attempt.error, undefined);
   assert.equal(attempt.signal, null);
@@ -759,7 +748,7 @@ test('rejects a linked active reservation before issuing the nested child', () =
       created_at: '2026-10-18T00:00:00.000Z',
     })}\n`,
   );
-  symlinkSync(externalReservation, path.join(active, 'reservation.json'), 'file');
+  linkFixturePath(path.join(active, 'reservation.json'), path.dirname(externalReservation));
   const restore = installInternalEnvironment(contextVariables(observations, runId, token, runRoot));
 
   try {
