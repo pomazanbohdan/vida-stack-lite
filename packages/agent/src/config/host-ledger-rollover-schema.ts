@@ -16,6 +16,17 @@ const tables = [
   },
 ] as const;
 
+const hostTables = [
+  {
+    name: 'agent_host_state',
+    sql: 'CREATE TABLE agent_host_state (workspace_id TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY (workspace_id, kind, id))',
+  },
+  {
+    name: 'agent_host_maintenance',
+    sql: 'CREATE TABLE agent_host_maintenance (workspace_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL)',
+  },
+] as const;
+
 function assertNoTemporaryShadow(database: Database, names: string[], markers: string): void {
   const shadow = database
     .query<{ name: string }, string[]>(`SELECT name FROM temp.sqlite_schema WHERE name COLLATE NOCASE IN (${markers})`)
@@ -49,6 +60,17 @@ function hasLedgerRolloverSchema(database: Database): boolean {
   return true;
 }
 
+function assertExactHostTable(database: Database, table: (typeof hostTables)[number]): void {
+  assertNoTemporaryShadow(database, [table.name], '?');
+
+  const rows = database
+    .query<{ sql: string | null }, [string]>("SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?")
+    .all(table.name);
+
+  if (rows.length !== 1 || rows[0]?.sql !== table.sql)
+    throw new Error(`Ledger rollover requires the exact ${table.name} schema`);
+}
+
 export function assertLedgerRolloverSchema(database: Database): void {
   if (!hasLedgerRolloverSchema(database)) throw new Error('Ledger rollover schema is unavailable');
 }
@@ -63,8 +85,7 @@ export function installLedgerRolloverSchemaOnCopy(database: Database, beforeimag
 
       if (currentDigest !== beforeimageDigest) throw new Error('Ledger rollover SQLite beforeimage differs');
 
-      database.query('SELECT workspace_id, revision, payload, digest FROM main.agent_host_state LIMIT 0').all();
-      database.query('SELECT workspace_id, revision, payload, digest FROM main.agent_host_maintenance LIMIT 0').all();
+      for (const table of hostTables) assertExactHostTable(database, table);
 
       if (hasLedgerRolloverSchema(database)) return;
 
