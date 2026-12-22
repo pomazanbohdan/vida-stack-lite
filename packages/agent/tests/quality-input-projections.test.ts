@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { linkFixturePath } from '../tooling/admission-gate-fixture.js';
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -239,7 +240,7 @@ describe('final quality input projections', () => {
       writeFileSync(target, 'fixture\n');
     }
 
-    symlinkSync(path.join(linked, 'src/host-state.ts'), path.join(linked, 'tsconfig.json'));
+    linkFixturePath(path.join(linked, 'tsconfig.json'), path.join(linked, 'src'));
     await expectRejected(
       () =>
         executionImageQualityInputs(linked, [], {
@@ -375,7 +376,7 @@ describe('final quality input projections', () => {
       await expectRejected(() => readQualityInputs(snapshot, [file], 'snapshot'), /malformed|outside admitted roots/u);
     const linked = path.join(snapshot, files[0]!);
     rmSync(linked);
-    symlinkSync(path.join(snapshot, files[1]!), linked);
+    linkFixturePath(linked, path.dirname(path.join(snapshot, files[1]!)));
     await expectRejected(() => readQualityInputs(snapshot, files, 'snapshot'), /rejected/u);
   });
 
@@ -713,7 +714,7 @@ describe('final quality input projections', () => {
     await expectRejected(() => readQualityInputs(root, ['tooling/missing.ts']), /missing/u);
 
     writeFileSync(path.join(root, 'tooling/target.ts'), 'target\n');
-    symlinkSync(path.join(root, 'tooling/target.ts'), path.join(root, 'tooling/symlink.ts'));
+    linkFixturePath(path.join(root, 'tooling/symlink.ts'), path.join(root, 'src'));
     await expectRejected(() => readQualityInputs(root, ['tooling/symlink.ts']), /rejected/u);
 
     linkSync(path.join(root, 'tooling/target.ts'), path.join(root, 'tooling/hardlink.ts'));
@@ -1284,8 +1285,7 @@ describe('final quality input projections', () => {
       expect(qualityFingerprint(after)).not.toBe(qualityFingerprint(before));
       rmSync(path.join(root, 'TESTING.md'));
       await expectRejected(() => coverageInputs(root, selection), /TESTING\.md/u);
-      writeFileSync(path.join(root, 'fixture-data.md'), 'linked fixture data\n');
-      symlinkSync('fixture-data.md', path.join(root, 'TESTING.md'));
+      linkFixturePath(path.join(root, 'TESTING.md'), path.join(root, 'tests'));
       await expectRejected(() => coverageInputs(root, selection), /TESTING\.md/u);
     } catch (error) {
       temporaryRoots.splice(temporaryRoots.indexOf(root), 1);
@@ -1448,7 +1448,6 @@ describe('final quality input projections', () => {
     const subject = 'src/contracts/envelopes.ts';
     const leaf = 'src/contracts/computed-leaf.ts';
     const data = 'src/contracts/computed-data.json';
-    mkdirSync(path.join(root, 'src/contracts'));
 
     const subjectBytes = Buffer.from(
       "import './computed-leaf.ts';\nimport './computed-data.json';\nexport const subject = true;\n",

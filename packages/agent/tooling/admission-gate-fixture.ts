@@ -1,11 +1,23 @@
 import { spyOn } from 'bun:test';
 import { isBigIntValue } from '../src/contracts/predicate-primitives.js';
 import * as fs from 'node:fs';
-import { copyFileSync, renameSync } from 'node:fs';
+import { copyFileSync, renameSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 
 const replacedGateRoots = new Set<string>();
 let restoreGateStat: (() => void) | undefined;
+
+/** Link a fixture path to an existing directory without needing file-symlink privilege on Windows. */
+export function linkFixturePath(linkPath: string, targetDirectory: string): void {
+  // Junction targets must be directories, which every fixture link target already is.
+  if (process.platform === 'win32') {
+    symlinkSync(targetDirectory, linkPath, 'junction');
+
+    return;
+  }
+
+  symlinkSync(targetDirectory, linkPath);
+}
 
 /** Replace a live admission gate path portably, reporting a new inode on Windows. */
 export function replaceAdmissionGate(fixture: { readonly root: string }): void {
