@@ -622,8 +622,9 @@ export async function retainContourStageResourceRefusal(
       packageRoot,
     );
   } catch (projectionError) {
+    // oxlint-disable-next-line eslint/preserve-caught-error -- the caught projection error stays in AggregateError.errors while the primary resource refusal remains the cause.
     throw new AggregateError([error, projectionError], 'Resource refusal and outcome projection failure', {
-      cause: projectionError,
+      cause: error,
     });
   }
 

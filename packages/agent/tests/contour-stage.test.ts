@@ -20,7 +20,6 @@ import {
   mkdtempSync,
   renameSync,
   rmSync,
-  symlinkSync,
   unlinkSync,
   writeFileSync,
   readFileSync,
@@ -31,7 +30,9 @@ import { contourAttempts, mergeContourProgress, contourStageInputOutcome } from 
 import { runContourProgressWithNative, writeContourOutput } from '../tooling/contour-progress-cli.ts';
 import { executeMutationCommand, type MutationProcessResult } from '../tooling/mutation-evidence.ts';
 import { mutationPartitionSources, mutationPartitions } from '../tooling/mutation-partitions.ts';
+import { linkFixtureFile, linkFixturePath } from '../tooling/admission-gate-fixture.js';
 import { expectRejection, rejectionReason } from './helpers/expect-rejection.ts';
+import { prelaunchFixture, terminal } from './helpers/contour-stage-fixture.ts';
 import { CampaignResourceError } from '../tooling/contour-campaign.ts';
 
 test('contour output awaits its writer and rejects short or failed writes', async () => {
@@ -174,7 +175,7 @@ test('stage rejects stale, foreign and mismatched focused coverage before routin
   const outcomes = path.join(directory, 'operation-outcomes');
   const movedOutcomes = path.join(directory, 'moved-outcomes');
   renameSync(outcomes, movedOutcomes);
-  symlinkSync(movedOutcomes, outcomes);
+  linkFixturePath(outcomes, movedOutcomes);
   expect(() => priorCoverageRuns(root)).toThrow(/alias/u);
   unlinkSync(outcomes);
   renameSync(movedOutcomes, outcomes);
@@ -230,14 +231,14 @@ test('stage rejects stale, foreign and mismatched focused coverage before routin
       );
     const moved = path.join(directory, 'moved-report.json');
     renameSync(file, moved);
-    symlinkSync(moved, file);
+    linkFixtureFile(file, moved);
     expect(() => validate(file, root, capture, new Set<string>())).toThrow(/outside its execution image/u);
     unlinkSync(file);
     renameSync(moved, file);
     const manifestFile = path.join(runDirectory, 'manifest.json');
     const movedManifest = path.join(runDirectory, 'moved-manifest.json');
     renameSync(manifestFile, movedManifest);
-    symlinkSync(movedManifest, manifestFile);
+    linkFixtureFile(manifestFile, movedManifest);
     expect(() => validate(file, root, capture, new Set<string>())).toThrow(/outside its execution image/u);
     unlinkSync(manifestFile);
     renameSync(movedManifest, manifestFile);
@@ -516,45 +517,6 @@ test('image outcomes separate captured inputs from legacy live Git claims', () =
   expect(contourStageInputOutcome({ ...value, schema: 'VidaContourStageOutcome/v1' })).toBe(false);
 });
 
-function prelaunchFixture() {
-  const root = mkdtempSync(path.join(tmpdir(), 'contour-prelaunch-refusal-'));
-  const stage = path.join(root, 'contour-stage-refusal_1');
-  const output = path.join(root, 'published');
-  mkdirSync(stage);
-
-  const request = {
-    commit: 'a'.repeat(40),
-    boot: 'observed-boot',
-    contour: 'main-host',
-    lane: 'mutation' as const,
-    output,
-    timeout_ms: 930000,
-    args: ['tooling/mutation-batch-pilot.ts', '--contour', 'main-host'],
-  };
-
-  const refusal = {
-    schema: 'VidaContourStagePrelaunchResourceRefusal/v1',
-    run_id: path.basename(stage),
-    directory: stage,
-    source_commit: request.commit,
-    boot: request.boot,
-    contour: request.contour,
-    lane: request.lane,
-    phase: 'prelaunch',
-    launched: false,
-    status: 'resource-refused',
-    error: 'Campaign requires at least 2 GiB free.',
-    resource_path: stage,
-    available_bytes: '2104078336',
-    minimum_free_bytes: '2147483648',
-  };
-
-  const file = path.join(stage, 'prelaunch-resource-refusal.json');
-  writeFileSync(path.join(stage, 'request.json'), JSON.stringify(request));
-
-  return { root, stage, output, request, refusal, file };
-}
-
 test('prelaunch resource refusal projects without fabricated terminal custody', async () => {
   const { root, stage, output, request, refusal, file } = prelaunchFixture();
   writeFileSync(file, JSON.stringify(refusal));
@@ -751,28 +713,6 @@ test('resource refusal keeps primary errors when receipt or projection fails', a
   }
 });
 
-function terminal(): MutationProcessResult {
-  return {
-    exitCode: 0,
-    signal: null,
-    spawnError: null,
-    timedOut: false,
-    processCustody: {
-      pid: 1,
-      scope: 'owned-process-group',
-      terminationObserved: true,
-      processGroupTerminationObserved: true,
-      unrefCalled: false,
-      attempts: [],
-    },
-    output_capture: {
-      complete: true,
-      stdout: { bytes: 0, retained_bytes: 0, sha256: 'a'.repeat(64), truncated: false },
-      stderr: { bytes: 0, retained_bytes: 0, sha256: 'b'.repeat(64), truncated: false },
-    },
-  };
-}
-
 test('failed process attribution retains publication errors and native observations', () => {
   const publicationError = new Error('Stage must produce exactly one attributable report location.');
   const stderrFile = '/retained/stage/stderr.log';
@@ -887,7 +827,7 @@ test('canonical output cannot write through direct or nested symlinks into the m
   mkdirSync(path.join(repository, 'nested'), { recursive: true });
   mkdirSync(output);
   const alias = path.join(root, 'alias');
-  symlinkSync(repository, alias, 'dir');
+  linkFixturePath(alias, repository);
   let passed = false;
 
   try {
