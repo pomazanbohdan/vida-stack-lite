@@ -12,7 +12,6 @@ import {
   publishCampaignProgress,
   type CampaignOutcome,
 } from '../tooling/contour-campaign.ts';
-import type { MutationProcessResult } from '../tooling/mutation-evidence.ts';
 import { executeMutationCommand } from '../tooling/mutation-evidence.ts';
 import type { MutationPartition } from '../tooling/mutation-partitions.ts';
 import { mutationPartitions } from '../tooling/mutation-partitions.ts';
@@ -25,7 +24,6 @@ import {
   readdirSync,
   rmSync,
   statfsSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
@@ -35,6 +33,9 @@ import { randomUUID } from 'node:crypto';
 import type { QualityExecutionImage } from '../tooling/quality-execution-image.ts';
 import { trustedQualityRoots } from '../tooling/quality-image-mounts.ts';
 import type { QualityRuntimeRoot } from '../tooling/quality-runtime-root.ts';
+
+import { linkFixturePath } from '../tooling/admission-gate-fixture.js';
+import { processResult } from './helpers/contour-campaign-fixture.ts';
 
 test('campaign classifies published snapshot with failed diagnostic separately from rejected proof', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'campaign-publication-output-'));
@@ -99,7 +100,7 @@ test('trusted coverage command builder creates fresh run-owned host paths', () =
     const trusted = trustedQualityRoots(image, stage);
     expect(trusted.stage).toBe(stage);
     const stageAlias = path.join(root, 'stage-alias');
-    symlinkSync(stage, stageAlias);
+    linkFixturePath(stageAlias, stage);
     expect(() => trustedQualityRoots(image, stageAlias)).toThrow(/real directory/u);
     expect(() => trustedQualityRoots(image, sourceRepository)).toThrow(/overlap/u);
 
@@ -349,7 +350,7 @@ test('campaign rejects invalid or package-contained retained scratch roots befor
   const escapedLink = path.join(external, 'package-link');
   const regularFile = path.join(external, 'regular-file');
   writeFileSync(regularFile, 'not a directory', { flag: 'wx' });
-  symlinkSync(packageRoot, escapedLink, 'dir');
+  linkFixturePath(escapedLink, packageRoot);
   const args = ['tooling/contour-campaign.ts', '--coverage-child', 'main-config'];
   const tools = { tini: '/control/tini', bwrap: '/control/bwrap' };
   let completed = false;
@@ -409,7 +410,7 @@ test('campaign rejects retained scratch inside Source, image, or dependencies be
   };
 
   const sourceAlias = path.join(base, 'source-alias');
-  symlinkSync(source, sourceAlias, 'dir');
+  linkFixturePath(sourceAlias, source);
 
   const runtimeRoot: QualityRuntimeRoot = {
     root: runtime,
@@ -615,7 +616,7 @@ test('coverage-only selection accepts only current accepted bound exact coverage
     tests: [],
     tools: [],
     closure: [],
-    selected_tests: [{ path: 'tests/fixture.test.ts', sha256: 'a'.repeat(64) }],
+    selected_tests: (target.tests ?? []).map((file) => ({ path: file, sha256: 'a'.repeat(64) })),
     selection_complete: true,
     producer_schema: 'VidaBunFocusedCoverageDiagnostic/v1',
     selection_artifact: null,
@@ -773,29 +774,6 @@ test.each(['unknown', 'resource'] as const)('%s records the outcome and fences e
   expect(recorded).toEqual([`lane-a:coverage:${state}`]);
   expect(result.steps).toHaveLength(1);
 });
-
-function processResult(overrides: Partial<MutationProcessResult> = {}): MutationProcessResult {
-  return {
-    exitCode: 0,
-    signal: null,
-    spawnError: null,
-    timedOut: false,
-    processCustody: {
-      pid: 42,
-      scope: 'owned-process-group',
-      terminationObserved: true,
-      processGroupTerminationObserved: true,
-      unrefCalled: false,
-      attempts: [],
-    },
-    output_capture: {
-      complete: true,
-      stdout: { bytes: 0, sha256: 'a'.repeat(64), retained_bytes: 0, truncated: false },
-      stderr: { bytes: 0, sha256: 'b'.repeat(64), retained_bytes: 0, truncated: false },
-    },
-    ...overrides,
-  };
-}
 
 test('process timeout, output gap and raw mutation evidence stay distinct from custody', () => {
   expect(campaignProcessState(processResult())).toBe('completed');

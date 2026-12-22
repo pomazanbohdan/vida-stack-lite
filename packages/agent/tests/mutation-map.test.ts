@@ -1,9 +1,10 @@
-import { expect, test } from 'bun:test';
 import path from 'node:path';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { PlanKind, type Mutant, type MutantResult, type MutantTestPlan } from '@stryker-mutator/api/core';
 import { TestStatus } from '@stryker-mutator/api/test-runner';
+import { expect, test } from 'bun:test';
+import { linkFixturePath } from '../tooling/admission-gate-fixture.js';
+import { plan, result } from './helpers/mutation-map-fixture.ts';
 import {
   assertGlobalMutationMap,
   canonicalMutationLocation,
@@ -58,41 +59,6 @@ const binding: MutationMapBinding = {
   tool_fingerprint: 'f'.repeat(64),
   partition_sources: sources,
 };
-
-function plan(id = '0', file = 'src/one.ts'): MutantTestPlan {
-  const mutant: Mutant = {
-    id,
-    fileName: path.join(root, file),
-    mutatorName: 'BooleanLiteral',
-    replacement: 'false',
-    location: { start: { line: 0, column: 0 }, end: { line: 0, column: 4 } },
-  };
-
-  return {
-    plan: PlanKind.Run,
-    mutant,
-    netTime: 1,
-    runOptions: {
-      timeout: 1000,
-      disableBail: true,
-      activeMutant: mutant,
-      sandboxFileName: mutant.fileName,
-      mutantActivation: 'runtime',
-      reloadEnvironment: true,
-      testFilter: ['test:1'],
-    },
-  };
-}
-
-function result(item = plan()): MutantResult {
-  return {
-    ...item.mutant,
-    status: 'Killed',
-    location: canonicalMutationLocation(item.mutant.location, 0),
-    testsCompleted: 1,
-    killedBy: ['test:1'],
-  };
-}
 
 function nativeProofFixture() {
   const items = Array.from({ length: 3 }, (_, index) => {
@@ -670,6 +636,8 @@ test('native batch rejects a broken identity pairing before invoking the runner'
 test.each(['temporary', 'shared-memory'])(
   'native mutation sandbox keeps %s parent inputs visible and read-only with nested Bun spawn',
   async (storage) => {
+    if (process.platform !== 'linux' || !Bun.which('bwrap')) return;
+
     const parentRoot = mkdtempSync(
       path.join(storage === 'shared-memory' ? '/dev/shm' : tmpdir(), 'native-mutation-dependencies-'),
     );
@@ -689,7 +657,7 @@ test.each(['temporary', 'shared-memory'])(
       '{"name":"native-control","exports":"./index.ts"}',
     );
     writeFileSync(path.join(dependencies, 'native-control/index.ts'), 'export const value = 41;\n');
-    symlinkSync(dependencies, path.join(sandbox, 'node_modules'), 'dir');
+    linkFixturePath(path.join(sandbox, 'node_modules'), dependencies);
     writeFileSync(path.join(sandbox, 'subject.ts'), 'export const value = 1;\n');
     writeFileSync(
       path.join(sandbox, 'tooling/mutation-command-runner.ts'),

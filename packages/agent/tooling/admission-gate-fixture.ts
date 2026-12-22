@@ -45,6 +45,11 @@ export function linkFixtureFile(linkPath: string, outsideFile: string): void {
   linkOutside(outsideFile, linkPath);
 }
 
+/** True when the host provides the Linux bubblewrap/Tini native sandbox controls. */
+export function nativeSandboxAvailable(tini = process.env.VIDA_QUALITY_TINI ?? Bun.which('tini')): boolean {
+  return process.platform === 'linux' && Boolean(Bun.which('bwrap')) && Boolean(tini);
+}
+
 const ownedRequirements = 'Business requirements: docs/requirements.md.';
 
 /** Mark an initialization fixture sidecar's requirements as project-owned. */
