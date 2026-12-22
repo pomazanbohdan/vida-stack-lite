@@ -84,7 +84,7 @@ import {
   pauseReadonlyDispatchHostFixture,
   withReadonlyDispatchHostFixture,
 } from '../helpers/readonly-dispatch-host-fixture.ts';
-import { completeOwnedCleanup, type OwnedCleanupStatus } from '../../tooling/owned-cleanup-completion.ts';
+import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
 import {
   prepareLifecycleForCorrection,
   correctiveAssignmentAuthorizationSchema,
@@ -237,6 +237,18 @@ import {
   withProducerFixtureCustody,
   workspace,
   writerFixture,
+  acquireAndReleaseFixtureMaintenance,
+  cloneRuntimeConfig,
+  completeDeadlineFixtureClose,
+  firstJournalItem,
+  initialSourceHostContinuationTimeoutMs,
+  invokeMalformedTrustedHostInput,
+  parseMaintenanceRow,
+  trustedTaskSourcePolicy,
+  withCompletedFixtureCleanup,
+  withFixtureCleanup,
+  withTemporaryFixtureHostState,
+  withTemporaryFixtureReceipt,
   type DeepMutable,
   type GovernanceSqlRow,
   type HostSnapshot,
@@ -252,6 +264,21 @@ import {
   type SqliteNameRow,
   type TestJournal,
 } from '../helpers/host-state-test-shared.ts';
+import {
+  corruptDeliveredContinuationDigest,
+  corruptDeliveredContinuationDigestWithExpected,
+  journalModeRow,
+  readonlyDispatchRepairRows,
+  sqliteCatalogRows,
+  sqliteMasterSchemaRows,
+  sqliteSchemaRows,
+  taskSourceBindingOperationRows,
+  type MaintenanceSqlRow,
+  type PayloadSqlRow,
+  type SqliteBusyTimeoutRow,
+  type SqliteJournalModeRow,
+  type SqliteSynchronousRow,
+} from '../helpers/host-state-sql-readers.ts';
 import { withContinuationCleanup } from '../helpers/host-state-continuation-case.ts';
 
 // Keep a stable export snapshot because Bun updates live builtin namespaces when
@@ -266,63 +293,6 @@ type LifecycleArtifact = WorkState['lifecycle']['references'][number];
 let database!: Database;
 let store!: HostStateStore;
 let preserveHostFixtureRoot: boolean | 'expected UNKNOWN' | 'case failed or timed out' = false;
-
-async function withCompletedFixtureCleanup<T>(
-  body: (markCompleted: () => void) => Promise<T>,
-  cleanups: (completed: () => boolean) => readonly (() => OwnedCleanupStatus | undefined)[],
-): Promise<T> {
-  let completed = false;
-  let primaryFailure: { error: unknown } | undefined;
-
-  try {
-    return await body(() => {
-      completed = true;
-    });
-  } catch (error) {
-    primaryFailure = { error };
-    throw error;
-  } finally {
-    completeOwnedCleanup(
-      cleanups(() => completed),
-      primaryFailure,
-    );
-  }
-}
-
-async function withFixtureCleanup<T>(
-  body: () => Promise<T>,
-  cleanups: readonly (() => OwnedCleanupStatus | undefined)[],
-): Promise<T> {
-  let primaryFailure: { error: unknown } | undefined;
-
-  try {
-    return await body();
-  } catch (error) {
-    primaryFailure = { error };
-    throw error;
-  } finally {
-    completeOwnedCleanup(cleanups, primaryFailure);
-  }
-}
-
-function completeDeadlineFixtureClose(
-  f: { close(onClosed: () => boolean): void },
-  completed: boolean,
-  deadline: number,
-  primaryFailure: { error: unknown } | undefined,
-  deadlineError?: string,
-): void {
-  completeOwnedCleanup(
-    [
-      () => {
-        f.close(() => completed && performance.now() < deadline);
-
-        if (deadlineError !== undefined && performance.now() >= deadline) throw new Error(deadlineError);
-      },
-    ],
-    primaryFailure,
-  );
-}
 
 function readPropertyValue(target: unknown, key: string | symbol, receiver: unknown): unknown {
   let current: unknown = target;
@@ -359,141 +329,12 @@ function isLstatResult(value: unknown): value is { nlink: number | bigint } {
   );
 }
 
-function sqliteCatalogRows(database: Database) {
-  return database.query<SqliteMasterRow, []>('SELECT name,sql FROM sqlite_master ORDER BY name').all();
-}
-
-function journalModeRow(database: Database) {
-  return database.query<SqliteJournalModeRow, []>('PRAGMA journal_mode').get();
-}
-
-function sqliteSchemaRows(database: Database) {
-  return database.query('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name').all();
-}
-
-function sqliteMasterSchemaRows(database: Database) {
-  return database.query('SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name').all();
-}
-
-function taskSourceBindingOperationRows(database: Database) {
-  return database.query('SELECT * FROM agent_host_task_source_binding_operation').all();
-}
-
-function readonlyDispatchRepairRows(db: Database) {
-  return db.query('SELECT generation,payload,digest FROM agent_host_readonly_dispatch_repair').all();
-}
-
-function corruptDeliveredContinuationDigest(db: Database, workspaceId: string, workId: string) {
-  return db
-    .query(
-      'UPDATE agent_host_delivered_work_continuation SET digest=? WHERE workspace_id=? AND work_id=? AND attempt=1',
-    )
-    .run('0'.repeat(64), workspaceId, workId).changes;
-}
-
-function corruptDeliveredContinuationDigestWithExpected(
-  db: Database,
-  digest: string,
-  workspaceId: string,
-  workId: string,
-  expectedDigest: string,
-) {
-  return db
-    .query(
-      'UPDATE agent_host_delivered_work_continuation SET digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND digest=?',
-    )
-    .run(digest, workspaceId, workId, expectedDigest).changes;
-}
-
-function trustedTaskSourcePolicy() {
-  return mock(
-    async ({ request }: Parameters<NonNullable<ConstructorParameters<typeof HostStateStore>[8]>['verify']>[0]) =>
-      trustedTaskSourcePolicyDecision(request),
-  );
-}
-
-function withTemporaryFixtureHostState(db: Database, suspend: () => void, verify: () => void): void {
-  const before = readFixtureHostRows(db);
-  const ddl = sqliteCatalogRows(db);
-  let suspended: ReturnType<typeof readFixtureHostRows> | undefined;
-  let primaryFailure: { error: unknown } | undefined;
-
-  try {
-    suspend();
-    suspended = readFixtureHostRows(db);
-    expect(suspended.journal).toEqual(before.journal);
-    expect(suspended.host).toHaveLength(before.host.length);
-    verify();
-    expect(db.inTransaction).toBe(false);
-    expect(readFixtureHostRows(db)).toEqual(suspended);
-    expect(sqliteCatalogRows(db)).toEqual(ddl);
-  } catch (error) {
-    primaryFailure = { error };
-    throw error;
-  } finally {
-    const changed = suspended;
-    completeOwnedCleanup(
-      [
-        ...before.host.map((original) => (): undefined => {
-          if (!changed) return;
-
-          const current = requiredValue(
-            changed.host.find(
-              (row) =>
-                row.workspace_id === original.workspace_id && row.kind === original.kind && row.id === original.id,
-            ),
-            'Suspended fixture row',
-          );
-
-          if (
-            current.payload === original.payload &&
-            current.digest === original.digest &&
-            current.revision === original.revision
-          )
-            return;
-          expect(
-            db
-              .query(
-                'UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND payload=? AND digest=?',
-              )
-              .run(
-                original.revision,
-                original.payload,
-                original.digest,
-                original.workspace_id,
-                original.kind,
-                original.id,
-                current.revision,
-                current.payload,
-                current.digest,
-              ).changes,
-          ).toBe(1);
-        }),
-        () => {
-          expect(readFixtureHostRows(db)).toEqual(before);
-        },
-      ],
-      primaryFailure,
-    );
-  }
-}
-
 type GovernanceStoreSqlRow = {
   readonly store_id: string;
   readonly generation: string;
   readonly revision: number;
   readonly digest: string;
 };
-
-type SqliteJournalModeRow = { readonly journal_mode: string };
-
-type SqliteSynchronousRow = { readonly synchronous: number };
-
-type SqliteBusyTimeoutRow = { readonly timeout: number };
-
-type PayloadSqlRow = { readonly payload: string };
-
-type MaintenanceSqlRow = { readonly revision: number; readonly payload: string; readonly digest: string };
 
 function runtimeCodeFixtureRequest(
   workIdentity: WorkIdentity,
@@ -530,90 +371,6 @@ function runtimeCodeFixtureRequest(
     systemUpdateOperationId: 'fixture-foreign-owner-update',
     nativeSelfAttestationDigest: canonicalJsonDigest('fixture-foreign-owner-attestation'),
   };
-}
-
-function withTemporaryFixtureReceipt(
-  db: Database,
-  table: 'agent_host_delivered_work_continuation' | 'agent_host_initial_source_continuation',
-  workspaceId: string,
-  workId: string,
-  mutate: (receipt: Record<string, unknown>) => void,
-  verify: () => void,
-): void {
-  const row = () =>
-    db
-      .query<{ payload: string; digest: string }, [string, string]>(
-        `SELECT payload,digest FROM ${table} WHERE workspace_id=? AND work_id=? AND attempt=1`,
-      )
-      .get(workspaceId, workId);
-
-  const original = requiredValue(row(), 'Native receipt before corruption');
-  const before = readFixtureHostRows(db);
-  const ddl = sqliteCatalogRows(db);
-  const changed = parseJsonRecord(original.payload);
-  mutate(changed);
-
-  const payload = canonicalJson(changed),
-    digest = canonicalJsonDigest(changed);
-
-  const replace = db.query(
-    `UPDATE ${table} SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND payload=? AND digest=?`,
-  );
-
-  let installed = false;
-  let failure: { error: unknown } | undefined;
-
-  try {
-    installed = replace.run(payload, digest, workspaceId, workId, original.payload, original.digest).changes === 1;
-    expect(installed).toBe(true);
-    verify();
-    expect(readFixtureHostRows(db)).toEqual(before);
-    expect(row()).toEqual({ payload, digest });
-    expect(db.inTransaction).toBe(false);
-    expect(sqliteCatalogRows(db)).toEqual(ddl);
-  } catch (error) {
-    failure = { error };
-    throw error;
-  } finally {
-    completeOwnedCleanup(
-      [
-        () => {
-          if (installed)
-            expect(replace.run(original.payload, original.digest, workspaceId, workId, payload, digest).changes).toBe(
-              1,
-            );
-          expect(row()).toEqual(original);
-          expect(readFixtureHostRows(db)).toEqual(before);
-          expect(db.inTransaction).toBe(false);
-          expect(sqliteCatalogRows(db)).toEqual(ddl);
-        },
-      ],
-      failure,
-    );
-  }
-}
-
-function parseMaintenanceRow(source: string): MaintenanceSqlRow {
-  const parsed = parseJsonRecord(source);
-
-  if (!isNumberValue(parsed.revision) || !isStringValue(parsed.payload) || !isStringValue(parsed.digest))
-    throw new Error('expected maintenance row from Bun fixture');
-
-  return { revision: parsed.revision, payload: parsed.payload, digest: parsed.digest };
-}
-
-function firstJournalItem(journal: TestJournal): TestJournal['state']['items'][number];
-function firstJournalItem(journal: MastraSessionLedgerSnapshot): MastraSessionLedgerSnapshot['state']['items'][number];
-function firstJournalItem(journal: TestJournal | MastraSessionLedgerSnapshot) {
-  return firstOf(journal.state.items, 'session journal item');
-}
-
-function cloneRuntimeConfig(config: ReturnType<typeof loadRuntimeConfig>): ReturnType<typeof loadRuntimeConfig> {
-  return structuredClone(config);
-}
-
-function invokeMalformedTrustedHostInput(input: unknown): unknown {
-  return invokeUnknownFunction(createTestTrustedHostLauncherCapability, undefined, [input]);
 }
 
 function runtimeCodeRebindVerifier(
@@ -5279,22 +5036,6 @@ function capturedPendingActivation(item: MastraSessionLedgerState['items'][numbe
   return { use: activation.activationUse, plan: activation.activationPlan };
 }
 
-type PreAdmission = Parameters<
-  NonNullable<NonNullable<Parameters<typeof createInitialSourceWorkFixture>[0]>['beforeAdmission']>
->[0];
-
-async function acquireAndReleaseFixtureMaintenance({ database, store, config }: PreAdmission): Promise<void> {
-  const projectIds = config.projects.map((project) => project.project_id).sort();
-
-  const maintenance = new HostStateStore(database, store.workspaceId, undefined, undefined, undefined, {
-    ...maintenanceVerifier,
-    projectIds,
-  });
-
-  const receipt = maintenance.acquireMaintenanceFence({ ...maintenanceBinding(), project_ids: projectIds });
-  await maintenance.releaseMaintenanceFence(receipt);
-}
-
 test('captured native research predecessors remain completed through historical review continuation', async () => {
   let fixture: Awaited<ReturnType<typeof createInitialSourceWorkFixture>> | undefined;
   await withInitialSourceCleanup(
@@ -8250,8 +7991,6 @@ test(
   },
   failedFinalHostCaseTimeoutMs,
 );
-
-const initialSourceHostContinuationTimeoutMs = 20_000;
 
 test(
   'initial Source Host continuation uses genuine unissued engine state and persists one exact receipt',

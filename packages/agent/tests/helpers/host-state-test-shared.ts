@@ -5,7 +5,7 @@
 // write mirrors back at every exit path. Fixture-shared helpers below read the registered
 // accessors so moved helpers keep observing the caller file's current fixture variables.
 
-import { afterEach, beforeAll, beforeEach, expect } from 'bun:test';
+import { afterEach, beforeAll, beforeEach, expect, mock } from 'bun:test';
 import type { Database, SQLQueryBindings } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -36,11 +36,11 @@ import { validateLifecycleAggregate, type LifecycleState } from '../../src/lifec
 import { validateCoordinationLedgerV1 } from '../../src/contracts/envelopes.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../../src/config/storage-read-admission.ts';
 import { configuredTestContext } from '../configured-context.ts';
-import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
+import { isNumberValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../../src/config/runtime-config.ts';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.ts';
 import type { CanonicalJsonValue } from '../../src/contracts/canonical-json-core.ts';
-import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
+import { completeOwnedCleanup, type OwnedCleanupStatus } from '../../tooling/owned-cleanup-completion.ts';
 import { validateInitialSourceContinuationLineage } from '../../src/orchestration/admitted-development-packet.ts';
 import { acquireLocalSourceWriterLease, admitLocalSessionWork } from '../../src/orchestration/local-work-admission.ts';
 import { expectRejection } from '../helpers/expect-rejection.ts';
@@ -68,6 +68,9 @@ import { snapshotDeclaredSources } from '../../src/orchestration/scoped-source-s
 import { requireSafeRepositoryAccess } from '../../src/config/safe-repository-access.ts';
 import { computeEdictumWorkflowApprovalEvidenceDigest } from '../../src/governance/edictum-boundary.ts';
 import { loadProjectSetContext } from '../../src/config/project-context.ts';
+import { createTestTrustedHostLauncherCapability } from '../../src/runtime-kernel.ts';
+import { trustedTaskSourcePolicyDecision } from './task-source-host-fixture.ts';
+import { sqliteCatalogRows, type MaintenanceSqlRow } from './host-state-sql-readers.ts';
 
 export const workspace = 'a'.repeat(64);
 
@@ -124,6 +127,9 @@ let fixtureHookAccessors: HostStateFixtureHookAccessors | undefined;
 
 export function registerHostStateFixtureHooks(accessors: HostStateFixtureHookAccessors): void {
   fixtureHookAccessors = accessors;
+  beforeAll(() => {
+    fixtureHookAccessors = accessors;
+  });
 
   const { getStore, setStore, getDatabase, setDatabase, getPreserveHostFixtureRoot, setPreserveHostFixtureRoot } =
     accessors;
@@ -1968,3 +1974,238 @@ export async function writerFixture(
 
   return { seed, source };
 }
+
+export async function withCompletedFixtureCleanup<T>(
+  body: (markCompleted: () => void) => Promise<T>,
+  cleanups: (completed: () => boolean) => readonly (() => OwnedCleanupStatus | undefined)[],
+): Promise<T> {
+  let completed = false;
+  let primaryFailure: { error: unknown } | undefined;
+
+  try {
+    return await body(() => {
+      completed = true;
+    });
+  } catch (error) {
+    primaryFailure = { error };
+    throw error;
+  } finally {
+    completeOwnedCleanup(
+      cleanups(() => completed),
+      primaryFailure,
+    );
+  }
+}
+
+export async function withFixtureCleanup<T>(
+  body: () => Promise<T>,
+  cleanups: readonly (() => OwnedCleanupStatus | undefined)[],
+): Promise<T> {
+  let primaryFailure: { error: unknown } | undefined;
+
+  try {
+    return await body();
+  } catch (error) {
+    primaryFailure = { error };
+    throw error;
+  } finally {
+    completeOwnedCleanup(cleanups, primaryFailure);
+  }
+}
+
+export function completeDeadlineFixtureClose(
+  f: { close(onClosed: () => boolean): void },
+  completed: boolean,
+  deadline: number,
+  primaryFailure: { error: unknown } | undefined,
+  deadlineError?: string,
+): void {
+  completeOwnedCleanup(
+    [
+      () => {
+        f.close(() => completed && performance.now() < deadline);
+
+        if (deadlineError !== undefined && performance.now() >= deadline) throw new Error(deadlineError);
+      },
+    ],
+    primaryFailure,
+  );
+}
+
+export function trustedTaskSourcePolicy() {
+  return mock(
+    async ({ request }: Parameters<NonNullable<ConstructorParameters<typeof HostStateStore>[8]>['verify']>[0]) =>
+      trustedTaskSourcePolicyDecision(request),
+  );
+}
+
+export function withTemporaryFixtureHostState(db: Database, suspend: () => void, verify: () => void): void {
+  const before = readFixtureHostRows(db);
+  const ddl = sqliteCatalogRows(db);
+  let suspended: ReturnType<typeof readFixtureHostRows> | undefined;
+  let primaryFailure: { error: unknown } | undefined;
+
+  try {
+    suspend();
+    suspended = readFixtureHostRows(db);
+    expect(suspended.journal).toEqual(before.journal);
+    expect(suspended.host).toHaveLength(before.host.length);
+    verify();
+    expect(db.inTransaction).toBe(false);
+    expect(readFixtureHostRows(db)).toEqual(suspended);
+    expect(sqliteCatalogRows(db)).toEqual(ddl);
+  } catch (error) {
+    primaryFailure = { error };
+    throw error;
+  } finally {
+    const changed = suspended;
+    completeOwnedCleanup(
+      [
+        ...before.host.map((original) => (): undefined => {
+          if (!changed) return;
+
+          const current = requiredValue(
+            changed.host.find(
+              (row) =>
+                row.workspace_id === original.workspace_id && row.kind === original.kind && row.id === original.id,
+            ),
+            'Suspended fixture row',
+          );
+
+          if (
+            current.payload === original.payload &&
+            current.digest === original.digest &&
+            current.revision === original.revision
+          )
+            return;
+          expect(
+            db
+              .query(
+                'UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND payload=? AND digest=?',
+              )
+              .run(
+                original.revision,
+                original.payload,
+                original.digest,
+                original.workspace_id,
+                original.kind,
+                original.id,
+                current.revision,
+                current.payload,
+                current.digest,
+              ).changes,
+          ).toBe(1);
+        }),
+        () => {
+          expect(readFixtureHostRows(db)).toEqual(before);
+        },
+      ],
+      primaryFailure,
+    );
+  }
+}
+
+export function withTemporaryFixtureReceipt(
+  db: Database,
+  table: 'agent_host_delivered_work_continuation' | 'agent_host_initial_source_continuation',
+  workspaceId: string,
+  workId: string,
+  mutate: (receipt: Record<string, CanonicalJsonValue>) => void,
+  verify: () => void,
+): void {
+  const row = () =>
+    db
+      .query<{ payload: string; digest: string }, [string, string]>(
+        `SELECT payload,digest FROM ${table} WHERE workspace_id=? AND work_id=? AND attempt=1`,
+      )
+      .get(workspaceId, workId);
+
+  const original = requiredValue(row(), 'Native receipt before corruption');
+  const before = readFixtureHostRows(db);
+  const ddl = sqliteCatalogRows(db);
+  const changed = parseJsonRecord(original.payload);
+  mutate(changed);
+
+  const payload = canonicalJson(changed),
+    digest = canonicalJsonDigest(changed);
+
+  const replace = db.query(
+    `UPDATE ${table} SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND payload=? AND digest=?`,
+  );
+
+  let installed = false;
+  let failure: { error: unknown } | undefined;
+
+  try {
+    installed = replace.run(payload, digest, workspaceId, workId, original.payload, original.digest).changes === 1;
+    expect(installed).toBe(true);
+    verify();
+    expect(readFixtureHostRows(db)).toEqual(before);
+    expect(row()).toEqual({ payload, digest });
+    expect(db.inTransaction).toBe(false);
+    expect(sqliteCatalogRows(db)).toEqual(ddl);
+  } catch (error) {
+    failure = { error };
+    throw error;
+  } finally {
+    completeOwnedCleanup(
+      [
+        () => {
+          if (installed)
+            expect(replace.run(original.payload, original.digest, workspaceId, workId, payload, digest).changes).toBe(
+              1,
+            );
+          expect(row()).toEqual(original);
+          expect(readFixtureHostRows(db)).toEqual(before);
+          expect(db.inTransaction).toBe(false);
+          expect(sqliteCatalogRows(db)).toEqual(ddl);
+        },
+      ],
+      failure,
+    );
+  }
+}
+
+export function parseMaintenanceRow(source: string): MaintenanceSqlRow {
+  const parsed = parseJsonRecord(source);
+
+  if (!isNumberValue(parsed.revision) || !isStringValue(parsed.payload) || !isStringValue(parsed.digest))
+    throw new Error('expected maintenance row from Bun fixture');
+
+  return { revision: parsed.revision, payload: parsed.payload, digest: parsed.digest };
+}
+
+export function firstJournalItem(journal: TestJournal): TestJournal['state']['items'][number];
+export function firstJournalItem(
+  journal: MastraSessionLedgerSnapshot,
+): MastraSessionLedgerSnapshot['state']['items'][number];
+export function firstJournalItem(journal: TestJournal | MastraSessionLedgerSnapshot) {
+  return firstOf(journal.state.items, 'session journal item');
+}
+
+export function cloneRuntimeConfig(config: ReturnType<typeof loadRuntimeConfig>): ReturnType<typeof loadRuntimeConfig> {
+  return structuredClone(config);
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns -- malformed trusted-host fixtures intentionally pass unvalidated boundary values; the production entry must reject them.
+export function invokeMalformedTrustedHostInput(input: unknown): unknown {
+  return invokeUnknownFunction(createTestTrustedHostLauncherCapability, undefined, [input]);
+}
+
+type PreAdmission = Parameters<
+  NonNullable<NonNullable<Parameters<typeof createInitialSourceWorkFixture>[0]>['beforeAdmission']>
+>[0];
+
+export async function acquireAndReleaseFixtureMaintenance({ database, store, config }: PreAdmission): Promise<void> {
+  const projectIds = config.projects.map((project) => project.project_id).sort();
+
+  const maintenance = new HostStateStore(database, store.workspaceId, undefined, undefined, undefined, {
+    ...maintenanceVerifier,
+    projectIds,
+  });
+
+  const receipt = maintenance.acquireMaintenanceFence({ ...maintenanceBinding(), project_ids: projectIds });
+  await maintenance.releaseMaintenanceFence(receipt);
+}
+
+export const initialSourceHostContinuationTimeoutMs = 20_000;
