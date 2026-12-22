@@ -121,7 +121,6 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { executeDocumentationClearOperation } from '../../src/documentation/clear.ts';
 import {
   assertCodexDesktopAdapterContract,
   HostStateStore,
@@ -185,7 +184,6 @@ import {
   arrayAt,
   atIndex,
   attemptRequest,
-  bundleRoot,
   children,
   clone,
   commitHostState,
@@ -200,7 +198,6 @@ import {
   firstOf,
   firstTicket,
   fixture,
-  frozenContour,
   governanceRows,
   handles,
   identity,
@@ -250,7 +247,6 @@ import {
   type HostSnapshot,
   type HostStateSqlRow,
   type HostStateWrite,
-  type MutableHostStateWrite,
   type PresentHostSnapshot,
   type ProducerInput,
   type RevisionPayloadDigestSqlRow,
@@ -300,6 +296,15 @@ import {
   workStateRepairRow,
 } from '../helpers/task-source-binding-rows.ts';
 import { currentConfigHostFixture, stripFixtureAssignmentAuthority } from '../helpers/host-state-config-fixture.ts';
+import {
+  clearContextFor,
+  completedReadOnlyRequest,
+  markFixtureDelivered,
+  readyFrozenContour,
+  type ReadonlyReleaseContext,
+  unknownReadonlyFixture,
+  writerAcquire,
+} from '../helpers/readonly-release-fixture.ts';
 import { withContinuationCleanup } from '../helpers/host-state-continuation-case.ts';
 
 // Keep a stable export snapshot because Bun updates live builtin namespaces when
@@ -308,8 +313,6 @@ import { withContinuationCleanup } from '../helpers/host-state-continuation-case
 const originalFsExports = { ...nodeFs };
 
 type TestJournalState = TestJournal['state'];
-
-type LifecycleArtifact = WorkState['lifecycle']['references'][number];
 
 let database!: Database;
 let store!: HostStateStore;
@@ -14760,170 +14763,8 @@ describe('host SQLite governance persistence', () => {
   });
 });
 
-function markFixtureDelivered(
-  input: MutableHostStateWrite,
-  closeout: { clear_id: string; path: string; sha256: string },
-): MutableHostStateWrite {
-  const work = input.nextWork;
-  const lifecycle = work.lifecycle;
-  const fingerprint = 'a'.repeat(64);
-  lifecycle.phase = 'DELIVERY';
-  lifecycle.seal = {
-    sealed_revision: work.revision,
-    sealed_at: new Date().toISOString(),
-    implementation_fingerprint: fingerprint,
-  };
-  lifecycle.assurance.review_generation = 1;
-  lifecycle.assurance.delivery_cycle_id = `delivery-${work.binding.lifecycle_work_id}`;
-
-  const reference = (
-    kind: LifecycleArtifact['kind'],
-    id: string,
-    extra: Partial<LifecycleArtifact> = {},
-  ): DeepMutable<LifecycleArtifact> =>
-    clone({
-      schema: 'LifecycleArtifactReference/v1',
-      kind,
-      artifact_schema: 'Evidence/v1',
-      record_id: `${id}-${work.binding.lifecycle_work_id}`,
-      path: `.agent/${id}-${work.binding.lifecycle_work_id}.json`,
-      sha256: 'd'.repeat(64),
-      source_revision: lifecycle.source_revision,
-      scope_id: lifecycle.scope.scope_id,
-      ac_ids: ['AC-1'],
-      generation: null,
-      implementation_fingerprint: null,
-      delivery_cycle_id: null,
-      principal: null,
-      decision: null,
-      disposition: 'current',
-      ...extra,
-    });
-
-  const requiredKinds: readonly LifecycleArtifact['kind'][] = [
-    'source_plan',
-    'acceptance_manifest',
-    'implementation_scope',
-    'platform_knowledge',
-    'implementation_policy',
-    'change_impact_pre',
-  ];
-
-  lifecycle.references = [
-    ...requiredKinds.map((kind) => reference(kind, kind)),
-    reference('execution_approval', 'approval', { decision: 'approved' }),
-    reference('documentation_validation', 'docs-pre', { decision: 'pass' }),
-    reference('implementation_result', 'implementation', { implementation_fingerprint: fingerprint }),
-    reference('documentation_clear', 'docs-closeout', {
-      decision: 'pass',
-      generation: 1,
-      record_id: closeout.clear_id,
-      path: closeout.path,
-      sha256: closeout.sha256,
-      implementation_fingerprint: fingerprint,
-    }),
-    reference('delivery_manifest', 'manifest', {
-      implementation_fingerprint: fingerprint,
-      delivery_cycle_id: lifecycle.assurance.delivery_cycle_id,
-    }),
-  ];
-
-  for (let index = 1; index <= 3; index++) {
-    lifecycle.references.push(
-      reference('review_receipt', `review-${index}`, {
-        generation: 1,
-        implementation_fingerprint: fingerprint,
-        principal: `reviewer-${index}`,
-        decision: 'pass',
-      }),
-      reference('reverse_validation', `reverse-${index}`, {
-        generation: 1,
-        implementation_fingerprint: fingerprint,
-        principal: `reverse-reviewer-${index}`,
-        decision: 'pass',
-      }),
-    );
-  }
-
-  return input;
-}
-
-async function clearContextFor(workId: string) {
-  const write = async (relative: string, content: string | Uint8Array) => {
-    const file = path.join(root, relative);
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, content);
-  };
-
-  if (!(await Bun.file(path.join(root, 'agent-runtime.config.v1.yaml')).exists())) {
-    await mkdir(path.join(root, '.git'));
-    await write('AGENTS.md', '# Fixture\n');
-    await write('AGENT.sidecar.md', '# Fixture\n');
-
-    const config = (await readFile(path.join(bundleRoot, 'templates/agent-runtime.config.template.v1.yaml'), 'utf8'))
-      .replaceAll('{{REPOSITORY}}', 'project-repository')
-      .replaceAll('{{REPOSITORY_PREFIX}}', 'PROJECTREPOSITORY')
-      .replaceAll('{{PRODUCT_PREFIX}}', 'PROJECT')
-      .replaceAll('{{PROJECT}}', 'project')
-      .replaceAll('{{BUNDLE}}', 'vida-agent');
-
-    await write('agent-runtime.config.v1.yaml', config);
-    await write(
-      'vida-agent/schemas/documentation-policy.v1.schema.json',
-      await readFile(path.join(bundleRoot, 'schemas/documentation-policy.v1.schema.json')),
-    );
-    await write('vida-agent/TESTING.md', 'fixture testing\n');
-    await write('docs/creatio/map.md', 'map\n');
-    await write('docs/agent-instructions/index.md', 'index\n');
-    await write('docs/agent-instructions/current.md', 'current\n');
-    await write(
-      'docs/agent-instructions/documentation-policy.v1.json',
-      JSON.stringify({
-        schema: 'DocumentationPolicy/v1',
-        policy_id: 'host-clear',
-        project_id: 'project',
-        source_path: 'docs/agent-instructions/documentation-policy.v1.json',
-        owner: 'project:project',
-        required: true,
-        canonical_roots: ['docs/agent-instructions'],
-        map_paths: ['docs/agent-instructions/index.md'],
-        excluded_roots: ['.agent', '.planning'],
-        changelog_required: false,
-        changelog_path: null,
-        relations: ['owns'],
-        updated_at: new Date().toISOString(),
-      }) + '\n',
-    );
-  }
-
-  const context = {
-    repository_root: root,
-    repository_id: 'project-repository',
-    project_id: 'project',
-    work_id: workId,
-  };
-
-  await write(
-    `.agent/work/${workId}/scope.json`,
-    JSON.stringify({
-      schema: 'ImplementationScope/v1',
-      work_id: workId,
-      source_revision: 'source',
-      allowed_paths: ['src/task.ts'],
-    }) + '\n',
-  );
-  const input = { ...context, source_revision: 'source', scope_paths: ['src/task.ts'] };
-  await executeDocumentationClearOperation(input, 'baseline');
-  const closeout = await executeDocumentationClearOperation(input, 'closeout');
-  const record = parseJsonRecord(await readFile(path.join(root, closeout.path), 'utf8'));
-
-  if (!isStringValue(record.clear_id)) throw new Error('documentation CLEAR record has no clear_id');
-
-  return { context, closeout: { ...closeout, clear_id: record.clear_id } };
-}
-
 test('ten quiescent same-thread follow-ups release only their prior exact claim without Runtime acceptance', async () => {
-  let clear = await clearContextFor('work');
+  let clear = await clearContextFor('work', { root });
   commitHostState(markFixtureDelivered(fixture(), clear.closeout));
   let currentId = 'work';
 
@@ -14956,7 +14797,7 @@ test('ten quiescent same-thread follow-ups release only their prior exact claim 
     ).toBe('released');
     expect(suspendLocalWork(request).workVersion).toEqual(suspended.workVersion);
     const nextId = `work-${index}`;
-    clear = await clearContextFor(nextId);
+    clear = await clearContextFor(nextId, { root });
     const admission = includeExistingLedger(markFixtureDelivered(fixture(nextId), clear.closeout), suspended.ledger);
     admission.expectedLedger = suspended.ledgerVersion;
     commitHostState(admission);
@@ -14970,29 +14811,6 @@ test('ten quiescent same-thread follow-ups release only their prior exact claim 
   // Ten real CLEAR baseline/closeout cycles share a finite integration budget under the full suite.
 }, 120_000);
 
-function completedReadOnlyRequest(
-  initial: PresentHostSnapshot,
-  journal: TestJournal,
-  userRequestPointer: string,
-): Parameters<typeof suspendLocalWork>[0] {
-  return {
-    store,
-    identity: { ...identity },
-    journal,
-    expectedWork: initial.workVersion,
-    expectedLedger: initial.ledgerVersion,
-    nativeSessionHandle: 'thread',
-    userRequestPointer,
-    requestIntent: 'linked_correction',
-    documentationContext: {
-      repository_root: root,
-      repository_id: identity.repository_id,
-      project_id: firstOf(identity.project_ids, 'completed readonly project'),
-      work_id: identity.work_id,
-    },
-  };
-}
-
 test('completed readonly owner release closes an expired exact lease without phase or rights change', async () => {
   const prepared = await writerFixture();
   const seed = prepared.seed;
@@ -15003,7 +14821,7 @@ test('completed readonly owner release closes an expired exact lease without pha
   await Bun.sleep(180);
   const journal = completedCurrentWorkflowJournal(prepared.source);
 
-  const request = completedReadOnlyRequest(initial, journal, 'user:completed-readonly');
+  const request = completedReadOnlyRequest(initial, journal, 'user:completed-readonly', { store, identity, root });
 
   expect(() => suspendLocalWork(request)).toThrow('expired');
   const released = presentSnapshot(suspendCompletedReadOnlyWork(request));
@@ -15027,7 +14845,11 @@ test('completed readonly owner release denies missing, reserved, failed and fore
   const initial = commitHostState(prepared.seed);
   const journal = completedCurrentWorkflowJournal(prepared.source);
 
-  const request = completedReadOnlyRequest(initial, journal, 'user:completed-readonly-negative');
+  const request = completedReadOnlyRequest(initial, journal, 'user:completed-readonly-negative', {
+    store,
+    identity,
+    root,
+  });
 
   for (const change of [
     { observation: null },
@@ -15056,7 +14878,7 @@ test('completed readonly owner release denies stale CAS and a newer queued confl
   const initial = commitHostState(prepared.seed);
   const journal = clone(completedCurrentWorkflowJournal(prepared.source));
 
-  const request = completedReadOnlyRequest(initial, journal, 'user:completed-readonly-fifo');
+  const request = completedReadOnlyRequest(initial, journal, 'user:completed-readonly-fifo', { store, identity, root });
 
   expect(() =>
     suspendCompletedReadOnlyWork({ ...request, expectedWork: { ...initial.workVersion, revision: 0 } }),
@@ -15088,33 +14910,15 @@ test('completed readonly owner release denies stale CAS and a newer queued confl
   );
 });
 
-function writerAcquire(host: PresentHostSnapshot) {
-  return presentSnapshot(
-    acquireLocalSourceWriterLease({
-      repositoryRoot: root,
-      config: sourceLeaseConfig,
-      store,
-      identity: {
-        ...identity,
-        work_id: requiredValue(host.work.binding.lifecycle_work_id, 'writer lifecycle work id'),
-      },
-      nativeSessionHandle: 'thread',
-      stageId: 'develop_fix',
-      assignmentIndex: 0,
-      expectedWork: host.workVersion,
-      expectedLedger: host.ledgerVersion,
-    }),
-  );
-}
-
 test('lazy ownership: execution-only intake admits and configured writer acquires exact claims', async () => {
+  const ctx = { root, sourceLeaseConfig, store, identity };
   const { seed } = await writerFixture();
   const initial = commitHostState(seed);
   expect(firstClaim(initial.ledger).resources).toEqual(['execution:work']);
   expect(Date.parse(requiredValue(firstTicket(initial.ledger).expires_at, 'initial ticket expiry'))).toBeGreaterThan(
     Date.now(),
   );
-  const active = writerAcquire(initial);
+  const active = writerAcquire(initial, ctx);
   expect(requiredLease(active.work).ticket_id).not.toBe(requiredLease(initial.work).ticket_id);
   expect(firstTicket(active.ledger).status).toBe('released');
   expect(firstTicket(active.ledger).exclusive_resources).toEqual(['execution:work']);
@@ -15124,10 +14928,11 @@ test('lazy ownership: execution-only intake admits and configured writer acquire
       'active contour claim',
     ).resources,
   ).toEqual(['execution:work', 'file:src/task.ts']);
-  expect(writerAcquire(active).workVersion).toEqual(active.workVersion);
+  expect(writerAcquire(active, ctx).workVersion).toEqual(active.workVersion);
 });
 
 test('lazy ownership: source drift and readonly assignment cannot acquire a writer claim', async () => {
+  const ctx = { root, sourceLeaseConfig, store, identity };
   const { seed } = await writerFixture();
   const initial = commitHostState(seed);
   expect(() =>
@@ -15144,17 +14949,18 @@ test('lazy ownership: source drift and readonly assignment cannot acquire a writ
     }),
   ).toThrow('not a source writer');
   await writeFile(path.join(root, 'src/task.ts'), 'changed');
-  expect(() => writerAcquire(initial)).toThrow('declared source changed');
+  expect(() => writerAcquire(initial, ctx)).toThrow('declared source changed');
   expect(readPresentSnapshot(store, identity).workVersion).toEqual(initial.workVersion);
 });
 
 test('lazy ownership: same-file writers queue FIFO while disjoint project writer proceeds', async () => {
-  const first = writerAcquire(commitHostState((await writerFixture()).seed));
+  const ctx = { root, sourceLeaseConfig, store, identity };
+  const first = writerAcquire(commitHostState((await writerFixture()).seed), ctx);
   const secondSeed = (await writerFixture('second')).seed;
   includeExistingLedger(secondSeed, first.ledger);
   secondSeed.expectedLedger = first.ledgerVersion;
   const second = commitHostState(secondSeed);
-  expect(() => writerAcquire(second)).toThrow('queued');
+  expect(() => writerAcquire(second, ctx)).toThrow('queued');
   const queued = readPresentSnapshot(store, { ...identity, work_id: 'second' });
   expect(
     requiredValue(
@@ -15166,7 +14972,7 @@ test('lazy ownership: same-file writers queue FIFO while disjoint project writer
   const disjointSeed = (await writerFixture('disjoint', 'file:src/disjoint.ts')).seed;
   includeExistingLedger(disjointSeed, queued.ledger);
   disjointSeed.expectedLedger = queued.ledgerVersion;
-  const disjoint = writerAcquire(commitHostState(disjointSeed));
+  const disjoint = writerAcquire(commitHostState(disjointSeed), ctx);
   expect(
     requiredValue(
       disjoint.ledger.claims.find((claim) => claim.work_id === 'disjoint' && claim.status === 'active'),
@@ -15175,23 +14981,12 @@ test('lazy ownership: same-file writers queue FIFO while disjoint project writer
   ).toEqual(['execution:disjoint', 'file:src/disjoint.ts']);
 });
 
-function readyFrozenContour() {
-  const ready = next(readPresentSnapshot(store, identity));
-  ready.nextWork.lease = null;
-  firstTicket(ready.nextLedger).status = 'ready_for_handoff';
-  const freeze = next(commitHostState(ready));
-  freeze.nextLedger.contours.push(frozenContour(freeze.nextLedger));
-  freeze.nextLedger.open_generation++;
-
-  return freeze;
-}
-
 test('contour resources: disjoint same-project handoff freezes independently', () => {
   const first = commitHostState(fixture());
   const secondSeed = includeExistingLedger(fixture('other', 'file:src/other.ts'), first.ledger);
   secondSeed.expectedLedger = first.ledgerVersion;
   commitHostState(secondSeed);
-  const freeze = readyFrozenContour();
+  const freeze = readyFrozenContour({ store, identity });
   const frozen = commitHostState(freeze);
   expect(atIndex(frozen.ledger.contours, 0, 'frozen contour').work_ids).toEqual(['work']);
   expect(atIndex(frozen.ledger.tickets, 1, 'active frozen contour ticket').status).toBe('active');
@@ -15216,48 +15011,26 @@ test('contour resources: explicit shared resource and three queued file aliases 
     current = commitHostState(seed);
   }
 
-  const freeze = readyFrozenContour();
+  const freeze = readyFrozenContour({ store, identity });
   expect(() => commitHostState(freeze)).toThrow('frozen prior-generation contour');
 });
-
-async function unknownReadonlyFixture(
-  resourceFree = false,
-  config: typeof sourceLeaseConfig = sourceLeaseConfig,
-): Promise<{
-  readonly initial: PresentHostSnapshot;
-  readonly journal: TestJournal;
-  readonly request: Parameters<typeof suspendLocalWork>[0];
-}> {
-  const prepared = await writerFixture('work', 'file:src/task.ts', config);
-  const seed = resourceFree ? prepared.seed : fixture();
-
-  if (!resourceFree) {
-    seed.nextWork.binding = prepared.seed.nextWork.binding;
-    seed.nextWork.lifecycle = prepared.seed.nextWork.lifecycle;
-    firstTicket(seed.nextLedger).source_revision = prepared.source.digest;
-  }
-
-  const initial = commitHostState(seed);
-  const journal = ownerRecoveryPreviewJournal();
-  journal.resume_status = 'issued_outcome_uncertain';
-  journal.state.source_scope = {
-    schema: prepared.source.schema,
-    entries: prepared.source.entries.map((entry) => ({ ...entry })),
-    digest: prepared.source.digest,
-  };
-  firstJournalItem(journal).issue_id = 'old-issued-unknown';
-  firstJournalItem(journal).request.config_digest = initial.work.binding.config_digest;
-  firstJournalItem(journal).request.scope_digest = prepared.source.digest;
-  journal.version = { revision: 1, digest: canonicalJsonDigest(journal.state) };
-  persistJournalFixture(journal);
-
-  return { initial, journal, request: { ...ownerRecoveryPreviewRequest(initial, journal), config } };
-}
 
 test.each(['reported_complete', 'reported_failed'])(
   'journal-backed suspension refuses concurrently changed %s evidence before releasing ownership',
   async (status) => {
-    const { initial, journal, request } = await unknownReadonlyFixture();
+    const ctx: ReadonlyReleaseContext = {
+      store,
+      identity,
+      root,
+      sourceLeaseConfig,
+      ownerRecovery: {
+        previewJournal: ownerRecoveryPreviewJournal,
+        previewRequest: ownerRecoveryPreviewRequest,
+        persist: persistJournalFixture,
+      },
+    };
+
+    const { initial, journal, request } = await unknownReadonlyFixture(ctx);
     journal.resume_status = 'complete';
     setFixtureField(firstJournalItem(journal), 'observation', { status });
     journal.version = { revision: 2, digest: canonicalJsonDigest(journal.state) };
@@ -15289,7 +15062,19 @@ test.each(['reported_complete', 'reported_failed'])(
 );
 
 test('issued readonly release: expired exact owner retires claims and preserves unknown journal bytes', async () => {
-  const { initial, journal, request } = await unknownReadonlyFixture();
+  const ctx: ReadonlyReleaseContext = {
+    store,
+    identity,
+    root,
+    sourceLeaseConfig,
+    ownerRecovery: {
+      previewJournal: ownerRecoveryPreviewJournal,
+      previewRequest: ownerRecoveryPreviewRequest,
+      persist: persistJournalFixture,
+    },
+  };
+
+  const { initial, journal, request } = await unknownReadonlyFixture(ctx);
   const row = sessionLedgerRow(database);
   ownerRecoveryPreviewExpired(() => {
     const released = suspendPresent(request);
@@ -15307,7 +15092,19 @@ test('issued readonly release: expired exact owner retires claims and preserves 
 });
 
 test('issued readonly release: execution-only owner releases without file ownership', async () => {
-  const { request } = await unknownReadonlyFixture(true);
+  const ctx: ReadonlyReleaseContext = {
+    store,
+    identity,
+    root,
+    sourceLeaseConfig,
+    ownerRecovery: {
+      previewJournal: ownerRecoveryPreviewJournal,
+      previewRequest: ownerRecoveryPreviewRequest,
+      persist: persistJournalFixture,
+    },
+  };
+
+  const { request } = await unknownReadonlyFixture(ctx, true);
   const released = suspendPresent(request);
   expect(released.ledger.claims.every((claim) => claim.status === 'released')).toBe(true);
   expect(released.work.lease).toBeNull();
@@ -15315,7 +15112,19 @@ test('issued readonly release: execution-only owner releases without file owners
 });
 
 test('issued readonly release: stale journal CAS, reservation, second unknown and foreign thread deny without writes', async () => {
-  const { initial, journal, request } = await unknownReadonlyFixture();
+  const ctx: ReadonlyReleaseContext = {
+    store,
+    identity,
+    root,
+    sourceLeaseConfig,
+    ownerRecovery: {
+      previewJournal: ownerRecoveryPreviewJournal,
+      previewRequest: ownerRecoveryPreviewRequest,
+      persist: persistJournalFixture,
+    },
+  };
+
+  const { initial, journal, request } = await unknownReadonlyFixture(ctx);
 
   type OwnerRecoveryRequest = Parameters<typeof suspendLocalWork>[0] & { journal: TestJournal };
 
@@ -15346,7 +15155,19 @@ test('issued readonly release: stale journal CAS, reservation, second unknown an
 });
 
 test('issued readonly release: configured source-writing or egress rights remain blocked', async () => {
-  const { initial, journal, request } = await unknownReadonlyFixture();
+  const ctx: ReadonlyReleaseContext = {
+    store,
+    identity,
+    root,
+    sourceLeaseConfig,
+    ownerRecovery: {
+      previewJournal: ownerRecoveryPreviewJournal,
+      previewRequest: ownerRecoveryPreviewRequest,
+      persist: persistJournalFixture,
+    },
+  };
+
+  const { initial, journal, request } = await unknownReadonlyFixture(ctx);
   const writingJournal = clone(journal);
   firstJournalItem(writingJournal).request.stage_id = 'develop_fix';
   firstJournalItem(writingJournal).request.role = 'developer';
@@ -15366,7 +15187,19 @@ test('issued readonly release: configured source-writing or egress rights remain
 });
 
 test('issued readonly release: source drift does not block relinquishment or accept stale evidence', async () => {
-  const { initial, request } = await unknownReadonlyFixture();
+  const ctx: ReadonlyReleaseContext = {
+    store,
+    identity,
+    root,
+    sourceLeaseConfig,
+    ownerRecovery: {
+      previewJournal: ownerRecoveryPreviewJournal,
+      previewRequest: ownerRecoveryPreviewRequest,
+      persist: persistJournalFixture,
+    },
+  };
+
+  const { initial, request } = await unknownReadonlyFixture(ctx);
   await writeFile(path.join(root, 'src/task.ts'), 'changed accepted source');
   const released = suspendPresent(request);
   expect(released.work.lease).toBeNull();
@@ -15379,7 +15212,19 @@ test('issued readonly release: source drift does not block relinquishment or acc
 });
 
 test('issued readonly release: later queued waiter survives owner relinquishment', async () => {
-  const { initial, request } = await unknownReadonlyFixture();
+  const ctx: ReadonlyReleaseContext = {
+    store,
+    identity,
+    root,
+    sourceLeaseConfig,
+    ownerRecovery: {
+      previewJournal: ownerRecoveryPreviewJournal,
+      previewRequest: ownerRecoveryPreviewRequest,
+      persist: persistJournalFixture,
+    },
+  };
+
+  const { initial, request } = await unknownReadonlyFixture(ctx);
   const seed = fixture('later');
   seed.nextWork.lease = null;
   const ticket = firstTicket(seed.nextLedger);
@@ -15429,17 +15274,18 @@ test('contour resources: explicitly claimed shared nonfile resource keeps joined
   includeExistingLedger(seed, first.ledger);
   seed.expectedLedger = first.ledgerVersion;
   commitHostState(seed);
-  const freeze = readyFrozenContour();
+  const freeze = readyFrozenContour({ store, identity });
   expect(() => commitHostState(freeze)).toThrow('frozen prior-generation contour');
 });
 
 test('lazy ownership: queued writer activates after owner release without changing FIFO history', async () => {
-  const first = writerAcquire(commitHostState((await writerFixture()).seed));
+  const ctx = { root, sourceLeaseConfig, store, identity };
+  const first = writerAcquire(commitHostState((await writerFixture()).seed), ctx);
   const seed = (await writerFixture('second')).seed;
   includeExistingLedger(seed, first.ledger);
   seed.expectedLedger = first.ledgerVersion;
   const second = commitHostState(seed);
-  expect(() => writerAcquire(second)).toThrow('queued');
+  expect(() => writerAcquire(second, ctx)).toThrow('queued');
   const queued = readPresentSnapshot(store, { ...identity, work_id: 'second' });
 
   const queuedTicket = requiredValue(
@@ -15450,7 +15296,7 @@ test('lazy ownership: queued writer activates after owner release without changi
   const firstCurrent = readPresentSnapshot(store, identity);
   suspendLocalWork(ownerRecoveryPreviewRequest(firstCurrent, quiescentJournal()));
   const current = readPresentSnapshot(store, { ...identity, work_id: 'second' });
-  const active = writerAcquire(current);
+  const active = writerAcquire(current, ctx);
 
   const activated = requiredValue(
     active.ledger.tickets.find((ticket) => ticket.ticket_id === queuedTicket.ticket_id),
@@ -15463,12 +15309,13 @@ test('lazy ownership: queued writer activates after owner release without changi
 });
 
 test('lazy ownership: suspending queued B releases its writer intent so C acquires after A releases', async () => {
-  const first = writerAcquire(commitHostState((await writerFixture()).seed));
+  const ctx = { root, sourceLeaseConfig, store, identity };
+  const first = writerAcquire(commitHostState((await writerFixture()).seed), ctx);
   const seed = (await writerFixture('second')).seed;
   includeExistingLedger(seed, first.ledger);
   seed.expectedLedger = first.ledgerVersion;
   const second = commitHostState(seed);
-  expect(() => writerAcquire(second)).toThrow(/queued/);
+  expect(() => writerAcquire(second, ctx)).toThrow(/queued/);
   const queued = readPresentSnapshot(store, { ...identity, work_id: 'second' });
 
   const intent = requiredValue(
@@ -15498,10 +15345,10 @@ test('lazy ownership: suspending queued B releases its writer intent so C acquir
   includeExistingLedger(thirdSeed, released.ledger);
   thirdSeed.expectedLedger = released.ledgerVersion;
   const third = commitHostState(thirdSeed);
-  expect(() => writerAcquire(third)).toThrow(/queued/);
+  expect(() => writerAcquire(third, ctx)).toThrow(/queued/);
   suspendLocalWork(ownerRecoveryPreviewRequest(readPresentSnapshot(store, identity), quiescentJournal()));
   const current = readPresentSnapshot(store, { ...identity, work_id: 'third' });
-  const active = writerAcquire(current);
+  const active = writerAcquire(current, ctx);
   expect(
     active.ledger.tickets.filter((ticket) => ticket.work_id === 'third' && ticket.status === 'active'),
   ).toHaveLength(1);
@@ -15511,7 +15358,19 @@ test('lazy ownership: suspending queued B releases its writer intent so C acquir
 });
 
 test('lazy ownership: paused execution-only work resumes with execution rights and no file rights', async () => {
-  const { initial, journal, request } = await unknownReadonlyFixture(true);
+  const ctx: ReadonlyReleaseContext = {
+    store,
+    identity,
+    root,
+    sourceLeaseConfig,
+    ownerRecovery: {
+      previewJournal: ownerRecoveryPreviewJournal,
+      previewRequest: ownerRecoveryPreviewRequest,
+      persist: persistJournalFixture,
+    },
+  };
+
+  const { initial, journal, request } = await unknownReadonlyFixture(ctx, true);
   const suspended = suspendPresent(request);
   const fakeLedger = { resume: () => journal };
 
@@ -15552,6 +15411,18 @@ test('lazy ownership: paused execution-only work resumes with execution rights a
 });
 
 test('issued readonly release: completed official-docs predecessor does not block pending no-egress owner', async () => {
+  const ctx: ReadonlyReleaseContext = {
+    store,
+    identity,
+    root,
+    sourceLeaseConfig,
+    ownerRecovery: {
+      previewJournal: ownerRecoveryPreviewJournal,
+      previewRequest: ownerRecoveryPreviewRequest,
+      persist: persistJournalFixture,
+    },
+  };
+
   const config = cloneRuntimeConfig(sourceLeaseConfig);
   const webProfile = config.agents.profiles['web-researcher'];
 
@@ -15564,7 +15435,7 @@ test('issued readonly release: completed official-docs predecessor does not bloc
 
   Reflect.set(docsStage, 'id', 'research_docs');
   invokeUnknownFunction(Array.prototype.push, requiredRuntimeWorkflow(config, 'bug_fix').stages, [docsStage]);
-  const { initial, journal, request } = await unknownReadonlyFixture(false, config);
+  const { initial, journal, request } = await unknownReadonlyFixture(ctx, false, config);
   const prior = clone(firstJournalItem(journal));
   prior.issue_id = 'actual-completed-docs-issue';
   prior.request.action_id = 'completed-docs-action';
@@ -15608,6 +15479,7 @@ test('issued readonly release: completed official-docs predecessor does not bloc
 });
 
 test('expired recovery keeps runtime identity coupled across verified bundle changes without replaying research', async () => {
+  const ctx = { root, sourceLeaseConfig, store, identity };
   preserveHostFixtureRoot = 'case failed or timed out';
   const deadline = performance.now() + 5_000;
   const prepared = await writerFixture();
@@ -15619,12 +15491,12 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
   seed.nextWork.binding.runtime_source_revision = digestA;
   seed.nextWork.binding.runtime_code_digest = digestA;
   seed.nextWork.lifecycle.config_binding.runtime_code_digest = digestA;
-  const peer = writerAcquire(commitHostState((await writerFixture('recovery-peer')).seed));
+  const peer = writerAcquire(commitHostState((await writerFixture('recovery-peer')).seed), ctx);
   const waiterSeed = (await writerFixture('recovery-waiter')).seed;
   includeExistingLedger(waiterSeed, peer.ledger);
   waiterSeed.expectedLedger = peer.ledgerVersion;
   const admittedWaiter = commitHostState(waiterSeed);
-  expect(() => writerAcquire(admittedWaiter)).toThrow('queued');
+  expect(() => writerAcquire(admittedWaiter, ctx)).toThrow('queued');
   const waiter = readPresentSnapshot(store, { ...identity, work_id: 'recovery-waiter' });
   includeExistingLedger(seed, waiter.ledger);
   seed.expectedLedger = waiter.ledgerVersion;
