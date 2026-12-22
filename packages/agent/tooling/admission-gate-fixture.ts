@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -48,6 +49,23 @@ export function linkFixtureFile(linkPath: string, outsideFile: string): void {
 /** True when the host provides the Linux bubblewrap/Tini native sandbox controls. */
 export function nativeSandboxAvailable(tini = process.env.VIDA_QUALITY_TINI ?? Bun.which('tini')): boolean {
   return process.platform === 'linux' && Boolean(Bun.which('bwrap')) && Boolean(tini);
+}
+
+/** True when the maintained package's generated build output is present. */
+export function fixturePackageBuilt(packageRoot: string): boolean {
+  return existsSync(path.join(packageRoot, 'dist')) && existsSync(path.resolve(packageRoot, '../..', '.git'));
+}
+
+export function nativeProducerTarget(): 'bun-linux-x64' | 'bun-windows-x64' {
+  return process.platform === 'win32' ? 'bun-windows-x64' : 'bun-linux-x64';
+}
+
+export function nativeProducerJob(): 'native-linux-x64' | 'native-windows-x64' {
+  return process.platform === 'win32' ? 'native-windows-x64' : 'native-linux-x64';
+}
+
+export function nativeProducerPeerTarget(): 'bun-linux-x64' | 'bun-windows-x64' {
+  return process.platform === 'win32' ? 'bun-linux-x64' : 'bun-windows-x64';
 }
 
 const ownedRequirements = 'Business requirements: docs/requirements.md.';

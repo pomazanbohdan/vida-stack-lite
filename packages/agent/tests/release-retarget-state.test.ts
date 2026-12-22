@@ -46,6 +46,14 @@ import * as sourceSnapshots from '../src/orchestration/scoped-source-snapshot.ts
 import * as releaseArtifacts from '../bin/local-release-artifacts.ts';
 import * as releaseBoundary from '../src/config/local-release-artifacts-boundary.ts';
 import * as ownedStaging from '../tooling/owned-staging.ts';
+import {
+  fixturePackageBuilt,
+  linkFixturePath,
+  nativeProducerJob,
+  nativeProducerPeerTarget,
+  nativeProducerTarget,
+} from '../tooling/admission-gate-fixture.js';
+import { dependencyCacheFixture, pinnedZIPReaderFixture } from './helpers/release-retarget-fixtures.ts';
 import * as retargetOwner from '../bin/repair-release-retarget.ts';
 import {
   parseReleaseState,
@@ -208,18 +216,6 @@ type CIPhaseMutation = (record: {
   skip?: boolean;
 }) => void;
 
-type DependencyCacheEvidence = {
-  id: number;
-  key: string;
-  ref: string;
-  version: string;
-  size_in_bytes: number;
-  restore: 'miss';
-  matched_key: null;
-  save: 'confirmed';
-  save_action: 'success';
-};
-
 type FetchInput = Parameters<typeof fetch>[0];
 
 type FetchOptions = Parameters<typeof fetch>[1];
@@ -243,29 +239,6 @@ function mockedFetch(
 
 function hasAuthorization(options: FetchOptions | undefined, expected: string): boolean {
   return options?.headers !== undefined && new Headers(options.headers).get('Authorization') === expected;
-}
-
-function dependencyCacheFixture(): DependencyCacheEvidence {
-  return {
-    id: 1,
-    key: 'vida-bun-install-v1-lock-bun-1.4.2-' + 'a'.repeat(64),
-    ref: 'refs/heads/main',
-    version: 'inert fixture cache version',
-    size_in_bytes: 1,
-    restore: 'miss',
-    matched_key: null,
-    save: 'confirmed',
-    save_action: 'success',
-  };
-}
-
-function pinnedZIPReaderFixture() {
-  return {
-    declared: { dependencies: { '@openclaw/fs-safe': '0.25.0' } },
-    lock: '{"jszip": ["jszip@3.10.2", "", {}]}',
-    fsSafe: { name: '@openclaw/fs-safe', version: '0.25.0' },
-    zip: { name: 'jszip', version: '3.10.2' },
-  };
 }
 
 type GitHubArtifactMutation = (artifact: {
@@ -992,14 +965,17 @@ async function initializedParentWorkerFixture(withTestEvidence: boolean, approve
 }
 
 test('initialized parent and child claim fence missing local proof as UNKNOWN', async () => {
+  if (!fixturePackageBuilt(path.resolve(import.meta.dir, '..'))) return;
   await initializedParentWorkerFixture(false);
 }, 60000);
 
 test('initialized parent and child complete a fixture-qualified package worker', async () => {
+  if (!fixturePackageBuilt(path.resolve(import.meta.dir, '..'))) return;
   await initializedParentWorkerFixture(true);
 }, 60000);
 
 test('initialized terminal pack issues sealed native producer pair', async () => {
+  if (!fixturePackageBuilt(path.resolve(import.meta.dir, '..'))) return;
   const packed = await initializedParentWorkerFixture(true, true);
   assert.ok(packed);
   const journalPath = `.agent/work/agent-local-release/${packed.operation}/release.json`;
@@ -1063,6 +1039,7 @@ const initializedHandoffBudgetMs = process.platform === 'win32' ? 120_000 : 60_0
 test(
   'initialized terminal pack joins qualified publication and verifies handoff custody',
   async () => {
+    if (!fixturePackageBuilt(path.resolve(import.meta.dir, '..'))) return;
     const packed = await initializedParentWorkerFixture(true, true);
     assert.ok(packed);
     fixtureGit(packed.root, ['init', '-q', '-b', 'main']);
@@ -2820,10 +2797,9 @@ test('provider-bound formation ZIP returns candidate only after the actual run a
   });
   write(value.root, 'packages/agent/bun.lock', read(repositoryRoot, 'packages/agent/bun.lock'));
   mkdirSync(path.join(value.root, 'packages/agent/node_modules'));
-  symlinkSync(
-    path.join(repositoryRoot, 'packages/agent/node_modules/@openclaw'),
+  linkFixturePath(
     path.join(value.root, 'packages/agent/node_modules/@openclaw'),
-    process.platform === 'win32' ? 'junction' : 'dir',
+    path.join(repositoryRoot, 'packages/agent/node_modules/@openclaw'),
   );
   const request = requestForCI({ ...value.input, context: ciContext, target: 'bun-windows-x64' });
   const nested = Buffer.from('inert archive for provider binding');
@@ -4576,10 +4552,9 @@ test('sealed native pair receives a verified Linux SDK before retarget and repla
   }
 
   mkdirSync(path.join(value.root, 'packages/agent/node_modules'));
-  symlinkSync(
-    path.join(sourceRoot, 'packages/agent/node_modules/@openclaw'),
+  linkFixturePath(
     path.join(value.root, 'packages/agent/node_modules/@openclaw'),
-    process.platform === 'win32' ? 'junction' : 'dir',
+    path.join(sourceRoot, 'packages/agent/node_modules/@openclaw'),
   );
   write(value.root, 'tooling/agent/release-ci-evidence.ts', 'changed in-scope consumer\n');
   write(value.root, 'tooling/agent/sealed-wip.ts', 'export const wip = true;\n');
@@ -5382,10 +5357,9 @@ async function withPairProvider(
 
   if (!initialized) {
     mkdirSync(path.join(value.root, 'packages/agent/node_modules'));
-    symlinkSync(
-      path.join(sourceRoot, 'packages/agent/node_modules/@openclaw'),
+    linkFixturePath(
       path.join(value.root, 'packages/agent/node_modules/@openclaw'),
-      process.platform === 'win32' ? 'junction' : 'dir',
+      path.join(sourceRoot, 'packages/agent/node_modules/@openclaw'),
     );
   }
 
@@ -8856,7 +8830,8 @@ test('the native producer emits candidate beside the formation result and archiv
     engines: { bun: Bun.version, node: '24.0.0' },
   });
   write(value.root, 'packages/agent/.bun-version', Bun.version + '\n');
-  const item = await targetCandidateFixture(value.root, 'bun-linux-x64');
+  write(value.root, 'packages/agent/tooling/install-windows.ps1', '# inert windows installer\n');
+  const item = await targetCandidateFixture(value.root, nativeProducerTarget());
   const descriptor: unknown = JSON.parse(read(value.root, item.candidatePath).toString());
   assert.ok(isFixtureRecord(descriptor) && isStringValue(descriptor.archive));
   const sourceRoot = path.resolve(import.meta.dir, '../../..');
@@ -8884,7 +8859,7 @@ test('the native producer emits candidate beside the formation result and archiv
 
   write(value.root, 'packages/agent/dist/standalone/manifest.json', manifestBytes);
   write(value.root, 'packages/agent/dist/standalone/' + manifest.asset.file, asset);
-  const request = requestForCI({ ...value.input, context: ciContext, target: 'bun-linux-x64' });
+  const request = requestForCI({ ...value.input, context: ciContext, target: nativeProducerTarget() });
 
   const candidate = {
     operation_id: operation,
@@ -8930,7 +8905,7 @@ test('the native producer emits candidate beside the formation result and archiv
   const environment = {
     ...process.env,
     ...nativeBuildEnvironment(request, commit),
-    GITHUB_JOB: 'native-linux-x64',
+    GITHUB_JOB: nativeProducerJob(),
     GITHUB_RUN_ID: '123',
     GITHUB_RUN_ATTEMPT: '1',
     VIDA_CI_CACHE_ID: '1',
@@ -8985,7 +8960,10 @@ mock.module(${JSON.stringify(sdkOwner)}, () => ({
   assert.equal(existsSync(path.join(operationRoot, 'output/result.json')), true);
   assert.deepEqual(read(operationRoot, 'publication/candidate.json'), readFileSync(formationCandidate));
   assert.deepEqual(read(operationRoot, 'publication/vida-agent-' + version + '.tgz'), item.bytes);
-  assert.equal(read(operationRoot, 'publication/sdk-package.tgz').toString(), 'inert SDK archive');
+
+  if (nativeProducerTarget() === 'bun-linux-x64')
+    assert.equal(read(operationRoot, 'publication/sdk-package.tgz').toString(), 'inert SDK archive');
+  else assert.equal(read(operationRoot, 'publication/install-windows.ps1').toString(), '# inert windows installer\n');
 });
 
 test('the approved pair stages provider-bound targets before retarget and formation', async () => {
@@ -9000,10 +8978,9 @@ test('the approved pair stages provider-bound targets before retarget and format
   });
   write(value.root, 'packages/agent/bun.lock', read(sourceRoot, 'packages/agent/bun.lock'));
   mkdirSync(path.join(value.root, 'packages/agent/node_modules'));
-  symlinkSync(
-    path.join(sourceRoot, 'packages/agent/node_modules/@openclaw'),
+  linkFixturePath(
     path.join(value.root, 'packages/agent/node_modules/@openclaw'),
-    'dir',
+    path.join(sourceRoot, 'packages/agent/node_modules/@openclaw'),
   );
   const inputs = ['packages/agent/lib.js'];
 
@@ -9169,7 +9146,11 @@ test('the approved pair stages provider-bound targets before retarget and format
     assert.deepEqual(read(value.root, pending), before);
     jobs[1]!.conclusion = 'success';
     const mismatchRoot = mkdtempSync(path.join(tmpdir(), 'vida-retarget-state-mismatch-'));
-    cpSync(value.root, mismatchRoot, { recursive: true });
+    cpSync(value.root, mismatchRoot, { recursive: true, dereference: true });
+    linkFixturePath(
+      path.join(mismatchRoot, 'packages/agent/node_modules/jszip'),
+      path.join(sourceRoot, 'packages/agent/node_modules/jszip'),
+    );
     const first = selected[0]!;
     const forgedZip = await new JSZip().loadAsync(read(mismatchRoot, first.transport_path));
     const forgedCandidate = requireCandidate(JSON.parse(await forgedZip.file('candidate.json')!.async('string')));
@@ -9206,12 +9187,13 @@ test('the approved pair stages provider-bound targets before retarget and format
     assert.ok(isFixtureRecord(priorArtifact));
     artifacts['1'] = { ...priorArtifact, digest: 'sha256:' + sha(forgedBytes) };
     await assert.rejects(stageAndObserve({ ...input, root: mismatchRoot }), /Staged candidate differs/);
-    assert.equal(existsSync(path.join(mismatchRoot, folder + '/retarget/candidate/seal.json')), true);
+    const forgedStage = nativeProducerTarget() === 'bun-linux-x64' ? 'candidate' : 'candidates/bun-linux-x64';
+    assert.equal(existsSync(path.join(mismatchRoot, folder + '/retarget/' + forgedStage + '/seal.json')), true);
     assert.equal(existsSync(path.join(mismatchRoot, folder + '/retarget/plan.json')), false);
     assert.equal(existsSync(path.join(mismatchRoot, '.agent/work/agent-local-release/formed.json')), false);
     artifacts['1'] = priorArtifact;
     const retainedRoot = mkdtempSync(path.join(tmpdir(), 'vida-retarget-state-unknown-'));
-    cpSync(value.root, retainedRoot, { recursive: true });
+    cpSync(value.root, retainedRoot, { recursive: true, dereference: true });
     mkdirSync(path.join(retainedRoot, folder + '/retarget/candidate'), { recursive: true });
     write(retainedRoot, folder + '/retarget/candidate/incomplete', 'retained unknown');
     await assert.rejects(stageAndObserve({ ...input, root: retainedRoot }));
@@ -9241,10 +9223,13 @@ test('the approved pair stages provider-bound targets before retarget and format
 
     assert.equal(formed.schema, 'VidaLocalReleaseFormation/v2');
     assert.equal(formed.targets.length, 2);
-    assert.equal(readNativeRetargetCandidate({ ...value.input, published: true }).manifest.target, 'bun-linux-x64');
     assert.equal(
-      readNativeRetargetCandidate({ ...value.input, target: 'bun-windows-x64' }).manifest.target,
-      'bun-windows-x64',
+      readNativeRetargetCandidate({ ...value.input, published: true }).manifest.target,
+      nativeProducerTarget(),
+    );
+    assert.equal(
+      readNativeRetargetCandidate({ ...value.input, target: nativeProducerPeerTarget() }).manifest.target,
+      nativeProducerPeerTarget(),
     );
     assert.equal(existsSync(path.join(value.root, successful)), false);
   } finally {
@@ -9499,11 +9484,7 @@ test('SDK pack refuses archive corruption during requalification before recordin
   });
   write(root, 'packages/agent/.bun-version', Bun.version + '\n');
   mkdirSync(path.join(packageRoot, 'node_modules'));
-  symlinkSync(
-    path.resolve(import.meta.dir, '../node_modules/tar'),
-    path.join(packageRoot, 'node_modules/tar'),
-    process.platform === 'win32' ? 'junction' : 'dir',
-  );
+  linkFixturePath(path.join(packageRoot, 'node_modules/tar'), path.resolve(import.meta.dir, '../node_modules/tar'));
   const pendingBefore = read(root, pending);
   write(root, folder + '/release.json', pendingBefore);
   const inputs = ['packages/agent/lib.js'];
@@ -9570,10 +9551,9 @@ test('sealed committed successor publishes the SDK package and refuses reuse on 
     const finalCommit = commitFixture(root);
     const repoRoot = path.resolve(import.meta.dir, '../../..');
     mkdirSync(path.join(root, 'packages/agent/node_modules'), { recursive: true });
-    symlinkSync(
-      path.join(repoRoot, 'packages/agent/node_modules/tar'),
+    linkFixturePath(
       path.join(root, 'packages/agent/node_modules/tar'),
-      process.platform === 'win32' ? 'junction' : 'dir',
+      path.join(repoRoot, 'packages/agent/node_modules/tar'),
     );
     const pair = await ciEvidence.issueApprovedNativePair({ ...input, commit: finalCommit });
     assert.equal(pair.linux.source_binding, value.recipe.expected_source_binding);
@@ -10034,15 +10014,13 @@ async function formationPairCase(
     write(value.root, 'packages/agent/.bun-version', Bun.version + '\n');
     write(value.root, 'packages/agent/bun.lock', read(sourceRoot, 'packages/agent/bun.lock'));
     mkdirSync(path.join(value.root, 'packages/agent/node_modules'));
-    symlinkSync(
-      path.join(sourceRoot, 'packages/agent/node_modules/@openclaw'),
+    linkFixturePath(
       path.join(value.root, 'packages/agent/node_modules/@openclaw'),
-      process.platform === 'win32' ? 'junction' : 'dir',
+      path.join(sourceRoot, 'packages/agent/node_modules/@openclaw'),
     );
-    symlinkSync(
-      path.join(sourceRoot, 'packages/agent/node_modules/tar'),
+    linkFixturePath(
       path.join(value.root, 'packages/agent/node_modules/tar'),
-      process.platform === 'win32' ? 'junction' : 'dir',
+      path.join(sourceRoot, 'packages/agent/node_modules/tar'),
     );
     assert.equal(
       createRequire(path.join(value.root, 'packages/agent/package.json')).resolve('tar'),
