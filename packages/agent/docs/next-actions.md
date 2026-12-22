@@ -92,7 +92,7 @@ S — локальна зміна, M — кілька споживачів, L �
 **Generic-механізми (R4-аналіз, валідовано Ember+Codex).** Фінальний список із [generic-mechanisms.md R4](../../../.agent/work/agent-flow-reactualize/generic-mechanisms.md):
 
 1. **T1 — P1, всередині A1b як denial-test робота** (спільний `expectRowsUnchanged`; не standalone pre-A1b і не A2b-closeout ride).
-2. **T2a — P1, після A2b, перед/разом зі стартом A1b, лише докази** (аудит binding-relation; сам по собі реалізації не авторизує).
+2. **T2a — P1, після A2b, перед/разом зі стартом A1b, лише докази** (аудит binding-relation; сам по собі реалізації не авторизує). Доказ 2026-12-22 на `95d34a20c`: 22 виклики `validateWorkSessionBinding` (2 з lineage, 3 недосяжні без `corrective_execution`, 17 lineage-capable без resolved-контексту) і 3 no-lineage `...AndReturnCorrectiveAuthority`; `successorJoined` — justified-documented (prerequisites Host-reader); драфту A1b немає, тригер T2b-narrow оцінюється на старті A1b. Запис: `.agent/work/t2a-binding-relation-audit-20261222/WORK.md`.
 3. **T2b-narrow — P1 умовно, всередині A1b лише за тригера ≥3 A1b-touched сайтів ПОНАД власні нові сайти A1b АБО продемонстрованого parity-дефекту, ПЛЮС підтвердженої S-дельти для consumer API АБО явного рішення власника spec, що незмінений (byte-identical) предикат + новий consumer API є внутрішнім**; інакше виходить у T2b-wholesale, зберігаючи context-builder slice там, де A1b торкається цього assembly (спільний receipt/identity/attempt/Work context-builder для `source-preflight-operations`).
 4. **T5a — P2, після B2** (ніколи між Checkpoint A і B2).
 5. **T7 — P3 умовний backlog, після B2, лише якщо відтворене дублювання є залишковим шляхом stale-version (remaining stale-version path)** (ніколи між Checkpoint A і B2).
