@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite';
 import * as storageAdmission from '../../src/config/storage-read-admission.js';
 import * as workspaceRaw from '../../src/config/workspace-database-raw.js';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, renameSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import path from 'node:path';
 import {
   closeServiceOperationCustody,
@@ -19,7 +19,11 @@ import {
 } from '../../src/config/service-operation-custody.js';
 import { expectAsyncReturned, expectRejection, expectReturned, rejectionReason } from '../helpers/expect-rejection.js';
 import { retryPendingWorkspaceDatabaseCloses } from '../../src/config/workspace-database-raw.js';
-import { openCustodyFixture, type ServiceCustodyFixture } from '../helpers/service-custody-fixture.js';
+import {
+  openCustodyFixture,
+  replaceAdmissionGate,
+  type ServiceCustodyFixture,
+} from '../helpers/service-custody-fixture.js';
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.js';
 import { isStringValue } from '../../src/contracts/predicate-primitives.ts';
 
@@ -280,7 +284,7 @@ for (const route of ['handoff', 'reconciliation', 'reconciliation_unknown'] as c
 
       for (const denied of verificationWriteDenied) expect(denied).toBe(true);
 
-      for (const value of integers) expect(value).toBe(9007199254740993n);
+      for (const value of integers) expect(value).toBe(BigInt('9007199254740993'));
       expect(prepared).toBeObject();
       expect(prepared.phase).toBe(route === 'reconciliation_unknown' ? 'unknown' : 'prepared');
       expect(prepared.owner_token).toBeNull();
@@ -2835,9 +2839,3 @@ const preparedReceipt: HandoffVerifier = async () => ({
   evidence_digest: evidenceDigest,
   handoff_digest: handoffDigest,
 });
-
-function replaceAdmissionGate(fixture: ServiceCustodyFixture): void {
-  const gate = path.join(fixture.root, '.vida/storage-admission.v1.sqlite');
-  renameSync(gate, gate + '.retained');
-  copyFileSync(gate + '.retained', gate);
-}

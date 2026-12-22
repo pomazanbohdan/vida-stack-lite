@@ -328,6 +328,7 @@
     "tooling/bun-pack-metadata.ts",
     "tooling/owned-staging.ts",
     "tooling/owned-cleanup-completion.ts",
+    "tooling/admission-gate-fixture.ts",
     "tests/configured-context.ts",
     "bin/development-controller-observation.ts",
     "tests/bun/runtime-initialization.test.ts",

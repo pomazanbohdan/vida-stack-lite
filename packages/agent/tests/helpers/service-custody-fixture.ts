@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite';
-import { expect } from 'bun:test';
+import { afterAll, expect } from 'bun:test';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { replaceAdmissionGate, restoreAdmissionGateReplacements } from '../../tooling/admission-gate-fixture.js';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { deriveWorkspaceId } from '../../src/workspace-identity.js';
@@ -35,6 +36,10 @@ export interface ServiceCustodyFixture {
 // Cache only the inert repository ID for identical fixture YAML, never a
 // root-bound configuration, database, admission handle or launch capability.
 const repositoryIdsByConfiguration = new Map<string, string>();
+
+afterAll(restoreAdmissionGateReplacements);
+
+export { replaceAdmissionGate };
 
 export function openCustodyFixture(prefix = 'service-capability-'): ServiceCustodyFixture {
   const { root, workspaceId } = openRepositoryFixture(prefix);
