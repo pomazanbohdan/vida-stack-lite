@@ -103,10 +103,7 @@ import type {
   WorkState,
   HostStateSnapshot,
 } from '../../src/host-state.ts';
-import type {
-  MastraSessionLedgerSnapshot,
-  SynthesisObservationCorrectionPlan,
-} from '../../src/orchestration/persistent-session-handoff.ts';
+import type { SynthesisObservationCorrectionPlan } from '../../src/orchestration/persistent-session-handoff.ts';
 import { validateHostOperationReservation } from '../../src/governance/edictum-boundary.ts';
 import {
   coordinationLedgerJson,
@@ -146,14 +143,7 @@ import {
 } from '../../src/config/project-paths.ts';
 import { loadProjectSetContext } from '../../src/config/project-context.ts';
 import { createTestTrustedHostLauncherCapability, createTrustedHostComposition } from '../../src/runtime-kernel.ts';
-import {
-  buildSessionBridgeRequest,
-  parseSessionBridgeObservation,
-} from '../../src/orchestration/mastra-session-bridge-contract.ts';
-import {
-  prepareSessionWorkflowHandoffFromConfig,
-  type SessionAgentAction,
-} from '../../src/orchestration/session-handoff.ts';
+import { parseSessionBridgeObservation } from '../../src/orchestration/mastra-session-bridge-contract.ts';
 import {
   captureHistoricalTerminalSynthesisOwnerWork,
   suspendLocalWork,
@@ -244,9 +234,7 @@ import {
   withTemporaryFixtureReceipt,
   type DeepMutable,
   type GovernanceSqlRow,
-  type HostSnapshot,
   type HostStateSqlRow,
-  type HostStateWrite,
   type PresentHostSnapshot,
   type ProducerInput,
   type RevisionPayloadDigestSqlRow,
@@ -305,6 +293,19 @@ import {
   unknownReadonlyFixture,
   writerAcquire,
 } from '../helpers/readonly-release-fixture.ts';
+import {
+  completedCurrentWorkflowJournal,
+  completedRecoveryJournal,
+  fixtureSourceScope,
+  issuedCurrentWorkflowJournal,
+  ownerRecoveryPreviewExpired,
+  ownerRecoveryPreviewJournal,
+  ownerRecoveryPreviewRequest,
+  type OwnerRecoveryContext,
+  persistJournalFixture,
+  previewHostStateStore,
+  quiescentJournal,
+} from '../helpers/owner-recovery-fixture.ts';
 import { withContinuationCleanup } from '../helpers/host-state-continuation-case.ts';
 
 // Keep a stable export snapshot because Bun updates live builtin namespaces when
@@ -317,6 +318,24 @@ type TestJournalState = TestJournal['state'];
 let database!: Database;
 let store!: HostStateStore;
 let preserveHostFixtureRoot: boolean | 'expected UNKNOWN' | 'case failed or timed out' = false;
+
+const ownerRecoveryContext: OwnerRecoveryContext = {
+  get store() {
+    return store;
+  },
+  get identity() {
+    return identity;
+  },
+  get root() {
+    return root;
+  },
+  get database() {
+    return database;
+  },
+  get workspace() {
+    return workspace;
+  },
+};
 
 function readPropertyValue(target: unknown, key: string | symbol, receiver: unknown): unknown {
   let current: unknown = target;
@@ -8460,9 +8479,9 @@ test('native code-only continuation fences stale proofs and rolls back before ex
   const { seed, source } = await writerFixture();
   seed.nextWork.binding.runtime_source_revision = seed.nextWork.binding.runtime_code_digest;
   const initial = commitHostState(seed);
-  const journal = quiescentJournal();
+  const journal = quiescentJournal(ownerRecoveryContext);
   journal.state.source_scope = clone(source);
-  persistJournalFixture(journal);
+  persistJournalFixture(ownerRecoveryContext, journal);
   const guarded = new HostStateStore(database, workspace, undefined, undefined, undefined, undefined, root);
 
   const request: Parameters<HostStateStore['commitQualifiedRuntimeCodeContinuation']>[0] = {
@@ -8810,15 +8829,15 @@ test('recovery namespace denies generic issuance, settlement and copied handles'
 test('native recovery review rechecks context and preserves its exact reservation through observed completion', async () => {
   const deadline = performance.now() + 5_000;
   preserveHostFixtureRoot = 'case failed or timed out';
-  const source = fixtureSourceScope();
+  const source = fixtureSourceScope(ownerRecoveryContext);
   const seed = fixture();
   seed.nextWork.binding.work_source_revision = source.digest;
   seed.nextWork.lifecycle.source_revision = source.digest;
   firstTicket(seed.nextLedger).source_revision = source.digest;
   const initial = commitHostState(seed);
-  const journal = quiescentJournal();
+  const journal = quiescentJournal(ownerRecoveryContext);
   journal.state.source_scope = clone(source);
-  persistJournalFixture(journal);
+  persistJournalFixture(ownerRecoveryContext, journal);
   const guarded = new HostStateStore(database, workspace, undefined, undefined, undefined, undefined, root);
 
   const binding: Parameters<HostStateStore['openRecoveryReview']>[0] = {
@@ -9371,7 +9390,14 @@ test('successor admission atomically releases predecessor rights and rejects cha
 test('bundled work-state repair plans atomically, resumes exact postimages and restores without evidence loss', async () => {
   const { seed, source } = await writerFixture();
   const original = commitHostState(seed);
-  const journal = completedRecoveryJournal('work', requiredValue(original.work.execution.run_id, 'repair run'), source);
+
+  const journal = completedRecoveryJournal(
+    ownerRecoveryContext,
+    'work',
+    requiredValue(original.work.execution.run_id, 'repair run'),
+    source,
+  );
+
   const retained = readFixtureHostRows(database);
   const inspection = store.repairRequestTransitionFields({ mode: 'inspect', operationId: 'fixture-repair' });
   expect(inspection.changed_work).toHaveLength(1);
@@ -9532,6 +9558,7 @@ test.each(['applied', 'planned'] as const)(
     const terminal = readPresentSnapshot(store, identity);
 
     const journal = completedRecoveryJournal(
+      ownerRecoveryContext,
       'work',
       requiredValue(terminal.work.execution.run_id, 'terminal repair run'),
       source,
@@ -10668,6 +10695,7 @@ test('readonly canonical workspace inspection preserves populated governance and
   const original = commitHostState(fixture());
 
   const ordinaryJournal = quiescentJournal(
+    ownerRecoveryContext,
     identity.work_id,
     requiredValue(original.work.execution.run_id, 'ordinary inspection run id'),
   );
@@ -10815,7 +10843,7 @@ test('same live writer heartbeat preserves its fence and unknown outcome while r
   peerSeed.expectedLedger = state.ledgerVersion;
   const peer = commitHostState(peerSeed);
   state = readPresentSnapshot(store, identity);
-  const journal = issuedCurrentWorkflowJournal().journal;
+  const journal = issuedCurrentWorkflowJournal(ownerRecoveryContext).journal;
   const journalBefore = store.readWorkSessionJournal(identity);
   const verifyCurrent = mock(() => {});
 
@@ -11003,323 +11031,9 @@ test('same live writer heartbeat preserves its fence and unknown outcome while r
   preserveHostFixtureRoot = false;
 });
 
-function quiescentJournal(workId = 'work', runId = 'run-work'): TestJournal {
-  const journal: TestJournal = {
-    version: { revision: 1, digest: '9'.repeat(64) },
-    resume_status: 'complete',
-    state: {
-      schema: 'MastraSessionLedger/v1',
-      workspace_id: workspace,
-      work_id: workId,
-      attempt: 1,
-      run_id: runId,
-      source_scope: null,
-      step_id: null,
-      items: [],
-      completed: [],
-    },
-  };
-
-  persistJournalFixture(journal);
-
-  return journal;
-}
-
-function persistJournalFixture(journal: TestJournal): void {
-  journal.version.digest = canonicalJsonDigest(journal.state);
-  database.exec(
-    'CREATE TABLE IF NOT EXISTS agent_host_mastra_session_ledger (workspace_id TEXT NOT NULL,work_id TEXT NOT NULL,attempt INTEGER NOT NULL,revision INTEGER NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,work_id,attempt))',
-  );
-  database
-    .query<never, SQLQueryBindings[]>(
-      'INSERT INTO agent_host_mastra_session_ledger VALUES (?,?,?,?,?,?) ON CONFLICT(workspace_id,work_id,attempt) DO UPDATE SET revision=excluded.revision,payload=excluded.payload,digest=excluded.digest',
-    )
-    .run(
-      workspace,
-      journal.state.work_id,
-      journal.state.attempt,
-      journal.version.revision,
-      canonicalJson(journal.state),
-      journal.version.digest,
-    );
-}
-
-function issuedCurrentWorkflowJournal(workId = 'work', runId = 'run-work') {
-  const config = loadRuntimeConfig(root);
-  const host = presentSnapshot(store.readHostStateSnapshot({ ...identity, work_id: workId }));
-  const context = { work_id: workId, attempt: 1, scope_digest: host.work.binding.work_source_revision };
-
-  const selection = {
-    team: 'default-development',
-    kind: 'bug',
-    intent: 'bug_fix',
-    project: firstOf(identity.project_ids, 'journal fixture project'),
-    risk_flags: [],
-    labels: [],
-  } as const;
-
-  const handoff = prepareSessionWorkflowHandoffFromConfig(config, selection, context);
-
-  if (host.work.binding.workflow_id !== handoff.workflow_id)
-    throw new Error('typed session fixture workflow differs from Host binding');
-
-  const requests = handoff.actions.map((action) =>
-    buildSessionBridgeRequest({
-      runId,
-      workflowId: handoff.workflow_id,
-      configDigest: host.work.binding.config_digest,
-      context,
-      waveIndex: 0,
-      action,
-      configuredContext: null,
-      priorResults: [],
-    }),
-  );
-
-  const ledger = new MastraSessionLedger(database, workspace, config, root, store);
-  const prepared = ledger.sync(workId, context.attempt, runId, handoff.actions[0]!.stage_id, requests);
-
-  return { ledger, journal: ledger.issueWave(workId, context.attempt, prepared.version) };
-}
-
-function fixtureSourceScope(): NonNullable<MastraSessionLedgerSnapshot['state']['source_scope']> {
-  mkdirSync(path.join(root, 'src'), { recursive: true });
-  writeFileSync(path.join(root, 'src/task.ts'), 'typed host fixture source\n');
-
-  return snapshotDeclaredSources(requireSafeRepositoryAccess(root), ['src/task.ts']);
-}
-
-/** A trusted legacy caller supplies a complete typed observation without claiming current research activation. */
-function completedCurrentWorkflowJournal(
-  sourceScope = fixtureSourceScope(),
-  workId = 'work',
-  runId = 'run-work',
-): TestJournal {
-  const config = loadRuntimeConfig(root);
-  const host = presentSnapshot(store.readHostStateSnapshot({ ...identity, work_id: workId }));
-  const context = { work_id: workId, attempt: 1, scope_digest: sourceScope.digest };
-
-  const handoff = prepareSessionWorkflowHandoffFromConfig(
-    config,
-    {
-      team: 'default-development',
-      kind: 'bug',
-      intent: 'bug_fix',
-      project: firstOf(identity.project_ids, 'completed journal fixture project'),
-      risk_flags: [],
-      labels: [],
-    },
-    context,
-  );
-
-  const action = requiredValue(handoff.actions[0], 'completed journal workflow action');
-
-  if (host.work.binding.workflow_id !== handoff.workflow_id)
-    throw new Error('completed session fixture workflow differs from Host binding');
-
-  const request = buildSessionBridgeRequest({
-    runId,
-    workflowId: handoff.workflow_id,
-    configDigest: host.work.binding.config_digest,
-    context,
-    waveIndex: action.wave_index,
-    action,
-    configuredContext: null,
-    priorResults: [],
-  });
-
-  const issueId = randomUUID();
-  const summary = 'Observed completed legacy readonly fixture result.';
-
-  const observation = parseSessionBridgeObservation({
-    schema: 'VidaSessionObservation/v1',
-    action_id: request.action_id,
-    issue_id: issueId,
-    agent_id: 'fixture-agent',
-    tool_call_ref: 'local:fixture/readonly-completion',
-    status: 'reported_complete',
-    summary,
-    output_digest: canonicalJsonDigest(summary),
-    evidence_refs: ['local://fixture/readonly-completion'],
-  });
-
-  const journal: TestJournal = {
-    version: { revision: 1, digest: '0'.repeat(64) },
-    resume_status: 'complete',
-    state: {
-      schema: 'MastraSessionLedger/v1',
-      workspace_id: workspace,
-      work_id: workId,
-      attempt: 1,
-      run_id: runId,
-      source_scope: { ...sourceScope, entries: sourceScope.entries.map((entry) => ({ ...entry })) },
-      step_id: action.stage_id,
-      items: [{ request, issue_id: issueId, observation }],
-      completed: [],
-    },
-  };
-
-  persistJournalFixture(journal);
-
-  return journal;
-}
-
-/** A completed predecessor and an unissued current action preserve recovery's retained-work contract. */
-function completedRecoveryJournal(
-  workId: string,
-  runId: string,
-  sourceScope: NonNullable<MastraSessionLedgerSnapshot['state']['source_scope']>,
-): TestJournal {
-  const journal = completedCurrentWorkflowJournal(sourceScope, workId, runId);
-  const completed = clone(firstJournalItem(journal));
-  const config = loadRuntimeConfig(root);
-  const context = { work_id: workId, attempt: 1, scope_digest: sourceScope.digest };
-
-  const handoff = prepareSessionWorkflowHandoffFromConfig(
-    config,
-    {
-      team: 'default-development',
-      kind: 'bug',
-      intent: 'bug_fix',
-      project: firstOf(identity.project_ids, 'recovery journal fixture project'),
-      risk_flags: [],
-      labels: [],
-    },
-    context,
-  );
-
-  const predecessorAction = requiredValue(handoff.actions[0], 'recovery journal predecessor action');
-
-  const nextAction: SessionAgentAction = {
-    ...predecessorAction,
-    action_id: canonicalJsonDigest({ workId, runId, stage: 'synthesize_task' }),
-    wave_index: predecessorAction.wave_index + 1,
-    action_order: 0,
-    assignment_index: 0,
-    stage_id: 'synthesize_task',
-    stage_kind: 'synthesize',
-    stage_mode: 'single',
-    required_after: [predecessorAction.stage_id],
-    role: 'research-synthesizer',
-    resolved_profile: { ...predecessorAction.resolved_profile, profile_id: 'researcher' },
-    role_description: 'Synthesize the completed research result.',
-    consumes: ['ResearchResult/v1'],
-    produces: ['ResearchSynthesis/v1', 'DevelopmentTaskPacket/v1'],
-    prior_outcomes: [],
-  };
-
-  const host = presentSnapshot(store.readHostStateSnapshot({ ...identity, work_id: workId }));
-
-  const request = buildSessionBridgeRequest({
-    runId,
-    workflowId: handoff.workflow_id,
-    configDigest: host.work.binding.config_digest,
-    context,
-    waveIndex: nextAction.wave_index,
-    action: nextAction,
-    configuredContext: null,
-    priorResults: [requiredValue(completed.observation, 'completed recovery observation')],
-  });
-
-  journal.state.completed = [{ step_id: completed.request.stage_id, items: [completed] }];
-  journal.state.items = [{ request, issue_id: null, observation: null }];
-  journal.state.step_id = nextAction.stage_id;
-  journal.resume_status = 'ready';
-  journal.version.revision++;
-  journal.version.digest = canonicalJsonDigest(journal.state);
-  persistJournalFixture(journal);
-
-  return journal;
-}
-
-function ownerRecoveryPreviewJournal(): TestJournal {
-  const journal = clone(quiescentJournal());
-  journal.resume_status = 'ready';
-  journal.state.step_id = 'wave-0';
-  journal.state.source_scope = { schema: 'ScopedSourceSnapshot/v1', entries: [], digest: 'source' };
-  journal.state.items = [
-    {
-      issue_id: null,
-      observation: null,
-      request: {
-        schema: 'VidaSessionRequest/v1',
-        action_id: 'preview-action',
-        assignment_index: 0,
-        bindings_manifest_ref: '8'.repeat(64),
-        config_digest: 'e'.repeat(64),
-        role: 'diagnostics-researcher',
-        run_id: 'run-work',
-        scope_digest: 'source',
-        stage_id: 'research_bug',
-        wave_index: 0,
-        workflow_id: 'bug_fix',
-      },
-    },
-  ];
-
-  return journal;
-}
-
-class PreviewHostStateStore extends HostStateStore {
-  readonly #snapshot: HostSnapshot;
-
-  constructor(snapshot: HostSnapshot) {
-    super(database, workspace);
-    this.#snapshot = snapshot;
-  }
-
-  override readHostStateSnapshot(_workIdentity: WorkIdentity): HostSnapshot {
-    return this.#snapshot;
-  }
-
-  override compareAndSwapHostState(_request: HostStateWrite): HostSnapshot {
-    throw new Error('unexpected write');
-  }
-}
-
-function ownerRecoveryPreviewRequest(
-  initial: PresentHostSnapshot,
-  journal?: TestJournal,
-): Parameters<typeof suspendLocalWork>[0] {
-  if (journal === undefined) {
-    journal = ownerRecoveryPreviewJournal();
-    persistJournalFixture(journal);
-  }
-
-  const request: Parameters<typeof suspendLocalWork>[0] = {
-    store,
-    identity: { ...identity },
-    journal,
-    expectedWork: initial.workVersion,
-    expectedLedger: initial.ledgerVersion,
-    nativeSessionHandle: 'thread',
-    userRequestPointer: 'user:nonapplied-owner-recovery-preview',
-    requestIntent: 'next_work',
-    documentationContext: {
-      repository_root: root,
-      repository_id: identity.repository_id,
-      project_id: 'project',
-      work_id: 'work',
-    },
-  };
-
-  return request;
-}
-
-function ownerRecoveryPreviewExpired(callback: () => void): void {
-  const originalNow = Date.now;
-  Date.now = () => originalNow() + 7200_000;
-
-  try {
-    callback();
-  } finally {
-    Date.now = originalNow;
-  }
-}
-
 test('owner recovery preview: expired unissued owner releases once and admits a distinct fresh successor', () => {
   const initial = commitHostState(fixture());
-  const request = ownerRecoveryPreviewRequest(initial);
+  const request = ownerRecoveryPreviewRequest(ownerRecoveryContext, initial);
   ownerRecoveryPreviewExpired(() => {
     const released = suspendPresent(request);
     expect(released.work.lease).toBeNull();
@@ -11391,10 +11105,10 @@ test('owner recovery preview: expired issued, observed, reserved, activation and
   ];
 
   for (const mutate of mutations) {
-    const journal = ownerRecoveryPreviewJournal();
+    const journal = ownerRecoveryPreviewJournal(ownerRecoveryContext);
     mutate(journal);
     ownerRecoveryPreviewExpired(() =>
-      expect(() => suspendLocalWork(ownerRecoveryPreviewRequest(initial, journal))).toThrow(),
+      expect(() => suspendLocalWork(ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal))).toThrow(),
     );
     expect(store.readHostStateSnapshot(identity)).toEqual(initial);
   }
@@ -11402,14 +11116,16 @@ test('owner recovery preview: expired issued, observed, reserved, activation and
 
 test('owner recovery preview: current terminal actor does not turn original readonly UNKNOWN into completion', () => {
   const initial = commitHostState(fixture());
-  const journal = ownerRecoveryPreviewJournal();
+  const journal = ownerRecoveryPreviewJournal(ownerRecoveryContext);
   journal.resume_status = 'issued_outcome_uncertain';
   firstJournalItem(journal).issue_id = 'original-unknown-readonly';
   journal.version.digest = canonicalJsonDigest(journal.state);
   // SuspensionInput has no configured-rights/terminal-actor verifier. A role name cannot authorize release.
   const original = clone(journal);
   ownerRecoveryPreviewExpired(() =>
-    expect(() => suspendLocalWork(ownerRecoveryPreviewRequest(initial, journal))).toThrow('uncertain'),
+    expect(() => suspendLocalWork(ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal))).toThrow(
+      'uncertain',
+    ),
   );
   expect(journal).toEqual(original);
   expect(firstJournalItem(journal).observation).toBeNull();
@@ -11418,7 +11134,7 @@ test('owner recovery preview: current terminal actor does not turn original read
 
 test('owner recovery preview: expired owner rejects foreign identity and stale versions', () => {
   const initial = commitHostState(fixture());
-  const request = ownerRecoveryPreviewRequest(initial);
+  const request = ownerRecoveryPreviewRequest(ownerRecoveryContext, initial);
 
   for (const changes of [
     { nativeSessionHandle: 'foreign' },
@@ -11446,7 +11162,7 @@ test('owner recovery preview: release preserves a newer queued waiter and is ide
   includeExistingLedger(queued, initial.ledger);
   commitHostState(queued);
   const before = readPresentSnapshot(store, identity);
-  const request = ownerRecoveryPreviewRequest(before);
+  const request = ownerRecoveryPreviewRequest(ownerRecoveryContext, before);
   ownerRecoveryPreviewExpired(() => {
     const released = suspendPresent(request);
     expect(released.work.lease).toBeNull();
@@ -11487,8 +11203,8 @@ test('owner recovery preview: earlier FIFO blocker and foreign active claim stil
     host.ledger.claims.push(firstClaim(contender.nextLedger));
 
     const request: Parameters<typeof suspendLocalWork>[0] = {
-      ...ownerRecoveryPreviewRequest(initial),
-      store: new PreviewHostStateStore(host),
+      ...ownerRecoveryPreviewRequest(ownerRecoveryContext, initial),
+      store: previewHostStateStore(ownerRecoveryContext, host),
     };
 
     ownerRecoveryPreviewExpired(() => expect(() => suspendLocalWork(request)).toThrow('same-thread lease'));
@@ -11523,8 +11239,8 @@ test('owner recovery preview: sealed, completed-phase or host-assigned owner is 
     alter(host.work);
 
     const request: Parameters<typeof suspendLocalWork>[0] = {
-      ...ownerRecoveryPreviewRequest(initial),
-      store: new PreviewHostStateStore(host),
+      ...ownerRecoveryPreviewRequest(ownerRecoveryContext, initial),
+      store: previewHostStateStore(ownerRecoveryContext, host),
     };
 
     ownerRecoveryPreviewExpired(() => expect(() => suspendLocalWork(request)).toThrow('expired'));
@@ -11534,7 +11250,7 @@ test('owner recovery preview: sealed, completed-phase or host-assigned owner is 
 
 test('owner recovery preview: expired writer ticket releases behind settled completed waves', () => {
   const initial = commitHostState(fixture());
-  const journal = ownerRecoveryPreviewJournal();
+  const journal = ownerRecoveryPreviewJournal(ownerRecoveryContext);
   const settled = clone(firstJournalItem(journal));
   settled.issue_id = 'settled-prewrite-issue';
   settled.request.action_id = 'settled-prewrite-action';
@@ -11552,8 +11268,8 @@ test('owner recovery preview: expired writer ticket releases behind settled comp
   };
   journal.state.completed = [{ step_id: 'wave-1', items: [settled] }];
   journal.version = { revision: 2, digest: '0'.repeat(64) };
-  persistJournalFixture(journal);
-  const request = ownerRecoveryPreviewRequest(initial, journal);
+  persistJournalFixture(ownerRecoveryContext, journal);
+  const request = ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal);
   ownerRecoveryPreviewExpired(() => {
     const released = suspendPresent(request);
     expect(released.work.lease).toBeNull();
@@ -11596,12 +11312,12 @@ test('owner recovery preview: expired writer ticket stays fenced by unsettled co
   ];
 
   for (const mutate of mutations) {
-    const journal = ownerRecoveryPreviewJournal();
+    const journal = ownerRecoveryPreviewJournal(ownerRecoveryContext);
     mutate(journal);
     journal.version = { revision: 2, digest: '0'.repeat(64) };
-    persistJournalFixture(journal);
+    persistJournalFixture(ownerRecoveryContext, journal);
     ownerRecoveryPreviewExpired(() =>
-      expect(() => suspendLocalWork(ownerRecoveryPreviewRequest(initial, journal))).toThrow(),
+      expect(() => suspendLocalWork(ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal))).toThrow(),
     );
     expect(store.readHostStateSnapshot(identity)).toEqual(initial);
   }
@@ -11611,7 +11327,7 @@ test('owner recovery preview: expired post-INTAKE owner releases its own queued 
   const seed = fixture();
   seed.nextWork.lifecycle.phase = 'TRACE';
   const initial = commitHostState(seed);
-  const journal = ownerRecoveryPreviewJournal();
+  const journal = ownerRecoveryPreviewJournal(ownerRecoveryContext);
   const settled = clone(firstJournalItem(journal));
   settled.issue_id = 'settled-prewrite-issue';
   settled.request.action_id = 'settled-prewrite-action';
@@ -11629,7 +11345,7 @@ test('owner recovery preview: expired post-INTAKE owner releases its own queued 
   };
   journal.state.completed = [{ step_id: 'wave-1', items: [settled] }];
   journal.version = { revision: 2, digest: '0'.repeat(64) };
-  persistJournalFixture(journal);
+  persistJournalFixture(ownerRecoveryContext, journal);
   const withQueued = next(initial);
 
   const queuedTicket = {
@@ -11646,7 +11362,7 @@ test('owner recovery preview: expired post-INTAKE owner releases its own queued 
   withQueued.nextLedger.tickets.push(queuedTicket);
   withQueued.nextLedger.next_sequence += 1;
   const queuedState = commitHostState(withQueued);
-  const request = ownerRecoveryPreviewRequest(queuedState, journal);
+  const request = ownerRecoveryPreviewRequest(ownerRecoveryContext, queuedState, journal);
   ownerRecoveryPreviewExpired(() => {
     const released = suspendPresent(request);
     expect(released.work.lease).toBeNull();
@@ -11684,12 +11400,12 @@ test('owner recovery preview: expired post-INTAKE owner stays fenced by issued-u
   withQueued.nextLedger.tickets.push(queuedTicket);
   withQueued.nextLedger.next_sequence += 1;
   const queuedState = commitHostState(withQueued);
-  const journal = ownerRecoveryPreviewJournal();
-  const issued = ownerRecoveryPreviewRequest(queuedState, journal);
+  const journal = ownerRecoveryPreviewJournal(ownerRecoveryContext);
+  const issued = ownerRecoveryPreviewRequest(ownerRecoveryContext, queuedState, journal);
   firstJournalItem(journal).issue_id = 'issued-unobserved';
   journal.resume_status = 'issued_outcome_uncertain';
   journal.version = { revision: 2, digest: '0'.repeat(64) };
-  persistJournalFixture(journal);
+  persistJournalFixture(ownerRecoveryContext, journal);
   ownerRecoveryPreviewExpired(() => expect(() => suspendLocalWork({ ...issued, journal })).toThrow('uncertain'));
   expect(store.readHostStateSnapshot(identity)).toEqual(queuedState);
   const ambiguous = clone(queuedState);
@@ -11700,8 +11416,8 @@ test('owner recovery preview: expired post-INTAKE owner stays fenced by issued-u
   queued.active_resources = [...queued.exclusive_resources];
 
   const ambiguousRequest: Parameters<typeof suspendLocalWork>[0] = {
-    ...ownerRecoveryPreviewRequest(queuedState),
-    store: new PreviewHostStateStore(ambiguous),
+    ...ownerRecoveryPreviewRequest(ownerRecoveryContext, queuedState),
+    store: previewHostStateStore(ownerRecoveryContext, ambiguous),
   };
 
   ownerRecoveryPreviewExpired(() =>
@@ -11738,7 +11454,7 @@ test('ten quiescent pre-delivery same-thread follow-ups release only their own c
     const request: Parameters<typeof suspendLocalWork>[0] = {
       store,
       identity: currentIdentity,
-      journal: quiescentJournal(currentId, `run-${currentId}`),
+      journal: quiescentJournal(ownerRecoveryContext, currentId, `run-${currentId}`),
       expectedWork: prior.workVersion,
       expectedLedger: prior.ledgerVersion,
       nativeSessionHandle: 'thread',
@@ -11775,7 +11491,7 @@ test('same-thread suspension denies foreign owner and uncertain native issue', (
   const request: Parameters<typeof suspendLocalWork>[0] = {
     store,
     identity: { ...identity },
-    journal: quiescentJournal(),
+    journal: quiescentJournal(ownerRecoveryContext),
     expectedWork: initial.workVersion,
     expectedLedger: initial.ledgerVersion,
     nativeSessionHandle: 'other-thread',
@@ -11790,7 +11506,7 @@ test('same-thread suspension denies foreign owner and uncertain native issue', (
   };
 
   expect(() => suspendLocalWork(request)).toThrow(/same-thread lease/);
-  const uncertain = quiescentJournal();
+  const uncertain = quiescentJournal(ownerRecoveryContext);
   uncertain.resume_status = 'issued_outcome_uncertain';
   setFixtureField(uncertain.state, 'items', [{ issue_id: 'issued', observation: null }]);
   uncertain.version.digest = canonicalJsonDigest(uncertain.state);
@@ -12828,6 +12544,7 @@ test('consumer migration keeps canonical SQLite in place, clears active rows and
   commitHostState(second);
 
   const journal = completedRecoveryJournal(
+    ownerRecoveryContext,
     identity.work_id,
     requiredValue(initial.nextWork.execution.run_id, 'migration retained run id'),
     prepared.source,
@@ -13154,6 +12871,7 @@ test('consumer migration rejects issued unknown journals before baseline filesys
   commitHostState(initial);
 
   const journal = issuedCurrentWorkflowJournal(
+    ownerRecoveryContext,
     identity.work_id,
     requiredValue(initial.nextWork.execution.run_id, 'migration run id'),
   ).journal;
@@ -14771,7 +14489,7 @@ test('ten quiescent same-thread follow-ups release only their prior exact claim 
   for (let index = 1; index <= 10; index++) {
     const currentIdentity = { ...identity, work_id: currentId };
     const prior = readPresentSnapshot(store, currentIdentity);
-    const journal = quiescentJournal(currentId, `run-${currentId}`);
+    const journal = quiescentJournal(ownerRecoveryContext, currentId, `run-${currentId}`);
 
     const request: Parameters<typeof suspendLocalWork>[0] = {
       store,
@@ -14819,7 +14537,7 @@ test('completed readonly owner release closes an expired exact lease without pha
   firstClaim(seed.nextLedger).lease_expires_at = expiry;
   const initial = commitHostState(seed);
   await Bun.sleep(180);
-  const journal = completedCurrentWorkflowJournal(prepared.source);
+  const journal = completedCurrentWorkflowJournal(ownerRecoveryContext, prepared.source);
 
   const request = completedReadOnlyRequest(initial, journal, 'user:completed-readonly', { store, identity, root });
 
@@ -14843,7 +14561,7 @@ test('completed readonly owner release closes an expired exact lease without pha
 test('completed readonly owner release denies missing, reserved, failed and foreign completion', async () => {
   const prepared = await writerFixture();
   const initial = commitHostState(prepared.seed);
-  const journal = completedCurrentWorkflowJournal(prepared.source);
+  const journal = completedCurrentWorkflowJournal(ownerRecoveryContext, prepared.source);
 
   const request = completedReadOnlyRequest(initial, journal, 'user:completed-readonly-negative', {
     store,
@@ -14876,7 +14594,7 @@ test('completed readonly owner release denies stale CAS and a newer queued confl
   firstTicket(prepared.seed.nextLedger).active_resources = ['file:src/task.ts'];
   firstClaim(prepared.seed.nextLedger).resources = ['file:src/task.ts'];
   const initial = commitHostState(prepared.seed);
-  const journal = clone(completedCurrentWorkflowJournal(prepared.source));
+  const journal = clone(completedCurrentWorkflowJournal(ownerRecoveryContext, prepared.source));
 
   const request = completedReadOnlyRequest(initial, journal, 'user:completed-readonly-fifo', { store, identity, root });
 
@@ -15024,9 +14742,9 @@ test.each(['reported_complete', 'reported_failed'])(
       root,
       sourceLeaseConfig,
       ownerRecovery: {
-        previewJournal: ownerRecoveryPreviewJournal,
-        previewRequest: ownerRecoveryPreviewRequest,
-        persist: persistJournalFixture,
+        previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
+        previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
+        persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
       },
     };
 
@@ -15068,9 +14786,9 @@ test('issued readonly release: expired exact owner retires claims and preserves 
     root,
     sourceLeaseConfig,
     ownerRecovery: {
-      previewJournal: ownerRecoveryPreviewJournal,
-      previewRequest: ownerRecoveryPreviewRequest,
-      persist: persistJournalFixture,
+      previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
+      previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
+      persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
     },
   };
 
@@ -15098,9 +14816,9 @@ test('issued readonly release: execution-only owner releases without file owners
     root,
     sourceLeaseConfig,
     ownerRecovery: {
-      previewJournal: ownerRecoveryPreviewJournal,
-      previewRequest: ownerRecoveryPreviewRequest,
-      persist: persistJournalFixture,
+      previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
+      previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
+      persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
     },
   };
 
@@ -15118,9 +14836,9 @@ test('issued readonly release: stale journal CAS, reservation, second unknown an
     root,
     sourceLeaseConfig,
     ownerRecovery: {
-      previewJournal: ownerRecoveryPreviewJournal,
-      previewRequest: ownerRecoveryPreviewRequest,
-      persist: persistJournalFixture,
+      previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
+      previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
+      persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
     },
   };
 
@@ -15161,9 +14879,9 @@ test('issued readonly release: configured source-writing or egress rights remain
     root,
     sourceLeaseConfig,
     ownerRecovery: {
-      previewJournal: ownerRecoveryPreviewJournal,
-      previewRequest: ownerRecoveryPreviewRequest,
-      persist: persistJournalFixture,
+      previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
+      previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
+      persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
     },
   };
 
@@ -15193,9 +14911,9 @@ test('issued readonly release: source drift does not block relinquishment or acc
     root,
     sourceLeaseConfig,
     ownerRecovery: {
-      previewJournal: ownerRecoveryPreviewJournal,
-      previewRequest: ownerRecoveryPreviewRequest,
-      persist: persistJournalFixture,
+      previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
+      previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
+      persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
     },
   };
 
@@ -15218,9 +14936,9 @@ test('issued readonly release: later queued waiter survives owner relinquishment
     root,
     sourceLeaseConfig,
     ownerRecovery: {
-      previewJournal: ownerRecoveryPreviewJournal,
-      previewRequest: ownerRecoveryPreviewRequest,
-      persist: persistJournalFixture,
+      previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
+      previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
+      persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
     },
   };
 
@@ -15294,7 +15012,9 @@ test('lazy ownership: queued writer activates after owner release without changi
   );
 
   const firstCurrent = readPresentSnapshot(store, identity);
-  suspendLocalWork(ownerRecoveryPreviewRequest(firstCurrent, quiescentJournal()));
+  suspendLocalWork(
+    ownerRecoveryPreviewRequest(ownerRecoveryContext, firstCurrent, quiescentJournal(ownerRecoveryContext)),
+  );
   const current = readPresentSnapshot(store, { ...identity, work_id: 'second' });
   const active = writerAcquire(current, ctx);
 
@@ -15323,7 +15043,12 @@ test('lazy ownership: suspending queued B releases its writer intent so C acquir
     'queued writer intent',
   );
 
-  const request = ownerRecoveryPreviewRequest(queued, quiescentJournal('second', 'run-second'));
+  const request = ownerRecoveryPreviewRequest(
+    ownerRecoveryContext,
+    queued,
+    quiescentJournal(ownerRecoveryContext, 'second', 'run-second'),
+  );
+
   setFixtureField(request.identity, 'work_id', 'second');
   setFixtureField(request.documentationContext, 'work_id', 'second');
   const released = suspendPresent(request);
@@ -15346,7 +15071,13 @@ test('lazy ownership: suspending queued B releases its writer intent so C acquir
   thirdSeed.expectedLedger = released.ledgerVersion;
   const third = commitHostState(thirdSeed);
   expect(() => writerAcquire(third, ctx)).toThrow(/queued/);
-  suspendLocalWork(ownerRecoveryPreviewRequest(readPresentSnapshot(store, identity), quiescentJournal()));
+  suspendLocalWork(
+    ownerRecoveryPreviewRequest(
+      ownerRecoveryContext,
+      readPresentSnapshot(store, identity),
+      quiescentJournal(ownerRecoveryContext),
+    ),
+  );
   const current = readPresentSnapshot(store, { ...identity, work_id: 'third' });
   const active = writerAcquire(current, ctx);
   expect(
@@ -15364,9 +15095,9 @@ test('lazy ownership: paused execution-only work resumes with execution rights a
     root,
     sourceLeaseConfig,
     ownerRecovery: {
-      previewJournal: ownerRecoveryPreviewJournal,
-      previewRequest: ownerRecoveryPreviewRequest,
-      persist: persistJournalFixture,
+      previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
+      previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
+      persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
     },
   };
 
@@ -15417,9 +15148,9 @@ test('issued readonly release: completed official-docs predecessor does not bloc
     root,
     sourceLeaseConfig,
     ownerRecovery: {
-      previewJournal: ownerRecoveryPreviewJournal,
-      previewRequest: ownerRecoveryPreviewRequest,
-      persist: persistJournalFixture,
+      previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
+      previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
+      persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
     },
   };
 
@@ -15503,6 +15234,7 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
   const initial = commitHostState(seed);
 
   const journal = completedRecoveryJournal(
+    ownerRecoveryContext,
     identity.work_id,
     requiredValue(initial.work.execution.run_id, 'recovery run id'),
     prepared.source,
