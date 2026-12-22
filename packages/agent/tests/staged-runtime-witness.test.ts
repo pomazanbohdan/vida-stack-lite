@@ -1,11 +1,9 @@
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { WorkItemSelection } from '../src/config/runtime-config.ts';
-import { loadRuntimeConfig } from '../src/config/runtime-config.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import {
   openConfiguredMastraSessionLedger,
@@ -23,7 +21,8 @@ import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snap
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
-const bundleRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+import { writeFixtureFile } from '../tooling/admission-gate-fixture.js';
+import { prepareStagedRuntimeWitnessRepository } from './helpers/staged-runtime-witness-fixture.ts';
 
 const selection: WorkItemSelection = {
   team: 'default-development',
@@ -51,20 +50,8 @@ test('staged witness inspects actual completed persistence without producing or 
   let cleanupErrors: unknown[] = [];
 
   try {
-    writeFileSync(
-      path.join(root, 'agent-runtime.config.v1.yaml'),
-      readFileSync(path.join(bundleRoot, 'templates/agent-runtime.config.template.v1.yaml'), 'utf8')
-        .replaceAll('{{REPOSITORY}}', 'witness-repository')
-        .replaceAll('{{REPOSITORY_PREFIX}}', 'WITNESSREPOSITORY')
-        .replaceAll('{{PROJECT}}', 'sample')
-        .replaceAll('{{PRODUCT_PREFIX}}', 'SAMPLE')
-        .replaceAll('{{BUNDLE}}', 'vida-agent'),
-    );
-    writeFileSync(path.join(root, 'AGENTS.md'), 'Fixture policy');
-    writeFileSync(path.join(root, 'AGENT.sidecar.md'), 'Fixture map');
-    mkdirSync(path.join(root, 'docs/agent-instructions'), { recursive: true });
-    writeFileSync(path.join(root, 'docs/agent-instructions/documentation-policy.v1.json'), '{}');
-    const config = loadRuntimeConfig(root);
+    writeFixtureFile(root, 'AGENTS.md', 'Fixture policy');
+    const config = prepareStagedRuntimeWitnessRepository(root);
     const context = { work_id: 'work', attempt: 1, scope_digest: 'c'.repeat(64) };
     const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
 

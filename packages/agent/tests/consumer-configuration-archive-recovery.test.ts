@@ -7,10 +7,13 @@ import { writeControlledRuntimeInitializationReceipt } from './helpers/controlle
 import { writeLegacyConfigurationFixture } from './helpers/legacy-configuration-fixture.ts';
 import { captureConsumerConfiguration } from '../bin/init-configuration.ts';
 import { applyConsumerConfiguration, resumeConsumerConfiguration } from '../bin/consumer-configuration-operation.ts';
+import { fixtureCaseTimeout } from '../tooling/admission-gate-fixture.js';
 import { validateConsumerConfigurationOperation } from '../bin/consumer-configuration-validation.ts';
 
+const scenarioTimeoutMs = fixtureCaseTimeout(30000, 60000);
+
 async function scenario(move: boolean): Promise<void> {
-  const deadline = performance.now() + 30000;
+  const deadline = performance.now() + scenarioTimeoutMs;
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-config-archive-')));
   let succeeded = false;
 
@@ -181,10 +184,18 @@ async function scenario(move: boolean): Promise<void> {
   }
 }
 
-test('archive-only resume returns the original no-move result with pending receipt', async () => {
-  await scenario(false);
-}, 30000);
+test(
+  'archive-only resume returns the original no-move result with pending receipt',
+  async () => {
+    await scenario(false);
+  },
+  scenarioTimeoutMs,
+);
 
-test('archive-only resume returns the original relocation result with pending receipt', async () => {
-  await scenario(true);
-}, 30000);
+test(
+  'archive-only resume returns the original relocation result with pending receipt',
+  async () => {
+    await scenario(true);
+  },
+  scenarioTimeoutMs,
+);

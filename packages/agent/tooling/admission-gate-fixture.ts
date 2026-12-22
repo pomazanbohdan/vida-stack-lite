@@ -68,6 +68,10 @@ export function nativeProducerPeerTarget(): 'bun-linux-x64' | 'bun-windows-x64' 
   return process.platform === 'win32' ? 'bun-linux-x64' : 'bun-windows-x64';
 }
 
+export function fixtureCaseTimeout(standardMs: number, windowsMs: number): number {
+  return process.platform === 'win32' ? windowsMs : standardMs;
+}
+
 export function isLinuxHost(): boolean {
   return process.platform === 'linux';
 }
