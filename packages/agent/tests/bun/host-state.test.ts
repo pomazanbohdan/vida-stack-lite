@@ -289,6 +289,22 @@ async function withCompletedFixtureCleanup<T>(
   }
 }
 
+async function withFixtureCleanup<T>(
+  body: () => Promise<T>,
+  cleanups: readonly (() => OwnedCleanupStatus | undefined)[],
+): Promise<T> {
+  let primaryFailure: { error: unknown } | undefined;
+
+  try {
+    return await body();
+  } catch (error) {
+    primaryFailure = { error };
+    throw error;
+  } finally {
+    completeOwnedCleanup(cleanups, primaryFailure);
+  }
+}
+
 function completeDeadlineFixtureClose(
   f: { close(onClosed: () => boolean): void },
   completed: boolean,
@@ -357,6 +373,36 @@ function sqliteSchemaRows(database: Database) {
 
 function sqliteMasterSchemaRows(database: Database) {
   return database.query('SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name').all();
+}
+
+function taskSourceBindingOperationRows(database: Database) {
+  return database.query('SELECT * FROM agent_host_task_source_binding_operation').all();
+}
+
+function readonlyDispatchRepairRows(db: Database) {
+  return db.query('SELECT generation,payload,digest FROM agent_host_readonly_dispatch_repair').all();
+}
+
+function corruptDeliveredContinuationDigest(db: Database, workspaceId: string, workId: string) {
+  return db
+    .query(
+      'UPDATE agent_host_delivered_work_continuation SET digest=? WHERE workspace_id=? AND work_id=? AND attempt=1',
+    )
+    .run('0'.repeat(64), workspaceId, workId).changes;
+}
+
+function corruptDeliveredContinuationDigestWithExpected(
+  db: Database,
+  digest: string,
+  workspaceId: string,
+  workId: string,
+  expectedDigest: string,
+) {
+  return db
+    .query(
+      'UPDATE agent_host_delivered_work_continuation SET digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND digest=?',
+    )
+    .run(digest, workspaceId, workId, expectedDigest).changes;
 }
 
 function trustedTaskSourcePolicy() {
@@ -6104,13 +6150,7 @@ test('configured continuation digest repair preserves linked state, fences nativ
 
     const producer = f.store.beginSessionProducer(ledger, producerInput);
     expect(readFixtureHostRows(f.db)).toEqual(beforeRows);
-    expect(
-      f.db
-        .query(
-          'UPDATE agent_host_delivered_work_continuation SET digest=? WHERE workspace_id=? AND work_id=? AND attempt=1',
-        )
-        .run('0'.repeat(64), workspaceId, f.identity.work_id).changes,
-    ).toBe(1);
+    expect(corruptDeliveredContinuationDigest(f.db, workspaceId, f.identity.work_id)).toBe(1);
     const staleRow = row();
     const actionId = input.receipt.request.action.request.action_id;
     const inspection = f.store.inspectDeliveredWorkContinuationRepair(f.identity, 1, actionId);
@@ -6190,19 +6230,23 @@ test('configured continuation digest repair preserves linked state, fences nativ
     expect(readFixtureHostRows(f.db)).toEqual(beforeRows);
     expect(row()).toEqual(staleRow);
     expect(
-      f.db
-        .query(
-          'UPDATE agent_host_delivered_work_continuation SET digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND digest=?',
-        )
-        .run(originalRow.digest, workspaceId, f.identity.work_id, staleRow.digest).changes,
+      corruptDeliveredContinuationDigestWithExpected(
+        f.db,
+        originalRow.digest,
+        workspaceId,
+        f.identity.work_id,
+        staleRow.digest,
+      ),
     ).toBe(1);
     f.store.settleSessionProducer(producer, null);
     expect(
-      f.db
-        .query(
-          'UPDATE agent_host_delivered_work_continuation SET digest=? WHERE workspace_id=? AND work_id=? AND attempt=1 AND digest=?',
-        )
-        .run(staleRow.digest, workspaceId, f.identity.work_id, originalRow.digest).changes,
+      corruptDeliveredContinuationDigestWithExpected(
+        f.db,
+        staleRow.digest,
+        workspaceId,
+        f.identity.work_id,
+        originalRow.digest,
+      ),
     ).toBe(1);
     const settled = governance();
     expect(() => f.store.applyDeliveredWorkContinuationRepair(plan)).toThrow(
@@ -6298,13 +6342,7 @@ test.each(['applied', 'reserved', 'unknown', 'different-plan'] as const)(
     await withConfiguredFrontierHostFixture((f, { workspaceId, input }) => {
       seedFrontierHostFixture(f, input);
       const beforeRows = readFixtureHostRows(f.db);
-      expect(
-        f.db
-          .query(
-            'UPDATE agent_host_delivered_work_continuation SET digest=? WHERE workspace_id=? AND work_id=? AND attempt=1',
-          )
-          .run('0'.repeat(64), workspaceId, f.identity.work_id).changes,
-      ).toBe(1);
+      expect(corruptDeliveredContinuationDigest(f.db, workspaceId, f.identity.work_id)).toBe(1);
 
       const inspection = f.store.inspectDeliveredWorkContinuationRepair(
         f.identity,
@@ -6771,9 +6809,7 @@ test('Host failed prewriter transition atomically retains failed reports and ori
     f.db.exec(
       "CREATE TRIGGER reject_host_failed_wave BEFORE UPDATE ON agent_host_mastra_session_ledger BEGIN SELECT RAISE(ABORT,'controlled failed-wave Journal write'); END",
     );
-    let primaryFailure: { error: unknown } | undefined;
-
-    try {
+    await withFixtureCleanup(async () => {
       expect(() => f.store.transitionFailedPrewriter({ request, verifyCurrent: () => {} })).toThrow(
         'controlled failed-wave Journal write',
       );
@@ -6781,19 +6817,11 @@ test('Host failed prewriter transition atomically retains failed reports and ori
       expect(receiptTable()).toEqual(beforeTables);
       expect(f.store.readFailedPrewriterRecoveryReceipt(f.identity, 1)).toBeNull();
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
-    } catch (error) {
-      primaryFailure = { error };
-      throw error;
-    } finally {
-      completeOwnedCleanup(
-        [
-          () => {
-            f.db.exec('DROP TRIGGER reject_host_failed_wave');
-          },
-        ],
-        primaryFailure,
-      );
-    }
+    }, [
+      () => {
+        f.db.exec('DROP TRIGGER reject_host_failed_wave');
+      },
+    ]);
 
     const result = presentSnapshot(
       f.store.transitionFailedPrewriter({
@@ -7004,7 +7032,7 @@ test('native readonly dispatch repair retains its issued UNKNOWN through determi
         .query("SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_readonly_dispatch_repair'")
         .get() === null
         ? []
-        : db.query('SELECT generation,payload,digest FROM agent_host_readonly_dispatch_repair').all();
+        : readonlyDispatchRepairRows(db);
 
     expect(repairRows()).toEqual([]);
 
@@ -7052,9 +7080,7 @@ test('native readonly dispatch repair retains its issued UNKNOWN through determi
       { column: 'payload', value: new Uint8Array([0]) },
       { column: 'digest', value: new Uint8Array([0]) },
     ] as const) {
-      let primaryFailure: { error: unknown } | undefined;
-
-      try {
+      await withFixtureCleanup(async () => {
         expect(
           db.query(`UPDATE agent_host_readonly_dispatch_repair SET ${corrupted.column}=?`).run(corrupted.value).changes,
         ).toBe(1);
@@ -7064,23 +7090,15 @@ test('native readonly dispatch repair retains its issued UNKNOWN through determi
         );
         expect(rows.all()).toEqual(conflictingRows);
         expect(readFixtureHostRows(db)).toEqual(persistedBefore);
-      } catch (error) {
-        primaryFailure = { error };
-        throw error;
-      } finally {
-        completeOwnedCleanup(
-          [
-            () => {
-              expect(
-                db
-                  .query('UPDATE agent_host_readonly_dispatch_repair SET payload=?,digest=?')
-                  .run(canonicalJson(plan), plan.digest).changes,
-              ).toBe(1);
-            },
-          ],
-          primaryFailure,
-        );
-      }
+      }, [
+        () => {
+          expect(
+            db
+              .query('UPDATE agent_host_readonly_dispatch_repair SET payload=?,digest=?')
+              .run(canonicalJson(plan), plan.digest).changes,
+          ).toBe(1);
+        },
+      ]);
     }
 
     expect(rows.all()).toEqual(originalRows);
@@ -7214,7 +7232,7 @@ test('native readonly replacement runtime rebind retires only its admitted sourc
       retired_execution_approval_ids: approvals.map((reference) => reference.record_id),
       binding_history: { original_work: active.work, original_journal: activation.snapshot.state },
     });
-    expect(db.query('SELECT generation,payload,digest FROM agent_host_readonly_dispatch_repair').all()).toEqual([
+    expect(readonlyDispatchRepairRows(db)).toEqual([
       { generation: 1, payload: canonicalJson(plan), digest: plan.digest },
     ]);
     expect(ledger.replacementDispatch(current.identity.work_id, 1, item.request.action_id)).toEqual(
@@ -8638,9 +8656,7 @@ test(
           });
         });
 
-        let reportFailure: { error: unknown } | undefined;
-
-        try {
+        await withFixtureCleanup(async () => {
           let observed: unknown;
 
           try {
@@ -8653,19 +8669,11 @@ test(
           expect(db.inTransaction).toBe(false);
           expect(readFixtureHostRows(db)).toEqual(nativeRows);
           expect(initialSourceState(f)).toEqual(before);
-        } catch (error) {
-          reportFailure = { error };
-          throw error;
-        } finally {
-          completeOwnedCleanup(
-            [
-              () => {
-                commitSpy.mockRestore();
-              },
-            ],
-            reportFailure,
-          );
-        }
+        }, [
+          () => {
+            commitSpy.mockRestore();
+          },
+        ]);
 
         expect(candidates).toHaveLength(1);
         const candidate = firstOf(candidates, 'actual report-generated Journal candidate');
@@ -8710,29 +8718,19 @@ test(
         ).toThrow('terminal ownership reconciliation owner differs');
         expect(readFixtureHostRows(db)).toEqual(splitRows);
         const acceptedSourceBytes = readFileSync(changedFile);
-        let freshnessFailure: { error: unknown } | undefined;
-
-        try {
+        await withFixtureCleanup(async () => {
           writeFileSync(changedFile, Buffer.concat([acceptedSourceBytes, Buffer.from('unreported fixture drift\n')]));
           expect(() => host.reconcileCompletedSourceOwnership(reconcile)).toThrow(
             'new source report snapshot changed before atomic acceptance',
           );
           expect(db.inTransaction).toBe(false);
           expect(readFixtureHostRows(db)).toEqual(splitRows);
-        } catch (error) {
-          freshnessFailure = { error };
-          throw error;
-        } finally {
-          completeOwnedCleanup(
-            [
-              () => {
-                writeFileSync(changedFile, acceptedSourceBytes);
-                expect(readFileSync(changedFile)).toEqual(acceptedSourceBytes);
-              },
-            ],
-            freshnessFailure,
-          );
-        }
+        }, [
+          () => {
+            writeFileSync(changedFile, acceptedSourceBytes);
+            expect(readFileSync(changedFile)).toEqual(acceptedSourceBytes);
+          },
+        ]);
 
         const after = presentSnapshot(host.reconcileCompletedSourceOwnership(reconcile));
         expect(after.workVersion.revision).toBe(before.workVersion.revision + 1);
@@ -9387,7 +9385,7 @@ test('recovery namespace denies generic issuance, settlement and copied handles'
   expect(database.query<GovernanceSqlRow, []>('SELECT * FROM agent_host_governance').all()).toEqual([]);
 });
 
-test('native recovery review rechecks context and preserves its exact reservation through observed completion', () => {
+test('native recovery review rechecks context and preserves its exact reservation through observed completion', async () => {
   const deadline = performance.now() + 5_000;
   preserveHostFixtureRoot = 'case failed or timed out';
   const source = fixtureSourceScope();
@@ -9526,24 +9524,14 @@ test('native recovery review rechecks context and preserves its exact reservatio
   );
   const sourcePath = path.join(root, 'src/task.ts');
   const originalBytes = readFileSync(sourcePath);
-  let primaryFailure: { error: unknown } | undefined;
-
-  try {
+  await withFixtureCleanup(async () => {
     writeFileSync(sourcePath, 'changed current review Source\n');
     unchanged(() => guarded.beginRecoveryReview(handle), 'recovery source scope changed');
-  } catch (error) {
-    primaryFailure = { error };
-    throw error;
-  } finally {
-    completeOwnedCleanup(
-      [
-        () => {
-          writeFileSync(sourcePath, originalBytes);
-        },
-      ],
-      primaryFailure,
-    );
-  }
+  }, [
+    () => {
+      writeFileSync(sourcePath, originalBytes);
+    },
+  ]);
 
   rejectContext = true;
   unchanged(() => guarded.beginRecoveryReview(handle), 'controlled current review context changed');
@@ -11403,7 +11391,7 @@ test('fresh terminal ownership inspection does not create a journal or infer mis
   expect(store.readHostStateSnapshot(identity)).toEqual(unknown);
 });
 
-test('same live writer heartbeat preserves its fence and unknown outcome while revocation and expiry deny renewal', () => {
+test('same live writer heartbeat preserves its fence and unknown outcome while revocation and expiry deny renewal', async () => {
   preserveHostFixtureRoot = 'case failed or timed out';
   const deadline = performance.now() + 5_000;
   let state = commitHostState(currentConfigHostFixture());
@@ -11496,9 +11484,7 @@ test('same live writer heartbeat preserves its fence and unknown outcome while r
         ledgerRow.digest,
       ).changes,
     ).toBe(1);
-    let primaryFailure: { error: unknown } | undefined;
-
-    try {
+    await withFixtureCleanup(async () => {
       const before = readFixtureHostRows(database);
       const authorityDenial = new Error('fixture heartbeat current authority reached: ' + name);
 
@@ -11516,30 +11502,22 @@ test('same live writer heartbeat preserves its fence and unknown outcome while r
       expect(verify).toHaveBeenCalledTimes(reachesAuthority ? 1 : 0);
       expect(readFixtureHostRows(database)).toEqual(before);
       expect(store.readWorkSessionJournal(identity)).toEqual(journalBefore);
-    } catch (error) {
-      primaryFailure = { error };
-      throw error;
-    } finally {
-      completeOwnedCleanup(
-        [
-          () => {
-            if (
-              replaceLedger.run(
-                ledgerRow.revision,
-                ledgerRow.payload,
-                ledgerRow.digest,
-                workspace,
-                controlled.revision,
-                payload,
-                digest,
-              ).changes !== 1
-            )
-              throw new Error('Heartbeat ledger fixture exact restoration changed.');
-          },
-        ],
-        primaryFailure,
-      );
-    }
+    }, [
+      () => {
+        if (
+          replaceLedger.run(
+            ledgerRow.revision,
+            ledgerRow.payload,
+            ledgerRow.digest,
+            workspace,
+            controlled.revision,
+            payload,
+            digest,
+          ).changes !== 1
+        )
+          throw new Error('Heartbeat ledger fixture exact restoration changed.');
+      },
+    ]);
   }
 
   expect(store.readHostStateSnapshot(identity)).toEqual(state);
@@ -12657,9 +12635,7 @@ test('TaskSource projection repair feeds a public issued resource receipt from a
   const policy = trustedTaskSourcePolicy();
 
   const f = await createProjectedTaskSourceHostFixture({ policyVerifier: policy });
-  let failure: { error: unknown } | undefined;
-
-  try {
+  await withFixtureCleanup(async () => {
     expect(f.initial.maintenanceGeneration).toBeGreaterThan(0);
     expect(
       f.database
@@ -12700,19 +12676,11 @@ test('TaskSource projection repair feeds a public issued resource receipt from a
     expect(receipts()).toEqual(beforeReceipts);
     expect(f.database.inTransaction).toBe(false);
     expect(performance.now()).toBeLessThan(deadline);
-  } catch (error) {
-    failure = { error };
-    throw error;
-  } finally {
-    completeOwnedCleanup(
-      [
-        () => {
-          f.close(false, 'projected issued proposal without observation; no replay');
-        },
-      ],
-      failure,
-    );
-  }
+  }, [
+    () => {
+      f.close(false, 'projected issued proposal without observation; no replay');
+    },
+  ]);
 });
 
 test('TaskSource projection repair initializes absent storage under its exact held fence', async () => {
@@ -12731,7 +12699,7 @@ test('TaskSource projection repair initializes absent storage under its exact he
     maintenance_generation: receipt.fence.generation,
     maintenance_revision: receipt.fence.revision,
   });
-  expect(database.query('SELECT * FROM agent_host_task_source_binding_operation').all()).toEqual([]);
+  expect(taskSourceBindingOperationRows(database)).toEqual([]);
   expect(hostStateRowsByWorkspace(database)).toEqual(before);
   expect(checked.repairTaskSourceBindingWorkProjection(receipt)).toEqual(repaired);
   expect(database.query('SELECT payload,digest FROM agent_host_task_source_projection_repair').all()).toEqual([
@@ -12824,7 +12792,7 @@ test('TaskSource projection repair rolls back native faults and retries only its
   const assertRolledBack = () => {
     expect(database.inTransaction).toBe(false);
     expect(columns()).not.toContain('work_id');
-    expect(database.query('SELECT * FROM agent_host_task_source_binding_operation').all()).toEqual(before);
+    expect(taskSourceBindingOperationRows(database)).toEqual(before);
     expect(
       database.query("SELECT name FROM sqlite_master WHERE name='agent_host_task_source_projection_repair'").get(),
     ).toBeNull();
@@ -12853,7 +12821,7 @@ test('TaskSource projection repair rolls back native faults and retries only its
     'task source projection repair table schema differs',
   );
   expect(columns()).not.toContain('work_id');
-  expect(database.query('SELECT * FROM agent_host_task_source_binding_operation').all()).toEqual(before);
+  expect(taskSourceBindingOperationRows(database)).toEqual(before);
   expect(database.query('PRAGMA table_info(agent_host_task_source_projection_repair)').all()).toEqual(malformedSchema);
   expect(hostRows()).toEqual(hostBefore);
   expect(journalStorage()).toEqual(journalBefore);
@@ -12879,9 +12847,7 @@ test('TaskSource projection repair rolls back native faults and retries only its
     maintenance_revision: receipt.fence.revision,
   });
   expect(columns()).toContain('work_id');
-  expect(database.query('SELECT * FROM agent_host_task_source_binding_operation').all()).toEqual(
-    before.map((row) => ({ ...row, work_id: request.work_id })),
-  );
+  expect(taskSourceBindingOperationRows(database)).toEqual(before.map((row) => ({ ...row, work_id: request.work_id })));
 
   const repairRow = requiredValue(
     database
@@ -13095,9 +13061,7 @@ test.each([
           const retainedHandles = new Set<Database>();
           let restore = () => {};
           let rejected: unknown;
-          let probeFailure: { error: unknown } | undefined;
-
-          try {
+          await withFixtureCleanup(async () => {
             rejected = await rejectionReason(
               runConsumerMigrationState({ ...input, mode: 'baseline' }, () => {
                 calls++;
@@ -13130,22 +13094,14 @@ test.each([
                 .query('SELECT operation_id FROM agent_host_consumer_migration WHERE operation_id=?')
                 .all(input.operationId),
             ).toEqual(mode === 'close-return' ? [{ operation_id: input.operationId }] : []);
-          } catch (error) {
-            probeFailure = { error };
-            throw error;
-          } finally {
-            completeOwnedCleanup(
-              [
-                () => {
-                  restore();
-                },
-                () => {
-                  retryPendingWorkspaceDatabaseCloses();
-                },
-              ],
-              probeFailure,
-            );
-          }
+          }, [
+            () => {
+              restore();
+            },
+            () => {
+              retryPendingWorkspaceDatabaseCloses();
+            },
+          ]);
 
           expect(closeCalls).toBe(1);
           expect(calls).toBe(1);
@@ -13208,9 +13164,8 @@ test.each([
               // This peer is an isolated fault injector, not public SQL admission or accepted authority.
               const peer = new Database(target, { strict: true });
               let restoreRow = () => {};
-              let faultFailure: { error: unknown } | undefined;
 
-              try {
+              return await withFixtureCleanup(async () => {
                 const rows = peer.query<
                   { row_id: number; workspace_id: string; operation_id: string; payload: string; digest: string },
                   [string, string]
@@ -13285,28 +13240,18 @@ test.each([
                 }).toThrow('trusted maintenance closure verification failed');
                 expect(this.readMaintenanceFence()).toEqual(held);
                 throw releaseFailure;
-              } catch (error) {
-                faultFailure = { error };
-                throw error;
-              } finally {
-                completeOwnedCleanup(
-                  [
-                    () => {
-                      restoreRow();
-                    },
-                    () => {
-                      peer.close(true);
-                    },
-                  ],
-                  faultFailure,
-                );
-              }
+              }, [
+                () => {
+                  restoreRow();
+                },
+                () => {
+                  peer.close(true);
+                },
+              ]);
             },
           );
 
-          let wrapperFailure: { error: unknown } | undefined;
-
-          try {
+          await withFixtureCleanup(async () => {
             const rejected = await rejectionReason(
               runConsumerMigrationState({ ...input, mode: 'baseline' }, () => {
                 calls++;
@@ -13318,41 +13263,23 @@ test.each([
             expect(releaseCalls).toBe(1);
             expect(calls).toBe(1);
             expect(rejected).toBe(releaseFailure);
-          } catch (error) {
-            wrapperFailure = { error };
-            throw error;
-          } finally {
-            completeOwnedCleanup(
-              [
-                () => {
-                  releaseSpy.mockRestore();
-                },
-              ],
-              wrapperFailure,
-            );
-          }
+          }, [
+            () => {
+              releaseSpy.mockRestore();
+            },
+          ]);
 
           const reopened = openHostStateDatabase(root, sessionHandoffDatabaseRelativePath(config), workspaceId);
-          let probeFailure: { error: unknown } | undefined;
-
-          try {
+          await withFixtureCleanup(async () => {
             expect(new HostStateStore(reopened, workspaceId).readMaintenanceFence()).toMatchObject({
               status: 'held',
               binding: { operation_id: input.operationId },
             });
-          } catch (error) {
-            probeFailure = { error };
-            throw error;
-          } finally {
-            completeOwnedCleanup(
-              [
-                () => {
-                  closeWorkspaceDatabaseWithAdmission(reopened);
-                },
-              ],
-              probeFailure,
-            );
-          }
+          }, [
+            () => {
+              closeWorkspaceDatabaseWithAdmission(reopened);
+            },
+          ]);
 
           expect(
             ['', '-wal', '-shm'].map((suffix) =>
@@ -13469,9 +13396,7 @@ test('consumer migration rejects incomplete beforeimages before invoking the fil
     const payload = JSON.stringify({ ...plan, before: invalid });
     const digest = createHash('sha256').update(payload).digest('hex');
     expect(replace.run(payload, digest, workspace, fence.fence.binding.operation_id, original.digest).changes).toBe(1);
-    let primaryFailure: { error: unknown } | undefined;
-
-    try {
+    await withFixtureCleanup(async () => {
       expect(() =>
         migration.consumerMigrationState(fence, 'restore', () => {
           calls++;
@@ -13480,22 +13405,13 @@ test('consumer migration rejects incomplete beforeimages before invoking the fil
       expect(calls).toBe(0);
       expect(consumerMigrationRow(database, workspace, fence.fence.binding.operation_id)).toEqual({ payload, digest });
       expect(database.query<ScalarCountRow, []>('SELECT count(*) AS count FROM agent_host_state').get()?.count).toBe(0);
-    } catch (error) {
-      primaryFailure = { error };
-      throw error;
-    } finally {
-      completeOwnedCleanup(
-        [
-          () => {
-            expect(
-              replace.run(original.payload, original.digest, workspace, fence.fence.binding.operation_id, digest)
-                .changes,
-            ).toBe(1);
-          },
-        ],
-        primaryFailure,
-      );
-    }
+    }, [
+      () => {
+        expect(
+          replace.run(original.payload, original.digest, workspace, fence.fence.binding.operation_id, digest).changes,
+        ).toBe(1);
+      },
+    ]);
   }
 
   expect(migration.consumerMigrationState(fence, 'restore', () => ++calls).status).toBe('restored');
@@ -13621,9 +13537,7 @@ test('consumer migration keeps canonical SQLite in place, clears active rows and
       ).changes,
     ).toBe(1);
     let corruptCallbacks = 0;
-    let preflightFailure: { error: unknown } | undefined;
-
-    try {
+    await withFixtureCleanup(async () => {
       expect(() =>
         migration.consumerMigrationState(fence, 'restore', () => {
           corruptCallbacks++;
@@ -13632,28 +13546,20 @@ test('consumer migration keeps canonical SQLite in place, clears active rows and
       expect(corruptCallbacks).toBe(0);
       expect(journalRows.all()).toEqual([]);
       expect(migration.readWorkspaceSnapshot().work).toEqual([]);
-    } catch (error) {
-      preflightFailure = { error };
-      throw error;
-    } finally {
-      completeOwnedCleanup(
-        [
-          () => {
-            expect(
-              replacePlan.run(
-                planRow.payload,
-                planRow.digest,
-                workspace,
-                fence.fence.binding.operation_id,
-                corruptDigest,
-                restoringDigest,
-              ).changes,
-            ).toBe(1);
-          },
-        ],
-        preflightFailure,
-      );
-    }
+    }, [
+      () => {
+        expect(
+          replacePlan.run(
+            planRow.payload,
+            planRow.digest,
+            workspace,
+            fence.fence.binding.operation_id,
+            corruptDigest,
+            restoringDigest,
+          ).changes,
+        ).toBe(1);
+      },
+    ]);
   }
 
   writeFileSync(consumerFile, 'deterministic initialization failure output');
@@ -16807,25 +16713,15 @@ test('expired recovery keeps runtime identity coupled across verified bundle cha
     database.exec(
       "CREATE TRIGGER reject_expired_recovery_journal BEFORE UPDATE ON agent_host_mastra_session_ledger BEGIN SELECT RAISE(ABORT,'controlled expired recovery Journal write'); END",
     );
-    let primaryFailure: { error: unknown } | undefined;
-
-    try {
+    await withFixtureCleanup(async () => {
       expect(() => store.recoverExpiredLocalLease(request)).toThrow('controlled expired recovery Journal write');
       unchanged();
       expect(store.readHostStateSnapshot(identity)).toEqual(initial);
-    } catch (error) {
-      primaryFailure = { error };
-      throw error;
-    } finally {
-      completeOwnedCleanup(
-        [
-          () => {
-            database.exec('DROP TRIGGER reject_expired_recovery_journal');
-          },
-        ],
-        primaryFailure,
-      );
-    }
+    }, [
+      () => {
+        database.exec('DROP TRIGGER reject_expired_recovery_journal');
+      },
+    ]);
 
     recovered = presentSnapshot(store.recoverExpiredLocalLease(request));
     expect(recovered.workVersion).toEqual({
