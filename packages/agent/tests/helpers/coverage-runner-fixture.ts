@@ -84,6 +84,81 @@ mock.module('./bun-coverage-evidence.ts', () => ({
   return preload;
 }
 
+export function lockFailureChildProgram(): string {
+  return `
+      import assert from 'node:assert/strict';
+      import * as fs from 'node:fs';
+      import path from 'node:path';
+      import { mock } from 'bun:test';
+      const real = { ...fs };
+      const root = process.env.LOCK_CASE_ROOT;
+      const mode = process.env.LOCK_CASE_MODE;
+      const lockPath = path.join(root, 'coverage-run.lock');
+      const writeError = new Error('controlled lock write failure');
+      const closeError = new Error('controlled lock close failure');
+      const statError = new Error('controlled lock stat failure');
+      let ownedFd;
+      let closes = 0;
+      let statFault = false;
+      await mock.module('node:fs', () => ({
+        ...real,
+        openSync(...args) {
+          const fd = real.openSync(...args);
+          if (args[0] === lockPath) ownedFd = fd;
+          return fd;
+        },
+        writeFileSync(...args) {
+          if (mode === 'acquire-write' && args[0] === ownedFd) throw writeError;
+          return real.writeFileSync(...args);
+        },
+        fstatSync(fd, ...args) {
+          if (mode === 'release-stat' && statFault && fd === ownedFd) { statFault = false; throw statError; }
+          return real.fstatSync(fd, ...args);
+        },
+        closeSync(fd) {
+          real.closeSync(fd);
+          if (fd === ownedFd) { closes += 1; if (mode !== 'release-stat') throw closeError; }
+        },
+      }));
+      const owner = await import(${JSON.stringify(new URL('../../tooling/coverage-run-lock.ts', import.meta.url).href)});
+      let failure;
+      try {
+        const lock = owner.acquireCoverageRunLock(root);
+        if (mode === 'release-stat') {
+          statFault = true;
+          assert.throws(() => owner.releaseCoverageRunLock(lock), error => error === statError);
+          assert.equal(closes, 0);
+          assert.equal(real.fstatSync(ownedFd).isFile(), true);
+          assert.equal(real.existsSync(lockPath), true);
+          assert.equal(owner.releaseCoverageRunLock(lock), true);
+        } else {
+          assert.equal(mode, 'release-mismatch');
+          real.renameSync(lock.path, path.join(root, 'original-owned-lock'));
+          real.writeFileSync(lock.path, 'foreign custody');
+          owner.releaseCoverageRunLock(lock);
+        }
+      } catch (error) { failure = error; }
+      if (mode === 'release-stat') {
+        assert.equal(failure, undefined);
+        assert.equal(real.existsSync(lockPath), false);
+      } else if (mode === 'acquire-write') {
+        assert.ok(failure instanceof AggregateError);
+        assert.equal(failure.errors[0], writeError);
+        assert.ok(failure.errors[1] instanceof AggregateError);
+        assert.equal(failure.errors[1].errors[0], closeError);
+        assert.equal(real.existsSync(lockPath), false);
+      } else {
+        assert.ok(failure instanceof AggregateError);
+        assert.match(failure.errors[0].message, /no longer identifies the owned lock/);
+        assert.equal(failure.errors[1], closeError);
+        assert.equal(real.readFileSync(lockPath, 'utf8'), 'foreign custody');
+      }
+      assert.equal(closes, 1);
+      assert.throws(() => real.fstatSync(ownedFd), { code: 'EBADF' });
+      console.log(${JSON.stringify('coverage lock close fault qualified')});
+    `;
+}
+
 export function launchInertTimeoutFixture(root: string) {
   write(
     root,

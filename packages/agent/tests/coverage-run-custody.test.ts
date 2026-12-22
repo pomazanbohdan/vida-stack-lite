@@ -9,7 +9,6 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -20,6 +19,8 @@ import { expectRejection } from './helpers/expect-rejection.ts';
 import { requireSynchronousChildSuccess } from './helpers/synchronous-child-outcome.ts';
 import { acquireCoverageRunLock, releaseCoverageRunLock } from '../tooling/coverage-run-lock.ts';
 import { buildCoverageRunOutcome } from '../tooling/coverage-run-outcome.ts';
+import { linkFixturePath } from '../tooling/admission-gate-fixture.js';
+import { lockFailureChildProgram } from './helpers/coverage-runner-fixture.ts';
 import {
   assertCoverageShardOutcomesKnown,
   superviseCoverageProducers,
@@ -252,16 +253,25 @@ test('a real signal termination is terminal but never proves resource safety', a
   let passed = false;
 
   try {
-    const script = `import { writeFileSync } from 'node:fs'; import path from 'node:path'; writeFileSync(path.join(${JSON.stringify(root)},'signal.pid'),String(process.pid)); process.kill(process.pid,'SIGTERM');`;
-    const group = await superviseCoverageProducers([producer('signaled', root, script)], executionBudget(4_000, 250));
+    const win32 = process.platform === 'win32';
+
+    const script = win32
+      ? `import { writeFileSync } from 'node:fs'; import path from 'node:path'; writeFileSync(path.join(${JSON.stringify(root)},'signal.pid'),String(process.pid)); await Bun.sleep(5_000);`
+      : `import { writeFileSync } from 'node:fs'; import path from 'node:path'; writeFileSync(path.join(${JSON.stringify(root)},'signal.pid'),String(process.pid)); process.kill(process.pid,'SIGTERM');`;
+
+    const group = await superviseCoverageProducers(
+      [producer('signaled', root, script, win32 ? 100 : undefined)],
+      executionBudget(4_000, 250),
+    );
+
     expect(() => assertCoverageShardOutcomesKnown(group)).toThrow('coverage shard outcome is UNKNOWN');
     const pid = Number(readMarker(root, 'signal.pid'));
     expect(pid).toBeGreaterThan(0);
     expect(group.outcomes).toHaveLength(1);
     expect(group.outcomes[0]).toMatchObject({
       status: null,
-      signal: 'SIGTERM',
-      timeout_observed: false,
+      signal: win32 ? 'SIGKILL' : 'SIGTERM',
+      timeout_observed: win32,
       unknown: true,
       producer_pid: pid,
       producerTerminalKnown: true,
@@ -281,7 +291,7 @@ test('live bounded grandchild keeps resource disposition unknown after its produ
   let passed = false;
 
   try {
-    const child = `import { spawn } from 'node:child_process'; import { existsSync, writeFileSync } from 'node:fs'; import path from 'node:path'; const root=${JSON.stringify(root)}; const ready=path.join(root,'grandchild.ready'); const gate=path.join(root,'grandchild.release'); const done=path.join(root,'grandchild.done'); const code=\`const fs=require('node:fs'); const path=require('node:path'); const ready=\${JSON.stringify(path.join(root,'grandchild.ready'))}; const gate=\${JSON.stringify(path.join(root,'grandchild.release'))}; const done=\${JSON.stringify(path.join(root,'grandchild.done'))}; fs.writeFileSync(ready,'ready'); const deadline=Date.now()+1200; const tick=()=>{if(fs.existsSync(gate)||Date.now()>=deadline){fs.writeFileSync(done,'done');return;} setTimeout(tick,5);}; tick();\`; const grandchild=spawn(process.execPath,['-e',code],{stdio:'ignore',env:{...process.env,BUN_OPTIONS:''}}); grandchild.unref(); writeFileSync(path.join(root,'grandchild.pid'),String(grandchild.pid)); while(!existsSync(ready)) await Bun.sleep(5);`;
+    const child = `import { spawn } from 'node:child_process'; import { existsSync, writeFileSync } from 'node:fs'; import path from 'node:path'; const root=${JSON.stringify(root)}; const ready=path.join(root,'grandchild.ready'); const gate=path.join(root,'grandchild.release'); const done=path.join(root,'grandchild.done'); const code=\`const fs=require('node:fs'); const path=require('node:path'); const ready=\${JSON.stringify(path.join(root,'grandchild.ready'))}; const gate=\${JSON.stringify(path.join(root,'grandchild.release'))}; const done=\${JSON.stringify(path.join(root,'grandchild.done'))}; fs.writeFileSync(ready,'ready'); const deadline=Date.now()+1200; const tick=()=>{if(fs.existsSync(gate)||Date.now()>=deadline){fs.writeFileSync(done,'done');return;} setTimeout(tick,5);}; tick();\`; const grandchild=spawn(process.execPath,['-e',code],{stdio:'ignore',detached:true,env:{...process.env,BUN_OPTIONS:''}}); grandchild.unref(); writeFileSync(path.join(root,'grandchild.pid'),String(grandchild.pid)); while(!existsSync(ready)) await Bun.sleep(5);`;
     const group = await superviseCoverageProducers([producer('parent', root, child)], executionBudget(4_000, 250));
     expect(group.outcomes).toHaveLength(1);
     expect(group.outcomes[0]).toMatchObject({
@@ -363,7 +373,7 @@ test('an async missing cwd remains UNKNOWN and a held sibling must terminate bef
     const group = await pending;
     expect(group.outcomes).toHaveLength(2);
     expect(group.outcomes.find(({ shard_id }) => shard_id === 'missing')).toMatchObject({
-      status: -2,
+      status: process.platform === 'win32' ? -4058 : -2,
       signal: null,
       unknown: true,
       producer_pid: null,
@@ -1016,93 +1026,13 @@ test.each(['acquire-write', 'release-mismatch', 'release-stat'] as const)(
     cleanupAfterPass(outputRoot, () => {
       const marker = 'coverage lock close fault qualified';
 
-      const result = spawnSync(
-        process.execPath,
-        [
-          '--no-env-file',
-          '--no-install',
-          '-e',
-          `
-      import assert from 'node:assert/strict';
-      import * as fs from 'node:fs';
-      import path from 'node:path';
-      import { mock } from 'bun:test';
-      const real = { ...fs };
-      const root = process.env.LOCK_CASE_ROOT;
-      const mode = process.env.LOCK_CASE_MODE;
-      const lockPath = path.join(root, 'coverage-run.lock');
-      const writeError = new Error('controlled lock write failure');
-      const closeError = new Error('controlled lock close failure');
-      const statError = new Error('controlled lock stat failure');
-      let ownedFd;
-      let closes = 0;
-      let statFault = false;
-      await mock.module('node:fs', () => ({
-        ...real,
-        openSync(...args) {
-          const fd = real.openSync(...args);
-          if (args[0] === lockPath) ownedFd = fd;
-          return fd;
-        },
-        writeFileSync(...args) {
-          if (mode === 'acquire-write' && args[0] === ownedFd) throw writeError;
-          return real.writeFileSync(...args);
-        },
-        fstatSync(fd, ...args) {
-          if (mode === 'release-stat' && statFault && fd === ownedFd) { statFault = false; throw statError; }
-          return real.fstatSync(fd, ...args);
-        },
-        closeSync(fd) {
-          real.closeSync(fd);
-          if (fd === ownedFd) { closes += 1; if (mode !== 'release-stat') throw closeError; }
-        },
-      }));
-      const owner = await import(${JSON.stringify(new URL('../tooling/coverage-run-lock.ts', import.meta.url).href)});
-      let failure;
-      try {
-        const lock = owner.acquireCoverageRunLock(root);
-        if (mode === 'release-stat') {
-          statFault = true;
-          assert.throws(() => owner.releaseCoverageRunLock(lock), error => error === statError);
-          assert.equal(closes, 0);
-          assert.equal(real.fstatSync(ownedFd).isFile(), true);
-          assert.equal(real.existsSync(lockPath), true);
-          assert.equal(owner.releaseCoverageRunLock(lock), true);
-        } else {
-          assert.equal(mode, 'release-mismatch');
-          real.renameSync(lock.path, path.join(root, 'original-owned-lock'));
-          real.writeFileSync(lock.path, 'foreign custody');
-          owner.releaseCoverageRunLock(lock);
-        }
-      } catch (error) { failure = error; }
-      if (mode === 'release-stat') {
-        assert.equal(failure, undefined);
-        assert.equal(real.existsSync(lockPath), false);
-      } else if (mode === 'acquire-write') {
-        assert.ok(failure instanceof AggregateError);
-        assert.equal(failure.errors[0], writeError);
-        assert.ok(failure.errors[1] instanceof AggregateError);
-        assert.equal(failure.errors[1].errors[0], closeError);
-        assert.equal(real.existsSync(lockPath), false);
-      } else {
-        assert.ok(failure instanceof AggregateError);
-        assert.match(failure.errors[0].message, /no longer identifies the owned lock/);
-        assert.equal(failure.errors[1], closeError);
-        assert.equal(real.readFileSync(lockPath, 'utf8'), 'foreign custody');
-      }
-      assert.equal(closes, 1);
-      assert.throws(() => real.fstatSync(ownedFd), { code: 'EBADF' });
-      console.log(${JSON.stringify(marker)});
-    `,
-        ],
-        {
-          cwd: outputRoot,
-          encoding: 'utf8',
-          timeout: 2_000,
-          maxBuffer: 1024 * 1024,
-          env: { ...process.env, LOCK_CASE_ROOT: outputRoot, LOCK_CASE_MODE: mode },
-        },
-      );
+      const result = spawnSync(process.execPath, ['--no-env-file', '--no-install', '-e', lockFailureChildProgram()], {
+        cwd: outputRoot,
+        encoding: 'utf8',
+        timeout: 2_000,
+        maxBuffer: 1024 * 1024,
+        env: { ...process.env, LOCK_CASE_ROOT: outputRoot, LOCK_CASE_MODE: mode },
+      });
 
       requireSynchronousChildSuccess(result, marker);
       expect(result.stdout.trim()).toBe(marker);
@@ -1126,9 +1056,9 @@ test.each(['file', 'directory', 'symlink', 'hardlink'] as const)(
       else if (replacement === 'directory') mkdirSync(lockPath);
       else if (replacement === 'hardlink') linkSync(originalPath, lockPath);
       else {
-        writeFileSync(targetPath, replacementBytes);
-        // A relative target keeps the fixture portable across temporary root locations.
-        symlinkSync(path.basename(targetPath), lockPath);
+        mkdirSync(targetPath);
+        writeFileSync(path.join(targetPath, 'preserved'), replacementBytes);
+        linkFixturePath(lockPath, targetPath);
       }
 
       expect(() => releaseCoverageRunLock(lock)).toThrow(/no longer identifies the owned lock/);
@@ -1141,7 +1071,7 @@ test.each(['file', 'directory', 'symlink', 'hardlink'] as const)(
         expect(lstatSync(lockPath).nlink).toBe(2);
       } else {
         expect(lstatSync(lockPath).isSymbolicLink()).toBe(true);
-        expect(readFileSync(targetPath)).toEqual(replacementBytes);
+        expect(readFileSync(path.join(targetPath, 'preserved'))).toEqual(replacementBytes);
       }
     });
   },

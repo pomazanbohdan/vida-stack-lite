@@ -10,13 +10,7 @@ let restoreGateStat: (() => void) | undefined;
 /** Link a fixture path to an existing directory without needing file-symlink privilege on Windows. */
 export function linkFixturePath(linkPath: string, targetDirectory: string): void {
   // Junction targets must be directories, which every fixture link target already is.
-  if (process.platform === 'win32') {
-    symlinkSync(targetDirectory, linkPath, 'junction');
-
-    return;
-  }
-
-  symlinkSync(targetDirectory, linkPath);
+  symlinkSync(targetDirectory, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
 }
 
 /** Replace a live admission gate path portably, reporting a new inode on Windows. */
