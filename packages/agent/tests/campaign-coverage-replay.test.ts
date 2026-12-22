@@ -28,6 +28,19 @@ test('empty contour output never reaches a stream that rejects truncation', asyn
   expect(writes).toBe(0);
 });
 
+test('host ledger rollover modules are owned by one active mutation partition', () => {
+  const sources = ['src/config/host-ledger-archive.ts', 'src/config/host-ledger-rollover-schema.ts'];
+  const owners = mutationPartitions().filter((row) => row.sources?.some((source) => sources.includes(source)));
+
+  expect(owners).toHaveLength(1);
+  expect(owners[0]).toMatchObject({
+    name: 'bun-host-ledger-rollover',
+    environment: 'bun',
+    sources,
+    tests: ['tests/host-ledger-archive.test.ts', 'tests/host-ledger-rollover-rehearsal.test.ts'],
+  });
+});
+
 test('retained SDK contours require bound SDK inputs before image reuse', async () => {
   const partition = campaignPartition(mutationPartitions().find((row) => row.name === 'bun-cli-run')!);
   const request = campaignImageRequest(partition);

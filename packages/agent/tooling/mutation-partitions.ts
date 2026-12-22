@@ -836,6 +836,13 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       report: 'mutation-bun-governance-and-public-contracts.json',
     },
     {
+      name: 'bun-host-ledger-rollover',
+      environment: 'bun',
+      sources: ['src/config/host-ledger-archive.ts', 'src/config/host-ledger-rollover-schema.ts'],
+      tests: ['tests/host-ledger-archive.test.ts', 'tests/host-ledger-rollover-rehearsal.test.ts'],
+      report: 'mutation-bun-host-ledger-rollover.json',
+    },
+    {
       name: 'bun-project-upgrade-lifecycle',
       environment: 'bun',
       sources: [
