@@ -267,6 +267,25 @@ let database!: Database;
 let store!: HostStateStore;
 let preserveHostFixtureRoot: boolean | 'expected UNKNOWN' | 'case failed or timed out' = false;
 
+function completeDeadlineFixtureClose(
+  f: { close(onClosed: () => boolean): void },
+  completed: boolean,
+  deadline: number,
+  primaryFailure: { error: unknown } | undefined,
+  deadlineError?: string,
+): void {
+  completeOwnedCleanup(
+    [
+      () => {
+        f.close(() => completed && performance.now() < deadline);
+
+        if (deadlineError !== undefined && performance.now() >= deadline) throw new Error(deadlineError);
+      },
+    ],
+    primaryFailure,
+  );
+}
+
 function readPropertyValue(target: unknown, key: string | symbol, receiver: unknown): unknown {
   let current: unknown = target;
 
@@ -1714,14 +1733,7 @@ test(
       primaryFailure = { error };
       throw error;
     } finally {
-      completeOwnedCleanup(
-        [
-          () => {
-            f.close(() => completed && performance.now() < deadline);
-          },
-        ],
-        primaryFailure,
-      );
+      completeDeadlineFixtureClose(f, completed, deadline, primaryFailure);
     }
   },
   failedFinalHostCaseTimeoutMs,
@@ -2012,16 +2024,7 @@ test(
       primaryFailure = { error };
       throw error;
     } finally {
-      completeOwnedCleanup(
-        [
-          () => {
-            f.close(() => completed && performance.now() < deadline);
-
-            return undefined;
-          },
-        ],
-        primaryFailure,
-      );
+      completeDeadlineFixtureClose(f, completed, deadline, primaryFailure);
     }
   },
   nativeHostWorkflowCaseTimeoutMs,
@@ -2380,18 +2383,26 @@ test(
       primaryFailure = { error };
       throw error;
     } finally {
-      completeOwnedCleanup(
-        [
-          () => {
-            f.close(() => completed && performance.now() < deadline);
-          },
-        ],
-        primaryFailure,
-      );
+      completeDeadlineFixtureClose(f, completed, deadline, primaryFailure);
     }
   },
   failedFinalHostCaseTimeoutMs,
 );
+
+function completeRetainedClose(
+  f: { close(o: { retainRoot?: boolean }): void },
+  completed: boolean,
+  primaryFailure?: { error: unknown },
+): void {
+  completeOwnedCleanup(
+    [
+      () => {
+        f.close({ retainRoot: !completed });
+      },
+    ],
+    primaryFailure,
+  );
+}
 
 test('Host artifact mutation preserves primary and rollback failures with native transaction custody', async () => {
   const f = createAutomaticWorkAdmissionFixture(false, true);
@@ -2632,14 +2643,7 @@ test('Host artifact mutation preserves primary and rollback failures with native
     primaryFailure = { error };
     throw error;
   } finally {
-    completeOwnedCleanup(
-      [
-        () => {
-          f.close({ retainRoot: !completed });
-        },
-      ],
-      primaryFailure,
-    );
+    completeRetainedClose(f, completed, primaryFailure);
   }
 });
 
@@ -2771,14 +2775,7 @@ test('Host unprepared release rolls back both rows and retries the retained requ
     primaryFailure = { error };
     throw error;
   } finally {
-    completeOwnedCleanup(
-      [
-        () => {
-          f.close({ retainRoot: !completed });
-        },
-      ],
-      primaryFailure,
-    );
+    completeRetainedClose(f, completed, primaryFailure);
   }
 });
 
@@ -2858,16 +2855,17 @@ test('fresh task-source projection preserves the admitted owner and rejects nonc
     primaryFailure = { error };
     throw error;
   } finally {
-    completeOwnedCleanup(
-      [
-        () => {
-          f.close({ retainRoot: !completed });
-        },
-      ],
-      primaryFailure,
-    );
+    completeRetainedClose(f, completed, primaryFailure);
   }
 });
+
+function taskSourceBindingSideTables(database: Database): unknown[] {
+  return database
+    .query(
+      "SELECT name FROM sqlite_master WHERE name IN ('agent_host_task_source_binding_action','agent_host_task_source_binding_claim')",
+    )
+    .all();
+}
 
 test('task-source preparation and inspection persist one retry-stable operation without action effects', () => {
   const deadline = performance.now() + 5_000;
@@ -2967,13 +2965,7 @@ test('task-source preparation and inspection persist one retry-stable operation 
         .query<{ count: number }, []>('SELECT count(*) AS count FROM agent_host_task_source_binding_operation')
         .get()?.count,
     ).toBe(1);
-    expect(
-      f.database
-        .query(
-          "SELECT name FROM sqlite_master WHERE name IN ('agent_host_task_source_binding_action','agent_host_task_source_binding_claim')",
-        )
-        .all(),
-    ).toEqual([]);
+    expect(taskSourceBindingSideTables(f.database)).toEqual([]);
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
     expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journalBefore);
     expect(f.store.inspectTaskSourceBindingOperation(input)).toEqual({ ...prepared, status: 'inspected' });
@@ -2984,15 +2976,12 @@ test('task-source preparation and inspection persist one retry-stable operation 
     primaryFailure = { error };
     throw error;
   } finally {
-    completeOwnedCleanup(
-      [
-        () => {
-          f.close(() => completed && performance.now() < deadline);
-
-          if (performance.now() >= deadline) throw new Error('TaskSource projected cleanup exceeded its case deadline');
-        },
-      ],
+    completeDeadlineFixtureClose(
+      f,
+      completed,
+      deadline,
       primaryFailure,
+      'TaskSource projected cleanup exceeded its case deadline',
     );
   }
 });
@@ -4070,15 +4059,12 @@ test.each(['direct', 'recovered-unknown'] as const)(
       primaryFailure = { error };
       throw error;
     } finally {
-      completeOwnedCleanup(
-        [
-          () => {
-            f.close(() => completed && performance.now() < deadline);
-
-            if (performance.now() >= deadline) throw new Error('TaskSource fixture exhausted its case deadline.');
-          },
-        ],
+      completeDeadlineFixtureClose(
+        f,
+        completed,
+        deadline,
         primaryFailure,
+        'TaskSource fixture exhausted its case deadline.',
       );
 
       if (completed) preserveHostFixtureRoot = false;
@@ -4188,13 +4174,7 @@ test('task-source policy denials preserve preparation and queued retries preserv
       expect(readFixtureHostRows(f.database)).toEqual(nativeBefore);
       expect(preparedRows.all()).toEqual(originalPreparedRows);
       expect(existsSync(sourceRoot)).toBe(false);
-      expect(
-        f.database
-          .query(
-            "SELECT name FROM sqlite_master WHERE name IN ('agent_host_task_source_binding_action','agent_host_task_source_binding_claim')",
-          )
-          .all(),
-      ).toEqual([]);
+      expect(taskSourceBindingSideTables(f.database)).toEqual([]);
     }
 
     expect(policy).toHaveBeenCalledTimes(invalidModes.length + 1);
@@ -4447,13 +4427,7 @@ test('task-source policy denials preserve preparation and queued retries preserv
     expect(f.store.readHostStateSnapshot(peer.identity).work).toEqual(peerBefore.work);
     expect(f.store.readWorkSessionJournal(f.identity)).toEqual(journalBefore);
     expect(f.prepare()).toEqual(prepared);
-    expect(
-      f.database
-        .query(
-          "SELECT name FROM sqlite_master WHERE name IN ('agent_host_task_source_binding_action','agent_host_task_source_binding_claim')",
-        )
-        .all(),
-    ).toEqual([]);
+    expect(taskSourceBindingSideTables(f.database)).toEqual([]);
 
     if (performance.now() >= deadline) throw new Error('TaskSource queued retry exhausted its case deadline');
     completed = true;
@@ -4461,15 +4435,12 @@ test('task-source policy denials preserve preparation and queued retries preserv
     primaryFailure = { error };
     throw error;
   } finally {
-    completeOwnedCleanup(
-      [
-        () => {
-          f.close(() => completed && performance.now() < deadline);
-
-          if (performance.now() >= deadline) throw new Error('TaskSource queued retry cleanup exhausted its deadline');
-        },
-      ],
+    completeDeadlineFixtureClose(
+      f,
+      completed,
+      deadline,
       primaryFailure,
+      'TaskSource queued retry cleanup exhausted its deadline',
     );
   }
 });
@@ -5257,6 +5228,22 @@ function capturedPendingActivation(item: MastraSessionLedgerState['items'][numbe
   return { use: activation.activationUse, plan: activation.activationPlan };
 }
 
+type PreAdmission = Parameters<
+  NonNullable<NonNullable<Parameters<typeof createInitialSourceWorkFixture>[0]>['beforeAdmission']>
+>[0];
+
+async function acquireAndReleaseFixtureMaintenance({ database, store, config }: PreAdmission): Promise<void> {
+  const projectIds = config.projects.map((project) => project.project_id).sort();
+
+  const maintenance = new HostStateStore(database, store.workspaceId, undefined, undefined, undefined, {
+    ...maintenanceVerifier,
+    projectIds,
+  });
+
+  const receipt = maintenance.acquireMaintenanceFence({ ...maintenanceBinding(), project_ids: projectIds });
+  await maintenance.releaseMaintenanceFence(receipt);
+}
+
 test('captured native research predecessors remain completed through historical review continuation', async () => {
   let fixture: Awaited<ReturnType<typeof createInitialSourceWorkFixture>> | undefined;
   await withInitialSourceCleanup(
@@ -5265,17 +5252,7 @@ test('captured native research predecessors remain completed through historical 
         cooperativeSynthesis: true,
         researchSynthesis: true,
         researchAssignments: 2,
-        beforeAdmission: async ({ database, store, config }) => {
-          const projectIds = config.projects.map((project) => project.project_id).sort();
-
-          const maintenance = new HostStateStore(database, store.workspaceId, undefined, undefined, undefined, {
-            ...maintenanceVerifier,
-            projectIds,
-          });
-
-          const receipt = maintenance.acquireMaintenanceFence({ ...maintenanceBinding(), project_ids: projectIds });
-          await maintenance.releaseMaintenanceFence(receipt);
-        },
+        beforeAdmission: acquireAndReleaseFixtureMaintenance,
       });
 
       fixture = f;
@@ -5798,6 +5775,14 @@ test('historical capture releases its original owner while preserving the same-o
   }
 });
 
+function nativeSessionLedgerRow(database: Database, workspaceId: string, workId: string) {
+  return database
+    .query<RevisionPayloadDigestSqlRow, [string, string]>(
+      'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=1',
+    )
+    .get(workspaceId, workId);
+}
+
 test('configured continuation lookup exposes the complete prewriter wave and each retained issue status', async () => {
   preserveHostFixtureRoot = 'case failed or timed out';
   await withConfiguredFrontierHostFixture((f, { workspaceId, input }) => {
@@ -5857,11 +5842,7 @@ test('configured continuation lookup exposes the complete prewriter wave and eac
     );
 
     const row = requiredValue(
-      f.db
-        .query<RevisionPayloadDigestSqlRow, [string, string]>(
-          'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=1',
-        )
-        .get(workspaceId, f.identity.work_id),
+      nativeSessionLedgerRow(f.db, workspaceId, f.identity.work_id),
       'configured continuation native Journal',
     );
 
@@ -5922,13 +5903,7 @@ test('configured continuation lookup exposes the complete prewriter wave and eac
       expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before.snapshot);
     });
     expect(f.store.readDeliveredWorkContinuation(f.identity, 1)).toEqual(before);
-    expect(
-      f.db
-        .query<RevisionPayloadDigestSqlRow, [string, string]>(
-          'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=1',
-        )
-        .get(workspaceId, f.identity.work_id),
-    ).toEqual(row);
+    expect(nativeSessionLedgerRow(f.db, workspaceId, f.identity.work_id)).toEqual(row);
     expect(() => f.store.readDeliveredWorkContinuation(f.identity, 0)).toThrow(
       'delivered-work continuation attempt is invalid',
     );
@@ -6039,6 +6014,12 @@ test('configured code adoption refuses retained Source ownership before endpoint
   preserveHostFixtureRoot = false;
 });
 
+function orderedGovernanceRows(database: Database): GovernanceSqlRow[] {
+  return database
+    .query<GovernanceSqlRow, []>('SELECT * FROM agent_host_governance ORDER BY workspace_id,store_id,kind,record_key')
+    .all();
+}
+
 test('configured continuation digest repair preserves linked state, fences native producers and resumes exact UNKNOWN', async () => {
   preserveHostFixtureRoot = 'case failed or timed out';
   await withConfiguredFrontierHostFixture((f, { workspaceId, input }) => {
@@ -6056,12 +6037,7 @@ test('configured continuation digest repair preserves linked state, fences nativ
         'continuation digest row',
       );
 
-    const governance = () =>
-      f.db
-        .query<GovernanceSqlRow, []>(
-          'SELECT * FROM agent_host_governance ORDER BY workspace_id,store_id,kind,record_key',
-        )
-        .all();
+    const governance = () => orderedGovernanceRows(f.db);
 
     const originalRow = row();
     const ledger = new MastraSessionLedger(f.db, workspaceId, f.config, f.root, f.store);
@@ -6315,12 +6291,7 @@ test.each(['applied', 'reserved', 'unknown', 'different-plan'] as const)(
       let interleaved = false;
       let applied: ReturnType<HostStateStore['reserveDeliveredWorkContinuationRepair']> | undefined;
 
-      const governance = () =>
-        f.db
-          .query<GovernanceSqlRow, []>(
-            'SELECT * FROM agent_host_governance ORDER BY workspace_id,store_id,kind,record_key',
-          )
-          .all();
+      const governance = () => orderedGovernanceRows(f.db);
 
       let afterPeer: GovernanceSqlRow[] | undefined;
       let primaryFailure: { error: unknown } | undefined;
@@ -6450,6 +6421,17 @@ test.each(['applied', 'reserved', 'unknown', 'different-plan'] as const)(
   },
 );
 
+function continuationReceiptPayload(db: Database, workspaceId: string, label: string): string {
+  return requiredValue(
+    db
+      .query<{ payload: string }, [string]>(
+        'SELECT payload FROM agent_host_delivered_work_continuation WHERE workspace_id=?',
+      )
+      .get(workspaceId),
+    label,
+  ).payload;
+}
+
 test('failed prewriter owner recovery atomically reacquires full resources without changing reports, bindings or the original receipt', async () => {
   preserveHostFixtureRoot = 'case failed or timed out';
   await withConfiguredFrontierHostFixture((f, { workspaceId, input }) => {
@@ -6489,14 +6471,7 @@ test('failed prewriter owner recovery atomically reacquires full resources witho
     requiredValue(before.workVersion, 'pre-recovery work version');
     requiredValue(before.ledgerVersion, 'pre-recovery ledger version');
 
-    const receiptBytes = requiredValue(
-      f.db
-        .query<{ payload: string }, [string]>(
-          'SELECT payload FROM agent_host_delivered_work_continuation WHERE workspace_id=?',
-        )
-        .get(workspaceId),
-      'original continuation receipt',
-    ).payload;
+    const receiptBytes = continuationReceiptPayload(f.db, workspaceId, 'original continuation receipt');
 
     const request = {
       identity: f.identity,
@@ -6629,16 +6604,7 @@ test('failed prewriter owner recovery atomically reacquires full resources witho
     expect(result.ledger.claims.find((value) => value.claim_id === activeClaim.claim_id)?.status).toBe('recovered');
     expect(Date.parse(requiredValue(ticket.expires_at, 'recovered ticket expiry'))).toBeGreaterThan(Date.now());
     expect(requiredValue(f.store.readWorkSessionJournal(f.identity), 'recovered journal').state).toEqual(journal);
-    expect(
-      requiredValue(
-        f.db
-          .query<{ payload: string }, [string]>(
-            'SELECT payload FROM agent_host_delivered_work_continuation WHERE workspace_id=?',
-          )
-          .get(workspaceId),
-        'original continuation receipt',
-      ).payload,
-    ).toBe(receiptBytes);
+    expect(continuationReceiptPayload(f.db, workspaceId, 'original continuation receipt')).toBe(receiptBytes);
     expect(
       requiredValue(f.store.readDeliveredWorkContinuation(f.identity, 1), 'delivered continuation').item_statuses,
     ).toEqual(['reported', 'reported']);
@@ -6708,14 +6674,7 @@ test('Host failed prewriter transition atomically retains failed reports and ori
 
     const rows = readFixtureHostRows(f.db);
 
-    const originalBytes = requiredValue(
-      f.db
-        .query<{ payload: string }, [string]>(
-          'SELECT payload FROM agent_host_delivered_work_continuation WHERE workspace_id=?',
-        )
-        .get(workspaceId),
-      'original continuation row',
-    ).payload;
+    const originalBytes = continuationReceiptPayload(f.db, workspaceId, 'original continuation row');
 
     const receiptTable = () =>
       f.db
@@ -6988,16 +6947,7 @@ test('Host failed prewriter transition atomically retains failed reports and ori
       ).toEqual(failedItem);
     }
 
-    expect(
-      requiredValue(
-        f.db
-          .query<{ payload: string }, [string]>(
-            'SELECT payload FROM agent_host_delivered_work_continuation WHERE workspace_id=?',
-          )
-          .get(workspaceId),
-        'original continuation row',
-      ).payload,
-    ).toBe(originalBytes);
+    expect(continuationReceiptPayload(f.db, workspaceId, 'original continuation row')).toBe(originalBytes);
     const afterRows = readFixtureHostRows(f.db);
     expect(() => f.store.transitionFailedPrewriter({ request, verifyCurrent: () => {} })).toThrow(
       'state compare-and-swap conflict',
@@ -7487,15 +7437,7 @@ test(
         const current = await createInitialSourceWorkFixture({
           legacyTaskFrontier: true,
           beforeAdmission: async ({ database, store, config }) => {
-            const projectIds = config.projects.map((project) => project.project_id).sort();
-
-            const maintenance = new HostStateStore(database, store.workspaceId, undefined, undefined, undefined, {
-              ...maintenanceVerifier,
-              projectIds,
-            });
-
-            const receipt = maintenance.acquireMaintenanceFence({ ...maintenanceBinding(), project_ids: projectIds });
-            await maintenance.releaseMaintenanceFence(receipt);
+            await acquireAndReleaseFixtureMaintenance({ database, store, config });
             expect(store.readMaintenanceFence()?.status).toBe('released');
           },
           onRoot: (root) => {
@@ -8938,11 +8880,7 @@ test(
         };
 
         const journalRow = requiredValue(
-          db
-            .query<RevisionPayloadDigestSqlRow, [string, string]>(
-              'SELECT revision,payload,digest FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=1',
-            )
-            .get(host.workspaceId, f.identity.work_id),
+          nativeSessionLedgerRow(db, host.workspaceId, f.identity.work_id),
           'readonly frontier native Journal',
         );
 
@@ -9461,10 +9399,7 @@ test('native recovery review rechecks context and preserves its exact reservatio
 
   const rows = readFixtureHostRows(database);
 
-  const governance = () =>
-    database
-      .query<GovernanceSqlRow, []>('SELECT * FROM agent_host_governance ORDER BY workspace_id,store_id,kind,record_key')
-      .all();
+  const governance = () => orderedGovernanceRows(database);
 
   let verifierCalls = 0;
   let rejectContext = false;
@@ -10246,9 +10181,7 @@ test.each(['applied', 'planned'] as const)(
 
     expect(planned.status).toBe('planned');
 
-    const plannedGovernance = database
-      .query<GovernanceSqlRow, []>('SELECT * FROM agent_host_governance ORDER BY workspace_id,store_id,kind,record_key')
-      .all();
+    const plannedGovernance = orderedGovernanceRows(database);
 
     expect(
       store.repairCorrectionGeneration({ ...request, mode: 'plan', actor: 'fixture:terminal-repair-owner' }),
@@ -10256,13 +10189,7 @@ test.each(['applied', 'planned'] as const)(
     expect(() =>
       store.repairCorrectionGeneration({ ...request, mode: 'plan', actor: 'fixture:foreign-repair-owner' }),
     ).toThrow('repair attribution differs');
-    expect(
-      database
-        .query<GovernanceSqlRow, []>(
-          'SELECT * FROM agent_host_governance ORDER BY workspace_id,store_id,kind,record_key',
-        )
-        .all(),
-    ).toEqual(plannedGovernance);
+    expect(orderedGovernanceRows(database)).toEqual(plannedGovernance);
     expect(database.query<HostStateSqlRow, []>('SELECT * FROM agent_host_state ORDER BY kind,id').all()).toEqual(
       retained,
     );
@@ -10333,8 +10260,7 @@ test(
         const host = initialSourceHostStore(f);
         let db = initialSourceHostDatabase(f);
 
-        const governance = () =>
-          db.query('SELECT * FROM agent_host_governance ORDER BY workspace_id,store_id,kind,record_key').all();
+        const governance = () => orderedGovernanceRows(db);
 
         const history = () =>
           db
@@ -13528,6 +13454,14 @@ test.each([
   },
 );
 
+function consumerMigrationRow(database: Database, workspace: string, operationId: string) {
+  const query = database.query<{ payload: string; digest: string }, [string, string]>(
+    'SELECT payload,digest FROM agent_host_consumer_migration WHERE workspace_id=? AND operation_id=?',
+  );
+
+  return query.get(workspace, operationId);
+}
+
 test('consumer migration rejects incomplete beforeimages before invoking the file callback', async () => {
   preserveHostFixtureRoot = 'case failed or timed out';
   const migration = maintenanceStore();
@@ -13535,11 +13469,7 @@ test('consumer migration rejects incomplete beforeimages before invoking the fil
   migration.consumerMigrationState(fence, 'baseline', () => undefined);
 
   const original = requiredValue(
-    database
-      .query<{ payload: string; digest: string }, [string, string]>(
-        'SELECT payload,digest FROM agent_host_consumer_migration WHERE workspace_id=? AND operation_id=?',
-      )
-      .get(workspace, fence.fence.binding.operation_id),
+    consumerMigrationRow(database, workspace, fence.fence.binding.operation_id),
     'migration beforeimage row',
   );
 
@@ -13575,13 +13505,7 @@ test('consumer migration rejects incomplete beforeimages before invoking the fil
         }),
       ).toThrow('consumer migration beforeimage tables differ');
       expect(calls).toBe(0);
-      expect(
-        database
-          .query<{ payload: string; digest: string }, [string, string]>(
-            'SELECT payload,digest FROM agent_host_consumer_migration WHERE workspace_id=? AND operation_id=?',
-          )
-          .get(workspace, fence.fence.binding.operation_id),
-      ).toEqual({ payload, digest });
+      expect(consumerMigrationRow(database, workspace, fence.fence.binding.operation_id)).toEqual({ payload, digest });
       expect(database.query<ScalarCountRow, []>('SELECT count(*) AS count FROM agent_host_state').get()?.count).toBe(0);
     } catch (error) {
       primaryFailure = { error };
@@ -13682,11 +13606,7 @@ test('consumer migration keeps canonical SQLite in place, clears active rows and
   expect(journalRows.all()).toEqual([]);
 
   const planRow = requiredValue(
-    database
-      .query<{ payload: string; digest: string }, [string, string]>(
-        'SELECT payload,digest FROM agent_host_consumer_migration WHERE workspace_id=? AND operation_id=?',
-      )
-      .get(workspace, fence.fence.binding.operation_id),
+    consumerMigrationRow(database, workspace, fence.fence.binding.operation_id),
     'populated migration beforeimage',
   );
 
@@ -14386,6 +14306,14 @@ describe('host-owned durable maintenance fence', () => {
     if (performance.now() >= deadline) throw new Error('Host maintenance verifier fixture exceeded its case deadline');
     preserveHostFixtureRoot = false;
   });
+
+  function quiescedFixtureSeed() {
+    const seed = fixture();
+    quiesceImportedState([seed.nextWork], seed.nextLedger);
+
+    return seed;
+  }
+
   test('acquisition verifier reads the same Host transaction on first acquire and held-fence retry', () => {
     let checked!: HostStateStore;
     const maintenanceGenerations: number[] = [];
@@ -14401,8 +14329,7 @@ describe('host-owned durable maintenance fence', () => {
         );
       },
     });
-    const seed = fixture();
-    quiesceImportedState([seed.nextWork], seed.nextLedger);
+    const seed = quiescedFixtureSeed();
     commitHostStateOn(checked, seed);
 
     const first = checked.acquireMaintenanceFence(maintenanceBinding());
@@ -14424,8 +14351,7 @@ describe('host-owned durable maintenance fence', () => {
         expect(readPresentSnapshot(checked, identity).work).toEqual(seed.nextWork);
       },
     });
-    const seed = fixture();
-    quiesceImportedState([seed.nextWork], seed.nextLedger);
+    const seed = quiescedFixtureSeed();
     commitHostStateOn(checked, seed);
     expect(() => checked.acquireMaintenanceFence(maintenanceBinding())).toThrow('frozen global state changed');
     expect(checked.readMaintenanceFence()).toBeNull();
@@ -14441,8 +14367,7 @@ describe('host-owned durable maintenance fence', () => {
     preserveHostFixtureRoot = 'case failed or timed out';
     const deadline = performance.now() + 5_000;
     const checked = maintenanceStore();
-    const seed = fixture();
-    quiesceImportedState([seed.nextWork], seed.nextLedger);
+    const seed = quiescedFixtureSeed();
     const saved = commitHostStateOn(checked, seed);
     const receipt = checked.acquireMaintenanceFence(maintenanceBinding());
 
@@ -14498,8 +14423,7 @@ describe('host-owned durable maintenance fence', () => {
   });
   test('held-fence inspection rejects foreign or stale receipts and always clears a failed scope', async () => {
     const checked = maintenanceStore();
-    const seed = fixture();
-    quiesceImportedState([seed.nextWork], seed.nextLedger);
+    const seed = quiescedFixtureSeed();
     commitHostStateOn(checked, seed);
     const receipt = checked.acquireMaintenanceFence(maintenanceBinding());
 
@@ -14837,8 +14761,7 @@ describe('host-owned durable maintenance fence', () => {
   });
 
   test('never imports authoritative state without a held maintenance receipt', () => {
-    const seed = fixture();
-    quiesceImportedState([seed.nextWork], seed.nextLedger);
+    const seed = quiescedFixtureSeed();
 
     const binding = reconciliationBinding({
       workVersion: { revision: 1, digest: canonicalJsonDigest(seed.nextWork) },
@@ -14859,8 +14782,7 @@ describe('host-owned durable maintenance fence', () => {
   });
 
   test('rejects a foreign project even with a valid workspace maintenance receipt', async () => {
-    const seed = fixture();
-    quiesceImportedState([seed.nextWork], seed.nextLedger);
+    const seed = quiescedFixtureSeed();
     seed.nextWork.binding.project_ids = ['foreign'];
     firstTicket(seed.nextLedger).project_ids = ['foreign'];
     firstTicket(seed.nextLedger).contour_keys[1] = 'project:tenant/foreign';
@@ -15059,8 +14981,7 @@ describe('host-owned durable maintenance fence', () => {
   test('rejects an imported active task without a lease before creating host state', async () => {
     store = maintenanceStore();
     const receipt = store.acquireMaintenanceFence(maintenanceBinding());
-    const seed = fixture();
-    quiesceImportedState([seed.nextWork], seed.nextLedger);
+    const seed = quiescedFixtureSeed();
     seed.nextWork.execution.status = 'active';
 
     const activeBinding = reconciliationBinding({
@@ -15085,8 +15006,7 @@ describe('host-owned durable maintenance fence', () => {
 
   test('binds a held maintenance fence to gate opening and restore transitions', async () => {
     store = maintenanceStore();
-    const seed = fixture();
-    quiesceImportedState([seed.nextWork], seed.nextLedger);
+    const seed = quiescedFixtureSeed();
     const saved = commitHostState(seed);
     const fence = store.acquireMaintenanceFence(maintenanceBinding());
     const binding = reconciliationBinding(saved);
@@ -15116,8 +15036,7 @@ describe('host-owned durable maintenance fence', () => {
     async (status) => {
       preserveHostFixtureRoot = 'case failed or timed out';
       store = maintenanceStore();
-      const seed = fixture();
-      quiesceImportedState([seed.nextWork], seed.nextLedger);
+      const seed = quiescedFixtureSeed();
       const held = status === 'held';
 
       const workVersion = held
@@ -15782,6 +15701,25 @@ describe('host SQLite governance persistence', () => {
     await pending;
     expect(calls).toBe(1);
   });
+
+  const trustedHostAuthentication = () => ({
+    schema: 'TrustedHostAuthentication/v1',
+    repositoryRoot: root,
+    repositoryId: 'project-repository',
+    projectIds: ['project'],
+    integrationsDigest: 'e'.repeat(64),
+    principal: 'fixture:host',
+    configRevision: 1,
+    permittedOperations: ['workflow'],
+  });
+
+  const baseHostServices = () => ({
+    resolveIdentity: () => null,
+    verifyApproval: () => null,
+    runtimeRevision: () => ({}),
+    casWriter: () => {},
+  });
+
   test('opaque governance capability is pinned and cannot be fabricated or paired with a different attempt store', async () => {
     expect(() => {
       invokeUnknownFunction(createHostOperationReservationStore, undefined, [{}]);
@@ -15800,45 +15738,15 @@ describe('host SQLite governance persistence', () => {
     const other = new HostStateStore(database, workspace);
     expect(() =>
       invokeMalformedTrustedHostInput({
-        authentication: {
-          schema: 'TrustedHostAuthentication/v1',
-          repositoryRoot: root,
-          repositoryId: 'project-repository',
-          projectIds: ['project'],
-          integrationsDigest: 'e'.repeat(64),
-          principal: 'fixture:host',
-          configRevision: 1,
-          permittedOperations: ['workflow'],
-        },
-        services: {
-          governanceCapability: capability,
-          workflowAttempts: other,
-          resolveIdentity: () => null,
-          verifyApproval: () => null,
-          runtimeRevision: () => ({}),
-          casWriter: () => {},
-        },
+        authentication: trustedHostAuthentication(),
+        services: { governanceCapability: capability, workflowAttempts: other, ...baseHostServices() },
       }),
     ).toThrow(/same|share one/);
   });
   test('workflow attempts require the same explicit governance owner for operation reservations', () => {
-    const authentication = {
-      schema: 'TrustedHostAuthentication/v1',
-      repositoryRoot: root,
-      repositoryId: 'project-repository',
-      projectIds: ['project'],
-      integrationsDigest: 'e'.repeat(64),
-      principal: 'fixture:host',
-      configRevision: 1,
-      permittedOperations: ['workflow'],
-    };
+    const authentication = trustedHostAuthentication();
 
-    const services = {
-      resolveIdentity: () => null,
-      verifyApproval: () => null,
-      runtimeRevision: () => ({}),
-      casWriter: () => {},
-    };
+    const services = baseHostServices();
 
     expect(() =>
       invokeMalformedTrustedHostInput({
@@ -15863,24 +15771,9 @@ describe('host SQLite governance persistence', () => {
     ).toThrow(/share one host state owner/);
   });
   test('trusted host rejects malformed attempt persistence before issuing a launcher capability', () => {
-    const authentication = {
-      schema: 'TrustedHostAuthentication/v1',
-      repositoryRoot: root,
-      repositoryId: 'project-repository',
-      projectIds: ['project'],
-      integrationsDigest: 'e'.repeat(64),
-      principal: 'fixture:host',
-      configRevision: 1,
-      permittedOperations: ['workflow'],
-    };
+    const authentication = trustedHostAuthentication();
 
-    const services = {
-      governanceCapability: store.governanceCapability,
-      resolveIdentity: () => null,
-      verifyApproval: () => null,
-      runtimeRevision: () => ({}),
-      casWriter: () => {},
-    };
+    const services = { governanceCapability: store.governanceCapability, ...baseHostServices() };
 
     for (const workflowAttempts of [null, 1, 'attempts']) {
       expect(() =>
@@ -16366,18 +16259,23 @@ test('lazy ownership: same-file writers queue FIFO while disjoint project writer
   ).toEqual(['execution:disjoint', 'file:src/disjoint.ts']);
 });
 
+function readyFrozenContour() {
+  const ready = next(readPresentSnapshot(store, identity));
+  ready.nextWork.lease = null;
+  firstTicket(ready.nextLedger).status = 'ready_for_handoff';
+  const freeze = next(commitHostState(ready));
+  freeze.nextLedger.contours.push(frozenContour(freeze.nextLedger));
+  freeze.nextLedger.open_generation++;
+
+  return freeze;
+}
+
 test('contour resources: disjoint same-project handoff freezes independently', () => {
   const first = commitHostState(fixture());
   const secondSeed = includeExistingLedger(fixture('other', 'file:src/other.ts'), first.ledger);
   secondSeed.expectedLedger = first.ledgerVersion;
   commitHostState(secondSeed);
-  const ready = next(readPresentSnapshot(store, identity));
-  ready.nextWork.lease = null;
-  firstTicket(ready.nextLedger).status = 'ready_for_handoff';
-  const saved = commitHostState(ready);
-  const freeze = next(saved);
-  freeze.nextLedger.contours.push(frozenContour(freeze.nextLedger));
-  freeze.nextLedger.open_generation++;
+  const freeze = readyFrozenContour();
   const frozen = commitHostState(freeze);
   expect(atIndex(frozen.ledger.contours, 0, 'frozen contour').work_ids).toEqual(['work']);
   expect(atIndex(frozen.ledger.tickets, 1, 'active frozen contour ticket').status).toBe('active');
@@ -16402,13 +16300,7 @@ test('contour resources: explicit shared resource and three queued file aliases 
     current = commitHostState(seed);
   }
 
-  const ready = next(readPresentSnapshot(store, identity));
-  ready.nextWork.lease = null;
-  firstTicket(ready.nextLedger).status = 'ready_for_handoff';
-  const saved = commitHostState(ready);
-  const freeze = next(saved);
-  freeze.nextLedger.contours.push(frozenContour(freeze.nextLedger));
-  freeze.nextLedger.open_generation++;
+  const freeze = readyFrozenContour();
   expect(() => commitHostState(freeze)).toThrow('frozen prior-generation contour');
 });
 
@@ -16625,13 +16517,7 @@ test('contour resources: explicitly claimed shared nonfile resource keeps joined
   includeExistingLedger(seed, first.ledger);
   seed.expectedLedger = first.ledgerVersion;
   commitHostState(seed);
-  const ready = next(readPresentSnapshot(store, identity));
-  ready.nextWork.lease = null;
-  firstTicket(ready.nextLedger).status = 'ready_for_handoff';
-  const saved = commitHostState(ready);
-  const freeze = next(saved);
-  freeze.nextLedger.contours.push(frozenContour(freeze.nextLedger));
-  freeze.nextLedger.open_generation++;
+  const freeze = readyFrozenContour();
   expect(() => commitHostState(freeze)).toThrow('frozen prior-generation contour');
 });
 
