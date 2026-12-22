@@ -100,12 +100,15 @@ export async function publishNativeMutationOutput(input: {
   for (const relative of directories) {
     const target = path.join(directory, relative);
     await mkdir(target, { mode: 0o700 });
-    const parent = await open(path.dirname(target), 'r');
 
-    try {
-      await parent.sync();
-    } finally {
-      await parent.close();
+    if (process.platform !== 'win32') {
+      const parent = await open(path.dirname(target), 'r');
+
+      try {
+        await parent.sync();
+      } finally {
+        await parent.close();
+      }
     }
   }
 

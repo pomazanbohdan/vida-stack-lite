@@ -274,12 +274,14 @@ export async function durableCreateMutationEvidence(target: string, contents: st
     await handle.close();
   }
 
-  const directory = await open(path.dirname(target), 'r');
+  if (process.platform !== 'win32') {
+    const directory = await open(path.dirname(target), 'r');
 
-  try {
-    await directory.sync();
-  } finally {
-    await directory.close();
+    try {
+      await directory.sync();
+    } finally {
+      await directory.close();
+    }
   }
 }
 

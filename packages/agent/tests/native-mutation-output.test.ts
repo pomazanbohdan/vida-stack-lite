@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
-import { link, mkdir, mkdtemp, readFile, readdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
+import { linkFixtureFile, linkFixturePath } from '../tooling/admission-gate-fixture.ts';
 import { publishNativeMutationOutput } from '../tooling/native-mutation-output.ts';
 import { mutationRunnerEvidencePaths } from '../tooling/mutation-command-runner.ts';
 import { sha256 } from '../tooling/bun-coverage-evidence.ts';
@@ -129,7 +130,7 @@ test('missing raw evidence or linked adapter output denies the whole capture bef
     await expectRejection(publishNativeMutationOutput(input), 'ENOENT');
     expect(await readdir(input.directory)).toEqual(['workers']);
     await writeFile(paths.bodyEvents, '');
-    await symlink(paths.receipt, path.join(paths.adapterDirectory, 'linked.ts'));
+    linkFixtureFile(path.join(paths.adapterDirectory, 'linked.ts'), paths.receipt);
     await expectRejection(publishNativeMutationOutput(input), 'not a regular file');
     expect(await readdir(input.directory)).toEqual(['workers']);
   });
@@ -142,7 +143,7 @@ test('hard-linked raw files and aliased adapter directories cannot become canoni
     await expectRejection(publishNativeMutationOutput(input), 'linked');
     await unlink(alias);
     await rm(paths.adapterDirectory, { recursive: true });
-    await symlink(input.directory, paths.adapterDirectory, 'dir');
+    linkFixturePath(paths.adapterDirectory, input.directory);
     await expectRejection(publishNativeMutationOutput(input), 'linked');
     expect(await readdir(input.directory)).toEqual(['workers']);
   });

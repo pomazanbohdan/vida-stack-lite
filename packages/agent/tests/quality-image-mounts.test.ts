@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { linkFixturePath } from '../tooling/admission-gate-fixture.ts';
 import { qualityImageMountArguments } from '../tooling/quality-image-mounts.ts';
 import type { QualityExecutionImage } from '../tooling/quality-execution-image.ts';
 import { executeMutationCommand } from '../tooling/mutation-evidence.ts';
@@ -106,6 +107,7 @@ test('mounts immutable image and dependencies before hiding Source, with only bo
 });
 
 test('native mount hides live Source, denies input writes and retains output writes', async () => {
+  if (process.platform !== 'linux') return;
   const { base, image, source, repository, dependency, packageRoot, stage, complete } = fixture();
   writeFileSync(path.join(source, 'live-secret'), 'live Source');
   writeFileSync(path.join(repository, 'input'), 'sealed');
@@ -193,12 +195,12 @@ test('rejects noncanonical roots, stage paths inside inputs, and writable aliase
   );
 
   const stageAlias = path.join(base, 'stage-alias');
-  symlinkSync(stage, stageAlias, 'dir');
+  linkFixturePath(stageAlias, stage);
   expect(() => qualityImageMountArguments(image, stageAlias)).toThrow(/existing real directory|path alias/u);
 
   const coverage = path.join(packageRoot, 'coverage');
   rmSync(coverage, { recursive: true });
-  symlinkSync(stage, coverage, 'dir');
+  linkFixturePath(coverage, stage);
   expect(() => qualityImageMountArguments(image, stage)).toThrow(/existing real directory|path alias/u);
   complete();
 });

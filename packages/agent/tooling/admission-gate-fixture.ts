@@ -40,6 +40,11 @@ export function readOutsideLink(outsideFile: string, link: string): Buffer {
   return readFileSync(process.platform === 'win32' ? path.join(link, path.basename(outsideFile)) : link);
 }
 
+/** Link a fixture path to an outside file; Windows links the containing directory. */
+export function linkFixtureFile(linkPath: string, outsideFile: string): void {
+  linkOutside(outsideFile, linkPath);
+}
+
 const ownedRequirements = 'Business requirements: docs/requirements.md.';
 
 /** Mark an initialization fixture sidecar's requirements as project-owned. */
