@@ -13,6 +13,7 @@ import { validateReleaseSourceJUnit } from './windows-push-profile.js';
 import { junitOutcome, observeJUnitCases } from './mutation-evidence.js';
 import { junitTitle } from './coverage-test-cases.js';
 import { isRunnableMutationPartition, mutationPartitions, mutationPartitionSources } from './mutation-partitions.js';
+import { isBigIntValue } from '../src/contracts/predicate-primitives.js';
 import { selectedTestsRequireSdkArtifacts } from './bun-coverage-evidence.js';
 
 const ignored = new Set([
@@ -28,7 +29,9 @@ const ignored = new Set([
 ]);
 
 function fingerprint(value: Node | readonly (Node | undefined)[]) {
-  return JSON.stringify(value, <T>(key: string, item: T): T | undefined => (ignored.has(key) ? undefined : item));
+  return JSON.stringify(value, <T>(key: string, item: T): T | string | undefined =>
+    isBigIntValue(item) ? item.toString() : ignored.has(key) ? undefined : item,
+  );
 }
 
 function disabledCall(call: Node): boolean {

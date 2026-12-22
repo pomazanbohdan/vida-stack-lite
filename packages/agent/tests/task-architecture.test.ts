@@ -403,3 +403,10 @@ test('local registration inputs reveal row removal and location shifts preserve 
     ),
   ).toThrow(/one staged removed registration/u);
 });
+
+test('BigInt literals in registrations keep prior and current suite signatures distinguishable', () => {
+  const before = header + "test('big',()=>expect(9007199254740993n).toBe(BigInt('9007199254740993')));";
+  const after = before.replace('9007199254740993', '9007199254740994');
+
+  expect(stagedTaskProof(reduceSuite(before, after))).toBeUndefined();
+});
