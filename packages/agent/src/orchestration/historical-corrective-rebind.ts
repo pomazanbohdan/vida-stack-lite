@@ -25,6 +25,7 @@ import {
 } from './delivered-work-continuation.js';
 import type { HostStateSnapshot, StateVersion, WorkIdentity, WorkState } from '../host-state-types.js';
 import type { MaintenanceFence } from './maintenance-fence.js';
+import { fenceBinding, type RebindFenceBindingPlan } from './rebind-fence-binding.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 /**
@@ -312,16 +313,46 @@ function parseOperationPlan(
  * A1 owner (`runtime-config-rebind.ts` fenceBinding): the Host retained
  * released fence must carry exactly this binding in both proof branches.
  */
-function fenceBinding(plan: Record<string, CanonicalJsonValue>, planDigest: string) {
+function rebindFenceBindingPlan(plan: Record<string, CanonicalJsonValue>): RebindFenceBindingPlan {
+  const projectIds: string[] = [];
+
+  for (const projectId of Array.isArray(plan.project_ids) ? plan.project_ids : []) {
+    if (!isStringValue(projectId)) failTransition('transition operation record content differs from its retained plan');
+    projectIds.push(projectId);
+  }
+
+  const operationId = plan.operation_id;
+
+  if (!isStringValue(operationId)) failTransition('transition operation record content differs from its retained plan');
+  const selectorDigest = plan.selector_digest;
+
+  if (!requireTransitionDigest(selectorDigest))
+    failTransition('transition operation record content differs from its retained plan');
+  const stateDigest = plan.state_digest;
+
+  if (!requireTransitionDigest(stateDigest))
+    failTransition('transition operation record content differs from its retained plan');
+  const baselineReceipt = plan.baseline_receipt;
+
+  if (!isStringValue(baselineReceipt))
+    failTransition('transition operation record content differs from its retained plan');
+  const targetConfigDigest = plan.target_config_digest;
+
+  if (!isStringValue(targetConfigDigest))
+    failTransition('transition operation record content differs from its retained plan');
+  const bundleDigest = plan.bundle_digest;
+
+  if (!requireTransitionDigest(bundleDigest))
+    failTransition('transition operation record content differs from its retained plan');
+
   return {
-    schema: 'MaintenanceFenceBinding/v1',
-    project_ids: plan.project_ids,
-    operation_id: plan.operation_id,
-    manifest_digest: planDigest,
-    request_digest: planDigest,
-    bindings_digest: canonicalJsonDigest({ selector: plan.selector_digest, state: plan.state_digest }),
-    closure_digest: canonicalJsonDigest({ old_receipt: plan.baseline_receipt, target: plan.target_config_digest }),
-    bundle_digest: plan.bundle_digest,
+    project_ids: projectIds,
+    operation_id: operationId,
+    selector_digest: selectorDigest,
+    state_digest: stateDigest,
+    baseline_receipt: baselineReceipt,
+    target_config_digest: targetConfigDigest,
+    bundle_digest: bundleDigest,
   };
 }
 
@@ -536,7 +567,7 @@ function rebuildHistoricalTransitionProof(input: {
         rebindHostFence.status === 'released' &&
         rebindHostFence.workspace_id === workspaceId &&
         canonicalJsonDigest(rebindHostFence.binding) ===
-          canonicalJsonDigest(fenceBinding(plan, transition.operation_plan_digest)),
+          canonicalJsonDigest(fenceBinding(rebindFenceBindingPlan(plan), transition.operation_plan_digest)),
       'transition released fence differs from the retained operation plan',
     );
     checkOperationPlan({
@@ -717,7 +748,7 @@ function rebuildHistoricalTransitionProof(input: {
     // must equal fenceBinding(plan, plan_digest) (A1 closed-delivery reader).
     requireTransition(
       canonicalJsonDigest(hostFence!.binding) ===
-        canonicalJsonDigest(fenceBinding(plan, transition.operation_plan_digest)),
+        canonicalJsonDigest(fenceBinding(rebindFenceBindingPlan(plan), transition.operation_plan_digest)),
       'transition released fence differs from the retained operation plan',
     );
   }

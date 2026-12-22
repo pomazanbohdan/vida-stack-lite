@@ -447,7 +447,7 @@ Windows v0.1.29 не повернув діагностику дубльован�
 
 #### Rebind — одне правило побудови MaintenanceFenceBinding
 
-**P1 · M · звірити з T2a та T2b до перенесення.** [Код операції](../bin/runtime-config-rebind.ts) і [перевірка історії](../src/orchestration/historical-corrective-rebind.ts) обчислюють однаковий `fenceBinding`: тіла байт-рівні (`runtime-config-rebind.ts:4451`, `historical-corrective-rebind.ts:299`). Розходження заблокує відновлення вже виконаної операції. `src` не імпортує `bin`, тому спільна функція живе в `src/orchestration` зі структурним типом параметра. [Відновлення після зміни конфігурації](system-specification.md#recovery-across-delivered-configuration)
+**P1 · M · звірити з T2a та T2b до перенесення.** Винесення виконано 2026-12-22: спільна функція `fenceBinding` у `src/orchestration/rebind-fence-binding.ts` із TDD-тестом `tests/rebind-fence-binding.test.ts`; HCR звузив `Record` через `rebindFenceBindingPlan` (`failTransition` на невалідних полях); T2b — disjoint за T2a-аудитом. [Код операції](../bin/runtime-config-rebind.ts) і [перевірка історії](../src/orchestration/historical-corrective-rebind.ts) обчислюють однаковий `fenceBinding`: тіла байт-рівні (`runtime-config-rebind.ts:4451`, `historical-corrective-rebind.ts:299`). Розходження заблокує відновлення вже виконаної операції. `src` не імпортує `bin`, тому спільна функція живе в `src/orchestration` зі структурним типом параметра. [Відновлення після зміни конфігурації](system-specification.md#recovery-across-delivered-configuration)
 
 1. Зафіксувати незалежний очікуваний `MaintenanceFenceBinding/v1` для відомого плану. Спільним зробити лише відображення перевірених полів плану в binding. Вхідні перевірки, доказ `released` і порівняння з фактичним Host лишити окремими. Залежність має йти з CLI в пакет.
 2. `runtime-config-rebind.test.ts` і `bun/historical-corrective-rebind.test.ts` мають читати старий запис побайтово та блокувати окремі підміни project IDs, operation, selector, state, попередньої квитанції, target і bundle. Очікуваний результат тесту не будувати новим спільним кодом.
@@ -585,6 +585,8 @@ Windows v0.1.29 не повернув діагностику дубльован�
 
 1. Простежити відбір у `tooling/agent/run-coverage.ts` → `run-bun-coverage.ts` і отримати фактичний список виконаних файлів зі звіту з назвами тестів.
 2. Готово, коли кожен файл має названий запуск, а навмисна відмова одного тесту в ньому зупиняє відповідну перевірку. Застарілі файли видаляти окремо.
+
+Статус 2026-12-22: `configured-context.test.ts` і `recover-issued-source-report-cli.test.ts` — EXECUTED (walk-відбір coverage плюс явні списки `test:pinned`/`test:repair:pinned` і windows-push-profile); кореневі `tests/agent` (11 файлів) виконавця не мають — прогалина відкрита до рішення про executor. Named-run intentional-failure proof виконано в ізольованому worktree (probe → exit 1 із названим fail, чистий прогін → exit 0). Запис: `.agent/work/test-selection-audit-20261222/VERIFICATION.md`.
 
 #### Документи — застарілі статуси та якорі
 

@@ -79,6 +79,7 @@ import {
 import { configuredContextForStage } from '../src/orchestration/configured-context.ts';
 import { sessionActionsForWave } from '../src/orchestration/session-handoff.ts';
 import { admittedResearchResultsForSynthesis } from '../src/orchestration/observed-synthesis-result.ts';
+import { fenceBinding } from '../src/orchestration/rebind-fence-binding.ts';
 import { parseMastraSessionLedgerState } from '../src/orchestration/mastra-session-ledger-codec.js';
 import { standaloneRuntime } from './bun.ts';
 import { decodeWorkspaceSqlRow } from '../src/config/host-persisted-row.js';
@@ -3947,22 +3948,6 @@ export async function readClosedSourceConfigTransition(
       writes_host_state: false,
     };
   });
-}
-
-function fenceBinding(
-  plan: SourceCorrectionOperationView['plan'],
-  planDigest: string,
-): import('../src/host-state.ts').MaintenanceFenceBinding {
-  return {
-    schema: 'MaintenanceFenceBinding/v1',
-    project_ids: plan.project_ids,
-    operation_id: plan.operation_id,
-    manifest_digest: planDigest,
-    request_digest: planDigest,
-    bindings_digest: canonicalJsonDigest({ selector: plan.selector_digest, state: plan.state_digest }),
-    closure_digest: canonicalJsonDigest({ old_receipt: plan.baseline_receipt, target: plan.target_config_digest }),
-    bundle_digest: plan.bundle_digest,
-  };
 }
 
 function exactContext(
