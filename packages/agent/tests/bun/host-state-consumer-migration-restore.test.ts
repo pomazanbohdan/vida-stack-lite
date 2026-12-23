@@ -18,7 +18,7 @@ import { maintenanceBinding, maintenanceStore, parseJsonRecord } from '../helper
 import { quiesceImportedState, registerHostStateFixtureHooks } from '../helpers/host-state-test-shared.ts';
 import { requiredValue, root, type GovernanceSqlRow, type ScalarCountRow } from '../helpers/host-state-test-shared.ts';
 import { type SessionLedgerSqlRow, withFixtureCleanup, workspace } from '../helpers/host-state-test-shared.ts';
-import { writerFixture } from '../helpers/host-state-test-shared.ts';
+import { failedFinalHostCaseTimeoutMs, writerFixture } from '../helpers/host-state-test-shared.ts';
 import {
   completedRecoveryJournal,
   issuedCurrentWorkflowJournal,
@@ -294,90 +294,95 @@ test('consumer migration keeps canonical SQLite in place, clears active rows and
   preserveHostFixtureRoot = false;
 });
 
-test('consumer migration archives individually bounded governance rows beyond the aggregate ingress node budget', async () => {
-  const deadline = performance.now() + 5_000;
-  preserveHostFixtureRoot = 'case failed or timed out';
-  const operation = reserveRequiredOperation(store, 'archive', '1'.repeat(64), '2'.repeat(64));
-  store.transitionOperation(operation, 'commit_unknown');
-  store.transitionOperation(operation, 'applied', '3'.repeat(64));
+test(
+  'consumer migration archives individually bounded governance rows beyond the aggregate ingress node budget',
+  async () => {
+    const deadline = performance.now() + failedFinalHostCaseTimeoutMs;
+    preserveHostFixtureRoot = 'case failed or timed out';
+    const operation = reserveRequiredOperation(store, 'archive', '1'.repeat(64), '2'.repeat(64));
+    store.transitionOperation(operation, 'commit_unknown');
+    store.transitionOperation(operation, 'applied', '3'.repeat(64));
 
-  const template = database
-    .query<GovernanceSqlRow, []>("SELECT * FROM agent_host_governance WHERE kind='operation'")
-    .get();
+    const template = database
+      .query<GovernanceSqlRow, []>("SELECT * FROM agent_host_governance WHERE kind='operation'")
+      .get();
 
-  if (!template) throw new Error('operation fixture row is missing');
-  const basePayload = validateHostOperationReservation(parseJsonRecord(template.payload));
-  const rowNodes = Object.keys(template).length + 1;
-  const rowCount = Math.floor((MAX_CANONICAL_NODES - 1) / rowNodes) + 1;
-  const insert = database.query<never, SQLQueryBindings[]>('INSERT INTO agent_host_governance VALUES(?,?,?,?,?,?,?)');
-  database
-    .transaction(() => {
-      for (let index = 1; index < rowCount; index++) {
-        const key = createHash('sha256')
-          .update('archive-operation-' + index)
-          .digest('hex');
-
-        const payload = { ...basePayload, operation_key: key };
-
-        const digest = canonicalJsonDigest({
-          workspace_id: workspace,
-          store_id: template.store_id,
-          kind: template.kind,
-          record_key: key,
-          revision: template.revision,
-          payload,
-        });
-
-        insert.run(workspace, template.store_id, template.kind, key, template.revision, canonicalJson(payload), digest);
-      }
-    })
-    .immediate();
-
-  const rows = database
-    .query<GovernanceSqlRow, [string]>('SELECT * FROM agent_host_governance WHERE workspace_id=? ORDER BY rowid')
-    .all(workspace);
-
-  expect(rows).toHaveLength(rowCount);
-  expect(() => canonicalJsonDigest(rows.slice(0, -1))).not.toThrow();
-  expect(() => canonicalJsonDigest(rows)).toThrow(/node budget/);
-
-  const migration = maintenanceStore(),
-    fence = migration.acquireMaintenanceFence(maintenanceBinding());
-
-  let governanceDecodes = 0;
-  const originalDecodeRow = persistedRows.decodeWorkspaceSqlRow;
-
-  const decoderObserver = spyOn(persistedRows, 'decodeWorkspaceSqlRow').mockImplementation(
-    new Proxy(originalDecodeRow, {
-      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Proxy apply trap forwards the receiver and validated args to the original decoder.
-      apply(target, receiver: unknown, args: unknown[]) {
-        if (args[0] === 'agent_host_governance' && args[2] === workspace && args[3] === database) governanceDecodes++;
-        const result: unknown = invokeUnknownFunction(target, receiver, args);
-
-        return result;
-      },
-    }),
-  );
-
-  try {
-    expect(migration.consumerMigrationState(fence, 'baseline', () => undefined).status).toBe('baseline');
-  } finally {
-    decoderObserver.mockRestore();
-  }
-
-  expect(governanceDecodes).toBeGreaterThanOrEqual(rows.length);
-  expect(governanceDecodes).toBeLessThanOrEqual(rows.length * 2);
-  expect(governanceCount(database)).toBe(0);
-  expect(migration.consumerMigrationState(fence, 'restore', () => undefined).status).toBe('restored');
-  expect(
+    if (!template) throw new Error('operation fixture row is missing');
+    const basePayload = validateHostOperationReservation(parseJsonRecord(template.payload));
+    const rowNodes = Object.keys(template).length + 1;
+    const rowCount = Math.floor((MAX_CANONICAL_NODES - 1) / rowNodes) + 1;
+    const insert = database.query<never, SQLQueryBindings[]>('INSERT INTO agent_host_governance VALUES(?,?,?,?,?,?,?)');
+    const { kind, revision, store_id } = template;
     database
-      .query<GovernanceSqlRow, [string]>('SELECT * FROM agent_host_governance WHERE workspace_id=? ORDER BY rowid')
-      .all(workspace),
-  ).toEqual(rows);
-  await migration.releaseMaintenanceFence(fence);
+      .transaction(() => {
+        for (let index = 1; index < rowCount; index++) {
+          const key = createHash('sha256')
+            .update('archive-operation-' + index)
+            .digest('hex');
 
-  if (performance.now() < deadline) preserveHostFixtureRoot = false;
-});
+          const payload = { ...basePayload, operation_key: key };
+
+          const digest = canonicalJsonDigest({
+            workspace_id: workspace,
+            store_id,
+            kind,
+            record_key: key,
+            revision,
+            payload,
+          });
+
+          insert.run(workspace, store_id, kind, key, revision, canonicalJson(payload), digest);
+        }
+      })
+      .immediate();
+
+    const rows = database
+      .query<GovernanceSqlRow, [string]>('SELECT * FROM agent_host_governance WHERE workspace_id=? ORDER BY rowid')
+      .all(workspace);
+
+    expect(rows).toHaveLength(rowCount);
+    expect(() => canonicalJsonDigest(rows.slice(0, -1))).not.toThrow();
+    expect(() => canonicalJsonDigest(rows)).toThrow(/node budget/);
+
+    const migration = maintenanceStore(),
+      fence = migration.acquireMaintenanceFence(maintenanceBinding());
+
+    let governanceDecodes = 0;
+    const originalDecodeRow = persistedRows.decodeWorkspaceSqlRow;
+
+    const decoderObserver = spyOn(persistedRows, 'decodeWorkspaceSqlRow').mockImplementation(
+      new Proxy(originalDecodeRow, {
+        // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Proxy apply trap forwards the receiver and validated args to the original decoder.
+        apply(target, receiver: unknown, args: unknown[]) {
+          if (args[0] === 'agent_host_governance' && args[2] === workspace && args[3] === database) governanceDecodes++;
+          const result: unknown = invokeUnknownFunction(target, receiver, args);
+
+          return result;
+        },
+      }),
+    );
+
+    try {
+      expect(migration.consumerMigrationState(fence, 'baseline', () => undefined).status).toBe('baseline');
+    } finally {
+      decoderObserver.mockRestore();
+    }
+
+    expect(governanceDecodes).toBeGreaterThanOrEqual(rows.length);
+    expect(governanceDecodes).toBeLessThanOrEqual(rows.length * 2);
+    expect(governanceCount(database)).toBe(0);
+    expect(migration.consumerMigrationState(fence, 'restore', () => undefined).status).toBe('restored');
+    expect(
+      database
+        .query<GovernanceSqlRow, [string]>('SELECT * FROM agent_host_governance WHERE workspace_id=? ORDER BY rowid')
+        .all(workspace),
+    ).toEqual(rows);
+    await migration.releaseMaintenanceFence(fence);
+
+    if (performance.now() < deadline) preserveHostFixtureRoot = false;
+  },
+  failedFinalHostCaseTimeoutMs,
+);
 
 test('consumer migration restore refuses a prepared admission even when no WorkState was created', async () => {
   preserveHostFixtureRoot = 'case failed or timed out';
