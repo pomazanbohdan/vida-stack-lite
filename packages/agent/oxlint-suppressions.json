@@ -1070,14 +1070,9 @@
       "count": 1
     }
   },
-  "tests/bun/host-state-expired-issued-source-report-recovery.test.ts": {
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 5
-    }
-  },
-  "tests/bun/host-state.test.ts": {
+  "tests/bun/host-state-database-inode-projection.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 7
+      "count": 4
     },
     "anti-slop/no-unknown-parameters": {
       "count": 3
@@ -1086,7 +1081,20 @@
       "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
+      "count": 3
+    }
+  },
+  "tests/bun/host-state-expired-issued-source-report-recovery.test.ts": {
+    "anti-slop/no-unsafe-dictionary-type": {
       "count": 5
+    }
+  },
+  "tests/bun/host-state.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 3
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 2
     }
   },
   "tests/bun/ordinary-terminal-code-adoption.test.ts": {
