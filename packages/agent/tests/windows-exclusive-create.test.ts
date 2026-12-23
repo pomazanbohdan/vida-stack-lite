@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import {
   existsSync,
   linkSync,
@@ -21,6 +22,7 @@ import {
   type ExclusiveRepositoryCreation,
   type SafeRepositoryAccess,
 } from '../src/config/safe-repository-access.js';
+import { isFunctionValue, isObjectValue } from '../src/contracts/predicate-primitives.js';
 
 type Fixture = {
   readonly root: string;
@@ -76,6 +78,28 @@ windowsOnlyTest('Windows no-replace move verifies the opened source and destinat
   expect(await access.moveNoReplaceAsync('move/source.bin', 'move/target.bin', expectedHash, 'identity move')).toBe(
     'already_moved',
   );
+});
+
+test('exclusive creation and atomic replacement complete through the native descriptor closer', async () => {
+  const { root, access } = fixture();
+  const creator = await access.prepareExclusiveCreation();
+  await creator.ensureDirectory('bridge/data', 'bridge data');
+  await creator.writeExclusive('bridge/data/value.txt', 'first', 'bridge value');
+  const firstHash = createHash('sha256').update('first').digest('hex');
+
+  await access.replaceAtomicAsync('bridge/data/value.txt', firstHash, 'second', 'bridge replace');
+  expect(readFileSync(path.join(root, 'bridge/data/value.txt'), 'utf8')).toBe('second');
+
+  if (process.platform === 'win32') {
+    const request = createRequire(import.meta.url);
+    const nativeRequest = createRequire(realpathSync(request.resolve('@openclaw/fs-safe')));
+    const binding: unknown = nativeRequest(nativeRequest.resolve('@openclaw/fs-safe-win32-x64-msvc'));
+
+    if (!isObjectValue(binding)) throw new Error('fs-safe native binding is not an object');
+    const descriptor = Object.getOwnPropertyDescriptor(binding, 'closeOwnedFd');
+    expect(descriptor).toMatchObject({ configurable: false, writable: false });
+    expect(isFunctionValue(descriptor?.value)).toBe(true);
+  }
 });
 
 test('unsafe ancestors, outside targets and non-directory parents cannot receive writes', async () => {

@@ -557,6 +557,52 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
   return binding;
 }
 
+// Bun 1.5 removed the host libuv `uv_fs_close` on Windows, which fs-safe's
+// closeOwnedFd calls for native-owned descriptors. Close through Bun's own
+// descriptor table instead; fail closed if the export cannot be replaced.
+const windowsCloseBridgeMarker = Symbol.for('vida.fs-safe.windows-close-bridge');
+
+function closeFsSafeWindowsOwnedFd(fd: number): void {
+  closeSync(fd);
+}
+
+Object.defineProperty(closeFsSafeWindowsOwnedFd, windowsCloseBridgeMarker, {
+  configurable: false,
+  enumerable: false,
+  value: true,
+  writable: false,
+});
+
+function qualifyFsSafeWindowsCloseBridge(binding: WindowsNativeBinding | undefined): WindowsNativeBinding | undefined {
+  if (binding === undefined || process.platform !== 'win32' || !isStringValue(process.versions.bun)) return binding;
+
+  const descriptor = Object.getOwnPropertyDescriptor(binding, 'closeOwnedFd');
+
+  if (
+    descriptor === undefined ||
+    !('value' in descriptor) ||
+    !isFunctionValue(descriptor.value) ||
+    descriptor.get !== undefined ||
+    descriptor.set !== undefined
+  )
+    return undefined;
+
+  if (Object.getOwnPropertyDescriptor(descriptor.value, windowsCloseBridgeMarker)?.value === true) return binding;
+
+  try {
+    Object.defineProperty(binding, 'closeOwnedFd', {
+      configurable: false,
+      enumerable: descriptor.enumerable === true,
+      value: closeFsSafeWindowsOwnedFd,
+      writable: false,
+    });
+
+    return binding;
+  } catch {
+    return undefined;
+  }
+}
+
 function assertFsSafeNativeCreateEnabled(label: string): void {
   reject(
     getFsSafeNativeConfig().mode === 'off',
@@ -813,7 +859,7 @@ const directoryFlag = choose(
 const rawNonBlockingFlag = Number(fsConstants.O_NONBLOCK);
 const nonBlockingFlag = [0, rawNonBlockingFlag][Number(Number.isFinite(rawNonBlockingFlag))]!;
 const linuxNativeBinding = loadLinuxNativeBinding();
-const windowsNativeBinding = loadWindowsNativeBinding();
+const windowsNativeBinding = qualifyFsSafeWindowsCloseBridge(loadWindowsNativeBinding());
 
 type WindowsDirectoryRename = (
   sourceParentFd: number,
