@@ -20,7 +20,7 @@ const runtimeInitializationReceiptValidation = isBunRuntime
   : null;
 
 const projectPaths = isBunRuntime ? await import('../src/config/project-paths.ts') : null;
-const documentationPolicy = isBunRuntime ? await import('../src/documentation/policy.ts') : null;
+const documentationPolicy = isBunRuntime ? await import('../src/config/policy.ts') : null;
 const storageAdmission = isBunRuntime ? await import('../src/config/storage-read-admission.ts') : null;
 const productModel = isBunRuntime ? await import('../src/config/product-model.ts') : null;
 const cleanInitializationCodec = isBunRuntime ? await import('./consumer-clean-initialization-v2.ts') : null;
@@ -35,7 +35,7 @@ type InitializationReferenceAccess = Pick<SafeRepositoryAccess, 'assertDirectory
 
 type RuntimeInitializationReceipt = import('../src/config/initialization-record.ts').RuntimeInitializationReceipt;
 
-type DocumentationPolicy = ReturnType<typeof import('../src/documentation/policy.ts').validateDocumentationPolicy>;
+type DocumentationPolicy = ReturnType<typeof import('../src/config/policy.ts').validateDocumentationPolicy>;
 
 type ProjectMapping = ReturnType<typeof projectMappings>[number];
 

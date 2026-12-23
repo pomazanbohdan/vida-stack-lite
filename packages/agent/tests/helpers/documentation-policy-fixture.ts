@@ -8,7 +8,7 @@ import { HostStateStore } from '../../src/host-state.ts';
 import { snapshotDeclaredSources } from '../../src/orchestration/scoped-source-snapshot.ts';
 import { executeDocumentationClearFromWork } from '../../src/documentation/clear.ts';
 import { requireSafeRepositoryAccess } from '../../src/config/safe-repository-access.ts';
-import { validateDocumentationPolicy } from '../../src/documentation/policy.ts';
+import { validateDocumentationPolicy } from '../../src/config/policy.ts';
 
 export const policy = {
   schema: 'DocumentationPolicy/v1',

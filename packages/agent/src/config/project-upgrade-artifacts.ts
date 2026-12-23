@@ -2,7 +2,7 @@ import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { stringify } from 'yaml';
 import { canonicalJsonDigest, freezeJsonValue } from '../contracts/public-ingress.js';
-import { validateDocumentationPolicy, type DocumentationPolicy } from '../documentation/policy.js';
+import { validateDocumentationPolicy, type DocumentationPolicy } from './policy.js';
 import { migratedProjectLayoutPath, prepareVidaProjectConfiguration } from './project-layout.js';
 import {
   INITIALIZED_PROJECT_PATHS,

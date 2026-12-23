@@ -498,7 +498,7 @@ test('documentation CLEAR CLI custody requires its complete focused selection', 
 
   const sources = [
     'src/documentation/clear.ts',
-    'src/documentation/policy.ts',
+    'src/config/policy.ts',
     'src/documentation/clear-checkpoint-validator.ts',
     'bin/documentation-clear.ts',
   ];
@@ -901,7 +901,7 @@ test('documentation CLEAR observer collects only its three exact native roles', 
 
     const sources = [
       'src/documentation/clear.ts',
-      'src/documentation/policy.ts',
+      'src/config/policy.ts',
       'src/documentation/clear-checkpoint-validator.ts',
       'bin/documentation-clear.ts',
     ];
@@ -1436,7 +1436,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
         variant === 'doc'
           ? [
               'src/documentation/clear.ts',
-              'src/documentation/policy.ts',
+              'src/config/policy.ts',
               'src/documentation/clear-checkpoint-validator.ts',
               entry,
             ]
@@ -1753,7 +1753,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               : variant === 'doc'
                 ? [
                     'import "../src/documentation/clear.ts";',
-                    'import "../src/documentation/policy.ts";',
+                    'import "../src/config/policy.ts";',
                     'import "../src/documentation/clear-checkpoint-validator.ts";',
                     'import { cliMetadataResult } from "./cli-metadata.ts";',
                     'export function hit() { return 7; }',

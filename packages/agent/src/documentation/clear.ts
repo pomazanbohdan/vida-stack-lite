@@ -13,7 +13,7 @@ import {
   documentationRelativePath as relative,
   validateDocumentationPolicy,
   type DocumentationPolicy as Policy,
-} from './policy.js';
+} from '../config/policy.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
 
 type RecordValue = Record<string, unknown>;

@@ -7,7 +7,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlin
 import { tmpdir } from 'node:os';
 import * as runtime from '../src/index.ts';
 import type { DocumentationClearCheckpoint, DocumentationClearInput } from '../src/documentation/clear.ts';
-import { documentationRelativePath, validateDocumentationPolicy } from '../src/documentation/policy.ts';
+import { documentationRelativePath, validateDocumentationPolicy } from '../src/config/policy.ts';
 import { linkFixtureFile } from '../tooling/admission-gate-fixture.js';
 import { parseDocumentationPolicyFixture, readCheckpoint } from './helpers/documentation-clear-checkpoint.ts';
 import { expectAsyncReturned, expectReturned } from './helpers/expect-rejection.ts';

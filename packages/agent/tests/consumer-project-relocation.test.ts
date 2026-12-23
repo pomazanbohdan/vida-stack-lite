@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { validateRuntimeInitializationReceipt } from '../src/config/runtime-initialization-receipt-validation.ts';
-import { validateDocumentationPolicy } from '../src/documentation/policy.ts';
+import { validateDocumentationPolicy } from '../src/config/policy.ts';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

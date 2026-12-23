@@ -589,7 +589,7 @@
       "count": 1
     }
   },
-  "src/documentation/policy.ts": {
+  "src/config/policy.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }

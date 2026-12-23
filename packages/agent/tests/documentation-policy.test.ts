@@ -4,7 +4,7 @@ import {
   documentationRelativePath,
   validateDocumentationPolicy,
   type DocumentationPolicy,
-} from '../src/documentation/policy.ts';
+} from '../src/config/policy.ts';
 
 const basePolicy = (): DocumentationPolicy => ({
   schema: 'DocumentationPolicy/v1',

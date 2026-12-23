@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import documentationClearCheckpointSchema from '../../schemas/documentation-clear-checkpoint.v1.schema.json' with { type: 'json' };
 import type { DocumentationClearCheckpoint } from '../../src/documentation/clear.ts';
-import { validateDocumentationPolicy, type DocumentationPolicy } from '../../src/documentation/policy.ts';
+import { validateDocumentationPolicy, type DocumentationPolicy } from '../../src/config/policy.ts';
 
 const validateDocumentationClearCheckpointFixture = new Ajv2020({
   strict: true,

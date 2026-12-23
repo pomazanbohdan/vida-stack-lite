@@ -100,7 +100,7 @@ const PROJECT_LOADER_BUNDLE_FILES = [
   'runtime-package/src/config/workspace-database.ts',
   'runtime-package/src/config/runtime-config.ts',
   'runtime-package/src/runtime-initialization.ts',
-  'runtime-package/src/documentation/policy.ts',
+  'runtime-package/src/config/policy.ts',
   'runtime-package/src/host-state.ts',
   'runtime-package/schemas/agent-runtime-config.v1.schema.json',
   'runtime-package/schemas/documentation-policy.v1.schema.json',

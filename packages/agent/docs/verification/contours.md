@@ -960,7 +960,7 @@ WorkItem and installer profiles are documented with their own contours:
   synchronous counter observations do not prove those launches or group custody.
 
 - `bun-doc-clear`, with exactly `src/documentation/clear.ts`,
-  `src/documentation/policy.ts`, `src/documentation/clear-checkpoint-validator.ts`,
+  `src/config/policy.ts`, `src/documentation/clear-checkpoint-validator.ts`,
   `bin/documentation-clear.ts`, and the `documentation-clear`,
   `documentation-transition-proof` and `documentation-clear-boundary` tests,
   observes three native `documentation-clear` calls in its dedicated fixture.

@@ -220,7 +220,7 @@ function samePaths(actual: readonly string[] | undefined, expected: readonly str
 
 const documentationClearSources = [
   'src/documentation/clear.ts',
-  'src/documentation/policy.ts',
+  'src/config/policy.ts',
   'src/documentation/clear-checkpoint-validator.ts',
   'bin/documentation-clear.ts',
 ];
