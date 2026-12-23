@@ -253,63 +253,8 @@
     },
     {
       "rule": "module-cycle",
-      "key": "directories:src,tooling",
-      "fingerprint": "5176ad9b7d46aa5f"
-    },
-    {
-      "rule": "module-cycle",
       "key": "directories:src/config,src/documentation,src/governance,src/lifecycle,src/orchestration,src/work-items",
       "fingerprint": "c13e82131d08103a"
-    },
-    {
-      "rule": "overwide-contract",
-      "key": "src/config/project-context.ts#profileDigest(registryHash)",
-      "fingerprint": "0dee908e28a75a39"
-    },
-    {
-      "rule": "overwide-contract",
-      "key": "src/config/safe-repository-access.ts#openFile(mode)",
-      "fingerprint": "d1f3c5657897d2b2"
-    },
-    {
-      "rule": "overwide-contract",
-      "key": "src/config/safe-repository-access.ts#windowsReplaceAtomicAsync(lockRoot)",
-      "fingerprint": "286dabc0e9eeda66"
-    },
-    {
-      "rule": "overwide-contract",
-      "key": "src/governance/edictum-boundary.ts#abortGovernedWrite(reservation)",
-      "fingerprint": "601a1ebe46dd0651"
-    },
-    {
-      "rule": "overwide-contract",
-      "key": "src/governance/edictum-boundary.ts#finalizeGovernedWrite(reservation)",
-      "fingerprint": "e62dd3a746bda04f"
-    },
-    {
-      "rule": "overwide-contract",
-      "key": "src/governance/edictum-boundary.ts#reservationStorageIsTrusted(store)",
-      "fingerprint": "536048b728946c11"
-    },
-    {
-      "rule": "overwide-contract",
-      "key": "src/host-state.ts#workSnapshotHistory(checkpoints)",
-      "fingerprint": "4da1d913d922239d"
-    },
-    {
-      "rule": "overwide-contract",
-      "key": "src/orchestration/completed-source-report-recovery.ts#validateCompletedSourceReportRecoveryCurrentWorkJoin(initialReceipt)",
-      "fingerprint": "00e321b5ae006702"
-    },
-    {
-      "rule": "overwide-contract",
-      "key": "src/orchestration/corrective-authority.ts#requireAssurance(value)",
-      "fingerprint": "61369d02a28d6d9a"
-    },
-    {
-      "rule": "overwide-contract",
-      "key": "src/orchestration/local-source-authorization.ts#createLocalSourceWriteApprovalVerifier(resolvePreflightContext)",
-      "fingerprint": "e03519a6b92f1706"
     },
     {
       "rule": "overwide-contract",
@@ -322,69 +267,14 @@
       "fingerprint": "11a3d07bbac77b7d"
     },
     {
-      "rule": "overwide-contract",
-      "key": "src/orchestration/workflow-plan.ts#assignmentMatchesRisk(riskFlags)",
-      "fingerprint": "cd8d3dad8244ef33"
-    },
-    {
-      "rule": "overwide-contract",
-      "key": "src/research-decision.ts#enforceRecordCas(context)",
-      "fingerprint": "5bc806edba905b44"
-    },
-    {
-      "rule": "overwide-contract",
-      "key": "src/research-decision.ts#resolveCanonicalEvidence(context)",
-      "fingerprint": "75409862ba26aea1"
-    },
-    {
-      "rule": "overwide-contract",
-      "key": "src/research-journal-contract.ts#exactKeys(value)",
-      "fingerprint": "22488882ff2dc3d9"
-    },
-    {
-      "rule": "overwide-contract",
-      "key": "src/research-journal-contract.ts#safeSegment(value)",
-      "fingerprint": "88685ccee92157f2"
-    },
-    {
-      "rule": "pass-through",
-      "key": "src/config/run-boundary.ts#isString",
-      "fingerprint": "11916665cc78044d"
-    },
-    {
       "rule": "pass-through",
       "key": "src/config/runtime-config.ts#activeRuntimeConfigurationSource",
       "fingerprint": "a0aeca24f25e0742"
     },
     {
       "rule": "pass-through",
-      "key": "src/config/runtime-config.ts#loadRuntimeConfig",
-      "fingerprint": "62af57550d6a2d5b"
-    },
-    {
-      "rule": "pass-through",
-      "key": "src/config/safe-repository-access.ts#closeFsSafeWindowsOwnedFd",
-      "fingerprint": "f67d4599b2c0cff3"
-    },
-    {
-      "rule": "pass-through",
-      "key": "src/config/safe-repository-access.ts#closeQuietly",
-      "fingerprint": "e84185089e7af158"
-    },
-    {
-      "rule": "pass-through",
-      "key": "src/config/safe-repository-access.ts#reclaimGuardPath",
-      "fingerprint": "27d082da64bb3464"
-    },
-    {
-      "rule": "pass-through",
       "key": "src/config/storage-read-admission.ts#withExclusiveServiceOperationAdmission",
       "fingerprint": "8f9f6d7f4a37d3db"
-    },
-    {
-      "rule": "pass-through",
-      "key": "src/contracts/envelopes.ts#validateRuntimeEnvelope",
-      "fingerprint": "059ac38537c4f662"
     },
     {
       "rule": "pass-through",
@@ -418,11 +308,6 @@
     },
     {
       "rule": "pass-through",
-      "key": "src/orchestration/runtime-code-rebind-contract.ts#identityText",
-      "fingerprint": "7ac4affe3bc403f8"
-    },
-    {
-      "rule": "pass-through",
       "key": "src/orchestration/task-source-binding-operations.ts#createTaskSourceMutationPolicyRequest",
       "fingerprint": "374abbd59b86b6db"
     },
@@ -435,16 +320,6 @@
       "rule": "pass-through",
       "key": "src/runtime-timing.ts#defaultRuntimeTimingSink",
       "fingerprint": "fe5bdac5fa692784"
-    },
-    {
-      "rule": "semantic-clone",
-      "key": "src/orchestration/scoped-source-snapshot.ts#hasExactKeys",
-      "fingerprint": "eb480c9a6c040270"
-    },
-    {
-      "rule": "speculative-generic",
-      "key": "src/host-state.ts#recordId<R>",
-      "fingerprint": "4cc33222fb9efaf3"
     },
     {
       "rule": "type-clone",
@@ -480,11 +355,6 @@
       "rule": "unread-data-field",
       "key": "src/orchestration/source-preflight-operations.ts#ConfiguredSourcePrewriter.developerStageId",
       "fingerprint": "7c4afee4330ea81f"
-    },
-    {
-      "rule": "unread-data-field",
-      "key": "src/research-decision.ts#ActivationUseResult.recorded",
-      "fingerprint": "310f03fecc6d10b7"
     },
     {
       "rule": "unsupplied-option",
