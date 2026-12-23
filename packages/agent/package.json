@@ -586,7 +586,7 @@
     "@babel/types": "8.1.5",
     "@stryker-mutator/api": "10.1.1",
     "@stryker-mutator/core": "10.1.1",
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.5.0",
     "@types/node": "26.6.11",
     "fast-check": "4.11.0",
     "fast-xml-parser": "5.12.1",
@@ -600,9 +600,9 @@
     "typescript": "7.0.2"
   },
   "engines": {
-    "bun": "1.4.5",
+    "bun": "1.5.0",
     "node": "26.11.1",
     "npm": "12.x"
   },
-  "packageManager": "bun@1.4.5"
+  "packageManager": "bun@1.5.0"
 }
