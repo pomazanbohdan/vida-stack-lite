@@ -102,7 +102,7 @@ function requireSize(file: string, text: string, previous: string) {
   return result;
 }
 
-/** New disabled cases are refused statically, so declared ones predate this task or are unchanged. */
+/** New disabled registrations are refused statically; edits to an existing disabled registration keep its identity. */
 function declaresDisabledCases(cwd: string, file: string) {
   return inspectSuite(file, readFileSync(path.join(cwd, file), 'utf8')).disabled.size > 0;
 }
@@ -152,7 +152,7 @@ function inspectSuite(file: string, text: string) {
   const sites = new Map(testRegistrationSites(text, file).map((site) => [site.start, site]));
   const registrations: Registration[] = [];
   const bodies = new Map<string, number>();
-  const disabled = new Set<string>();
+  const disabled = new Map<string, number>();
   let empty = 0;
   traverse(ast, (node, parents) => {
     if (node.type !== 'CallExpression' || node.start == null) return;
@@ -172,21 +172,24 @@ function inspectSuite(file: string, text: string) {
 
     const title = node.arguments[0];
 
+    const identity = fingerprint([
+      ...scopes.filter((scope) => scope?.type === 'StringLiteral' || scope?.type === 'TemplateLiteral'),
+      ...expansion,
+      callee.type === 'Identifier' ? undefined : callee,
+      ...registrationFactories(callee, ancestors),
+      registrationInput(title, ancestors),
+    ]);
+
     registrations.push({
       line: site.line,
       column: site.column,
       title: text.slice(site.title_start, site.title_end),
-      identity: fingerprint([
-        ...scopes.filter((scope) => scope?.type === 'StringLiteral' || scope?.type === 'TemplateLiteral'),
-        ...expansion,
-        callee.type === 'Identifier' ? undefined : callee,
-        ...registrationFactories(callee, ancestors),
-        registrationInput(title, ancestors),
-      ]),
+      identity,
       fingerprint: fingerprint(node),
     });
 
-    if (disabledCall(node) || parents.some((parent) => disabledCall(parent.node))) disabled.add(fingerprint(node));
+    if (disabledCall(node) || parents.some((parent) => disabledCall(parent.node)))
+      disabled.set(identity, (disabled.get(identity) ?? 0) + 1);
     const callback = node.arguments[1];
 
     if (callback && (callback.type === 'ArrowFunctionExpression' || callback.type === 'FunctionExpression')) {
@@ -404,7 +407,8 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
 
     if (current.empty > prior.empty) throw new Error('New empty test: ' + file);
 
-    if ([...current.disabled].some((key) => !prior.disabled.has(key))) throw new Error('New disabled tests: ' + file);
+    if ([...current.disabled].some(([identity, count]) => count > (prior.disabled.get(identity) ?? 0)))
+      throw new Error('New disabled tests: ' + file);
 
     for (const [body, count] of current.bodies) {
       if (count > Math.max(1, prior.bodies.get(body) ?? 0)) throw new Error('New duplicate test body: ' + file);

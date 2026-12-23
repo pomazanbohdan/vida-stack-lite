@@ -169,6 +169,22 @@ test('file and scenario budgets apply even to test-only commits', () => {
   expect(() => edit(long.replace('toBe(1)', 'toBe(2)') + '\n// more')).toThrow(/lines/u);
 });
 
+test('body edits to an existing disabled suite keep its disabled registration identity', () => {
+  const disabledHeader = "import {describe,expect,test} from 'bun:test';import {value} from '../src/value.js';";
+  const before = disabledHeader + "describe.skipIf(flag)('group',()=>{test('existing',()=>expect(value).toBe(1));});";
+  const edited = before.replace('toBe(1)', 'toBe(2)');
+  const withNewDisabled = before + "\ntest.skipIf(flag)('new',()=>expect(value).toBe(1));";
+
+  const active =
+    "import {expect,test} from 'bun:test';import {value} from '../src/value.js';test('active',()=>expect(value).toBe(1));";
+
+  expect(stagedTaskProof(reduceSuite(before, edited))).toBeUndefined();
+  expect(() => stagedTaskProof(reduceSuite(before, withNewDisabled))).toThrow(/New disabled tests/u);
+  expect(() =>
+    stagedTaskProof(reduceSuite(active, active.replace("test('active'", "test.skipIf(flag)('active'"))),
+  ).toThrow(/disabled/u);
+});
+
 test('type-only tasks retain gate controls once without requesting mutation', () => {
   const plan = stagedTaskProof(snapshot({ [source]: 'export type Value=1;' }, [source]), true);
 
