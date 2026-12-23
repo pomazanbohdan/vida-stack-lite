@@ -274,6 +274,7 @@
     "src/orchestration/**",
     "src/work-items/**",
     "src/host-state.ts",
+    "src/host-state-types.ts",
     "src/research-decision.ts",
     "src/research-journal-contract.ts",
     "src/research-source-catalog.ts",
