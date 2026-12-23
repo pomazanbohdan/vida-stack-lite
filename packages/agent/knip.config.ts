@@ -28,6 +28,8 @@ const config = {
     },
     'packages/agent': {
       oxlint: { config: ['oxlint.config.json', 'oxlint.anti-slop.config.json'] },
+      // tsuka backs the anti-slop evaluation lane; its tooling consumer lands separately.
+      ignoreDependencies: ['@pfaulabs/tsuka'],
       entry: [
         // README reproduction commands and their audit child.
         'docs/research/bun-1.4.4-api/generate-catalog.ts',

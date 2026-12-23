@@ -584,6 +584,7 @@
     "@aranlucas/oxlint-plugin-anti-slop": "0.1.2",
     "@babel/core": "8.1.5",
     "@babel/types": "8.1.5",
+    "@pfaulabs/tsuka": "0.5.1",
     "@stryker-mutator/api": "10.1.1",
     "@stryker-mutator/core": "10.1.1",
     "@types/bun": "1.5.0",
