@@ -198,6 +198,7 @@ export const hostStateContour = {
   name: 'bun-host-state',
   sources: [
     'src/host-state.ts',
+    'src/host-state-types.ts',
     'src/trusted-host.ts',
     'src/research-journal-contract.ts',
     'src/contracts/work-state-schema.ts',
@@ -707,7 +708,13 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
     {
       name: 'bun-runtime-config-rebind',
       environment: 'bun',
-      sources: ['bin/runtime-config-rebind.ts', 'src/config/runtime-config-rebind-boundary.ts'],
+      // The rebind fence binding is the operation's shared mapping; this
+      // contour's tests execute the rebind path that derives it.
+      sources: [
+        'bin/runtime-config-rebind.ts',
+        'src/config/runtime-config-rebind-boundary.ts',
+        'src/orchestration/rebind-fence-binding.ts',
+      ],
       tests: [
         'tests/runtime-config-rebind.test.ts',
         'tests/runtime-config-rebind-delivery.test.ts',

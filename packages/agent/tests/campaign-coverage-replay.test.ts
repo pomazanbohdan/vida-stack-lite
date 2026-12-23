@@ -167,3 +167,80 @@ test('campaign replay checks the measured function against source even after the
     fixture.remove();
   }
 });
+
+test('contract and fuzz scenarios are selected by their source owners', () => {
+  const active = mutationPartitions();
+  const config = active.find((row) => row.name === 'main-config');
+  const publicIngress = active.find((row) => row.name === 'main-public-ingress');
+  const envelopes = active.find((row) => row.name === 'main-envelopes');
+  const cedar = active.find((row) => row.name === 'main-cedar');
+  const governance = active.find((row) => row.name === 'bun-governance-and-public-contracts');
+  const hostState = active.find((row) => row.name === 'bun-host-state');
+  expect(config?.tests).toContain('tests/fuzz-config.test.ts');
+  expect(publicIngress).toMatchObject({
+    sources: ['src/contracts/public-ingress.ts'],
+    tests: [
+      'tests/public-ingress-boundary.test.ts',
+      'tests/fuzz-public-ingress.test.ts',
+      'tests/public-ingress-error-fallback.test.ts',
+    ],
+  });
+  expect(envelopes).toMatchObject({
+    sources: ['src/contracts/envelopes.ts'],
+    tests: ['tests/envelopes-boundary.test.ts', 'tests/fuzz-envelopes.test.ts', 'tests/zombies.test.ts'],
+  });
+  expect(cedar?.tests).toContain('tests/fuzz-authorization.test.ts');
+  expect(governance?.tests).toContain('tests/fuzz-public-ingress.test.ts');
+  expect(governance?.tests).toContain('tests/fuzz-envelopes.test.ts');
+  expect(hostState).toMatchObject({
+    sources: [
+      'src/host-state.ts',
+      'src/host-state-types.ts',
+      'src/trusted-host.ts',
+      'src/research-journal-contract.ts',
+      'src/contracts/work-state-schema.ts',
+      'src/config/governance-payload-boundary.ts',
+      'src/config/intake-payload-boundary.ts',
+      'src/config/receipt-payload-boundary.ts',
+      'src/config/repair-payload-boundary.ts',
+      'src/config/task-source-payload-boundary.ts',
+      'src/orchestration/host-state-error.ts',
+      'src/orchestration/maintenance-fence.ts',
+    ],
+    tests: [
+      'tests/automatic-work-absorption.test.ts',
+      'tests/bun/host-state-completed-source-report-recovery-frontier.test.ts',
+      'tests/bun/host-state-completed-source-report-recovery.test.ts',
+      'tests/bun/host-state-current-v1.test.ts',
+      'tests/bun/host-state-expired-issued-source-report-recovery.test.ts',
+      'tests/bun/host-state-session-producer.test.ts',
+      'tests/bun/host-state.test.ts',
+      'tests/bun/task-source-writer-report.test.ts',
+      'tests/bun/terminal-assurance-atomic.test.ts',
+      'tests/bun/terminal-assurance-authorized.test.ts',
+      'tests/bun/terminal-assurance-evidence.test.ts',
+      'tests/stopped-source-capture.test.ts',
+    ],
+  });
+  expect(active.flatMap((row) => row.tests ?? [])).not.toContain('tests/fuzz.test.ts');
+  expect(active.some((row) => row.name === 'main-contracts')).toBe(false);
+  expect(mutationPartitions({ includeRetired: true }).find((row) => row.name === 'main-contracts')).toMatchObject({
+    environment: 'retired',
+    sources: ['src/contracts/public-ingress.ts', 'src/contracts/envelopes.ts'],
+    tests: [
+      'tests/public-ingress-boundary.test.ts',
+      'tests/envelopes-boundary.test.ts',
+      'tests/fuzz.test.ts',
+      'tests/zombies.test.ts',
+    ],
+  });
+  const owners = active.flatMap((row) => (row.sources ?? []).map((source) => [source, row.name] as const));
+  expect(
+    owners
+      .filter(([source]) => ['src/contracts/public-ingress.ts', 'src/contracts/envelopes.ts'].includes(source))
+      .sort(([left], [right]) => left.localeCompare(right)),
+  ).toEqual([
+    ['src/contracts/envelopes.ts', 'main-envelopes'],
+    ['src/contracts/public-ingress.ts', 'main-public-ingress'],
+  ]);
+});
