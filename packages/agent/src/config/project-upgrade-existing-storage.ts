@@ -305,7 +305,6 @@ function assertNoSchemaCollision(host: readonly SchemaObject[], mastra: readonly
 
 interface ExistingMergeInventory {
   readonly hostSchema: SchemaObject[];
-  readonly mastraSchema: SchemaObject[];
   readonly pinned: SchemaObject[];
   readonly hostTables: string[];
   readonly mastraTables: string[];
@@ -341,7 +340,6 @@ async function inspectExistingMergeInputs(host: Database, mastra: Database): Pro
 
   return {
     hostSchema,
-    mastraSchema,
     pinned,
     hostTables,
     mastraTables,
