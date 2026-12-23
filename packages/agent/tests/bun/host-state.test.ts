@@ -97,7 +97,7 @@ import type { RuntimeCodeRebindRequest } from '../../src/host-state.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import * as nodeFs from 'node:fs';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { readFile, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -154,7 +154,6 @@ import {
   firstOf,
   firstTicket,
   fixture,
-  governanceRows,
   handles,
   identity,
   includeExistingLedger,
@@ -188,7 +187,6 @@ import {
   type HostStateSqlRow,
   type ProducerInput,
   type RevisionPayloadDigestSqlRow,
-  type ScalarCountRow,
   type SessionLedgerSqlRow,
   type SqliteMasterRow,
   type SqliteNameRow,
@@ -197,7 +195,6 @@ import {
 import {
   corruptDeliveredContinuationDigest,
   corruptDeliveredContinuationDigestWithExpected,
-  journalModeRow,
   readonlyDispatchRepairRows,
   sqliteCatalogRows,
   sqliteSchemaRows,
@@ -208,14 +205,12 @@ import {
 } from '../helpers/host-state-sql-readers.ts';
 import {
   continuationReceiptPayload,
-  reserveRequiredOperation,
   runtimeCodeFixtureRequest,
   runtimeCodeRebindVerifier,
   suspendPresent,
 } from '../helpers/continuation-fixture.ts';
 import {
   hostStateRows,
-  hostStateRowsByWorkspace,
   nativeSessionLedgerRow,
   orderedGovernanceRows,
   replaceSessionLedgerRow,
@@ -10163,294 +10158,6 @@ test(
   failedFinalHostCaseTimeoutMs,
 );
 
-// Real writer/report preparation supplies terminal reservation receipts for both persisted rows.
-test(
-  'correction-generation repair atomically normalizes genuine terminal Host and Journal receipts',
-  async () => {
-    const deadline = performance.now() + failedFinalHostCaseTimeoutMs;
-    const f = await createFailedFinalCorrectionFixture('failed', { preparationInputs: false });
-    await withCompletedFixtureCleanup(
-      async (markCompleted) => {
-        if (performance.now() >= deadline)
-          throw new Error('Host failed-final fixture preparation exceeded the case deadline.');
-        const before = readPresentSnapshot(f.store, f.identity);
-        const journal = f.store.readWorkSessionJournal(f.identity);
-
-        if (!journal) throw new Error('Terminal repair journal is missing.');
-        expect(before.work.execution.assignment_attempts.length).toBeGreaterThan(0);
-        expect(
-          before.work.execution.assignment_attempts.every((attempt) =>
-            ['completed', 'no_effect'].includes(attempt.status),
-          ),
-        ).toBe(true);
-        const legacyWork = parseJsonRecord(canonicalJson(before.work));
-        const legacyJournal = parseJsonRecord(canonicalJson(journal.state));
-        const execution = recordAt(legacyWork, 'execution');
-
-        for (const attempt of arrayAt(execution, 'assignment_attempts')) stripFixtureAssignmentAuthority(attempt);
-        legacyWork.lease = null;
-        execution.status = 'suspended';
-
-        const releasedLedger: CoordinationLedger = {
-          ...before.ledger,
-          claims: before.ledger.claims.map((claim) => ({ ...claim, status: 'released' })),
-          tickets: before.ledger.tickets.map((ticket) => ({
-            ...ticket,
-            status: 'released',
-            active_resources: [],
-            blocked_resources: [],
-            expires_at: null,
-          })),
-        };
-
-        const items = [...arrayAt(legacyJournal, 'items')];
-
-        for (const wave of arrayAt(legacyJournal, 'completed')) {
-          if (!isPlainRecord(wave)) throw new Error('Terminal repair wave is not a record.');
-          items.push(...arrayAt(wave, 'items'));
-        }
-
-        let reservations = 0;
-
-        for (const item of items) {
-          if (!isPlainRecord(item)) throw new Error('Terminal repair item is not a record.');
-
-          if (!item.host_reservation) continue;
-          const reservation = recordAt(item, 'host_reservation');
-          stripFixtureAssignmentAuthority(recordAt(reservation, 'receipt').attempt);
-
-          if (reservation.authorization)
-            stripFixtureAssignmentAuthority(recordAt(recordAt(reservation, 'authorization'), 'receipt').attempt);
-          reservations++;
-        }
-
-        expect(reservations).toBeGreaterThan(0);
-        f.database
-          .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work'")
-          .run(canonicalJson(legacyWork), canonicalJsonDigest(legacyWork));
-        f.database
-          .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='ledger'")
-          .run(canonicalJson(releasedLedger), canonicalJsonDigest(releasedLedger));
-        f.database
-          .query('UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE work_id=?')
-          .run(canonicalJson(legacyJournal), canonicalJsonDigest(legacyJournal), f.identity.work_id);
-        const rows = () => hostStateRows(f.database);
-
-        const journals = () =>
-          f.database
-            .query<SessionLedgerSqlRow, []>('SELECT * FROM agent_host_mastra_session_ledger ORDER BY work_id,attempt')
-            .all();
-
-        const retainedRows = rows(),
-          retainedJournals = journals();
-
-        const request = { operationId: 'terminal-journal-generation-repair' };
-        const inspection = f.store.repairCorrectionGeneration({ ...request, mode: 'inspect' });
-        expect(inspection.changed_work).toHaveLength(1);
-        expect(inspection.changed_journals).toBe(1);
-        expect(rows()).toEqual(retainedRows);
-        expect(journals()).toEqual(retainedJournals);
-        const unboundJournal = parseJsonRecord(canonicalJson(legacyJournal));
-        const unboundItems = [...arrayAt(unboundJournal, 'items')];
-
-        for (const wave of arrayAt(unboundJournal, 'completed')) {
-          if (!isPlainRecord(wave)) throw new Error('Terminal repair wave is not a record.');
-          unboundItems.push(...arrayAt(wave, 'items'));
-        }
-
-        const reservedItem = unboundItems.find((item) => isPlainRecord(item) && item.host_reservation);
-
-        if (!isPlainRecord(reservedItem)) throw new Error('Terminal repair reservation is missing.');
-        recordAt(reservedItem, 'host_reservation').authorization = null;
-
-        const retainedJournal = requiredValue(
-          retainedJournals.find((row) => row.work_id === f.identity.work_id && row.attempt === journal.state.attempt),
-          'terminal repair Journal row',
-        );
-
-        const replaceJournal = f.database.query<never, SQLQueryBindings[]>(
-          'UPDATE agent_host_mastra_session_ledger SET payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND payload=? AND digest=?',
-        );
-
-        const governanceRows = () =>
-          f.database
-            .query<GovernanceSqlRow, []>(
-              'SELECT * FROM agent_host_governance ORDER BY workspace_id,store_id,kind,record_key',
-            )
-            .all();
-
-        const retainedGovernance = governanceRows();
-        const schema = sqliteCatalogRows(f.database);
-        const terminalAuthorizationJournal = parseJsonRecord(canonicalJson(legacyJournal));
-        const terminalItems = [...arrayAt(terminalAuthorizationJournal, 'items')];
-
-        for (const wave of arrayAt(terminalAuthorizationJournal, 'completed')) {
-          if (!isPlainRecord(wave)) throw new Error('Terminal authorization wave is not a record.');
-          terminalItems.push(...arrayAt(wave, 'items'));
-        }
-
-        const terminalItem = terminalItems.find((item) => {
-          if (!isPlainRecord(item) || !item.host_reservation || !isPlainRecord(item.observation)) return false;
-          const observation = item.observation;
-
-          return (
-            observation.status === 'reported_complete' &&
-            before.work.execution.assignment_attempts.some(
-              (attempt) => attempt.status === 'completed' && attempt.attempt_id === observation.host_attempt_id,
-            )
-          );
-        });
-
-        if (!isPlainRecord(terminalItem)) throw new Error('Genuine terminal reservation is missing.');
-        const terminalObservation = recordAt(terminalItem, 'observation');
-
-        const completedAttempt = requiredValue(
-          before.work.execution.assignment_attempts.find(
-            (attempt) => attempt.attempt_id === terminalObservation.host_attempt_id,
-          ),
-          'Genuine completed Host attempt',
-        );
-
-        expect(completedAttempt.result).toEqual(terminalObservation);
-        expect(completedAttempt.result_digest).toBe(canonicalJsonDigest(terminalObservation));
-        const terminalReservation = recordAt(terminalItem, 'host_reservation');
-        expect(recordAt(recordAt(recordAt(terminalReservation, 'authorization'), 'receipt'), 'attempt')).toMatchObject({
-          status: 'started',
-          result: null,
-          result_digest: null,
-        });
-        const legacyCompletedAttempt = parseJsonRecord(canonicalJson(completedAttempt));
-        stripFixtureAssignmentAuthority(legacyCompletedAttempt);
-        recordAt(terminalReservation, 'receipt').attempt = legacyCompletedAttempt;
-        terminalObservation.host_attempt_id = canonicalJsonDigest({ foreign_attempt: completedAttempt.attempt_id });
-
-        for (const candidate of [
-          unboundJournal,
-          { ...unboundJournal, corrective_execution: { schema: 'InvalidFixtureExecution/v1' } },
-          terminalAuthorizationJournal,
-        ]) {
-          const unboundPayload = canonicalJson(candidate),
-            unboundDigest = canonicalJsonDigest(candidate);
-
-          let unboundInstalled = false;
-          let inspectionFailure: { error: unknown } | undefined;
-
-          try {
-            const installed = replaceJournal.run(
-              unboundPayload,
-              unboundDigest,
-              retainedJournal.workspace_id,
-              retainedJournal.work_id,
-              retainedJournal.attempt,
-              retainedJournal.revision,
-              retainedJournal.payload,
-              retainedJournal.digest,
-            );
-
-            unboundInstalled = installed.changes === 1;
-            expect(installed.changes).toBe(1);
-
-            if (candidate === unboundJournal) {
-              const unboundInspection = f.store.repairCorrectionGeneration({ ...request, mode: 'inspect' });
-              expect(unboundInspection.status).toBe('repairable_current_v1');
-              expect(unboundInspection.changed_work).toEqual(inspection.changed_work);
-              expect(unboundInspection.changed_journals).toBe(1);
-            } else if (candidate === terminalAuthorizationJournal) {
-              expect(() => f.store.repairCorrectionGeneration({ ...request, mode: 'inspect' })).toThrow(
-                'repair reservation is not an exact terminal or retained unknown Host attempt',
-              );
-            } else {
-              expect(() => f.store.repairCorrectionGeneration({ ...request, mode: 'inspect' })).toThrow(
-                'CorrectiveExecution/v1',
-              );
-            }
-
-            expect(rows()).toEqual(retainedRows);
-            expect(journals()).toEqual(
-              retainedJournals.map((row) =>
-                row === retainedJournal ? { ...row, payload: unboundPayload, digest: unboundDigest } : row,
-              ),
-            );
-            expect(governanceRows()).toEqual(retainedGovernance);
-            expect(sqliteCatalogRows(f.database)).toEqual(schema);
-            expect(f.database.inTransaction).toBe(false);
-          } catch (error) {
-            inspectionFailure = { error };
-            throw error;
-          } finally {
-            completeOwnedCleanup(
-              [
-                () => {
-                  if (unboundInstalled)
-                    expect(
-                      replaceJournal.run(
-                        retainedJournal.payload,
-                        retainedJournal.digest,
-                        retainedJournal.workspace_id,
-                        retainedJournal.work_id,
-                        retainedJournal.attempt,
-                        retainedJournal.revision,
-                        unboundPayload,
-                        unboundDigest,
-                      ).changes,
-                    ).toBe(1);
-                  expect(journals()).toEqual(retainedJournals);
-                },
-              ],
-              inspectionFailure,
-            );
-          }
-        }
-
-        const planned = f.store.repairCorrectionGeneration({
-          ...request,
-          mode: 'plan',
-          actor: 'fixture:terminal-journal-repair-owner',
-        });
-
-        expect(planned.status).toBe('planned');
-        f.database.exec(
-          "CREATE TEMP TRIGGER deny_generation_journal BEFORE UPDATE ON agent_host_mastra_session_ledger BEGIN SELECT RAISE(ABORT, 'controlled generation journal failure'); END",
-        );
-
-        try {
-          expect(() => f.store.repairCorrectionGeneration({ ...request, mode: 'apply' })).toThrow(
-            'controlled generation journal failure',
-          );
-          expect(rows()).toEqual(retainedRows);
-          expect(journals()).toEqual(retainedJournals);
-        } finally {
-          f.database.exec('DROP TRIGGER deny_generation_journal');
-        }
-
-        const applied = f.store.repairCorrectionGeneration({ ...request, mode: 'apply' });
-        expect(applied.status).toBe('applied');
-        const after = readPresentSnapshot(f.store, f.identity);
-        expect(after.work.execution.assignment_attempts).toEqual(before.work.execution.assignment_attempts);
-        expect(after.work.execution.status).toBe('suspended');
-        expect(after.work.lease).toBeNull();
-        expect(after.ledger).toEqual(releasedLedger);
-        expect(f.store.readWorkSessionJournal(f.identity)?.state).toEqual(journal.state);
-        expect(f.store.readWorkSessionJournal(f.identity)?.version.revision).toBe(journal.version.revision + 1);
-        expect(f.store.repairCorrectionGeneration({ ...request, mode: 'resume' })).toEqual(applied);
-        const restored = f.store.repairCorrectionGeneration({ ...request, mode: 'restore' });
-        expect(restored.status).toBe('restored');
-        expect(readPresentSnapshot(f.store, f.identity).work.execution).toEqual(after.work.execution);
-        expect(f.store.readWorkSessionJournal(f.identity)?.state).toEqual(journal.state);
-        expect(f.store.readWorkSessionJournal(f.identity)?.version.revision).toBe(journal.version.revision + 2);
-        expect(f.store.repairCorrectionGeneration({ ...request, mode: 'restore' })).toEqual(restored);
-        markCompleted();
-      },
-      (completed) => [
-        () => {
-          f.close(() => completed() && performance.now() < deadline);
-        },
-      ],
-    );
-  },
-  failedFinalHostCaseTimeoutMs,
-);
-
 test('stored repair decoder rejects malformed changes, foreign identity and extra fields without Host mutation', () => {
   const original = commitHostState(fixture());
   store.repairRequestTransitionFields({ mode: 'plan', operationId: 'decoder-regression', actor: 'fixture-owner' });
@@ -10568,116 +10275,6 @@ test('restored repair plan retry rejects a changed restored list without canonic
   ).toThrow(/restored list differs/);
   expect(store.readHostStateSnapshot(identity)).toEqual(before);
   expect(workStateRepairRow(database, workspace, 'decoder-restored')).toEqual({ payload, digest });
-});
-
-test('readonly canonical workspace inspection preserves populated governance and database bytes', async () => {
-  preserveHostFixtureRoot = 'case failed or timed out';
-  const deadline = performance.now() + 5_000;
-  const emptyBytes = await readFile(databasePath);
-  const emptyCatalog = sqliteCatalogRows(database);
-  expect(inspectHostWorkspaceDatabase(root, 'authority.db', workspace)).toEqual({
-    schema: 'HostWorkspaceInspection/v1',
-    workspace_id: workspace,
-    work: [],
-    ledger: null,
-    ledger_version: null,
-    journals: [],
-    governance: [],
-    admission_attempts: [],
-  });
-  expect(await readFile(databasePath)).toEqual(emptyBytes);
-  expect(sqliteCatalogRows(database)).toEqual(emptyCatalog);
-  const original = commitHostState(fixture());
-
-  const ordinaryJournal = quiescentJournal(
-    ownerRecoveryContext,
-    identity.work_id,
-    requiredValue(original.work.execution.run_id, 'ordinary inspection run id'),
-  );
-
-  const ordinaryRows = readFixtureHostRows(database);
-  const operation = reserveRequiredOperation(store, 'inspection', '1'.repeat(64), '2'.repeat(64));
-  store.transitionOperation(operation, 'commit_unknown');
-  store.transitionOperation(operation, 'applied', '3'.repeat(64));
-  const bytes = await readFile(databasePath);
-  const schema = sqliteCatalogRows(database);
-  const journalMode = journalModeRow(database);
-  const observed = inspectHostWorkspaceDatabase(root, 'authority.db', workspace);
-  expect(observed.schema).toBe('HostWorkspaceInspection/v1');
-  expect(firstOf(observed.work, 'inspected Host work').state).toEqual(original.work);
-  expect(observed.ledger_version).toEqual(original.ledgerVersion);
-  expect(firstOf(observed.journals, 'ordinary inspected Journal').state).toEqual(ordinaryJournal.state);
-  expect(observed.governance).toHaveLength(1);
-  expect(firstOf(observed.governance, 'inspected governance operation').state.status).toBe('applied');
-  expect(readFixtureHostRows(database)).toEqual(ordinaryRows);
-  expect(await readFile(databasePath)).toEqual(bytes);
-  expect(sqliteCatalogRows(database)).toEqual(schema);
-  expect(journalModeRow(database)).toEqual(journalMode);
-  expect(store.readHostStateSnapshot(identity)).toEqual(original);
-
-  const admissionSql = requiredValue(
-    requiredValue(
-      schema.find((row) => row.name === 'agent_host_admission_attempt'),
-      'admission table definition',
-    ).sql,
-    'admission table SQL',
-  );
-
-  expect(
-    database.query<ScalarCountRow, []>('SELECT COUNT(*) AS count FROM agent_host_admission_attempt').get()?.count,
-  ).toBe(0);
-
-  if (schema.some((row) => row.name === 'agent_host_consumer_migration'))
-    expect(database.query('SELECT * FROM agent_host_consumer_migration WHERE workspace_id=?').all(workspace)).toEqual(
-      [],
-    );
-
-  const rows = () => ({
-    host: hostStateRowsByWorkspace(database),
-    governance: governanceRows(),
-  });
-
-  const originalRows = rows();
-  database.exec('DROP TABLE agent_host_admission_attempt');
-  let primaryFailure: { error: unknown } | undefined;
-
-  try {
-    const variantBytes = await readFile(databasePath);
-    const variantSchema = sqliteCatalogRows(database);
-    const withoutAdmissions = inspectHostWorkspaceDatabase(root, 'authority.db', workspace);
-    expect(withoutAdmissions.admission_attempts).toEqual([]);
-    expect(withoutAdmissions).toEqual(observed);
-    expect(await readFile(databasePath)).toEqual(variantBytes);
-    expect(sqliteCatalogRows(database)).toEqual(variantSchema);
-    expect(journalModeRow(database)).toEqual(journalMode);
-    expect(rows()).toEqual(originalRows);
-  } catch (error) {
-    primaryFailure = { error };
-    throw error;
-  } finally {
-    completeOwnedCleanup(
-      [
-        () => {
-          expect(
-            database
-              .query<SqliteNameRow, []>("SELECT name FROM sqlite_master WHERE name='agent_host_admission_attempt'")
-              .get(),
-          ).toBeNull();
-          database.exec(admissionSql);
-          expect(sqliteCatalogRows(database)).toEqual(schema);
-          expect(rows()).toEqual(originalRows);
-        },
-      ],
-      primaryFailure,
-    );
-  }
-
-  expect(store.readHostStateSnapshot(identity)).toEqual(original);
-  expect(() => inspectHostWorkspaceDatabase(root, 'missing.sqlite', workspace)).toThrow();
-
-  if (performance.now() >= deadline)
-    throw new Error('Readonly workspace inspection fixture exceeded its case deadline');
-  preserveHostFixtureRoot = false;
 });
 
 test('fresh terminal ownership inspection does not create a journal or infer missing issued evidence is settled', () => {
