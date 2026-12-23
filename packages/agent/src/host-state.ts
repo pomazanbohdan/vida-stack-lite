@@ -5082,14 +5082,10 @@ function appendOnly<T>(
 }
 
 // Producer: callers pass CoordinationLedger notice/batch/contour entries, which envelopes.ts types as
-// Readonly<Record<string, unknown>> (a separate owner file); the generic constraint keeps the input contract
-// opaque because the ledger domain members genuinely cannot narrow to canonical at this boundary. The field
-// name is typed as keyof R so the parameter proves it only reads keys of the passed record.
-function recordId<R extends Readonly<Record<string, unknown>>>(
-  value: R,
-  field: keyof R & string,
-  label: string,
-): string {
+// Readonly<Record<string, unknown>> (a separate owner file); every use passed that same record shape, so
+// the speculative generic was inlined (tsuka speculative-generic). The runtime identifier check below
+// remains the real contract.
+function recordId(value: Readonly<Record<string, unknown>>, field: string, label: string): string {
   const id = value[field];
   requireState(isStringValue(id) && id.length > 0, label + ' identifier missing');
 

@@ -1,8 +1,23 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.js';
-import { isRecord } from '../src/contracts/forward-controller-values.js';
-import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+// Inlined value guards: keeping these imports would close the src -> tooling -> src module cycle
+// (src/config/runtime-config.ts and src/orchestration/scoped-source-snapshot.ts import this inventory).
+// Bodies are byte-equivalent to the src contracts predicates they replace; the src copies stay canonical
+// for their own consumers.
+function isStringValue(value: unknown): value is string {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- inlined cycle-break guard (see header).
+  return typeof value === 'string';
+}
+
+function isObjectValue(value: unknown): value is object {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- inlined cycle-break guard (see header).
+  return typeof value === 'object';
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && isObjectValue(value) && !Array.isArray(value);
+}
 
 export const installerProtectedFiles = Object.freeze<readonly ['package.json', ...string[]]>([
   'package.json',
