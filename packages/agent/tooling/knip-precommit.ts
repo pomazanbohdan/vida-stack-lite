@@ -6,6 +6,7 @@ import { parseCloudToolLock } from '../../../tooling/agent/cloud-tooling-contrac
 import { stagedTaskProof, runTaskProof } from './task-proof.js';
 import { withStagedGitSnapshot } from './staged-git-snapshot.js';
 import { classifyMaintainedSourcePath, findMaintainedJavaScriptViolations } from './ts-only-source-gate.js';
+import { runTsukaStagedGates } from './lint-tsuka.js';
 import { createCompilerProject } from './quality-current.js';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
@@ -512,6 +513,8 @@ export async function runPreCommit(options: KnipPrecommitOptions): Promise<void>
       const testFiles = trackedFiles.filter(isTestFile).map((file) => path.join(snapshotRoot, file));
       await options.rejectFocusedTests(packageRoot, testFiles);
       runStaticGates(snapshotRoot, bunExecutable, env, tools, trackedFiles);
+      // The tsuka semantic profiles read the same staged tree; keep them beside the other static gates.
+      runTsukaStagedGates({ repositoryRoot: snapshotRoot, packageRoot, bunExecutable, env, manifest });
 
       if (proof) return runTaskProof(proof, snapshotRoot, bunExecutable, env, execute, options.mutate);
       stagedTaskProof(snapshot);

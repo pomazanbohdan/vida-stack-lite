@@ -1,0 +1,500 @@
+{
+  "version": 1,
+  "findings": [
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#acquireReclaimGuard",
+      "fingerprint": "004d8021b35d3504"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#copyBoundedDescriptors",
+      "fingerprint": "2119d90d16ebc404"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#copyFileExclusiveAt",
+      "fingerprint": "235146e4834d499c"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#directoryHandle",
+      "fingerprint": "effcb681fe5043ed"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#linuxOrphanBackupNames",
+      "fingerprint": "36d2d5a894f36ea2"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#lockOwnerPayload",
+      "fingerprint": "392827d7e5a42e40"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#moveAndRemovePinnedLock",
+      "fingerprint": "40531e5c000d9e13"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#openDirectory",
+      "fingerprint": "b7c95ba682ea3663"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#openExclusiveLockAt",
+      "fingerprint": "c856eeab9406030a"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#openFile",
+      "fingerprint": "25cf572b37ab5756"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#openParent",
+      "fingerprint": "c962845af5ef7880"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#readBoundedBuffer",
+      "fingerprint": "2106476c1f339043"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#readFsSafePackageFile",
+      "fingerprint": "8e1f9bb1c79789cc"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#readReclaimGuardOwner",
+      "fingerprint": "0410fcfbdbbf6653"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#readableClonedFile",
+      "fingerprint": "7d2fb598d870f1c9"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#reclaimStaleReclaimGuard",
+      "fingerprint": "6e1b156f83363c24"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#recoverLinuxOrphanBackup",
+      "fingerprint": "e5abad06afc65a32"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#rejectRetainedLockQuarantine",
+      "fingerprint": "fa1e0afe612cdb64"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#releaseExclusiveLock",
+      "fingerprint": "a25eef68ff5d0d44"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#releaseReclaimGuard",
+      "fingerprint": "2aa4a663aef29a11"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#removeStaleLock",
+      "fingerprint": "2981fb00e23f1e9a"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#replaceAtomicLinux",
+      "fingerprint": "e84245f6c2453541"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#verifyLinuxTargetPath",
+      "fingerprint": "b170c2ba2c31a3b7"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#windowsReplaceAtomicUnlocked",
+      "fingerprint": "49716a4174d37d93"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#windowsWriteAll",
+      "fingerprint": "2aad546e2feb6bf7"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#windowsWriteExclusive",
+      "fingerprint": "fc09f5f1e9e67694"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#withPinnedLockRead",
+      "fingerprint": "0e479ea6e4f9ce0d"
+    },
+    {
+      "rule": "blocking-in-async",
+      "key": "src/config/safe-repository-access.ts#writeExclusiveUnlocked",
+      "fingerprint": "8ac96c79f73b95fc"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/config/repair-payload-boundary.ts#denyRetainedRecoveryArchive(cause)",
+      "fingerprint": "36439aef1bd11a2f"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/config/repair-release-retarget-boundary.ts#nativeBytes(key)",
+      "fingerprint": "2db044e4dac47e76"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/config/safe-repository-access.ts#moveAndRemovePinnedLock(readOwner)",
+      "fingerprint": "3e4d9f47dbb296bd"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/governance/edictum-boundary.ts#hasErrorCode(code)",
+      "fingerprint": "18a9c729df5468b8"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/governance/edictum-boundary.ts#validateWorkflowIdentity(label)",
+      "fingerprint": "f74ae993004db59f"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/host-state.ts#HostStateStore.#load(continuationRepairOverlay)",
+      "fingerprint": "b65dbac2a8f4b72e"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/lifecycle/runtime-facade.ts#integerOrNull(minimum)",
+      "fingerprint": "3ad1b34577156691"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/orchestration/completed-source-report-recovery.ts#completedSourceReportRecoveryReceiptJson(depth)",
+      "fingerprint": "58583b4ca252b6cf"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/orchestration/completed-source-report-recovery.ts#stringList(maximumCount)",
+      "fingerprint": "f8e191896eb3c3a1"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/orchestration/completed-source-report-recovery.ts#text(maximum)",
+      "fingerprint": "af3534b38898d5bc"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/orchestration/expired-issued-source-report-recovery.ts#parseText(maximum)",
+      "fingerprint": "0b80e463e28c8a21"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/orchestration/historical-corrective-rebind.ts#parseOperationPlan(contentCause)",
+      "fingerprint": "26572288d1c70776"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/orchestration/initial-source-frontier-code-rebind.ts#serializeInitialSourceFrontierCodeRebindReceipt(depth)",
+      "fingerprint": "de651f5d5a6db11c"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/orchestration/initial-source-receipt-validation.ts#serializeInitialSourceContinuationReceipt(depth)",
+      "fingerprint": "5b6ec0689fb2dfeb"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/orchestration/persistent-session-handoff.ts#hasNodeErrorCode(code)",
+      "fingerprint": "2020d0422bd5b61e"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/orchestration/runtime-code-rebind-contract.ts#boundedText(maximum)",
+      "fingerprint": "8680092251bc7f89"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/research-journal-contract.ts#hasErrorCode(code)",
+      "fingerprint": "172ad2afbbc312bf"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/research-journal-contract.ts#hash(name)",
+      "fingerprint": "7d7be93684ac596a"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/research-journal-contract.ts#id(name)",
+      "fingerprint": "b5f96327659a9fbb"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/research-journal-contract.ts#optionalText(maximum)",
+      "fingerprint": "57e2cce5ed10e6f0"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/research-journal-contract.ts#strings(maximum)",
+      "fingerprint": "9cebd98e0be19e9b"
+    },
+    {
+      "rule": "invariant-argument",
+      "key": "src/research-journal-contract.ts#validateRecommendation(decision)",
+      "fingerprint": "c92228a2069d2524"
+    },
+    {
+      "rule": "module-cycle",
+      "key": "directories:src,tooling",
+      "fingerprint": "5176ad9b7d46aa5f"
+    },
+    {
+      "rule": "module-cycle",
+      "key": "directories:src/config,src/documentation,src/governance,src/lifecycle,src/orchestration,src/work-items",
+      "fingerprint": "c13e82131d08103a"
+    },
+    {
+      "rule": "overwide-contract",
+      "key": "src/config/project-context.ts#profileDigest(registryHash)",
+      "fingerprint": "0dee908e28a75a39"
+    },
+    {
+      "rule": "overwide-contract",
+      "key": "src/config/safe-repository-access.ts#openFile(mode)",
+      "fingerprint": "d1f3c5657897d2b2"
+    },
+    {
+      "rule": "overwide-contract",
+      "key": "src/config/safe-repository-access.ts#windowsReplaceAtomicAsync(lockRoot)",
+      "fingerprint": "286dabc0e9eeda66"
+    },
+    {
+      "rule": "overwide-contract",
+      "key": "src/governance/edictum-boundary.ts#abortGovernedWrite(reservation)",
+      "fingerprint": "601a1ebe46dd0651"
+    },
+    {
+      "rule": "overwide-contract",
+      "key": "src/governance/edictum-boundary.ts#finalizeGovernedWrite(reservation)",
+      "fingerprint": "e62dd3a746bda04f"
+    },
+    {
+      "rule": "overwide-contract",
+      "key": "src/governance/edictum-boundary.ts#reservationStorageIsTrusted(store)",
+      "fingerprint": "536048b728946c11"
+    },
+    {
+      "rule": "overwide-contract",
+      "key": "src/host-state.ts#workSnapshotHistory(checkpoints)",
+      "fingerprint": "4da1d913d922239d"
+    },
+    {
+      "rule": "overwide-contract",
+      "key": "src/orchestration/completed-source-report-recovery.ts#validateCompletedSourceReportRecoveryCurrentWorkJoin(initialReceipt)",
+      "fingerprint": "00e321b5ae006702"
+    },
+    {
+      "rule": "overwide-contract",
+      "key": "src/orchestration/corrective-authority.ts#requireAssurance(value)",
+      "fingerprint": "61369d02a28d6d9a"
+    },
+    {
+      "rule": "overwide-contract",
+      "key": "src/orchestration/local-source-authorization.ts#createLocalSourceWriteApprovalVerifier(resolvePreflightContext)",
+      "fingerprint": "e03519a6b92f1706"
+    },
+    {
+      "rule": "overwide-contract",
+      "key": "src/orchestration/mastra-session-bridge.ts#isConfiguredFrontierReceipt(value)",
+      "fingerprint": "ffef47e96bb939a2"
+    },
+    {
+      "rule": "overwide-contract",
+      "key": "src/orchestration/mastra-session-ledger.ts#inspectLocalSessionSnapshot(db)",
+      "fingerprint": "11a3d07bbac77b7d"
+    },
+    {
+      "rule": "overwide-contract",
+      "key": "src/orchestration/workflow-plan.ts#assignmentMatchesRisk(riskFlags)",
+      "fingerprint": "cd8d3dad8244ef33"
+    },
+    {
+      "rule": "overwide-contract",
+      "key": "src/research-decision.ts#enforceRecordCas(context)",
+      "fingerprint": "5bc806edba905b44"
+    },
+    {
+      "rule": "overwide-contract",
+      "key": "src/research-decision.ts#resolveCanonicalEvidence(context)",
+      "fingerprint": "75409862ba26aea1"
+    },
+    {
+      "rule": "overwide-contract",
+      "key": "src/research-journal-contract.ts#exactKeys(value)",
+      "fingerprint": "22488882ff2dc3d9"
+    },
+    {
+      "rule": "overwide-contract",
+      "key": "src/research-journal-contract.ts#safeSegment(value)",
+      "fingerprint": "88685ccee92157f2"
+    },
+    {
+      "rule": "pass-through",
+      "key": "src/config/run-boundary.ts#isString",
+      "fingerprint": "11916665cc78044d"
+    },
+    {
+      "rule": "pass-through",
+      "key": "src/config/runtime-config.ts#activeRuntimeConfigurationSource",
+      "fingerprint": "a0aeca24f25e0742"
+    },
+    {
+      "rule": "pass-through",
+      "key": "src/config/runtime-config.ts#loadRuntimeConfig",
+      "fingerprint": "62af57550d6a2d5b"
+    },
+    {
+      "rule": "pass-through",
+      "key": "src/config/safe-repository-access.ts#closeFsSafeWindowsOwnedFd",
+      "fingerprint": "f67d4599b2c0cff3"
+    },
+    {
+      "rule": "pass-through",
+      "key": "src/config/safe-repository-access.ts#closeQuietly",
+      "fingerprint": "e84185089e7af158"
+    },
+    {
+      "rule": "pass-through",
+      "key": "src/config/safe-repository-access.ts#reclaimGuardPath",
+      "fingerprint": "27d082da64bb3464"
+    },
+    {
+      "rule": "pass-through",
+      "key": "src/config/storage-read-admission.ts#withExclusiveServiceOperationAdmission",
+      "fingerprint": "8f9f6d7f4a37d3db"
+    },
+    {
+      "rule": "pass-through",
+      "key": "src/contracts/envelopes.ts#validateRuntimeEnvelope",
+      "fingerprint": "059ac38537c4f662"
+    },
+    {
+      "rule": "pass-through",
+      "key": "src/documentation/policy-transition.ts#parseDocumentationPolicyTransition",
+      "fingerprint": "c685228f23920184"
+    },
+    {
+      "rule": "pass-through",
+      "key": "src/governance/edictum-boundary.ts#createCompositionRootControlKernel",
+      "fingerprint": "c15c5db9b4232470"
+    },
+    {
+      "rule": "pass-through",
+      "key": "src/governance/edictum-boundary.ts#validateHostOperationReservation",
+      "fingerprint": "c38ffcb01984086f"
+    },
+    {
+      "rule": "pass-through",
+      "key": "src/governance/edictum-boundary.ts#validateHostWorkflowApprovalRecord",
+      "fingerprint": "ddb23eeb9fd95ded"
+    },
+    {
+      "rule": "pass-through",
+      "key": "src/lifecycle/runtime-facade.ts#stable",
+      "fingerprint": "daf753be07018ba0"
+    },
+    {
+      "rule": "pass-through",
+      "key": "src/orchestration/expired-issued-source-report-recovery.ts#validateExpiredIssuedSourceReportRecoveryInspection",
+      "fingerprint": "ba8e3712128c6aab"
+    },
+    {
+      "rule": "pass-through",
+      "key": "src/orchestration/runtime-code-rebind-contract.ts#identityText",
+      "fingerprint": "7ac4affe3bc403f8"
+    },
+    {
+      "rule": "pass-through",
+      "key": "src/orchestration/task-source-binding-operations.ts#createTaskSourceMutationPolicyRequest",
+      "fingerprint": "374abbd59b86b6db"
+    },
+    {
+      "rule": "pass-through",
+      "key": "src/research-journal-contract.ts#digest",
+      "fingerprint": "dd7f984874e64805"
+    },
+    {
+      "rule": "pass-through",
+      "key": "src/runtime-timing.ts#defaultRuntimeTimingSink",
+      "fingerprint": "fe5bdac5fa692784"
+    },
+    {
+      "rule": "semantic-clone",
+      "key": "src/orchestration/scoped-source-snapshot.ts#hasExactKeys",
+      "fingerprint": "eb480c9a6c040270"
+    },
+    {
+      "rule": "speculative-generic",
+      "key": "src/host-state.ts#recordId<R>",
+      "fingerprint": "4cc33222fb9efaf3"
+    },
+    {
+      "rule": "type-clone",
+      "key": "src/documentation/transition-proof.ts#FileChange",
+      "fingerprint": "0ede0eecb7b499a9"
+    },
+    {
+      "rule": "type-clone",
+      "key": "src/governance/operation-policy.ts#OperationPolicy",
+      "fingerprint": "e05ca847d691350e"
+    },
+    {
+      "rule": "type-clone",
+      "key": "src/host-state.ts#TaskSourceActionRow",
+      "fingerprint": "5ec80844efe8f830"
+    },
+    {
+      "rule": "type-clone",
+      "key": "src/host-state.ts#TaskSourceOperationRow",
+      "fingerprint": "1df36b421206a619"
+    },
+    {
+      "rule": "unread-data-field",
+      "key": "src/config/project-upgrade-existing-storage.ts#ExistingMergeInventory.mastraSchema",
+      "fingerprint": "5f9e986036c56ae6"
+    },
+    {
+      "rule": "unread-data-field",
+      "key": "src/orchestration/mastra-engine.ts#DeniedToolCallResult.proceed",
+      "fingerprint": "6cf5faf5407405ce"
+    },
+    {
+      "rule": "unread-data-field",
+      "key": "src/orchestration/source-preflight-operations.ts#ConfiguredSourcePrewriter.developerStageId",
+      "fingerprint": "7c4afee4330ea81f"
+    },
+    {
+      "rule": "unread-data-field",
+      "key": "src/research-decision.ts#ActivationUseResult.recorded",
+      "fingerprint": "310f03fecc6d10b7"
+    },
+    {
+      "rule": "unsupplied-option",
+      "key": "src/research-journal-contract.ts#ResearchDecisionRecordOptions.authority_checkpoint_path",
+      "fingerprint": "ac3708c6b577882d"
+    },
+    {
+      "rule": "unsupplied-option",
+      "key": "src/research-journal-contract.ts#ResearchDecisionRecordOptions.expectedRevision",
+      "fingerprint": "bfb337d8cd214620"
+    }
+  ]
+}

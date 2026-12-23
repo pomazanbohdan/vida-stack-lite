@@ -67,6 +67,7 @@ export function formatPrecommitFixture(root: string, files: readonly string[]): 
 export function createPrecommitFixture(
   entries: readonly string[] = ['src/index.ts'],
   nativeCommandScripts: Partial<Record<'fmt' | 'check', string>> = {},
+  tsukaVersion?: string,
 ): string {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-knip-gate-')));
 
@@ -76,6 +77,8 @@ export function createPrecommitFixture(
   const manifest = manifestParsed;
 
   const devDependencies = Object.fromEntries(tools.map((name) => [name, manifest.devDependencies[name]]));
+
+  if (tsukaVersion !== undefined) devDependencies['@pfaulabs/tsuka'] = tsukaVersion;
   const dependencies = { '@babel/parser': manifest.dependencies['@babel/parser'] };
   const pkg = path.join(root, 'packages/agent');
 
@@ -149,6 +152,9 @@ export function createPrecommitFixture(
 
   writeFileSync(path.join(pkg, 'tsconfig.json'), JSON.stringify(config));
   writeFileSync(path.join(pkg, 'tsconfig.checked-js.json'), JSON.stringify(config));
+  // The pinned tsuka CLI is resolved by the staged gate, not by an import; mirror the repository's knip exemption.
+  const tsukaIgnore = tsukaVersion === undefined ? '' : "      ignoreDependencies: ['@pfaulabs/tsuka'],\n";
+
   writeFileSync(
     path.join(pkg, 'knip.config.ts'),
     `export default {
@@ -156,7 +162,7 @@ export function createPrecommitFixture(
     '.': { entry: [], project: [] },
     'packages/agent': {
       oxlint: { config: ['oxlint.config.json', 'oxlint.anti-slop.config.json'] },
-      entry: ${JSON.stringify(entries)},
+${tsukaIgnore}      entry: ${JSON.stringify(entries)},
       project: ['src/**/*.ts'],
     },
   },
