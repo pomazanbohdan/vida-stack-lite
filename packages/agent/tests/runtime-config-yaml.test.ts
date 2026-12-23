@@ -39,16 +39,16 @@ import type {
   WorkflowBinding,
 } from '../src/config/runtime-config.ts';
 import {
-  buildDeliveryReceipt as buildDeliveryReceiptSource,
+  buildDeliveryReceipt,
   buildDevelopmentTaskPacket as buildDevelopmentTaskPacketSource,
-  buildImplementationResult as buildImplementationResultSource,
-  buildTesterInstruction as buildTesterInstructionSource,
+  buildImplementationResult,
+  buildTesterInstruction,
   createDeliveryEvidenceAuthority,
-  runLibSqlSmoke,
-  prepareDeliveryInstruction as prepareDeliveryInstructionSource,
-  validateDeliveryReceipt as validateDeliveryReceiptSource,
-  validateImplementationResult as validateImplementationResultSource,
+  prepareDeliveryInstruction,
+  validateDeliveryReceipt,
+  validateImplementationResult,
 } from '../src/orchestration/mastra-boundary.ts';
+import { runLibSqlSmoke } from '../src/orchestration/mastra-engine.ts';
 import type { DevelopmentTaskPacketInput } from '../src/orchestration/mastra-boundary.ts';
 import type {
   TestReceipt,
@@ -2297,16 +2297,11 @@ describe('final v1 artifact contracts', () => {
     );
   });
 
+  const packetId = 'packet-delivery';
   test('delivery fails closed until configured validators and tester artifacts pass', () => {
     const loadRuntimeConfig = loadRuntimeConfigSource;
     const config = loadRuntimeConfig(repositoryRoot);
-    const buildDeliveryReceipt = buildDeliveryReceiptSource;
     const buildDevelopmentTaskPacket = buildDevelopmentTaskPacketSource;
-    const buildImplementationResult = buildImplementationResultSource;
-    const buildTesterInstruction = buildTesterInstructionSource;
-    const prepareDeliveryInstruction = prepareDeliveryInstructionSource;
-    const validateDeliveryReceipt = validateDeliveryReceiptSource;
-    const validateImplementationResult = validateImplementationResultSource;
     const fingerprint = 'c'.repeat(64);
 
     const evidenceAuthority = createDeliveryEvidenceAuthority(
@@ -2322,7 +2317,6 @@ describe('final v1 artifact contracts', () => {
       }),
     );
 
-    const packetId = 'packet-delivery';
     const packet = buildDevelopmentTaskPacket(config, packetInput({ packet_id: packetId, risk_flags: [] }));
 
     const implementationResult = buildImplementationResult(packet, {

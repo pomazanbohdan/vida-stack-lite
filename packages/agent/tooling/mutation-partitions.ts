@@ -351,7 +351,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
     },
     {
       name: 'main-mastra',
-      sources: ['src/orchestration/mastra-boundary.ts'],
+      sources: ['src/orchestration/mastra-boundary.ts', 'src/orchestration/mastra-engine.ts'],
       tests: ['tests/runtime-config-yaml.test.ts', 'tests/smoke.test.ts', 'tests/zombies.test.ts'],
     },
     {
@@ -820,6 +820,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'src/contracts/predicate-primitives.ts',
         'src/governance/operation-policy.ts',
         'src/governance/policy-workflow.ts',
+        'src/governance/mastra-policy-graph.ts',
       ],
       tests: [
         'tests/public-ingress-boundary.test.ts',

@@ -41,6 +41,45 @@ test('host ledger rollover modules are owned by one active mutation partition', 
   });
 });
 
+test('mastra engine and policy graph modules are owned by one active mutation partition', () => {
+  const engine = mutationPartitions().filter((row) => row.sources?.includes('src/orchestration/mastra-engine.ts'));
+  const graph = mutationPartitions().filter((row) => row.sources?.includes('src/governance/mastra-policy-graph.ts'));
+
+  expect(engine).toHaveLength(1);
+  expect(engine[0]).toMatchObject({
+    name: 'main-mastra',
+    environment: 'main',
+    sources: ['src/orchestration/mastra-boundary.ts', 'src/orchestration/mastra-engine.ts'],
+    tests: ['tests/runtime-config-yaml.test.ts', 'tests/smoke.test.ts', 'tests/zombies.test.ts'],
+  });
+  expect(graph).toHaveLength(1);
+  expect(graph[0]).toMatchObject({
+    name: 'bun-governance-and-public-contracts',
+    environment: 'bun',
+    sources: [
+      'src/contracts/canonical-json-core.ts',
+      'src/contracts/forward-controller-values.ts',
+      'src/contracts/implementation-scope.ts',
+      'src/contracts/predicate-primitives.ts',
+      'src/governance/operation-policy.ts',
+      'src/governance/policy-workflow.ts',
+      'src/governance/mastra-policy-graph.ts',
+    ],
+    tests: [
+      'tests/public-ingress-boundary.test.ts',
+      'tests/envelopes-boundary.test.ts',
+      'tests/forward-controller-values.test.ts',
+      'tests/canonical-json-core.test.ts',
+      'tests/fuzz-public-ingress.test.ts',
+      'tests/fuzz-envelopes.test.ts',
+      'tests/governance-completeness.test.ts',
+      'tests/edictum-workflow-completeness.test.ts',
+      'tests/documentation-policy-transition.test.ts',
+      'tests/implementation-scope.test.ts',
+    ],
+  });
+});
+
 test('retained SDK contours require bound SDK inputs before image reuse', async () => {
   const partition = campaignPartition(mutationPartitions().find((row) => row.name === 'bun-cli-run')!);
   const request = campaignImageRequest(partition);

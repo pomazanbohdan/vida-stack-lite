@@ -753,10 +753,15 @@
   },
   "src/orchestration/mastra-boundary.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 11
+      "count": 7
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
+    }
+  },
+  "src/orchestration/mastra-engine.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
     }
   },
   "src/orchestration/mastra-session-bridge-contract.ts": {

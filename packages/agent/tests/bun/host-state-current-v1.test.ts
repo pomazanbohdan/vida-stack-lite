@@ -25,7 +25,7 @@ import type {
   WorkflowAttemptReconciliationRequest,
 } from '../../src/host-state.ts';
 import { reconcileUnissuedLocalSessionAction } from '../../src/orchestration/local-session-reconciliation.ts';
-import { createConfiguredMastra } from '../../src/orchestration/mastra-boundary.ts';
+import { createConfiguredMastra } from '../../src/orchestration/mastra-engine.ts';
 import { createTestTrustedHostLauncherCapability, createTrustedHostComposition } from '../../src/runtime-kernel.ts';
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
 import { createInitializationBundle } from '../helpers/init-bundle.ts';

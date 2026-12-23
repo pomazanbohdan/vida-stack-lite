@@ -5,7 +5,7 @@ import { configuredTestContext } from './configured-context.ts';
 import * as runtime from '../src/index.ts';
 import * as facade from '../src/lifecycle/runtime-facade.ts';
 import { callWithUntrustedArguments } from './helpers/untrusted-call.ts';
-import { runLibSqlSmoke } from '../src/orchestration/mastra-boundary.ts';
+import { runLibSqlSmoke } from '../src/orchestration/mastra-engine.ts';
 import { loadConfiguredEdictumGovernancePolicy } from '../src/governance/edictum-boundary.ts';
 import { createConfiguredProjectAuthorizer } from '../src/authorization/cedar-boundary.ts';
 import { createRuntimeKernelHostProofForCompositionRoot } from '../src/runtime-kernel.ts';
@@ -174,7 +174,7 @@ describe('clean v1 package surface', () => {
   });
 });
 
-const boundary = new URL('../src/orchestration/mastra-boundary.ts', import.meta.url).href;
+const boundary = new URL('../src/orchestration/mastra-engine.ts', import.meta.url).href;
 
 function runSmokeWithBusyRemovals(busyRemovals: number) {
   const program = `

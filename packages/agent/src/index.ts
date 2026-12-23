@@ -121,7 +121,6 @@ export {
   buildImplementationResult,
   buildTesterInstruction,
   compileDevelopmentWorkflow,
-  createConfiguredMastra,
   createDeliveryEvidenceAuthority,
   prepareDeliveryInstruction,
   retryDevelopmentTaskPacket,
@@ -130,7 +129,6 @@ export {
   sanitizeDiagnostic,
   validateDevelopmentStagePacket,
   type CompiledDevelopmentWorkflow,
-  type ConfiguredMastraRequest,
   type DeliveryInstruction,
   type DeliveryInstructionInput,
   type DeliveryReceipt,
@@ -148,9 +146,15 @@ export {
   type TestReceiptInput,
   type ValidationReceipt,
   type ValidationReceiptInput,
+} from './orchestration/mastra-boundary.js';
+
+// Engine seam: identical public names, loaded from the @mastra-owning module.
+export {
+  createConfiguredMastra,
+  type ConfiguredMastraRequest,
   type ConfiguredMastraResult,
   type MastraSmokeResult,
-} from './orchestration/mastra-boundary.js';
+} from './orchestration/mastra-engine.js';
 
 export {
   prepareSessionWorkflowHandoff,

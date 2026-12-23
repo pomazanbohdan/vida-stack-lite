@@ -1,11 +1,12 @@
-import { Mastra } from '@mastra/core/mastra';
-import { InMemoryStore } from '@mastra/core/storage';
-import { createStep, createWorkflow } from '@mastra/core/workflows';
 import z from 'zod';
 import { canonicalJson, freezeJsonValue, isPlainRecord } from '../contracts/public-ingress.js';
 import { structuredJsonValue } from '../contracts/canonical-json-core.js';
 import type { CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import type { PolicySession } from './operation-policy.js';
+// Cold-safe boundary: this module never resolves @mastra at load time. The graph
+// lives in ./mastra-policy-graph.js and is loaded lazily on the first dispatched
+// operation (same seam as runtime-kernel.ts's lazy mastra-boundary import).
+import type { PolicyGraph } from './mastra-policy-graph.js';
 
 export interface WorkflowGate {
   readonly condition: string;
@@ -70,7 +71,8 @@ const canonicalJsonSchema: z.ZodType<CanonicalJsonValue> = z.lazy(() =>
   ]),
 );
 
-const stateSchema = z
+/** @internal Shared with mastra-policy-graph.ts, which owns the @mastra graph assembly. */
+export const stateSchema = z
   .object({
     sessionId: z.string(),
     activeStage: z.string(),
@@ -93,7 +95,8 @@ const stateSchema = z
   })
   .strict();
 
-type PolicyState = z.infer<typeof stateSchema>;
+/** @internal Shared with mastra-policy-graph.ts. */
+export type PolicyState = z.infer<typeof stateSchema>;
 
 export type WorkflowState = Readonly<Omit<PolicyState, 'recordedStages'>>;
 
@@ -113,53 +116,14 @@ const commandSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('seek'), stageId: z.string(), state: stateSchema.optional() }).strict(),
 ]);
 
-type Command = z.infer<typeof commandSchema>;
+/** @internal Shared with mastra-policy-graph.ts. */
+export type Command = z.infer<typeof commandSchema>;
 
-const messageSchema = z.object({ command: commandSchema }).strict();
+/** @internal Shared with mastra-policy-graph.ts, which owns the @mastra graph assembly. */
+export const messageSchema = z.object({ command: commandSchema }).strict();
 
-function createPolicyGraph(
-  definition: WorkflowDefinition,
-  apply: (stage: WorkflowStage | null, index: number, state: PolicyState, command: Command) => boolean,
-) {
-  let workflow = createWorkflow({
-    id: definition.metadata.name,
-    inputSchema: messageSchema,
-    outputSchema: messageSchema,
-    stateSchema,
-    options: { validateInputs: true },
-  });
-  // A final suspended step keeps the read-only SDK usable after logical completion.
-
-  for (const [index, stage] of [...definition.stages, null].entries()) {
-    const step = createStep({
-      id: 'policy-stage-' + index,
-      inputSchema: messageSchema,
-      outputSchema: messageSchema,
-      resumeSchema: messageSchema,
-      stateSchema,
-      execute: async (context) => {
-        const { inputData, resumeData, state, suspend } = context;
-        const command = (resumeData ?? inputData).command;
-        const next = copyState(command.kind === 'seek' && command.state ? command.state : state);
-        next.activeStage = stage?.id ?? '';
-        const advance = apply(stage, index, next, command);
-        await context.setState(next);
-
-        if (advance) return { command: command.kind === 'result' ? { kind: 'seek' as const, stageId: '' } : command };
-
-        return suspend({});
-      },
-    });
-
-    workflow = workflow.then(step);
-  }
-
-  return workflow.commit();
-}
-
-type PolicyGraph = ReturnType<typeof createPolicyGraph>;
-
-function copyState(value: PolicyState): PolicyState {
+/** @internal Shared with mastra-policy-graph.ts. */
+export function copyState(value: PolicyState): PolicyState {
   return structuredClone(value);
 }
 
@@ -253,7 +217,11 @@ function gateRecord(
 export class PolicyWorkflowRuntime {
   readonly definition: WorkflowDefinition;
   readonly #sessionId: string;
-  readonly #workflow: PolicyGraph;
+  /** Built lazily: graph assembly is the only step that resolves @mastra. */
+  #workflow: PolicyGraph | undefined;
+  /** Resolves to void only: the Mastra workflow carries a builder .then(), so
+   * returning it through a promise would trigger thenable adoption and hang. */
+  #graphBuild: Promise<void> | undefined;
   #run: Awaited<ReturnType<PolicyGraph['createRun']>> | undefined;
   #queue: Promise<void> = Promise.resolve();
   #snapshot: PolicyState;
@@ -267,14 +235,31 @@ export class PolicyWorkflowRuntime {
     this.definition = freezeJsonValue(copyDefinition(definition));
     this.#sessionId = sessionId;
     this.#snapshot = initialState(sessionId, this.definition);
-    this.#workflow = createPolicyGraph(this.definition, (stage, index, state, command) =>
-      this.#apply(stage, index, state, command),
-    );
-    new Mastra({ workflows: { policy: this.#workflow }, storage: new InMemoryStore(), logger: false });
+  }
+
+  /**
+   * Lazy graph seam: the Mastra graph and its host are assembled on the first
+   * dispatched operation so a cold host graph never resolves @mastra packages.
+   * The promise guard keeps concurrent operations on a single build; the order
+   * stays graph -> Mastra host -> run. It resolves to void because the committed
+   * workflow exposes a builder .then(step) and must never flow through promise
+   * adoption; callers read #workflow after the await.
+   */
+  #ensureGraph(): Promise<void> {
+    this.#graphBuild ??= (async () => {
+      const { createPolicyWorkflowHost } = await import('./mastra-policy-graph.js');
+      this.#workflow = createPolicyWorkflowHost(this.definition, (stage, index, state, command) =>
+        this.#apply(stage, index, state, command),
+      );
+    })();
+
+    return this.#graphBuild;
   }
 
   async #createRun() {
-    return this.#workflow.createRun({ runId: this.#sessionId, resourceId: this.#sessionId });
+    await this.#ensureGraph();
+
+    return this.#workflow!.createRun({ runId: this.#sessionId, resourceId: this.#sessionId });
   }
   #checkSession(session: PolicySession): void {
     if (session.sessionId !== this.#sessionId) throw new Error('governance workflow session binding differs');

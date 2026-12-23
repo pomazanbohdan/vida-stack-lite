@@ -416,7 +416,7 @@ const {
 } = await import('./helpers/configured-workflow-unit-host.ts');
 
 const { loadProjectSetContext } = await import('../src/config/project-context.ts');
-const { createConfiguredMastra } = await import('../src/orchestration/mastra-boundary.ts');
+const { createConfiguredMastra } = await import('../src/orchestration/mastra-engine.ts');
 
 const {
   createRuntimeKernel,
