@@ -218,11 +218,6 @@
     },
     {
       "rule": "unread-data-field",
-      "key": "src/config/project-upgrade-existing-storage.ts#ExistingMergeInventory.mastraSchema",
-      "fingerprint": "5f9e986036c56ae6"
-    },
-    {
-      "rule": "unread-data-field",
       "key": "src/orchestration/mastra-engine.ts#DeniedToolCallResult.proceed",
       "fingerprint": "6cf5faf5407405ce"
     },
