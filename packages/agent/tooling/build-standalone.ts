@@ -289,6 +289,19 @@ export function standaloneEntrySource(input: {
   return `import payload from './payload.tar.gz' with {type:'file'}; import {runStandalone} from ${JSON.stringify(entry)}; await runStandalone({payload,index:${JSON.stringify(index)},payloadId:${JSON.stringify(payloadId)},resourceIndexDigest:${JSON.stringify(resourceIndexDigest)},version:${JSON.stringify(version)},pin:${JSON.stringify(pin)},bin:${JSON.stringify(bin)}});`;
 }
 
+/** Bun 1.5 AOT compile settings for the standalone executable; every autoload stays off for a hermetic binary. */
+export function standaloneCompileOptions(outfile: string) {
+  return {
+    aot: true,
+    aotAllowCodeFromDisk: true,
+    outfile,
+    autoloadDotenv: false,
+    autoloadBunfig: false,
+    autoloadPackageJson: false,
+    autoloadTsconfig: false,
+  };
+}
+
 type StandaloneVerificationInput = {
   readonly root: string;
   readonly folder?: string;
@@ -460,15 +473,8 @@ export async function buildStandalone(input: { readonly root: string }): Promise
       target: 'bun',
       format: 'esm',
       env: 'disable',
-      bytecode: true,
       minify: { whitespace: true, syntax: true, identifiers: false, keepNames: true },
-      compile: {
-        outfile: path.join(output, file),
-        autoloadDotenv: false,
-        autoloadBunfig: false,
-        autoloadPackageJson: false,
-        autoloadTsconfig: false,
-      },
+      compile: standaloneCompileOptions(path.join(output, file)),
     });
 
     assert.ok(built.success, JSON.stringify(built.logs));
