@@ -49,6 +49,10 @@ subject to user authorization and the configured allocation profile.
 
 ## Environment
 
+Agent scratch artifacts go under `D:\temp\<task-slug>`; system `%TEMP%` is forbidden
+for agent work (slow writes). Clean up your own scratch when a task completes or
+hands off; retained evidence belongs in `.agent/work/` or `.lane-scratch/`.
+
 Windows PowerShell. Bun identity comes from each product pin, never PATH.
 Byte and UTF-8 verification uses absolute-path rg.exe or Bun/Node reads outside PowerShell pipelines. Root owns shared configuration and commits. One
 writer per file. Unrelated edits remain intact. Push requires separate instruction.
