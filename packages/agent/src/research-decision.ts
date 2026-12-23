@@ -262,7 +262,6 @@ export interface DecisionRecord {
 }
 
 export interface ActivationUseResult {
-  readonly recorded: boolean;
   readonly replay: boolean;
   readonly use: ActivationUse;
   readonly path: string;
@@ -1058,7 +1057,7 @@ export function recordInstructionActivationUse(
         if (same.digest !== value.digest)
           fail('activation use replay digest mismatch', 'GAP-INSTRUCTION-USE-REPLAY-001');
 
-        return { recorded: false, replay: true, use: same, path: relative };
+        return { replay: true, use: same, path: relative };
       }
 
       const activationContext = contextValue({
@@ -1103,7 +1102,7 @@ export function recordInstructionActivationUse(
       writeAtomic(root, relative, prior + JSON.stringify(value) + '\n');
       currentResearchFeature(root, snapshot.digest);
 
-      return { recorded: true, replay: false, use: value, path: relative };
+      return { replay: false, use: value, path: relative };
     });
 
   const result = gate.store.withWorkingMutation(

@@ -697,9 +697,6 @@
   "src/orchestration/delivered-work-continuation.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 18
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
     }
   },
   "src/orchestration/expired-issued-source-report-recovery.ts": {
@@ -857,7 +854,7 @@
       "count": 4
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 2
+      "count": 1
     }
   },
   "src/orchestration/session-engine-snapshot.ts": {

@@ -6,7 +6,7 @@ import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js
 import type { HostStateSnapshot, WorkIdentity } from '../host-state-types.js';
 import type { HostStateStore } from '../host-state.js';
 import { expectedJavascriptFiles } from '../../tooling/maintained-source-inventory.js';
-import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { hasExactKeys, isBooleanValue, isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 import { compareScopedSourceSnapshots, requireSnapshot } from './scoped-source-snapshot-comparison.js';
 
 type SourceReader = Pick<SafeRepositoryAccess, 'fileExists' | 'readBytes' | 'readStableBytes'>;
@@ -211,15 +211,6 @@ export interface ScopedSourceChange {
   readonly kind: 'changed' | 'appeared' | 'disappeared';
   readonly before: ScopedSourceEntry;
   readonly after: ScopedSourceEntry;
-}
-
-function hasExactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
-  return (
-    value !== null &&
-    isObjectValue(value) &&
-    !Array.isArray(value) &&
-    JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort())
-  );
 }
 
 const sourceHash = /^[a-f0-9]{64}$/;

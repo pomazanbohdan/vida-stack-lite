@@ -37,7 +37,13 @@ import type {
 } from './mastra-session-ledger.js';
 import type { MaintenanceFence } from './maintenance-fence.js';
 import { maintenanceIdPattern } from './host-state-error.js';
-import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import {
+  hasExactKeys,
+  isBooleanValue,
+  isNumberValue,
+  isObjectValue,
+  isStringValue,
+} from '../contracts/predicate-primitives.js';
 
 export type {
   DeliveredWorkContinuationAuthorization,
@@ -277,16 +283,6 @@ export function validateContinuationSourceChangePaths(work: WorkState, changes: 
   );
 }
 
-// Predicate validator: accepts arbitrary runtime values.
-function exactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
-  return (
-    value !== null &&
-    isObjectValue(value) &&
-    !Array.isArray(value) &&
-    JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort())
-  );
-}
-
 type CanonicalContinuationJson =
   | string
   | number
@@ -318,7 +314,7 @@ function captureContinuationData(value: unknown) {
 
 // Boundary: raw record field (unknown); validated by this parser.
 function parseVersion(value: unknown): StateVersion | null {
-  if (!exactKeys(value, ['revision', 'digest'])) return null;
+  if (!hasExactKeys(value, ['revision', 'digest'])) return null;
 
   const revision = value.revision,
     digest = value.digest;
@@ -397,7 +393,7 @@ function validScope(value: ScopedSourceSnapshot | null | undefined): value is Sc
 
 // Boundary: raw record field (unknown); validated by this parser.
 function parseScopedSourceEntry(value: unknown, path: string): ScopedSourceEntry | null {
-  if (!exactKeys(value, ['path', 'exists', 'bytes', 'sha256'])) return null;
+  if (!hasExactKeys(value, ['path', 'exists', 'bytes', 'sha256'])) return null;
 
   const entryPath = value.path,
     exists = value.exists,
@@ -422,9 +418,9 @@ function parseScopedSourceEntry(value: unknown, path: string): ScopedSourceEntry
   return bytes === null && sha256 === null ? { path, exists: false, bytes: null, sha256: null } : null;
 }
 
-// Boundary: raw canonical change data; validated by this parser (feeds exactKeys).
+// Boundary: raw canonical change data; validated by this parser (feeds hasExactKeys).
 function parseScopedSourceChange(value: unknown): ScopedSourceChange | null {
-  if (!exactKeys(value, ['path', 'kind', 'before', 'after'])) return null;
+  if (!hasExactKeys(value, ['path', 'kind', 'before', 'after'])) return null;
 
   const path = value.path,
     kind = value.kind;
@@ -480,7 +476,7 @@ function parseScopedSourceChanges(value: unknown): readonly ScopedSourceChange[]
 
 // Boundary: raw record field (unknown); validated by this parser.
 function parseWorkIdentity(value: unknown): WorkIdentity | null {
-  if (!exactKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id'])) return null;
+  if (!hasExactKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id'])) return null;
 
   const repositoryId = value.repository_id,
     projectValues = value.project_ids,
@@ -570,18 +566,18 @@ function validateTransition(value: unknown): RuntimeConfigDeliveryTransition {
     'runtime_accepted',
   ];
 
-  requireContinuation(exactKeys(value, keys), 'closed Source transition fields are invalid');
+  requireContinuation(hasExactKeys(value, keys), 'closed Source transition fields are invalid');
 
   const transition = value,
     fenceValue = transition.fence;
 
   requireContinuation(
-    exactKeys(fenceValue, ['schema', 'workspace_id', 'revision', 'generation', 'status', 'binding', 'token_digest']),
+    hasExactKeys(fenceValue, ['schema', 'workspace_id', 'revision', 'generation', 'status', 'binding', 'token_digest']),
     'closed Source transition binding is invalid',
   );
   const bindingValue = fenceValue.binding;
   requireContinuation(
-    exactKeys(bindingValue, [
+    hasExactKeys(bindingValue, [
       'schema',
       'project_ids',
       'operation_id',
@@ -733,7 +729,7 @@ export function validateClosedConfigTransitionProof(value: unknown): ClosedConfi
   ];
 
   const captured = captureContinuationData(value);
-  requireContinuation(exactKeys(captured, keys), 'Source transition proof fields are invalid');
+  requireContinuation(hasExactKeys(captured, keys), 'Source transition proof fields are invalid');
 
   const proof = captured,
     operationId = parseIdentifier(proof.operation_id),
@@ -770,7 +766,7 @@ export function validateClosedConfigTransitionProof(value: unknown): ClosedConfi
 export function validateClosedConfigRebindProof(value: unknown): ClosedConfigRebindProof {
   const captured = captureContinuationData(value);
   requireContinuation(
-    exactKeys(captured, [
+    hasExactKeys(captured, [
       'status',
       'operation_id',
       'baseline_config_digest',
@@ -823,7 +819,7 @@ export function validateClosedConfigRebindProof(value: unknown): ClosedConfigReb
     ...refs,
   ];
 
-  requireContinuation(exactKeys(proof.transition, transitionKeys), 'normal config transition fields are invalid');
+  requireContinuation(hasExactKeys(proof.transition, transitionKeys), 'normal config transition fields are invalid');
 
   const transition = proof.transition,
     operationId = parseIdentifier(proof.operation_id),
@@ -972,7 +968,7 @@ export function validateDeliveredWorkContinuationAction(value: unknown): Deliver
 
   if (candidate.kind === 'configured_frontier') {
     requireContinuation(
-      exactKeys(candidate, [
+      hasExactKeys(candidate, [
         'schema',
         'kind',
         'workflow_id',
@@ -1022,7 +1018,7 @@ export function validateDeliveredWorkContinuationAction(value: unknown): Deliver
 
   requireContinuation(candidate.kind === 'historical_terminal_review', 'next action kind is unsupported');
   requireContinuation(
-    exactKeys(candidate, [
+    hasExactKeys(candidate, [
       'schema',
       'kind',
       'workflow_id',
@@ -1036,7 +1032,7 @@ export function validateDeliveredWorkContinuationAction(value: unknown): Deliver
   );
   const captureValue = candidate.capture;
   requireContinuation(
-    exactKeys(captureValue, ['action_id', 'issue_id', 'receipt_digest', 'body_sha256', 'body_ref']),
+    hasExactKeys(captureValue, ['action_id', 'issue_id', 'receipt_digest', 'body_sha256', 'body_ref']),
     'historical terminal review action binding is invalid',
   );
 
@@ -1365,7 +1361,7 @@ export function validateDeliveredWorkContinuationRequest(value: unknown): Delive
   ];
 
   const captured = captureContinuationData(value);
-  requireContinuation(exactKeys(captured, keys), 'continuation request fields are invalid');
+  requireContinuation(hasExactKeys(captured, keys), 'continuation request fields are invalid');
 
   const request = captured,
     transitionCandidate = request.sourceTransition,
@@ -1498,7 +1494,7 @@ export function validateDeliveredWorkContinuationAuthorization(
   principal: string,
 ): DeliveredWorkContinuationAuthorization {
   requireContinuation(
-    exactKeys(value, ['schema', 'request_digest', 'principal', 'transition_digest', 'action_digest']),
+    hasExactKeys(value, ['schema', 'request_digest', 'principal', 'transition_digest', 'action_digest']),
     'continuation authorization fields are invalid',
   );
 

@@ -65,3 +65,19 @@ export function isSymbolValue(value: unknown): value is symbol {
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- primitive body (see header).
   return typeof value === 'symbol';
 }
+
+/**
+ * Exact-key-shape guard merged from the byte-identical orchestration clones
+ * (`delivered-work-continuation.ts` `exactKeys` and `scoped-source-snapshot.ts`
+ * `hasExactKeys`): non-null object form check, array exclusion and sorted
+ * key-set equality against the caller-supplied key list.
+ */
+// oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary gate for records without an owning schema: the guard narrows unknown intake values to a keyed record; each call site supplies its own expected key set.
+export function hasExactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+  return (
+    value !== null &&
+    isObjectValue(value) &&
+    !Array.isArray(value) &&
+    JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort())
+  );
+}
