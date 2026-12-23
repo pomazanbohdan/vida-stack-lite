@@ -142,116 +142,6 @@
       "fingerprint": "8ac96c79f73b95fc"
     },
     {
-      "rule": "invariant-argument",
-      "key": "src/config/repair-payload-boundary.ts#denyRetainedRecoveryArchive(cause)",
-      "fingerprint": "36439aef1bd11a2f"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/config/repair-release-retarget-boundary.ts#nativeBytes(key)",
-      "fingerprint": "2db044e4dac47e76"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/config/safe-repository-access.ts#moveAndRemovePinnedLock(readOwner)",
-      "fingerprint": "3e4d9f47dbb296bd"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/governance/edictum-boundary.ts#hasErrorCode(code)",
-      "fingerprint": "18a9c729df5468b8"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/governance/edictum-boundary.ts#validateWorkflowIdentity(label)",
-      "fingerprint": "f74ae993004db59f"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/host-state.ts#HostStateStore.#load(continuationRepairOverlay)",
-      "fingerprint": "b65dbac2a8f4b72e"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/lifecycle/runtime-facade.ts#integerOrNull(minimum)",
-      "fingerprint": "3ad1b34577156691"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/orchestration/completed-source-report-recovery.ts#completedSourceReportRecoveryReceiptJson(depth)",
-      "fingerprint": "58583b4ca252b6cf"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/orchestration/completed-source-report-recovery.ts#stringList(maximumCount)",
-      "fingerprint": "f8e191896eb3c3a1"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/orchestration/completed-source-report-recovery.ts#text(maximum)",
-      "fingerprint": "af3534b38898d5bc"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/orchestration/expired-issued-source-report-recovery.ts#parseText(maximum)",
-      "fingerprint": "0b80e463e28c8a21"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/orchestration/historical-corrective-rebind.ts#parseOperationPlan(contentCause)",
-      "fingerprint": "26572288d1c70776"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/orchestration/initial-source-frontier-code-rebind.ts#serializeInitialSourceFrontierCodeRebindReceipt(depth)",
-      "fingerprint": "de651f5d5a6db11c"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/orchestration/initial-source-receipt-validation.ts#serializeInitialSourceContinuationReceipt(depth)",
-      "fingerprint": "5b6ec0689fb2dfeb"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/orchestration/persistent-session-handoff.ts#hasNodeErrorCode(code)",
-      "fingerprint": "2020d0422bd5b61e"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/orchestration/runtime-code-rebind-contract.ts#boundedText(maximum)",
-      "fingerprint": "8680092251bc7f89"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/research-journal-contract.ts#hasErrorCode(code)",
-      "fingerprint": "172ad2afbbc312bf"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/research-journal-contract.ts#hash(name)",
-      "fingerprint": "7d7be93684ac596a"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/research-journal-contract.ts#id(name)",
-      "fingerprint": "b5f96327659a9fbb"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/research-journal-contract.ts#optionalText(maximum)",
-      "fingerprint": "57e2cce5ed10e6f0"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/research-journal-contract.ts#strings(maximum)",
-      "fingerprint": "9cebd98e0be19e9b"
-    },
-    {
-      "rule": "invariant-argument",
-      "key": "src/research-journal-contract.ts#validateRecommendation(decision)",
-      "fingerprint": "c92228a2069d2524"
-    },
-    {
       "rule": "module-cycle",
       "key": "directories:src/config,src/documentation,src/governance,src/lifecycle,src/orchestration,src/work-items",
       "fingerprint": "c13e82131d08103a"
@@ -325,21 +215,6 @@
       "rule": "type-clone",
       "key": "src/documentation/transition-proof.ts#FileChange",
       "fingerprint": "0ede0eecb7b499a9"
-    },
-    {
-      "rule": "type-clone",
-      "key": "src/governance/operation-policy.ts#OperationPolicy",
-      "fingerprint": "e05ca847d691350e"
-    },
-    {
-      "rule": "type-clone",
-      "key": "src/host-state.ts#TaskSourceActionRow",
-      "fingerprint": "5ec80844efe8f830"
-    },
-    {
-      "rule": "type-clone",
-      "key": "src/host-state.ts#TaskSourceOperationRow",
-      "fingerprint": "1df36b421206a619"
     },
     {
       "rule": "unread-data-field",
