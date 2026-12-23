@@ -20,6 +20,7 @@
         "@aranlucas/oxlint-plugin-anti-slop": "0.1.2",
         "@babel/core": "8.1.5",
         "@babel/types": "8.1.5",
+        "@pfaulabs/tsuka": "0.5.1",
         "@stryker-mutator/api": "10.1.1",
         "@stryker-mutator/core": "10.1.1",
         "@types/bun": "1.5.0",
@@ -381,6 +382,18 @@
     "@oxlint/binding-win32-x64-msvc": ["@oxlint/binding-win32-x64-msvc@1.98.0", "", { "os": "win32", "cpu": "x64" }, "sha512-kWNPpX2Nw06c4QrxmGVW6tv2a0oIw0DcoBjLXF6JFTDMdPjAuCCDgMUSzOGnXVJ5GviZvONUe+5igZDnIIZqkg=="],
 
     "@oxlint/plugins": ["@oxlint/plugins@1.99.0", "", {}, "sha512-CjStYF1dca8eRftFH/oCDUCYSBOngmO191mve1OuDX4uPQKiHOHaG9zIeip1DTedkzXDyPfrQT5YuqLU0aalZw=="],
+
+    "@pfaulabs/tsuka": ["@pfaulabs/tsuka@0.5.1", "", { "optionalDependencies": { "@pfaulabs/tsuka-darwin-arm64": "0.5.1", "@pfaulabs/tsuka-darwin-x64": "0.5.1", "@pfaulabs/tsuka-linux-arm64-gnu": "0.5.1", "@pfaulabs/tsuka-linux-x64-gnu": "0.5.1", "@pfaulabs/tsuka-win32-x64": "0.5.1" }, "bin": { "tsuka": "bin/tsuka.js" } }, "sha512-pbfHSrHDr1ZFIln0v3An+L2giAbIc1lo/7H1yLNOMqxfgeiqNwbjnAmuH32oEl3CTy4BozKPdJ3tyttc5cJKSw=="],
+
+    "@pfaulabs/tsuka-darwin-arm64": ["@pfaulabs/tsuka-darwin-arm64@0.5.1", "", { "os": "darwin", "cpu": "arm64" }, "sha512-OF03k6XxoB5J1mrd8A8A1CVUSCY+fdlUrjf0vsd4Xd+dRzL+eeD+tvrNHINDJx9Kg/mnztc0pKNEWlJpHF+Naw=="],
+
+    "@pfaulabs/tsuka-darwin-x64": ["@pfaulabs/tsuka-darwin-x64@0.5.1", "", { "os": "darwin", "cpu": "x64" }, "sha512-UniDeSjiT57Pu2BCmPjTVHSXCA7AJVOp/uxVIdy02BX9pIShpIP6pb4SrpMBDEv8+eLpvWcI5Pm/9y7Q3sQCEg=="],
+
+    "@pfaulabs/tsuka-linux-arm64-gnu": ["@pfaulabs/tsuka-linux-arm64-gnu@0.5.1", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-9poviRs1eFnvPUojkElH9NAnOqcLz4/orBqZmET03hGpd4UJktnI6bocsnhCHJmmLqTrpricOE8qGkJiIri5tg=="],
+
+    "@pfaulabs/tsuka-linux-x64-gnu": ["@pfaulabs/tsuka-linux-x64-gnu@0.5.1", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-vmluCFSrxRvws7miTD2QVhtjspVgQoSrFZke6lKiamTTsjW/vQrPborVDPfbW6gUekX7Qh9y2qrW6XBDWRQBIg=="],
+
+    "@pfaulabs/tsuka-win32-x64": ["@pfaulabs/tsuka-win32-x64@0.5.1", "", { "os": "win32", "cpu": "x64" }, "sha512-CcVkRl5cjzCXvyLMr+oUYy/iRfbXmVUCnqQ597KGDwJdBmZ8/HGH/4GzFW7q6CJp1UyJFhJnPGPw8TMofDvIIw=="],
 
     "@posthog/core": ["@posthog/core@1.74.3", "", { "dependencies": { "@posthog/types": "^1.430.2" } }, "sha512-Gtpm7ysRgBVgxi+HRcaAczeGvIr5fiz6xh1w6eNFSJMJQe601csq/tUlXzk8qF1VaKJiyiInAZXR23fNzntLyw=="],
 
