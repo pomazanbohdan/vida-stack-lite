@@ -77,6 +77,7 @@ describe('staged Git snapshot', () => {
       const file = 'tests/value.test.ts';
       const suite = "import {test,expect} from 'bun:test'; import { value } from '../src/value'; ";
       const body = "test('value', () => expect(value).toBe(true));";
+      const why = JSON.stringify([{ test: 'packages/agent/' + file, defect: 'value is not true' }]);
 
       const proof = (source: string, module = 'value.ts', extra = '') =>
         stagedTaskProof(
@@ -95,6 +96,7 @@ describe('staged Git snapshot', () => {
             stagedText: (name) => (name.endsWith(file) ? source : 'export const value=true;'),
           },
           true,
+          why,
         );
 
       for (const [source, message] of [
@@ -120,7 +122,8 @@ describe('staged Git snapshot', () => {
       const table = proof(suite + "test.each([true,false])('case %s',v=>expect(value).toBe(v));");
       expect(table?.registrations).toEqual([{ file: 'packages/agent/' + file, before: 0, after: 1 }]);
       stage(file, suite + body + "test('negative',()=>expect(value).not.toBe(false));");
-      await check();
+      await rejects(check(), /defect they catch/u);
+      await check(why);
       command(current.root, ['commit', '-qm', 'baseline']);
       stage('src/value.ts', 'export const value = false;');
       stage(

@@ -17,6 +17,34 @@ No test quota. Cosmetic edits, empty selections, omitted cases and stale evidenc
 cannot close a task. Missing proof stays open. FAIL and UNKNOWN retain their owners.
 Delivery and attributable user acceptance are separate.
 
+## Choosing a test
+
+A test earns its place by a defect only it catches. Counts and coverage percentages
+show neither. Take the first step that suffices:
+
+1. Name the defect. Without one, add no test.
+2. Keep the existing check when it already fails on that defect.
+3. Make the defect impossible: a type, a storage constraint or a simpler structure.
+4. Reject it at ingress or by a static rule.
+5. State a law: one property or model instead of a list of examples.
+6. Add a row to an existing table.
+7. Cross a real boundary only for a defect that lives there.
+8. Add one end-to-end path for a critical user route, without repeating lower branches.
+
+A new permanent test fails on the previous version or on an injected defect and
+passes on the fix. Record expectations from the requirement before writing tests,
+never from current output. Probes and diagnostic tests stay uncommitted. Weakening
+an assertion, deleting a case or updating a snapshot needs a requirement change.
+
+Do not add a test that repeats the compiler, schema or library, mirrors the
+implementation or its own stub, pins text or constants without a contract, waits
+on a real clock or asserts nothing. Access, privacy, data integrity, migrations,
+concurrency, recovery, money, irreversible effects and real-defect regressions are
+never removed on coverage, name or a model's opinion alone.
+
+Reduce cost in this order: slow construction, then selection, then duplicates.
+Profile first. A deletion that saves seconds is not worth its review.
+
 ## New and modified files
 
 The [function inventory](tooling/function-inventory.ts) covers every maintained function,
@@ -66,6 +94,12 @@ reuse, `quality:task` and pre-commit use the same executable proof. Keep the
 declaration in the command environment through commit. Independent review binds
 each named case to the changed behavior and its regression risk.
 
+A new test registration states the defect it catches. Add
+`{ "test": "<suite path>", "defect": "<failure the existing checks miss>" }` to the
+same `VIDA_TASK_REUSE` array, once per suite that gains registrations. A registration
+that replaces a removed one needs no defect. A suite split into more cases than it
+removed needs one. The report lists the declarations for review.
+
 Removing a test registration requires an equivalent surviving case. In the same
 `VIDA_TASK_REUSE` array, use `test`, `case`, `criterion` and
 `replaces: { "test": "<old path>", "line": 1, "column": 1 }` in place of `source`.
@@ -79,6 +113,7 @@ For review, set `VIDA_TASK_PROOF_FILE` to a new absolute path when running
 New and touched suites fit the [size limits](tooling/task-proof.ts). `quality:test-size` lists the migration backlog. Each file
 owns a behavior or role and runs independently via `test:targeted`. Shared
 fixtures have no test registrations. Generated checks use [assertProperty](tests/helpers/assert-property.ts) for execution and replay evidence. Measure bytes, cases and elapsed time separately.
+The report records `elapsedMs` per suite. It is an observation, not a budget.
 Only an authorized `quality:task:mutation` runs matching pilots. Unmapped changes
 need independent equivalent detection evidence. A new delta invalidates the report.
 
@@ -88,6 +123,7 @@ need independent equivalent detection evidence. A new delta invalidates the repo
 
 | Boundary | Evidence required for closure |
 | --- | --- |
+| New registration | The stated defect is real and no existing case catches it. The gate checks only that it is stated. |
 | Test selection | Observable defect and relevant caller for every changed behavior. Import reachability alone cannot establish this. |
 | Repeated examples | Distinct failure modes or one typed table. A property or model has an independent oracle, reproducible seed and retained regressions. |
 | Types and effects | Invalid internal states are unrepresentable. External data still has rejection cases. Real adapters retain failure, recovery and state checks. |

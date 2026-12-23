@@ -508,6 +508,10 @@ failure evidence and all other retained scratch. Reuse the latest inventory.
 
 ## Design a regression
 
+First decide whether a new test is needed: follow
+[choosing a test](../../../packages/agent/TESTING.md#choosing-a-test). Committing a
+new registration needs its `defect` declaration in `VIDA_TASK_REUSE`.
+
 Trace the complete producer before choosing a state-version oracle. A stable
 payload digest can accompany an increased CAS revision. Assert those separately
 and pass the returned version to the next operation; do not infer version identity

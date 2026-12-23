@@ -292,11 +292,17 @@ const removedLocation = z.strictObject({
   column: z.number().int().positive(),
 });
 
+const newDefect = z.strictObject({
+  test: z.string().trim().min(1),
+  defect: z.string().trim().min(1),
+});
+
 const proofDeclaration = z
   .array(
     z.union([
       namedProof.extend({ source: z.string().trim().min(1) }),
       namedProof.extend({ replaces: removedLocation }),
+      newDefect,
     ]),
   )
   .min(1);
@@ -326,6 +332,7 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
   );
 
   const replacementSuites = new Set(declarations.flatMap((entry) => ('replaces' in entry ? [entry.test] : [])));
+  const defects = declarations.filter((entry) => 'defect' in entry);
   const analysis = architecture(snapshot, pair.sources, pair.previous, replacementSuites);
   const links = sourceLinks(analysis.runtime, analysis.links);
   const selected = new Set(pair.tests.map((test) => test.file));
@@ -364,6 +371,7 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
   }
 
   const registrations = [];
+  const added = new Map<string, number>();
 
   const changes = [...pair.removed].map(([file, id]) => {
     const previous = snapshot.previousBlob(id);
@@ -403,12 +411,16 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
     }
 
     rememberRemoved(file, before, prior.registrations, current.registrations);
+    const fresh = removedRegistrations(current.registrations, prior.registrations).length;
+
+    if (fresh) added.set(file, fresh);
 
     links.check(file);
     registrations.push({ file, before: prior.count, after: current.count });
   }
 
   for (const declaration of declarations) {
+    if ('defect' in declaration) continue;
     const { test, case: scenario } = declaration;
     const replacement = 'replaces' in declaration;
     const text = snapshot.stagedText(test);
@@ -437,6 +449,7 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
       if (!original) throw new Error('Replacement must name one staged removed registration: ' + location);
 
       removed.delete(location);
+      added.set(test, (added.get(test) ?? 0) - 1);
       replacements.push({
         ...declaration,
         testSha256,
@@ -470,12 +483,25 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
         [...removed].map(([location, item]) => `${location} ${item.title}`).join('\n'),
     );
 
+  const unexplained = new Set([...added].flatMap(([file, count]) => (count > 0 ? [file] : [])));
+
+  for (const { test } of defects) {
+    if (!unexplained.delete(test))
+      throw new Error('Defect declaration needs one suite with new registrations: ' + test);
+  }
+
+  if (unexplained.size)
+    throw new Error(
+      'New test registrations need the defect they catch, as {"test","defect"} in VIDA_TASK_REUSE:\n' +
+        [...unexplained].join('\n'),
+    );
+
   if (!selected.size && analysis.runtime.size)
     throw new Error(
       'Stage the matching test architecture change for this Agent task: ' + [...analysis.runtime].join(', '),
     );
 
-  if (!pair.sources.length && !pair.retired.length && !replacements.length) {
+  if (!pair.sources.length && !pair.retired.length && !replacements.length && !defects.length) {
     if (mandatory) throw new Error('Stage one Agent implementation task before closeout.');
 
     return undefined;
@@ -491,6 +517,7 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
     generated: [...analysis.generated],
     declarations: evidence,
     replacements,
+    defects,
     reused,
     retired: pair.retired,
     tests: [...selected],
@@ -677,6 +704,7 @@ export function runTaskProof(
     automatic: proof.automatic,
     reused: proof.declarations,
     replacements: proof.replacements,
+    defects: proof.defects,
     testBytes: proof.changes,
     testByteDelta: proof.changes.reduce((total, item) => total + item.afterBytes - item.beforeBytes, 0),
     deltaSha256: createHash('sha256').update(proof.delta).digest('hex'),

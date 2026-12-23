@@ -175,6 +175,8 @@ export function createPrecommitFixture(
     'packages/agent/src/index.ts',
     'packages/agent/tests/value.test.ts',
   ]);
+  // Without a baseline every suite reads as newly added to the staged task gate.
+  fixtureGit(root, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'base']);
 
   return root;
 }

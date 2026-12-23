@@ -144,7 +144,9 @@ test('an indirect I/O dependency fails even when only the helper changed', () =>
 });
 
 test('file and scenario budgets apply even to test-only commits', () => {
-  const check = (text: string) => stagedTaskProof(snapshot({ [suite]: text }, [suite]));
+  const check = (text: string, reuse?: string) => stagedTaskProof(snapshot({ [suite]: text }, [suite]), false, reuse);
+
+  const why = JSON.stringify([{ test: suite, defect: 'value differs from 1' }]);
 
   for (const [body, reason] of [
     ['\n'.repeat(501) + example, /lines/u],
@@ -153,14 +155,16 @@ test('file and scenario budgets apply even to test-only commits', () => {
     [' '.repeat(32768) + example, /bytes/u],
   ] as const)
     expect(() => check(body)).toThrow(reason);
-  expect(check(example)).toBeUndefined();
+  expect(() => check(example)).toThrow(/defect they catch/u);
+  expect(check(example, why)?.tests).toEqual([suite]);
   expect(() => check(example.replace('test(', 'test.skipIf(flag)('))).toThrow(/disabled/u);
   expect(() => check(header + "test('empty',()=>{});")).toThrow(/empty test/u);
 
   const long = example + '\n'.repeat(520) + '// end';
-  const edit = (text: string) => stagedTaskProof(reduceSuite(long, text));
+  const edit = (text: string, reuse?: string) => stagedTaskProof(reduceSuite(long, text), false, reuse);
 
   expect(() => edit(long.replace('\n', '').replace('toBe(1)', 'toBe(2)'))).not.toThrow();
+  expect(() => edit(long.replace('\n', '').replace('toBe(1)', 'toBe(2)'), why)).toThrow(/Defect declaration/u);
   expect(() => edit(long.replace('toBe(1)', 'toBe(2)'))).toThrow(/lines/u);
   expect(() => edit(long.replace('toBe(1)', 'toBe(2)') + '\n// more')).toThrow(/lines/u);
 });
