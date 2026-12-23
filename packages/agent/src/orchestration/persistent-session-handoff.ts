@@ -137,8 +137,8 @@ function parsePolicyWorkItem(value: unknown) {
     .safeParse(value);
 }
 
-function hasNodeErrorCode(error: unknown, code: string): boolean {
-  return error instanceof Error && 'code' in error && error.code === code;
+function hasNodeErrorCode(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
 
 function resumeStatus(state: PersistentSessionHandoffState): PersistentSessionSnapshot['resume_status'] {
@@ -771,7 +771,7 @@ export function openConfiguredSessionHandoffStore(repositoryRoot: string): Persi
       'session handoff database path is unsafe',
     );
   } catch (error) {
-    if (!hasNodeErrorCode(error, 'ENOENT')) throw error;
+    if (!hasNodeErrorCode(error)) throw error;
   }
 
   const database = openHostStateDatabase(
@@ -1191,7 +1191,7 @@ export function openConfiguredMastraSessionLedger(
         'Mastra session ledger database path is unsafe',
       );
     } catch (error) {
-      if (!hasNodeErrorCode(error, 'ENOENT')) throw error;
+      if (!hasNodeErrorCode(error)) throw error;
     }
   }
 

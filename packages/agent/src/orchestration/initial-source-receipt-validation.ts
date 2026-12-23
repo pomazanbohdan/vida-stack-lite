@@ -32,14 +32,11 @@ import { hashPattern as digestPattern } from './host-state-error.js';
 export const receiptByteLimit = 64 * 1024 * 1024;
 
 /** Preserve each retained component's domain bounds and actual envelope depth. */
-export function serializeInitialSourceContinuationReceipt(
-  receipt: InitialSourceContinuationReceipt,
-  depth = 0,
-): string {
-  canonicalJsonAtDepth(null, depth);
+export function serializeInitialSourceContinuationReceipt(receipt: InitialSourceContinuationReceipt): string {
+  canonicalJsonAtDepth(null, 0);
   requireInitial(isPlainRecord(receipt) && hasEnvelopeKeys(receipt, receiptKeys), 'receipt envelope keys differ');
 
-  const payload = canonicalJsonComponents(receipt, depth, (value, at, key) =>
+  const payload = canonicalJsonComponents(receipt, 0, (value, at, key) =>
     key === 'prior_ledger' || key === 'successor_ledger'
       ? coordinationLedgerJson(value, at)
       : canonicalJsonAtDepth(value, at),

@@ -21,13 +21,9 @@ function exactKeys(
   );
 }
 
-function boundedText(value: unknown, maximum = 2048): value is string {
+function boundedText(value: unknown): value is string {
   return (
-    isStringValue(value) &&
-    value.length > 0 &&
-    value.length <= maximum &&
-    value.trim() === value &&
-    !/\p{Cc}/u.test(value)
+    isStringValue(value) && value.length > 0 && value.length <= 2048 && value.trim() === value && !/\p{Cc}/u.test(value)
   );
 }
 

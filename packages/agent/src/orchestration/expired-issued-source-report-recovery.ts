@@ -147,7 +147,7 @@ function parseHash(value: unknown, label: string): string {
   return value;
 }
 
-function parseText(value: unknown, label: string, maximum = 4096): string {
+function parseText(value: unknown, label: string, maximum: number): string {
   requireRecovery(
     isStringValue(value) &&
       value.length > 0 &&

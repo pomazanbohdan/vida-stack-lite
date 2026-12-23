@@ -1403,7 +1403,7 @@ function moveAndRemovePinnedLock(
   label: string,
   expected: BigIntStats,
   predicate: LockRemovalPredicate,
-  readOwner = true,
+  readOwner: boolean,
   pinnedReadFd?: number,
 ): boolean {
   const native = linuxNativeBinding;

@@ -690,7 +690,7 @@ function validateWorkflowHostBindings(bindings: WorkflowHostBindings): void {
     all(Boolean(bindings), isObjectValue(bindings), isFunctionValue(bindings.consumeApproval)),
     'Edictum workflow host approval consumer is required',
   );
-  validateWorkflowIdentity(bindings.authenticatedPrincipal, 'authenticated host principal');
+  validateWorkflowIdentity(bindings.authenticatedPrincipal);
   requireAbsoluteRepositoryRoot(bindings.repositoryRoot);
   requireCondition(
     all(
@@ -715,7 +715,7 @@ function workflowHostBindingsFromCapability(value: WorkflowHostCapability): Work
   return bindings!;
 }
 
-function validateWorkflowIdentity(value: string, label: string): void {
+function validateWorkflowIdentity(value: string): void {
   const normalized = stringValue(value);
   requireCondition(
     all(
@@ -723,7 +723,7 @@ function validateWorkflowIdentity(value: string, label: string): void {
       WORKFLOW_APPROVAL_IDENTITY_PATTERN.test(normalized),
       Buffer.byteLength(normalized, 'utf8') <= WORKFLOW_APPROVAL_IDENTITY_MAX_BYTES,
     ),
-    `${label} is invalid`,
+    'authenticated host principal is invalid',
   );
 }
 
@@ -1186,7 +1186,7 @@ async function createFileWorkflowHostCapabilityInternal(
   configuredStoreId?: string,
   beforeCommit: () => void = () => undefined,
 ): Promise<WorkflowHostCapability> {
-  validateWorkflowIdentity(authenticatedPrincipal, 'authenticated host principal');
+  validateWorkflowIdentity(authenticatedPrincipal);
   const root = requireAbsoluteRepositoryRoot(repositoryRoot);
   const access = requireSafeRepositoryAccess(root);
   const initialConfig = loadRuntimeConfig(root);
@@ -1309,7 +1309,7 @@ function issueWorkflowHostProof(
   configuredStoreId?: string,
 ): WorkflowHostAuthenticationProof {
   const root = requireAbsoluteRepositoryRoot(repositoryRoot);
-  validateWorkflowIdentity(authenticatedPrincipal, 'authenticated host principal');
+  validateWorkflowIdentity(authenticatedPrincipal);
   requireCondition(
     configuredStoreId === undefined || WORKFLOW_STORE_ID_PATTERN.test(configuredStoreId),
     'Edictum workflow host store id is invalid',
@@ -1734,11 +1734,11 @@ function isErrorCodeCarrier(value: unknown): value is ErrorCodeCarrier {
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- errors arrive as unknown from catch blocks; classification is structural, not parseable input.
-function hasErrorCode(error: unknown, code: string): boolean {
+function hasErrorCode(error: unknown): boolean {
   if (!isErrorCodeCarrier(error)) return false;
   const causeCode = isErrorCodeCarrier(error.cause) ? error.cause.code : undefined;
 
-  return [error.code, causeCode].includes(code);
+  return [error.code, causeCode].includes('EEXIST');
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: reservation records arrive from callers as unvalidated JSON or SQLite payloads; the owner contract schema validates before typed use.
@@ -1846,7 +1846,7 @@ async function writeReservationTransition(
   await ResultAsync.fromPromise(writeExclusiveJson(reservationRoot, marker, withResult), (error) => error).match(
     () => undefined,
     (error) => {
-      requireCondition(hasErrorCode(error, 'EEXIST'), 'durable reservation terminal write failed');
+      requireCondition(hasErrorCode(error), 'durable reservation terminal write failed');
       const after = readReservation(reservationRoot, file);
       requireCondition(
         all(after?.status === status, after?.fencing_token === current.fencing_token),
@@ -1897,7 +1897,7 @@ export async function createFileOperationReservationStore(
     ).match(
       (value) => value,
       (error) => {
-        requireCondition(hasErrorCode(error, 'EEXIST'), 'durable reservation write failed');
+        requireCondition(hasErrorCode(error), 'durable reservation write failed');
 
         return null;
       },

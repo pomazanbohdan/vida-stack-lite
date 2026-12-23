@@ -64,10 +64,10 @@ function optionalText(value: unknown, name: string): string | null {
   return text(value, name);
 }
 
-function integerOrNull(value: unknown, name: string, minimum: number): number | null {
+function integerOrNull(value: unknown, name: string): number | null {
   if (value === null || value === undefined) return null;
 
-  if (!isCanonicalJsonNumber(value) || !Number.isSafeInteger(value) || value < minimum) fail(`${name} invalid`);
+  if (!isCanonicalJsonNumber(value) || !Number.isSafeInteger(value) || value < 1) fail(`${name} invalid`);
 
   return value;
 }
@@ -116,13 +116,12 @@ function identity(input: JsonObject): RuntimeAssuranceIdentity {
 
   const value: RuntimeAssuranceIdentity = {
     work_id: text(input.work_id, 'assurance context work id'),
-    revision: integerOrNull(input.revision, 'assurance context revision', 1),
+    revision: integerOrNull(input.revision, 'assurance context revision'),
     source_revision: text(input.source_revision, 'assurance context source revision'),
     lifecycle_state: text(input.lifecycle_state, 'assurance context lifecycle state'),
     sealed_revision: integerOrNull(
       pick(input, 'sealed_revision', packet.sealed_revision),
       'assurance context sealed revision',
-      1,
     ),
     implementation_fingerprint: digestOrNull(
       pick(input, 'implementation_fingerprint', packet.implementation_fingerprint),
@@ -132,12 +131,11 @@ function identity(input: JsonObject): RuntimeAssuranceIdentity {
     packet_version: integerOrNull(
       pick(input, 'packet_version', packet.packet_version),
       'assurance context packet version',
-      1,
     ),
-    wave: integerOrNull(pick(input, 'wave', packet.wave), 'assurance context wave', 1),
-    generation: integerOrNull(pick(input, 'generation', packet.generation), 'assurance context generation', 1),
+    wave: integerOrNull(pick(input, 'wave', packet.wave), 'assurance context wave'),
+    generation: integerOrNull(pick(input, 'generation', packet.generation), 'assurance context generation'),
     review_mode: optionalText(input.review_mode, 'assurance context review mode'),
-    requested_reviewers: integerOrNull(input.requested_reviewers, 'assurance context reviewer count', 1),
+    requested_reviewers: integerOrNull(input.requested_reviewers, 'assurance context reviewer count'),
     capability_epoch: optionalText(input.capability_epoch, 'assurance context capability epoch'),
     lease_expires_at: optionalText(input.lease_expires_at, 'assurance context lease expiry'),
     platform_knowledge_context_id: optionalText(input.platform_knowledge_context_id, 'assurance context knowledge id'),
@@ -319,8 +317,8 @@ function validateDeltaIdentity(delta: JsonObject): void {
 
   if (delta.from_revision === undefined || delta.to_revision === undefined)
     fail('assurance status delta revisions invalid');
-  integerOrNull(delta.from_revision, 'assurance status delta from revision', 1);
-  integerOrNull(delta.to_revision, 'assurance status delta to revision', 1);
+  integerOrNull(delta.from_revision, 'assurance status delta from revision');
+  integerOrNull(delta.to_revision, 'assurance status delta to revision');
 
   if (digestOrNull(delta.context_id, 'assurance status delta context id') === null)
     fail('assurance status delta context id invalid');

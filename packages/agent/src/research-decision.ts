@@ -565,7 +565,7 @@ function authorityCheckpoint(
   try {
     return readJson(root, relative);
   } catch (error) {
-    if (hasErrorCode(error, 'ENOENT')) fail('authority checkpoint is missing', 'GAP-DECISION-AUTHORITY-001');
+    if (hasErrorCode(error)) fail('authority checkpoint is missing', 'GAP-DECISION-AUTHORITY-001');
     throw error;
   }
 }
@@ -861,7 +861,7 @@ function resolveCanonicalEvidence(
     try {
       evidence = readJson(root, relative);
     } catch (error) {
-      if (hasErrorCode(error, 'ENOENT')) fail('decision evidence is missing: ' + relative, 'GAP-RESEARCH-EVIDENCE-001');
+      if (hasErrorCode(error)) fail('decision evidence is missing: ' + relative, 'GAP-RESEARCH-EVIDENCE-001');
       throw error;
     }
 

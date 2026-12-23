@@ -10337,14 +10337,10 @@ export class HostStateStore {
 
     return ledger;
   }
-  #load(
-    kind: 'work' | 'ledger',
-    id: string,
-    continuationRepairOverlay?: DeliveredContinuationRepairDigestOverlay,
-  ): WorkState | CoordinationLedger | null {
+  #load(kind: 'work' | 'ledger', id: string): WorkState | CoordinationLedger | null {
     const row = readWorkspaceStateSqlRow(this.#database, this.#workspaceId, kind, id);
 
-    return row === null ? null : this.#decodeStoredStateRow(row, continuationRepairOverlay);
+    return row === null ? null : this.#decodeStoredStateRow(row);
   }
   #readWorkState(identity: WorkIdentity, continuationRepairOverlay?: DeliveredContinuationRepairDigestOverlay) {
     const row = readWorkspaceStateSqlRow(this.#database, this.#workspaceId, 'work', identityKey(identity));

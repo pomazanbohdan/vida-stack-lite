@@ -500,12 +500,9 @@ function validateInitialSourceFrontierCodeRebindRecord(value: unknown): InitialS
   return record;
 }
 
-function serializeInitialSourceFrontierCodeRebindReceipt(
-  receipt: InitialSourceFrontierCodeRebindReceipt,
-  depth = 0,
-): string {
+function serializeInitialSourceFrontierCodeRebindReceipt(receipt: InitialSourceFrontierCodeRebindReceipt): string {
   assertExactEnvelope(receipt, receiptKeys, 'receipt');
-  canonicalJsonAtDepth(null, depth);
+  canonicalJsonAtDepth(null, 0);
 
   const payload =
     '{' +
@@ -516,8 +513,8 @@ function serializeInitialSourceFrontierCodeRebindReceipt(
           JSON.stringify(key) +
           ':' +
           (key === 'record'
-            ? serializeInitialSourceFrontierCodeRebindRecord(receipt.record, depth + 1)
-            : canonicalJsonAtDepth(receipt[key], depth + 1)),
+            ? serializeInitialSourceFrontierCodeRebindRecord(receipt.record, 1)
+            : canonicalJsonAtDepth(receipt[key], 1)),
       )
       .join(',') +
     '}';

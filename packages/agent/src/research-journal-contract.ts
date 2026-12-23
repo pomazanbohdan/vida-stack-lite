@@ -174,13 +174,13 @@ export function optionalSchema(value: CanonicalJsonValue | undefined, name: stri
     fail(name + ' metadata is invalid', 'GAP-RESEARCH-DECISION-SCHEMA-001');
 }
 
-export function id(value: CanonicalJsonValue | undefined, name = 'id', pattern = RESULT_ID): string {
+export function id(value: CanonicalJsonValue | undefined, name: string, pattern = RESULT_ID): string {
   if (!isStringValue(value) || !pattern.test(value)) fail(name + ' invalid');
 
   return value;
 }
 
-export function hash(value: CanonicalJsonValue | undefined, name = 'digest'): string {
+export function hash(value: CanonicalJsonValue | undefined, name: string): string {
   if (!isStringValue(value) || !DIGEST.test(value)) fail(name + ' invalid');
 
   return value;
@@ -200,7 +200,7 @@ export function date(value: CanonicalJsonValue | undefined, name: string): strin
 export function strings(
   value: CanonicalJsonValue | undefined,
   name: string,
-  maximum = 128,
+  maximum: number,
   minimum = 0,
   itemMaximum = 4096,
 ): readonly string[] {
@@ -1366,7 +1366,7 @@ export function sha256(value: string | Uint8Array): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
-export function optionalText(value: CanonicalJsonValue | undefined, name: string, maximum = 4096): string | null {
+export function optionalText(value: CanonicalJsonValue | undefined, name: string, maximum: number): string | null {
   return value === null || value === undefined ? null : text(value, name, maximum);
 }
 
@@ -1443,9 +1443,11 @@ function missingFile(relative: string): NodeJS.ErrnoException {
   return error;
 }
 
-export function hasErrorCode(error: unknown, code: string): boolean {
+export function hasErrorCode(error: unknown): boolean {
   return (
-    ((isObjectValue(error) && error !== null) || typeof error === 'function') && 'code' in error && error.code === code
+    ((isObjectValue(error) && error !== null) || typeof error === 'function') &&
+    'code' in error &&
+    error.code === 'ENOENT'
   );
 }
 
@@ -2564,7 +2566,7 @@ export function validateResult(
     validateResultConflicts(value.conflicts, sourceIds);
     validateResultEvidenceClasses(value.evidence_classes);
 
-    validateRecommendation(value.options, value.recommendation, false, sourceIds);
+    validateRecommendation(value.options, value.recommendation, sourceIds);
 
     if (failed.has('readiness')) fail('readiness invalid');
 
@@ -2587,7 +2589,7 @@ export function validateResult(
   validateResultConflicts(value.conflicts, sourceIds);
   validateResultEvidenceClasses(value.evidence_classes);
 
-  validateRecommendation(value.options, value.recommendation, false, sourceIds);
+  validateRecommendation(value.options, value.recommendation, sourceIds);
   validateCompleteness(value);
   validateReadyTrace(value);
   assertDigest(value, 'ResearchResult');
@@ -2617,10 +2619,9 @@ const recommendationSchema = z.strictObject({
 function validateRecommendation(
   options: CanonicalJsonValue | undefined,
   recommendation: CanonicalJsonValue | undefined,
-  decision: boolean,
   evidenceIds?: ReadonlySet<string>,
 ): void {
-  const optionSet = optionIds(options, decision ? 'decision options' : 'options', decision, evidenceIds);
+  const optionSet = optionIds(options, 'options', false, evidenceIds);
 
   if (recommendation === null) return;
   const value = asRecord(recommendation, 'recommendation');
@@ -2793,7 +2794,7 @@ export function validateSynthesis(
 
     validateSynthesisConflicts(value.conflicts);
 
-    validateRecommendation(value.options, value.recommendation, false);
+    validateRecommendation(value.options, value.recommendation);
 
     if (failed.has('readiness')) fail('readiness invalid');
 
@@ -2815,7 +2816,7 @@ export function validateSynthesis(
   validateSynthesisUncertainties(value.uncertainties);
   validateSynthesisConflicts(value.conflicts);
 
-  validateRecommendation(value.options, value.recommendation, false);
+  validateRecommendation(value.options, value.recommendation);
   validateCompleteness(value);
   validateReadyTrace(value);
   assertDigest(value, 'ResearchSynthesis');
@@ -3467,7 +3468,7 @@ function cacheRead(root: string, relative: string): ActivationCache | null {
       created_at: isStringValue(value.created_at) ? value.created_at : '',
     };
   } catch (error) {
-    if (hasErrorCode(error, 'ENOENT') || error instanceof SyntaxError) return null;
+    if (hasErrorCode(error) || error instanceof SyntaxError) return null;
 
     if (
       error instanceof ResearchDecisionError &&

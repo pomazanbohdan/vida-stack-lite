@@ -247,7 +247,7 @@ function hash(value: unknown): value is string {
   return isStringValue(value) && hashPattern.test(value);
 }
 
-function text(value: unknown, maximum = 4096): value is string {
+function text(value: unknown, maximum: number): value is string {
   return (
     isStringValue(value) &&
     value.length > 0 &&
@@ -273,10 +273,10 @@ function schemaText(value: unknown): value is string {
   return isStringValue(value) && value.length > 0 && value.length <= 2048;
 }
 
-function stringList(value: unknown, maximumCount = 16384): value is readonly string[] {
+function stringList(value: unknown): value is readonly string[] {
   return (
     Array.isArray(value) &&
-    value.length <= maximumCount &&
+    value.length <= 16384 &&
     value.every((entry: unknown) => schemaText(entry)) &&
     new Set(value).size === value.length
   );
@@ -875,8 +875,8 @@ export function completedSourceReportRecoveryRecordJson(value: unknown, depth = 
   );
 }
 
-export function completedSourceReportRecoveryReceiptJson(value: unknown, depth = 0): string {
-  return canonicalJsonComponents(value, depth, (child, at, key) =>
+export function completedSourceReportRecoveryReceiptJson(value: unknown): string {
+  return canonicalJsonComponents(value, 0, (child, at, key) =>
     key === 'record' ? completedSourceReportRecoveryRecordJson(child, at) : canonicalJsonAtDepth(child, at),
   );
 }

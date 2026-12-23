@@ -287,9 +287,9 @@ export function assertCorrectiveRecoveryOriginalJournal(
 // mastra-session-ledger) that host-state's deny throws for
 // this retained vocabulary. host-state keeps its closure for the remaining
 // deny sites in the same validator.
-function denyRetainedRecoveryArchive(cause: string): never {
+function denyRetainedRecoveryArchive(): never {
   throw new HostStateError(
-    `historical corrective successor denied: ${cause}; denied at the successor transaction without any CAS write; history remains retained and fenced`,
+    'historical corrective successor denied: retained corrective recovery archive differs from its reference; denied at the successor transaction without any CAS write; history remains retained and fenced',
   );
 }
 
@@ -335,11 +335,10 @@ export function auditRetainedRecoveryArchives(
         'historical corrective recovery archive',
       );
     } catch {
-      denyRetainedRecoveryArchive('retained corrective recovery archive differs from its reference');
+      denyRetainedRecoveryArchive();
     }
 
-    if (createHash('sha256').update(archiveBytes!).digest('hex') !== ref.sha256)
-      denyRetainedRecoveryArchive('retained corrective recovery archive differs from its reference');
+    if (createHash('sha256').update(archiveBytes!).digest('hex') !== ref.sha256) denyRetainedRecoveryArchive();
     let archiveState: ReturnType<typeof parseMastraSessionLedgerState>;
 
     try {
@@ -348,7 +347,7 @@ export function auditRetainedRecoveryArchives(
 
       archiveState = parseMastraSessionLedgerState(recordField(originalJournal, 'state'));
     } catch {
-      denyRetainedRecoveryArchive('retained corrective recovery archive differs from its reference');
+      denyRetainedRecoveryArchive();
     }
 
     archivedItems.push(...archiveState!.completed.flatMap((wave) => wave.items), ...archiveState!.items);

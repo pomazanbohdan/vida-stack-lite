@@ -274,7 +274,6 @@ function readRetainedJson(input: {
 function parseOperationPlan(
   record: Record<string, CanonicalJsonValue>,
   schemas: readonly string[],
-  contentCause: string,
 ): Record<string, CanonicalJsonValue> {
   // Owner digest rule (runtime-config-rebind.ts operationDigest/frozenPlan):
   // Source-delivery operations digest {schema, plan}; plain config-rebind
@@ -299,7 +298,7 @@ function parseOperationPlan(
       digestPattern.test(record.plan_digest) &&
       isPlainRecord(plan) &&
       record.plan_digest === expectedPlanDigest,
-    contentCause,
+    'transition operation record content differs from its retained plan',
   );
 
   // SAFETY: record passed readRetainedJson's hash-checked JSON.parse canonical gate; the isPlainRecord
@@ -549,11 +548,7 @@ function rebuildHistoricalTransitionProof(input: {
         hashCause: 'transition operation record differs from its retained bytes',
         contentCause: 'transition operation record content differs from its retained plan',
       }),
-      plan = parseOperationPlan(
-        operation,
-        ['ConfigRebindOperation/v1'],
-        'transition operation record content differs from its retained plan',
-      );
+      plan = parseOperationPlan(operation, ['ConfigRebindOperation/v1']);
 
     requireTransition(
       transition.operation_plan_digest === operation.plan_digest,
@@ -703,11 +698,7 @@ function rebuildHistoricalTransitionProof(input: {
         hashCause: 'transition operation record differs from its retained bytes',
         contentCause: 'transition operation record content differs from its retained plan',
       }),
-      plan = parseOperationPlan(
-        operation,
-        ['ConfigRebindOperation/v1', 'SourceDeliveryConfigRebindOperation/v1'],
-        'transition operation record content differs from its retained plan',
-      );
+      plan = parseOperationPlan(operation, ['ConfigRebindOperation/v1', 'SourceDeliveryConfigRebindOperation/v1']);
 
     requireTransition(
       transition.operation_plan_digest === operation.plan_digest,

@@ -140,8 +140,8 @@ function nativeString(value: JsonRecord, key: string, label: string): string {
   return result;
 }
 
-function nativeBytes(value: JsonRecord, key: string, label: string): number {
-  const result = value[key];
+function nativeBytes(value: JsonRecord, label: string): number {
+  const result = value.bytes;
   require(isNumberValue(result) && Number.isSafeInteger(result), label);
 
   return result;
@@ -153,7 +153,7 @@ function nativeAsset(value: unknown): StandaloneManifest['asset'] {
 
   return {
     file: nativeString(value, 'file', 'candidate native asset fields invalid'),
-    bytes: nativeBytes(value, 'bytes', 'candidate native asset fields invalid'),
+    bytes: nativeBytes(value, 'candidate native asset fields invalid'),
     sha256: nativeString(value, 'sha256', 'candidate native asset fields invalid'),
   };
 }
@@ -164,7 +164,7 @@ function nativeInput(value: unknown): StandaloneManifest['inputs'][number] {
 
   return {
     path: nativeString(value, 'path', 'candidate input fields invalid'),
-    bytes: nativeBytes(value, 'bytes', 'candidate input fields invalid'),
+    bytes: nativeBytes(value, 'candidate input fields invalid'),
     sha256: nativeString(value, 'sha256', 'candidate input fields invalid'),
   };
 }
