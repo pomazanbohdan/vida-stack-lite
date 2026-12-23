@@ -76,10 +76,8 @@ import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.
  */
 
 /**
- * Structural mirror of the private `TaskSourceActionRow` type in
- * host-state.ts: the row fields assert #1 narrows after the projection and
- * payload decode. Identical fields; the boundary cannot import the private
- * host-state type without a cycle.
+ * The action-row contract assert #1 narrows after the projection and
+ * payload decode; host-state.ts imports this shape when decoding rows.
  */
 export interface TaskSourceActionRow {
   readonly operation_id: string;
@@ -91,9 +89,8 @@ export interface TaskSourceActionRow {
 }
 
 /**
- * Structural mirror of the private `TaskSourceOperationRow` type in
- * host-state.ts: the row fields assert #2 narrows after the projection and
- * payload decode. Identical fields; see above for the cycle note.
+ * The operation-row contract assert #2 narrows after the projection and
+ * payload decode; host-state.ts imports this shape when decoding rows.
  */
 export interface TaskSourceOperationRow {
   readonly operation_id: string;

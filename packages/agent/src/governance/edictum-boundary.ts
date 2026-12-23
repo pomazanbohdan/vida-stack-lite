@@ -14,7 +14,13 @@ import {
 } from './operation-reservation-contract.js';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { GovernanceDenied, OperationPolicyGuard, PolicySession, type EvaluationResult } from './operation-policy.js';
+import {
+  GovernanceDenied,
+  OperationPolicyGuard,
+  PolicySession,
+  type EvaluationResult,
+  type OperationPolicy,
+} from './operation-policy.js';
 import {
   PolicyWorkflowRuntime,
   type ToolCall,
@@ -1475,13 +1481,8 @@ export interface GovernanceBindings {
   readonly governancePolicy: EdictumGovernancePolicy;
 }
 
-export interface EdictumGovernancePolicy {
-  readonly policyVersion: string;
-  readonly maxAttempts: number;
-  readonly maxToolCalls: number;
-  readonly maxCallsPerTool: Readonly<Record<string, number>>;
-  readonly tools: Readonly<Record<string, { readonly side_effect: 'read' | 'write'; readonly idempotent: boolean }>>;
-}
+/** The governance policy shape; the operation evaluator consumes the same fields. */
+export type EdictumGovernancePolicy = OperationPolicy;
 
 export type OperationReservationStatus = 'reserved' | 'commit_unknown' | 'applied' | 'aborted';
 

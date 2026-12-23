@@ -412,6 +412,8 @@ import {
   assertTaskSourceOperationRecordForIssue,
   assertTaskSourcePreparedOperationRowRevision,
   assertTaskSourcePreparedOperationRowDigest,
+  type TaskSourceActionRow,
+  type TaskSourceOperationRow,
 } from './config/task-source-payload-boundary.js';
 import {
   assertDeliveredWorkContinuationReceipt,
@@ -1952,25 +1954,6 @@ function taskSourceTicketId(request: TaskSourceBindingRequest): string {
 function taskSourceClaimId(request: TaskSourceBindingRequest): string {
   return `task-source-claim:${request.work_id}:${request.attempt}:${request.operation_id}`;
 }
-
-type TaskSourceOperationRow = {
-  readonly operation_id: string;
-  readonly revision: number;
-  readonly payload: string;
-  readonly digest: string;
-  readonly request_id: string;
-  readonly request_digest: string;
-  readonly value: unknown;
-};
-
-type TaskSourceActionRow = {
-  readonly operation_id: string;
-  readonly request_id: string;
-  readonly revision: number;
-  readonly payload: string;
-  readonly digest: string;
-  readonly value: unknown;
-};
 
 /** Canonical projection of the persisted action row columns decodeTaskSourceActionRow consumes. */
 type CanonicalTaskSourceActionColumns = {
