@@ -1649,7 +1649,12 @@ async function evaluateCrapGate(verified?: VerifiedCoverage) {
 
       await mkdir(path.dirname(scopedPath), { recursive: true });
       await writeFile(scopedPath, JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
-      process.stdout.write(JSON.stringify({ schema: result.schema, status: result.status, report: scopedPath }) + '\n');
+      await new Promise<void>((resolve, reject) => {
+        process.stdout.write(
+          JSON.stringify({ schema: result.schema, status: result.status, report: scopedPath }) + '\n',
+          (error) => (error ? reject(error) : resolve()),
+        );
+      });
       process.exit(0);
     }
 
@@ -1880,9 +1885,12 @@ async function evaluateCrapGate(verified?: VerifiedCoverage) {
       const scopedPath = path.join(root, 'coverage/bun-unified/diagnostics', `${report.run_id}.scoped-crap.json`);
       await mkdir(path.dirname(scopedPath), { recursive: true });
       await writeFile(scopedPath, JSON.stringify(completedResult, null, 2) + '\n', { flag: 'wx' });
-      process.stdout.write(
-        JSON.stringify({ schema: completedResult.schema, status: completedResult.status, report: scopedPath }) + '\n',
-      );
+      await new Promise<void>((resolve, reject) => {
+        process.stdout.write(
+          JSON.stringify({ schema: completedResult.schema, status: completedResult.status, report: scopedPath }) + '\n',
+          (error) => (error ? reject(error) : resolve()),
+        );
+      });
       process.exit(0);
     }
 
@@ -1930,7 +1938,12 @@ async function evaluateCrapGate(verified?: VerifiedCoverage) {
     const scopedPath = path.join(root, 'coverage/bun-unified/diagnostics', `${report.run_id}.scoped-crap.json`);
     await mkdir(path.dirname(scopedPath), { recursive: true });
     await writeFile(scopedPath, JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
-    process.stdout.write(JSON.stringify({ schema: result.schema, status: result.status, report: scopedPath }) + '\n');
+    await new Promise<void>((resolve, reject) => {
+      process.stdout.write(
+        JSON.stringify({ schema: result.schema, status: result.status, report: scopedPath }) + '\n',
+        (error) => (error ? reject(error) : resolve()),
+      );
+    });
     process.exit(0);
   }
 

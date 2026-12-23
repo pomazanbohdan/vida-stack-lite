@@ -599,16 +599,17 @@ async function runMutationGate(): Promise<void> {
           .flatMap(partitionSources),
       }),
     );
-    process.exit(
+    process.exitCode =
       testRepositoryRoot === null ||
-        unassignedSources.length ||
-        unknownPartitionSources.length ||
-        invalidOverlaps.length ||
-        missingPackageSources.length ||
-        invalidZeroMutantSources.length
+      unassignedSources.length ||
+      unknownPartitionSources.length ||
+      invalidOverlaps.length ||
+      missingPackageSources.length ||
+      invalidZeroMutantSources.length
         ? 1
-        : 0,
-    );
+        : 0;
+
+    return;
   }
 
   if (testRepositoryRoot === null) throw new Error('Mutation gate requires the repository package layout.');

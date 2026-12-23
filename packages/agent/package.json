@@ -601,7 +601,7 @@
   },
   "engines": {
     "bun": "1.5.0",
-    "node": "26.11.1",
+    "node": "26.12.1",
     "npm": "12.x"
   },
   "packageManager": "bun@1.5.0"

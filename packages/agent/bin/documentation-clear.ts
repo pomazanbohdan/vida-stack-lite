@@ -89,10 +89,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     process.stdout.write(
       JSON.stringify(cliMetadataResult(['documentation-clear', ...process.argv.slice(2)], {})) + '\n',
     );
-    process.exit(0);
+    process.exitCode = 0;
+  } else {
+    runDocumentationClear(process.argv.slice(2))
+      .then((result) => process.stdout.write(JSON.stringify(result) + '\n'))
+      .catch(reportDocumentationFailure);
   }
-
-  runDocumentationClear(process.argv.slice(2))
-    .then((result) => process.stdout.write(JSON.stringify(result) + '\n'))
-    .catch(reportDocumentationFailure);
 }

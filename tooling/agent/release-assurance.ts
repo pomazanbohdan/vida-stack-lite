@@ -1772,7 +1772,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         ...releaseSourceBinding(),
       }),
     );
-    process.exit(0);
+    process.exitCode = 0;
+  } else {
+    console.log(JSON.stringify(writeLocalSourceSeal({ root: rootDefault, operation })));
   }
-  console.log(JSON.stringify(writeLocalSourceSeal({ root: rootDefault, operation })));
 }
