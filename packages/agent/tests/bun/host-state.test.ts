@@ -1,28 +1,14 @@
-import {
-  readConfiguredContinuationSessionEngineSnapshot,
-  readRetainedUnissuedSessionEngineSnapshot,
-} from '../../src/orchestration/session-engine-snapshot.ts';
-import {
-  projectConfiguredFrontierContinuationAction,
-  projectConfiguredPrewriterContinuationRequests,
-  type DeliveredWorkContinuationRequest,
-} from '../../src/orchestration/delivered-work-continuation.ts';
+import { readConfiguredContinuationSessionEngineSnapshot } from '../../src/orchestration/session-engine-snapshot.ts';
 import { seedOriginalFrontierEngine } from '../helpers/original-frontier-engine-fixture.ts';
 import { executionBudget } from '../../bin/bun.ts';
 import type { FailedPrewriterTransitionRequest } from '../../src/orchestration/failed-prewriter-transition.ts';
-import { projectRecoveryRuntimeCodeAncestor } from '../../src/orchestration/failed-prewriter-transition.ts';
-import { validateQualifiedRuntimeCodeContinuationReceipt } from '../../src/orchestration/qualified-runtime-code-continuation.ts';
 import { expectHistorySnapshotAfterOwner } from '../helpers/ledger-cache-observer.ts';
 import { expect, mock, spyOn, test } from 'bun:test';
 import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import { expectRejection, rejectionReason } from '../helpers/expect-rejection.ts';
 import { createFailedFinalCorrectionFixture } from '../helpers/failed-final-correction-fixture.ts';
 import { prepareNativeUnnormalizedSynthesis } from '../helpers/native-synthesis-correction-fixture.ts';
-import {
-  createPrewriterPreparationObservation,
-  runSynthesisFixtureInProcess,
-} from '../helpers/public-prewriter-fixture.ts';
-import { bindControlledRuntimeInitialization } from '../helpers/controlled-runtime-initialization-fixture.ts';
+import { createPrewriterPreparationObservation } from '../helpers/public-prewriter-fixture.ts';
 import { createAutomaticWorkAdmissionFixture } from '../helpers/automatic-work-admission-fixture.ts';
 import { createTaskSourceHostFixture, trustedTaskSourcePolicyDecision } from '../helpers/task-source-host-fixture.ts';
 import { qualifiedRuntimeCodeEndpointFixture } from '../helpers/qualified-runtime-code-fixture.ts';
@@ -32,7 +18,6 @@ import {
   seedFrontierHostFixture,
   withConfiguredFrontierHostFixture,
   mutableCoordinationLedger,
-  normalConfigEndpointProof,
   withFrontierJournalFixture,
 } from '../helpers/configured-frontier-host-fixture.ts';
 import {
@@ -44,7 +29,6 @@ import {
   continuationFixture,
   continuationFixtureRepositoryRoot,
   continuationRequestFor,
-  requestFixture as continuationRequestSeed,
   sourceScope as continuationSourceScope,
   cleanupContinuationFixtures,
   retainContinuationFixtureRoot,
@@ -55,11 +39,8 @@ import {
   withInitialSourceCleanup,
   hostStore as initialSourceHostStore,
   hostLedger as initialSourceHostLedger,
-  hostBridge as initialSourceHostBridge,
   hostDatabase as initialSourceHostDatabase,
   currentJournal as initialSourceJournal,
-  changeOneAcceptedDocument,
-  continuationState as initialSourceState,
 } from '../helpers/initial-source-work-fixture.ts';
 
 import {
@@ -78,7 +59,7 @@ import {
   finalAssuranceReceiptReferences,
   type FinalAssuranceReport,
 } from '../../src/orchestration/final-assurance.ts';
-import type { CoordinationLedger, WorkIdentity, HostStateSnapshot } from '../../src/host-state.ts';
+import type { CoordinationLedger, WorkIdentity } from '../../src/host-state.ts';
 import type { SynthesisObservationCorrectionPlan } from '../../src/orchestration/persistent-session-handoff.ts';
 import type { RuntimeCodeRebindRequest } from '../../src/host-state.ts';
 import { createHash, randomUUID } from 'node:crypto';
@@ -100,18 +81,16 @@ import * as trustedHostSurface from '../../src/trusted-host.ts';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.ts';
 import { structuredJsonValue } from '../../src/contracts/canonical-json-core.ts';
 import type { CanonicalJsonValue } from '../../src/contracts/canonical-json-core.ts';
-import { loadRuntimeConfig, runtimeConfigDigest, runtimePackageCodePaths } from '../../src/config/runtime-config.ts';
 import {
   sessionBridgeDatabaseRelativePath,
   sessionHandoffDatabaseRelativePath,
 } from '../../src/config/project-paths.ts';
-import { loadProjectSetContext } from '../../src/config/project-context.ts';
 import { parseSessionBridgeObservation } from '../../src/orchestration/mastra-session-bridge-contract.ts';
 import {
   captureHistoricalTerminalSynthesisOwnerWork,
   suspendLocalWork,
 } from '../../src/orchestration/suspend-local-work.ts';
-import { admitLocalSessionWork, acquireLocalSourceWriterLease } from '../../src/orchestration/local-work-admission.ts';
+import { admitLocalSessionWork } from '../../src/orchestration/local-work-admission.ts';
 import { resumePausedLocalWork } from '../../src/orchestration/resume-paused-local-work.ts';
 import { snapshotDeclaredSources } from '../../src/orchestration/scoped-source-snapshot.ts';
 import { compareScopedSourceSnapshots } from '../../src/orchestration/scoped-source-snapshot-comparison.ts';
@@ -120,17 +99,13 @@ import { MastraSessionBridge, sessionBridgeRunId } from '../../src/orchestration
 import { MastraSessionLedger, mastraLedgerStatus } from '../../src/orchestration/persistent-session-handoff.ts';
 import { isNumberValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
 import {
-  admitDisjointInitialSourcePeers,
   admittedHostDatabases,
-  arrayAt,
   attemptRequest,
   clone,
   commitHostState,
   commitHostStateOn,
-  completeReadonlyFixtureHostPreparation,
   configuredInstructionRoot,
   databasePath,
-  expectTerminalHostResultMutationDenied,
   failedFinalHostCaseTimeoutMs,
   firstOf,
   fixture,
@@ -158,13 +133,11 @@ import {
   trustedTaskSourcePolicy,
   withCompletedFixtureCleanup,
   withFixtureCleanup,
-  withTemporaryFixtureHostState,
   withTemporaryFixtureReceipt,
   type GovernanceSqlRow,
   type HostStateSqlRow,
   type ProducerInput,
   type RevisionPayloadDigestSqlRow,
-  type SessionLedgerSqlRow,
   type SqliteMasterRow,
   type SqliteNameRow,
 } from '../helpers/host-state-test-shared.ts';
@@ -6756,796 +6729,6 @@ test('native synthesis correction runtime rebind preserves admitted research and
     'Native synthesis correction Host fixture',
   );
 }, 20_000);
-
-test(
-  'native legacy developer frontier continues through current reviewers without fabricated Host history',
-  async () => {
-    const deadline = performance.now() + failedFinalHostCaseTimeoutMs;
-    let f: Awaited<ReturnType<typeof createInitialSourceWorkFixture>> | undefined;
-    let ownedRoot: string | undefined;
-    let completed = false;
-    let continuationBridge: MastraSessionBridge | undefined;
-    await withInitialSourceCleanup(
-      async () => {
-        const current = await createInitialSourceWorkFixture({
-          legacyTaskFrontier: true,
-          beforeAdmission: async ({ database, store, config }) => {
-            await acquireAndReleaseFixtureMaintenance({ database, store, config });
-            expect(store.readMaintenanceFence()?.status).toBe('released');
-          },
-          onRoot: (root) => {
-            ownedRoot = root;
-            console.info('Genuine legacy frontier Host fixture root: ' + root);
-          },
-        });
-
-        f = current;
-        const host = initialSourceHostStore(current);
-        const admission = requiredValue(current.input, 'Genuine frontier admission');
-        await bindControlledRuntimeInitialization(current.root, current.config, host);
-
-        const prepared = await runSynthesisFixtureInProcess(
-          {
-            args: [],
-            publicRun: () => {
-              throw new Error('Native frontier fixture must not enter public CLI');
-            },
-            sync: () => initialSourceJournal(current),
-            repositoryRoot: current.root,
-            workId: current.identity.work_id,
-            attempt: 1,
-            work: requiredValue(host.readHostStateSnapshot(current.identity).work, 'Genuine admitted Work'),
-          },
-          {
-            ledger: initialSourceHostLedger(current),
-            bridge: initialSourceHostBridge(current),
-            source: current.originalSource,
-          },
-        );
-
-        const readonlyPreparation = completeReadonlyFixtureHostPreparation(current);
-        const peers = admitDisjointInitialSourcePeers(current);
-        {
-          const nativeBefore = initialSourceState(current);
-          const db = initialSourceHostDatabase(current);
-          const nativeRows = readFixtureHostRows(db);
-
-          const project = loadProjectSetContext(
-            current.root,
-            current.config,
-            current.identity.repository_id,
-            current.identity.project_ids,
-          );
-
-          const request: TaskSourceBindingRequest = {
-            schema: 'TaskSourceBindingRequest/v1',
-            operation: 'inspect',
-            operation_id: 'host-earlier-fifo-inspect',
-            request_id: 'host-earlier-fifo-request',
-            expected_host: {
-              work: nativeBefore.workVersion,
-              ledger: nativeBefore.ledgerVersion,
-              journal: { attempt: 1, version: nativeBefore.journalVersion },
-              maintenance_generation: nativeBefore.maintenanceGeneration,
-            },
-            work_id: current.identity.work_id,
-            attempt: 1,
-            thread_id: admission.nativeSessionHandle,
-            repository_id: current.identity.repository_id,
-            project_ids: current.identity.project_ids,
-            canonical_host_root: current.root,
-            config_digest: runtimeConfigDigest(current.config),
-            project_context_digest: project.project_context_digest,
-          };
-
-          const sourceAuthorizationDigest = createHash('sha256')
-            .update(readFileSync(path.join(current.root, current.sourceAuthorizationPath)))
-            .digest('hex');
-
-          const verifyCurrent: Parameters<HostStateStore['prepareTaskSourceBindingOperation']>[0]['verifyCurrent'] = ({
-            work,
-            ledger,
-            journal,
-          }) => {
-            expect(work).toEqual(nativeBefore.work);
-            expect(ledger).toEqual(nativeBefore.ledger);
-            expect(journal).toEqual(nativeBefore.journal);
-
-            return {
-              source_authorization_sha256: sourceAuthorizationDigest,
-              source_scope_digest: work.binding.work_source_revision,
-            };
-          };
-
-          const input = { request, identity: current.identity, verifyCurrent };
-          const preparation = host.prepareTaskSourceBindingOperation(input);
-          expect(preparation.status).toBe('prepared');
-          expect(host.prepareTaskSourceBindingOperation(input)).toEqual(preparation);
-          expect(readFixtureHostRows(db)).toEqual(nativeRows);
-          expect(host.inspectTaskSourceBindingOperation(input)).toEqual({ ...preparation, status: 'inspected' });
-          expect(readFixtureHostRows(db)).toEqual(nativeRows);
-        }
-
-        const codeOrigin = presentSnapshot(host.readHostStateSnapshot(current.identity));
-        const codeJournal = initialSourceJournal(current);
-        const codePaths = [...runtimePackageCodePaths(current.config.runtime.bundle)].sort();
-
-        const firstCodeRequest = {
-          ...runtimeCodeFixtureRequest(current.identity, codeOrigin, codeJournal, 'current'),
-          oldRuntimeCodePaths: codePaths,
-          currentRuntimeCodePaths: codePaths,
-        };
-
-        const firstCode = host.commitQualifiedRuntimeCodeContinuation(
-          firstCodeRequest,
-          qualifiedRuntimeCodeEndpointFixture,
-        );
-
-        const betweenCodePreparation = completeReadonlyFixtureHostPreparation(current, 'fixture_readonly_between_code');
-        const firstCodeState = presentSnapshot(host.readHostStateSnapshot(current.identity));
-        expect(firstCode.prior_work).toEqual(codeOrigin.work);
-        expect(Object.isFrozen(firstCode.prior_work)).toBe(true);
-        expectTerminalHostResultMutationDenied(
-          initialSourceHostDatabase(current),
-          host,
-          current.identity,
-          firstCodeState.work,
-          'qualified code terminal assignment history differs',
-        );
-
-        const priorWorkRefusals: readonly ((receipt: Record<string, unknown>) => void)[] = [
-          (receipt) => {
-            receipt.prior_work = null;
-          },
-          (receipt) => {
-            recordAt(receipt, 'prior_work').revision = 1;
-          },
-          (receipt) => {
-            recordAt(recordAt(receipt, 'prior_work'), 'binding').config_digest = canonicalJsonDigest('foreign config');
-          },
-          (receipt) => {
-            const prior = recordAt(receipt, 'prior_work');
-
-            const attempt = requiredValue(
-              arrayAt(recordAt(prior, 'execution'), 'assignment_attempts')[0],
-              'Terminal attempt',
-            );
-
-            if (!isPlainRecord(attempt)) throw new Error('Terminal attempt fixture is malformed');
-            attempt.status = 'uncertain';
-            const request = recordAt(receipt, 'request');
-            recordAt(request, 'expectedWork').digest = canonicalJsonDigest(prior);
-            receipt.request_digest = canonicalJsonDigest(request);
-          },
-          (receipt) => {
-            const prior = recordAt(receipt, 'prior_work');
-            recordAt(prior, 'execution').assignment_attempts = [];
-            const request = recordAt(receipt, 'request');
-            recordAt(request, 'expectedWork').digest = canonicalJsonDigest(prior);
-            receipt.request_digest = canonicalJsonDigest(request);
-          },
-          (receipt) => {
-            const prior = recordAt(receipt, 'prior_work');
-            recordAt(prior, 'binding').runtime_code_digest = canonicalJsonDigest('foreign old code');
-            const request = recordAt(receipt, 'request');
-            recordAt(request, 'expectedWork').digest = canonicalJsonDigest(prior);
-            receipt.request_digest = canonicalJsonDigest(request);
-          },
-        ];
-
-        for (const mutate of priorWorkRefusals) {
-          const changed = parseJsonRecord(canonicalJson(firstCode));
-          mutate(changed);
-          expect(() => validateQualifiedRuntimeCodeContinuationReceipt(changed)).toThrow('qualified prior Work');
-        }
-
-        const restoredCodeRequest = {
-          ...runtimeCodeFixtureRequest(current.identity, firstCodeState, codeJournal, 'current'),
-          oldRuntimeCodePaths: codePaths,
-          currentRuntimeCodePaths: codePaths,
-          currentRuntimeCodeDigest: codeOrigin.work.binding.runtime_code_digest,
-          oldManifestRef: firstCodeRequest.currentManifestRef,
-          oldManifestDigest: firstCodeRequest.currentManifestDigest,
-          oldInstallRef: firstCodeRequest.currentInstallRef,
-          currentManifestRef: '.agent/work/fixture-code/restored-manifest.json',
-          currentManifestDigest: canonicalJsonDigest('fixture-restored-manifest'),
-          currentInstallRef: '.agent/work/fixture-code/restored-install.json',
-          systemUpdateRef: '.agent/work/fixture-code/restored-install.json',
-          systemUpdateOperationId: 'fixture-restored-runtime-code',
-        };
-
-        const restoredCode = host.commitQualifiedRuntimeCodeContinuation(
-          restoredCodeRequest,
-          qualifiedRuntimeCodeEndpointFixture,
-        );
-
-        expect(restoredCode.runtime_acceptance).toBe(false);
-        expect(restoredCode.rights_granted).toBe(false);
-        expect(initialSourceJournal(current)).toEqual(codeJournal);
-        const executionOnly = presentSnapshot(host.readHostStateSnapshot(current.identity));
-        expect(executionOnly.work.execution.assignment_attempts).toEqual([
-          readonlyPreparation.attempt,
-          betweenCodePreparation.attempt,
-        ]);
-        expect(executionOnly.work.binding).toEqual(codeOrigin.work.binding);
-        expect(executionOnly.ledger).toEqual(codeOrigin.ledger);
-        acquireLocalSourceWriterLease({
-          repositoryRoot: current.root,
-          config: current.config,
-          store: host,
-          identity: current.identity,
-          nativeSessionHandle: admission.nativeSessionHandle,
-          stageId: 'develop_task',
-          assignmentIndex: 0,
-          expectedWork: executionOnly.workVersion,
-          expectedLedger: executionOnly.ledgerVersion,
-          expectedSessionJournal: { attempt: 1, version: prepared.version },
-        });
-        const before = presentSnapshot(host.readHostStateSnapshot(current.identity));
-
-        const originalTicket = requiredValue(
-          before.ledger.tickets.find((ticket) => ticket.ticket_id === before.work.lease?.ticket_id),
-          'Genuine frontier Source ticket',
-        );
-
-        const queuedTicket = requiredValue(peers.queuedTicket, 'Genuine frontier queued peer ticket');
-        expect(queuedTicket.sequence).toBeLessThan(originalTicket.sequence);
-        expect(
-          queuedTicket.exclusive_resources.some((resource) => originalTicket.exclusive_resources.includes(resource)),
-        ).toBe(false);
-        const journal = initialSourceJournal(current);
-        expect(before.work.lifecycle.phase).toBe('INTAKE');
-        expect(before.work.lifecycle.risk).toBe('low');
-        expect(journal).toEqual(prepared);
-        expect(journal.state.items).toHaveLength(1);
-        expect(journal.state.items[0]).toMatchObject({
-          request: { stage_id: 'develop_task', role: 'developer-orchestrator' },
-          issue_id: null,
-          observation: null,
-        });
-        const source = requiredValue(journal.state.source_scope, 'Genuine frontier Source');
-
-        const engineBinding = {
-          repositoryRoot: current.root,
-          config: current.config,
-          selection: admission.selection,
-          context: { ...admission.context, scope_digest: source.digest },
-          workflowId: before.work.binding.workflow_id,
-          runId: requiredValue(before.work.execution.run_id, 'Genuine frontier run'),
-        };
-
-        const engine = readRetainedUnissuedSessionEngineSnapshot(engineBinding, {
-          work: before.work,
-          journal: journal.state,
-        });
-
-        suspendLocalWork({
-          store: host,
-          identity: current.identity,
-          journal,
-          expectedWork: before.workVersion,
-          expectedLedger: before.ledgerVersion,
-          expectedMaintenanceGeneration: before.maintenanceGeneration,
-          nativeSessionHandle: admission.nativeSessionHandle,
-          userRequestPointer: 'fixture:planned-frontier-continuation',
-          requestIntent: 'linked_correction',
-          config: current.config,
-          documentationContext: {
-            repository_root: current.root,
-            repository_id: current.identity.repository_id,
-            project_id: 'sample',
-            work_id: current.identity.work_id,
-          },
-        });
-        const paused = presentSnapshot(host.readHostStateSnapshot(current.identity));
-        expect(paused.work).toMatchObject({
-          lifecycle: { phase: 'INTAKE' },
-          execution: { status: 'suspended', phase: 'awaiting_followup' },
-          lease: null,
-        });
-        expect(initialSourceJournal(current)).toEqual(journal);
-        const configPath = path.join(current.root, 'agent-runtime.config.v1.yaml');
-        const configBytes = readFileSync(configPath, 'utf8');
-        const targetBytes = current.currentConfigBytes;
-        expect(targetBytes).not.toBe(configBytes);
-        writeFileSync(configPath, targetBytes);
-        const targetConfig = loadRuntimeConfig(current.root);
-        const targetConfigDigest = runtimeConfigDigest(targetConfig);
-        expect(targetConfigDigest).not.toBe(before.work.binding.config_digest);
-        const evolvedSource = changeOneAcceptedDocument(current);
-        const authorizedSourceChanges = compareScopedSourceSnapshots(source, evolvedSource);
-        expect(authorizedSourceChanges.map((change) => change.path)).toEqual([current.documents[1]]);
-        expect(evolvedSource.digest).not.toBe(source.digest);
-
-        const project = loadProjectSetContext(
-          current.root,
-          targetConfig,
-          current.identity.repository_id,
-          current.identity.project_ids,
-        );
-
-        const action = projectConfiguredFrontierContinuationAction({
-          engine,
-          journal: journal.state,
-          targetConfigDigest,
-          currentSourceScope: evolvedSource,
-        });
-
-        const requests = projectConfiguredPrewriterContinuationRequests({
-          ...engineBinding,
-          config: targetConfig,
-          context: { ...engineBinding.context, scope_digest: evolvedSource.digest },
-          engine,
-          journal: journal.state,
-          currentSourceScope: evolvedSource,
-          lifecycleRisk: paused.work.lifecycle.risk,
-        });
-
-        expect(requests.map((item) => item.role)).toEqual(['source-planner']);
-
-        const seed = continuationRequestSeed({
-          priorConfigDigest: paused.work.binding.config_digest,
-          targetConfigDigest,
-          projectIds: current.identity.project_ids,
-          workspaceId: host.workspaceId,
-        });
-
-        const unsigned: DeliveredWorkContinuationRequest = {
-          ...seed,
-          identity: current.identity,
-          nativeSessionHandle: admission.nativeSessionHandle,
-          expectedWork: paused.workVersion,
-          expectedLedger: paused.ledgerVersion,
-          expectedJournal: journal.version,
-          expectedMaintenanceGeneration: paused.maintenanceGeneration,
-          priorRuntimeCodeDigest: paused.work.binding.runtime_code_digest,
-          targetRuntimeCodeDigest: canonicalJsonDigest('fixture-only-current-runtime-endpoint'),
-          targetSchemaDigest: paused.work.binding.schema_digest,
-          targetProjectContextDigest: project.project_context_digest,
-          currentSourceScope: evolvedSource,
-          authorizedSourceChanges,
-          action,
-          originalRequestPointer: 'fixture:planned-frontier-continuation',
-        };
-        // Only the external transition-verifier input is synthetic. Host/Journal/engine history is native.
-
-        const request = { ...unsigned, sourceTransition: normalConfigEndpointProof(unsigned) };
-        const principal = 'fixture:host-continuation-verifier';
-        const db = initialSourceHostDatabase(current);
-        let permitContinuation = false;
-        let removeJournalOnVerify: SessionLedgerSqlRow | undefined;
-
-        const verify = mock((candidate: DeliveredWorkContinuationRequest, _state: HostStateSnapshot) => {
-          if (!permitContinuation) return null;
-
-          if (removeJournalOnVerify) {
-            const row = removeJournalOnVerify;
-            removeJournalOnVerify = undefined;
-            expect(
-              db
-                .query(
-                  'DELETE FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND payload=? AND digest=?',
-                )
-                .run(row.workspace_id, row.work_id, row.attempt, row.revision, row.payload, row.digest).changes,
-            ).toBe(1);
-          }
-
-          return {
-            schema: 'VidaDeliveredWorkContinuationAuthorization/v1' as const,
-            request_digest: canonicalJsonDigest(candidate),
-            principal,
-            transition_digest: candidate.sourceTransition.transition_digest,
-            action_digest: canonicalJsonDigest(candidate.action),
-          };
-        });
-
-        const store = new HostStateStore(
-          db,
-          host.workspaceId,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          current.root,
-          undefined,
-          undefined,
-          { principal, verify },
-        );
-
-        const persistedBefore = readFixtureHostRows(db);
-        await expectRejection(
-          store.continueDeliveredWork({
-            ...request,
-            expectedWork: { ...request.expectedWork, revision: request.expectedWork.revision + 1 },
-          }),
-          'original unissued frontier Work, Journal or owner differs; denied at creation without any CAS write',
-        );
-        expect(verify).not.toHaveBeenCalled();
-        expect(readFixtureHostRows(db)).toEqual(persistedBefore);
-
-        const receiptTable = db.query(
-          "SELECT name FROM sqlite_master WHERE type='table' AND name='agent_host_delivered_work_continuation'",
-        );
-
-        const receiptTableBefore = receiptTable.all();
-        const closedDeliveryRequest = { ...request, sourceTransition: seed.sourceTransition };
-        expect(closedDeliveryRequest.sourceTransition.status).toBe('closed_config_transition_proven');
-        await expectRejection(
-          store.continueDeliveredWork(closedDeliveryRequest),
-          'continuation authorization fields are invalid',
-        );
-        expect(verify).toHaveBeenCalledTimes(1);
-        expect(verify).toHaveBeenCalledWith(closedDeliveryRequest, paused);
-        expect(readFixtureHostRows(db)).toEqual(persistedBefore);
-        expect(receiptTable.all()).toEqual(receiptTableBefore);
-        permitContinuation = true;
-
-        const removedJournal = requiredValue(
-          persistedBefore.journal.find(
-            (row) =>
-              row.workspace_id === host.workspaceId && row.work_id === current.identity.work_id && row.attempt === 1,
-          ),
-          'Verifier race original Journal',
-        );
-
-        const journalRow = () =>
-          db
-            .query<SessionLedgerSqlRow, [string, string, number]>(
-              'SELECT * FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?',
-            )
-            .get(removedJournal.workspace_id, removedJournal.work_id, removedJournal.attempt);
-
-        let journalRaceFailure: { error: unknown } | undefined;
-
-        try {
-          removeJournalOnVerify = removedJournal;
-          await expectRejection(
-            store.continueDeliveredWork(request),
-            'original unissued frontier Work, Journal or owner differs; denied at creation without any CAS write',
-          );
-          expect(removeJournalOnVerify).toBeUndefined();
-          expect(verify).toHaveBeenCalledTimes(2);
-          expect(db.inTransaction).toBe(false);
-          expect(journalRow()).toBeNull();
-          expect(readFixtureHostRows(db).host).toEqual(persistedBefore.host);
-          expect(receiptTable.all()).toEqual(receiptTableBefore);
-        } catch (error) {
-          journalRaceFailure = { error };
-          throw error;
-        } finally {
-          removeJournalOnVerify = undefined;
-          completeOwnedCleanup(
-            [
-              () => {
-                if (journalRow() === null)
-                  expect(
-                    db
-                      .query(
-                        'INSERT INTO agent_host_mastra_session_ledger (workspace_id,work_id,attempt,revision,payload,digest) SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM agent_host_mastra_session_ledger WHERE workspace_id=? AND work_id=? AND attempt=?)',
-                      )
-                      .run(
-                        removedJournal.workspace_id,
-                        removedJournal.work_id,
-                        removedJournal.attempt,
-                        removedJournal.revision,
-                        removedJournal.payload,
-                        removedJournal.digest,
-                        removedJournal.workspace_id,
-                        removedJournal.work_id,
-                        removedJournal.attempt,
-                      ).changes,
-                  ).toBe(1);
-                expect(journalRow()).toEqual(removedJournal);
-                expect(readFixtureHostRows(db)).toEqual(persistedBefore);
-              },
-            ],
-            journalRaceFailure,
-          );
-        }
-
-        const result = await store.continueDeliveredWork(request);
-        expect(result.status).toBe('continued');
-        expect(result.receipt.prior_work).toEqual(paused.work);
-        expect(result.receipt.prior_ledger).toEqual(paused.ledger);
-        expect(result.receipt.prior_journal).toEqual(journal.state);
-        expect(result.snapshot.work?.execution.assignment_attempts).toEqual([
-          readonlyPreparation.attempt,
-          betweenCodePreparation.attempt,
-        ]);
-        withTemporaryFixtureReceipt(
-          db,
-          'agent_host_delivered_work_continuation',
-          host.workspaceId,
-          current.identity.work_id,
-          (changed) => {
-            recordAt(changed, 'prior_journal').source_scope = null;
-          },
-          () =>
-            expect(() => store.readHostStateSnapshot(current.identity)).toThrow(
-              'original, current or authorized Source scope is invalid',
-            ),
-        );
-        expect(store.readHostStateSnapshot(current.identity)).toEqual(result.snapshot);
-        withTemporaryFixtureReceipt(
-          db,
-          'agent_host_delivered_work_continuation',
-          host.workspaceId,
-          current.identity.work_id,
-          (changed) => {
-            const prior = recordAt(changed, 'prior_work');
-            const successor = recordAt(changed, 'successor_work');
-
-            for (const work of [prior, successor]) {
-              const reference = arrayAt(recordAt(work, 'lifecycle'), 'references').find(
-                (entry) => isPlainRecord(entry) && entry.kind === 'implementation_scope',
-              );
-
-              if (!isPlainRecord(reference)) throw new Error('Configured predecessor scope reference is missing');
-              reference.artifact_schema = 'Evidence/v1';
-
-              const intake = arrayAt(work, 'artifacts').find(
-                (entry) => isPlainRecord(entry) && entry.artifact_id === 'local-session-intake',
-              );
-
-              if (!isPlainRecord(intake)) throw new Error('Configured predecessor intake artifact is missing');
-              intake.artifact_id = 'foreign-local-session-intake';
-            }
-
-            const priorDigest = canonicalJsonDigest(prior);
-            recordAt(changed, 'prior_work_version').digest = priorDigest;
-            const request = recordAt(changed, 'request');
-            recordAt(request, 'expectedWork').digest = priorDigest;
-            recordAt(changed, 'work_version').digest = canonicalJsonDigest(successor);
-            changed.request_digest = canonicalJsonDigest(request);
-            // SAFETY: changed.request_digest was just assigned canonicalJsonDigest (a string) above.
-            recordAt(changed, 'authorization').request_digest = changed.request_digest as CanonicalJsonValue;
-          },
-          () =>
-            expect(() => store.readHostStateSnapshot(current.identity)).toThrow(
-              'lifecycle artifact authority binding differs from current work',
-            ),
-        );
-        expect(store.readHostStateSnapshot(current.identity)).toEqual(result.snapshot);
-        expectTerminalHostResultMutationDenied(
-          db,
-          store,
-          current.identity,
-          requiredValue(result.snapshot.work, 'Configured-frontier successor Work'),
-          'configured-frontier terminal assignment history differs',
-        );
-        expect(result.receipt).toMatchObject({
-          rights_granted: false,
-          accepted_result: false,
-          runtime_acceptance: false,
-        });
-        expect(result.snapshot.work?.lifecycle.phase).toBe('INTAKE');
-        const codeViewRows = readFixtureHostRows(db);
-
-        const codeView = requiredValue(
-          store.readConfiguredFrontierRecoveryView(current.identity, 1),
-          'Configured lineage after produced code history',
-        );
-
-        expect(codeView.runtimeCodeContinuations).toEqual([firstCode, restoredCode]);
-        expect(canonicalJson(codeView.original)).toBe(canonicalJson(result.receipt));
-        expect(codeView.recovery).toBeNull();
-        expect(readFixtureHostRows(db)).toEqual(codeViewRows);
-
-        const projected = projectRecoveryRuntimeCodeAncestor(
-          requiredValue(result.snapshot.work, 'Configured code successor'),
-          codeView.runtimeCodeContinuations,
-          codeView.original.work_version.revision,
-          null,
-          codeView.original,
-        );
-
-        expect(projected.binding).toEqual(codeView.original.successor_binding);
-
-        const reversedHistory = [
-          ...requiredValue(codeView.runtimeCodeContinuations, 'Produced code history'),
-        ].reverse();
-
-        expect(() =>
-          projectRecoveryRuntimeCodeAncestor(
-            requiredValue(result.snapshot.work, 'Configured code successor'),
-            reversedHistory,
-            codeView.original.work_version.revision,
-            null,
-            codeView.original,
-          ),
-        ).toThrow('configured code history order, owner or transition boundary differs');
-        const foreignCode = clone(firstCode);
-        foreignCode.request.nativeSessionHandle += '-foreign';
-        foreignCode.request_digest = canonicalJsonDigest(foreignCode.request);
-        expect(() =>
-          projectRecoveryRuntimeCodeAncestor(
-            requiredValue(result.snapshot.work, 'Configured code successor'),
-            [foreignCode, restoredCode],
-            codeView.original.work_version.revision,
-            null,
-            codeView.original,
-          ),
-        ).toThrow('configured code history order, owner or transition boundary differs');
-        expect(result.snapshot.work?.binding.config_digest).toBe(targetConfigDigest);
-        expect(result.receipt.successor_journal.items).toEqual(
-          requests.map((request) => ({ request, issue_id: null, observation: null })),
-        );
-        expect(result.receipt.successor_journal.completed).toEqual(journal.state.completed);
-        expect(verify).toHaveBeenCalledTimes(3);
-        expect(verify).toHaveBeenCalledWith(request, paused);
-        const after = readFixtureHostRows(db);
-        const retry = await store.continueDeliveredWork(request);
-        expect(retry.status).toBe('already_continued');
-        expect(retry.receipt).toEqual(result.receipt);
-        expect(retry.action).toBeNull();
-        expect(readFixtureHostRows(db)).toEqual(after);
-
-        const lookup = requiredValue(
-          store.readDeliveredWorkContinuation(current.identity, 1),
-          'Native planned continuation lookup',
-        );
-
-        expect(lookup.items.map((item) => item.request)).toEqual([...requests]);
-        expect(lookup.receipt).toEqual(result.receipt);
-        expect(readFixtureHostRows(db)).toEqual(after);
-        expect(verify).toHaveBeenCalledTimes(3);
-        const continuationOwner = presentSnapshot(lookup.snapshot);
-        const currentLedger = new MastraSessionLedger(db, host.workspaceId, targetConfig, current.root, store);
-
-        const continuationJournal = requiredValue(
-          currentLedger.resume(current.identity.work_id, 1),
-          'Current configured continuation Journal',
-        );
-
-        expect(continuationJournal).toMatchObject(lookup.journal);
-        withTemporaryFixtureHostState(
-          db,
-          () => {
-            suspendLocalWork({
-              store,
-              identity: current.identity,
-              journal: continuationJournal,
-              expectedWork: continuationOwner.workVersion,
-              expectedLedger: continuationOwner.ledgerVersion,
-              expectedMaintenanceGeneration: continuationOwner.maintenanceGeneration,
-              nativeSessionHandle: admission.nativeSessionHandle,
-              userRequestPointer: 'fixture:continuation-lookup-after-suspension',
-              requestIntent: 'linked_correction',
-              config: targetConfig,
-              documentationContext: {
-                repository_root: current.root,
-                repository_id: current.identity.repository_id,
-                project_id: 'sample',
-                work_id: current.identity.work_id,
-              },
-            });
-          },
-          () => {
-            expect(store.readHostStateSnapshot(current.identity).work?.lease).toBeNull();
-            expect(currentLedger.resume(current.identity.work_id, 1)).toEqual(continuationJournal);
-            expect(store.readDeliveredWorkContinuationReceipt(current.identity, 1)).toEqual(result.receipt);
-            expect(() => store.readDeliveredWorkContinuation(current.identity, 1)).toThrow(
-              'delivered-work continuation original owner lease or FIFO position is no longer current',
-            );
-          },
-        );
-        expect(store.readDeliveredWorkContinuation(current.identity, 1)).toEqual(lookup);
-        const continuationContext = { ...admission.context, scope_digest: evolvedSource.digest };
-        expect(continuationOwner.work.execution.run_id).not.toBe(
-          sessionBridgeRunId(host.workspaceId, continuationContext, paused.work.binding.workflow_id),
-        );
-        continuationBridge = await MastraSessionBridge.open({
-          repositoryRoot: current.root,
-          config: targetConfig,
-          ledger: currentLedger,
-          projectIds: current.identity.project_ids,
-          selection: admission.selection,
-          context: continuationContext,
-          workflowId: paused.work.binding.workflow_id,
-          workspaceId: host.workspaceId,
-          configuredFrontier: { identity: current.identity, attempt: 1 },
-        });
-        expect(currentLedger.resume(current.identity.work_id, 1)?.state).toEqual(result.receipt.successor_journal);
-        expect(store.readHostStateSnapshot(current.identity)).toEqual(result.snapshot);
-        const reviewerStep = requiredValue(lookup.journal.state.step_id, 'Native continuation reviewer step');
-        let reported = currentLedger.issueWave(current.identity.work_id, 1, lookup.journal.version);
-
-        const issuedLookup = requiredValue(
-          store.readDeliveredWorkContinuation(current.identity, 1),
-          'Native continuation issued reviewers',
-        );
-
-        expect(issuedLookup.item_statuses).toEqual(requests.map(() => 'issued'));
-
-        for (const item of reported.state.items) {
-          const preparation = createPrewriterPreparationObservation(
-            { request: item.request, issue_id: requiredValue(item.issue_id, 'Native continuation reviewer issue') },
-            {
-              work: requiredValue(store.readHostStateSnapshot(current.identity).work, 'Native reviewer Work'),
-              workId: current.identity.work_id,
-            },
-            1,
-          );
-
-          const summary = JSON.stringify(preparation);
-          reported = currentLedger.report(
-            current.identity.work_id,
-            1,
-            reported.version,
-            {
-              schema: 'VidaSessionObservation/v1',
-              action_id: item.request.action_id,
-              issue_id: requiredValue(item.issue_id, 'Native reported reviewer issue'),
-              agent_id: preparation.observer_id,
-              tool_call_ref: 'fixture:native-continuation-reviewer-' + item.issue_id,
-              status: 'reported_complete',
-              summary,
-              output_digest: canonicalJsonDigest(summary),
-              evidence_refs: preparation.evidence_refs,
-            },
-            evolvedSource,
-          );
-        }
-
-        const reportedLookup = requiredValue(
-          store.readDeliveredWorkContinuation(current.identity, 1),
-          'Native continuation completed reviewers',
-        );
-
-        expect(reportedLookup.action_status).toBe('reported');
-        expect(reportedLookup.item_statuses).toEqual(requests.map(() => 'reported'));
-        expect(reportedLookup.journal).toEqual({ state: reported.state, version: reported.version });
-
-        const observations = reported.state.items.map((item) =>
-          requiredValue(item.observation, 'Native reviewer result'),
-        );
-
-        const advanced = await continuationBridge.resume(reviewerStep, observations, evolvedSource);
-
-        const advancedJournal = requiredValue(
-          currentLedger.resume(current.identity.work_id, 1),
-          'Native developer suffix',
-        );
-
-        expect(advanced.step_id).not.toBe(reviewerStep);
-        expect(advanced.requests.map((item) => item.stage_id)).toEqual(['develop_task']);
-        expect(advancedJournal.state.items.map((item) => item.request)).toEqual([...advanced.requests]);
-        expect(advancedJournal.state.items.every((item) => item.issue_id === null && item.observation === null)).toBe(
-          true,
-        );
-        expect(advancedJournal.state.completed).toEqual([
-          ...journal.state.completed,
-          { step_id: reviewerStep, items: reported.state.items },
-        ]);
-        const advancedBefore = readFixtureHostRows(db);
-        expect(store.readDeliveredWorkContinuation(current.identity, 1)).toBeNull();
-        expect(store.readDeliveredWorkContinuationReceipt(current.identity, 1)).toEqual(result.receipt);
-        expect(readFixtureHostRows(db)).toEqual(advancedBefore);
-        peers.verifyUnchanged();
-        expect(performance.now()).toBeLessThan(deadline);
-        completed = true;
-      },
-      async () => {
-        await withInitialSourceCleanup(
-          async () => {
-            if (continuationBridge) await continuationBridge.close();
-          },
-          async () => {
-            if (f) await f.close();
-          },
-          'Native continuation bridge cleanup',
-        );
-
-        if (ownedRoot) {
-          if (completed && performance.now() < deadline) await rm(ownedRoot, { recursive: true, force: true });
-          else console.error('Retained genuine legacy frontier Host fixture: ' + ownedRoot);
-        }
-      },
-      'Genuine planned frontier Host fixture',
-    );
-  },
-  failedFinalHostCaseTimeoutMs,
-);
 
 test('fresh terminal ownership inspection does not create a journal or infer missing issued evidence is settled', () => {
   const initial = commitHostState(fixture());

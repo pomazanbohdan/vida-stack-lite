@@ -1099,7 +1099,7 @@
       "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 2
+      "count": 1
     }
   },
   "tests/bun/ordinary-terminal-code-adoption.test.ts": {
@@ -1559,6 +1559,11 @@
       "count": 3
     },
     "anti-slop/no-unknown-returns": {
+      "count": 1
+    }
+  },
+  "tests/helpers/legacy-frontier-continuation-stages.ts": {
+    "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
     }
   },
