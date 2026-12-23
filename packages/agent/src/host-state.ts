@@ -5011,13 +5011,13 @@ function captureInitialSourceBindingCheckpoint(
 
 function workSnapshotHistory(
   runtimeCodeContinuations: readonly QualifiedRuntimeCodeContinuationReceipt[],
-  checkpoints?: readonly InitialSourceBindingCheckpoint[],
+  checkpoints: readonly InitialSourceBindingCheckpoint[],
 ): Pick<HostStateSnapshot, 'runtimeCodeContinuations' | 'initialSourceBindingCheckpoints'> {
   const history: Pick<HostStateSnapshot, 'runtimeCodeContinuations' | 'initialSourceBindingCheckpoints'> = {
     runtimeCodeContinuations,
   };
 
-  if (checkpoints?.length) Object.assign(history, { initialSourceBindingCheckpoints: checkpoints });
+  if (checkpoints.length) Object.assign(history, { initialSourceBindingCheckpoints: checkpoints });
 
   return history;
 }

@@ -744,14 +744,9 @@ export function requireRunData<T>(value: T | null | undefined, message: string, 
  * precedent).
  */
 
-/** The legacy bin isString verbatim. */
-function isString(value: unknown): value is string {
-  return isStringValue(value);
-}
-
 /** The legacy bin isStringArray verbatim: the array gate then the per-member string gate. */
 function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every(isString);
+  return Array.isArray(value) && value.every(isStringValue);
 }
 
 /** Legacy isRetiredSourceTerminalTurn verbatim: the seven turn-identity fields in legacy order. */
@@ -897,7 +892,7 @@ function isStateVersion(value: unknown): value is StateVersion {
     isRecord(value) &&
     isExactSelectorKeys(value, ['revision', 'digest']) &&
     isNumberValue(value.revision) &&
-    isString(value.digest)
+    isStringValue(value.digest)
   );
 }
 
@@ -3095,7 +3090,7 @@ export function writeCompletedReadonlyReleasePlan(planPath: string, planJson: st
 
 /** Legacy bin isReadonlyReleasePlan verbatim: the isRecord gate then the two string-shape fields of the readonly-release plan record guarding the apply-path frozen-context gate. */
 export function isReadonlyReleasePlan(value: unknown): value is { schema: string; request_digest: string } {
-  return isRecord(value) && isString(value.schema) && isString(value.request_digest);
+  return isRecord(value) && isStringValue(value.schema) && isStringValue(value.request_digest);
 }
 
 /**
@@ -3210,7 +3205,7 @@ export function writeDurableFile(file: string, bytes: Uint8Array): void {
 
 /** Legacy bin isStoppedSourceCapturePlan verbatim: the two string-shape fields of the frozen capture plan record. */
 function isStoppedSourceCapturePlan(value: unknown): value is { schema: string; request_digest: string } {
-  return isRecord(value) && isString(value.schema) && isString(value.request_digest);
+  return isRecord(value) && isStringValue(value.schema) && isStringValue(value.request_digest);
 }
 
 /** The legacy bin apply/resume frozen capture plan gate verbatim: the shape guard, the fixed schema label check and the canonical request digest comparison throw 'frozen capture plan differs' on any mismatch. */
@@ -3548,13 +3543,13 @@ export type StoppedSourceTerminalRecord = {
 export function isStoppedSourceTerminalRecord(value: unknown): value is StoppedSourceTerminalRecord {
   return (
     isRecord(value) &&
-    isString(value.schema) &&
-    isString(value.status) &&
-    isString(value.actor) &&
-    isString(value.action_id) &&
-    (value.issue_id === null || isString(value.issue_id)) &&
-    isString(value.host_attempt_id) &&
-    isString(value.observation_ref)
+    isStringValue(value.schema) &&
+    isStringValue(value.status) &&
+    isStringValue(value.actor) &&
+    isStringValue(value.action_id) &&
+    (value.issue_id === null || isStringValue(value.issue_id)) &&
+    isStringValue(value.host_attempt_id) &&
+    isStringValue(value.observation_ref)
   );
 }
 
@@ -3605,13 +3600,13 @@ export function isStoppedSourceCaptureAuthorization(value: unknown): value is {
 } {
   return (
     isRecord(value) &&
-    isString(value.schema) &&
-    isString(value.action) &&
-    isString(value.owner_thread_id) &&
-    isString(value.request_digest) &&
-    isString(value.candidate_binding) &&
-    isString(value.source_turn_id) &&
-    isString(value.status) &&
+    isStringValue(value.schema) &&
+    isStringValue(value.action) &&
+    isStringValue(value.owner_thread_id) &&
+    isStringValue(value.request_digest) &&
+    isStringValue(value.candidate_binding) &&
+    isStringValue(value.source_turn_id) &&
+    isStringValue(value.status) &&
     isStoppedSourceReviewArray(value.reviews)
   );
 }
@@ -3637,12 +3632,12 @@ export function requireStoppedSourceCaptureAuthorization(value: unknown): {
 export function isStoppedSourceCandidateReview(value: unknown): value is StoppedSourceCandidateReview {
   return (
     isRecord(value) &&
-    isString(value.actor_id) &&
-    isString(value.history_ref) &&
-    isString(value.tool_call_ref) &&
-    isString(value.verdict) &&
-    isString(value.candidate_binding) &&
-    isString(value.receipt_ref)
+    isStringValue(value.actor_id) &&
+    isStringValue(value.history_ref) &&
+    isStringValue(value.tool_call_ref) &&
+    isStringValue(value.verdict) &&
+    isStringValue(value.candidate_binding) &&
+    isStringValue(value.receipt_ref)
   );
 }
 
@@ -3688,16 +3683,16 @@ export type StoppedSourceCaptureObservation = NonNullable<StoppedSourceCaptureHo
 export function isCaptureStoppedSourceIdentity(value: unknown): value is WorkIdentity {
   return (
     isRecord(value) &&
-    isString(value.repository_id) &&
+    isStringValue(value.repository_id) &&
     isStringArray(value.project_ids) &&
-    isString(value.integrations_digest) &&
-    isString(value.work_id)
+    isStringValue(value.integrations_digest) &&
+    isStringValue(value.work_id)
   );
 }
 
 /** @param {unknown} value @returns {value is StateVersion} */
 export function isCaptureStoppedSourceVersion(value: unknown): value is StateVersion {
-  return isRecord(value) && isNumberValue(value.revision) && isString(value.digest);
+  return isRecord(value) && isNumberValue(value.revision) && isStringValue(value.digest);
 }
 
 /** @param {unknown} value @returns {value is StoppedSourceCaptureObservation} */
@@ -3710,8 +3705,8 @@ export function isCaptureStoppedSourceObservationHeader(value: unknown): value i
   return (
     isCaptureStoppedSourceObservationIdentity(value) &&
     (value.status === 'reported_complete' || value.status === 'reported_failed') &&
-    isString(value.summary) &&
-    isString(value.output_digest)
+    isStringValue(value.summary) &&
+    isStringValue(value.output_digest)
   );
 }
 
@@ -3720,11 +3715,11 @@ export function isCaptureStoppedSourceObservationIdentity(value: unknown): value
   return (
     isRecord(value) &&
     value.schema === 'VidaSessionObservation/v1' &&
-    isString(value.action_id) &&
-    isString(value.host_attempt_id) &&
-    isString(value.issue_id) &&
-    isString(value.agent_id) &&
-    isString(value.tool_call_ref)
+    isStringValue(value.action_id) &&
+    isStringValue(value.host_attempt_id) &&
+    isStringValue(value.issue_id) &&
+    isStringValue(value.agent_id) &&
+    isStringValue(value.tool_call_ref)
   );
 }
 
@@ -3785,21 +3780,21 @@ export function isStoppedSourceCaptureTerminalEvidence(value: unknown): value is
   return (
     isRecord(value) &&
     value.schema === 'StoppedSourceTerminalEvidence/v1' &&
-    isString(value.native_actor) &&
-    isString(value.observation_ref) &&
-    isString(value.owner_decision_ref) &&
+    isStringValue(value.native_actor) &&
+    isStringValue(value.observation_ref) &&
+    isStringValue(value.owner_decision_ref) &&
     value.terminal === 'partial_stopped'
   );
 }
 
 /** @param {unknown} value @returns {value is StoppedSourceCaptureEntry} */
 export function isStoppedSourceCaptureEntry(value: unknown): value is StoppedSourceCaptureEntry {
-  return isRecord(value) && isString(value.path) && isString(value.sha256) && isNumberValue(value.size);
+  return isRecord(value) && isStringValue(value.path) && isStringValue(value.sha256) && isNumberValue(value.size);
 }
 
 /** @param {unknown} value @returns {value is StoppedSourceCaptureEntry} */
 export function isStoppedSourceCapturePresenceEntry(value: unknown): value is StoppedSourceCaptureEntry {
-  if (!isRecord(value) || !isString(value.path)) return false;
+  if (!isRecord(value) || !isStringValue(value.path)) return false;
   const keys = Object.keys(value).sort();
 
   if (keys.join('\0') !== ['path', 'presence', 'sha256', 'size'].sort().join('\0')) return false;
@@ -3831,13 +3826,15 @@ export function isStoppedSourceDriftCandidateInventory(value: unknown): boolean 
       (actor) =>
         isRecord(actor) &&
         Object.keys(actor).sort().join('\0') === ['actor_id', 'changed_paths', 'in_scope_paths'].join('\0') &&
-        isString(actor.actor_id) &&
+        isStringValue(actor.actor_id) &&
         isStringArray(actor.changed_paths) &&
         isStringArray(actor.in_scope_paths),
     ) &&
     new Set(
       // oxlint-disable-next-line anti-slop/no-unknown-parameters -- legacy bin drift actor gate verbatim: the loose bin dedup gate reads the unknown actor id without a schema owner; the byte-exact migration preserves the legacy check.
-      value.actors.flatMap((actor: unknown) => (isRecord(actor) && isString(actor.actor_id) ? [actor.actor_id] : [])),
+      value.actors.flatMap((actor: unknown) =>
+        isRecord(actor) && isStringValue(actor.actor_id) ? [actor.actor_id] : [],
+      ),
     ).size === value.actors.length
   );
 }
@@ -3849,10 +3846,10 @@ export function isStoppedSourceDriftExternalChange(value: unknown): boolean {
     isRecord(value) &&
     Object.keys(value).sort().join('\0') ===
       ['actor_id', 'before', 'current', 'event_ref', 'observed_at', 'path', 'terminal'].join('\0') &&
-    isString(value.path) &&
-    isString(value.actor_id) &&
-    isString(value.event_ref) &&
-    isString(value.observed_at) &&
+    isStringValue(value.path) &&
+    isStringValue(value.actor_id) &&
+    isStringValue(value.event_ref) &&
+    isStringValue(value.observed_at) &&
     Number.isFinite(Date.parse(value.observed_at)) &&
     [value.before, value.terminal, value.current].every(isStoppedSourceCapturePresenceEntry)
   );
@@ -3964,13 +3961,13 @@ export function isStoppedSourceCaptureRequestContext(value: unknown): value is R
 } {
   return (
     isRecord(value) &&
-    isString(value.workspace_id) &&
+    isStringValue(value.workspace_id) &&
     isCaptureStoppedSourceIdentity(value.identity) &&
     isNumberValue(value.attempt) &&
     isCaptureStoppedSourceVersion(value.expectedWork) &&
     isCaptureStoppedSourceVersion(value.expectedLedger) &&
     isCaptureStoppedSourceVersion(value.expectedJournal) &&
-    isString(value.nativeSessionHandle)
+    isStringValue(value.nativeSessionHandle)
   );
 }
 

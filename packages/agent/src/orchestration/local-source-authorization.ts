@@ -58,7 +58,7 @@ export function readLocalSourceWriteAuthorization(repositoryRoot: string, relati
 export function createLocalSourceWriteApprovalVerifier(
   repositoryRoot: string,
   getStore: () => HostStateStore,
-  resolvePreflightContext?: SourceWritePreflightContextResolver,
+  resolvePreflightContext: SourceWritePreflightContextResolver,
 ): WorkflowAttemptApprovalVerifier {
   const principal = 'trusted-local-session-source-write';
 
@@ -198,8 +198,6 @@ export function createLocalSourceWriteApprovalVerifier(
 
       if (!ticket || ticket.status !== 'active' || !claim || !Number.isFinite(expiresAt) || expiresAt <= Date.now())
         return null;
-
-      if (!resolvePreflightContext) return null;
 
       const unsigned = {
         schema: 'EdictumWorkflowApproval/v1' as const,

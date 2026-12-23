@@ -841,11 +841,11 @@ function resolveCanonicalEvidence(
   feature: ResearchDecisionConfig,
   record: Pick<DecisionRecord, 'evidence_refs' | 'work_item_id' | 'source_revision' | 'scope_id'>,
   seen: ReadonlySet<string> = new Set(),
-  context?: DecisionValidationContext,
+  context: DecisionValidationContext,
 ): void {
   const stack = new Set(seen);
 
-  if (context?.current_record_path) stack.add(context.current_record_path);
+  if (context.current_record_path) stack.add(context.current_record_path);
   record.evidence_refs.forEach((reference) => {
     const relative = canonicalEvidenceRelative(reference.pointer, feature);
 
@@ -898,15 +898,7 @@ function resolveCanonicalEvidence(
     const nextSeen = new Set(stack);
     nextSeen.add(relative);
 
-    const evidenceContext = context
-      ? { ...context, current_record_path: relative, evidence_stack: nextSeen }
-      : {
-          root,
-          feature,
-          authority_checkpoint_path: undefined,
-          current_record_path: relative,
-          evidence_stack: nextSeen,
-        };
+    const evidenceContext = { ...context, current_record_path: relative, evidence_stack: nextSeen };
 
     if (kind === 'research') validateResult(evidence, evidenceContext);
     else if (kind === 'synthesis') {
@@ -1354,7 +1346,7 @@ function researchChangeEventFromBytes(
 function validateStoredRecord(
   value: JsonRecord,
   kind: RecordKind,
-  context?: DecisionValidationContext,
+  context: DecisionValidationContext,
 ): CanonicalRecord {
   if (kind === 'research') {
     validateResult(value, context);
@@ -1378,7 +1370,7 @@ function enforceRecordCas(
   value: JsonRecord,
   expectedDigest: string | undefined,
   kind: RecordKind,
-  context?: DecisionValidationContext,
+  context: DecisionValidationContext,
 ): void {
   if (!prior) {
     if (expectedDigest !== undefined)

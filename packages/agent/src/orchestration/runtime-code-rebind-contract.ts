@@ -31,10 +31,6 @@ function boundedText(value: unknown, maximum = 2048): value is string {
   );
 }
 
-function identityText(value: unknown): value is string {
-  return isStringValue(value);
-}
-
 function focusedCorrectionPointer(value: unknown): value is string {
   return isStringValue(value) && value.trim().length > 0 && value.length <= 2048;
 }
@@ -45,9 +41,9 @@ function parseWorkIdentity(value: unknown): WorkIdentity {
   const { repository_id, project_ids, integrations_digest, work_id } = value;
 
   if (
-    !identityText(repository_id) ||
-    !identityText(integrations_digest) ||
-    !identityText(work_id) ||
+    !isStringValue(repository_id) ||
+    !isStringValue(integrations_digest) ||
+    !isStringValue(work_id) ||
     !stringArray(project_ids)
   )
     return invalid();

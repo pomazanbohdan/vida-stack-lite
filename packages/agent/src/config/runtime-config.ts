@@ -1795,9 +1795,7 @@ export function assertLoadedRuntimeConfig(config: AgentRuntimeConfig, repository
   }
 }
 
-export function loadRuntimeConfig(repositoryRoot: string): AgentRuntimeConfig {
-  return loadRuntimeConfigForSelectedSource(repositoryRoot);
-}
+export { loadRuntimeConfigForSelectedSource as loadRuntimeConfig };
 
 /** Observe the selected configuration without granting authority to the returned copy. */
 export function readRuntimeConfigurationForObservation(repositoryRoot: string): {
@@ -2232,7 +2230,7 @@ export function runtimeConfigDigest(config: AgentRuntimeConfig): string {
 
 export function resolveAgentRoleProfile(repositoryRoot: string, profileId: string): AgentRoleProfile {
   assertCondition(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profileId), 'agent role profile id is invalid');
-  const profile = loadRuntimeConfig(repositoryRoot).agents.profiles[profileId];
+  const profile = loadRuntimeConfigForSelectedSource(repositoryRoot).agents.profiles[profileId];
 
   if (profile === undefined) throw new RuntimeConfigError('agent role profile is not registered: ' + profileId);
 
@@ -2394,7 +2392,7 @@ export function validateCandidateIsolation(config: AgentRuntimeConfig): void {
 
 export function validateConfiguredRepositoryAccess(repositoryRoot: string): SafeRepositoryAccess {
   const root = path.resolve(repositoryRoot);
-  loadRuntimeConfig(root);
+  loadRuntimeConfigForSelectedSource(root);
 
   return requireSafeRepositoryAccess(root);
 }

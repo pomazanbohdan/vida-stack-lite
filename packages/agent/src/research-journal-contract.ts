@@ -240,7 +240,7 @@ export function enumValue<T extends string>(
   return matched;
 }
 
-export function exactKeys(value: CanonicalJsonValue | undefined, allowed: ReadonlySet<string>, name: string): void {
+export function exactKeys(value: CanonicalJsonValue, allowed: ReadonlySet<string>, name: string): void {
   const record = asRecord(value, name);
 
   if (Object.keys(record).some((key) => !allowed.has(key)))
@@ -1388,7 +1388,7 @@ function rejectUnprovenEvidenceClass(value: string, name: string): void {
     fail(name + ' requires an attributable canonical receipt', 'GAP-RESEARCH-EVIDENCE-PROVENANCE-001');
 }
 
-export function safeSegment(value: CanonicalJsonValue | undefined, name: string): string {
+export function safeSegment(value: CanonicalJsonValue, name: string): string {
   const result = text(value, name, 256);
 
   const unsafe =

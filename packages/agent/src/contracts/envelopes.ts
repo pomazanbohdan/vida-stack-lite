@@ -159,15 +159,13 @@ function assertDataOnlyJson(value: unknown): RuntimeEnvelope {
   return image;
 }
 
-export function validateRuntimeEnvelope(value: unknown): RuntimeEnvelope {
-  return assertDataOnlyJson(value);
-}
+export { assertDataOnlyJson as validateRuntimeEnvelope };
 
 /** Consumes the envelope revision pair at a mutation boundary. Schema shape
  * alone is insufficient: both revisions must match the authority that is
  * about to perform the operation. */
 export function consumeRuntimeEnvelope(value: unknown, binding: RuntimeEnvelopeRevisionBinding): RuntimeEnvelope {
-  const envelope = validateRuntimeEnvelope(value);
+  const envelope = assertDataOnlyJson(value);
   const sourceRevision = binding?.sourceRevision;
   const currentRevision = binding?.currentRevision;
   reject([!isStringValue(sourceRevision), !sourceRevision], 'runtime envelope source revision binding is required');

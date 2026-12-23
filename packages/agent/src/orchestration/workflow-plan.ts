@@ -80,13 +80,13 @@ function configuredProfileMatches(
 
 function assignmentMatchesRisk(
   assignment: { readonly risk_flags?: readonly string[] },
-  riskFlags?: readonly string[],
+  riskFlags: readonly string[],
 ): boolean {
   const assignmentRisks = assignment.risk_flags;
 
   const actions: readonly (() => boolean)[] = [
     () => true,
-    () => assignmentRisks!.some((risk) => riskFlags?.includes(risk) === true),
+    () => assignmentRisks!.some((risk) => riskFlags.includes(risk) === true),
   ];
 
   return actions[Number(Boolean(assignmentRisks?.length))]!();

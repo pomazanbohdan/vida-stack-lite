@@ -22,7 +22,7 @@ import type { LifecycleArtifactReference } from '../lifecycle/lifecycle-state.js
 const text = z.string().min(1).max(512);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 
-function requireAssurance(value: {} | null | undefined, message: string): asserts value {
+function requireAssurance(value: {}, message: string): asserts value {
   if (!value) throw new Error('GAP-FINAL-ASSURANCE-001: ' + message);
 }
 

@@ -562,6 +562,10 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
 // descriptor table instead; fail closed if the export cannot be replaced.
 const windowsCloseBridgeMarker = Symbol.for('vida.fs-safe.windows-close-bridge');
 
+// tsuka-ignore[pass-through]: the wrapper carries the fail-closed Bun 1.5 close-bridge
+// marker (cdd6df5cf) so qualifyFsSafeWindowsCloseBridge can prove the binding's
+// closeOwnedFd slot was replaced; marking the shared node:fs closeSync would leak the
+// bridge check to every consumer instead of failing closed.
 function closeFsSafeWindowsOwnedFd(fd: number): void {
   closeSync(fd);
 }
@@ -945,7 +949,7 @@ function publishOwnedLockPayload(fd: number, label: string): void {
   } catch (error) {
     // The caller has not received this descriptor. Retain the uncertain sidecar, but close its owned handle.
     try {
-      closeQuietly(fd);
+      closeSync(fd);
     } catch (cleanupError) {
       throw new AggregateError([error, cleanupError], 'Lock owner payload and descriptor close failed', {
         cause: cleanupError,
@@ -1025,10 +1029,6 @@ type LockRemovalPredicate = (stats: BigIntStats, ownerPid: number | null) => boo
 const reclaimGuardOwnerFile = 'owner.json';
 const reclaimGuardSchema = 'SafeRepositoryAccessReclaimGuard/v1';
 
-function reclaimGuardPath(parentFd: number, guardName: string): string {
-  return childPath(parentFd, guardName);
-}
-
 function reclaimGuardOwnerPath(guardPath: string): string {
   return guardPath + '/' + reclaimGuardOwnerFile;
 }
@@ -1047,7 +1047,7 @@ function statMtimeMilliseconds(stats: BigIntStats): number {
 
 function reclaimGuardStats(parentFd: number, guardName: string, label: string): BigIntStats | null {
   try {
-    const stats = lstatSync(reclaimGuardPath(parentFd, guardName), { bigint: true });
+    const stats = lstatSync(childPath(parentFd, guardName), { bigint: true });
     reject(any(stats.isSymbolicLink(), !stats.isDirectory()), label + ' reclaim guard is unsafe');
 
     return stats;
@@ -1103,7 +1103,7 @@ function readReclaimGuardOwner(guardPath: string, label: string): ReclaimGuardOw
       throw error;
     }
   } finally {
-    closeQuietly(fd);
+    closeSync(fd);
   }
 }
 
@@ -1159,7 +1159,7 @@ function staleReclaimGuardStats(parentFd: number, name: string, label: string): 
   const current = reclaimGuardStats(parentFd, guardName, label);
 
   if (!current) return null;
-  const guardPath = reclaimGuardPath(parentFd, guardName);
+  const guardPath = childPath(parentFd, guardName);
   let guardFd = -1;
 
   try {
@@ -1182,7 +1182,7 @@ function staleReclaimGuardStats(parentFd: number, name: string, label: string): 
     if (errnoCode(error) === 'ENOENT') return null;
     throw error;
   } finally {
-    if (guardFd >= 0) closeQuietly(guardFd);
+    if (guardFd >= 0) closeSync(guardFd);
   }
 }
 
@@ -1207,7 +1207,7 @@ function reclaimStaleReclaimGuard(parentFd: number, name: string, label: string)
         throw error;
       }
 
-      const quarantinePath = reclaimGuardPath(parentFd, quarantineName);
+      const quarantinePath = childPath(parentFd, quarantineName);
       const movedStats = reclaimGuardStats(parentFd, quarantineName, label);
 
       if (!movedStats || !sameFileIdentity(current, movedStats)) return false;
@@ -1242,7 +1242,7 @@ function reclaimStaleReclaimGuard(parentFd: number, name: string, label: string)
 
 function mkdirReclaimGuard(parentFd: number, guardName: string): boolean {
   try {
-    mkdirSync(reclaimGuardPath(parentFd, guardName), 0o700);
+    mkdirSync(childPath(parentFd, guardName), 0o700);
 
     return true;
   } catch (error) {
@@ -1264,7 +1264,7 @@ function acquireReclaimGuard(
     if (!reclaimStaleReclaimGuard(parentFd, name, label) || !mkdirReclaimGuard(parentFd, guardName)) return null;
   }
 
-  const guardPath = reclaimGuardPath(parentFd, guardName);
+  const guardPath = childPath(parentFd, guardName);
   const ownerPath = reclaimGuardOwnerPath(guardPath);
   const ownerToken = randomUUID();
   let ownerFd = -1;
@@ -1284,14 +1284,14 @@ function acquireReclaimGuard(
       'utf8',
     );
     fsyncSync(ownerFd);
-    closeQuietly(ownerFd);
+    closeSync(ownerFd);
     ownerFd = -1;
     const guardFd = openSync(guardPath, fsConstants.O_RDONLY | directoryFlag | noFollow);
 
     try {
       fsyncSync(guardFd);
     } finally {
-      closeQuietly(guardFd);
+      closeSync(guardFd);
     }
 
     fsyncSync(parentFd);
@@ -1300,7 +1300,7 @@ function acquireReclaimGuard(
   } catch (error) {
     choose(
       ownerFd >= 0,
-      () => closeQuietly(ownerFd),
+      () => closeSync(ownerFd),
       () => undefined,
     );
     choose(
@@ -1340,7 +1340,7 @@ function releaseReclaimGuard(guard: ReclaimGuard, label: string): void {
         throw error;
       }
 
-      const quarantinePath = reclaimGuardPath(guard.parentFd, quarantineName);
+      const quarantinePath = childPath(guard.parentFd, quarantineName);
       const movedStats = reclaimGuardStats(guard.parentFd, quarantineName, label);
 
       if (!movedStats || !sameFileIdentity(current, movedStats)) return;
@@ -1393,7 +1393,7 @@ function withPinnedLockRead<T>(
   try {
     return operation(fd);
   } finally {
-    if (pinnedReadFd === undefined) closeQuietly(fd);
+    if (pinnedReadFd === undefined) closeSync(fd);
   }
 }
 
@@ -1513,7 +1513,7 @@ function removeStaleLock(parentFd: number, name: string, label: string): boolean
           ),
         );
       } finally {
-        closeQuietly(fd);
+        closeSync(fd);
       }
     },
     () => false,
@@ -1576,7 +1576,7 @@ function openExclusiveLockAt(parentFd: number, name: string, label: string): Ope
       if (released.isErr()) {
         if (ownedFd === undefined) throw released.error;
         const fdToClose = ownedFd;
-        const closed = Result.fromThrowable(() => closeQuietly(fdToClose))();
+        const closed = Result.fromThrowable(() => closeSync(fdToClose))();
         ownedFd = undefined;
 
         if (closed.isErr())
@@ -1609,7 +1609,7 @@ function openExclusiveLock(root: string, target: string, label: string): OpenedE
       choose(
         opened.succeeded,
         () => undefined,
-        () => closeQuietly(parent.fd),
+        () => closeSync(parent.fd),
       ),
   );
 }
@@ -1658,7 +1658,7 @@ function releaseExclusiveLock(parentFd: number, name: string, fd: number): void 
             },
             () => undefined,
           ),
-        () => closeQuietly(currentFd),
+        () => closeSync(currentFd),
       );
     },
     () => releaseReclaimGuard(guard, 'exclusive lock release'),
@@ -1789,10 +1789,6 @@ function safeRelative(root: string, target: string, label: string): string[] {
   return segments;
 }
 
-function closeQuietly(fd: number): void {
-  closeSync(fd);
-}
-
 function regularFile(stats: BigIntStats, label: string): void {
   reject(any(!stats.isFile(), stats.nlink !== 1n), `${label} must be a regular single-link file`);
 }
@@ -1819,7 +1815,7 @@ function directoryHandle(root: string, label: string): number {
   } finally {
     choose(
       realpathSync(`/proc/self/fd/${fd}`) !== path.resolve(root),
-      () => closeQuietly(fd),
+      () => closeSync(fd),
       () => undefined,
     );
   }
@@ -1853,9 +1849,9 @@ function walkDirectories(
 
       try {
         nextFd = openNext(currentFd, segment);
-        closeQuietly(currentFd);
+        closeSync(currentFd);
       } catch (error) {
-        if (nextFd >= 0) closeQuietly(nextFd);
+        if (nextFd >= 0) closeSync(nextFd);
         throw error;
       }
 
@@ -1867,7 +1863,7 @@ function walkDirectories(
 
     return result;
   } finally {
-    if (currentFd >= 0) closeQuietly(currentFd);
+    if (currentFd >= 0) closeSync(currentFd);
   }
 }
 
@@ -1876,7 +1872,7 @@ function openFile(
   segments: readonly string[],
   label: string,
   flags: number,
-  mode?: number,
+  mode: number,
   nonBlocking = false,
 ) {
   const parent = openParent(root, segments, label);
@@ -1890,7 +1886,7 @@ function openFile(
   } finally {
     choose(
       opened.fd < 0,
-      () => closeQuietly(parent.fd),
+      () => closeSync(parent.fd),
       () => undefined,
     );
   }
@@ -1968,9 +1964,9 @@ function linuxObserveFileIdentity(root: string, target: string, label: string): 
     return identity;
   } finally {
     try {
-      if (fd >= 0) closeQuietly(fd);
+      if (fd >= 0) closeSync(fd);
     } finally {
-      closeQuietly(parent.fd);
+      closeSync(parent.fd);
     }
   }
 }
@@ -2000,7 +1996,7 @@ function captureDirectoryChain(
 
       return childFd;
     } catch (error) {
-      closeQuietly(childFd);
+      closeSync(childFd);
       throw error;
     }
   });
@@ -2014,7 +2010,7 @@ function captureDirectoryChain(
 
     return chain;
   } finally {
-    closeQuietly(finalFd);
+    closeSync(finalFd);
   }
 }
 
@@ -2078,9 +2074,9 @@ function linuxCaptureVerifiedFile<T>(root: string, target: string, label: string
     return captured;
   } finally {
     try {
-      if (fd >= 0) closeQuietly(fd);
+      if (fd >= 0) closeSync(fd);
     } finally {
-      closeQuietly(parent.fd);
+      closeSync(parent.fd);
     }
   }
 }
@@ -2113,7 +2109,7 @@ function readBytesUnlocked(root: string, target: string, label: string, limit = 
   try {
     return readBytesAtParent(parent.fd, parent.name, label, { limit });
   } finally {
-    closeQuietly(parent.fd);
+    closeSync(parent.fd);
   }
 }
 
@@ -2150,7 +2146,7 @@ function readBytesAtParent(
 
     return readBoundedBuffer(fd, label, limit, false, boundedStatSize(stats, limit, label));
   } finally {
-    closeQuietly(fd);
+    closeSync(fd);
   }
 }
 
@@ -2210,7 +2206,7 @@ function acquireLinuxCasLock(root: string, target: string, label: string): Linux
       choose(
         opened.succeeded,
         () => undefined,
-        () => closeQuietly(parent.fd),
+        () => closeSync(parent.fd),
       ),
   );
 }
@@ -2236,7 +2232,7 @@ function finalizeOwnedLock(
 
   for (const fd of [lockFd, parentFd]) {
     try {
-      closeQuietly(fd);
+      closeSync(fd);
     } catch (error) {
       failures.push(error);
     }
@@ -2383,7 +2379,7 @@ function ensureDirectory(root: string, target: string, label: string): string {
   reject(!linuxHandleProvider, label + ' requires a native directory-handle no-follow provider');
   const segments = safeRelative(root, target, label);
   const fd = walkDirectories(root, segments, label, openOrCreateDirectoryAt);
-  closeQuietly(fd);
+  closeSync(fd);
 
   return path.resolve(root, target);
 }
@@ -2410,7 +2406,7 @@ function linuxDirectoryIdentity(root: string, target: string, label: string): st
       mode: String(stats.mode),
     });
   } finally {
-    closeQuietly(fd);
+    closeSync(fd);
   }
 }
 
@@ -2474,8 +2470,8 @@ function writeExclusiveUnlocked(root: string, target: string, contents: string |
     fsyncSync(opened.fd);
     fsyncSync(opened.parentFd);
   } finally {
-    closeQuietly(opened.fd);
-    closeQuietly(opened.parentFd);
+    closeSync(opened.fd);
+    closeSync(opened.parentFd);
   }
 }
 
@@ -2537,7 +2533,7 @@ function writeExclusiveOwnedUnlocked(
 
   if (fd >= 0) {
     try {
-      closeQuietly(fd);
+      closeSync(fd);
     } catch (error) {
       cleanupFailures.push(error);
     }
@@ -2851,7 +2847,7 @@ function linuxRemoveOwnedFile(
 
       return removed ? 'removed' : 'foreign';
     } finally {
-      if (fd >= 0) closeQuietly(fd);
+      if (fd >= 0) closeSync(fd);
     }
   });
 }
@@ -2963,7 +2959,7 @@ function copyFileExclusiveAt(sourceFd: number, parentFd: number, name: string, l
         false,
       );
     } finally {
-      closeQuietly(fd);
+      closeSync(fd);
     }
 
     throw error;
@@ -2984,10 +2980,10 @@ function readableClonedFile(fd: number, parentFd: number, name: string, label: s
 
     return opened;
   } catch (error) {
-    if (opened >= 0) closeQuietly(opened);
+    if (opened >= 0) closeSync(opened);
     throw error;
   } finally {
-    closeQuietly(fd);
+    closeSync(fd);
   }
 }
 
@@ -3038,7 +3034,7 @@ function verifyLinuxTargetPath(
       label + ' restored target path or content changed before backup retirement',
     );
   } finally {
-    closeQuietly(fd);
+    closeSync(fd);
   }
 }
 
@@ -3086,12 +3082,12 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
           label + ' private backup content differs from the expected original',
         );
       } finally {
-        closeQuietly(backupFd);
+        closeSync(backupFd);
       }
 
       fsyncSync(parent.fd);
     } finally {
-      closeQuietly(currentFd);
+      closeSync(currentFd);
     }
 
     tempFd = openSync(
@@ -3107,7 +3103,7 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
     verifyLinuxTargetPath(parent.fd, name, label, [expectedHash], initialStats);
     verifyLinuxTargetPath(parent.fd, tempName, label + ' staged replacement', [desiredHash], tempIdentity);
     native.renameReplace(parent.fd, tempName, parent.fd, name);
-    closeQuietly(tempFd);
+    closeSync(tempFd);
     tempFd = -1;
     fsyncSync(parent.fd);
     const afterFd = openSync(childPath(parent.fd, name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
@@ -3121,7 +3117,7 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
         label + ' post-commit identity or hash verification failed',
       );
     } finally {
-      closeQuietly(afterFd);
+      closeSync(afterFd);
     }
 
     reject(
@@ -3164,7 +3160,7 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
           } catch (error) {
             recoveryError = error;
           } finally {
-            closeQuietly(tempFd);
+            closeSync(tempFd);
             tempFd = -1;
           }
         }
@@ -3190,14 +3186,14 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
           recoveryError ??= error;
         } finally {
           try {
-            closeQuietly(lockFd);
+            closeSync(lockFd);
           } finally {
-            closeQuietly(parent.fd);
+            closeSync(parent.fd);
           }
         }
       }
     } else {
-      closeQuietly(parent.fd);
+      closeSync(parent.fd);
     }
   }
 
@@ -3246,7 +3242,7 @@ function recoverLinuxOrphanBackup(
             label + ' private backup content is not the expected original',
           );
         } finally {
-          closeQuietly(checkFd);
+          closeSync(checkFd);
         }
 
         const targetHash = Result.fromThrowable(
@@ -3262,7 +3258,7 @@ function recoverLinuxOrphanBackup(
 
               return rawHash(readBoundedBuffer(targetFd, label));
             } finally {
-              closeQuietly(targetFd);
+              closeSync(targetFd);
             }
           },
           (error) => error,
@@ -3298,7 +3294,7 @@ function recoverLinuxOrphanBackup(
               restoredTargetIdentity = restoredStats;
               fsyncSync(parentFd);
             } finally {
-              closeQuietly(restoredFd);
+              closeSync(restoredFd);
             }
           },
           () => undefined,
@@ -3328,10 +3324,10 @@ function recoverLinuxOrphanBackup(
           );
           fsyncSync(parentFd);
         } finally {
-          closeQuietly(currentBackupFd);
+          closeSync(currentBackupFd);
         }
       } finally {
-        closeQuietly(backupFd);
+        closeSync(backupFd);
       }
     },
   );
@@ -3367,7 +3363,7 @@ function fsSafeReadBytes(root: string, target: string, label: string, limit = ma
   try {
     return readBoundedBuffer(opened.fd, label, limit);
   } finally {
-    closeQuietly(opened.fd);
+    closeSync(opened.fd);
   }
 }
 
@@ -3603,17 +3599,17 @@ function windowsOpenParent(root: string, target: string, label: string) {
 
     return { rootFd: rootHandle.fd, parentFd, parentRelative, basename: segments.at(-1)! };
   } catch (error) {
-    if (parentFd !== rootHandle.fd) closeQuietly(parentFd);
-    closeQuietly(rootHandle.fd);
+    if (parentFd !== rootHandle.fd) closeSync(parentFd);
+    closeSync(rootHandle.fd);
     throw error;
   }
 }
 
 function windowsCloseParent(opened: { readonly rootFd: number; readonly parentFd: number }): void {
   try {
-    if (opened.parentFd !== opened.rootFd) closeQuietly(opened.parentFd);
+    if (opened.parentFd !== opened.rootFd) closeSync(opened.parentFd);
   } finally {
-    closeQuietly(opened.rootFd);
+    closeSync(opened.rootFd);
   }
 }
 
@@ -3780,7 +3776,7 @@ async function windowsMoveDirectoryNoReplace(
         return 'already_moved';
       } finally {
         try {
-          if (recoveryFd !== undefined) closeQuietly(recoveryFd);
+          if (recoveryFd !== undefined) closeSync(recoveryFd);
         } finally {
           windowsCloseParent(parent);
         }
@@ -3875,10 +3871,10 @@ async function windowsMoveDirectoryNoReplace(
       return 'moved';
     } finally {
       try {
-        if (targetFd !== undefined) closeQuietly(targetFd);
+        if (targetFd !== undefined) closeSync(targetFd);
       } finally {
         try {
-          if (fd !== undefined) closeQuietly(fd);
+          if (fd !== undefined) closeSync(fd);
         } finally {
           try {
             if (to) windowsCloseParent(to);
@@ -3993,7 +3989,7 @@ async function windowsWithLargeFile<T>(
     return use({ identity, size: Number(before.size), sha256: digest.digest }, parent, fd, before, chain);
   } finally {
     try {
-      if (fd !== undefined) closeQuietly(fd);
+      if (fd !== undefined) closeSync(fd);
     } finally {
       windowsCloseParent(parent);
     }
@@ -4174,7 +4170,7 @@ function windowsObserveFileIdentity(
     return identity;
   } finally {
     try {
-      if (fd !== undefined) closeQuietly(fd);
+      if (fd !== undefined) closeSync(fd);
     } finally {
       windowsCloseParent(opened);
     }
@@ -4209,7 +4205,7 @@ function windowsEnsureDirectory(root: string, target: string, label: string): st
 
     return path.resolve(root, target);
   } finally {
-    closeQuietly(opened.fd);
+    closeSync(opened.fd);
   }
 }
 
@@ -4230,7 +4226,7 @@ function windowsWriteExclusive(root: string, target: string, contents: string | 
     const stat = windowsNativeBinding!.fstatIdentity(fd);
     reject(!stat.isFile || stat.nlink !== 1, label + ' target is not a private regular file');
   } finally {
-    if (fd !== undefined) closeQuietly(fd);
+    if (fd !== undefined) closeSync(fd);
     windowsCloseParent(opened);
   }
 }
@@ -4387,7 +4383,7 @@ function windowsWriteExclusiveOwned(
 
   if (fd !== undefined) {
     try {
-      closeQuietly(fd);
+      closeSync(fd);
     } catch (error) {
       cleanupFailures.push(error);
     }
@@ -4449,7 +4445,7 @@ function windowsReplaceAtomicUnlocked(
       );
       reject(rawHash(readBoundedBuffer(currentFd, label)) !== expectedHash, label + ' expected content hash is stale');
     } finally {
-      closeQuietly(currentFd);
+      closeSync(currentFd);
     }
 
     tempFd = windowsNativeBinding!.openBeneath(
@@ -4486,7 +4482,7 @@ function windowsReplaceAtomicUnlocked(
         const matches = name === tempName ? observed.equals(bytes) : rawHash(observed) === expectedHash;
         reject(!matches, inputChanged);
       } finally {
-        closeQuietly(fd);
+        closeSync(fd);
       }
     }
 
@@ -4517,7 +4513,7 @@ function windowsReplaceAtomicUnlocked(
           label + ' replacement verification failed',
         );
       } finally {
-        closeQuietly(resultFd);
+        closeSync(resultFd);
       }
     } catch (error) {
       throw new Error(
@@ -4526,7 +4522,7 @@ function windowsReplaceAtomicUnlocked(
       );
     }
   } finally {
-    if (tempFd !== undefined) closeQuietly(tempFd);
+    if (tempFd !== undefined) closeSync(tempFd);
     // Retain staging after failure; a path-based cleanup could delete a substituted file.
     windowsCloseParent(opened);
   }
@@ -4548,7 +4544,7 @@ async function windowsReplaceAtomicAsync(
   expectedHash: string,
   contents: string,
   label: string,
-  lockRoot?: FsSafeRoot,
+  lockRoot: FsSafeRoot,
 ): Promise<void> {
   // Serialize cooperating writers around the expected-hash check and native
   // rename. The provider has no compare-and-swap rename primitive; the lock
@@ -4664,7 +4660,7 @@ function windowsRemoveOwnedFile(
 
     return 'removed';
   } finally {
-    if (fd !== undefined) closeQuietly(fd);
+    if (fd !== undefined) closeSync(fd);
     windowsCloseParent(opened);
   }
 }
@@ -4702,7 +4698,7 @@ async function windowsWithExclusiveLockAsync<T>(
   target: string,
   label: string,
   operation: () => Promise<T>,
-  lockRoot?: FsSafeRoot,
+  lockRoot: FsSafeRoot,
 ): Promise<T> {
   reject(!windowsNativeBinding, label + ' requires the pinned native provider');
   const relative = windowsNativeRelative(root, target, label);
@@ -4717,15 +4713,6 @@ async function windowsWithExclusiveLockAsync<T>(
     messagePrefix: label + ' lock acquisition',
   });
 
-  const trustedRoot =
-    lockRoot ??
-    (await createFsSafeRoot(root, {
-      symlinks: 'reject',
-      hardlinks: 'reject',
-      mkdir: false,
-      mode: 0o600,
-    }));
-
   let entered = false;
 
   try {
@@ -4739,7 +4726,7 @@ async function windowsWithExclusiveLockAsync<T>(
         }),
         staleRecovery: 'fail-closed',
         timeoutMs: 0,
-        lockRoot: trustedRoot,
+        lockRoot,
       },
       async () => {
         entered = true;
@@ -4748,7 +4735,7 @@ async function windowsWithExclusiveLockAsync<T>(
       },
     );
   } catch (error) {
-    if (!entered && (await windowsLockIsAbsent(trustedRoot, relative, error)))
+    if (!entered && (await windowsLockIsAbsent(lockRoot, relative, error)))
       throw Object.assign(new Error(label + ' lock disappeared before acquisition', { cause: error }), {
         code: 'file_lock_timeout',
       });
@@ -4876,9 +4863,9 @@ function windowsMoveNoReplaceAsync(
         { cause: error },
       );
     } finally {
-      if (targetFd !== undefined) closeQuietly(targetFd);
+      if (targetFd !== undefined) closeSync(targetFd);
 
-      if (sourceFd !== undefined) closeQuietly(sourceFd);
+      if (sourceFd !== undefined) closeSync(sourceFd);
       windowsCloseParent(from);
       windowsCloseParent(to);
     }
@@ -4935,7 +4922,7 @@ function linuxFileExistsAtParent(parentFd: number, name: string): boolean {
     if (errnoCode(error) === 'ENOENT') return false;
     throw error;
   } finally {
-    if (fd >= 0) closeQuietly(fd);
+    if (fd >= 0) closeSync(fd);
   }
 }
 
@@ -4954,7 +4941,7 @@ function linuxFileExistsUnlocked(root: string, target: string, label: string): b
     if (errnoCode(error) === 'ENOENT') return false;
     throw error;
   } finally {
-    if (parentFd >= 0) closeQuietly(parentFd);
+    if (parentFd >= 0) closeSync(parentFd);
   }
 }
 
@@ -4986,8 +4973,8 @@ function linuxListFiles(root: string, target: string, label: string): readonly s
 
     return readdirSync('/proc/self/fd/' + directoryFd);
   } finally {
-    if (directoryFd >= 0) closeQuietly(directoryFd);
-    closeQuietly(parent.fd);
+    if (directoryFd >= 0) closeSync(directoryFd);
+    closeSync(parent.fd);
   }
 }
 
@@ -5008,7 +4995,7 @@ function linuxObserveEntry(parentFd: number, name: string, label: string): BigIn
 
     return opened;
   } finally {
-    if (fd >= 0) closeQuietly(fd);
+    if (fd >= 0) closeSync(fd);
   }
 }
 
@@ -5056,7 +5043,7 @@ function linuxObserveFileExists(root: string, target: string, label: string): bo
 
     return before !== null;
   } finally {
-    closeQuietly(parent.fd);
+    closeSync(parent.fd);
   }
 }
 
@@ -5099,8 +5086,8 @@ function linuxObserveListFiles(root: string, target: string, label: string): rea
 
     return entries;
   } finally {
-    if (directoryFd >= 0) closeQuietly(directoryFd);
-    closeQuietly(parent.fd);
+    if (directoryFd >= 0) closeSync(directoryFd);
+    closeSync(parent.fd);
   }
 }
 
@@ -5137,18 +5124,18 @@ function linuxRemoveFile(root: string, target: string, label: string): void {
       } catch (error) {
         if (errnoCode(error) !== 'ENOENT') throw error;
       } finally {
-        if (targetFd >= 0) closeQuietly(targetFd);
+        if (targetFd >= 0) closeSync(targetFd);
       }
     } finally {
       if (lockFd >= 0) {
         releaseExclusiveLock(parent.fd, lockName, lockFd);
-        closeQuietly(lockFd);
+        closeSync(lockFd);
       }
     }
   } catch (error) {
     if (errnoCode(error) !== 'ENOENT') throw error;
   } finally {
-    if (parentFd >= 0) closeQuietly(parentFd);
+    if (parentFd >= 0) closeSync(parentFd);
   }
 }
 
@@ -5269,11 +5256,11 @@ async function linuxMoveNoReplaceAsync(
           { cause: error },
         );
       } finally {
-        if (targetFd >= 0) closeQuietly(targetFd);
+        if (targetFd >= 0) closeSync(targetFd);
 
-        if (sourceFd >= 0) closeQuietly(sourceFd);
-        closeQuietly(from.fd);
-        closeQuietly(to.fd);
+        if (sourceFd >= 0) closeSync(sourceFd);
+        closeSync(from.fd);
+        closeSync(to.fd);
       }
     },
   );

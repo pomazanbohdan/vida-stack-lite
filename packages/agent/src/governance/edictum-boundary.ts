@@ -1583,15 +1583,15 @@ export function createHostOperationReservationStore(
   return store;
 }
 
-function reservationStorageIsTrusted(store: OperationReservationStore | undefined): boolean {
-  if (store?.scope === 'host-sqlite') {
+function reservationStorageIsTrusted(store: OperationReservationStore): boolean {
+  if (store.scope === 'host-sqlite') {
     const capability = sqliteReservationCapabilities.get(store);
 
     return capability !== undefined && hostGovernanceBindings.has(capability);
   }
 
   return (
-    (store?.scope === 'file-durable' || store?.scope === 'test-memory') &&
+    (store.scope === 'file-durable' || store.scope === 'test-memory') &&
     store.host_capability?.schema === 'NativeNoFollowCapability/v1' &&
     store.host_capability.attested === true
   );
@@ -2303,7 +2303,7 @@ async function executeGovernedWrite(
 
 async function finalizeGovernedWrite(
   bindings: GovernanceBindings | undefined,
-  reservation: OperationReservation | null,
+  reservation: OperationReservation,
   result: unknown,
   expectedRevision: RuntimeEnvelopeRevisionBinding,
 ): Promise<unknown> {
@@ -2316,7 +2316,7 @@ async function finalizeGovernedWrite(
   bindings!.assertRuntimeConfigCurrent();
   requireMatchingRuntimeRevision(expectedRevision, await bindings!.runtimeRevision());
   bindings!.assertRuntimeConfigCurrent();
-  await bindings!.reservationStore.complete(reservation!, resultDigest);
+  await bindings!.reservationStore.complete(reservation, resultDigest);
 
   return result;
 }
@@ -2324,7 +2324,7 @@ async function finalizeGovernedWrite(
 async function abortGovernedWrite(
   guard: OperationPolicyGuard,
   bindings: GovernanceBindings | undefined,
-  reservation: OperationReservation | null,
+  reservation: OperationReservation,
   operationKey: string,
   commitStarted: boolean,
   error: unknown,
@@ -2333,7 +2333,7 @@ async function abortGovernedWrite(
     await deferPick(
       all(Boolean(reservation), Boolean(bindings), !commitStarted),
       async () => {
-        await bindings!.reservationStore.abort(reservation!);
+        await bindings!.reservationStore.abort(reservation);
         consumedOperationKeys.get(guard)?.delete(operationKey);
       },
       () => Promise.resolve(),

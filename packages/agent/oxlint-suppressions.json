@@ -547,7 +547,7 @@
   },
   "src/contracts/envelopes.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 8
+      "count": 7
     }
   },
   "src/contracts/forward-controller-values.ts": {

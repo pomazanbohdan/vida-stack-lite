@@ -787,7 +787,7 @@ function profileDigest(
   repositoryMode: RepositoryMode,
   processingScope: ProcessingScope,
   scope: string,
-  registryHash: string | null,
+  registryHash: string,
   pathConfigHash: string,
   values: Readonly<Record<PathProfileKey, string>>,
   identities: Readonly<Record<PathProfileKey, string | null>>,

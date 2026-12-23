@@ -1628,7 +1628,7 @@ export function validateCompletedSourceReportRecoveryLineage(
 export function validateCompletedSourceReportRecoveryCurrentWorkJoin(
   host: HostStateSnapshot,
   journal: { readonly version: StateVersion; readonly state: MastraSessionLedgerState },
-  initialReceipt: InitialSourceContinuationReceipt | null,
+  initialReceipt: InitialSourceContinuationReceipt,
   frontierReceipt: InitialSourceFrontierCodeRebindReceipt | null,
   recoveryReceipt: CompletedSourceReportRecoveryReceipt | null,
 ): CompletedSourceReportRecoveryReceipt {
