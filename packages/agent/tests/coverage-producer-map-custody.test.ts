@@ -26,6 +26,78 @@ function record(value: unknown): Record<string, unknown> {
   return value;
 }
 
+function coverageLaunchObserverPreload(
+  consumerConfiguration: Awaited<ReturnType<typeof captureCoverageConsumerBinding>>,
+  observationPath: string,
+  capturePath: string,
+): string {
+  return `import * as childProcess from 'node:child_process';
+import * as evidence from './bun-coverage-evidence.ts';
+import { mock } from 'bun:test';
+import { writeFileSync } from 'node:fs';
+const observations: Array<Record<string, unknown>> = [];
+const originalSetTimeout = globalThis.setTimeout;
+let activeTestProducerTimers: number[] | undefined;
+globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => {
+  const delay = args[1];
+  if (activeTestProducerTimers && typeof delay === 'number') activeTestProducerTimers.push(delay);
+  return originalSetTimeout(...args);
+}) as typeof setTimeout;
+const run = childProcess.spawnSync;
+const runAsync = childProcess.spawn;
+import * as consumerBinding from './coverage-consumer-binding.ts';
+const capturedConsumerConfiguration = ${JSON.stringify(consumerConfiguration)};
+await mock.module('./coverage-consumer-binding.ts', () => ({
+  ...consumerBinding,
+  async captureCoverageConsumerBinding() { return capturedConsumerConfiguration; },
+}));
+await mock.module('node:child_process', () => ({
+  ...childProcess,
+  spawnSync(command: string, args: string[], options: Record<string, unknown>) {
+    const started_ms = performance.now();
+    const phase = args[0] === 'run' && args[1] === 'typecheck:pinned' ? 'typecheck' :
+      args[0] === 'test' ? 'test' : 'crap';
+    const result = run(command, args, options);
+    observations.push({ phase, started_ms, finished_ms: performance.now(), timeout_ms: options.timeout,
+      pid: result.pid, status: result.status, signal: result.signal });
+    writeFileSync(${JSON.stringify(observationPath)}, JSON.stringify(observations));
+    return result;
+  },
+  spawn(command: string, args: string[], options: Record<string, unknown>) {
+    const started_ms = performance.now();
+    const child = runAsync(command, args, options as Parameters<typeof childProcess.spawn>[2]);
+    const producerTimers: number[] = [];
+    activeTestProducerTimers = producerTimers;
+    let spawnError: unknown;
+    child.once('error', (error) => { spawnError = error; });
+    child.once('close', (status, signal) => {
+      const childEnvironment = options.env as NodeJS.ProcessEnv | undefined;
+      observations.push({ phase: 'test', started_ms, finished_ms: performance.now(), timeout_ms: options.timeout,
+        owned_timer_delays_ms: [...producerTimers],
+        pid: child.pid, status, signal, error: spawnError === undefined ? null : String(spawnError),
+        consumer_repository_root: childEnvironment?.AGENT_RUNTIME_TEST_REPOSITORY_ROOT ?? null,
+        stdio: options.stdio, kill_signal: options.killSignal, buffered_output: Object.hasOwn(options, 'maxBuffer'),
+        test_timeout: args[args.indexOf('--timeout') + 1] });
+      if (activeTestProducerTimers === producerTimers) activeTestProducerTimers = undefined;
+      writeFileSync(${JSON.stringify(observationPath)}, JSON.stringify(observations));
+    });
+    return child;
+  },
+}));
+let captureCalls = 0;
+const captureInputs = evidence.qualityInputs;
+await mock.module('./bun-coverage-evidence.ts', () => ({
+  ...evidence,
+  async qualityInputs(...args: Parameters<typeof evidence.qualityInputs>) {
+    captureCalls += 1;
+    const captured = await captureInputs(...args);
+    writeFileSync(${JSON.stringify(capturePath)}, JSON.stringify({ calls: captureCalls }));
+    return captured;
+  },
+}));
+`;
+}
+
 // Real producer over inert owned Source, not candidate quality or historical evidence.
 // Its final CRAP stage must fail because this fixture has no published Git baseline.
 test('real producer and consumer preserve pristine initialization maps while merging executed counters', async () => {
@@ -76,71 +148,7 @@ export function assertConfiguredContext(): void {
     write(
       root,
       'tooling/coverage-launch-observer-preload.ts',
-      `import * as childProcess from 'node:child_process';
-import * as evidence from './bun-coverage-evidence.ts';
-import { mock } from 'bun:test';
-import { writeFileSync } from 'node:fs';
-const observations: Array<Record<string, unknown>> = [];
-const originalSetTimeout = globalThis.setTimeout;
-let activeTestProducerTimers: number[] | undefined;
-globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => {
-  const delay = args[1];
-  if (activeTestProducerTimers && typeof delay === 'number') activeTestProducerTimers.push(delay);
-  return originalSetTimeout(...args);
-}) as typeof setTimeout;
-const run = childProcess.spawnSync;
-const runAsync = childProcess.spawn;
-import * as consumerBinding from './coverage-consumer-binding.ts';
-const capturedConsumerConfiguration = ${JSON.stringify(consumerConfiguration)};
-mock.module('./coverage-consumer-binding.ts', () => ({
-  ...consumerBinding,
-  async captureCoverageConsumerBinding() { return capturedConsumerConfiguration; },
-}));
-mock.module('node:child_process', () => ({
-  ...childProcess,
-  spawnSync(command: string, args: string[], options: Record<string, unknown>) {
-    const started_ms = performance.now();
-    const phase = args[0] === 'run' && args[1] === 'typecheck:pinned' ? 'typecheck' :
-      args[0] === 'test' ? 'test' : 'crap';
-    const result = run(command, args, options);
-    observations.push({ phase, started_ms, finished_ms: performance.now(), timeout_ms: options.timeout,
-      pid: result.pid, status: result.status, signal: result.signal });
-    writeFileSync(${JSON.stringify(observationPath)}, JSON.stringify(observations));
-    return result;
-  },
-  spawn(command: string, args: string[], options: Record<string, unknown>) {
-    const started_ms = performance.now();
-    const child = runAsync(command, args, options as Parameters<typeof childProcess.spawn>[2]);
-    const producerTimers: number[] = [];
-    activeTestProducerTimers = producerTimers;
-    let spawnError: unknown;
-    child.once('error', (error) => { spawnError = error; });
-    child.once('close', (status, signal) => {
-      const childEnvironment = options.env as NodeJS.ProcessEnv | undefined;
-      observations.push({ phase: 'test', started_ms, finished_ms: performance.now(), timeout_ms: options.timeout,
-        owned_timer_delays_ms: [...producerTimers],
-        pid: child.pid, status, signal, error: spawnError === undefined ? null : String(spawnError),
-        consumer_repository_root: childEnvironment?.AGENT_RUNTIME_TEST_REPOSITORY_ROOT ?? null,
-        stdio: options.stdio, kill_signal: options.killSignal, buffered_output: Object.hasOwn(options, 'maxBuffer'),
-        test_timeout: args[args.indexOf('--timeout') + 1] });
-      if (activeTestProducerTimers === producerTimers) activeTestProducerTimers = undefined;
-      writeFileSync(${JSON.stringify(observationPath)}, JSON.stringify(observations));
-    });
-    return child;
-  },
-}));
-let captureCalls = 0;
-const captureInputs = evidence.qualityInputs;
-mock.module('./bun-coverage-evidence.ts', () => ({
-  ...evidence,
-  async qualityInputs(...args: Parameters<typeof evidence.qualityInputs>) {
-    captureCalls += 1;
-    const captured = await captureInputs(...args);
-    writeFileSync(${JSON.stringify(capturePath)}, JSON.stringify({ calls: captureCalls }));
-    return captured;
-  },
-}));
-`,
+      coverageLaunchObserverPreload(consumerConfiguration, observationPath, capturePath),
     );
     const issuedAt = Date.now();
 

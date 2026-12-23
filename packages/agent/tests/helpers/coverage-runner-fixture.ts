@@ -69,7 +69,7 @@ const observe = async (capturedRoot, selection, prepareSdkInputs) => {
   writeFileSync(marker, JSON.stringify(observation));
   ${callbackBody}
 };
-mock.module('./bun-coverage-evidence.ts', () => ({
+await mock.module('./bun-coverage-evidence.ts', () => ({
   ...evidence,
   async qualityInputs(capturedRoot, _additionalToolInputs, selection, prepareSdkInputs) {
     return observe(capturedRoot, selection, prepareSdkInputs);
@@ -173,7 +173,7 @@ import { mock } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 const runSync = original.spawnSync;
 const runAsync = original.spawn;
-mock.module('node:child_process', () => ({
+await mock.module('node:child_process', () => ({
   ...original,
   spawnSync(command: string, args: string[], options: Record<string, unknown>) {
     return runSync(command, args, options);
