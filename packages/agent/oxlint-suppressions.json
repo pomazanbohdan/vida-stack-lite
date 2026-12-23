@@ -1089,9 +1089,14 @@
       "count": 5
     }
   },
+  "tests/bun/host-state-workstate-schema-admission.test.ts": {
+    "anti-slop/no-runtime-typeof": {
+      "count": 2
+    }
+  },
   "tests/bun/host-state.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 3
+      "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2

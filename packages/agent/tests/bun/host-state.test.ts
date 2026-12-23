@@ -15,8 +15,7 @@ import { validateQualifiedRuntimeCodeContinuationReceipt } from '../../src/orche
 import { expectHistorySnapshotAfterOwner } from '../helpers/ledger-cache-observer.ts';
 import { expect, mock, spyOn, test, setSystemTime } from 'bun:test';
 import { Database, type SQLQueryBindings } from 'bun:sqlite';
-import { observeWorkStateSchemaCompiles } from '../helpers/ajv-compile-observer.ts';
-import { expectReturned, expectRejection, rejectionReason } from '../helpers/expect-rejection.ts';
+import { expectRejection, rejectionReason } from '../helpers/expect-rejection.ts';
 import { createFailedFinalCorrectionFixture } from '../helpers/failed-final-correction-fixture.ts';
 import { prepareNativeUnnormalizedSynthesis } from '../helpers/native-synthesis-correction-fixture.ts';
 import {
@@ -88,7 +87,6 @@ import {
   finalAssuranceReceiptReferences,
   type FinalAssuranceReport,
 } from '../../src/orchestration/final-assurance.ts';
-import { validateWorkState } from '../../src/contracts/work-state-schema.ts';
 import type { CoordinationLedger, WorkIdentity, HostStateSnapshot } from '../../src/host-state.ts';
 import type { SynthesisObservationCorrectionPlan } from '../../src/orchestration/persistent-session-handoff.ts';
 import { validateHostOperationReservation } from '../../src/governance/edictum-boundary.ts';
@@ -132,7 +130,7 @@ import { compareScopedSourceSnapshots } from '../../src/orchestration/scoped-sou
 import { requireSafeRepositoryAccess } from '../../src/config/safe-repository-access.ts';
 import { MastraSessionBridge, sessionBridgeRunId } from '../../src/orchestration/mastra-session-bridge.ts';
 import { MastraSessionLedger, mastraLedgerStatus } from '../../src/orchestration/persistent-session-handoff.ts';
-import { isNumberValue, isObjectValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
+import { isNumberValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
 import {
   admitDisjointInitialSourcePeers,
   admittedHostDatabases,
@@ -159,7 +157,6 @@ import {
   presentSnapshot,
   readFixtureHostRows,
   readPresentSnapshot,
-  reconciliationBinding,
   recordAt,
   registerHostStateFixtureHooks,
   reopenStore,
@@ -185,7 +182,6 @@ import {
   type SessionLedgerSqlRow,
   type SqliteMasterRow,
   type SqliteNameRow,
-  type TestJournal,
 } from '../helpers/host-state-test-shared.ts';
 import {
   corruptDeliveredContinuationDigest,
@@ -193,7 +189,6 @@ import {
   readonlyDispatchRepairRows,
   sqliteCatalogRows,
   sqliteSchemaRows,
-  type PayloadSqlRow,
   type SqliteBusyTimeoutRow,
   type SqliteJournalModeRow,
   type SqliteSynchronousRow,
@@ -205,11 +200,9 @@ import {
   suspendPresent,
 } from '../helpers/continuation-fixture.ts';
 import {
-  hostStateRows,
   nativeSessionLedgerRow,
   orderedGovernanceRows,
   replaceSessionLedgerRow,
-  sessionLedgerRows,
 } from '../helpers/session-ledger-readers.ts';
 import { assertHistoricalCaptureRefusals, capturedPendingActivation } from '../helpers/captured-research-fixture.ts';
 import {
@@ -217,19 +210,14 @@ import {
   taskSourceBindingActionVersion,
   taskSourceBindingReport,
   taskSourceBindingSideTables,
-  workStateRepairRow,
 } from '../helpers/task-source-binding-rows.ts';
-import { currentConfigHostFixture } from '../helpers/host-state-config-fixture.ts';
 import {
-  completedRecoveryJournal,
   fixtureSourceScope,
   type OwnerRecoveryContext,
   persistJournalFixture,
   quiescentJournal,
 } from '../helpers/owner-recovery-fixture.ts';
 import { withContinuationCleanup } from '../helpers/host-state-continuation-case.ts';
-
-type TestJournalState = TestJournal['state'];
 
 let database!: Database;
 let store!: HostStateStore;
@@ -9010,533 +8998,6 @@ test('trusted host composition rejects missing governance before loading project
     expect(createTrustedHostComposition(launcher)).rejects.toThrow(/host governance capability is required/),
   );
 });
-
-test('Host and readonly inspection share a lazy WorkState schema without caching valid records', async () => {
-  const compilation = observeWorkStateSchemaCompiles();
-  const compiledWorkSchemas = compilation.schemas;
-
-  try {
-    await import('../../src/orchestration/inspect-local-session.ts');
-    await import(`../../src/orchestration/inspect-local-session.ts?lazy=${randomUUID()}`);
-    expect(compiledWorkSchemas).toEqual([]);
-
-    const loadedSchema: unknown = await import(`../../src/contracts/work-state-schema.ts?lazy=${randomUUID()}`);
-
-    const isWorkStateSchemaModule = (
-      value: unknown,
-    ): value is typeof import('../../src/contracts/work-state-schema.ts') =>
-      isObjectValue(value) &&
-      value !== null &&
-      'validateWorkState' in value &&
-      typeof value.validateWorkState === 'function';
-
-    if (!isWorkStateSchemaModule(loadedSchema)) throw new Error('isolated work-state-schema module shape is invalid');
-    const freshSchema = loadedSchema;
-
-    expect(compiledWorkSchemas).toEqual([]);
-    const request = fixture();
-    expect(expectReturned(() => freshSchema.validateWorkState(request.nextWork))).toBe(true);
-    expect(compiledWorkSchemas).toHaveLength(1);
-    expect(expectReturned(() => freshSchema.validateWorkState(request.nextWork))).toBe(true);
-    expect(compiledWorkSchemas).toHaveLength(1);
-    // A qualified query creates a new module instance while Ajv's constructor remains shared.
-
-    const loadedHostState: unknown = await import(`../../src/host-state.ts?lazy=${randomUUID()}`);
-
-    const isHostStateModule = (value: unknown): value is typeof import('../../src/host-state.ts') =>
-      isObjectValue(value) && value !== null && 'HostStateStore' in value && typeof value.HostStateStore === 'function';
-
-    if (!isHostStateModule(loadedHostState)) throw new Error('isolated host-state module shape is invalid');
-    const fresh = loadedHostState;
-
-    expect(compiledWorkSchemas).toHaveLength(1);
-
-    const freshStore = new fresh.HostStateStore(database, workspace);
-    const committed = expectReturned(() => freshStore.compareAndSwapHostState(request));
-    // Earlier cases may already have compiled the shared ordinary module.
-    // The fresh owner above always compiles once; public callers add at most one.
-    const publicCompileCount = compiledWorkSchemas.length;
-    expect(publicCompileCount).toBeGreaterThanOrEqual(1);
-    expect(publicCompileCount).toBeLessThanOrEqual(2);
-
-    const saved = presentSnapshot(expectReturned(() => freshStore.readHostStateSnapshot(identity)));
-    expect(saved.work.workspace_id).toBe(workspace);
-    expect(saved.work.binding.lifecycle_work_id).toBe('work');
-    expect(saved.workVersion.revision).toBe(saved.work.revision);
-    expect(saved.ledgerVersion.revision).toBe(saved.ledger.revision);
-    expect(committed).toEqual(saved);
-    expect(compiledWorkSchemas).toHaveLength(publicCompileCount);
-
-    const invalid = fixture();
-    invalid.expectedWork = saved.workVersion;
-    invalid.expectedLedger = saved.ledgerVersion;
-    invalid.nextWork.revision = saved.work.revision + 1;
-    invalid.nextLedger.revision = saved.ledger.revision + 1;
-    expect(Reflect.deleteProperty(invalid.nextWork.execution, 'assignment_attempts')).toBe(true);
-    expect(expectReturned(() => freshSchema.validateWorkState(invalid.nextWork))).toBe(false);
-    expect(expectReturned(() => validateWorkState(invalid.nextWork))).toBe(false);
-    expect(() => freshStore.compareAndSwapHostState(invalid)).toThrow('work record must match current WorkState/v1');
-
-    expect(expectReturned(() => freshStore.readHostStateSnapshot(identity))).toEqual(saved);
-    expect(compiledWorkSchemas).toHaveLength(publicCompileCount);
-  } catch (error) {
-    preserveHostFixtureRoot = true;
-    throw error;
-  } finally {
-    compilation.restore();
-  }
-});
-
-test('successor admission atomically releases predecessor rights and rejects changed retry or stale CAS', () => {
-  preserveHostFixtureRoot = 'case failed or timed out';
-  const active = commitHostState(currentConfigHostFixture('work', 'file:src/one.ts'));
-  const attempt = store.claimWorkflowAttempt(attemptRequest(active));
-  let first = readPresentSnapshot(store, identity);
-
-  const retainedRequest: TestJournalState['items'][number]['request'] = {
-    schema: 'VidaSessionRequest/v1',
-    run_id: 'run-work',
-    workflow_id: first.work.binding.workflow_id,
-    wave_index: 0,
-    action_id: '2'.repeat(64),
-    assignment_index: 0,
-    stage_id: 'readonly',
-    role: 'research-synthesizer',
-    config_digest: first.work.binding.config_digest,
-    scope_digest: first.work.binding.work_source_revision,
-    bindings_manifest_ref: '3'.repeat(64),
-  };
-
-  const issueId = randomUUID();
-  const summary = 'Retained cooperative readonly Journal report.';
-
-  const retainedObservation = parseSessionBridgeObservation({
-    schema: 'VidaSessionObservation/v1',
-    action_id: retainedRequest.action_id,
-    issue_id: issueId,
-    agent_id: 'fixture:readonly',
-    tool_call_ref: 'fixture:absorption-readonly',
-    status: 'reported_complete',
-    summary,
-    output_digest: canonicalJsonDigest(summary),
-    evidence_refs: [],
-  });
-
-  const journal: TestJournalState = {
-    schema: 'MastraSessionLedger/v1',
-    workspace_id: workspace,
-    work_id: 'work',
-    attempt: 1,
-    run_id: 'run-work',
-    step_id: 'wave1',
-    items: [
-      { request: { ...retainedRequest, action_id: '4'.repeat(64), wave_index: 1 }, issue_id: null, observation: null },
-    ],
-    completed: [
-      {
-        step_id: 'wave0',
-        items: [{ request: retainedRequest, issue_id: issueId, observation: retainedObservation }],
-      },
-    ],
-  };
-
-  database.exec(
-    'CREATE TABLE IF NOT EXISTS agent_host_mastra_session_ledger (workspace_id TEXT,work_id TEXT,attempt INTEGER,revision INTEGER,payload TEXT,digest TEXT,PRIMARY KEY(workspace_id,work_id,attempt))',
-  );
-  database
-    .query<never, SQLQueryBindings[]>('INSERT INTO agent_host_mastra_session_ledger VALUES(?,?,?,?,?,?)')
-    .run(workspace, 'work', 1, 1, canonicalJson(journal), canonicalJsonDigest(journal));
-  const incoming = includeExistingLedger(fixture('successor', 'file:src/two.ts'), first.ledger);
-  const { expectedWork: _omittedExpectedWork, ...incomingState } = incoming;
-
-  let request: Parameters<HostStateStore['admitSuccessorWork']>[0] = {
-    ...incomingState,
-    expectedLedger: first.ledgerVersion,
-    expectedMaintenanceGeneration: first.maintenanceGeneration,
-    nativeSessionHandle: 'thread',
-    requestPointer: 'user:second',
-    predecessors: [
-      {
-        identity,
-        expectedWork: first.workVersion,
-        attempt: 1,
-        expectedJournal: { revision: 1, digest: canonicalJsonDigest(journal) },
-        requestPointer: 'user:first',
-      },
-    ],
-    verifySuccessor() {},
-    verifyCurrent(_work, current, pointer) {
-      expect(pointer).toBe('user:first');
-      expect(current).toEqual(journal);
-    },
-  };
-
-  expect(() => store.admitSuccessorWork(request)).toThrow(
-    'predecessor authority or active source effect prevents absorption',
-  );
-  expect(store.readHostStateSnapshot(identity)).toEqual(first);
-  expect(store.readHostStateSnapshot({ ...identity, work_id: 'successor' }).work).toBeNull();
-  store.completeWorkflowAttempt(attempt, { summary: 'Original retained implementation result.' });
-  const completedPredecessor = readPresentSnapshot(store, identity);
-  const gate = store.openReconciliationGate(reconciliationBinding(completedPredecessor));
-  expect(gate.status).toBe('open');
-  first = commitHostState(next(completedPredecessor));
-  expect(store.readReconciliationGate()).toMatchObject({
-    status: 'closed',
-    binding: gate.binding,
-    closed_work_version: first.workVersion,
-    closed_ledger_version: first.ledgerVersion,
-  });
-  expect(store.readWorkSessionJournal(identity)?.state).toEqual(journal);
-  request = {
-    ...request,
-    expectedLedger: first.ledgerVersion,
-    nextLedger: { ...request.nextLedger, revision: first.ledger.revision + 1 },
-    predecessors: request.predecessors.map((entry) => ({ ...entry, expectedWork: first.workVersion })),
-  };
-  const firstPredecessor = request.predecessors[0];
-
-  if (!firstPredecessor) throw new Error('successor fixture predecessor missing');
-
-  const bad = {
-    ...request,
-    predecessors: [{ ...firstPredecessor, expectedJournal: { revision: 2, digest: canonicalJsonDigest(journal) } }],
-  };
-
-  expect(() => invokeUnknownFunction(store.admitSuccessorWork.bind(store), undefined, [bad])).toThrow(/journal CAS/);
-  expect(store.readHostStateSnapshot(identity)).toEqual(first);
-  expect(store.readHostStateSnapshot({ ...identity, work_id: 'successor' }).work).toBeNull();
-  database.exec(
-    "CREATE TEMP TRIGGER fixture_successor_ledger_failure BEFORE UPDATE ON agent_host_state WHEN NEW.kind='ledger' BEGIN SELECT RAISE(ABORT, 'fixture successor ledger failure'); END",
-  );
-  let primaryFailure: { error: unknown } | undefined;
-
-  try {
-    expect(() => store.admitSuccessorWork(request)).toThrow('fixture successor ledger failure');
-    expect(database.inTransaction).toBe(false);
-    expect(store.readHostStateSnapshot(identity)).toEqual(first);
-    expect(store.readHostStateSnapshot({ ...identity, work_id: 'successor' }).work).toBeNull();
-    expect(store.readWorkSessionJournal(identity)?.state).toEqual(journal);
-  } catch (error) {
-    primaryFailure = { error };
-    preserveHostFixtureRoot = true;
-    throw error;
-  } finally {
-    completeOwnedCleanup(
-      [
-        () => {
-          database.exec('DROP TRIGGER fixture_successor_ledger_failure');
-        },
-      ],
-      primaryFailure,
-    );
-  }
-
-  const admitted = presentSnapshot(store.admitSuccessorWork(request));
-  const prior = presentSnapshot(store.readHostStateSnapshot(identity));
-  const priorTransition = prior.work.request_transition;
-  const admittedTransition = admitted.work.request_transition;
-
-  if (!priorTransition || !admittedTransition) throw new Error('successor transition fixture is missing');
-  expect(prior.work.lease).toBeNull();
-  expect(prior.work.execution.status).toBe('suspended');
-  expect(prior.work.lifecycle.phase).toBe(first.work.lifecycle.phase);
-  expect(prior.work.artifacts).toEqual(first.work.artifacts);
-  expect(first.work.execution.assignment_attempts).toHaveLength(1);
-  expect(first.work.execution.assignment_attempts[0]?.status).toBe('completed');
-  expect(prior.work.execution.assignment_attempts).toEqual(first.work.execution.assignment_attempts);
-  expect(priorTransition.successor_work_id).toBe('successor');
-  expect(admittedTransition.predecessor_work_ids).toEqual(['work']);
-  const releasedClaim = admitted.ledger.claims.find((claim) => claim.work_id === 'work');
-
-  if (!releasedClaim) throw new Error('released predecessor claim fixture is missing');
-  expect(releasedClaim.status).toBe('released');
-  expect(store.admitSuccessorWork(request)).toEqual(admitted);
-  expect(() =>
-    store.admitSuccessorWork({
-      ...request,
-      nextWork: { ...request.nextWork, execution: { ...request.nextWork.execution, run_id: 'another-base-attempt' } },
-    }),
-  ).toThrow(/retry differs/);
-  expect(store.readHostStateSnapshot({ ...identity, work_id: 'successor' })).toEqual(admitted);
-  expect(() => store.admitSuccessorWork({ ...request, requestPointer: 'user:changed' })).toThrow(/retry differs/);
-  // SAFETY: the ledger payload is the canonical fixture journal written by the producer.
-  const expectedLedger = structuredJsonValue(journal) as Record<string, CanonicalJsonValue>;
-  expect(
-    parseJsonRecord(
-      database
-        .query<PayloadSqlRow, [string]>('SELECT payload FROM agent_host_mastra_session_ledger WHERE work_id=?')
-        .get('work')?.payload ?? '',
-    ),
-  ).toEqual(expectedLedger);
-  preserveHostFixtureRoot = false;
-});
-
-test('bundled work-state repair plans atomically, resumes exact postimages and restores without evidence loss', async () => {
-  const { seed, source } = await writerFixture();
-  const original = commitHostState(seed);
-
-  const journal = completedRecoveryJournal(
-    ownerRecoveryContext,
-    'work',
-    requiredValue(original.work.execution.run_id, 'repair run'),
-    source,
-  );
-
-  const retained = readFixtureHostRows(database);
-  const inspection = store.repairRequestTransitionFields({ mode: 'inspect', operationId: 'fixture-repair' });
-  expect(inspection.changed_work).toHaveLength(1);
-  expect(store.readHostStateSnapshot(identity)).toEqual(original);
-
-  const plan = store.repairRequestTransitionFields({
-    mode: 'plan',
-    operationId: 'fixture-repair',
-    actor: 'fixture-owner',
-  });
-
-  expect(plan.status).toBe('planned');
-  expect(plan.bindings).toEqual({
-    ledger_version: original.ledgerVersion,
-    journals: [{ work_id: 'work', attempt: journal.state.attempt, version: journal.version }],
-  });
-  expect(store.readHostStateSnapshot(identity)).toEqual(original);
-  const cancelledRequest = { operationId: 'fixture-repair-cancel' };
-
-  const cancelledPlan = store.repairRequestTransitionFields({
-    ...cancelledRequest,
-    mode: 'plan',
-    actor: 'fixture-owner',
-  });
-
-  expect(cancelledPlan.status).toBe('planned');
-  expect(readFixtureHostRows(database)).toEqual(retained);
-  const cancelled = store.repairRequestTransitionFields({ ...cancelledRequest, mode: 'restore' });
-  expect(cancelled.status).toBe('restored');
-  expect(readFixtureHostRows(database)).toEqual(retained);
-  expect(store.readHostStateSnapshot(identity)).toEqual(original);
-  expect(store.repairRequestTransitionFields({ ...cancelledRequest, mode: 'restore' })).toEqual(cancelled);
-  expect(readFixtureHostRows(database)).toEqual(retained);
-
-  const cancelledRow = requiredValue(
-    workStateRepairRow(database, store.workspaceId, cancelledRequest.operationId),
-    'cancelled repair persisted postimage',
-  );
-
-  const changedRestore = parseJsonRecord(cancelledRow.payload);
-  const changedWork = firstOf(arrayAt(changedRestore, 'restored'), 'restored Work beforeimage');
-
-  if (!isPlainRecord(changedWork)) throw new Error('Restored Work is not a record.');
-  changedWork.revision = original.work.revision + 1;
-
-  const changedRestorePayload = canonicalJson(changedRestore),
-    changedRestoreDigest = canonicalJsonDigest(changedRestore);
-
-  const updateCancelled = database.query(
-    'UPDATE agent_host_work_state_repair SET payload=?,digest=? WHERE workspace_id=? AND operation_id=? AND payload=? AND digest=?',
-  );
-
-  let restoreProbeFailure: { error: unknown } | undefined;
-  let restoreProbeInstalled = false;
-
-  try {
-    restoreProbeInstalled =
-      updateCancelled.run(
-        changedRestorePayload,
-        changedRestoreDigest,
-        store.workspaceId,
-        cancelledRequest.operationId,
-        cancelledRow.payload,
-        cancelledRow.digest,
-      ).changes === 1;
-    expect(restoreProbeInstalled).toBe(true);
-    expect(() => store.repairRequestTransitionFields({ ...cancelledRequest, mode: 'restore' })).toThrow(
-      'repair restored list differs from its frozen changes',
-    );
-    expect(database.inTransaction).toBe(false);
-    expect(readFixtureHostRows(database)).toEqual(retained);
-  } catch (error) {
-    restoreProbeFailure = { error };
-    throw error;
-  } finally {
-    completeOwnedCleanup(
-      [
-        () => {
-          if (restoreProbeInstalled)
-            expect(
-              updateCancelled.run(
-                cancelledRow.payload,
-                cancelledRow.digest,
-                store.workspaceId,
-                cancelledRequest.operationId,
-                changedRestorePayload,
-                changedRestoreDigest,
-              ).changes,
-            ).toBe(1);
-        },
-      ],
-      restoreProbeFailure,
-    );
-  }
-
-  expect(store.repairRequestTransitionFields({ ...cancelledRequest, mode: 'restore' })).toEqual(cancelled);
-  const plannedRows = database.query<PayloadSqlRow, []>('SELECT * FROM agent_host_work_state_repair').all();
-  expect(
-    database
-      .query('UPDATE agent_host_mastra_session_ledger SET revision=revision+1 WHERE work_id=? AND attempt=?')
-      .run('work', journal.state.attempt).changes,
-  ).toBe(1);
-  const concurrentJournal = retained.journal.map((row) => ({ ...row, revision: row.revision + 1 }));
-  expect(() => store.repairRequestTransitionFields({ mode: 'apply', operationId: 'fixture-repair' })).toThrow(
-    'repair dependency CAS conflict',
-  );
-  expect(readFixtureHostRows(database)).toEqual({ host: retained.host, journal: concurrentJournal });
-  expect(database.query<PayloadSqlRow, []>('SELECT * FROM agent_host_work_state_repair').all()).toEqual(plannedRows);
-  const request = { operationId: 'fixture-repair-current' };
-  const currentPlan = store.repairRequestTransitionFields({ ...request, mode: 'plan', actor: 'fixture-owner' });
-  expect(currentPlan.bindings).toEqual({
-    ledger_version: original.ledgerVersion,
-    journals: [
-      {
-        work_id: 'work',
-        attempt: journal.state.attempt,
-        version: { ...journal.version, revision: journal.version.revision + 1 },
-      },
-    ],
-  });
-  const applied = store.repairRequestTransitionFields({ ...request, mode: 'apply' });
-  expect(applied.status).toBe('applied');
-  const saved = readPresentSnapshot(store, identity);
-  expect(saved.work.request_transition).toBeNull();
-  expect(saved.work.artifacts).toEqual(original.work.artifacts);
-  expect(saved.work.execution).toEqual(original.work.execution);
-  expect(saved.ledgerVersion).toEqual(original.ledgerVersion);
-  expect(store.readWorkSessionJournal(identity)?.state).toEqual(journal.state);
-  expect(readFixtureHostRows(database).journal).toEqual(concurrentJournal);
-  expect(store.repairRequestTransitionFields({ ...request, mode: 'resume' })).toEqual(applied);
-  const restored = store.repairRequestTransitionFields({ ...request, mode: 'restore' });
-  expect(restored.status).toBe('restored');
-  const after = readPresentSnapshot(store, identity);
-  expect(Object.hasOwn(after.work, 'request_transition')).toBe(false);
-  expect(after.work.revision).toBe(saved.work.revision + 1);
-  expect(after.work.lifecycle.revision).toBe(saved.work.lifecycle.revision + 1);
-  expect(after.work).toEqual({
-    ...original.work,
-    revision: after.work.revision,
-    lifecycle: { ...original.work.lifecycle, revision: after.work.lifecycle.revision },
-  });
-  expect(after.work.lifecycle.phase).toBe(original.work.lifecycle.phase);
-  expect(after.work.lifecycle.assurance).toEqual(original.work.lifecycle.assurance);
-  expect(after.ledger).toEqual(original.ledger);
-  expect(store.readWorkSessionJournal(identity)?.state).toEqual(journal.state);
-  expect(readFixtureHostRows(database).journal).toEqual(concurrentJournal);
-  expect(store.repairRequestTransitionFields({ ...request, mode: 'restore' })).toEqual(restored);
-});
-
-test.each(['applied', 'planned'] as const)(
-  'correction-generation repair preserves terminal results and completed journal history through restore (%s)',
-  async (mode) => {
-    preserveHostFixtureRoot = 'case failed or timed out';
-    const { seed, source } = await writerFixture();
-    commitHostState(seed);
-    const started = store.claimWorkflowAttempt(attemptRequest());
-    const completed = store.completeWorkflowAttempt(started, { terminal: 'observed Host fixture result' });
-    const terminal = readPresentSnapshot(store, identity);
-
-    const journal = completedRecoveryJournal(
-      ownerRecoveryContext,
-      'work',
-      requiredValue(terminal.work.execution.run_id, 'terminal repair run'),
-      source,
-    );
-
-    const raw = parseJsonRecord(canonicalJson(terminal.work));
-    const execution = recordAt(raw, 'execution');
-    const attempts = arrayAt(execution, 'assignment_attempts');
-    const attempt = firstOf(attempts, 'terminal repair attempt');
-
-    if (!isPlainRecord(attempt)) throw new Error('Terminal repair attempt is not a record.');
-    expect(Reflect.deleteProperty(attempt, 'correction_generation')).toBe(true);
-    expect(Reflect.deleteProperty(attempt, 'correction_authorization')).toBe(true);
-    raw.lease = null;
-    execution.status = 'suspended';
-
-    const releasedLedger: CoordinationLedger = {
-      ...terminal.ledger,
-      claims: terminal.ledger.claims.map((claim) => ({ ...claim, status: 'released' })),
-      tickets: terminal.ledger.tickets.map((ticket) => ({
-        ...ticket,
-        status: 'released',
-        active_resources: [],
-        blocked_resources: [],
-        expires_at: null,
-      })),
-    };
-
-    database
-      .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='work'")
-      .run(canonicalJson(raw), canonicalJsonDigest(raw));
-    database
-      .query("UPDATE agent_host_state SET payload=?,digest=? WHERE kind='ledger'")
-      .run(canonicalJson(releasedLedger), canonicalJsonDigest(releasedLedger));
-    const retained = hostStateRows(database);
-
-    const retainedJournal = sessionLedgerRows(database);
-
-    expect(() => store.readHostStateSnapshot(identity)).toThrow('work record must match current WorkState/v1');
-    const request = { operationId: 'terminal-generation-repair' };
-    const inspected = store.repairCorrectionGeneration({ ...request, mode: 'inspect' });
-    expect(inspected.changed_work).toHaveLength(1);
-    expect(inspected.changed_journals).toBe(0);
-    expect(hostStateRows(database)).toEqual(retained);
-    expect(sessionLedgerRows(database)).toEqual(retainedJournal);
-
-    const planned = store.repairCorrectionGeneration({
-      ...request,
-      mode: 'plan',
-      actor: 'fixture:terminal-repair-owner',
-    });
-
-    expect(planned.status).toBe('planned');
-
-    const plannedGovernance = orderedGovernanceRows(database);
-
-    expect(
-      store.repairCorrectionGeneration({ ...request, mode: 'plan', actor: 'fixture:terminal-repair-owner' }),
-    ).toEqual(planned);
-    expect(() =>
-      store.repairCorrectionGeneration({ ...request, mode: 'plan', actor: 'fixture:foreign-repair-owner' }),
-    ).toThrow('repair attribution differs');
-    expect(orderedGovernanceRows(database)).toEqual(plannedGovernance);
-    expect(hostStateRows(database)).toEqual(retained);
-    expect(sessionLedgerRows(database)).toEqual(retainedJournal);
-
-    if (mode === 'applied') {
-      const applied = store.repairCorrectionGeneration({ ...request, mode: 'apply' });
-      expect(applied.status).toBe('applied');
-      const repaired = readPresentSnapshot(store, identity);
-      expect(repaired.work.execution.assignment_attempts).toEqual([completed.attempt]);
-      expect(repaired.work.execution.status).toBe('suspended');
-      expect(repaired.work.lease).toBeNull();
-      expect(repaired.ledger).toEqual(releasedLedger);
-      expect(store.readWorkSessionJournal(identity)?.state).toEqual(journal.state);
-      expect(store.repairCorrectionGeneration({ ...request, mode: 'resume' })).toEqual(applied);
-    }
-
-    const restored = store.repairCorrectionGeneration({ ...request, mode: 'restore' });
-    expect(restored.status).toBe('restored');
-    const after = readPresentSnapshot(store, identity);
-    expect(after.work.execution).toEqual({ ...terminal.work.execution, status: 'suspended' });
-    expect(after.work.lease).toBeNull();
-    const revisionAdvance = mode === 'applied' ? 2 : 1;
-    expect(after.work.revision).toBe(terminal.work.revision + revisionAdvance);
-    expect(after.work.lifecycle.revision).toBe(terminal.work.lifecycle.revision + revisionAdvance);
-    expect(after.ledger).toEqual(releasedLedger);
-    expect(store.readWorkSessionJournal(identity)?.state).toEqual(journal.state);
-    expect(sessionLedgerRows(database)).toEqual(retainedJournal);
-    expect(store.repairCorrectionGeneration({ ...request, mode: 'restore' })).toEqual(restored);
-    preserveHostFixtureRoot = false;
-  },
-);
 
 test('fresh terminal ownership inspection does not create a journal or infer missing issued evidence is settled', () => {
   const initial = commitHostState(fixture());
