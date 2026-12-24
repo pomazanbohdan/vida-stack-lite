@@ -791,10 +791,6 @@ async function matchesWindowsNativeBindingAsync(
 }
 
 function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
-  // Sync consumers (config reads, initialization, repair) reach fs-safe without passing
-  // detectSafeRepositoryAccess, so this shared gate is their first use.
-  if (process.platform === 'win32') attestFsSafeRepositoryAccessSync();
-
   const expectedMethods = qualifiedWindowsMethods;
 
   if (
@@ -824,6 +820,15 @@ function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
     return undefined;
 
   return binding;
+}
+
+// Sync consumers (config reads, initialization, repair) reach fs-safe without passing
+// detectSafeRepositoryAccess, so this shared gate is their first use. It stays outside
+// liveQualifiedWindowsBinding, whose declaration the forward admission pins verbatim.
+function firstUseWindowsBinding(): WindowsNativeBinding | undefined {
+  if (process.platform === 'win32') attestFsSafeRepositoryAccessSync();
+
+  return liveQualifiedWindowsBinding();
 }
 
 function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
@@ -5857,7 +5862,7 @@ function withWindowsReadRoot<T>(
   use: (rootFd: number, relative: string, binding: WindowsNativeBinding) => T,
 ): T {
   const relative = safeRelative(root, target, label).join('/');
-  const binding = liveQualifiedWindowsBinding();
+  const binding = firstUseWindowsBinding();
 
   if (!binding) fail(label + ' requires the live qualified Windows native provider');
   assertAncestorChain(root, label);
@@ -5865,7 +5870,7 @@ function withWindowsReadRoot<T>(
 
   try {
     const result = use(rootFd, relative, binding);
-    reject(liveQualifiedWindowsBinding() !== binding, label + ' Windows native provider changed during read');
+    reject(firstUseWindowsBinding() !== binding, label + ' Windows native provider changed during read');
 
     return result;
   } finally {
@@ -5887,7 +5892,7 @@ function windowsReadBytes(
 
 function withWindowsVerifiedCaptureReader<T>(root: string, use: (read: CaptureFile) => T): T {
   const label = 'verified capture sequence';
-  const binding = liveQualifiedWindowsBinding();
+  const binding = firstUseWindowsBinding();
 
   if (!binding) fail(label + ' requires the live qualified Windows native provider');
   assertAncestorChain(root, label);
@@ -5896,10 +5901,10 @@ function withWindowsVerifiedCaptureReader<T>(root: string, use: (read: CaptureFi
 
   try {
     const result = use((target, purpose, limit = maxRepositoryReadBytes) => {
-      reject(!active || liveQualifiedWindowsBinding() !== binding, purpose + ' verified capture is unavailable');
+      reject(!active || firstUseWindowsBinding() !== binding, purpose + ' verified capture is unavailable');
       const relative = safeRelative(root, target, purpose).join('/');
       const bytes = windowsReadPinnedFile(root, rootFd, relative, binding, purpose, captureReadLimit(limit), true);
-      reject(liveQualifiedWindowsBinding() !== binding, purpose + ' Windows native provider changed during read');
+      reject(firstUseWindowsBinding() !== binding, purpose + ' Windows native provider changed during read');
 
       return bytes;
     });
@@ -6006,7 +6011,7 @@ async function windowsLargeProviderAsync(label: string): Promise<WindowsNativeBi
 
 function windowsReadOnlyMetadataProvider(label: string): WindowsNativeBinding {
   assertFsSafeNativeCreateEnabled(label);
-  const binding = liveQualifiedWindowsBinding();
+  const binding = firstUseWindowsBinding();
 
   if (!binding || binding !== windowsNativeBinding())
     fail(label + ' requires the live qualified Windows native provider');
