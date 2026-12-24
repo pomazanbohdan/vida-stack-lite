@@ -162,7 +162,6 @@ interface ConfiguredSourcePrewriter {
   readonly stageId: 'review_source_prewrite';
   readonly plannerAssignmentIndex: number;
   readonly securityAssignmentIndex: number;
-  readonly developerStageId: string;
 }
 
 function configuredSourcePrewriter(
@@ -244,7 +243,6 @@ function configuredSourcePrewriter(
     stageId: 'review_source_prewrite',
     plannerAssignmentIndex: planner!.assignmentIndex,
     securityAssignmentIndex: reviewer!.assignmentIndex,
-    developerStageId: developers[0]!.id,
   };
 }
 
