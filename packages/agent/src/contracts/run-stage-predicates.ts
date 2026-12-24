@@ -3,7 +3,6 @@
 import { isStringValue, isStringArrayValue, hasExactKeys } from './predicate-primitives.js';
 import { isRecord } from './forward-controller-values.js';
 import path from 'node:path';
-import { canonicalJson } from './canonical-json-core.js';
 
 type CanonicalJsonValue = import('./canonical-json-core.js').CanonicalJsonValue;
 
@@ -252,41 +251,4 @@ function isRenewalScope(value: unknown): value is RenewalScope {
 /** @param {unknown} value @returns {value is string} */
 export function isNonEmptyString(value: unknown): value is string {
   return isStringValue(value) && value.length > 0;
-}
-
-export function hasCompletedTerminalStage(
-  journal: import('../orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
-  snapshot: import('../orchestration/mastra-session-bridge.ts').SessionBridgeSnapshot,
-  stage: Readonly<{ id: string; kind: string; produces: readonly string[] }> | undefined,
-  expectedRunId: string,
-  reconciliationRequired: boolean,
-): boolean {
-  if (
-    reconciliationRequired ||
-    !stage ||
-    !(stage.kind === 'deliver' || (stage.kind === 'synthesize' && stage.produces.includes('ResearchSynthesis/v1')))
-  )
-    return false;
-
-  if (
-    stage.kind === 'deliver' &&
-    journal.state.completed
-      .flatMap((wave) => wave.items)
-      .filter((item) => item.request.stage_id === stage.id && item.observation !== null).length !== 1
-  )
-    return false;
-  const observations = journal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation));
-
-  return (
-    snapshot.status === 'success' &&
-    snapshot.run_id === expectedRunId &&
-    snapshot.run_id === journal.state.run_id &&
-    snapshot.step_id === null &&
-    snapshot.requests.length === 0 &&
-    journal.state.step_id === null &&
-    journal.state.items.length === 0 &&
-    observations.length > 0 &&
-    observations.every((observation) => observation !== null) &&
-    canonicalJson(observations) === canonicalJson(snapshot.observations)
-  );
 }

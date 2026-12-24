@@ -117,7 +117,6 @@ import {
   isResearchSourceReference,
   isValidatedRenewalScope,
   isNonEmptyString,
-  hasCompletedTerminalStage,
   type RunIssuedAction,
 } from '../src/contracts/run-stage-predicates.ts';
 
@@ -129,7 +128,6 @@ export {
   markUncertainResearchStatus,
   describeIssuedAction,
   isResearchSourceReference,
-  hasCompletedTerminalStage,
 } from '../src/contracts/run-stage-predicates.ts';
 
 const isRunMain = Boolean(process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url);
@@ -5125,6 +5123,43 @@ function hasRunSpecialSelector(args: readonly string[], selectorIndex: number): 
   const selector = runSpecialSelectors[selectorIndex];
 
   return isStringValue(selector) && args.includes(selector);
+}
+
+export function hasCompletedTerminalStage(
+  journal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
+  snapshot: import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeSnapshot,
+  stage: Readonly<{ id: string; kind: string; produces: readonly string[] }> | undefined,
+  expectedRunId: string,
+  reconciliationRequired: boolean,
+): boolean {
+  if (
+    reconciliationRequired ||
+    !stage ||
+    !(stage.kind === 'deliver' || (stage.kind === 'synthesize' && stage.produces.includes('ResearchSynthesis/v1')))
+  )
+    return false;
+
+  if (
+    stage.kind === 'deliver' &&
+    journal.state.completed
+      .flatMap((wave) => wave.items)
+      .filter((item) => item.request.stage_id === stage.id && item.observation !== null).length !== 1
+  )
+    return false;
+  const observations = journal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation));
+
+  return (
+    snapshot.status === 'success' &&
+    snapshot.run_id === expectedRunId &&
+    snapshot.run_id === journal.state.run_id &&
+    snapshot.step_id === null &&
+    snapshot.requests.length === 0 &&
+    journal.state.step_id === null &&
+    journal.state.items.length === 0 &&
+    observations.length > 0 &&
+    observations.every((observation) => observation !== null) &&
+    canonicalJson(observations) === canonicalJson(snapshot.observations)
+  );
 }
 
 function terminalSynthesisStage(
