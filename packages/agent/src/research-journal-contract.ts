@@ -1348,7 +1348,7 @@ export function requiredResearchRoot(options: ResearchDecisionRecordOptions): st
   return path.resolve(options.root);
 }
 
-export function cloneJson(value: unknown): JsonRecord {
+function cloneJson(value: unknown): JsonRecord {
   assertCanonicalJsonValue(value);
 
   return asRecord(JSON.parse(canonicalJson(value)), 'value');
@@ -1468,7 +1468,7 @@ export function readJson(root: string, relative: string): JsonRecord {
   }
 }
 
-export function writeAtomic(root: string, relative: string, content: string): void {
+function writeAtomic(root: string, relative: string, content: string): void {
   if (Buffer.byteLength(content, 'utf8') > MAX_JSON_BYTES)
     fail('canonical JSON source exceeds byte bound', 'GAP-RESEARCH-DECISION-SOURCE-BOUND-001');
   const directory = path.posix.dirname(relative);
@@ -1483,7 +1483,7 @@ export function writeAtomic(root: string, relative: string, content: string): vo
   }
 }
 
-export function withLock<T>(root: string, relative: string, callback: () => T): T {
+function withLock<T>(root: string, relative: string, callback: () => T): T {
   const lockRelative = relative + '.lock';
   ensureDirectory(root, path.posix.dirname(lockRelative));
 
@@ -3124,7 +3124,7 @@ export function researchConfigSnapshot(root: string): ResearchConfigSnapshot {
   return { feature: config.research_decision, digest: runtimeConfigDigest(config) };
 }
 
-export function currentResearchFeature(root: string, expectedDigest: string): ResearchDecisionConfig {
+function currentResearchFeature(root: string, expectedDigest: string): ResearchDecisionConfig {
   const config = loadRuntimeConfig(root);
 
   if (runtimeConfigDigest(config) !== expectedDigest)
@@ -3133,7 +3133,7 @@ export function currentResearchFeature(root: string, expectedDigest: string): Re
   return config.research_decision;
 }
 
-export function requireStableResearchPath(expected: string, actual: string, label: string): void {
+function requireStableResearchPath(expected: string, actual: string, label: string): void {
   if (expected !== actual)
     fail('research decision ' + label + ' path changed during persistence', 'GAP-RESEARCH-DECISION-CONFIG-001');
 }
@@ -3766,7 +3766,7 @@ function restoreAtomic(root: string, relative: string, content: string | null): 
   writeAtomic(root, relative, content);
 }
 
-export function restoreResearchFiles(root: string, files: readonly (readonly [string, string | null])[]): void {
+function restoreResearchFiles(root: string, files: readonly (readonly [string, string | null])[]): void {
   files.forEach(([relative, content]) => restoreAtomic(root, relative, content));
 }
 

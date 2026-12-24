@@ -921,7 +921,7 @@
   },
   "src/research-decision.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 8
+      "count": 6
     }
   },
   "src/research-journal-contract.ts": {

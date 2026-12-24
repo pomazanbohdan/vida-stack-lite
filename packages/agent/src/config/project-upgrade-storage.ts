@@ -1,4 +1,4 @@
-import { Database, constants } from 'bun:sqlite';
+import { Database } from 'bun:sqlite';
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { LibSQLStore } from '@mastra/libsql';
@@ -20,7 +20,7 @@ import {
   type InitialWorkspaceDatabaseImage,
   type WorkspaceBootstrapBinding,
 } from './project-upgrade-existing-storage.js';
-import { isBooleanValue, isObjectValue } from '../contracts/predicate-primitives.js';
+import { isObjectValue } from '../contracts/predicate-primitives.js';
 
 const label = 'VIDA upgrade storage';
 const byteLimit = 8 * 1024 * 1024;
@@ -90,36 +90,16 @@ function databaseSchema(database: Database): InitialWorkspaceDatabaseImage['data
     .all();
 }
 
-function assertEmptyInitialTables(
-  database: Database,
-  schema: InitialWorkspaceDatabaseImage['database_schema'],
-  maintenance = false,
-): void {
+function assertEmptyInitialTables(database: Database, schema: InitialWorkspaceDatabaseImage['database_schema']): void {
   for (const entry of schema) {
     if (entry.type !== 'table') continue;
     const quoted = '"' + entry.name.replaceAll('"', '""') + '"';
     const row = database.query<{ count: number | bigint }, []>('SELECT COUNT(*) AS count FROM ' + quoted).get();
 
-    const expected =
-      entry.name === bootstrapTable || (maintenance && entry.name === 'agent_host_maintenance') ? 1n : 0n;
+    const expected = entry.name === bootstrapTable ? 1n : 0n;
 
     requireStorage(row !== null && BigInt(row.count) === expected, 'initial table contains operational rows');
   }
-}
-
-/** Read-only schema/row closure. A real same-operation Host fence must authorize the allowed maintenance row separately. */
-export function assertFreshWorkspaceDatabaseSchema(
-  database: Database,
-  value: InitialWorkspaceDatabaseImage,
-  maintenance: boolean,
-): void {
-  const image = validateInitialWorkspaceDatabaseImage(value);
-  requireStorage(isBooleanValue(maintenance), 'explicit maintenance row disposition required');
-  requireStorage(
-    canonicalJson(databaseSchema(database)) === canonicalJson(image.database_schema),
-    'fresh workspace schema closure differs',
-  );
-  assertEmptyInitialTables(database, image.database_schema, maintenance);
 }
 
 function retainInitialImage(database: Database, binding: WorkspaceBootstrapBinding): InitialWorkspaceDatabaseImage {
@@ -298,65 +278,4 @@ function inspectWorkspaceBootstrapSentinel(
   requireStorage(canonicalJson(before) === canonicalJson(after), 'bootstrap database changed during inspection');
 
   return after;
-}
-
-function truncateCheckpoint(database: Database): void {
-  const mode = database.query<{ journal_mode: string }, []>('PRAGMA journal_mode').get();
-  requireStorage(mode !== null, 'journal mode is unavailable');
-
-  if (mode.journal_mode !== 'wal') return;
-  requireStorage(
-    database.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 0) === 0,
-    'WAL persistence cannot be disabled',
-  );
-
-  const checkpoint = database
-    .query<{ busy: number; log: number; checkpointed: number }, []>('PRAGMA wal_checkpoint(TRUNCATE)')
-    .get();
-
-  requireStorage(
-    checkpoint?.busy === 0 &&
-      Number.isSafeInteger(checkpoint.log) &&
-      checkpoint.log >= -1 &&
-      checkpoint.checkpointed === checkpoint.log,
-    'WAL checkpoint is busy or incomplete',
-  );
-}
-
-/** Caller-owned connection settlement. Authority and other connection owners must be checked separately. */
-export function checkpointAndCloseWorkspaceDatabase(
-  database: Database,
-  repositoryRoot: string,
-  relative: string,
-  expected: Pick<ClosedWorkspaceDatabaseImage, 'device' | 'inode'>,
-): ClosedWorkspaceDatabaseImage {
-  const errors: unknown[] = [];
-
-  try {
-    const before = physicalImage(repositoryRoot, relative);
-    requireStorage(
-      path.resolve(database.filename) === path.join(repositoryRoot, relative) &&
-        before.device === expected.device &&
-        before.inode === expected.inode,
-      'checkpoint connection or file identity differs',
-    );
-    requireStorage(!database.inTransaction, 'checkpoint requires settled transactions');
-    truncateCheckpoint(database);
-  } catch (error) {
-    errors.push(error);
-  }
-
-  try {
-    closeWorkspaceDatabaseWithAdmission(database);
-  } catch (error) {
-    errors.push(error);
-  }
-
-  if (errors.length === 1) throw errors[0];
-
-  if (errors.length > 1) throw new AggregateError(errors, 'Workspace checkpoint and close failed');
-  const image = inspectClosedWorkspaceDatabaseImage(repositoryRoot, relative);
-  requireStorage(image.device === expected.device && image.inode === expected.inode, 'closed database was replaced');
-
-  return image;
 }
