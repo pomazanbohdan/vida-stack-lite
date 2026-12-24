@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process';
 import {
-  chmodSync,
   closeSync,
   constants as fsConstants,
   existsSync,
@@ -17,6 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import type { BigIntStats } from 'node:fs';
+import { chmod, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { assertTemporaryArtifactBudget } from './clean.js';
@@ -56,6 +56,7 @@ interface FileIdentity {
 
 const maximumSnapshotBytes = 256 * 1024 * 1024;
 const maximumIndexBytes = 64 * 1024 * 1024;
+const writeBatchSize = 64;
 
 function gitFailureDetail(result: ReturnType<typeof spawnSync>): string {
   if (result.error) return result.error.message;
@@ -310,23 +311,39 @@ function rawBlobs(
   return parseBlobBatch(output, oids);
 }
 
-function materializeSnapshot(
+async function materializeSnapshot(
   snapshotRoot: string,
   entries: readonly GitEntry[],
   blobs: ReadonlyMap<string, Buffer>,
-): void {
-  for (const entry of entries) {
+): Promise<void> {
+  const files = entries.map((entry) => {
     const destination = path.resolve(snapshotRoot, ...entry.path.split('/'));
 
     if (!destination.startsWith(snapshotRoot + path.sep))
       throw new Error(`Staged path escapes the snapshot: ${entry.path}`);
-    mkdirSync(path.dirname(destination), { recursive: true });
     const blob = blobs.get(entry.oid);
 
     if (blob === undefined) throw new Error(`Staged blob was not captured: ${entry.path}`);
-    writeFileSync(destination, blob, { flag: 'wx', mode: entry.mode === '100755' ? 0o755 : 0o644 });
 
-    if (entry.mode === '100755') chmodSync(destination, 0o755);
+    return { destination, blob, executable: entry.mode === '100755' };
+  });
+
+  for (const directory of new Set(files.map((file) => path.dirname(file.destination))))
+    mkdirSync(directory, { recursive: true });
+
+  for (let start = 0; start < files.length; start += writeBatchSize) {
+    // Settle the whole batch before reporting, so cleanup never races a pending write.
+    const results = await Promise.allSettled(
+      files.slice(start, start + writeBatchSize).map(async ({ destination, blob, executable }) => {
+        await writeFile(destination, blob, { flag: 'wx', mode: executable ? 0o755 : 0o644 });
+
+        if (executable) await chmod(destination, 0o755);
+      }),
+    );
+
+    const failed = results.find((result) => result.status === 'rejected');
+
+    if (failed) throw failed.reason;
   }
 }
 
@@ -404,7 +421,7 @@ async function runSnapshot<T>(
   mkdirSync(snapshotRoot);
 
   const blobs = rawBlobs(root, entries, gitEnv);
-  materializeSnapshot(snapshotRoot, entries, blobs);
+  await materializeSnapshot(snapshotRoot, entries, blobs);
   mountDependencies(snapshotRoot, options.dependencyMounts ?? []);
 
   const ids = new Map(entries.map((entry) => [entry.path, entry.oid]));

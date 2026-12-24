@@ -1,6 +1,6 @@
-import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { runOrderedStages, type Stage, type StageContext } from './precommit-stages.js';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 
@@ -118,11 +118,19 @@ function stagedGateFailure(profile: string, stdout: string): string {
   );
 }
 
-function runProfile(profile: string, cli: string, baseline: string, options: TsukaGateOptions): void {
-  const result = spawnSync(
+async function runProfile(
+  profile: string,
+  cli: string,
+  baseline: string,
+  options: TsukaGateOptions,
+  capture: StageContext['capture'],
+): Promise<void> {
+  const result = await capture(
     options.bunExecutable,
     [cli, 'check', '.', '--profile', profile, '--format', 'json', '--color', 'never', '--baseline', baseline],
-    { cwd: options.packageRoot, env: options.env, encoding: 'utf8', windowsHide: true, maxBuffer: maximumReportBytes },
+    options.packageRoot,
+    options.env,
+    maximumReportBytes,
   );
 
   if (result.error || result.signal || !Number.isInteger(result.status))
@@ -132,20 +140,28 @@ function runProfile(profile: string, cli: string, baseline: string, options: Tsu
 
   if (result.status === 0) return;
 
-  if (result.status === 1) throw new Error(stagedGateFailure(profile, result.stdout ?? ''));
+  if (result.status === 1) throw new Error(stagedGateFailure(profile, result.stdout));
 
-  throw new Error(`tsuka ${profile} profile failed: ${(result.stderr ?? '').trim() || `exit ${result.status}`}`);
+  throw new Error(`tsuka ${profile} profile failed: ${result.stderr.trim() || `exit ${result.status}`}`);
 }
 
-/** Run the four tsuka profiles over the staged tree; only findings absent from the shared baseline fail the gate. */
-export function runTsukaStagedGates(options: TsukaGateOptions): void {
+/** One stage per tsuka profile over the staged tree; only findings absent from the shared baseline fail the gate. */
+export function tsukaStagedStages(options: TsukaGateOptions): Stage[] {
   const version = pinnedTsukaVersion(options.manifest);
 
   // Staged trees that do not pin tsuka carry no tsuka stage; the gate fixtures rely on this.
-  if (version === undefined) return;
+  if (version === undefined) return [];
 
   const cli = installedCli(options.repositoryRoot, version);
   const baseline = path.join(options.packageRoot, baselineFileName);
 
-  for (const profile of profiles) runProfile(profile, cli, baseline, options);
+  return profiles.map(
+    (profile): Stage =>
+      ({ capture }) =>
+        runProfile(profile, cli, baseline, options, capture),
+  );
+}
+
+export async function runTsukaStagedGates(options: TsukaGateOptions): Promise<void> {
+  await runOrderedStages(tsukaStagedStages(options));
 }

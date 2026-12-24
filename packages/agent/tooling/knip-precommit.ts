@@ -6,7 +6,8 @@ import { parseCloudToolLock } from '../../../tooling/agent/cloud-tooling-contrac
 import { stagedTaskProof, runTaskProof } from './task-proof.js';
 import { withStagedGitSnapshot } from './staged-git-snapshot.js';
 import { classifyMaintainedSourcePath, findMaintainedJavaScriptViolations } from './ts-only-source-gate.js';
-import { runTsukaStagedGates } from './lint-tsuka.js';
+import { tsukaStagedStages } from './lint-tsuka.js';
+import { runOrderedStages, type Stage, type StageContext } from './precommit-stages.js';
 import { createCompilerProject } from './quality-current.js';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
@@ -77,13 +78,34 @@ function output(executable: string, args: readonly string[], cwd: string, env: N
   return result.stdout.trim();
 }
 
-function execute(executable: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv): void {
-  const result = spawnSync(executable, [...args], { cwd, env, stdio: 'inherit', windowsHide: true });
-
+function assertSucceeded(
+  executable: string,
+  args: readonly string[],
+  result: {
+    readonly error?: Error | undefined;
+    readonly signal: NodeJS.Signals | null;
+    readonly status: number | null;
+  },
+): void {
   if (result.error || result.signal || !Number.isInteger(result.status) || result.status !== 0)
     throw new Error(
       `${path.basename(args[0] ?? executable)} failed: ${result.error?.message ?? result.signal ?? result.status}`,
     );
+}
+
+function execute(executable: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv): void {
+  assertSucceeded(
+    executable,
+    args,
+    spawnSync(executable, [...args], { cwd, env, stdio: 'inherit', windowsHide: true }),
+  );
+}
+
+async function executeStage(
+  context: StageContext,
+  ...[executable, args, cwd, env]: Parameters<typeof execute>
+): Promise<void> {
+  assertSucceeded(executable, args, await context.execute(executable, args, cwd, env));
 }
 
 function packageManifest(root: string): PackageManifest {
@@ -386,29 +408,29 @@ function oxlintToolchain(
 
 type OxlintConfigFile = 'oxlint.config.json' | 'oxlint.anti-slop.config.json';
 
-function executeOxlint(
+function oxlintCommand(
   packageRoot: string,
   bunExecutable: string,
   env: NodeJS.ProcessEnv,
   oxlint: string,
   tsgolintNative: string,
   config: OxlintConfigFile,
-): void {
-  execute(
+): Parameters<typeof execute> {
+  return [
     bunExecutable,
     [oxlint, '--type-aware', '--max-warnings', '0', '--config', config, 'bin', 'src', 'tests', 'tooling'],
     packageRoot,
     { ...env, OXLINT_TSGOLINT_PATH: tsgolintNative },
-  );
+  ];
 }
 
-function runStaticGates(
+function staticGateStages(
   root: string,
   bunExecutable: string,
   env: NodeJS.ProcessEnv,
   tools: Toolchain,
   trackedFiles: readonly string[],
-): void {
+): Stage[] {
   const astGrep = Bun.which('ast-grep', { PATH: env.PATH ?? '' });
 
   const pin = parseCloudToolLock(readFileSync(path.join(root, '.codex/cloud-tooling.lock.json'), 'utf8')).tools.find(
@@ -417,9 +439,10 @@ function runStaticGates(
 
   if (!astGrep || !pin || output(astGrep, ['--version'], root, env) !== `ast-grep ${pin.version}`)
     throw new Error(`Pre-commit requires ast-grep ${pin?.version ?? 'from the cloud tooling lock'} on PATH.`);
-  execute(astGrep, ['scan', '--config', 'sgconfig.yml', '.'], root, env);
+
   const pkg = path.join(root, 'packages/agent');
-  execute(
+
+  const format: Parameters<typeof execute> = [
     bunExecutable,
     [
       'fmt',
@@ -432,7 +455,7 @@ function runStaticGates(
     ],
     root,
     env,
-  );
+  ];
 
   const files = trackedFiles.flatMap((file) =>
     classifyMaintainedSourcePath(file) === 'typescript' ? [path.resolve(root, file)] : [],
@@ -444,8 +467,15 @@ function runStaticGates(
     flag: 'wx',
     mode: 0o600,
   });
-  execute(bunExecutable, ['check', '--no-script', '--project', configPath, '--no-pretty'], pkg, env);
-  executeOxlint(pkg, bunExecutable, env, tools.oxlint, tools.tsgolintNative, 'oxlint.anti-slop.config.json');
+
+  const commands: Parameters<typeof execute>[] = [
+    [astGrep, ['scan', '--config', 'sgconfig.yml', '.'], root, env],
+    format,
+    [bunExecutable, ['check', '--no-script', '--project', configPath, '--no-pretty'], pkg, env],
+    oxlintCommand(pkg, bunExecutable, env, tools.oxlint, tools.tsgolintNative, 'oxlint.anti-slop.config.json'),
+  ];
+
+  return commands.map((command) => (context) => executeStage(context, ...command));
 }
 
 function runOxlintLeaf(config: OxlintConfigFile): void {
@@ -456,7 +486,7 @@ function runOxlintLeaf(config: OxlintConfigFile): void {
   const env = isolatedEnvironment(process.env, packageRoot);
   verifyHost(bunExecutable, repositoryRoot, env, manifest);
   const tools = oxlintToolchain(repositoryRoot, manifest);
-  executeOxlint(packageRoot, bunExecutable, env, tools.oxlint, tools.tsgolintNative, config);
+  execute(...oxlintCommand(packageRoot, bunExecutable, env, tools.oxlint, tools.tsgolintNative, config));
 }
 
 export function rejectStagedJavaScriptSources(files: readonly string[]): void {
@@ -493,28 +523,37 @@ export async function runPreCommit(options: KnipPrecommitOptions): Promise<void>
       const manifest = packageManifest(snapshotRoot);
       verifyHost(bunExecutable, snapshotRoot, env, manifest);
       const tools = toolchain(snapshotRoot, manifest);
-      execute(
-        bunExecutable,
-        [
-          tools.knip,
-          '--directory',
-          snapshotRoot,
-          '--config',
-          'packages/agent/knip.config.ts',
-          '--no-progress',
-          '--max-issues',
-          '0',
-          '--treat-config-hints-as-errors',
-          '--treat-tag-hints-as-errors',
-        ],
-        snapshotRoot,
-        env,
-      );
       const testFiles = trackedFiles.filter(isTestFile).map((file) => path.join(snapshotRoot, file));
-      await options.rejectFocusedTests(packageRoot, testFiles);
-      runStaticGates(snapshotRoot, bunExecutable, env, tools, trackedFiles);
-      // The tsuka semantic profiles read the same staged tree; keep them beside the other static gates.
-      runTsukaStagedGates({ repositoryRoot: snapshotRoot, packageRoot, bunExecutable, env, manifest });
+
+      // The focused-test guard stays behind Knip: a Knip finding rejects the commit before the guard runs.
+      const knip: Stage = async (context) => {
+        await executeStage(
+          context,
+          bunExecutable,
+          [
+            tools.knip,
+            '--directory',
+            snapshotRoot,
+            '--config',
+            'packages/agent/knip.config.ts',
+            '--no-progress',
+            '--max-issues',
+            '0',
+            '--treat-config-hints-as-errors',
+            '--treat-tag-hints-as-errors',
+          ],
+          snapshotRoot,
+          env,
+        );
+        await options.rejectFocusedTests(packageRoot, testFiles);
+      };
+
+      // Every stage only reads the staged tree; the tsuka profiles read it beside the other static gates.
+      await runOrderedStages([
+        knip,
+        ...staticGateStages(snapshotRoot, bunExecutable, env, tools, trackedFiles),
+        ...tsukaStagedStages({ repositoryRoot: snapshotRoot, packageRoot, bunExecutable, env, manifest }),
+      ]);
 
       if (proof) return runTaskProof(proof, snapshotRoot, bunExecutable, env, execute, options.mutate);
       stagedTaskProof(snapshot);

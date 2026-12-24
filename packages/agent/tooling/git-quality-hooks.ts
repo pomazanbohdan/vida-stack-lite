@@ -630,8 +630,9 @@ export function verifyStagedObjects(root: string, objects: Array<[string, string
     throw new Error('Staged bytes or mode changed after validation; commit denied.');
 }
 
-async function main(mode: string | undefined): Promise<void> {
-  const root = git(process.cwd(), ['rev-parse', '--show-toplevel']).trim();
+async function main(mode: string | undefined, hookRoot: string | undefined): Promise<void> {
+  // The pre-commit hook has already resolved the root; the snapshot owner still verifies it.
+  const root = hookRoot ?? git(process.cwd(), ['rev-parse', '--show-toplevel']).trim();
   const pkg = path.join(root, 'packages/agent');
   const env = environment(pkg);
 
@@ -695,7 +696,7 @@ async function main(mode: string | undefined): Promise<void> {
 }
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
-  main(process.argv[2]).catch(reportHookError);
+  main(process.argv[2], process.argv[2] === 'pre-commit' ? process.argv[3] : undefined).catch(reportHookError);
 }
 
 function reportHookError(error: unknown): void {

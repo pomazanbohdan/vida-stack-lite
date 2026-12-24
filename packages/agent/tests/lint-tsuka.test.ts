@@ -71,9 +71,9 @@ function gate(options: {
   });
 }
 
-function caughtMessage(operation: () => void): string {
+async function caughtMessage(operation: () => Promise<void>): Promise<string> {
   try {
-    operation();
+    await operation();
   } catch (error) {
     expect(error).toBeInstanceOf(Error);
 
@@ -83,37 +83,37 @@ function caughtMessage(operation: () => void): string {
   throw new Error('Expected the staged tsuka gate to reject.');
 }
 
-test('skips every profile while the staged manifest leaves tsuka unpinned', () => {
+test('skips every profile while the staged manifest leaves tsuka unpinned', async () => {
   const { root, packageRoot } = microPackage();
   installedFixtureCli(root, '0.5.1', 'throw new Error("an unpinned stage must not launch a CLI");\n');
 
   try {
-    gate({ root, packageRoot, manifest: {} });
+    await gate({ root, packageRoot, manifest: {} });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('fails closed when the installed tsuka does not match the staged pin', () => {
+test('fails closed when the installed tsuka does not match the staged pin', async () => {
   const { root, packageRoot } = microPackage();
   installedFixtureCli(root, '0.5.1', 'throw new Error("a stale pin must not launch a CLI");\n');
 
   try {
     expect(
-      caughtMessage(() => gate({ root, packageRoot, manifest: { devDependencies: { [packageName]: '9.9.9' } } })),
+      await caughtMessage(() => gate({ root, packageRoot, manifest: { devDependencies: { [packageName]: '9.9.9' } } })),
     ).toMatch(/Installed @pfaulabs\/tsuka does not match staged version 9\.9\.9\./u);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('fails the stage when the shared baseline file is missing', () => {
+test('fails the stage when the shared baseline file is missing', async () => {
   const { root, packageRoot } = microPackage();
   writeFileSync(path.join(packageRoot, 'src/index.ts'), passThroughSource);
 
   try {
     expect(
-      caughtMessage(() =>
+      await caughtMessage(() =>
         gate({
           root: path.resolve(import.meta.dirname, '../../..'),
           packageRoot,
@@ -126,13 +126,13 @@ test('fails the stage when the shared baseline file is missing', () => {
   }
 });
 
-test('reports each new finding with its rule, location and fingerprint', () => {
+test('reports each new finding with its rule, location and fingerprint', async () => {
   const { root, packageRoot } = microPackage();
   writeFileSync(path.join(packageRoot, 'src/index.ts'), passThroughSource);
   writeFileSync(path.join(packageRoot, 'tsuka-baseline.json'), '{"version":1,"findings":[]}\n');
 
   try {
-    const message = caughtMessage(() =>
+    const message = await caughtMessage(() =>
       gate({
         root: path.resolve(import.meta.dirname, '../../..'),
         packageRoot,
@@ -148,7 +148,7 @@ test('reports each new finding with its rule, location and fingerprint', () => {
   }
 });
 
-test('passes once every profile exits cleanly against the baseline', () => {
+test('passes once every profile exits cleanly against the baseline', async () => {
   const { root, packageRoot } = microPackage();
   const log = path.join(root, 'tsuka-profiles.log');
   writeFileSync(path.join(packageRoot, 'src/index.ts'), 'export const value = 1;\n');
@@ -164,7 +164,7 @@ test('passes once every profile exits cleanly against the baseline', () => {
   );
 
   try {
-    gate({
+    await gate({
       root,
       packageRoot,
       manifest: { devDependencies: { [packageName]: '0.5.1' } },
@@ -172,7 +172,10 @@ test('passes once every profile exits cleanly against the baseline', () => {
     });
     const lines = readFileSync(log, 'utf8').trimEnd().split('\n');
     expect(lines).toHaveLength(4);
-    expect(lines.map((line) => line.split(' ')[3])).toEqual(['slop', 'architecture', 'experimental', 'all']);
+    // Profiles run at once, so only the set is stable; report order belongs to the stage runner.
+    expect(
+      lines.map((line) => line.split(' ')[3]).sort((left, right) => String(left).localeCompare(String(right))),
+    ).toEqual(['all', 'architecture', 'experimental', 'slop']);
     expect(lines.every((line) => line.endsWith(path.join(packageRoot, 'tsuka-baseline.json')))).toBe(true);
   } finally {
     rmSync(root, { recursive: true, force: true });
