@@ -5389,6 +5389,10 @@ async function resolveExistingWorkPreparation(input: ExistingWorkPreparationInpu
 
   try {
     snapshot = inspection.hostState.readWorkSessionSnapshot(input.identity, input.attempt);
+  } catch (error) {
+    // The snapshot refuses a Journal read without Work: nothing exists to resume. No second Host read.
+    if (error instanceof Error && error.message === 'journal work is unavailable') return null;
+    throw error;
   } finally {
     inspection.close();
   }
