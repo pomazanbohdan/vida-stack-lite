@@ -20,7 +20,7 @@ import { rejectFocusedTests } from './focused-test-guard.js';
 import { environmentPath, isolatedToolEnvironment, prependEnvironmentPath } from './environment-path.js';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
-import { sha256Hex } from '../src/contracts/check-primitives.js';
+import { sha256Hex, STABLE_VERSION } from '../src/contracts/check-primitives.js';
 
 export { rejectFocusedTests };
 
@@ -380,11 +380,7 @@ function installedBun(pkg: string, env: Environment): string {
   const engines = optionalRecord(manifest.engines);
   const bunVersion = engines?.bun;
 
-  if (
-    !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(pin) ||
-    manifest.packageManager !== `bun@${pin}` ||
-    bunVersion !== pin
-  )
+  if (!STABLE_VERSION.test(pin) || manifest.packageManager !== `bun@${pin}` || bunVersion !== pin)
     throw new Error('Bun pin/manifest mismatch.');
 
   if (process.versions.bun === pin) return realpathSync(process.execPath);

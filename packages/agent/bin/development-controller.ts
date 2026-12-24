@@ -24,7 +24,7 @@ import { readPortableLock } from './install.ts';
 import { withOwnedHandle } from '../tooling/owned-cleanup-completion.ts';
 import { assertRuntimePackageExports, runtimeExecutableInventory } from '../tooling/maintained-source-inventory.ts';
 import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
-import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
+import { SHA256_HEX, LOOSE_VERSION } from '../src/contracts/check-primitives.ts';
 
 type FileEntry = { readonly path: string; readonly bytes: number; readonly sha256: string };
 
@@ -318,7 +318,7 @@ function packageIdentityMatches(candidate: PackageManifest, manifest: PackageMan
   return (
     candidate.name === 'vida-agent' &&
     isStringValue(candidate.version) &&
-    /^\d+\.\d+\.\d+$/.test(candidate.version) &&
+    LOOSE_VERSION.test(candidate.version) &&
     manifest.name === candidate.name &&
     manifest.version === candidate.version
   );

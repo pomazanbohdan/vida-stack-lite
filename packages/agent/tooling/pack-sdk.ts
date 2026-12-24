@@ -34,6 +34,7 @@ import {
 } from './owned-staging.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.js';
+import { STABLE_VERSION } from '../src/contracts/check-primitives.js';
 
 type PackageManifest = Record<string, unknown> & {
   name: string;
@@ -220,11 +221,7 @@ function npmEngineMajor(specification: string): number {
 }
 
 function nodeEngineVersion(specification: string): void {
-  assert.match(
-    specification,
-    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/,
-    'package manifest.engines.node must be a stable semantic version',
-  );
+  assert.match(specification, STABLE_VERSION, 'package manifest.engines.node must be a stable semantic version');
 }
 
 export function sdkCompatibilityManifest(input: { root: string }) {

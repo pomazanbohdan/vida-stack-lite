@@ -11,11 +11,11 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkManifest, findNpmCli, positiveExitStatus, readPin, runPinnedBun, standaloneRuntime } from './bun.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { STABLE_VERSION } from '../src/contracts/check-primitives.ts';
 
 const bundleRoot = fileURLToPath(new URL('../', import.meta.url));
 const [manifestPath, ...protectedPaths] = installerProtectedFiles;
 
-const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const nodeProbeOptions = { encoding: 'utf8', timeout: 30_000, windowsHide: true } as const;
 
 const dependencyResolutionProgram =
@@ -480,7 +480,7 @@ export function install(args: readonly string[], options: InstallOptions = {}) {
   const requiredNode = manifest.engines?.node;
   const requiredNpm = manifest.engines?.npm;
 
-  if (nodeVersion !== requiredNode || !stableVersion.test(nodeVersion)) {
+  if (nodeVersion !== requiredNode || !STABLE_VERSION.test(nodeVersion)) {
     throw new Error('Node version must equal package.json engines.node: ' + requiredNode);
   }
 
@@ -500,7 +500,7 @@ export function install(args: readonly string[], options: InstallOptions = {}) {
   requireSuccess(probe, 'Node-adjacent npm prerequisite check');
   const npmVersion = String(probe.stdout).trim();
 
-  if (!stableVersion.test(npmVersion) || npmVersion.split('.')[0] !== npmMajor[1]) {
+  if (!STABLE_VERSION.test(npmVersion) || npmVersion.split('.')[0] !== npmMajor[1]) {
     throw new Error('npm version must satisfy package.json engines.npm: ' + requiredNpm);
   }
 

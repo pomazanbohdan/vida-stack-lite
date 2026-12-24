@@ -37,11 +37,12 @@ import type { Stats } from 'node:fs';
 import { isRecord } from '../contracts/forward-controller-values.js';
 import { withWorkspaceDatabaseClose } from './workspace-database-raw.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { STABLE_VERSION } from '../contracts/check-primitives.js';
 
 type ReleaseAssertion = (value: unknown, message: string) => asserts value;
 
 export function parseReleaseVersion(value: unknown): { major: number; minor: number; patch: number } | null {
-  const match = isStringValue(value) && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(value);
+  const match = isStringValue(value) && STABLE_VERSION.exec(value);
 
   if (!match) return null;
   const major = Number(match[1]);

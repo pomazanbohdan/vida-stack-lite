@@ -78,7 +78,7 @@ import {
   type CliSubject,
   type WorkItemScenario,
 } from './coverage-cli-child-boundary.ts';
-import { SHA256_HEX } from '../src/contracts/check-primitives.js';
+import { SHA256_HEX, STABLE_VERSION } from '../src/contracts/check-primitives.js';
 
 type Digest = { path: string; sha256: string };
 
@@ -1826,7 +1826,7 @@ export function cliCoverageChildMaps(
         const pinBytes = readFileSync(path.join(context.snapshot, '.bun-version'));
         assert.equal(sha256(pinBytes), pinInput.sha256, 'Captured Bun pin bytes differ.');
         const pin = pinBytes.toString('utf8').trim();
-        assert.match(pin, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u);
+        assert.match(pin, STABLE_VERSION);
         assert.deepEqual(stdout, Buffer.from(pin + '\n'));
       }
     } else {
