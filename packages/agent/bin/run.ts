@@ -6867,14 +6867,14 @@ export async function run(args: string[] = process.argv.slice(2)) {
     }
 
     if (continuationLookup?.receipt.request.action.kind === 'configured_frontier') {
-      const admissionWork = requireHostWork(
-        admissionHost,
-        'Delivered prewriter continuation has no current Host work.',
-      );
-
       let prewriterCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
 
       try {
+        const admissionWork = requireHostWork(
+          admissionHost,
+          'Delivered prewriter continuation has no current Host work.',
+        );
+
         const intake = assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, admissionIdentity);
 
         if (values.prepare_assurance || values.correct || values.reconcile)
