@@ -34,8 +34,15 @@ function installedHookFixture(entries?: readonly string[], taskControls: readonl
         "import { test, expect } from 'bun:test';\n\ntest('fixture gate control', () => expect(1).toBe(1));\n",
       );
 
-    formatPrecommitFixture(root, taskControls);
-    fixtureGit(root, ['add', '--', ...taskControls.map((file) => 'packages/agent/' + file)]);
+    // Only the index keeps this stand-in: the junction below replaces the worktree tooling.
+    const builder = 'tooling/build-package.ts';
+    writeFileSync(
+      path.join(pkg, builder),
+      "declare const Bun: { file(path: string): Blob; write(path: string, data: Blob): Promise<number> };\n\nawait Bun.write('dist/index.ts', Bun.file('src/index.ts'));\n\nexport {};\n",
+    );
+    const added = [...taskControls, builder];
+    formatPrecommitFixture(root, added);
+    fixtureGit(root, ['add', '--', ...added.map((file) => 'packages/agent/' + file)]);
   }
 
   for (const directory of ['node_modules', 'tooling']) {
@@ -149,7 +156,7 @@ test('checked-in pre-commit accepts valid staged bytes while retaining broken un
     const staged = readFileSync(file, 'utf8');
     writeFileSync(
       path.join(root, 'packages/agent/tests/value.test.ts'),
-      "import {test, expect} from 'bun:test';\nimport { value } from '../src/index.js';\n\ntest('parsed file',()=>{expect(value.type).toBe('File');expect(value.program.body).toHaveLength(1);});\n",
+      "import {test, expect} from 'bun:test';\nimport { readFileSync } from 'node:fs';\nimport { value } from '../src/index.js';\n\ntest('parsed file',()=>{expect(value.type).toBe('File');expect(value.program.body).toHaveLength(1);expect(readFileSync('dist/index.ts','utf8')).toContain('parse(\"false\")');});\n",
     );
     formatPrecommitFixture(root, ['tests/value.test.ts']);
     fixtureGit(root, ['add', '--', relative, 'packages/agent/tests/value.test.ts']);

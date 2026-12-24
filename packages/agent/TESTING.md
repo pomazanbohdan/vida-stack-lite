@@ -103,6 +103,9 @@ The [manifest](package.json) owns available commands and [Bun pin](.bun-version)
 Root's `quality:task` runs the [selected proof](tooling/task-proof.ts) and gate controls
 on the same snapshot. Each control suite runs once. A missing or skipped control
 blocks completion. Controls cannot fill gaps in the task's own evidence.
+When the proof selects any suite besides the controls, the gate first builds the
+package inside the snapshot from staged bytes. It never reads the worktree's
+`dist`, and a failed build blocks completion.
 Strict compilation suffices for erased declarations with no runtime change.
 Runtime modules need linked, passing suites without new skips. [Selection](tooling/task-architecture.ts)
 can reuse existing properties, models or schema rejection checks. Indirect I/O

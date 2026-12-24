@@ -283,6 +283,8 @@ test('type-only tasks retain gate controls once without requesting mutation', ()
     ]);
     run(['tests/run-entrypoint-prepared-work.test.ts', 'tests/run-entrypoint.test.ts']);
     expect(builds).toBe(1);
+    run(['tests/run-entrypoint-mutation-frontier.test.ts']);
+    expect(builds).toBe(2);
     incomplete = true;
     expect(run).toThrow(/Incomplete gate control/u);
   } finally {
@@ -328,6 +330,8 @@ test('existing proof suites execute their registrations and named reused cases',
       mkdirSync(path.join(root, 'packages/agent/tests'), { recursive: true });
 
       return runTaskProof({ ...plan, tests: [suite] }, root, 'bun', {}, (_, args, cwd) => {
+        if (args[0] === 'tooling/build-package.ts') return;
+
         expect(args[0]).toBe('test');
         const files = args.slice(3).map((arg) => arg.slice(2));
         let total = 0;

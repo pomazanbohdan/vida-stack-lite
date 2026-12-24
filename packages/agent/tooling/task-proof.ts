@@ -13,7 +13,6 @@ import { junitOutcome, observeJUnitCases } from './mutation-evidence.js';
 import { junitTitle } from './coverage-test-cases.js';
 import { isRunnableMutationPartition, mutationPartitions, mutationPartitionSources } from './mutation-partitions.js';
 import { isBigIntValue } from '../src/contracts/predicate-primitives.js';
-import { selectedTestsRequireSdkArtifacts } from './bun-coverage-evidence.js';
 import { sha256Hex } from '../src/contracts/check-primitives.js';
 
 const ignored = new Set([
@@ -680,9 +679,8 @@ export function runTaskProof(
 
   if (pending.length) batches.unshift({ file: '', prefix: 'packages/agent/', files: pending });
 
-  const agentFiles = batches.filter(({ prefix }) => prefix === 'packages/agent/').flatMap(({ files }) => files);
-
-  if (selectedTestsRequireSdkArtifacts(agentFiles))
+  // The snapshot has no dist. Any selected suite may reach the public exports, so form them from staged bytes.
+  if (batches.some(({ file, files }) => file && !taskProofControls.includes(files[0]!)))
     execute(bun, ['tooling/build-package.ts'], path.join(root, 'packages/agent'), env);
 
   for (const [index, { file, prefix, files }] of batches.entries()) {
