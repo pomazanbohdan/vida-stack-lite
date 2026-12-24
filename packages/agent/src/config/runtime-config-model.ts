@@ -1,5 +1,4 @@
 /** Runtime configuration model: document parsing and validation, without source selection or binding checks. */
-import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -39,6 +38,7 @@ import {
 } from './runtime-config-error-boundary.js';
 import { isString, snapshotJson, snapshotRuntimeConfig, type JsonSnapshot } from './config-json-snapshot-boundary.js';
 import { runtimePackageAccess, readRuntimePackageResourceText } from './runtime-package-access.js';
+import { sha256Hex } from '../contracts/check-primitives.js';
 
 export const CONFIG_FILE = LEGACY_RUNTIME_CONFIGURATION_PATH;
 
@@ -627,10 +627,7 @@ function assertRegularSchemaFile(file: string, expectedSha256 = CONFIG_SCHEMA_SH
   const invalid = [!stat.isFile(), stat.isSymbolicLink(), stat.size <= 0, stat.size > MAX_CONFIG_BYTES].some(Boolean);
   assertCondition(!invalid, 'runtime config schema identity is invalid');
   const raw = readFileSync(file, 'utf8');
-  assertCondition(
-    createHash('sha256').update(raw, 'utf8').digest('hex') === expectedSha256,
-    'runtime config schema content is not canonical',
-  );
+  assertCondition(sha256Hex(raw) === expectedSha256, 'runtime config schema content is not canonical');
 
   return raw;
 }
@@ -1364,8 +1361,8 @@ function assertResearchDecisionConfiguration(config: AgentRuntimeConfig, source:
       instruction.source_path === source + '#research_decision.registry.instructions.' + index,
       'research decision instruction source binding is invalid',
     );
-    const sourceDigest = createHash('sha256').update(instruction.content, 'utf8').digest('hex');
-    const summaryDigest = createHash('sha256').update(instruction.content.slice(0, 512), 'utf8').digest('hex');
+    const sourceDigest = sha256Hex(instruction.content);
+    const summaryDigest = sha256Hex(instruction.content.slice(0, 512));
     assertCondition(sourceDigest === instruction.source_sha256, 'research decision instruction source digest is stale');
     assertCondition(
       summaryDigest === instruction.summary_sha256,

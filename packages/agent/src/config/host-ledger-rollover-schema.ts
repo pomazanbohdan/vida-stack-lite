@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite';
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '../contracts/check-primitives.js';
 
 const tables = [
   {
@@ -81,7 +81,7 @@ export function installLedgerRolloverSchemaOnCopy(database: Database, beforeimag
 
   database
     .transaction(() => {
-      const currentDigest = createHash('sha256').update(database.serialize()).digest('hex');
+      const currentDigest = sha256Hex(database.serialize());
 
       if (currentDigest !== beforeimageDigest) throw new Error('Ledger rollover SQLite beforeimage differs');
 

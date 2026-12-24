@@ -11,8 +11,9 @@ import {
   type ProjectInitializationReceipt,
 } from './project-initialization-record.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
-const hash = z.string().regex(/^[a-f0-9]{64}$/u);
+const hash = z.string().regex(SHA256_HEX);
 
 const activationSchema = z.strictObject({
   schema: z.literal('VidaProjectActivation/v1'),

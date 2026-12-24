@@ -12,6 +12,7 @@ import {
 } from './storage-read-admission.js';
 import { openExistingWorkspaceDatabase } from './workspace-database.js';
 import { openUnadmittedWorkspaceDatabase } from './workspace-database-raw.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export { serviceOperationLaunchCapabilityMatches } from './service-operation-launch-capability.js';
 
@@ -106,7 +107,7 @@ function validateDigest(digest: string, label: string): void {
 }
 
 function isDigest(digest: string | null): boolean {
-  return /^[a-f0-9]{64}$/u.test(String(digest));
+  return SHA256_HEX.test(String(digest));
 }
 
 function nextRevision(revision: number): number {

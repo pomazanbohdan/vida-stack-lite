@@ -26,6 +26,7 @@ import {
 } from './workspace-database-raw.js';
 import { isRecord as isAdmissionRecord } from '../contracts/forward-controller-values.js';
 import { isBooleanValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export { STORAGE_ADMISSION_GATE_FILE };
 
@@ -44,7 +45,7 @@ function assertSupportedArguments(root: string, workspaceId: string, readonly?: 
     isStringValue(root) && root.length > 0 && path.resolve(root) === root,
     'repository root must be canonical',
   );
-  requireAdmission(/^[a-f0-9]{64}$/u.test(workspaceId), 'workspace digest is invalid');
+  requireAdmission(SHA256_HEX.test(workspaceId), 'workspace digest is invalid');
 
   if (readonly !== undefined) requireAdmission(isBooleanValue(readonly), 'readonly option is invalid');
 

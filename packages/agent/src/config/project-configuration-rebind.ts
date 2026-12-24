@@ -10,6 +10,7 @@ import {
 } from './project-initialization-record.js';
 import type { SafeRepositoryObservation } from './safe-repository-access.js';
 import { projectInitializationIdentityDigest } from './project-activation.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 type RebindReader = Pick<SafeRepositoryObservation, 'repository_root' | 'readText'>;
 
@@ -148,7 +149,7 @@ function readOperation(
 }
 
 function valueWorkspaceId(value: string): string {
-  return /^[a-f0-9]{64}$/u.test(value) ? value : '';
+  return SHA256_HEX.test(value) ? value : '';
 }
 
 /** Require either the initial activation image or the exact completed current-v1 config rebind. */

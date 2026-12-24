@@ -3,7 +3,6 @@ import { completedSourceJournalObservationMatches } from '../orchestration/compl
 import { runtimeCodeContinuationProtectedWorkDigest } from '../orchestration/qualified-runtime-code-continuation.js';
 import { canonicalJson, freezeJsonValue } from '../contracts/public-ingress.js';
 import { canonicalJsonDigest, isPlainRecord } from '../contracts/canonical-json-core.js';
-import { createHash } from 'node:crypto';
 import { requireSafeRepositoryAccess } from './safe-repository-access.js';
 import { parseMastraSessionLedgerState } from '../orchestration/mastra-session-ledger-codec.js';
 import { isRecord as isObjectRecord } from '../contracts/forward-controller-values.js';
@@ -13,6 +12,7 @@ import type { LifecycleArtifactReference } from '../lifecycle/lifecycle-state.js
 import type { MaintenanceFenceBinding } from '../orchestration/maintenance-fence.js';
 import type { MastraLedgerItem, MastraSessionLedgerState } from '../orchestration/mastra-session-ledger.js';
 import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX as hashPattern, sha256Hex } from '../contracts/check-primitives.js';
 
 /**
  * Typed boundary for repair Work row decoding (anti-slop campaign B-E18c-retry,
@@ -113,8 +113,6 @@ export type RepairWorkRow = { id: string; revision: number; payload: string; dig
 // Verbatim copy of the ledger hashPattern (mastra-session-ledger.ts): src owns
 // no exported digest-pattern helper, and the legacy gate tested the identical
 // regex inline (B-E20 in-file copy precedent).
-const hashPattern = /^[a-f0-9]{64}$/;
-
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry (B-E18c-retry): the candidate arrives unvalidated from the decoded-row seam; the exact-key gate plus the column gate in decodeRepairWorkRow validate before typed use.
 function hasRepairRowKeys(value: unknown): boolean {
   return (
@@ -338,7 +336,7 @@ export function auditRetainedRecoveryArchives(
       denyRetainedRecoveryArchive();
     }
 
-    if (createHash('sha256').update(archiveBytes!).digest('hex') !== ref.sha256) denyRetainedRecoveryArchive();
+    if (sha256Hex(archiveBytes!) !== ref.sha256) denyRetainedRecoveryArchive();
     let archiveState: ReturnType<typeof parseMastraSessionLedgerState>;
 
     try {
@@ -444,7 +442,7 @@ export function assertExpiredCorrectiveArchiveRowBinding(
       ref?.source_revision === workSourceRevision &&
       ref.scope_id === scopeId &&
       sameJson(ref.ac_ids, acIds) &&
-      createHash('sha256').update(row.payload).digest('hex') === row.digest,
+      sha256Hex(row.payload) === row.digest,
     'expired corrective recovery archive binding differs',
   );
 }
@@ -464,7 +462,7 @@ export function assertExpiredCorrectiveArchiveRowBinding(
  */
 export function assertExpiredCorrectiveArchiveRowBytes(bytes: Buffer, payload: string, sha256: string): void {
   requireRepairBoundaryState(
-    bytes.equals(Buffer.from(payload + '\n')) && createHash('sha256').update(bytes).digest('hex') === sha256,
+    bytes.equals(Buffer.from(payload + '\n')) && sha256Hex(bytes) === sha256,
     'expired corrective recovery archive bytes differ',
   );
 }
@@ -1011,7 +1009,7 @@ export function assertConsumerMigrationBaselineRetry(
   admissions: () => unknown[],
 ): void {
   requireRepairBoundaryState(
-    createHash('sha256').update(prior.payload).digest('hex') === prior.digest &&
+    sha256Hex(prior.payload) === prior.digest &&
       plan.status === 'baseline' &&
       sameJson(plan.binding, binding) &&
       sameRows(readRows(), plan.after, tables) &&

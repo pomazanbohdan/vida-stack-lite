@@ -29,6 +29,7 @@ import {
   isRepositorySkillPath,
   isStringValue,
 } from '../contracts/predicate-primitives.js';
+import { sha256Hex, SHA256_HEX } from '../contracts/check-primitives.js';
 
 /**
  * Typed boundary for the initialization-receipt intake consumed by
@@ -83,7 +84,7 @@ function captureRuntimeRebindReceiptSchema(): RuntimeRebindReceiptSchemaCapture 
     /** @type {import('ajv/dist/2020.js').AnySchemaObject} */ (schemaValue),
   );
 
-  return { digest: createHash('sha256').update(bytes).digest('hex'), validate };
+  return { digest: sha256Hex(bytes), validate };
 }
 
 /** One parsed initialization receipt paired with the schema capture that accepted it. */
@@ -1100,7 +1101,7 @@ function isStateVersion(value: unknown): value is RebindStateVersion {
     Object.keys(value).length === 2 &&
     Number.isSafeInteger(value.revision) &&
     isStringValue(value.digest) &&
-    /^[a-f0-9]{64}$/.test(value.digest)
+    SHA256_HEX.test(value.digest)
   );
 }
 
@@ -1361,7 +1362,7 @@ export function validateOriginalConfiguredContext(
       value.attempt === attempt &&
       isUnknownArray(value.entries) &&
       isStringValue(value.digest) &&
-      /^[a-f0-9]{64}$/.test(value.digest),
+      SHA256_HEX.test(value.digest),
     'original configured context body shape or identity invalid',
   );
   const entries = value.entries;
@@ -1395,7 +1396,7 @@ export function validateOriginalConfiguredContext(
     requireRebind(
       entry.status === 'local_excerpt' &&
         isStringValue(entry.sha256) &&
-        /^[a-f0-9]{64}$/.test(entry.sha256) &&
+        SHA256_HEX.test(entry.sha256) &&
         isConfiguredContextByteCount(entry.bytes) &&
         entry.bytes >= 0 &&
         entry.bytes <= MAX_CONFIGURED_CONTEXT_FILE_BYTES &&

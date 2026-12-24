@@ -37,6 +37,7 @@ import {
   type SafeRepositoryAccess,
 } from './safe-repository-access.js';
 import { isObjectValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export { PROJECT_UPGRADE_OPERATION_PATH } from './project-paths.js';
 
@@ -44,7 +45,7 @@ const byteLimit = 8 * 1024 * 1024;
 const label = 'VIDA project upgrade';
 const digest = (text: string): string => new Bun.CryptoHasher('sha256').update(text).digest('hex');
 const id = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,79}$/u);
-const hash = z.string().regex(/^[a-f0-9]{64}$/u);
+const hash = z.string().regex(SHA256_HEX);
 
 const attribution = z
   .string()

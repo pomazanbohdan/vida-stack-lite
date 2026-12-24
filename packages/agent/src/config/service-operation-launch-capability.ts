@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { isStringValue } from '../contracts/predicate-primitives.js';
+import { sha256Hex, SHA256_HEX } from '../contracts/check-primitives.js';
 
 interface ServiceOperationLaunchClaimImage {
   readonly workspace_id: string;
@@ -19,13 +20,13 @@ export function serviceOperationLaunchCapabilityDigest(capability: string): stri
   if (!isServiceOperationLaunchCapability(capability))
     throw new Error('Service operation launch capability is invalid.');
 
-  return createHash('sha256').update(capability).digest('hex');
+  return sha256Hex(capability);
 }
 
 export function serviceOperationLaunchCapabilityMatches(expectedDigest: string | null, capability: unknown): boolean {
   if (
     !isStringValue(expectedDigest) ||
-    !/^[a-f0-9]{64}$/u.test(expectedDigest) ||
+    !SHA256_HEX.test(expectedDigest) ||
     !isStringValue(capability) ||
     !isServiceOperationLaunchCapability(capability)
   )

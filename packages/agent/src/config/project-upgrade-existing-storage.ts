@@ -15,6 +15,7 @@ import {
 import { z } from 'zod';
 import { finishWorkspaceDatabaseClose, type DatabaseWorkOutcome } from './workspace-database-raw.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 const maxInputBytes = 4 * 1024 * 1024;
 const maxRows = 100_000;
@@ -53,7 +54,7 @@ export interface UnifiedDatabaseImage {
   readonly mastra_rows_digest: string;
 }
 
-const hash = z.string().regex(/^[a-f0-9]{64}$/u);
+const hash = z.string().regex(SHA256_HEX);
 
 const existingMergeBindingSchema = z.strictObject({
   schema: z.literal('VidaExistingStorageMerge/v1'),

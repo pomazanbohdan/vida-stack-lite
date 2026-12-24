@@ -1,5 +1,4 @@
 import { HostStateError, hashPattern } from '../orchestration/host-state-error.js';
-import { createHash } from 'node:crypto';
 import { coordinationComponentJson, coordinationLedgerJson } from '../contracts/envelopes.js';
 import { canonicalJsonAtDepth, canonicalJsonComponents, isPlainRecord } from '../contracts/canonical-json-core.js';
 import type { StoppedSourceCaptureReceiptRecord } from '../orchestration/final-assurance.js';
@@ -10,6 +9,7 @@ import type {
 } from '../orchestration/mastra-session-ledger.js';
 import type { StateVersion } from '../host-state-types.js';
 import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { sha256Hex } from '../contracts/check-primitives.js';
 
 /**
  * Typed boundary for the persisted receipt payloads decoded by host-state.ts
@@ -233,7 +233,7 @@ export function sourceCaptureRecord(value: unknown) {
     return canonicalJsonAtDepth(child, depth);
   });
 
-  return { payload, digest: createHash('sha256').update(payload).digest('hex') };
+  return { payload, digest: sha256Hex(payload) };
 }
 
 /**
@@ -272,7 +272,7 @@ export function decodeStoppedSourceCaptureStoredRow(payload: string, digest: str
 
   requireReceiptBoundaryState(
     sourceCaptureRecord(record).digest === digest &&
-      record.request_digest === createHash('sha256').update(sourceCaptureRequestJson(record.request)).digest('hex'),
+      record.request_digest === sha256Hex(sourceCaptureRequestJson(record.request)),
     'stopped-source capture receipt digest differs; history remains retained and fenced',
   );
 

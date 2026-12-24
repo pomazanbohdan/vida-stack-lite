@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import {
   repositoryReadOnlyObservation,
@@ -54,6 +53,7 @@ import {
   validateRuntimeConfig,
   validateRuntimeConfigWithAccess,
 } from './runtime-config-model.js';
+import { sha256Hex } from '../contracts/check-primitives.js';
 
 export type { WorkItemKind } from '../work-items/catalog.js';
 
@@ -188,7 +188,7 @@ export function capturedRuntimeConfigurationBinding(config: AgentRuntimeConfig) 
 }
 
 export function runtimeConfigYamlSourceDigest(bytes: Uint8Array): string {
-  return CONFIG_FILE + ':' + createHash('sha256').update(bytes).digest('hex');
+  return CONFIG_FILE + ':' + sha256Hex(bytes);
 }
 
 export function assertLoadedRuntimeConfig(config: AgentRuntimeConfig, repositoryRoot?: string): void {

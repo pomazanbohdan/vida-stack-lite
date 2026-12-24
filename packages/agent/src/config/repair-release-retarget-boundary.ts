@@ -44,6 +44,7 @@ import {
 } from './local-release-artifacts-boundary.js';
 import { isRecord } from '../contracts/forward-controller-values.js';
 import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim move (B-E20bq): the file-wide record view of the repair JSON gates; the keys gate validates the record form and exact key set before typed field use.
 export type JsonRecord = Record<string, unknown>;
@@ -109,9 +110,9 @@ export function assertCandidateSealFields(
     isStringValue(sealValue.digest) &&
     isStringValue(sealValue.version) &&
     isStringValue(sealValue.source_binding) &&
-    /^[a-f0-9]{64}$/.test(sealValue.source_binding) &&
+    SHA256_HEX.test(sealValue.source_binding) &&
     isStringValue(sealValue.archive_sha256) &&
-    /^[a-f0-9]{64}$/.test(sealValue.archive_sha256) &&
+    SHA256_HEX.test(sealValue.archive_sha256) &&
     Array.isArray(sealValue.entries), 'candidate seal fields invalid');
 }
 
@@ -196,7 +197,7 @@ export function nativeManifest(value: unknown, version: string, pin: string): St
     manifest.version === version &&
     manifest.pin === pin &&
     /^bun-(windows|linux|darwin)-(x64|arm64)(-baseline)?$/.test(manifest.target), 'candidate native manifest differs');
-  require(/^[a-f0-9]{64}$/.test(manifest.payloadId), 'candidate build input inventory differs');
+  require(SHA256_HEX.test(manifest.payloadId), 'candidate build input inventory differs');
   require(manifest.asset.file ===
     'vida-agent-' +
       manifest.target +
@@ -218,7 +219,7 @@ export type ReadObservation = {
 export type CustodyEntry = { path: string; sha256: string; copy: string };
 
 export function retainedCustodyEntry(entry: ReadObservation, copy: string): CustodyEntry {
-  require(isStringValue(entry.sha256) && /^[a-f0-9]{64}$/.test(entry.sha256), 'retained custody source missing');
+  require(isStringValue(entry.sha256) && SHA256_HEX.test(entry.sha256), 'retained custody source missing');
 
   return { path: entry.path, sha256: entry.sha256, copy };
 }

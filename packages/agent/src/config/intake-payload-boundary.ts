@@ -9,9 +9,9 @@ import type { WorkflowLifecycleRisk } from '../orchestration/workflow-plan.js';
 import { requireSafeRepositoryAccess } from './safe-repository-access.js';
 import { selectWorkflow, type AgentRuntimeConfig, type WorkItemSelection } from './runtime-config.js';
 import type { LifecycleState } from '../lifecycle/lifecycle-state.js';
-import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { isStringValue } from '../contracts/predicate-primitives.js';
+import { sha256Hex } from '../contracts/check-primitives.js';
 
 /**
  * Typed boundary for the intake payload inspection gates decoded by
@@ -122,7 +122,7 @@ export function assertUnpreparedRecoveryOriginalIntake(
 ): void {
   requireIntakeBoundaryState(
     bytes.length <= 32768 &&
-      createHash('sha256').update(bytes).digest('hex') === expectedSha256 &&
+      sha256Hex(bytes) === expectedSha256 &&
       intake.native_session_handle === operatorHandle &&
       isPlainRecord(intake.work_item) &&
       intake.work_item.id === workId &&
@@ -155,7 +155,7 @@ function sameJson(left: unknown, right: unknown, encode = canonicalJson): boolea
  */
 export function assertSessionProducerOriginalIntakeUnchanged(bytes: Buffer, expectedSha256: string): void {
   requireIntakeBoundaryState(
-    bytes.length <= 32768 && createHash('sha256').update(bytes).digest('hex') === expectedSha256,
+    bytes.length <= 32768 && sha256Hex(bytes) === expectedSha256,
     'session producer original intake changed',
   );
 }
@@ -271,7 +271,7 @@ export function assertConfiguredFrontierRepairOriginalIntakeBytesUnchanged(
   expectedSha256: string,
 ): void {
   requireIntakeBoundaryState(
-    bytes.length <= 32768 && createHash('sha256').update(bytes).digest('hex') === expectedSha256,
+    bytes.length <= 32768 && sha256Hex(bytes) === expectedSha256,
     'configured-frontier repair original intake bytes differ',
   );
 }
@@ -504,7 +504,7 @@ export function assertHistoricalCorrectiveTransitionIntakeRefMatched(
  * site.
  */
 export function assertHistoricalCorrectiveTransitionIntakeBytesUnchanged(bytes: Buffer, expectedSha256: string): void {
-  if (!(createHash('sha256').update(bytes).digest('hex') === expectedSha256))
+  if (!(sha256Hex(bytes) === expectedSha256))
     throw new Error('transition intake record differs from the admitted work intake');
 }
 
@@ -609,7 +609,7 @@ export function readAdmittedSessionIntakeForWork(
   requireIntakeBoundaryExecution(intakeRef, 'admitted local session intake reference is missing');
   const intakeBytes = access.readBytes(intakeRef.path, 'local session intake');
   requireIntakeBoundaryExecution(
-    intakeBytes.length <= 32768 && createHash('sha256').update(intakeBytes).digest('hex') === intakeRef.sha256,
+    intakeBytes.length <= 32768 && sha256Hex(intakeBytes) === intakeRef.sha256,
     'admitted local session intake changed',
   );
 
@@ -789,7 +789,7 @@ export function readRetainedUnissuedOriginalIntakeSelection(
   );
   const intakeBytes = access.readBytes(intakeRefs[0]!.path, 'retained unissued original intake');
   requireSessionEngineIntakeBoundary(
-    intakeBytes.length <= 32768 && createHash('sha256').update(intakeBytes).digest('hex') === intakeRefs[0]!.sha256,
+    intakeBytes.length <= 32768 && sha256Hex(intakeBytes) === intakeRefs[0]!.sha256,
     'retained unissued original intake changed',
   );
 

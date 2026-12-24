@@ -9,7 +9,7 @@
  * bin/reconcile-synthesis-qualification.ts is a dynamically imported repair
  * entrypoint without a help fast path and imports this module statically.
  */
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   fsyncSync,
@@ -57,6 +57,7 @@ import { loadRuntimeConfig, runtimeConfigDigest, type AgentRuntimeConfig } from 
 import { requireSafeRepositoryAccess, type SafeRepositoryAccess } from './safe-repository-access.js';
 import { withWorkspaceDatabaseClose } from './workspace-database-raw.js';
 import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { sha256Hex as retiredSourceDigest, SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 /** Legacy parseJsonUnknown: JSON.parse, then structuredJsonValue; parse failures propagate unchanged. */
 export function parseRunJsonUnknown(text: string): CanonicalJsonValue {
@@ -273,7 +274,7 @@ export function isPreparedRelativePath(value: unknown): value is string {
  * onto this export and contract-deleted the bin copies.
  */
 export function isPreparedDigest(value: unknown): value is string {
-  return isStringValue(value) && /^[a-f0-9]{64}$/.test(value);
+  return isStringValue(value) && SHA256_HEX.test(value);
 }
 
 /** The legacy bin isPreparedSize verbatim. */
@@ -1463,8 +1464,6 @@ function collectRetiredSourceOutputRecord(
  */
 
 /** Legacy bin digest verbatim over the retired-source evidence bytes: sha256 hex of the UTF-8 command and output payloads. */
-const retiredSourceDigest = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
-
 /** Legacy readRetiredSourceCommand verbatim: the inventory gate, the output read, the conditional collect and the safety assertion, in legacy order. */
 function readRetiredSourceCommand(
   item: RetiredSourceItem,
@@ -1629,7 +1628,7 @@ export function bindRetiredSourceIssueRecord(
     packet.attempt !== expected.attempt ||
     packet.packet_id !== issuedWave.packet_id ||
     !isStringValue(packet.digest) ||
-    !/^[a-f0-9]{64}$/.test(packet.digest) ||
+    !SHA256_HEX.test(packet.digest) ||
     action.stage_id !== matched.request.stage_id ||
     action.scope_digest !== matched.request.scope_digest
   )
@@ -3804,7 +3803,7 @@ export function isStoppedSourceCapturePresenceEntry(value: unknown): value is St
   return (
     value.presence === 'present' &&
     isStringValue(value.sha256) &&
-    /^[0-9a-f]{64}$/.test(value.sha256) &&
+    SHA256_HEX.test(value.sha256) &&
     isNumberValue(value.size) &&
     Number.isSafeInteger(value.size) &&
     value.size >= 0
@@ -4247,7 +4246,7 @@ export function verifyStoppedSourceCaptureCurrent(
         throw Error('candidate source path differs');
       const data = readFileSync(absolute);
 
-      if (data.length !== entry.size || createHash('sha256').update(data).digest('hex') !== entry.sha256)
+      if (data.length !== entry.size || sha256Hex(data) !== entry.sha256)
         throw Error('candidate source changed after frozen request');
     }
   }

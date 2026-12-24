@@ -1,12 +1,12 @@
 import type { Database } from 'bun:sqlite';
-import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { canonicalJson, canonicalJsonDigest, MAX_CANONICAL_BYTES } from '../contracts/public-ingress.js';
 import { validateCoordinationLedgerV1 } from '../contracts/envelopes.js';
 import { decodeWorkspaceSqlPayload, decodeWorkspaceSqlRow } from './host-persisted-row.js';
 import { queryWorkspaceRowsUnknown } from './workspace-database-raw.js';
+import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
-const digestSchema = z.string().regex(/^[a-f0-9]{64}$/u);
+const digestSchema = z.string().regex(SHA256_HEX);
 const revisionSchema = z.number().int().positive();
 const headSchema = z.strictObject({ revision: revisionSchema, digest: digestSchema });
 const archiveKeySchema = headSchema.extend({ workspace_id: digestSchema });
@@ -58,7 +58,7 @@ export function readWorkspaceLedgerArchive(database: Database, workspaceId: stri
     row.workspace_id !== workspaceId ||
     row.archived_revision !== key.revision ||
     row.archived_digest !== key.digest ||
-    createHash('sha256').update(row.ledger_bytes).digest('hex') !== key.digest
+    sha256Hex(row.ledger_bytes) !== key.digest
   )
     throw new Error('historical Ledger archive identity or canonical byte digest differs');
 

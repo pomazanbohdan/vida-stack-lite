@@ -6,8 +6,9 @@ import {
   PROJECT_INITIALIZATION_PATH,
 } from './project-paths.js';
 import type { SafeRepositoryAccess } from './safe-repository-access.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
-const hash = z.string().regex(/^[a-f0-9]{64}$/u);
+const hash = z.string().regex(SHA256_HEX);
 const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/u);
 
 const artifactPath = z

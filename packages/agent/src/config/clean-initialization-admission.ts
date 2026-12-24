@@ -26,6 +26,7 @@ import {
   type JoinedInitConfigAdmissionProof,
 } from './storage-read-admission.js';
 import { isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 const label = 'Clean initialization Host admission';
 
@@ -123,7 +124,7 @@ function validateRequest<T>(request: HostAdmissionRequest<T>) {
       path.resolve(input.repositoryRoot) === input.repositoryRoot,
     'repository root must be canonical',
   );
-  requireAdmission(/^[a-f0-9]{64}$/u.test(input.workspaceId), 'workspace digest is invalid');
+  requireAdmission(SHA256_HEX.test(input.workspaceId), 'workspace digest is invalid');
   requireAdmission(/^[a-z0-9][a-z0-9._-]{0,79}$/u.test(input.operationId), 'operation id is invalid');
   assertWorkspaceDatabaseRelativePath(input.hostRelative);
   assertWorkspaceDatabaseRelativePath(input.workflowRelative);
