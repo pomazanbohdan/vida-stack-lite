@@ -75,8 +75,8 @@ Source права, delivery і Runtime acceptance не надані.
   ExecutionRouting → один AgentRuntimeConfig codec. Старі запропоновані
   agents.yaml/flows.yaml umbrellas не підтримуються як ще один layout.
 - Existing configure owner/pending namespace отримує кінцевий discriminator
-  ConsumerConfigurationOperation; згадка /v1 вище ідентифікує чинного owner,
-  а не зобов'язує переосмислити старі immutable journals.
+  ConsumerConfigurationOperation; згадка /v1 вище ідентифікує owner на час
+  рішення. Чинний журнал — лише /v2; старий /v1 отримує відмову без змін.
 - Exact candidate/target/config/receipt/DB identity, operation/generation/CAS,
   persisted result lookup, UNKNOWN fence та same-operation recovery визначені
   в [архітектурі](../../research/configuration/execution-catalog-and-teams.md#активація-exact-candidate-та-recovery).

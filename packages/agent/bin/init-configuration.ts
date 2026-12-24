@@ -27,36 +27,22 @@ import {
 } from './consumer-project-relocation.ts';
 import type { ConsumerProjectMove, ConsumerProjectMoveInventory } from './consumer-project-relocation.ts';
 import {
+  configurationArchivePath,
   consumerConfigurationProjectMappings,
   productRequestSchema,
   validateConsumerConfigurationOperation,
 } from './consumer-configuration-validation.ts';
+import type {
+  ConsumerConfigurationRequestV1,
+  ConsumerConfigurationRequestV2,
+  VersionedConsumerConfigurationRequest,
+} from './consumer-configuration-validation.ts';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
-export interface ConsumerConfigurationRequestV1 {
-  readonly schema?: never;
-  readonly projectRoot: string;
-  readonly repository: string;
-  readonly projectMappings: readonly string[];
-  readonly teamProjectGrants?: readonly string[];
-  readonly projectMoves?: readonly string[];
-}
+export type { ConsumerConfigurationRequestV1, ConsumerConfigurationRequestV2, VersionedConsumerConfigurationRequest };
 
-export interface ConsumerConfigurationRequestV2 {
-  readonly schema: 'ConsumerConfigurationRequest/v2';
-  readonly version: 2;
-  readonly projectRoot: string;
-  readonly repository: string;
-  readonly productModel: ProductModelDefinition;
-  readonly legacyProjectIdMap?: Readonly<Record<string, string>>;
-  readonly teamProjectGrants?: readonly string[];
-  readonly projectMoves?: readonly string[];
-}
-
-/** Existing CLI callers remain v1 until their separately owned integration. */
+/** The flag-based request carried by the CLI. */
 export type ConsumerConfigurationRequest = ConsumerConfigurationRequestV1;
-
-export type VersionedConsumerConfigurationRequest = ConsumerConfigurationRequestV1 | ConsumerConfigurationRequestV2;
 
 /** Moved to the validation leaf (B-E20bz64); re-exported because init-core.ts reaches it through a dynamic import. */
 export { consumerConfigurationProjectMappings };
@@ -161,7 +147,7 @@ function capture(
     if (recovery.before.length !== 4) throw new Error('Recovery before images differ');
 
     if (recovery.archived) {
-      const archivePath = `.agent/consumer-configuration-operation.${journal.operation_id}.v${journal.version}.json`;
+      const archivePath = configurationArchivePath(journal.operation_id);
 
       if (
         journal.operation_id !== `config-${journal.binding}` ||
@@ -176,10 +162,7 @@ function capture(
         throw new Error('Recovery archive ownership changed');
     } else if (
       !physical.fileExists(pendingPath, 'pending initialization') ||
-      physical.fileExists(
-        `.agent/consumer-configuration-operation.${journal.operation_id}.v${journal.version}.json`,
-        'configuration archive',
-      ) ||
+      physical.fileExists(configurationArchivePath(journal.operation_id), 'configuration archive') ||
       !physical.readBytes(pendingPath, 'pending initialization').equals(journalBytes)
     )
       throw new Error('Recovery pending ownership changed');

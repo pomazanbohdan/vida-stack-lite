@@ -262,10 +262,13 @@ the current initialized repository does not require that migration.
 The Source initialization/configuration owner implements public plan, apply,
 inspect and resume operations. Native delivery and user Runtime acceptance
 require separate evidence. The existing strict `init --reconcile-existing` behavior and
-`RuntimeInitialization/v1` schema bytes remain unchanged. Configuration uses a
-new `ConsumerConfigurationOperation/v1` discriminator in the existing pending
-namespace. Legacy recovery remains on its existing branch; an unknown, invalid
-or already pending operation denies new work.
+`RuntimeInitialization/v1` schema bytes remain unchanged. Configuration has one
+journal, `ConsumerConfigurationOperation/v2`, in the existing pending namespace;
+its request is either the mapping request or the product-model request. The
+configure executor owns it. A retired `ConsumerConfigurationOperation/v1`
+pending or archived journal is refused without effects and is finished only by
+the runtime version that wrote it. An unknown, invalid or already pending
+operation denies new work.
 
 Plan is read-only: it creates no gate, Host database, metadata or other files.
 It derives the bundle from the executing package, not an operator-supplied

@@ -1,31 +1,42 @@
 /**
- * Consumer configuration validation leaf: the frozen operation validator, the
- * relocation validator, and their shared schema and byte helpers moved
- * verbatim from consumer-configuration-operation.ts, together with the request
- * mapping derivation and product request schema moved from
- * init-configuration.ts (lane B-E20bz64, SCC bin pair init-configuration <->
- * consumer-configuration-operation). Both former owners import the moved
- * surface from this leaf; it keeps no value imports back to either owner, so
- * the pair cycle stays broken. The request-version types remain owned by
- * init-configuration.ts and are imported type-only (no runtime edge).
+ * Consumer configuration codec: request types, mapping check, the single
+ * operation journal validator and frozen relocation validator. The capture and
+ * executor modules both read this contract; it imports neither of them and
+ * grants no write permission.
  */
 import { createHash } from 'node:crypto';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { z } from 'zod';
-import schema from '../schemas/consumer-configuration-operation.v1.schema.json' with { type: 'json' };
-import schemaV2 from '../schemas/consumer-configuration-operation.v2.schema.json' with { type: 'json' };
+import schema from '../schemas/consumer-configuration-operation.v2.schema.json' with { type: 'json' };
 import productSchema from '../schemas/product-model.v1.schema.json' with { type: 'json' };
-import { productModelSchema } from '../src/config/product-model.ts';
+import { productModelSchema, type ProductModelDefinition } from '../src/config/product-model.ts';
 import { parseRuntimeConfigYaml } from '../src/config/runtime-config.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 import { projectMappings } from './project-mapping-contract.ts';
 import { parseConsumerProjectMoves, rebaseDocumentationPolicy } from './consumer-project-relocation.ts';
-import type {
-  ConsumerConfigurationRequestV1,
-  ConsumerConfigurationRequestV2,
-  VersionedConsumerConfigurationRequest,
-} from './init-configuration.ts';
+
+export interface ConsumerConfigurationRequestV1 {
+  readonly schema?: never;
+  readonly projectRoot: string;
+  readonly repository: string;
+  readonly projectMappings: readonly string[];
+  readonly teamProjectGrants?: readonly string[];
+  readonly projectMoves?: readonly string[];
+}
+
+export interface ConsumerConfigurationRequestV2 {
+  readonly schema: 'ConsumerConfigurationRequest/v2';
+  readonly version: 2;
+  readonly projectRoot: string;
+  readonly repository: string;
+  readonly productModel: ProductModelDefinition;
+  readonly legacyProjectIdMap?: Readonly<Record<string, string>>;
+  readonly teamProjectGrants?: readonly string[];
+  readonly projectMoves?: readonly string[];
+}
+
+export type VersionedConsumerConfigurationRequest = ConsumerConfigurationRequestV1 | ConsumerConfigurationRequestV2;
 
 export interface Bytes {
   readonly base64: string;
@@ -58,7 +69,10 @@ export interface FrozenRelocation {
   readonly policy: { readonly before: Bytes; readonly target: Bytes; readonly state: MoveState };
 }
 
-interface ConsumerConfigurationOperationBase {
+export interface ConsumerConfigurationOperation {
+  readonly schema: 'ConsumerConfigurationOperation/v2';
+  readonly version: 2;
+  readonly request: VersionedConsumerConfigurationRequest;
   readonly operation_id: string;
   readonly root: string;
   readonly root_identity: string;
@@ -71,32 +85,28 @@ interface ConsumerConfigurationOperationBase {
   readonly progress: 'intent' | 'config_applied' | 'receipt_applied' | 'complete';
 }
 
-export type ConsumerConfigurationOperation = ConsumerConfigurationOperationBase &
-  (
-    | {
-        readonly schema: 'ConsumerConfigurationOperation/v1';
-        readonly version: 1;
-        readonly request: ConsumerConfigurationRequestV1;
-      }
-    | {
-        readonly schema: 'ConsumerConfigurationOperation/v2';
-        readonly version: 2;
-        readonly request: ConsumerConfigurationRequestV2;
-      }
-  );
-
 const validate = new Ajv2020({
   strict: true,
   allErrors: false,
   ownProperties: true,
+  schemas: [productSchema],
 }).compile<ConsumerConfigurationOperation>(schema);
 
-const validateV2 = new Ajv2020({
-  strict: true,
-  allErrors: false,
-  ownProperties: true,
-  schemas: [productSchema],
-}).compile<ConsumerConfigurationOperation>(schemaV2);
+export const configurationJournalHeader = { schema: 'ConsumerConfigurationOperation/v2', version: 2 } as const;
+
+export const configurationArchivePath = (operationId: string): string =>
+  `.agent/consumer-configuration-operation.${operationId}.v2.json`;
+
+/** The retired journal is only recognized to refuse it; it is never read. */
+export const retiredConfigurationArchivePath = (operationId: string): string =>
+  `.agent/consumer-configuration-operation.${operationId}.v1.json`;
+
+export const retiredConfigurationJournalRefusal =
+  'ConsumerConfigurationOperation/v1 journal is no longer supported; finish it with the runtime version that wrote it';
+
+export const retiredConfigurationJournalSchema = z.object({
+  schema: z.literal('ConsumerConfigurationOperation/v1'),
+});
 
 const validateRelocation = new Ajv2020({
   strict: true,
@@ -108,14 +118,14 @@ export const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }
 
 /** Validate the complete frozen record and each retained byte string. */
 export function validateConsumerConfigurationOperation(value: unknown): ConsumerConfigurationOperation {
-  if (!validate(value) && !validateV2(value)) throw new Error('Invalid consumer configuration operation');
+  if (retiredConfigurationJournalSchema.safeParse(value).success) throw new Error(retiredConfigurationJournalRefusal);
 
-  if (value.schema === 'ConsumerConfigurationOperation/v2') {
-    consumerConfigurationProjectMappings(value.request);
+  if (!validate(value)) throw new Error('Invalid consumer configuration operation');
+  consumerConfigurationProjectMappings(value.request);
 
-    if (Buffer.byteLength(JSON.stringify(value) + '\n') > 8 * 1024 * 1024)
-      throw new Error('Product configuration operation exceeds pending reader limit');
-  }
+  // The shared pending reader accepts at most 8 MiB, including the serialized newline.
+  if (Buffer.byteLength(JSON.stringify(value) + '\n') > 8 * 1024 * 1024)
+    throw new Error('Configuration operation exceeds pending reader limit');
 
   for (const entry of [
     ...value.before,
@@ -134,12 +144,8 @@ export function validateConsumerConfigurationOperation(value: unknown): Consumer
   )
     throw new Error('Consumer configuration operation identity differs');
 
-  if (value.relocation) {
-    // The shared pending reader accepts at most 8 MiB, including the serialized newline.
-    if (Buffer.byteLength(JSON.stringify(value) + '\n') > 8 * 1024 * 1024)
-      throw new Error('Relocation operation exceeds pending reader limit');
-    validateFrozenRelocation({ ...value, relocation: value.relocation });
-  } else if ((value.request.projectMoves ?? []).length) throw new Error('Missing relocation inventory');
+  if (value.relocation) validateFrozenRelocation({ ...value, relocation: value.relocation });
+  else if ((value.request.projectMoves ?? []).length) throw new Error('Missing relocation inventory');
 
   return value;
 }

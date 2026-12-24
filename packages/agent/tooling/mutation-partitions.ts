@@ -548,6 +548,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'tests/configure-cli.test.ts',
         'tests/consumer-configuration-admission.test.ts',
         'tests/consumer-configuration-archive-recovery.test.ts',
+        'tests/consumer-configuration-journal.test.ts',
         'tests/consumer-configuration-operation.test.ts',
         'tests/consumer-configuration-plan.test.ts',
         'tests/consumer-configuration-relocation-recovery.test.ts',

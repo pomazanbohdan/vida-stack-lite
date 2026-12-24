@@ -14,6 +14,11 @@ import {
   decoded,
   sha,
   validateConsumerConfigurationOperation,
+  configurationArchivePath,
+  configurationJournalHeader,
+  retiredConfigurationJournalSchema,
+  retiredConfigurationArchivePath,
+  retiredConfigurationJournalRefusal,
   validateFrozenRelocation,
 } from './consumer-configuration-validation.ts';
 import type { Bytes, ConsumerConfigurationOperation, FrozenRelocation } from './consumer-configuration-validation.ts';
@@ -35,6 +40,9 @@ export function inspectConsumerConfigurationOperation(projectRoot: string) {
 
   try {
     const value: unknown = JSON.parse(decoder.decode(view.readBytes(pending, 'pending initialization')));
+
+    if (retiredConfigurationJournalSchema.safeParse(value).success)
+      return { status: 'unsupported_configuration_journal' };
 
     try {
       const operation = validateConsumerConfigurationOperation(value);
@@ -59,9 +67,6 @@ export function inspectConsumerConfigurationOperation(projectRoot: string) {
 const configPath = 'agent-runtime.config.v1.yaml';
 const encoded = (bytes: Uint8Array): Bytes => ({ base64: Buffer.from(bytes).toString('base64'), sha256: sha(bytes) });
 const serialize = (record: ConsumerConfigurationOperation): string => JSON.stringify(record) + '\n';
-
-const archivePath = (id: string, version: 1 | 2): string =>
-  `.agent/consumer-configuration-operation.${id}.v${version}.json`;
 
 const policyPath = 'docs/agent-instructions/documentation-policy.v1.json';
 
@@ -157,12 +162,7 @@ export async function applyConsumerConfiguration(
     const access = requireSafeRepositoryAccess(root);
     assertConsumerCleanInitializationInactive(repositoryReadOnlyObservation(access));
 
-    if (
-      access.fileExists(
-        archivePath(operationId, frozenRequest.schema === 'ConsumerConfigurationRequest/v2' ? 2 : 1),
-        'configuration archive',
-      )
-    )
+    if (access.fileExists(configurationArchivePath(operationId), 'configuration archive'))
       throw new Error('Configuration archive already exists');
     const capture = captureConsumerConfiguration(frozenRequest, executorModel);
 
@@ -176,11 +176,7 @@ export async function applyConsumerConfiguration(
       : null;
 
     const operationInput = {
-      schema:
-        frozenRequest.schema === 'ConsumerConfigurationRequest/v2'
-          ? 'ConsumerConfigurationOperation/v2'
-          : 'ConsumerConfigurationOperation/v1',
-      version: frozenRequest.schema === 'ConsumerConfigurationRequest/v2' ? 2 : 1,
+      ...configurationJournalHeader,
       operation_id: operationId,
       root,
       root_identity: initialIdentity,
@@ -212,7 +208,7 @@ export async function applyConsumerConfiguration(
     if (rootIdentity(root) !== initialIdentity) throw new Error('Root identity changed');
     access.assertDirectory('.agent', 'configuration namespace');
 
-    if (access.fileExists(archivePath(operationId, record.version), 'configuration archive'))
+    if (access.fileExists(configurationArchivePath(operationId), 'configuration archive'))
       throw new Error('Configuration archive already exists');
     const fresh = captureConsumerConfiguration(frozenRequest, executorModel);
 
@@ -250,14 +246,19 @@ export async function resumeConsumerConfiguration(
     const view = repositoryReadOnlyObservation(access);
     assertConsumerCleanInitializationInactive(view);
     const hasPending = view.fileExists(pending, 'configuration intent');
-    const archive = archivePath(operationId, frozenRequest.schema === 'ConsumerConfigurationRequest/v2' ? 2 : 1);
+    const archive = configurationArchivePath(operationId);
     const hasArchive = view.fileExists(archive, 'configuration archive');
 
     if (hasPending && hasArchive) throw new Error('Configuration pending and archive conflict');
     const pendingBytes = hasPending ? view.readBytes(pending, 'configuration intent') : null;
     const archiveBytes = hasArchive ? view.readBytes(archive, 'configuration archive') : null;
 
-    if (!pendingBytes && !archiveBytes) throw new Error('Configuration operation not found');
+    if (!pendingBytes && !archiveBytes)
+      throw new Error(
+        view.fileExists(retiredConfigurationArchivePath(operationId), 'configuration archive')
+          ? retiredConfigurationJournalRefusal
+          : 'Configuration operation not found',
+      );
     const bytes = pendingBytes ?? archiveBytes!;
     const record = validateConsumerConfigurationOperation(JSON.parse(decoder.decode(bytes)));
 
@@ -641,12 +642,12 @@ async function finishOperation(
   await revalidate();
   const result = completedResult(record);
 
-  if (access.fileExists(archivePath(record.operation_id, record.version), 'configuration archive'))
+  if (access.fileExists(configurationArchivePath(record.operation_id), 'configuration archive'))
     throw new Error('Configuration archive already exists');
   proof.assertActive();
   await access.moveNoReplaceAsync(
     pending,
-    archivePath(record.operation_id, record.version),
+    configurationArchivePath(record.operation_id),
     sha(bytes),
     'configuration archive',
   );
@@ -654,7 +655,7 @@ async function finishOperation(
 
   if (
     access.fileExists(pending, 'configuration intent') ||
-    !access.readBytes(archivePath(record.operation_id, record.version), 'configuration archive').equals(bytes)
+    !access.readBytes(configurationArchivePath(record.operation_id), 'configuration archive').equals(bytes)
   )
     throw new Error('Configuration archive outcome is unknown');
 

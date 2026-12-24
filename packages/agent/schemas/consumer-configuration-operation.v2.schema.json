@@ -41,52 +41,14 @@
       "$ref": "#/$defs/digest"
     },
     "request": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["schema", "version", "projectRoot", "repository", "productModel"],
-      "properties": {
-        "schema": {
-          "const": "ConsumerConfigurationRequest/v2"
+      "oneOf": [
+        {
+          "$ref": "#/$defs/mappingRequest"
         },
-        "version": {
-          "const": 2
-        },
-        "projectRoot": {
-          "type": "string",
-          "minLength": 1
-        },
-        "repository": {
-          "type": "string",
-          "minLength": 1
-        },
-        "productModel": {
-          "$ref": "https://vida-agent.invalid/schemas/product-model.v1.schema.json"
-        },
-        "legacyProjectIdMap": {
-          "type": "object",
-          "propertyNames": {
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
-          },
-          "additionalProperties": {
-            "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
-          }
-        },
-        "teamProjectGrants": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "projectMoves": {
-          "type": "array",
-          "maxItems": 10000,
-          "items": {
-            "type": "string",
-            "maxLength": 4096
-          }
+        {
+          "$ref": "#/$defs/productRequest"
         }
-      }
+      ]
     },
     "binding": {
       "$ref": "#/$defs/digest"
@@ -110,7 +72,10 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["before", "target"],
+          "required": [
+            "before",
+            "target"
+          ],
           "properties": {
             "before": {
               "$ref": "#/$defs/bytes"
@@ -123,7 +88,12 @@
       ]
     },
     "progress": {
-      "enum": ["intent", "config_applied", "receipt_applied", "complete"]
+      "enum": [
+        "intent",
+        "config_applied",
+        "receipt_applied",
+        "complete"
+      ]
     },
     "relocation": {
       "$ref": "#/$defs/relocation"
@@ -131,7 +101,11 @@
   },
   "$defs": {
     "state": {
-      "enum": ["not-started", "issued", "completed"]
+      "enum": [
+        "not-started",
+        "issued",
+        "completed"
+      ]
     },
     "path": {
       "type": "string",
@@ -146,7 +120,10 @@
     "relocation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["inventory", "policy"],
+      "required": [
+        "inventory",
+        "policy"
+      ],
       "properties": {
         "inventory": {
           "type": "array",
@@ -159,7 +136,11 @@
         "policy": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["before", "target", "state"],
+          "required": [
+            "before",
+            "target",
+            "state"
+          ],
           "properties": {
             "before": {
               "$ref": "#/$defs/relocationBytes"
@@ -177,12 +158,22 @@
     "inventory": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["move", "rootIdentity", "destinationIdentity", "directories", "files"],
+      "required": [
+        "move",
+        "rootIdentity",
+        "destinationIdentity",
+        "directories",
+        "files"
+      ],
       "properties": {
         "move": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["id", "oldRoot", "newRoot"],
+          "required": [
+            "id",
+            "oldRoot",
+            "newRoot"
+          ],
           "properties": {
             "id": {
               "type": "string",
@@ -209,7 +200,10 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["path", "identity"],
+            "required": [
+              "path",
+              "identity"
+            ],
             "properties": {
               "path": {
                 "$ref": "#/$defs/path"
@@ -230,7 +224,11 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["path", "identity", "entries"],
+            "required": [
+              "path",
+              "identity",
+              "entries"
+            ],
             "properties": {
               "path": {
                 "$ref": "#/$defs/path"
@@ -254,7 +252,14 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["source", "destination", "identity", "sha256", "size", "state"],
+            "required": [
+              "source",
+              "destination",
+              "identity",
+              "sha256",
+              "size",
+              "state"
+            ],
             "properties": {
               "source": {
                 "$ref": "#/$defs/path"
@@ -304,7 +309,10 @@
     "bytes": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["base64", "sha256"],
+      "required": [
+        "base64",
+        "sha256"
+      ],
       "properties": {
         "base64": {
           "type": "string",
@@ -312,6 +320,99 @@
         },
         "sha256": {
           "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "mappingRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectRoot",
+        "repository",
+        "projectMappings"
+      ],
+      "properties": {
+        "projectRoot": {
+          "type": "string",
+          "minLength": 1
+        },
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "projectMappings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "teamProjectGrants": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "projectMoves": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        }
+      }
+    },
+    "productRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "version",
+        "projectRoot",
+        "repository",
+        "productModel"
+      ],
+      "properties": {
+        "schema": {
+          "const": "ConsumerConfigurationRequest/v2"
+        },
+        "version": {
+          "const": 2
+        },
+        "projectRoot": {
+          "type": "string",
+          "minLength": 1
+        },
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "productModel": {
+          "$ref": "https://vida-agent.invalid/schemas/product-model.v1.schema.json"
+        },
+        "legacyProjectIdMap": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+          }
+        },
+        "teamProjectGrants": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "projectMoves": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          }
         }
       }
     }

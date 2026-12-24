@@ -31,7 +31,7 @@ async function scenario(move: boolean): Promise<void> {
 
     const plan = captureConsumerConfiguration(request).plan;
     const first = await applyConsumerConfiguration(request, plan.binding, plan.operation_id);
-    const archivePath = path.join(root, `.agent/consumer-configuration-operation.${plan.operation_id}.v1.json`);
+    const archivePath = path.join(root, `.agent/consumer-configuration-operation.${plan.operation_id}.v2.json`);
     const slot = path.join(root, '.agent/runtime-initialization.pending.v1.json');
     const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
     const receiptPath = path.join(root, '.agent/runtime-initialization.v1.json');

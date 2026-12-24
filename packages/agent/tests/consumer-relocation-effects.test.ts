@@ -50,8 +50,8 @@ async function withFixture(
     const relocation = freezeConsumerRelocation(request, capture, identity);
 
     const record: ConsumerConfigurationOperation = {
-      schema: 'ConsumerConfigurationOperation/v1',
-      version: 1,
+      schema: 'ConsumerConfigurationOperation/v2',
+      version: 2,
       operation_id: capture.plan.operation_id,
       root,
       root_identity: identity,

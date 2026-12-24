@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { parseDocument } from 'yaml';
 import { validateRuntimeInitializationReceipt } from '../src/config/runtime-initialization-receipt-validation.ts';
 import { createHash } from 'node:crypto';
@@ -7,7 +7,7 @@ import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canonicalRepositoryRoot, deriveWorkspaceId } from '../src/workspace-identity.ts';
+import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { derivePendingConfigurationReceipt, initializeProjectFromBundle } from '../bin/init-core.ts';
 import * as initializationCore from '../bin/init-core.ts';
 import { captureConsumerConfiguration, planConsumerConfiguration } from '../bin/init-configuration.ts';
@@ -73,8 +73,8 @@ async function intent(root: string, desired: Awaited<ReturnType<typeof fixture>>
   const identity = requireSafeRepositoryAccess(root).directoryIdentity('.', 'configuration root');
 
   const journal = {
-    schema: 'ConsumerConfigurationOperation/v1',
-    version: 1,
+    schema: 'ConsumerConfigurationOperation/v2',
+    version: 2,
     operation_id: captured.plan.operation_id,
     root,
     root_identity: identity,
@@ -132,7 +132,7 @@ test('recovers after config CAS and retains intent on archive collision', async 
   try {
     const { captured } = await intent(root, desired);
     await writeFile(path.join(root, config), captured.targetConfig);
-    const archive = path.join(root, `.agent/consumer-configuration-operation.${captured.plan.operation_id}.v1.json`);
+    const archive = path.join(root, `.agent/consumer-configuration-operation.${captured.plan.operation_id}.v2.json`);
     await writeFile(archive, 'foreign');
     await Promise.resolve(
       expect(resumeConsumerConfiguration(desired, captured.plan.operation_id)).rejects.toThrow(/archive/i),
@@ -185,7 +185,7 @@ test('applies a bound plan and archives the completed intent', async () => {
     expect(
       parseOperation(
         await readFile(
-          path.join(root, `.agent/consumer-configuration-operation.${captured.plan.operation_id}.v1.json`),
+          path.join(root, `.agent/consumer-configuration-operation.${captured.plan.operation_id}.v2.json`),
           'utf8',
         ),
       ).progress,
@@ -250,7 +250,7 @@ test('configures existing inputs when the coordination namespace is absent', asy
 
     const archive = parseOperation(
       await readFile(
-        path.join(root, `.agent/consumer-configuration-operation.${captured.plan.operation_id}.v1.json`),
+        path.join(root, `.agent/consumer-configuration-operation.${captured.plan.operation_id}.v2.json`),
         'utf8',
       ),
     );
@@ -493,7 +493,7 @@ test('configure apply preserves omitted initialization provenance and refuses re
     expect(await readFile(receiptPath, 'utf8')).toBe(driftedBytes);
     expect(inspectConsumerConfigurationOperation(root).status).toBe('no_pending');
     expect(
-      existsSync(path.join(root, '.agent', 'consumer-configuration-operation.' + plan.operation_id + '.v1.json')),
+      existsSync(path.join(root, '.agent', 'consumer-configuration-operation.' + plan.operation_id + '.v2.json')),
     ).toBe(false);
 
     await writeFile(receiptPath, legacyBytes);
@@ -578,7 +578,7 @@ test('interrupted executor model operation resumes only with the exact model', a
 
     const archive = parseOperation(
       await readFile(
-        path.join(root, `.agent/consumer-configuration-operation.${journal.operation_id}.v1.json`),
+        path.join(root, `.agent/consumer-configuration-operation.${journal.operation_id}.v2.json`),
         'utf8',
       ),
     );
@@ -654,47 +654,3 @@ test('executor model capture preserves a custom runtime path byte-exactly', asyn
     console.info('Retained consumer fixture: ' + root);
   }
 }, 60000);
-
-function record(): ReturnType<typeof validateConsumerConfigurationOperation> {
-  const root = canonicalRepositoryRoot(process.cwd());
-
-  return {
-    schema: 'ConsumerConfigurationOperation/v1',
-    version: 1,
-    operation_id: 'test-op',
-    root,
-    root_identity: 'identity',
-    workspace_id: deriveWorkspaceId('test-repo', root),
-    request: { projectRoot: root, repository: 'test-repo', projectMappings: ['test=.'] },
-    binding: 'a'.repeat(64),
-    before: [encoded('agents'), encoded('sidecar'), encoded('old'), encoded('policy')],
-    target: encoded('target'),
-    receipt: null,
-    progress: 'intent',
-  };
-}
-
-describe('frozen configuration record validation', () => {
-  test('accepts a closed record with matching byte digests', () => {
-    const value = record();
-    expect(validateConsumerConfigurationOperation(value)).toEqual(value);
-  });
-  test('rejects target mutation, unknown fields and foreign schemas', () => {
-    const value = record();
-    expect(() =>
-      validateConsumerConfigurationOperation({
-        ...value,
-        target: { ...value.target, base64: encoded('changed').base64 },
-      }),
-    ).toThrow();
-    expect(() => validateConsumerConfigurationOperation({ ...value, extra: true })).toThrow();
-    expect(() => validateConsumerConfigurationOperation({ ...value, schema: 'RuntimeInitialization/v1' })).toThrow();
-  });
-  test('rejects repository and root identity bindings that differ', () => {
-    const value = record();
-    expect(() =>
-      validateConsumerConfigurationOperation({ ...value, request: { ...value.request, repository: 'other' } }),
-    ).toThrow();
-    expect(() => validateConsumerConfigurationOperation({ ...value, root: value.root + '-other' })).toThrow();
-  });
-});

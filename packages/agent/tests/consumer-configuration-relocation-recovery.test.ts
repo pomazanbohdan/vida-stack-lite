@@ -7,6 +7,7 @@ import { captureConsumerConfiguration, captureConsumerConfigurationForRecovery }
 import { writeLegacyConfigurationFixture } from './helpers/legacy-configuration-fixture.ts';
 import { freezeConsumerRelocation } from '../bin/consumer-configuration-operation.ts';
 import {
+  configurationJournalHeader,
   validateConsumerConfigurationOperation,
   type ConsumerConfigurationOperation,
 } from '../bin/consumer-configuration-validation.ts';
@@ -37,8 +38,7 @@ test('read-only recovery admits only the original object and qualified directory
     const relocation = freezeConsumerRelocation(request, original, identity);
 
     const record = (): ConsumerConfigurationOperation => ({
-      schema: 'ConsumerConfigurationOperation/v1',
-      version: 1,
+      ...configurationJournalHeader,
       operation_id: original.plan.operation_id,
       root,
       root_identity: identity,
