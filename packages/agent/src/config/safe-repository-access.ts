@@ -56,7 +56,6 @@ import {
   isObjectValue,
   isStringValue,
 } from '../contracts/predicate-primitives.js';
-import { sha256Hex, SHA256_HEX } from '../contracts/check-primitives.js';
 
 type LinuxNativeBinding = {
   readonly cloneFileExclusive: (sourceFd: number, targetRootFd: number, targetRelPath: string) => number;
@@ -352,7 +351,7 @@ function fsSafePackageTreeHash(root: string, nativeTarget: string, binding?: Win
 
       totalBytes += bytes.byteLength;
       reject(totalBytes > fsSafePackageMaxBytes, 'fs-safe package size bound exceeded');
-      const fileHash = sha256Hex(bytes);
+      const fileHash = createHash('sha256').update(bytes).digest('hex');
       digest.update('file\0' + file.logical + '\0' + bytes.byteLength + '\0' + fileHash + '\0');
     });
 
@@ -607,7 +606,7 @@ async function fsSafePackageTreeHashAsync(
 
       totalBytes += bytes.byteLength;
       reject(totalBytes > fsSafePackageMaxBytes, 'fs-safe package size bound exceeded');
-      const fileHash = sha256Hex(bytes);
+      const fileHash = createHash('sha256').update(bytes).digest('hex');
       digest.update('file\0' + file.logical + '\0' + bytes.byteLength + '\0' + fileHash + '\0');
     }
 
@@ -2354,7 +2353,10 @@ function moveAndRemovePinnedLock(
   const native = linuxNativeBinding();
   reject(!native, label + ' requires the bundled Linux no-replace rename primitive');
 
-  const quarantineStem = Buffer.byteLength(name, 'utf8') <= 207 ? name : 'vida-quarantine-' + sha256Hex(name);
+  const quarantineStem =
+    Buffer.byteLength(name, 'utf8') <= 207
+      ? name
+      : 'vida-quarantine-' + createHash('sha256').update(name, 'utf8').digest('hex');
 
   const quarantineName = '.' + quarantineStem + '.' + randomUUID() + '.reclaimed';
   let moved = false;
@@ -2420,7 +2422,10 @@ async function moveAndRemovePinnedLockAsync(
   const native = linuxNativeBinding();
   reject(!native, label + ' requires the bundled Linux no-replace rename primitive');
 
-  const quarantineStem = Buffer.byteLength(name, 'utf8') <= 207 ? name : 'vida-quarantine-' + sha256Hex(name);
+  const quarantineStem =
+    Buffer.byteLength(name, 'utf8') <= 207
+      ? name
+      : 'vida-quarantine-' + createHash('sha256').update(name, 'utf8').digest('hex');
 
   const quarantineName = '.' + quarantineStem + '.' + randomUUID() + '.reclaimed';
   let moved = false;
@@ -2813,7 +2818,7 @@ function resourceLockName(resourceName: string): string {
 
   return Buffer.byteLength(sidecar, 'utf8') <= 199
     ? sidecar
-    : '.vida-resource-lock-' + sha256Hex(resourceName) + '.lock';
+    : '.vida-resource-lock-' + createHash('sha256').update(resourceName, 'utf8').digest('hex') + '.lock';
 }
 
 function releaseExclusiveLock(parentFd: number, name: string, fd: number): void {
@@ -3654,7 +3659,9 @@ function linuxCasLockName(targetName: string): string {
 
 function linuxCasSiblingStem(targetName: string): string {
   // Reserve UUID, suffix and the longest cleanup quarantine component.
-  return Buffer.byteLength(targetName, 'utf8') <= 153 ? targetName : 'vida-cas-' + sha256Hex(targetName);
+  return Buffer.byteLength(targetName, 'utf8') <= 153
+    ? targetName
+    : 'vida-cas-' + createHash('sha256').update(targetName, 'utf8').digest('hex');
 }
 
 function linuxOrphanBackupNames(parentFd: number, targetName: string): string[] {
@@ -4523,7 +4530,10 @@ function linuxCleanupCreatedAfterObservationFailure(
 }
 
 function assertOwnedFileHash(expectedHash: string | null, label: string): void {
-  reject(expectedHash !== null && !SHA256_HEX.test(expectedHash), label + ' owned-file expected hash is invalid');
+  reject(
+    expectedHash !== null && !/^[a-f0-9]{64}$/u.test(expectedHash),
+    label + ' owned-file expected hash is invalid',
+  );
 }
 
 function observedIdentityOrNull(fd: number, label: string): string | null {
@@ -4652,7 +4662,7 @@ async function withExclusiveLockAsync<T>(
 function rawHash(value: string | Buffer): string {
   const bytes: Buffer = isStringValue(value) ? Buffer.from(value, 'utf8') : value;
 
-  return sha256Hex(bytes);
+  return createHash('sha256').update(bytes).digest('hex');
 }
 
 function writeCopiedChunk(fd: number, buffer: Buffer, bytes: number, position: number, label: string): void {
@@ -6351,7 +6361,7 @@ async function windowsWithLargeFile<T>(
         observedFileIdentity(after, label) !== identity ||
         observedFileIdentity(pathAfter, label) !== identity ||
         digest.bytes !== Number(before.size) ||
-        !SHA256_HEX.test(digest.digest),
+        !/^[a-f0-9]{64}$/u.test(digest.digest),
       label + ' changed during hashing or failed exact EOF',
     );
     reject(
@@ -6408,7 +6418,7 @@ async function windowsMoveLargeFileNoReplace(
       size < 0 ||
       size > maxLargeFileBytes ||
       !isStringValue(sha256) ||
-      !SHA256_HEX.test(sha256),
+      !/^[a-f0-9]{64}$/u.test(sha256),
     label + ' invalid expected observation',
   );
   const snapshot: LargeFileObservation = { identity, size, sha256 };
@@ -7205,7 +7215,7 @@ function windowsMoveNoReplaceAsync(
 ): Promise<'moved' | 'already_moved'> {
   return (async () => {
     reject(!windowsNativeBinding(), label + ' requires the pinned native provider');
-    reject(!SHA256_HEX.test(expectedHash), label + ' source digest is invalid');
+    reject(!/^[a-f0-9]{64}$/u.test(expectedHash), label + ' source digest is invalid');
     const sourcePath = windowsNativeRelative(root, source, label + ' source');
     const targetPath = windowsNativeRelative(root, target, label + ' target');
     reject(sourcePath === targetPath, label + ' source and target must differ');
@@ -7633,7 +7643,7 @@ async function linuxMoveNoReplaceAsync(
   label: string,
 ): Promise<'moved' | 'already_moved'> {
   reject(!linuxNativeBinding(), label + ' requires the attested Linux no-replace rename primitive');
-  reject(!SHA256_HEX.test(expectedHash), label + ' source digest is invalid');
+  reject(!/^[a-f0-9]{64}$/u.test(expectedHash), label + ' source digest is invalid');
   const sourceSegments = safeRelative(root, source, label + ' source');
   const targetSegments = safeRelative(root, target, label + ' target');
   reject(sourceSegments.join('/') === targetSegments.join('/'), label + ' source and target must differ');

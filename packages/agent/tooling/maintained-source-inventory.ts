@@ -33,6 +33,7 @@ export const standaloneDiscoveryFiles = [
   ...installerProtectedFiles,
   'bin/vida-agent.ts',
   'bin/run-request-fields.ts',
+  'src/contracts/check-primitives.ts',
   'src/contracts/predicate-primitives.ts',
   'src/contracts/forward-controller-values.ts',
   'bin/clean-init.ts',
