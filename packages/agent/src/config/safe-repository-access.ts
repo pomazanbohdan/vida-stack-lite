@@ -3181,6 +3181,32 @@ function rejectLinuxOrphanBackups(parentFd: number, targetName: string, label: s
   );
 }
 
+/** Async mirror of linuxOrphanBackupNames: the same candidate stems, escaping and private-backup regexes; only the directory listing awaits. */
+async function linuxOrphanBackupNamesAsync(parentFd: number, targetName: string): Promise<string[]> {
+  const siblingStem = linuxCasSiblingStem(targetName);
+  const candidates: Array<readonly [string, string]> = [[targetName, 'cas-old']];
+
+  if (siblingStem !== targetName) candidates.push([siblingStem, 'cas-old-hashed']);
+
+  const patterns = candidates.map(([stem, suffix]) => {
+    const escaped = stem.replace(/[\^$.*+?()[\]{}|]/g, '\\$&');
+
+    return new RegExp('^[.]' + escaped + '[.][0-9a-f-]{36}[.]' + suffix + '$');
+  });
+
+  return (await readdirAsync(childPath(parentFd, '.'))).filter((name) =>
+    patterns.some((pattern) => pattern.test(name)),
+  );
+}
+
+/** Async mirror of rejectLinuxOrphanBackups: same deny-first admission before any create, same quarantine-blocked message; only the listing awaits. */
+async function rejectLinuxOrphanBackupsAsync(parentFd: number, targetName: string, label: string): Promise<void> {
+  reject(
+    (await linuxOrphanBackupNamesAsync(parentFd, targetName)).length > 0,
+    label + ' is blocked by an unresolved private backup; target recovery is required',
+  );
+}
+
 type LinuxCasLock = {
   readonly parentFd: number;
   readonly name: string;
@@ -3382,7 +3408,9 @@ async function withLinuxCasLocksAsync<T>(
 
       locks.push(lock);
       lockKeys.add(item.key);
-      rejectLinuxOrphanBackups(lock.parentFd, lock.name, item.label);
+      // The orphan-backup admission scan awaits in the same documented gap as the sync
+      // surface's post-acquire check: the O_EXCL'd lock file still serializes holders.
+      await rejectLinuxOrphanBackupsAsync(lock.parentFd, lock.name, item.label);
     }
 
     result = await operation(locks);
@@ -4141,6 +4169,27 @@ function writeCopiedChunk(fd: number, buffer: Buffer, bytes: number, position: n
   }
 }
 
+/** Async mirror of writeCopiedChunk: the same explicit-position partial-write loop, same byte count and same no-progress denial; only each write awaits. */
+async function writeCopiedChunkAsync(
+  fd: number,
+  buffer: Buffer,
+  bytes: number,
+  position: number,
+  label: string,
+): Promise<void> {
+  let written = 0;
+
+  while (written < bytes) {
+    const count = asyncIoCount(
+      await writeAsync(fd, buffer, written, bytes - written, position + written),
+      label + ' exclusive copy',
+    );
+
+    reject(count <= 0, label + ' exclusive copy made no write progress');
+    written += count;
+  }
+}
+
 function copyBoundedDescriptors(sourceFd: number, targetFd: number, label: string): void {
   let position = 0;
   const buffer = Buffer.allocUnsafe(boundedReadChunkBytes);
@@ -4161,6 +4210,28 @@ function copyBoundedDescriptors(sourceFd: number, targetFd: number, label: strin
 
     if (bytes === 0) return;
     writeCopiedChunk(targetFd, buffer, bytes, position, label);
+    position += bytes;
+  }
+}
+
+/** Exact async mirror of copyBoundedDescriptors: the same chunk buffer, the same one-byte overflow probe read size, the same position + bytes bound denial and 0=EOF termination; only the bounded reads and chunk writes await. */
+async function copyBoundedDescriptorsAsync(sourceFd: number, targetFd: number, label: string): Promise<void> {
+  let position = 0;
+  const buffer = Buffer.allocUnsafe(boundedReadChunkBytes);
+
+  while (true) {
+    const bytes = asyncIoCount(
+      await readAsync(sourceFd, buffer, 0, Math.min(buffer.length, maxRepositoryReadBytes - position + 1), position),
+      label,
+    );
+
+    reject(
+      position + bytes > maxRepositoryReadBytes,
+      label + ' exclusive copy exceeds the bounded repository read size',
+    );
+
+    if (bytes === 0) return;
+    await writeCopiedChunkAsync(targetFd, buffer, bytes, position, label);
     position += bytes;
   }
 }
@@ -4202,6 +4273,49 @@ function copyFileExclusiveAt(sourceFd: number, parentFd: number, name: string, l
   }
 }
 
+/** Exact async mirror of copyFileExclusiveAt: the same bounded source stat gate, the same O_EXCL|no-follow 0o600 exclusive create, the same bounded copy then target fsync before the descriptor is returned, and the same quarantine cleanup before the close and rethrow on failure; only the copy, fsync and cleanup await. */
+async function copyFileExclusiveAtAsync(
+  sourceFd: number,
+  parentFd: number,
+  name: string,
+  label: string,
+): Promise<number> {
+  const sourceStats = fstatSync(sourceFd, { bigint: true });
+  regularFile(sourceStats, label + ' copy source');
+  boundedStatSize(sourceStats, maxRepositoryReadBytes, label + ' copy source');
+
+  const fd = await openDescriptorAsync(
+    childPath(parentFd, name),
+    fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow,
+    0o600,
+  );
+
+  const created = fstatSync(fd, { bigint: true });
+
+  try {
+    regularFile(created, label + ' copy target');
+    await copyBoundedDescriptorsAsync(sourceFd, fd, label);
+    await fsyncAsync(fd);
+
+    return fd;
+  } catch (error) {
+    try {
+      await moveAndRemovePinnedLockAsync(
+        parentFd,
+        name,
+        label + ' failed copy cleanup',
+        created,
+        (stats) => all(stats.isFile(), stats.nlink === 1n),
+        false,
+      );
+    } finally {
+      closeSync(fd);
+    }
+
+    throw error;
+  }
+}
+
 function readableClonedFile(fd: number, parentFd: number, name: string, label: string): number {
   let opened = -1;
 
@@ -4210,6 +4324,28 @@ function readableClonedFile(fd: number, parentFd: number, name: string, label: s
     regularFile(cloned, label + ' clone target');
     fsyncSync(fd);
     opened = openSync(childPath(parentFd, name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
+    const current = fstatSync(opened, { bigint: true });
+    regularFile(current, label + ' clone target');
+    reject(!sameFileIdentity(cloned, current), label + ' clone target identity changed');
+
+    return opened;
+  } catch (error) {
+    if (opened >= 0) closeSync(opened);
+    throw error;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Exact async mirror of readableClonedFile: the same clone-target regular-file gate, the fsync before the no-follow re-open, the identity recheck and the close discipline (clone closed, opened closed on failure); only the fsync and the re-open await. */
+async function readableClonedFileAsync(fd: number, parentFd: number, name: string, label: string): Promise<number> {
+  let opened = -1;
+
+  try {
+    const cloned = fstatSync(fd, { bigint: true });
+    regularFile(cloned, label + ' clone target');
+    await fsyncAsync(fd);
+    opened = await openDescriptorAsync(childPath(parentFd, name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
     const current = fstatSync(opened, { bigint: true });
     regularFile(current, label + ' clone target');
     reject(!sameFileIdentity(cloned, current), label + ' clone target identity changed');
@@ -4244,6 +4380,30 @@ function cloneOrCopyExclusive(
   }
 
   return readableClonedFile(clonedFd, parentFd, name, label);
+}
+
+/** Exact async mirror of cloneOrCopyExclusive: the same reflink-optional acceleration with the same unavailable-errno list and exclusive copy fallback, and the same readable clone on success. The native cloneFileExclusive stays a sync fast syscall (DESIGN §3.3: native renames/clones are not flagged); the caller owns the critical section, so the await points here are Rule 1(a)-legal. */
+async function cloneOrCopyExclusiveAsync(
+  native: LinuxNativeBinding,
+  sourceFd: number,
+  parentFd: number,
+  name: string,
+  label: string,
+): Promise<number> {
+  let clonedFd: number;
+
+  try {
+    clonedFd = native.cloneFileExclusive(sourceFd, parentFd, name);
+  } catch (error) {
+    // fs-safe treats reflink as optional acceleration; all copies retain exclusive descriptor-bound creation.
+    const unavailable = ['EINVAL', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV'];
+
+    if (!unavailable.includes(errnoCode(error) ?? '')) throw error;
+
+    return await copyFileExclusiveAtAsync(sourceFd, parentFd, name, label);
+  }
+
+  return await readableClonedFileAsync(clonedFd, parentFd, name, label);
 }
 
 function verifyLinuxTargetPath(
@@ -4484,7 +4644,7 @@ async function recoverLinuxOrphanBackupAsync(
   label: string,
 ): Promise<void> {
   let restoredTargetIdentity: BigIntStats | undefined;
-  const names = linuxOrphanBackupNames(parentFd, targetName);
+  const names = await linuxOrphanBackupNamesAsync(parentFd, targetName);
   await choose(
     names.length === 0,
     async () => undefined,
@@ -4548,7 +4708,7 @@ async function recoverLinuxOrphanBackupAsync(
         await choose(
           targetHash === null,
           async () => {
-            const restoredFd = cloneOrCopyExclusive(native, backupFd, parentFd, targetName, label);
+            const restoredFd = await cloneOrCopyExclusiveAsync(native, backupFd, parentFd, targetName, label);
 
             try {
               await fsyncAsync(restoredFd);
@@ -4661,7 +4821,7 @@ async function replaceAtomicLinuxAsync(
             expectedHash,
           label + ' expected content hash is stale',
         );
-        const backupFd = cloneOrCopyExclusive(native, currentFd, parent.fd, backupName, label);
+        const backupFd = await cloneOrCopyExclusiveAsync(native, currentFd, parent.fd, backupName, label);
 
         try {
           backupIdentity = fstatSync(backupFd, { bigint: true });
@@ -4761,7 +4921,7 @@ async function replaceAtomicLinuxAsync(
             }
           }
 
-          if (linuxOrphanBackupNames(parent.fd, name).length > 0) {
+          if ((await linuxOrphanBackupNamesAsync(parent.fd, name)).length > 0) {
             try {
               await recoverLinuxOrphanBackupAsync(native, parent.fd, name, expectedHash, desiredHash, label);
             } catch (error) {
@@ -4771,7 +4931,7 @@ async function replaceAtomicLinuxAsync(
 
           recoveryComplete =
             recoveryError === undefined &&
-            linuxOrphanBackupNames(parent.fd, name).length === 0 &&
+            (await linuxOrphanBackupNamesAsync(parent.fd, name)).length === 0 &&
             !existsSync(childPath(parent.fd, tempName));
         } catch (error) {
           recoveryError ??= error;

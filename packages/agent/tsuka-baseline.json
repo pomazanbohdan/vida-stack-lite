@@ -3,31 +3,6 @@
   "findings": [
     {
       "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#copyBoundedDescriptors",
-      "fingerprint": "2119d90d16ebc404"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#copyFileExclusiveAt",
-      "fingerprint": "235146e4834d499c"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#linuxOrphanBackupNames",
-      "fingerprint": "36d2d5a894f36ea2"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#moveAndRemovePinnedLock",
-      "fingerprint": "40531e5c000d9e13"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#readableClonedFile",
-      "fingerprint": "7d2fb598d870f1c9"
-    },
-    {
-      "rule": "blocking-in-async",
       "key": "src/config/safe-repository-access.ts#readFsSafePackageFile",
       "fingerprint": "8e1f9bb1c79789cc"
     },
@@ -40,16 +15,6 @@
       "rule": "blocking-in-async",
       "key": "src/config/safe-repository-access.ts#windowsWriteExclusive",
       "fingerprint": "fc09f5f1e9e67694"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#withPinnedLockRead",
-      "fingerprint": "0e479ea6e4f9ce0d"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#writeCopiedChunk",
-      "fingerprint": "ebf546a57a64456c"
     },
     {
       "rule": "module-cycle",
