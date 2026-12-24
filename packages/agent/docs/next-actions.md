@@ -479,7 +479,14 @@ Windows v0.1.29 не повернув діагностику дубльован�
 
 #### Runtime-код і конфігурація — один доказ на операцію
 
-**P1 · M.** Кожна перевірка поточності runtime-коду заново будує перелік шляхів і знімок 271 файла пакета. На Windows вимір аудиту 2026-12-13 дав ~33 мс для `runtimePackageCodePaths` і медіану ~192 мс для `snapshotRuntimePackageSources`. Виклики є в `local-work-admission`, `admitted-session-execution` (через `assertAdmittedRuntimeCodeCurrent`, сім викликів у `run.ts`), `terminal-assurance-evidence`, `host-state.ts` і `runtime-code-rebind`, тож один `run` платить двічі-тричі. `terminal-assurance-evidence` уже повторно використовує `parent?.codePaths`. `loadRuntimeConfig` має понад сто викликів і щоразу перечитує байти конфігурації через перевірений читач.
+**P1 · M · очікує рішення власника специфікації (2026-12-24).** Пункти 1–2 не реалізовано: один знімок на `run` прибирає повторні перевірки байтів, тобто послаблює допуск. За читанням коду (без виміру):
+
+- `--renew-lease` і `--recover-expired-lease` у [run.ts](../bin/run.ts) читають пакет і повторно перевіряють `runtime.digest` у `verifyCurrent`, який [host-state.ts](../src/host-state.ts) викликає всередині транзакції під producer fence. `renew-lease` має ще попередню перевірку через `assertAdmittedRuntimeCodeCurrent`. Доказ, побудований до транзакції, не побачить підміну байта між читанням і записом.
+- `runtimeSource` в [admitted-session-execution](../src/orchestration/admitted-session-execution.ts) перевіряє пакет заново при кожному запиті ревізії від kernel. Зі збереженим доказом ця функція стає константою.
+
+Тому вимога «не більше одного знімка на `run`» суперечить вимозі «тести підміни падають як раніше». Варіанти для рішення: (а) один знімок на фазу — до транзакції та окремий свіжий під fence; доказ передавати лише між перевірками без ефекту між ними (таких пар за читанням `assertAdmittedRuntimeCodeCurrent`, renew і recover не знайдено); (б) явно прийняти вікно між знімком і записом у специфікації; (в) прискорити сам знімок без зменшення кількості перевірок. Рекомендовано (в).
+
+Кожна перевірка поточності runtime-коду заново будує перелік шляхів і знімок 271 файла пакета. На Windows вимір аудиту 2026-12-13 дав ~33 мс для `runtimePackageCodePaths` і медіану ~192 мс для `snapshotRuntimePackageSources`. Виклики є в `local-work-admission`, `admitted-session-execution` (через `assertAdmittedRuntimeCodeCurrent`, сім викликів у `run.ts`), `terminal-assurance-evidence`, `host-state.ts` і `runtime-code-rebind`, тож один `run` платить двічі-тричі. `terminal-assurance-evidence` уже повторно використовує `parent?.codePaths`. `loadRuntimeConfig` має понад сто викликів і щоразу перечитує байти конфігурації через перевірений читач.
 
 1. Будувати `{paths, digest}` один раз на межі операції та передавати до допуску, перевірки, assurance і rebind. Так само передавати вже завантажену конфігурацію. Кеш на рівні процесу не вводити без рішення власника специфікації.
 2. Лічильник у тесті: один `run` викликає `snapshotRuntimePackageSources` не більше одного разу. Digest і відмови не змінюються, тести підміни байта й відсутнього файла падають як раніше.
