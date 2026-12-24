@@ -40,6 +40,7 @@ import { compileDevelopmentWorkflow, type CompiledDevelopmentWorkflow } from './
 // Cold-safe shared helpers live in mastra-boundary.ts; the dependency runs one
 // way (engine -> boundary), never back.
 import { allChecksPass, assert, definedValue, nonEmpty, sanitizeDiagnostic } from './mastra-boundary.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 const workflowStateSchema = z
   .object({
@@ -53,7 +54,7 @@ const workflowStateSchema = z
             stageId: z.string(),
             assignmentIndex: z.number().int().nonnegative(),
             role: z.string(),
-            outputDigest: z.string().regex(/^[a-f0-9]{64}$/),
+            outputDigest: z.string().regex(SHA256_HEX),
             output: z.unknown(),
           })
           .strict(),

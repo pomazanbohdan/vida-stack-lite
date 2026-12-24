@@ -7,7 +7,7 @@ import { canonicalJsonAtDepth, canonicalJsonComponents, isPlainRecord } from '..
 import { qualifiedRuntimeCodeHistoryJson } from './qualified-runtime-code-continuation.js';
 import { Database } from 'bun:sqlite';
 import { Ajv2020 } from 'ajv/dist/2020.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { sessionHandoffDatabasePath, sessionHandoffDatabaseRelativePath } from '../config/project-paths.js';
 
@@ -95,7 +95,7 @@ export type {
   SynthesisObservationCorrectionPlan,
 } from './mastra-session-ledger.js';
 
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 interface Issuance {
   readonly action_id: string;
@@ -200,7 +200,7 @@ function sourcePreflightContinuationDigest(view: ReturnType<typeof sourcePreflig
           : canonicalJsonAtDepth(value, depth),
     );
 
-    return createHash('sha256').update(payload).digest('hex');
+    return sha256Hex(payload);
   }
 
   return configuredFrontierRecoveryViewDigest(view);
@@ -412,13 +412,13 @@ function sourceWritePreflightResolver(
         canonicalJsonDigest(
           current.preparations.map(({ reference, bytes }) => ({
             reference,
-            sha256: createHash('sha256').update(bytes).digest('hex'),
+            sha256: sha256Hex(bytes),
           })),
         ) !==
           canonicalJsonDigest(
             initial.preparations.map(({ reference, bytes }) => ({
               reference,
-              sha256: createHash('sha256').update(bytes).digest('hex'),
+              sha256: sha256Hex(bytes),
             })),
           ) ||
         current.localAuthorizationSha256 !== initial.localAuthorizationSha256
@@ -679,13 +679,13 @@ function taskSourceMutationPolicyResolver(
           canonicalJsonDigest(
             current.preparations.map(({ reference, bytes }) => ({
               reference,
-              digest: createHash('sha256').update(bytes).digest('hex'),
+              digest: sha256Hex(bytes),
             })),
           ) ===
             canonicalJsonDigest(
               initial.preparations.map(({ reference, bytes }) => ({
                 reference,
-                digest: createHash('sha256').update(bytes).digest('hex'),
+                digest: sha256Hex(bytes),
               })),
             ) &&
           canonicalJsonDigest(current.successorReceipt ?? null) ===

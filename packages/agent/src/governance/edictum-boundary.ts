@@ -12,7 +12,7 @@ import {
   parseOperationReservationTerminal,
   parseWorkflowStoreIdentityRecord,
 } from './operation-reservation-contract.js';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import {
   GovernanceDenied,
@@ -64,7 +64,7 @@ import { consumeRuntimeEnvelope, type RuntimeEnvelopeRevisionBinding } from '../
 import { structuredJsonValue, type CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { loadRuntimeConfig, runtimeConfigDigest, type AgentRuntimeConfig } from '../config/runtime-config.js';
 import { isBooleanValue, isFunctionValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { SHA256_HEX, sha256Hex as markerHash, sha256Hex } from '../contracts/check-primitives.js';
 
 const pick = <T>(condition: boolean, whenTrue: T, whenFalse: T): T => (condition ? whenTrue : whenFalse);
 const all = (...conditions: readonly boolean[]): boolean => conditions.every(Boolean);
@@ -975,10 +975,6 @@ function readWorkflowApprovalMarker(
   );
 }
 
-function markerHash(raw: string): string {
-  return createHash('sha256').update(raw, 'utf8').digest('hex');
-}
-
 function workflowApprovalRecord(
   binding: WorkflowApprovalBinding,
   storeId: string,
@@ -1701,7 +1697,7 @@ export interface GovernanceControlKernel {
 }
 
 function reservationFile(root: string, operationKey: string): string {
-  const digest = createHash('sha256').update(operationKey).digest('hex');
+  const digest = sha256Hex(operationKey);
 
   return path.join(root, `${digest}.json`);
 }

@@ -1,5 +1,4 @@
 import { Buffer } from 'node:buffer';
-import { createHash } from 'node:crypto';
 import {
   canonicalJsonAtDepth,
   canonicalJsonDigest,
@@ -19,7 +18,7 @@ import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { parseMastraSessionLedgerState } from './mastra-session-ledger-codec.js';
 import { parseRuntimeRebindStateVersion } from './runtime-code-rebind-contract.js';
 import { z } from 'zod';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 const byteLimit = 64 * 1024 * 1024;
 
@@ -452,7 +451,7 @@ export function initialSourceFrontierCodeRebindRecord(
   const payload = serializeInitialSourceFrontierCodeRebindRecord(record);
   requireFrontier(Buffer.byteLength(payload, 'utf8') <= byteLimit, 'record exceeds its 64 MiB limit');
 
-  return { payload, digest: createHash('sha256').update(payload).digest('hex') };
+  return { payload, digest: sha256Hex(payload) };
 }
 
 function validateInitialSourceFrontierCodeRebindRecord(value: unknown): InitialSourceFrontierCodeRebindRecord {
@@ -530,7 +529,7 @@ export function initialSourceFrontierCodeRebindReceiptRecord(
   const payload = serializeInitialSourceFrontierCodeRebindReceipt(receipt);
   requireFrontier(Buffer.byteLength(payload, 'utf8') <= byteLimit, 'receipt exceeds its 64 MiB limit');
 
-  return { payload, digest: createHash('sha256').update(payload).digest('hex') };
+  return { payload, digest: sha256Hex(payload) };
 }
 
 export function validateInitialSourceFrontierCodeRebindReceipt(value: unknown): InitialSourceFrontierCodeRebindReceipt {

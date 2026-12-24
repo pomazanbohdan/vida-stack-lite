@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   canonicalJson,
   canonicalJsonImageWithNodeLimit,
@@ -8,10 +7,10 @@ import {
 import { isRecord } from '../contracts/forward-controller-values.js';
 import { freezeJsonValue } from '../contracts/public-ingress.js';
 import { isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX as digestPattern, sha256Hex as digest } from '../contracts/check-primitives.js';
 
 const assuranceSchema = 'RuntimeAssuranceContext/v1';
 const deltaSchema = 'RuntimeStatusDelta/v1';
-const digestPattern = /^[a-f0-9]{64}$/;
 
 type JsonObject = Record<string, unknown>;
 
@@ -46,10 +45,6 @@ function fail(message: string): never {
 
 export function stable(value: unknown): string {
   return canonicalJson(value);
-}
-
-function digest(json: string): string {
-  return createHash('sha256').update(json).digest('hex');
 }
 
 function text(value: unknown, name: string): string {

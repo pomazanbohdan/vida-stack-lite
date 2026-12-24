@@ -1,5 +1,4 @@
 import { coordinationLedgerDigest } from '../contracts/envelopes.js';
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { validateAcceptanceManifestSchema } from '../contracts/acceptance-manifest-schema.js';
 import { structuredJsonValue } from '../contracts/canonical-json-core.js';
@@ -57,6 +56,7 @@ import {
 } from './historical-corrective-rebind.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { sha256Hex as sha256, SHA256_HEX } from '../contracts/check-primitives.js';
 
 type PolicyDerivedInput =
   | 'authorization'
@@ -148,10 +148,6 @@ export interface TaskSourceMutationPolicyDecision {
 
 function requireCurrent(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error('source write preflight: ' + message);
-}
-
-function sha256(bytes: Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex');
 }
 
 interface ConfiguredSourcePrewriter {
@@ -283,7 +279,7 @@ function attachObservedImplementationPolicyPreparation(input: {
       journal.state.attempt === input.attempt &&
       Number.isSafeInteger(journal.version?.revision) &&
       journal.version.revision > 0 &&
-      /^[a-f0-9]{64}$/.test(journal.version.digest) &&
+      SHA256_HEX.test(journal.version.digest) &&
       canonicalJsonDigest(journal.state) === journal.version.digest,
     'prewriter attachment journal is stale or invalid',
   );
@@ -895,7 +891,7 @@ export function attachObservedSourcePreparation(input: {
       journal.state.attempt === input.attempt &&
       Number.isSafeInteger(journal.version?.revision) &&
       journal.version.revision > 0 &&
-      /^[a-f0-9]{64}$/.test(journal.version.digest) &&
+      SHA256_HEX.test(journal.version.digest) &&
       canonicalJsonDigest(journal.state) === journal.version.digest,
     'prewriter attachment journal is stale or invalid',
   );
@@ -1428,15 +1424,15 @@ function validateTaskSourceMutationBinding(input: {
       isStringValue(request.request_id) &&
       /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(request.request_id) &&
       isStringValue(request.operation_hash) &&
-      /^[a-f0-9]{64}$/u.test(request.operation_hash) &&
+      SHA256_HEX.test(request.operation_hash) &&
       isStringValue(request.work_id) &&
       request.work_id.length > 0 &&
       isStringValue(request.thread_id) &&
       request.thread_id.length > 0 &&
       isStringValue(request.scope_digest) &&
-      /^[a-f0-9]{64}$/u.test(request.scope_digest) &&
+      SHA256_HEX.test(request.scope_digest) &&
       isStringValue(request.config_digest) &&
-      /^[a-f0-9]{64}$/u.test(request.config_digest) &&
+      SHA256_HEX.test(request.config_digest) &&
       isStringValue(request.branch_ref) &&
       request.branch_ref.startsWith('refs/heads/') &&
       isStringValue(request.source_root) &&
@@ -1460,7 +1456,7 @@ function validateTaskSourceMutationBinding(input: {
       Number.isSafeInteger(version.revision) &&
       version.revision > 0 &&
       isStringValue(version.digest) &&
-      /^[a-f0-9]{64}$/u.test(version.digest),
+      SHA256_HEX.test(version.digest),
     'task-source prepared-record CAS is invalid',
   );
   requireCurrent(

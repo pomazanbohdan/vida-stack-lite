@@ -10,6 +10,7 @@ import {
   historicalCorrectiveFreshSuccessorJoin,
   type HistoricalCorrectiveSuccessorReceipt,
 } from './historical-corrective-rebind.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export { validateObservedEvidenceReferences } from './observed-evidence-references.js';
 
@@ -32,8 +33,8 @@ export function observedReceiptEvidenceReference(
   if (
     matches.length !== 1 ||
     !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(journal.state.run_id) ||
-    !/^[a-f0-9]{64}$/.test(actionId) ||
-    !/^[a-f0-9]{64}$/.test(observationDigest)
+    !SHA256_HEX.test(actionId) ||
+    !SHA256_HEX.test(observationDigest)
   )
     throw new Error('receipt evidence has no unique persisted observation');
 
@@ -135,8 +136,8 @@ function appendPreparationJournalEvidence(
       entry?.count !== 1 ||
       entry.malformed ||
       entry.validatedItem !== item ||
-      !/^[a-f0-9]{64}$/.test(item.request.action_id) ||
-      !/^[a-f0-9]{64}$/.test(observation.output_digest)
+      !SHA256_HEX.test(item.request.action_id) ||
+      !SHA256_HEX.test(observation.output_digest)
     )
       continue;
     evidence.set(

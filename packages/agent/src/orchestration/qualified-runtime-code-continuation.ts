@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { SafeRepositoryAccess } from '../config/safe-repository-access.js';
 import {
@@ -20,7 +19,7 @@ import type {
   WorkState,
 } from '../host-state-types.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 export type {
   QualifiedRuntimeCodeContinuationReceipt,
@@ -597,7 +596,7 @@ export async function refreshQualifiedRuntimeCodePreparedPlan({
           );
         await access.replaceAtomicAsync(
           relative,
-          createHash('sha256').update(previous.bytes).digest('hex'),
+          sha256Hex(previous.bytes),
           encoded,
           'prepared code plan target refresh',
         );
@@ -615,7 +614,7 @@ export async function refreshQualifiedRuntimeCodePreparedPlan({
         requireContinuation(actual.equals(newBytes), 'prepared refresh rollback target drifted');
         await access.replaceAtomicAsync(
           relative,
-          createHash('sha256').update(newBytes).digest('hex'),
+          sha256Hex(newBytes),
           previous.bytes.toString('utf8'),
           'prepared refresh rollback',
         );

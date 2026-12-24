@@ -1,7 +1,6 @@
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ValidateFunction } from 'ajv';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import {
   canonicalJsonImageWithNodeLimit,
@@ -16,6 +15,7 @@ import z from 'zod';
 import { canonicalJsonDigest, rfc3339TimestampMilliseconds } from './public-ingress.js';
 import { errorMessage } from './forward-controller-values.js';
 import { isStringValue } from './predicate-primitives.js';
+import { sha256Hex } from './check-primitives.js';
 
 export interface RuntimeEnvelope<TPayload = unknown> {
   readonly schema: 'RuntimeEnvelope/v1';
@@ -209,7 +209,7 @@ export function coordinationComponentJson(value: unknown, depth = 0): string {
 }
 
 export function coordinationLedgerDigest(value: unknown): string {
-  return createHash('sha256').update(coordinationLedgerJson(value)).digest('hex');
+  return sha256Hex(coordinationLedgerJson(value));
 }
 
 /** Order-sensitive comparison of string lists after their domain boundary validation. */

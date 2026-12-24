@@ -1,10 +1,10 @@
-import { createHash } from 'node:crypto';
 import type { WorkIdentity } from '../host-state.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import { readObservedResearchResult, type ResearchResult, type ResearchSynthesis } from '../research-decision.js';
 import type { MastraSessionLedger } from './persistent-session-handoff.js';
 import { currentObservedResearchBinding } from './observed-research-binding.js';
+import { sha256Hex } from '../contracts/check-primitives.js';
 
 function requireArtifact(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`observed research artifact: ${message}`);
@@ -38,7 +38,7 @@ export async function commitObservedResearchArtifact(input: {
   );
   const access = requireSafeRepositoryAccess(input.repositoryRoot);
   const recordBytes = access.readBytes(plan.record_path, 'observed canonical research record');
-  const sha = (value: Buffer) => createHash('sha256').update(value).digest('hex');
+  const sha = (value: Buffer) => sha256Hex(value);
   requireArtifact(sha(recordBytes) === plan.record_sha256, 'canonical record pair differs from committed plan');
   const readCurrent = () => currentObservedResearchBinding(input);
 

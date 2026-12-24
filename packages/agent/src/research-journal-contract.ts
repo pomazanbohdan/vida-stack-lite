@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import {
   assertCanonicalJsonValue,
@@ -1409,7 +1408,7 @@ export function safeSegment(value: CanonicalJsonValue, name: string): string {
 export function rawSha256(value: string | Buffer): string {
   const bytes = isStringValue(value) ? Buffer.from(value, 'utf8') : value;
 
-  return createHash('sha256').update(bytes).digest('hex');
+  return sha256Hex(bytes);
 }
 
 export function repositoryAccess(root: string): SafeRepositoryAccess {

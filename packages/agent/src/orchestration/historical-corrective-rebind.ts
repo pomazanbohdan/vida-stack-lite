@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { parse as parseYaml } from 'yaml';
 import type { CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
@@ -27,7 +26,7 @@ import type { HostStateSnapshot, StateVersion, WorkIdentity, WorkState } from '.
 import type { MaintenanceFence } from './maintenance-fence.js';
 import { fenceBinding, type RebindFenceBindingPlan } from './rebind-fence-binding.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 /**
  * Historical corrective successor (spec "Historical corrective rebinding"):
@@ -253,7 +252,7 @@ function readRetainedJson(input: {
   readonly contentCause: string;
 }): Record<string, CanonicalJsonValue> {
   const bytes = readRetainedBytes(input.root, input.path, input.hashCause);
-  requireTransition(createHash('sha256').update(bytes).digest('hex') === input.expectedSha256, input.hashCause);
+  requireTransition(sha256Hex(bytes) === input.expectedSha256, input.hashCause);
   let value: unknown;
 
   try {

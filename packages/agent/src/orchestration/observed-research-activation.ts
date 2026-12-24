@@ -1,7 +1,6 @@
 import type { AgentRuntimeConfig } from '../config/runtime-config.js';
 import { sessionHandoffDatabaseRelativePath } from '../config/project-paths.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import type { CanonicalJsonValue } from '../contracts/canonical-json-core.js';
@@ -16,6 +15,7 @@ import {
 } from '../research-decision.js';
 import type { MastraSessionLedger, MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';
 import { currentObservedResearchBinding } from './observed-research-binding.js';
+import { sha256Hex } from '../contracts/check-primitives.js';
 
 function requireActivation(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`observed research activation: ${message}`);
@@ -127,7 +127,7 @@ export async function issueObservedResearchActivation(input: {
       const entry = validateActivationUse(JSON.parse(line) as CanonicalJsonValue);
 
       if (entry.use_id !== use.use_id) continue;
-      const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+      const sha = (text: string) => sha256Hex(text);
       committed =
         entry.digest === use.digest &&
         (plan.history_pre_sha256 === null ? before === '' : sha(before) === plan.history_pre_sha256) &&

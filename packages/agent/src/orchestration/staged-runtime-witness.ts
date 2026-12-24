@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -24,7 +23,7 @@ import { withHostStateExclusiveTransaction } from '../host-state.js';
 import { validateHostOperationReservation } from '../governance/edictum-boundary.js';
 import { deriveWorkspaceId } from '../workspace-identity.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 export interface StagedRuntimeWitness {
   readonly schema: 'VidaStagedRuntimeWitness/v1';
@@ -239,7 +238,7 @@ export async function createStagedRuntimeWitness(input: {
     const body = {
       schema: 'VidaStagedRuntimeWitness/v1' as const,
       payload_manifest_sha256: payloadManifestSha256,
-      config_sha256: createHash('sha256').update(configBytes).digest('hex'),
+      config_sha256: sha256Hex(configBytes),
       config_yaml: configBytes.toString('utf8'),
       config_digest: runtimeConfigDigest(config),
       workflow_id: workflowId,

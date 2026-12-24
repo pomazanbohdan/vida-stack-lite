@@ -1,5 +1,4 @@
 import { canonicalJsonDigest, freezeJsonValue, isPlainRecord } from '../contracts/public-ingress.js';
-import { createHash } from 'node:crypto';
 import { canonicalJsonAtDepth, canonicalJsonComponents } from '../contracts/canonical-json-core.js';
 import { validateWorkState } from '../contracts/work-state-schema.js';
 import { coordinationComponentJson } from '../contracts/envelopes.js';
@@ -24,7 +23,7 @@ import { parseMastraSessionLedgerState } from './mastra-session-ledger-codec.js'
 import { parseWorkflowSessionReservationData } from './workflow-session-reservation-contract.js';
 import { compareScopedSourceSnapshots } from './scoped-source-snapshot-comparison.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 const requestKeys = [
   'schema',
@@ -1442,8 +1441,7 @@ function validCompletedSourceReportRecoveryReceipt(
     value.issue_id === record.request.issueId &&
     value.report_id === record.request.reportId &&
     value.request_digest === record.request_digest &&
-    value.record_digest ===
-      createHash('sha256').update(completedSourceReportRecoveryRecordJson(record)).digest('hex') &&
+    value.record_digest === sha256Hex(completedSourceReportRecoveryRecordJson(record)) &&
     same(workVersionValue, record.work_version) &&
     same(ledgerVersionValue, record.successor_ledger_version) &&
     same(journalVersionValue, record.journal_version) &&
@@ -1482,7 +1480,7 @@ export function readCompletedSourceReportRecoveryReceiptRecord(
   );
   const value: unknown = JSON.parse(payload);
   requireRecovery(
-    createHash('sha256').update(completedSourceReportRecoveryReceiptJson(value)).digest('hex') === expectedDigest,
+    sha256Hex(completedSourceReportRecoveryReceiptJson(value)) === expectedDigest,
     'stored recovery receipt integrity differs',
   );
 

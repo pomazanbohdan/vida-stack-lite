@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   canonicalJson,
   canonicalJsonAtDepth,
@@ -27,7 +26,7 @@ import {
   deliveredContinuationProofBinding,
 } from './delivered-work-continuation.js';
 import { hasExactKeys, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
-import { sha256Hex as sha256, SHA256_HEX } from '../contracts/check-primitives.js';
+import { sha256Hex as sha256, SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 export interface ConfiguredFrontierReceipt extends Omit<DeliveredWorkContinuationReceipt, 'historical_capture'> {
   readonly historical_capture: null;
@@ -49,7 +48,7 @@ export function serializeDeliveredWorkContinuationReceipt(
 export function deliveredWorkContinuationRecord(receipt: DeliveredWorkContinuationReceipt) {
   const payload = serializeDeliveredWorkContinuationReceipt(receipt);
 
-  return { payload, digest: createHash('sha256').update(payload).digest('hex') };
+  return { payload, digest: sha256Hex(payload) };
 }
 
 interface FrontierRepairCurrent {

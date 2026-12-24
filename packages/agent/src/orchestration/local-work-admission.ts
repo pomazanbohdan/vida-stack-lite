@@ -5,7 +5,6 @@ import {
 } from './final-assurance.js';
 import type { CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { sameCoordinationStrings } from '../contracts/envelopes.js';
-import { createHash } from 'node:crypto';
 import { validateAcceptanceManifestSchema as validAcceptance } from '../contracts/acceptance-manifest-schema.js';
 import { validateImplementationScope as validScope } from '../contracts/implementation-scope.js';
 import {
@@ -37,8 +36,7 @@ import {
   validateResearchSynthesis,
 } from '../research-decision.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
-
-const digest = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
+import { sha256Hex as digest } from '../contracts/check-primitives.js';
 
 export interface LocalWorkAdmissionInput {
   readonly repositoryRoot: string;

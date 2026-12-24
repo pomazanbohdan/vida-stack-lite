@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { SafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { assertCanonicalJsonValue, canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
 import { isRecord as isObjectRecord } from '../contracts/forward-controller-values.js';
@@ -8,7 +7,7 @@ import type { HostStateStore } from '../host-state.js';
 import { expectedJavascriptFiles } from '../../tooling/maintained-source-inventory.js';
 import { hasExactKeys, isBooleanValue, isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 import { compareScopedSourceSnapshots, requireSnapshot } from './scoped-source-snapshot-comparison.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 type SourceReader = Pick<SafeRepositoryAccess, 'fileExists' | 'readBytes' | 'readStableBytes'>;
 
@@ -521,7 +520,7 @@ export function snapshotDeclaredSources(reader: SourceReader, paths: readonly st
         path: relativePath,
         exists: true,
         bytes: bytes.length,
-        sha256: createHash('sha256').update(bytes).digest('hex'),
+        sha256: sha256Hex(bytes),
       }),
     );
   }

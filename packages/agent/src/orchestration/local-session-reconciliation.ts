@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import z from 'zod';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
@@ -10,7 +9,7 @@ import type {
 } from '../host-state.js';
 import type { MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';
 import { snapshotAdmittedTaskSources } from './scoped-source-snapshot.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 const hash = z.string().regex(SHA256_HEX);
 
@@ -72,7 +71,7 @@ function readProof(root: string, relativePath: string) {
   const ref: ContractReference = {
     schema: proof.schema,
     path: relativePath,
-    sha256: createHash('sha256').update(bytes).digest('hex'),
+    sha256: sha256Hex(bytes),
   };
 
   if (proof.decision_path === relativePath) throw new Error('local reconciliation decision must have its own path');
@@ -88,7 +87,7 @@ function readProof(root: string, relativePath: string) {
   const decisionRef: ContractReference = {
     schema: decision.schema,
     path: proof.decision_path,
-    sha256: createHash('sha256').update(decisionBytes).digest('hex'),
+    sha256: sha256Hex(decisionBytes),
   };
 
   if (

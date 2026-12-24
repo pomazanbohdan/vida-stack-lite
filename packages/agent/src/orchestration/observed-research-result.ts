@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { structuredJsonValue } from '../contracts/canonical-json-core.js';
 import { validateAcceptanceManifestSchema as validAcceptance } from '../contracts/acceptance-manifest-schema.js';
@@ -20,6 +19,7 @@ import {
   type SessionBridgeRequest,
 } from './mastra-session-bridge-contract.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
+import { sha256Hex } from '../contracts/check-primitives.js';
 
 const substantiveKeys = [
   'schema',
@@ -66,7 +66,7 @@ export interface ObservedReportInput {
   readonly workItem: LocalWorkAdmissionInput['workItem'];
 }
 
-export const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
+export const sha256 = (bytes: Buffer): string => sha256Hex(bytes);
 
 export function requireObserved(
   label: ObservedResultLabel,

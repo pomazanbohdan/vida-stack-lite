@@ -19,7 +19,7 @@ import {
 } from './orchestration/delivered-work-continuation-repair.js';
 import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import { isDeepStrictEqual } from 'node:util';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync, statSync, mkdtempSync, writeFileSync, rmSync, type Stats } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -437,6 +437,7 @@ import {
   isStringValue,
 } from './contracts/predicate-primitives.js';
 import { z } from 'zod';
+import { sha256Hex, SHA256_HEX } from './contracts/check-primitives.js';
 
 function sameJson(left: unknown, right: unknown, encode = canonicalJson): boolean {
   return encode(left) === encode(right);
@@ -875,10 +876,7 @@ function historicalTerminalSynthesisBodyBytes(bodyBytes: Uint8Array, errorMessag
 function historicalTerminalSynthesisCaptureBodyMatches(capture: HistoricalTerminalSynthesisCaptureReceipt): boolean {
   const body = Buffer.from(capture.body_base64, 'base64');
 
-  return (
-    body.byteLength === capture.body_byte_length &&
-    createHash('sha256').update(body).digest('hex') === capture.body_sha256
-  );
+  return body.byteLength === capture.body_byte_length && sha256Hex(body) === capture.body_sha256;
 }
 
 function historicalTerminalSynthesisCaptureRequest(
@@ -1889,7 +1887,7 @@ function stateRecord(kind: string, value: unknown) {
   requireState(kind === 'work' || kind === 'ledger', 'unknown Host state kind');
   const payload = kind === 'ledger' ? coordinationLedgerJson(value) : canonicalJson(value);
 
-  return { payload, digest: createHash('sha256').update(payload).digest('hex') };
+  return { payload, digest: sha256Hex(payload) };
 }
 
 function stateValues(kind: string, value: unknown): readonly [string, string] {
@@ -6419,7 +6417,7 @@ export async function runConsumerMigrationState<T>(
           stateBinding: unknown = stateValue.binding;
 
         if (
-          createHash('sha256').update(row.payload).digest('hex') !== row.digest ||
+          sha256Hex(row.payload) !== row.digest ||
           !sameJson(stateBinding, binding) ||
           (stateStatus !== 'baseline' && stateStatus !== 'restored')
         )
@@ -6838,7 +6836,7 @@ export class HostStateStore {
     // They are not one public ingress document and do not duplicate a shared ledger.
 
     const encodePlan = (plan: unknown): string => JSON.stringify(plan);
-    const digestPlan = (payload: string): string => createHash('sha256').update(payload).digest('hex');
+    const digestPlan = (payload: string): string => sha256Hex(payload);
 
     const sameRecords = (actual: readonly unknown[], expected: unknown): boolean =>
       Array.isArray(expected) &&
@@ -7613,7 +7611,7 @@ export class HostStateStore {
 
     const scopeBytes = access.readBytes(work.contracts.scope.path, 'unprepared preparation retained scope'),
       acceptanceBytes = access.readBytes(work.contracts.acceptance.path, 'unprepared preparation retained acceptance'),
-      digestBytes = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+      digestBytes = (bytes: Buffer) => sha256Hex(bytes);
 
     requireState(
       digestBytes(scopeBytes) === work.contracts.scope.sha256 &&
@@ -7877,7 +7875,7 @@ export class HostStateStore {
   ): HostStateSnapshot {
     const requestJson = unpreparedRecoveryJson(supplied),
       request = snapshotEncoded(supplied, unpreparedRecoveryJson),
-      operationId = 'unprepared-release-' + createHash('sha256').update(requestJson).digest('hex');
+      operationId = 'unprepared-release-' + sha256Hex(requestJson);
 
     requireState(
       !this.#database.inTransaction &&
@@ -10199,7 +10197,7 @@ export class HostStateStore {
         receipt.attempt,
         receipt.action_id,
         payload,
-        createHash('sha256').update(payload).digest('hex'),
+        sha256Hex(payload),
       );
 
     requireState(changed.changes === 1, 'runtime binding history insertion differs');
@@ -13641,7 +13639,7 @@ export class HostStateStore {
         restored?: readonly (typeof workChanges)[number]['before'][];
       };
 
-      const payloadDigest = (payload: string): string => createHash('sha256').update(payload).digest('hex');
+      const payloadDigest = (payload: string): string => sha256Hex(payload);
 
       if (stored) requireState(payloadDigest(stored.payload) === stored.digest, 'repair operation checksum differs');
       const rawOperation = stored ? parseStoredRecord(stored.payload, 'stored repair operation') : null;
@@ -15746,7 +15744,7 @@ export class HostStateStore {
               historical_capture: null,
               frontier_snapshot: {
                 snapshot_bytes_base64: Buffer.from(canonicalJson(projectedFrontier.engine)).toString('base64'),
-                snapshot_sha256: createHash('sha256').update(canonicalJson(projectedFrontier.engine)).digest('hex'),
+                snapshot_sha256: sha256Hex(canonicalJson(projectedFrontier.engine)),
               },
             }
           : { historical_capture: currentCapture! }),
@@ -17095,7 +17093,7 @@ export class HostStateStore {
 
     requireState(
       row.payload === payload &&
-        row.digest === createHash('sha256').update(payload).digest('hex') &&
+        row.digest === sha256Hex(payload) &&
         sameJson(receipt.request.identity, identity) &&
         receipt.attempt === attempt &&
         receipt.request_digest === canonicalJsonDigest(receipt.request) &&
@@ -17946,7 +17944,7 @@ export class HostStateStore {
             const outcome = removeOwnedFile!(
               artifact.file,
               artifact.identity,
-              artifact.complete ? createHash('sha256').update(artifact.bytes).digest('hex') : null,
+              artifact.complete ? sha256Hex(artifact.bytes) : null,
               'corrective artifact',
             );
 
@@ -17998,7 +17996,7 @@ export class HostStateStore {
         artifact_schema: schema,
         record_id: kind + '-' + generation,
         path: artifact.file,
-        sha256: createHash('sha256').update(artifact.bytes).digest('hex'),
+        sha256: sha256Hex(artifact.bytes),
         source_revision: work.binding.work_source_revision,
         scope_id: work.binding.scope_id,
         ac_ids: [...work.binding.ac_ids],
@@ -19936,7 +19934,7 @@ export class HostStateStore {
       }
     }
 
-    const requestDigest = createHash('sha256').update(sourceCaptureRequestJson(request)).digest('hex');
+    const requestDigest = sha256Hex(sourceCaptureRequestJson(request));
 
     return this.#transactionWithProducerFence(() => {
       this.#database.exec(
@@ -20491,7 +20489,7 @@ export class HostStateStore {
         input.attributions.length <= 8192,
       'retired-source partial observation or candidate inventory invalid',
     );
-    const requestDigest = createHash('sha256').update(sourceCaptureRequestJson(request)).digest('hex');
+    const requestDigest = sha256Hex(sourceCaptureRequestJson(request));
     requireState(!this.#database.inTransaction, 'nested retired-source capture forbidden');
 
     return this.#transactionWithProducerFence(() => {
@@ -22984,7 +22982,7 @@ export class HostStateStore {
           issue_id: request.issueId,
           report_id: request.reportId,
           request_digest: canonicalJsonDigest(request),
-          record_digest: createHash('sha256').update(completedSourceReportRecoveryRecordJson(record)).digest('hex'),
+          record_digest: sha256Hex(completedSourceReportRecoveryRecordJson(record)),
           work_version: version(nextWork)!,
           ledger_version: version(handoff.nextLedger, 'ledger')!,
           journal_version: successorJournalVersion,
@@ -23003,13 +23001,7 @@ export class HostStateStore {
       const encodedReceipt = completedSourceReportRecoveryReceiptJson(receipt),
         inserted = this.#database
           .query('INSERT INTO agent_host_completed_source_report_recovery VALUES(?,?,?,?,?)')
-          .run(
-            this.#workspaceId,
-            request.identity.work_id,
-            request.attempt,
-            encodedReceipt,
-            createHash('sha256').update(encodedReceipt).digest('hex'),
-          );
+          .run(this.#workspaceId, request.identity.work_id, request.attempt, encodedReceipt, sha256Hex(encodedReceipt));
 
       requireState(inserted.changes === 1, 'completed Source report recovery receipt already exists');
 
@@ -23579,7 +23571,7 @@ export class HostStateStore {
             isStringValue(ref.result_id) &&
             ref.result_id.length > 0 &&
             isStringValue(ref.digest) &&
-            /^[a-f0-9]{64}$/.test(ref.digest),
+            SHA256_HEX.test(ref.digest),
         ),
       'historical synthesis provenance invalid',
     );
@@ -23834,7 +23826,7 @@ export class HostStateStore {
         terminal_status: 'known_terminal_unaccepted',
         task_status: 'unfinished',
         body_base64: bodyBase64,
-        body_sha256: createHash('sha256').update(bodyBytes).digest('hex'),
+        body_sha256: sha256Hex(bodyBytes),
         body_byte_length: bodyBytes.byteLength,
         provenance,
         work_version: after.workVersion!,
@@ -23929,10 +23921,7 @@ export class HostStateStore {
           receipt.body_byte_length === bodyBytes.byteLength,
           'historical synthesis custody exact retry differs',
         );
-        requireState(
-          receipt.body_sha256 === createHash('sha256').update(bodyBytes).digest('hex'),
-          'historical synthesis custody exact retry differs',
-        );
+        requireState(receipt.body_sha256 === sha256Hex(bodyBytes), 'historical synthesis custody exact retry differs');
         requireState(
           isNumberValue(expectedMaintenanceGeneration),
           'historical synthesis custody retry maintenance generation invalid',
@@ -24131,8 +24120,7 @@ export class HostStateStore {
       );
       const bytes = access.readBytes(ref.path, 'current review packet');
       requireState(
-        createHash('sha256').update(bytes).digest('hex') === ref.sha256 &&
-          sameJson(JSON.parse(bytes.toString('utf8')), packet),
+        sha256Hex(bytes) === ref.sha256 && sameJson(JSON.parse(bytes.toString('utf8')), packet),
         'current review packet bytes changed',
       );
     }
@@ -24275,15 +24263,14 @@ export class HostStateStore {
           throw new HostStateError('review reference differs from issued report');
         const bytes = access.readBytes(ref.path, 'assurance report');
         requireState(
-          createHash('sha256').update(bytes).digest('hex') === ref.sha256 &&
-            sameJson(JSON.parse(bytes.toString('utf8')), report),
+          sha256Hex(bytes) === ref.sha256 && sameJson(JSON.parse(bytes.toString('utf8')), report),
           'report bytes differ from accepted observation',
         );
       }
 
       for (const ref of input.references)
         requireState(
-          createHash('sha256').update(access.readBytes(ref.path, 'assurance evidence')).digest('hex') === ref.sha256,
+          sha256Hex(access.readBytes(ref.path, 'assurance evidence')) === ref.sha256,
           'assurance reference bytes changed',
         );
 

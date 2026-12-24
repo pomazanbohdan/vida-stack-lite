@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { projectRecoveryRuntimeCodeAncestor } from './failed-prewriter-transition.js';
 import {
   loadRuntimeConfig,
@@ -28,6 +27,7 @@ import { validateConfiguredFrontierReceiptStructure } from './delivered-work-con
 import { validateInitialSourceContinuationLineage } from './admitted-development-packet.js';
 import { validateCompletedSourceReportRecoveryCurrentWorkJoin } from './completed-source-report-recovery.js';
 import { isObjectValue } from '../contracts/predicate-primitives.js';
+import { sha256Hex } from '../contracts/check-primitives.js';
 
 // Admitted session intake reader: definition moved verbatim to the intake
 // payload boundary (B-E18al) so the migrated gates live with the intake
@@ -129,15 +129,13 @@ export function assertAdmittedRuntimeCodeCurrent(
         priorIntakeRef = receipt.prior_work.artifacts.find(
           (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
         ),
-        historicalSchemaDigest = createHash('sha256')
-          .update(
-            readRuntimePackageResourceBytes(
-              packageAccess,
-              'schemas/agent-runtime-config.v1.schema.json',
-              'current runtime schema',
-            ),
-          )
-          .digest('hex');
+        historicalSchemaDigest = sha256Hex(
+          readRuntimePackageResourceBytes(
+            packageAccess,
+            'schemas/agent-runtime-config.v1.schema.json',
+            'current runtime schema',
+          ),
+        );
       // The stored receipt joins A intake to B binding on every plane; the
       // final digest check below binds the live bundle snapshot to the same
       // successor code digest, so post-successor bundle drift still denies.
@@ -180,15 +178,13 @@ export function assertAdmittedRuntimeCodeCurrent(
           (ref) => ref.artifact_id === 'local-session-intake' && ref.schema === 'VidaLocalSessionIntake/v1',
         ),
         project = loadProjectSetContext(repositoryRoot, config, identity.repository_id, identity.project_ids),
-        schemaDigest = createHash('sha256')
-          .update(
-            readRuntimePackageResourceBytes(
-              packageAccess,
-              'schemas/agent-runtime-config.v1.schema.json',
-              'current runtime schema',
-            ),
-          )
-          .digest('hex');
+        schemaDigest = sha256Hex(
+          readRuntimePackageResourceBytes(
+            packageAccess,
+            'schemas/agent-runtime-config.v1.schema.json',
+            'current runtime schema',
+          ),
+        );
 
       requireExecution(
         intakeRef &&

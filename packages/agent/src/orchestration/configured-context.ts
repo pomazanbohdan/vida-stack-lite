@@ -1,6 +1,5 @@
 import type { SessionHandoffContext } from './session-handoff.js';
 import { requireBridge } from './mastra-session-bridge-contract.js';
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import {
   assertLoadedRuntimeConfig,
@@ -11,6 +10,7 @@ import {
 import { requireSafeRepositoryAccess, type SafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import { isRepositorySkillPath, isStringValue } from '../contracts/predicate-primitives.js';
+import { sha256Hex } from '../contracts/check-primitives.js';
 
 const MAX_REFS = 16;
 const MAX_FILE_BYTES = 64 * 1024;
@@ -130,7 +130,7 @@ function readLocal(
 
   return {
     status: 'local_excerpt',
-    sha256: createHash('sha256').update(captured).digest('hex'),
+    sha256: sha256Hex(captured),
     bytes: captured.length,
     content:
       content.length <= MAX_EXCERPT_CHARS

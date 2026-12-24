@@ -1,8 +1,8 @@
-import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { canonicalJson } from './contracts/public-ingress.js';
 import { isStringValue } from './contracts/predicate-primitives.js';
+import { sha256Hex } from './contracts/check-primitives.js';
 
 export class WorkspaceIdentityError extends Error {
   readonly code = 'GAP-WORKSPACE-IDENTITY-001';
@@ -43,13 +43,11 @@ export function deriveWorkspaceId(repositoryId: string, repositoryRoot: string):
   if (!isStringValue(repositoryId) || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(repositoryId))
     fail('repository identity is invalid');
 
-  return createHash('sha256')
-    .update(
-      canonicalJson({
-        schema: 'WorkspaceIdentity/v1',
-        repository_id: repositoryId,
-        repository_root: canonicalRepositoryRoot(repositoryRoot),
-      }),
-    )
-    .digest('hex');
+  return sha256Hex(
+    canonicalJson({
+      schema: 'WorkspaceIdentity/v1',
+      repository_id: repositoryId,
+      repository_root: canonicalRepositoryRoot(repositoryRoot),
+    }),
+  );
 }

@@ -43,6 +43,7 @@ import {
   type HistoricalCorrectiveSuccessorReceipt,
 } from './historical-corrective-rebind.js';
 import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export type TaskSourceBindingOperationMode = 'prepare' | 'inspect' | 'issue' | 'report' | 'recover';
 
@@ -114,7 +115,7 @@ function isStateVersion(value: unknown): value is StateVersion {
     Number.isSafeInteger(value.revision) &&
     value.revision > 0 &&
     isStringValue(value.digest) &&
-    /^[a-f0-9]{64}$/.test(value.digest)
+    SHA256_HEX.test(value.digest)
   );
 }
 
@@ -128,7 +129,7 @@ function errnoCode(error: unknown): string | undefined {
 }
 
 function validDigest(value: unknown): value is string {
-  return isStringValue(value) && /^[a-f0-9]{64}$/.test(value);
+  return isStringValue(value) && SHA256_HEX.test(value);
 }
 
 export function assertExistingTaskSourceHostDatabase(repositoryRoot: string, databasePath: string): void {

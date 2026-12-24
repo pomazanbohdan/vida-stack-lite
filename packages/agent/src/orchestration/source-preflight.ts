@@ -1,6 +1,5 @@
 import { coordinationLedgerDigest } from '../contracts/envelopes.js';
 import { isRecord } from '../contracts/forward-controller-values.js';
-import { createHash } from 'node:crypto';
 import { canonicalJson, canonicalJsonDigest } from '../contracts/public-ingress.js';
 import type { TrustedProjectIdentity } from '../contracts/public-ingress.js';
 import { runtimeConfigDigest } from '../config/runtime-config.js';
@@ -38,6 +37,7 @@ import {
   type HistoricalCorrectiveSuccessorReceipt,
 } from './historical-corrective-rebind.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
+import { sha256Hex as sha256, SHA256_HEX } from '../contracts/check-primitives.js';
 
 const sourcePrewriterSecurityRiskFlags = new Set(['security', 'data_loss', 'migration', 'high']);
 
@@ -106,10 +106,6 @@ function same(left: unknown, right: unknown): boolean {
   }
 }
 
-function sha256(bytes: Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex');
-}
-
 function workIdentity(work: NonNullable<HostStateSnapshot['work']>): WorkIdentity {
   const binding = work.binding;
 
@@ -130,11 +126,11 @@ function currentHostWork(snapshot: HostStateSnapshot): NonNullable<HostStateSnap
   if (
     !Number.isSafeInteger(workVersion.revision) ||
     workVersion.revision !== work.revision ||
-    !/^[a-f0-9]{64}$/.test(workVersion.digest) ||
+    !SHA256_HEX.test(workVersion.digest) ||
     workVersion.digest !== canonicalJsonDigest(work) ||
     !Number.isSafeInteger(ledgerVersion.revision) ||
     ledgerVersion.revision !== ledger.revision ||
-    !/^[a-f0-9]{64}$/.test(ledgerVersion.digest) ||
+    !SHA256_HEX.test(ledgerVersion.digest) ||
     ledgerVersion.digest !== coordinationLedgerDigest(ledger) ||
     ledger.workspace_id !== work.workspace_id ||
     !Number.isSafeInteger(maintenanceGeneration) ||
@@ -202,10 +198,10 @@ function verifyPendingRequestPreview(
     request.schema !== 'WorkflowAttemptApprovalRequest/v1' ||
     request.action !== 'source.write' ||
     !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(request.store_id) ||
-    !/^[a-f0-9]{64}$/.test(request.request_digest) ||
-    !/^[a-f0-9]{64}$/.test(request.assignment_id) ||
-    !/^[a-f0-9]{64}$/.test(request.attempt_id) ||
-    !/^[a-f0-9]{64}$/.test(request.operation_hash) ||
+    !SHA256_HEX.test(request.request_digest) ||
+    !SHA256_HEX.test(request.assignment_id) ||
+    !SHA256_HEX.test(request.attempt_id) ||
+    !SHA256_HEX.test(request.operation_hash) ||
     !Number.isSafeInteger(request.assignment_index) ||
     request.assignment_index < 0 ||
     !same(request.identity, identity) ||
@@ -601,7 +597,7 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     hostApproval.receipt.approver !== input.hostApprovalPrincipal ||
     !isStringValue(hostApproval.receipt.approval_id) ||
     hostApproval.receipt.approval_id.length === 0 ||
-    !/^[a-f0-9]{64}$/.test(hostApproval.receipt.evidence_digest) ||
+    !SHA256_HEX.test(hostApproval.receipt.evidence_digest) ||
     hostApproval.receipt.evidence_digest !==
       computeEdictumWorkflowApprovalEvidenceDigest({
         schema: hostApproval.receipt.schema,
@@ -629,7 +625,7 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
     journal.state.attempt < 1 ||
     !Number.isSafeInteger(journal.version.revision) ||
     journal.version.revision < 1 ||
-    !/^[a-f0-9]{64}$/.test(journal.version.digest) ||
+    !SHA256_HEX.test(journal.version.digest) ||
     journal.version.digest !== canonicalJsonDigest(journal.state) ||
     !['ready', 'ready_to_resume'].includes(journal.resume_status) ||
     allJournalItems(journal).some((item) => item.issue_id !== null && item.observation === null)

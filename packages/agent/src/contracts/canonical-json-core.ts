@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
-import { createHash } from 'node:crypto';
 import canonicalize from 'canonicalize';
 import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from './predicate-primitives.js';
+import { sha256Hex } from './check-primitives.js';
 
 export const MAX_CANONICAL_DEPTH = 64;
 export const MAX_CANONICAL_NODES = 10_000;
@@ -133,11 +133,11 @@ export function canonicalJsonImageWithNodeLimit(value: unknown, depth: number, m
 export function canonicalJsonWithDigest(value: Parameters<typeof canonicalJson>[0]) {
   const json = canonicalJson(value);
 
-  return { json, digest: createHash('sha256').update(json).digest('hex') };
+  return { json, digest: sha256Hex(json) };
 }
 
 export function canonicalJsonDigest(value: unknown): string {
-  return createHash('sha256').update(canonicalJson(value)).digest('hex');
+  return sha256Hex(canonicalJson(value));
 }
 
 export function optionalCanonicalJsonDigest(value: unknown): string | null {

@@ -1,5 +1,4 @@
 import z from 'zod';
-import { createHash } from 'node:crypto';
 import { loadProjectSetContext } from '../config/project-context.js';
 import {
   loadRuntimeConfig,
@@ -23,7 +22,7 @@ import { snapshotDeclaredSources, snapshotRuntimePackageSources } from './scoped
 import { readSessionEngineSnapshot } from './session-engine-snapshot.js';
 import { createSessionActionProjector } from './session-handoff.js';
 import { workflowWorkItemSchema } from './workflow-session-reservation-contract.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 const terminalAssuranceAuthorizationSchema = z
   .object({
@@ -55,14 +54,14 @@ export function captureTerminalAssurancePreparation(root: string, preparationPat
       files.set(path, captured);
     }
 
-    return { path, sha256: createHash('sha256').update(captured).digest('hex') };
+    return { path, sha256: sha256Hex(captured) };
   });
 
   return {
     files,
     digest: canonicalJsonDigest({
       preparation_path: preparationPath,
-      preparation_sha256: createHash('sha256').update(bytes).digest('hex'),
+      preparation_sha256: sha256Hex(bytes),
       inputs,
     }),
   };
@@ -90,7 +89,7 @@ export function requireTerminalAssuranceAuthorization(
 
   return {
     decisionRef: received.owner_decision_ref,
-    authorizationDigest: createHash('sha256').update(bytes).digest('hex'),
+    authorizationDigest: sha256Hex(bytes),
   };
 }
 
@@ -184,15 +183,13 @@ function verifyTerminalWorkEvidence(
   const runtimeDigest =
     parent?.codeDigest ?? snapshotRuntimePackageSources(packageAccess, config.runtime.bundle, runtimePaths).digest;
 
-  const schemaDigest = createHash('sha256')
-    .update(
-      readRuntimePackageResourceBytes(
-        packageAccess,
-        'schemas/agent-runtime-config.v1.schema.json',
-        'current runtime schema',
-      ),
-    )
-    .digest('hex');
+  const schemaDigest = sha256Hex(
+    readRuntimePackageResourceBytes(
+      packageAccess,
+      'schemas/agent-runtime-config.v1.schema.json',
+      'current runtime schema',
+    ),
+  );
 
   const history = host.runtimeCodeContinuations;
   const firstAdoption = history?.[0]?.request;

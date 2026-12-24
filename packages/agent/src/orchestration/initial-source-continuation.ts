@@ -1,5 +1,4 @@
 import { sameCoordinationStrings, type CoordinationLedger } from '../contracts/envelopes.js';
-import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 
 import { canonicalJsonDigest, freezeJsonValue } from '../contracts/public-ingress.js';
@@ -36,6 +35,7 @@ import {
 } from './initial-source-receipt-validation.js';
 import { hashPattern as digestPattern } from './host-state-error.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
+import { sha256Hex } from '../contracts/check-primitives.js';
 
 export { validateInitialSourceContinuationReceipt } from './initial-source-receipt-validation.js';
 
@@ -47,7 +47,7 @@ export type {
 export function initialSourceContinuationRecord(receipt: InitialSourceContinuationReceipt) {
   const payload = serializeInitialSourceContinuationReceipt(receipt);
 
-  return { payload, digest: createHash('sha256').update(payload).digest('hex') };
+  return { payload, digest: sha256Hex(payload) };
 }
 
 export function readInitialSourceContinuationRecord(payload: string, digest: string): InitialSourceContinuationReceipt {

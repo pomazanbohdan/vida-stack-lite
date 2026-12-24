@@ -1,5 +1,4 @@
 import type { Database } from 'bun:sqlite';
-import { createHash } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -53,7 +52,7 @@ import {
   type CompletedSourceReportRecoveryReceipt,
 } from './completed-source-report-recovery.js';
 import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 interface UntrustedMastraStep extends Record<string, unknown> {
   readonly status?: unknown;
@@ -839,7 +838,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
   const beforeImageBytes = Buffer.from(receipt.frontier_snapshot.snapshot_bytes_base64, 'base64');
   requireEngine(
     beforeImageBytes.toString('base64') === receipt.frontier_snapshot.snapshot_bytes_base64 &&
-      createHash('sha256').update(beforeImageBytes).digest('hex') === receipt.frontier_snapshot.snapshot_sha256,
+      sha256Hex(beforeImageBytes) === receipt.frontier_snapshot.snapshot_sha256,
     'configured continuation immutable beforeimage encoding or digest differs',
   );
 

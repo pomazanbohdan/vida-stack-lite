@@ -1,5 +1,4 @@
 import { sameCoordinationStrings } from '../contracts/envelopes.js';
-import { createHash } from 'node:crypto';
 import { validateLifecycleReferencePreservation } from '../lifecycle/lifecycle-state.js';
 import {
   canonicalJsonAtDepth,
@@ -38,7 +37,7 @@ import {
   type ConfiguredFrontierReceipt,
 } from './delivered-work-continuation-repair.js';
 import { isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 export interface FailedPrewriterTransitionRequest {
   readonly schema: 'FailedPrewriterTransitionRequest/v1';
@@ -184,7 +183,7 @@ export function failedPrewriterRecoveryDigest(receipt: FailedPrewriterRecoveryRe
 export function failedPrewriterRecoveryRecord(receipt: FailedPrewriterRecoveryReceipt) {
   const payload = serializeFailedPrewriterRecoveryReceipt(receipt);
 
-  return { payload, digest: createHash('sha256').update(payload).digest('hex') };
+  return { payload, digest: sha256Hex(payload) };
 }
 
 export function snapshotFailedPrewriterRecoveryReceipt(
@@ -218,7 +217,7 @@ export function configuredFrontierRecoveryViewDigest(view: ConfiguredFrontierRec
       '}',
   );
 
-  return createHash('sha256').update(text).digest('hex');
+  return sha256Hex(text);
 }
 
 const same = (left: unknown, right: unknown, encode = canonicalJsonDigest) => encode(left) === encode(right);

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import z from 'zod';
 import { isCurrentLocalSourceAuthorizationReference } from './local-source-authorization-reference.js';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../config/runtime-config.js';
@@ -23,7 +22,7 @@ import {
   hasFreshCorrectiveGeneration,
   historicalCorrectiveAuthorizationConfigMatches,
 } from './historical-corrective-rebind.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 const authorizationSchema = z
   .object({
@@ -49,7 +48,7 @@ export function readLocalSourceWriteAuthorization(repositoryRoot: string, relati
   if (bytes.length > 32768) throw new Error('local source authorization exceeds the bounded artifact size');
   const authorization = authorizationSchema.parse(JSON.parse(bytes.toString('utf8')));
 
-  return { authorization, sha256: createHash('sha256').update(bytes).digest('hex') };
+  return { authorization, sha256: sha256Hex(bytes) };
 }
 
 /** Check a trusted local controller's scoped cooperative declaration.

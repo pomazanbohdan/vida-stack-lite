@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { Database } from 'bun:sqlite';
 import { lstatSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
@@ -63,6 +62,7 @@ import {
 } from './mastra-session-bridge-contract.js';
 import type { SessionBridgeObservation, SessionBridgeRequest } from './mastra-session-bridge-contract.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
+import { sha256Hex } from '../contracts/check-primitives.js';
 
 export {
   sessionBridgeRunId,
@@ -160,7 +160,7 @@ async function initializeWorkflowStorage(
       );
       const image = await prepareWorkflowStorageSeed();
       requireBridge(image.length > 0 && image.length <= 8 * 1024 * 1024, 'workflow schema seed exceeds bound');
-      const digest = createHash('sha256').update(image).digest('hex');
+      const digest = sha256Hex(image);
 
       for (const suffix of ['-journal', '-wal', '-shm'])
         requireBridge(!access.fileExists(relative + suffix, 'workflow seed sidecars'), 'workflow seed sidecar exists');
@@ -170,7 +170,7 @@ async function initializeWorkflowStorage(
       seedIdentity = workflowDatabaseIdentity(databasePath);
       const published = access.readCapturedBytes(relative, 'Mastra database seed readback', image.length);
       requireBridge(
-        published.length === image.length && createHash('sha256').update(published).digest('hex') === digest,
+        published.length === image.length && sha256Hex(published) === digest,
         'workflow seed publication disagrees with prepared bytes',
       );
     }
@@ -874,7 +874,7 @@ export class MastraSessionBridge {
     );
 
     requireBridge(
-      bytes.length <= 64 * 1024 && createHash('sha256').update(bytes).digest('hex') === artifact.sha256,
+      bytes.length <= 64 * 1024 && sha256Hex(bytes) === artifact.sha256,
       'initial-source normalized synthesis bytes changed',
     );
     let raw: CanonicalJsonValue;
