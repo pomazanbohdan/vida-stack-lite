@@ -119,7 +119,10 @@ test.each(['bytes', 'reverse-binding', 'symlink', 'attribution'])(
     if (fault === 'bytes') writeFileSync(path.join(root, first.path), 'false\n');
     if (fault === 'symlink') {
       rmSync(path.join(root, first.path));
-      symlinkSync(path.join(root, second.path), path.join(root, first.path));
+      // Windows denies unprivileged file symlinks; a junction is a link there too.
+      if (process.platform === 'win32')
+        symlinkSync(path.dirname(path.join(root, second.path)), path.join(root, first.path), 'junction');
+      else symlinkSync(path.join(root, second.path), path.join(root, first.path));
       expected = /forward review symlink invalid/;
     }
     if (fault === 'reverse-binding') {
