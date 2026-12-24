@@ -1,6 +1,7 @@
 import { sameCoordinationStrings, type CoordinationClaim } from './contracts/envelopes.js';
 import { coordinationLedgerDigest, coordinationLedgerJson, coordinationComponentJson } from './contracts/envelopes.js';
 import {
+  canonicalJsonWithDigest,
   canonicalJsonAtDepth,
   canonicalJsonComponents,
   structuredJsonValue,
@@ -444,8 +445,6 @@ function sameJson(left: unknown, right: unknown, encode = canonicalJson): boolea
 export { HostStateError } from './orchestration/host-state-error.js';
 
 export { checkedMaintenanceFence } from './orchestration/maintenance-fence.js';
-
-export { completedSourceJournalObservationMatches };
 
 // Maintenance-fence contract types moved verbatim to the maintenance-fence
 // leaf (B-E20bz4 SCC segment); re-export them from the leaf for existing
@@ -1536,6 +1535,54 @@ function checkedReconciliationGate(value: unknown): ReconciliationGate {
   return value;
 }
 
+const mastraSessionLedgerCasSql =
+  'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?';
+
+const stateSpacedCasSql =
+  'UPDATE agent_host_state SET revision=?, payload=?, digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND digest=?';
+
+const stateCasSql =
+  'UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND digest=?';
+
+const mastraSessionLedgerRevisionCasSql =
+  'UPDATE agent_host_mastra_session_ledger SET revision=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?';
+
+function casUpdate(database: Database, sql: string, values: SQLQueryBindings[], message: string): void {
+  requireState(database.query(sql).run(...values).changes === 1, message);
+}
+
+function payloadAndDigest(value: Parameters<typeof canonicalJsonWithDigest>[0]): [string, string] {
+  const { json, digest } = canonicalJsonWithDigest(value);
+
+  return [json, digest];
+}
+
+function trustedPrincipal(principal: string, admitControlCharacters = false): boolean {
+  return (
+    isStringValue(principal) &&
+    principal.trim().length > 0 &&
+    principal === principal.trim() &&
+    (admitControlCharacters || !/\p{Cc}/u.test(principal))
+  );
+}
+
+/** An absent verifier is admitted; a present one is exactly `{ principal, verify }`. */
+function trustedVerifier(
+  verifier: { readonly principal: string; readonly verify: (...args: never[]) => void } | undefined,
+  message: string,
+  { admitControlCharacters = false } = {},
+): void {
+  requireState(
+    verifier === undefined ||
+      (verifier !== null &&
+        isObjectValue(verifier) &&
+        Object.keys(verifier).length === 2 &&
+        trustedPrincipal(verifier.principal, admitControlCharacters) &&
+        isFunctionValue(verifier.verify)),
+    message,
+  );
+}
+
 function requireState(condition: boolean, message: string): asserts condition {
   if (!condition) throw new HostStateError(message);
 }
@@ -2338,7 +2385,9 @@ function taskSourceProjectionRepairRecord(
       rows_digest: rowsDigest,
     });
 
-  return { value, payload: canonicalJson(value), digest: canonicalJsonDigest(value) };
+  const { json, digest } = canonicalJsonWithDigest(value);
+
+  return { value, payload: json, digest };
 }
 
 function taskSourceProjectionRepairRow(database: Database, workspaceId: string, operationId: string) {
@@ -2439,13 +2488,12 @@ function applyTaskSourceProjectionBackfill(
   rows: readonly TaskSourceWorkProjectionRow[],
 ): void {
   for (const row of rows) {
-    const updated = database
-      .query(
-        'UPDATE agent_host_task_source_binding_operation SET work_id=? WHERE workspace_id=? AND operation_id=? AND revision=? AND digest=? AND request_id=? AND request_digest=?',
-      )
-      .run(row.work_id, workspaceId, row.operation_id, row.revision, row.digest, row.request_id, row.request_digest);
-
-    requireState(updated.changes === 1, 'task source projection repair row compare-and-swap conflict');
+    casUpdate(
+      database,
+      'UPDATE agent_host_task_source_binding_operation SET work_id=? WHERE workspace_id=? AND operation_id=? AND revision=? AND digest=? AND request_id=? AND request_digest=?',
+      [row.work_id, workspaceId, row.operation_id, row.revision, row.digest, row.request_id, row.request_digest],
+      'task source projection repair row compare-and-swap conflict',
+    );
   }
 }
 
@@ -3743,8 +3791,7 @@ function writeTaskSourceResourceHistory(
       receipt.request.work_id,
       receipt.request.operation_id,
       receipt.successor_work_version.revision,
-      canonicalJson(receipt),
-      canonicalJsonDigest(receipt),
+      ...payloadAndDigest(receipt),
     );
 
   requireState(changed.changes === 1, 'TaskSource resource history insertion differs');
@@ -6623,45 +6670,15 @@ export class HostStateStore {
           })();
     this.#workspaceId = workspaceId;
     this.#repositoryRoot = repositoryRoot === undefined ? undefined : repositoryRootIdentity(repositoryRoot);
-    requireState(
-      verifyReconciliation === undefined ||
-        (verifyReconciliation !== null &&
-          isObjectValue(verifyReconciliation) &&
-          Object.keys(verifyReconciliation).length === 2 &&
-          isStringValue(verifyReconciliation.principal) &&
-          verifyReconciliation.principal.trim().length > 0 &&
-          verifyReconciliation.principal === verifyReconciliation.principal.trim() &&
-          !/\p{Cc}/u.test(verifyReconciliation.principal) &&
-          isFunctionValue(verifyReconciliation.verify)),
-      'trusted reconciliation verifier invalid',
-    );
+    trustedVerifier(verifyReconciliation, 'trusted reconciliation verifier invalid');
     this.#verifyReconciliation = verifyReconciliation?.verify.bind(verifyReconciliation);
     this.reconciliationPrincipal = verifyReconciliation?.principal;
     Object.defineProperty(this, 'reconciliationPrincipal', { writable: false, configurable: false });
-    requireState(
-      verifyMigrationRebind === undefined ||
-        (verifyMigrationRebind !== null &&
-          isObjectValue(verifyMigrationRebind) &&
-          Object.keys(verifyMigrationRebind).length === 2 &&
-          isStringValue(verifyMigrationRebind.principal) &&
-          verifyMigrationRebind.principal.trim().length > 0 &&
-          verifyMigrationRebind.principal === verifyMigrationRebind.principal.trim() &&
-          !/\p{Cc}/u.test(verifyMigrationRebind.principal) &&
-          isFunctionValue(verifyMigrationRebind.verify)),
-      'trusted migration rebind verifier invalid',
-    );
+    trustedVerifier(verifyMigrationRebind, 'trusted migration rebind verifier invalid');
     this.#verifyMigrationRebind = verifyMigrationRebind?.verify.bind(verifyMigrationRebind);
-    requireState(
-      verifyRuntimeCodeRebind === undefined ||
-        (verifyRuntimeCodeRebind !== null &&
-          isObjectValue(verifyRuntimeCodeRebind) &&
-          Object.keys(verifyRuntimeCodeRebind).length === 2 &&
-          isStringValue(verifyRuntimeCodeRebind.principal) &&
-          verifyRuntimeCodeRebind.principal.trim().length > 0 &&
-          verifyRuntimeCodeRebind.principal === verifyRuntimeCodeRebind.principal.trim() &&
-          isFunctionValue(verifyRuntimeCodeRebind.verify)),
-      'trusted runtime-code rebind verifier invalid',
-    );
+    trustedVerifier(verifyRuntimeCodeRebind, 'trusted runtime-code rebind verifier invalid', {
+      admitControlCharacters: true,
+    });
     this.#verifyRuntimeCodeRebind = verifyRuntimeCodeRebind?.verify.bind(verifyRuntimeCodeRebind);
     requireState(
       verifyTaskSourceMutation === undefined ||
@@ -6674,18 +6691,7 @@ export class HostStateStore {
       'trusted task source policy verifier invalid',
     );
     this.#verifyTaskSourceMutation = verifyTaskSourceMutation?.verify.bind(verifyTaskSourceMutation);
-    requireState(
-      verifyDeliveredWorkContinuation === undefined ||
-        (verifyDeliveredWorkContinuation !== null &&
-          isObjectValue(verifyDeliveredWorkContinuation) &&
-          Object.keys(verifyDeliveredWorkContinuation).length === 2 &&
-          isStringValue(verifyDeliveredWorkContinuation.principal) &&
-          verifyDeliveredWorkContinuation.principal.trim().length > 0 &&
-          verifyDeliveredWorkContinuation.principal === verifyDeliveredWorkContinuation.principal.trim() &&
-          !/\p{Cc}/u.test(verifyDeliveredWorkContinuation.principal) &&
-          isFunctionValue(verifyDeliveredWorkContinuation.verify)),
-      'trusted delivered-work continuation verifier invalid',
-    );
+    trustedVerifier(verifyDeliveredWorkContinuation, 'trusted delivered-work continuation verifier invalid');
     this.#verifyDeliveredWorkContinuation = verifyDeliveredWorkContinuation?.verify.bind(
       verifyDeliveredWorkContinuation,
     );
@@ -6693,18 +6699,7 @@ export class HostStateStore {
     Object.defineProperty(this, 'runtimeCodeRebindPrincipal', { writable: false, configurable: false });
     this.deliveredWorkContinuationPrincipal = verifyDeliveredWorkContinuation?.principal;
     Object.defineProperty(this, 'deliveredWorkContinuationPrincipal', { writable: false, configurable: false });
-    requireState(
-      verifyHistoricalCorrectiveSuccessor === undefined ||
-        (verifyHistoricalCorrectiveSuccessor !== null &&
-          isObjectValue(verifyHistoricalCorrectiveSuccessor) &&
-          Object.keys(verifyHistoricalCorrectiveSuccessor).length === 2 &&
-          isStringValue(verifyHistoricalCorrectiveSuccessor.principal) &&
-          verifyHistoricalCorrectiveSuccessor.principal.trim().length > 0 &&
-          verifyHistoricalCorrectiveSuccessor.principal === verifyHistoricalCorrectiveSuccessor.principal.trim() &&
-          !/\p{Cc}/u.test(verifyHistoricalCorrectiveSuccessor.principal) &&
-          isFunctionValue(verifyHistoricalCorrectiveSuccessor.verify)),
-      'trusted historical corrective successor verifier invalid',
-    );
+    trustedVerifier(verifyHistoricalCorrectiveSuccessor, 'trusted historical corrective successor verifier invalid');
     this.#verifyHistoricalCorrectiveSuccessor = verifyHistoricalCorrectiveSuccessor?.verify.bind(
       verifyHistoricalCorrectiveSuccessor,
     );
@@ -6713,17 +6708,9 @@ export class HostStateStore {
       writable: false,
       configurable: false,
     });
-    requireState(
-      verifyWorkflowApproval === undefined ||
-        (verifyWorkflowApproval !== null &&
-          isObjectValue(verifyWorkflowApproval) &&
-          Object.keys(verifyWorkflowApproval).length === 2 &&
-          isStringValue(verifyWorkflowApproval.principal) &&
-          verifyWorkflowApproval.principal.trim().length > 0 &&
-          verifyWorkflowApproval.principal === verifyWorkflowApproval.principal.trim() &&
-          isFunctionValue(verifyWorkflowApproval.verify)),
-      'trusted workflow approval verifier invalid',
-    );
+    trustedVerifier(verifyWorkflowApproval, 'trusted workflow approval verifier invalid', {
+      admitControlCharacters: true,
+    });
     this.#verifyWorkflowApproval = verifyWorkflowApproval?.verify.bind(verifyWorkflowApproval);
     this.#workflowApprovalPrincipal = verifyWorkflowApproval?.principal;
     requireState(
@@ -6734,10 +6721,7 @@ export class HostStateStore {
             (Object.keys(verifyMaintenanceRelease).length === 4 &&
               isFunctionValue(verifyMaintenanceRelease.verifyAcquisition) &&
               verifyMaintenanceRelease.verifyAcquisition.constructor.name !== 'AsyncFunction')) &&
-          isStringValue(verifyMaintenanceRelease.principal) &&
-          verifyMaintenanceRelease.principal.trim().length > 0 &&
-          verifyMaintenanceRelease.principal === verifyMaintenanceRelease.principal.trim() &&
-          !/\p{Cc}/u.test(verifyMaintenanceRelease.principal) &&
+          trustedPrincipal(verifyMaintenanceRelease.principal) &&
           Array.isArray(verifyMaintenanceRelease.projectIds) &&
           verifyMaintenanceRelease.projectIds.length > 0 &&
           verifyMaintenanceRelease.projectIds.every(
@@ -7367,11 +7351,10 @@ export class HostStateStore {
         .query('INSERT INTO agent_host_governance VALUES(?,?,?,?,?,?,?)')
         .run(this.#workspaceId, record.store_id, kind, key, revision, JSON.stringify(record), digest);
     } else {
-      const result = this.#database
-        .query(
-          'UPDATE agent_host_governance SET revision=?,payload=?,digest=? WHERE workspace_id=? AND store_id=? AND kind=? AND record_key=? AND revision=? AND digest=?',
-        )
-        .run(
+      casUpdate(
+        this.#database,
+        'UPDATE agent_host_governance SET revision=?,payload=?,digest=? WHERE workspace_id=? AND store_id=? AND kind=? AND record_key=? AND revision=? AND digest=?',
+        [
           revision,
           JSON.stringify(record),
           digest,
@@ -7381,9 +7364,9 @@ export class HostStateStore {
           key,
           previous.revision,
           previous.digest,
-        );
-
-      requireState(result.changes === 1, 'governance compare-and-swap conflict');
+        ],
+        'governance compare-and-swap conflict',
+      );
     }
   }
   #assertNoPendingSessionProducer(): void {
@@ -9255,8 +9238,7 @@ export class HostStateStore {
     );
   }
   #writeMaintenanceFence(next: MaintenanceFence, before: MaintenanceFence | null): void {
-    const payload = canonicalJson(next),
-      digest = canonicalJsonDigest(next);
+    const { json: payload, digest } = canonicalJsonWithDigest(next);
 
     const result = before
       ? this.#database
@@ -9851,8 +9833,7 @@ export class HostStateStore {
     }
   }
   #writeReconciliationGate(next: ReconciliationGate, before: ReconciliationGate | null): void {
-    const payload = canonicalJson(next),
-      digest = canonicalJsonDigest(next);
+    const { json: payload, digest } = canonicalJsonWithDigest(next);
 
     const result = before
       ? this.#database
@@ -10046,14 +10027,7 @@ export class HostStateStore {
           .query(
             'INSERT INTO agent_host_state (revision, payload, digest, workspace_id, kind, id) VALUES (?, ?, ?, ?, ?, ?)',
           )
-          .run(
-            state.revision,
-            canonicalJson(state),
-            canonicalJsonDigest(state),
-            this.#workspaceId,
-            'work',
-            identityKey(workIdentity(state)),
-          );
+          .run(state.revision, ...payloadAndDigest(state), this.#workspaceId, 'work', identityKey(workIdentity(state)));
 
       const gate: ReconciliationGate = {
         schema: 'ReconciliationGate/v1',
@@ -10655,8 +10629,7 @@ export class HostStateStore {
           request.attempt,
           requestId,
           next.revision,
-          canonicalJson(receipt),
-          canonicalJsonDigest(receipt),
+          ...payloadAndDigest(receipt),
         );
 
       const changed = this.#database
@@ -10665,8 +10638,7 @@ export class HostStateStore {
         )
         .run(
           next.revision,
-          canonicalJson(next),
-          canonicalJsonDigest(next),
+          ...payloadAndDigest(next),
           this.#workspaceId,
           'work',
           identityKey(request.identity),
@@ -11340,8 +11312,7 @@ export class HostStateStore {
         created_at: new Date().toISOString(),
       });
 
-      const payload = canonicalJson(operation),
-        operationDigest = canonicalJsonDigest(operation);
+      const { json: payload, digest: operationDigest } = canonicalJsonWithDigest(operation);
 
       insertTaskSourceBindingOperation(
         this.#database,
@@ -12664,8 +12635,7 @@ export class HostStateStore {
         updated_at: null,
       });
 
-      const payload = canonicalJson(action),
-        digest = canonicalJsonDigest(action);
+      const { json: payload, digest } = canonicalJsonWithDigest(action);
 
       this.#database.exec(
         'CREATE TABLE IF NOT EXISTS agent_host_task_source_binding_action (workspace_id TEXT NOT NULL,operation_id TEXT NOT NULL,request_id TEXT NOT NULL,revision INTEGER NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,operation_id),UNIQUE(workspace_id,request_id))',
@@ -12865,24 +12835,14 @@ export class HostStateStore {
             },
       );
 
-      const payload = canonicalJson(next),
-        digest = canonicalJsonDigest(next);
+      const { json: payload, digest } = canonicalJsonWithDigest(next);
 
-      const update = this.#database
-        .query(
-          'UPDATE agent_host_task_source_binding_action SET revision=?,payload=?,digest=? WHERE workspace_id=? AND operation_id=? AND revision=? AND digest=?',
-        )
-        .run(
-          next.revision,
-          payload,
-          digest,
-          this.#workspaceId,
-          request.operation_id,
-          actionRow.revision,
-          actionRow.digest,
-        );
-
-      requireState(update.changes === 1, 'task source report compare-and-swap conflict');
+      casUpdate(
+        this.#database,
+        'UPDATE agent_host_task_source_binding_action SET revision=?,payload=?,digest=? WHERE workspace_id=? AND operation_id=? AND revision=? AND digest=?',
+        [next.revision, payload, digest, this.#workspaceId, request.operation_id, actionRow.revision, actionRow.digest],
+        'task source report compare-and-swap conflict',
+      );
 
       return { action: next, state_version: { revision: next.revision, digest } };
     }).immediate();
@@ -14004,21 +13964,19 @@ export class HostStateStore {
         requireState(canonicalJsonDigest(change.before) === change.row.digest, 'repair frozen work preimage differs');
         verifyWorkTransformation(change.before, change.after);
 
-        const result = this.#database
-          .query(
-            "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='work' AND id=? AND revision=? AND digest=?",
-          )
-          .run(
+        casUpdate(
+          this.#database,
+          "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='work' AND id=? AND revision=? AND digest=?",
+          [
             target.revision,
-            canonicalJson(target),
-            canonicalJsonDigest(target),
+            ...payloadAndDigest(target),
             this.#workspaceId,
             change.row.id,
             expected.revision,
             canonicalJsonDigest(expected),
-          );
-
-        requireState(result.changes === 1, 'repair work CAS conflict');
+          ],
+          'repair work CAS conflict',
+        );
       }
 
       for (const change of operation.journal_changes) {
@@ -14034,22 +13992,20 @@ export class HostStateStore {
           'repair frozen journal transformation differs',
         );
 
-        const result = this.#database
-          .query(
-            'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?',
-          )
-          .run(
+        casUpdate(
+          this.#database,
+          mastraSessionLedgerCasSql,
+          [
             restoring && operation.status === 'applied' ? change.row.revision + 2 : change.row.revision + 1,
-            canonicalJson(target),
-            canonicalJsonDigest(target),
+            ...payloadAndDigest(target),
             this.#workspaceId,
             change.row.work_id,
             change.row.attempt,
             operation.status === 'applied' ? change.row.revision + 1 : change.row.revision,
             canonicalJsonDigest(expected),
-          );
-
-        requireState(result.changes === 1, 'repair journal CAS conflict');
+          ],
+          'repair journal CAS conflict',
+        );
       }
 
       const post = {
@@ -14109,13 +14065,12 @@ export class HostStateStore {
 
       const payload = operationPayload(next);
 
-      const saved = this.#database
-        .query(
-          'UPDATE agent_host_work_state_repair SET payload=?,digest=? WHERE workspace_id=? AND operation_id=? AND digest=?',
-        )
-        .run(payload, payloadDigest(payload), this.#workspaceId, input.operationId, stored!.digest);
-
-      requireState(saved.changes === 1, 'repair operation CAS conflict');
+      casUpdate(
+        this.#database,
+        'UPDATE agent_host_work_state_repair SET payload=?,digest=? WHERE workspace_id=? AND operation_id=? AND digest=?',
+        [payload, payloadDigest(payload), this.#workspaceId, input.operationId, stored!.digest],
+        'repair operation CAS conflict',
+      );
 
       return decodeRepairOperationSnapshot(payload);
     }).immediate();
@@ -14366,8 +14321,7 @@ export class HostStateStore {
               )
               .run(
                 entry.next.revision,
-                canonicalJson(entry.next),
-                canonicalJsonDigest(entry.next),
+                ...payloadAndDigest(entry.next),
                 this.#workspaceId,
                 id,
                 priorVersion.revision,
@@ -14377,13 +14331,7 @@ export class HostStateStore {
               .query(
                 "INSERT INTO agent_host_state (revision,payload,digest,workspace_id,kind,id) VALUES(?,?,?,?,'work',?)",
               )
-              .run(
-                entry.next.revision,
-                canonicalJson(entry.next),
-                canonicalJsonDigest(entry.next),
-                this.#workspaceId,
-                id,
-              );
+              .run(entry.next.revision, ...payloadAndDigest(entry.next), this.#workspaceId, id);
 
         requireState(result.changes === 1, 'successor work CAS conflict');
       }
@@ -14424,22 +14372,20 @@ export class HostStateStore {
       lifecycle: { ...before.work!.lifecycle, revision },
     });
 
-    const result = this.#database
-      .query(
-        'UPDATE agent_host_state SET revision=?, payload=?, digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND digest=?',
-      )
-      .run(
+    casUpdate(
+      this.#database,
+      stateSpacedCasSql,
+      [
         work.revision,
-        canonicalJson(work),
-        canonicalJsonDigest(work),
+        ...payloadAndDigest(work),
         this.#workspaceId,
         'work',
         identityKey(workIdentity(work)),
         before.workVersion!.revision,
         before.workVersion!.digest,
-      );
-
-    requireState(result.changes === 1, 'attempt work compare-and-swap conflict');
+      ],
+      'attempt work compare-and-swap conflict',
+    );
     this.#onReconciledWorkWrite(workIdentity(work), before.workVersion, version(work)!);
 
     return this.#read(workIdentity(work));
@@ -14542,22 +14488,20 @@ export class HostStateStore {
 
       validateLifecycleProgress(current.work!, work, undefined, this.#admissionHistory(work).references);
 
-      const result = this.#database
-        .query(
-          'UPDATE agent_host_state SET revision=?, payload=?, digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND digest=?',
-        )
-        .run(
+      casUpdate(
+        this.#database,
+        stateSpacedCasSql,
+        [
           revision,
-          canonicalJson(work),
-          canonicalJsonDigest(work),
+          ...payloadAndDigest(work),
           this.#workspaceId,
           'work',
           identityKey(input.identity),
           current.workVersion!.revision,
           current.workVersion!.digest,
-        );
-
-      requireState(result.changes === 1, 'migration rebind compare-and-swap conflict');
+        ],
+        'migration rebind compare-and-swap conflict',
+      );
       this.#onReconciledWorkWrite(input.identity, current.workVersion, version(work)!);
 
       return this.#read(input.identity);
@@ -14845,22 +14789,20 @@ export class HostStateStore {
 
       const next = this.#checkedWork(reboundWork, pendingReceipt);
 
-      const updated = this.#database
-        .query(
-          'UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND digest=?',
-        )
-        .run(
+      casUpdate(
+        this.#database,
+        stateCasSql,
+        [
           next.revision,
-          canonicalJson(next),
-          canonicalJsonDigest(next),
+          ...payloadAndDigest(next),
           this.#workspaceId,
           'work',
           identityKey(input.identity),
           input.expectedWork.revision,
           input.expectedWork.digest,
-        );
-
-      requireState(updated.changes === 1, 'runtime-code rebind work CAS conflict');
+        ],
+        'runtime-code rebind work CAS conflict',
+      );
 
       const receipt = {
         ...pendingReceipt,
@@ -15234,11 +15176,10 @@ export class HostStateStore {
         ['work', identityKey(input.identity), successorWork, input.expectedWork],
         ['ledger', 'shared', nextLedger, input.expectedLedger],
       ] as const) {
-        const changed = this.#database
-          .query(
-            'UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND digest=?',
-          )
-          .run(
+        casUpdate(
+          this.#database,
+          stateCasSql,
+          [
             value.revision,
             ...stateValues(kind, value),
             this.#workspaceId,
@@ -15246,16 +15187,15 @@ export class HostStateStore {
             id,
             expected.revision,
             expected.digest,
-          );
-
-        requireState(changed.changes === 1, 'initial Source continuation Host CAS conflict');
+          ],
+          'initial Source continuation Host CAS conflict',
+        );
       }
 
-      const journalChanged = this.#database
-        .query(
-          'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?',
-        )
-        .run(
+      casUpdate(
+        this.#database,
+        mastraSessionLedgerCasSql,
+        [
           journalVersion.revision,
           canonicalJson(successorJournal),
           journalVersion.digest,
@@ -15264,9 +15204,9 @@ export class HostStateStore {
           input.attempt,
           input.expectedJournal.revision,
           input.expectedJournal.digest,
-        );
-
-      requireState(journalChanged.changes === 1, 'initial Source continuation Journal CAS conflict');
+        ],
+        'initial Source continuation Journal CAS conflict',
+      );
       this.#onReconciledWorkWrite(input.identity, before.workVersion, workVersion);
       const saved = this.#read(input.identity);
       requireState(
@@ -15847,11 +15787,10 @@ export class HostStateStore {
         ['work', identityKey(input.identity), nextWork, priorWorkVersion],
         ['ledger', 'shared', nextLedger, priorLedgerVersion],
       ] as const) {
-        const changed = this.#database
-          .query(
-            'UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND digest=?',
-          )
-          .run(
+        casUpdate(
+          this.#database,
+          stateCasSql,
+          [
             value.revision,
             ...stateValues(kind, value),
             this.#workspaceId,
@@ -15859,16 +15798,15 @@ export class HostStateStore {
             id,
             expected.revision,
             expected.digest,
-          );
-
-        requireState(changed.changes === 1, `delivered-work ${kind} CAS conflict`);
+          ],
+          `delivered-work ${kind} CAS conflict`,
+        );
       }
 
-      const journalChanged = this.#database
-        .query(
-          'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?',
-        )
-        .run(
+      casUpdate(
+        this.#database,
+        mastraSessionLedgerCasSql,
+        [
           journalVersion.revision,
           canonicalJson(nextJournal),
           journalVersion.digest,
@@ -15877,9 +15815,9 @@ export class HostStateStore {
           input.attempt,
           input.expectedJournal.revision,
           input.expectedJournal.digest,
-        );
-
-      requireState(journalChanged.changes === 1, 'delivered-work Journal CAS conflict');
+        ],
+        'delivered-work Journal CAS conflict',
+      );
       this.#onReconciledWorkWrite(input.identity, current.workVersion, workVersion);
       const saved = this.#read(input.identity);
       requireState(
@@ -16361,11 +16299,10 @@ export class HostStateStore {
         const current = this.#inspectDeliveredWorkContinuationRepairInTransaction(identity, attempt, actionId);
         requireState(sameJson(current, plan.inspection), 'delivered-work continuation repair dependency CAS changed');
 
-        const changed = this.#database
-          .query(
-            'UPDATE agent_host_delivered_work_continuation SET digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=? AND payload=? AND digest=?',
-          )
-          .run(
+        casUpdate(
+          this.#database,
+          'UPDATE agent_host_delivered_work_continuation SET digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=? AND payload=? AND digest=?',
+          [
             plan.inspection.row.after_digest,
             this.#workspaceId,
             identity.work_id,
@@ -16373,9 +16310,9 @@ export class HostStateStore {
             actionId,
             plan.inspection.row.payload,
             plan.inspection.row.before_digest,
-          );
-
-        requireState(changed.changes === 1, 'delivered-work continuation repair row CAS changed');
+          ],
+          'delivered-work continuation repair row CAS changed',
+        );
         const after = this.#read(identity);
 
         if (
@@ -16721,22 +16658,20 @@ export class HostStateStore {
 
       requireState(inserted.changes === 1, 'frontier rebind receipt row already exists');
 
-      const updated = this.#database
-        .query(
-          'UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND digest=?',
-        )
-        .run(
+      casUpdate(
+        this.#database,
+        stateCasSql,
+        [
           successorWork.revision,
-          canonicalJson(successorWork),
-          canonicalJsonDigest(successorWork),
+          ...payloadAndDigest(successorWork),
           this.#workspaceId,
           'work',
           identityKey(request.identity),
           request.expectedWork.revision,
           request.expectedWork.digest,
-        );
-
-      requireState(updated.changes === 1, 'frontier Work CAS conflict');
+        ],
+        'frontier Work CAS conflict',
+      );
       requireState(sameJson(this.#checkedWork(successorWork), successorWork), 'frontier Work history failed after CAS');
 
       return snapshotInitialSourceFrontierCodeRebindReceipt(receipt);
@@ -18156,14 +18091,7 @@ export class HostStateStore {
       );
       this.#database
         .query('INSERT INTO agent_host_corrective_recovery VALUES(?,?,?,?,?,?)')
-        .run(
-          this.#workspaceId,
-          input.identity.work_id,
-          input.attempt,
-          generation,
-          canonicalJson(recovery),
-          canonicalJsonDigest(recovery),
-        );
+        .run(this.#workspaceId, input.identity.work_id, input.attempt, generation, ...payloadAndDigest(recovery));
 
       const journal: MastraSessionLedgerState = {
         schema: 'MastraSessionLedger/v1',
@@ -18178,43 +18106,39 @@ export class HostStateStore {
         completed: [],
       };
 
-      const changed = this.#database
-        .query(
-          'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?',
-        )
-        .run(
+      casUpdate(
+        this.#database,
+        mastraSessionLedgerCasSql,
+        [
           row.revision + 1,
-          canonicalJson(journal),
-          canonicalJsonDigest(journal),
+          ...payloadAndDigest(journal),
           this.#workspaceId,
           input.identity.work_id,
           input.attempt,
           row.revision,
           row.digest,
-        );
-
-      requireState(changed.changes === 1, 'corrective journal CAS conflict');
+        ],
+        'corrective journal CAS conflict',
+      );
 
       for (const [kind, id, target, expected] of [
         ['work', identityKey(input.identity), next, host.workVersion],
         ['ledger', 'shared', nextLedger, host.ledgerVersion],
       ] as const) {
-        const changed = this.#database
-          .query(
-            'UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND digest=?',
-          )
-          .run(
+        casUpdate(
+          this.#database,
+          stateCasSql,
+          [
             target.revision,
-            canonicalJson(target),
-            canonicalJsonDigest(target),
+            ...payloadAndDigest(target),
             this.#workspaceId,
             kind,
             id,
             expected!.revision,
             expected!.digest,
-          );
-
-        requireState(changed.changes === 1, 'corrective Host CAS conflict');
+          ],
+          'corrective Host CAS conflict',
+        );
       }
 
       return snapshot(execution);
@@ -18496,22 +18420,20 @@ export class HostStateStore {
         ['work', identityKey(input.identity), nextWork, host.workVersion],
         ['ledger', 'shared', nextLedger, host.ledgerVersion],
       ] as const) {
-        const changed = this.#database
-          .query(
-            'UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND digest=?',
-          )
-          .run(
+        casUpdate(
+          this.#database,
+          stateCasSql,
+          [
             value.revision,
-            canonicalJson(value),
-            canonicalJsonDigest(value),
+            ...payloadAndDigest(value),
             this.#workspaceId,
             kind,
             id,
             expected!.revision,
             expected!.digest,
-          );
-
-        requireState(changed.changes === 1, 'writer correction reacquisition Host CAS conflict');
+          ],
+          'writer correction reacquisition Host CAS conflict',
+        );
       }
 
       return this.#read(input.identity);
@@ -18988,8 +18910,7 @@ export class HostStateStore {
           request.identity.work_id,
           request.attempt,
           host.workVersion!.revision,
-          canonicalJson(receipt),
-          canonicalJsonDigest(receipt),
+          ...payloadAndDigest(receipt),
         );
 
       requireState(inserted.changes === 1, 'historical corrective successor insertion differs');
@@ -19004,38 +18925,20 @@ export class HostStateStore {
         ['work', identityKey(request.identity), nextWork, host.workVersion!],
         ['ledger', 'shared', nextLedger, host.ledgerVersion!],
       ] as const) {
-        const changed = this.#database
-          .query(
-            'UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND digest=?',
-          )
-          .run(
-            value.revision,
-            canonicalJson(value),
-            canonicalJsonDigest(value),
-            this.#workspaceId,
-            kind,
-            id,
-            expected.revision,
-            expected.digest,
-          );
-
-        requireState(changed.changes === 1, 'historical corrective successor Host CAS conflict');
+        casUpdate(
+          this.#database,
+          stateCasSql,
+          [value.revision, ...payloadAndDigest(value), this.#workspaceId, kind, id, expected.revision, expected.digest],
+          'historical corrective successor Host CAS conflict',
+        );
       }
 
-      const bumped = this.#database
-        .query(
-          'UPDATE agent_host_mastra_session_ledger SET revision=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?',
-        )
-        .run(
-          row!.revision + 1,
-          this.#workspaceId,
-          request.identity.work_id,
-          request.attempt,
-          row!.revision,
-          row!.digest,
-        );
-
-      requireState(bumped.changes === 1, 'historical corrective successor Journal CAS conflict');
+      casUpdate(
+        this.#database,
+        mastraSessionLedgerRevisionCasSql,
+        [row!.revision + 1, this.#workspaceId, request.identity.work_id, request.attempt, row!.revision, row!.digest],
+        'historical corrective successor Journal CAS conflict',
+      );
 
       return Object.freeze({
         status: 'committed' as const,
@@ -21141,11 +21044,10 @@ export class HostStateStore {
         ['work', identityKey(input.identity), nextWork, before.workVersion!],
         ['ledger', 'shared', nextLedger, before.ledgerVersion!],
       ] as const) {
-        const changed = this.#database
-          .query(
-            'UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND digest=?',
-          )
-          .run(
+        casUpdate(
+          this.#database,
+          stateCasSql,
+          [
             value.revision,
             ...stateValues(kind, value),
             this.#workspaceId,
@@ -21153,19 +21055,18 @@ export class HostStateStore {
             id,
             expected.revision,
             expected.digest,
-          );
-
-        requireState(changed.changes === 1, 'lease renewal host CAS conflict');
+          ],
+          'lease renewal host CAS conflict',
+        );
       }
       // Revision advances to reject stale renewal/issue callers; all requests, issue IDs and accepted observations remain byte-identical.
 
-      const bumped = this.#database
-        .query(
-          'UPDATE agent_host_mastra_session_ledger SET revision=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?',
-        )
-        .run(row.revision + 1, this.#workspaceId, input.identity.work_id, input.attempt, row.revision, row.digest);
-
-      requireState(bumped.changes === 1, 'lease renewal journal CAS conflict');
+      casUpdate(
+        this.#database,
+        mastraSessionLedgerRevisionCasSql,
+        [row.revision + 1, this.#workspaceId, input.identity.work_id, input.attempt, row.revision, row.digest],
+        'lease renewal journal CAS conflict',
+      );
       this.#onReconciledWorkWrite(input.identity, before.workVersion, version(nextWork)!);
 
       return this.#read(input.identity);
@@ -21399,11 +21300,10 @@ export class HostStateStore {
         ['work', identityKey(request.identity), nextWork, request.expectedWork],
         ['ledger', 'shared', nextLedger, request.expectedLedger],
       ] as const) {
-        const changed = this.#database
-          .query(
-            'UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND digest=?',
-          )
-          .run(
+        casUpdate(
+          this.#database,
+          stateCasSql,
+          [
             value.revision,
             ...stateValues(kind, value),
             this.#workspaceId,
@@ -21411,16 +21311,15 @@ export class HostStateStore {
             id,
             expected.revision,
             expected.digest,
-          );
-
-        requireState(changed.changes === 1, 'failed prewriter transition Host CAS conflict');
+          ],
+          'failed prewriter transition Host CAS conflict',
+        );
       }
 
-      const changedJournal = this.#database
-        .query(
-          'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?',
-        )
-        .run(
+      casUpdate(
+        this.#database,
+        mastraSessionLedgerCasSql,
+        [
           receipt.journal_version.revision,
           canonicalJson(nextJournal),
           receipt.journal_version.digest,
@@ -21429,9 +21328,9 @@ export class HostStateStore {
           request.attempt,
           row.revision,
           row.digest,
-        );
-
-      requireState(changedJournal.changes === 1, 'failed prewriter transition Journal CAS conflict');
+        ],
+        'failed prewriter transition Journal CAS conflict',
+      );
       this.#onReconciledWorkWrite(request.identity, before.workVersion, receipt.work_version);
 
       return this.#read(request.identity);
@@ -21583,11 +21482,10 @@ export class HostStateStore {
         ['work', identityKey(input.identity), nextWork, input.expectedWork],
         ['ledger', 'shared', nextLedger, input.expectedLedger],
       ] as const) {
-        const changed = this.#database
-          .query(
-            'UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND digest=?',
-          )
-          .run(
+        casUpdate(
+          this.#database,
+          stateCasSql,
+          [
             value.revision,
             ...stateValues(kind, value),
             this.#workspaceId,
@@ -21595,18 +21493,17 @@ export class HostStateStore {
             id,
             expected.revision,
             expected.digest,
-          );
-
-        requireState(changed.changes === 1, 'failed prewriter recovery Host CAS conflict');
+          ],
+          'failed prewriter recovery Host CAS conflict',
+        );
       }
 
-      const bumped = this.#database
-        .query(
-          'UPDATE agent_host_mastra_session_ledger SET revision=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?',
-        )
-        .run(row.revision + 1, this.#workspaceId, input.identity.work_id, input.attempt, row.revision, row.digest);
-
-      requireState(bumped.changes === 1, 'failed prewriter recovery Journal CAS conflict');
+      casUpdate(
+        this.#database,
+        mastraSessionLedgerRevisionCasSql,
+        [row.revision + 1, this.#workspaceId, input.identity.work_id, input.attempt, row.revision, row.digest],
+        'failed prewriter recovery Journal CAS conflict',
+      );
       this.#onReconciledWorkWrite(input.identity, before.workVersion, version(nextWork)!);
 
       return Object.freeze({
@@ -22194,11 +22091,10 @@ export class HostStateStore {
         ['work', identityKey(input.identity), nextWork, before.workVersion!],
         ['ledger', 'shared', nextLedger, before.ledgerVersion!],
       ] as const) {
-        const changed = this.#database
-          .query(
-            'UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND digest=?',
-          )
-          .run(
+        casUpdate(
+          this.#database,
+          stateCasSql,
+          [
             value.revision,
             ...stateValues(kind, value),
             this.#workspaceId,
@@ -22206,19 +22102,18 @@ export class HostStateStore {
             id,
             expected.revision,
             expected.digest,
-          );
-
-        requireState(changed.changes === 1, 'expired lease recovery host CAS conflict');
+          ],
+          'expired lease recovery host CAS conflict',
+        );
       }
       // Revision advances to reject stale renewal/issue callers; all requests, issue IDs and accepted observations remain byte-identical.
 
-      const bumped = this.#database
-        .query(
-          'UPDATE agent_host_mastra_session_ledger SET revision=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?',
-        )
-        .run(row.revision + 1, this.#workspaceId, input.identity.work_id, input.attempt, row.revision, row.digest);
-
-      requireState(bumped.changes === 1, 'expired lease recovery journal CAS conflict');
+      casUpdate(
+        this.#database,
+        mastraSessionLedgerRevisionCasSql,
+        [row.revision + 1, this.#workspaceId, input.identity.work_id, input.attempt, row.revision, row.digest],
+        'expired lease recovery journal CAS conflict',
+      );
 
       if (bindingHistory) this.#writeRuntimeBindingHistoryReceipt(bindingHistory);
       this.#onReconciledWorkWrite(input.identity, before.workVersion, version(nextWork)!);
@@ -23952,14 +23847,7 @@ export class HostStateStore {
 
       this.#database
         .query('INSERT INTO agent_host_historical_terminal_synthesis_capture VALUES(?,?,?,?,?,?)')
-        .run(
-          this.#workspaceId,
-          input.identity.work_id,
-          input.attempt,
-          input.actionId,
-          canonicalJson(receipt),
-          canonicalJsonDigest(receipt),
-        );
+        .run(this.#workspaceId, input.identity.work_id, input.attempt, input.actionId, ...payloadAndDigest(receipt));
 
       return { snapshot: after, request_digest: requestDigest, receipt: snapshot(receipt) };
     }).immediate();
@@ -24443,11 +24331,10 @@ export class HostStateStore {
         ['work', identityKey(input.identity), delivered, before.workVersion!],
         ['ledger', 'shared', deliveryLedger, before.ledgerVersion!],
       ] as const) {
-        const changed = this.#database
-          .query(
-            'UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind=? AND id=? AND revision=? AND digest=?',
-          )
-          .run(
+        casUpdate(
+          this.#database,
+          stateCasSql,
+          [
             value.revision,
             ...stateValues(kind, value),
             this.#workspaceId,
@@ -24455,9 +24342,9 @@ export class HostStateStore {
             id,
             expected.revision,
             expected.digest,
-          );
-
-        requireState(changed.changes === 1, 'atomic assurance delivery CAS conflict');
+          ],
+          'atomic assurance delivery CAS conflict',
+        );
       }
 
       this.#onReconciledWorkWrite(input.identity, before.workVersion, version(delivered)!);
@@ -24732,22 +24619,20 @@ export class HostStateStore {
       if (terminalJournal && canonicalJsonDigest(terminalJournal.next) !== expectedSessionJournal?.version.digest) {
         if (!expectedSessionJournal) throw new HostStateError('terminal writer journal CAS is required');
 
-        const changed = this.#database
-          .query(
-            'UPDATE agent_host_mastra_session_ledger SET revision=?,payload=?,digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND revision=? AND digest=?',
-          )
-          .run(
+        casUpdate(
+          this.#database,
+          mastraSessionLedgerCasSql,
+          [
             expectedSessionJournal.version.revision + 1,
-            canonicalJson(terminalJournal.next),
-            canonicalJsonDigest(terminalJournal.next),
+            ...payloadAndDigest(terminalJournal.next),
             this.#workspaceId,
             work.binding.lifecycle_work_id,
             expectedSessionJournal.attempt,
             expectedSessionJournal.version.revision,
             expectedSessionJournal.version.digest,
-          );
-
-        requireState(changed.changes === 1, 'terminal writer journal compare-and-swap conflict');
+          ],
+          'terminal writer journal compare-and-swap conflict',
+        );
       }
 
       return this.#read(workIdentity(work));

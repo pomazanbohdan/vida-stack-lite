@@ -62,7 +62,7 @@ A3b ведеться окремо до Checkpoint A. Перевірки на в�
 
 | Незалежний напрям після B2 | Залежності й результат |
 | --- | --- |
-| CLI та Host | CLI recovery входить у [примітиви перевірок](#контракти--єдині-примітиви-перевірок). Після стабілізації перевірок звіту → [Host і Journal](#host--відокремити-звірку-результату-з-journal) → CAS і digest. Зміни спільних CLI-файлів послідовні |
+| CLI та Host | CLI recovery входить у [примітиви перевірок](#контракти--єдині-примітиви-перевірок). Зміни спільних CLI-файлів послідовні |
 | Runtime 3–5 | Окремо кваліфікувати clean-init, config/context і CLI parity. Вилучення V1 чекає рішення власника. [Читання конфігурації](#конфігурація--відокремити-читання-ресурсів-від-складання-моделі) та шлях SKILL.md належать Task 4. Розрив plan/resume чекає контракту config |
 | Якість і борг | Відбір тестів → зв’язок сценарію з функцією → незалежна звірка результату. Для [типів](#pre-commit--типи-аргументів-результатів-і-записів) брати одне джерело даних та його споживачів. Windows і [аудит Host](research/testing/refactoring-baseline.md) можуть готувати окремі докази |
 | [Execution Catalog](plans/execution-catalog-and-teams.md) | Після рішення про старт і Task 0 → кваліфікація та поставка 1 → 2 → 3 → 4. Для 5 потрібні контракт ролей і чинна lease. Контракти 5 відкривають 6. Після 6 окремо готувати докази 7 і 8, для 8 потрібна також 2 |
@@ -385,7 +385,7 @@ Windows v0.1.29 не повернув діагностику дубльован�
 5. Mutation запускати для окремо дозволеного contour і commit. Звірити числові результати й решту GAP.
 6. **Збірка SDK у чистому дереві · M · B9.** У Windows залежності можуть опинитися в корені workspace. [Формування SDK](../tooling/build-package.ts) прив’язує `node_modules` пакета до тимчасового знімка і запускає `typescript/bin/tsc` з нього. Перевірено обидва варіанти на одному патчі. Залежності в корені workspace залишили знімок без TSC. Залежності в пакеті дали успішну збірку, побайтовий збіг обох lock-файлів і 18/18 тестів контролера й очищення. Звірити розташування за [Windows CI](../../../.github/workflows/agent-native-delivery.yml), виявляти відсутній компілятор до випуску декларацій та називати відсутню передумову. Не підбирати інший TSC через PATH. Підтвердити збірку за власним lock пакета, рівність `dist/portable/bun.lock` і `bun.lock`, `sdk-formation-capture.test.ts` та `development-controller.test.ts` на свіжих виходах.
 7. **Pre-commit у Windows.** Залежності workspace можуть посилатися за межі [знімка індексу](../tooling/staged-git-snapshot.ts). Так відтворено `ENOENT` для `@babel/parser`. Пакетне встановлення за [TESTING](../TESTING.md) із `packages/agent/bun.lock` дозволило дійти до Oxlint. У `c74d17ea` [хук](../tooling/knip-precommit.ts) пояснює, який пакет і версія потрібні. У межах B9 перевірити, що підготовка залежностей для збірки й pre-commit однакова. На чистому індексі зберегти вихід кожного етапу та підтвердити незмінність індексу в `knip-precommit.test.ts`.
-8. **Цикли імпортів.** Спочатку підтвердити цикл на чинному графі імпортів значень. Звірити його із задачами [Host](#host--відокремити-звірку-результату-з-journal) та [конфігурації](#конфігурація--відокремити-читання-ресурсів-від-складання-моделі). Додатково звірити ребра [передачі сесії](../src/orchestration/persistent-session-handoff.ts) і підготовки запису. Для кожного виправлення перевірити статичні імпорти значень, завантаження з обох точок входу в чистому процесі й відповідні сценарії відновлення.
+8. **Цикли імпортів.** Спочатку підтвердити цикл на чинному графі імпортів значень. Звірити його із задачами [конфігурації](#конфігурація--відокремити-читання-ресурсів-від-складання-моделі). Додатково звірити ребра [передачі сесії](../src/orchestration/persistent-session-handoff.ts) і підготовки запису. Для кожного виправлення перевірити статичні імпорти значень, завантаження з обох точок входу в чистому процесі й відповідні сценарії відновлення.
 
 **Архітектурний борг.** [Baseline](../lint-hash-baseline.json) містить відомі порушення. Зелений хук означає проходження гейта для конкретного знімка. Для вибору задачі перевірити залишок за правилом і файлом. Директиви в коді обліковувати окремо. [Стратегія v4 і v5](../../../docs/reports/Прискорення%20чистки%20архітектурного%20боргу.md).
 
@@ -452,13 +452,6 @@ Windows v0.1.29 не повернув діагностику дубльован�
 1. Зафіксувати незалежний очікуваний `MaintenanceFenceBinding/v1` для відомого плану. Спільним зробити лише відображення перевірених полів плану в binding. Вхідні перевірки, доказ `released` і порівняння з фактичним Host лишити окремими. Залежність має йти з CLI в пакет.
 2. `runtime-config-rebind.test.ts` і `bun/historical-corrective-rebind.test.ts` мають читати старий запис побайтово та блокувати окремі підміни project IDs, operation, selector, state, попередньої квитанції, target і bundle. Очікуваний результат тесту не будувати новим спільним кодом. Виконано 2026-12-22 у `836a4de94`: `tests/helpers/rebind-plan-substitutions.ts` перебирає сім однопольових підмін плану; `runtime-config-rebind.test.ts` звіряє binding із незалежно побудованим `MaintenanceFenceBinding/v1` і відхиляє кожну підміну на побайтово прочитаному записі; `bun/historical-corrective-rebind.test.ts` відхиляє кожну підміну через verifier. Targeted: RCR 5 pass / 82 expects (46.71 s), HCR повний 11 pass / 284 expects (115.07 s).
 
-#### Host — відокремити звірку результату з Journal
-
-**P1 · M · після стабілізації перевірок звіту.** [Host](../src/host-state.ts) імпортує `completed-source-report-recovery`, а той повертається до Host за `completedSourceJournalObservationMatches`. Ця пара входить у взаємозалежну групу Host в обох зрізах; на `a2b8c145` група має 19 модулів. `completedSourceJournalObservationMatches` за значенням імпортують сім модулів — `completed-source-report-recovery`, `final-assurance`, `admitted-development-packet`, `admitted-implementation-result`, `local-work-admission`, `suspend-local-work`, `terminal-assurance-evidence`, — а `run.ts` завантажує його динамічно. Перевести всіх споживачів без реекспорту з Host.
-
-1. Відділити чисту звірку від сховища. Простежити `sessionJournalRetainedObservation`, `workIdentity` та обробку `expiredLeaseCompletedReportReason`. Перевести recovery і [final assurance](../src/orchestration/final-assurance.ts) на модуль без завантаження Host. Залишити транзакцію та перевірку актуальності в Host.
-2. Довести відсутність обох зворотних імпортів значень. У `bun/host-state.test.ts` і `final-assurance.test.ts` перевірити звичайний і прострочений звіти, чужий issue, іншу спробу, lease, stage, request digest і підмінений результат. Відмова не створює новий запис, точний повтор повертає попередній результат.
-
 #### Конфігурація — відокремити читання ресурсів від складання моделі
 
 **P2 · L · у межах Runtime Task 4.** [runtime-config](../src/config/runtime-config.ts), [project-configuration](../src/config/project-configuration.ts), [project-configuration-rebind](../src/config/project-configuration-rebind.ts) та [initialization-record](../src/config/initialization-record.ts) утворюють групу з чотирьох взаємозалежних модулів. За what-if аудиту 2026-12-13 групу розбиває розрив двох ребер: `initialization-record` → `runtime-config` і `project-configuration` → `runtime-config`; `project-configuration-rebind` імпортує `runtime-config` лише як тип. [Правила ініціалізації](system-specification.md#initialized-project-layout-and-upgrades)
@@ -515,13 +508,6 @@ Windows v0.1.29 не повернув діагностику дубльован�
 
 1. Створювати кожен каталог один раз і записувати файли паралельно обмеженими пакетами. Корінь Git визначати один раз і передавати далі.
 2. Read-only етапи запускати паралельно з детермінованим порядком звіту; перша відмова зупиняє решту й прибирає знімок. Байти й режими знімка та перевірка staged-байтів не змінюються, час зменшується щонайменше на 30%.
-
-#### Host — CAS-ядро і канонічний JSON з digest
-
-**P2 · M · після задачі Host ↔ Journal.** У [Host](../src/host-state.ts) 27 однакових за формою `UPDATE … WHERE revision=? AND digest=?` із перевіркою `changes === 1`; відрізняються таблиця, ключові колонки й повідомлення. Сім блоків конструктора однаково перевіряють верифікатори. Близько 35 пар `canonicalJson(x)` і `canonicalJsonDigest(x)` серіалізують те саме значення двічі.
-
-1. Додати приватні `casUpdate` і `trustedVerifier` у `host-state.ts` та `canonicalJsonWithDigest` у [canonical-json-core](../src/contracts/canonical-json-core.ts). Транзакція й повторна звірка лишаються в Host.
-2. Перед перенесенням закріпити SQL і тексти помилок кожного сайту тестом. `bun/host-state.test.ts` підтверджує ті самі байти, digest, відмови й кількість SQL. Очікуване скорочення — близько 300 рядків.
 
 #### CLI — спільний розбір аргументів і точка входу
 

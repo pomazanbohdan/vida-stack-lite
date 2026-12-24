@@ -1,11 +1,8 @@
 import { type AgentRuntimeConfig, runtimeConfigDigest } from '../config/runtime-config.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
-import {
-  completedSourceJournalObservationMatches,
-  type HostStateSnapshot,
-  type HostStateStore,
-} from '../host-state.js';
+import type { HostStateSnapshot, HostStateStore } from '../host-state.js';
+import { completedSourceJournalObservationMatches } from './completed-source-journal.js';
 import { buildImplementationResult, type DevelopmentTaskPacket, type ImplementationResult } from './mastra-boundary.js';
 import type { MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';
 import { snapshotAdmittedTaskSources, snapshotDeclaredSources } from './scoped-source-snapshot.js';

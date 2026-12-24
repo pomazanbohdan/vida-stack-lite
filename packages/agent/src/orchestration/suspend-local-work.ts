@@ -7,7 +7,7 @@ import type {
   WorkIdentity,
   WorkState,
 } from '../host-state.js';
-import { completedSourceJournalObservationMatches } from '../host-state.js';
+import { completedSourceJournalObservationMatches } from './completed-source-journal.js';
 import type { DocumentationVerificationContext } from '../lifecycle/lifecycle-state.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import type { MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';

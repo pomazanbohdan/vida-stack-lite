@@ -6745,7 +6745,10 @@ export async function run(args: string[] = process.argv.slice(2)) {
 
     const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
     const { inspectLocalSession } = await import('../src/orchestration/inspect-local-session.ts');
-    const { completedSourceJournalObservationMatches } = await import('../src/host-state.ts');
+
+    const { completedSourceJournalObservationMatches } =
+      await import('../src/orchestration/completed-source-journal.ts');
+
     const { isAcceptedCompletedSourceWave } = await import('../src/orchestration/completed-source-report-recovery.ts');
     const project = loadProjectSetContext(values.project_root, config, values.repository, values.projects);
 
@@ -7073,7 +7076,9 @@ export async function run(args: string[] = process.argv.slice(2)) {
   }
 
   if (values.renew_lease) {
-    const { completedSourceJournalObservationMatches } = await import('../src/host-state.ts');
+    const { completedSourceJournalObservationMatches } =
+      await import('../src/orchestration/completed-source-journal.ts');
+
     const { readLocalSourceWriteAuthorization } = await import('../src/orchestration/local-source-authorization.ts');
     const { loadProjectSetContext } = await import('../src/config/project-context.ts');
     const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');

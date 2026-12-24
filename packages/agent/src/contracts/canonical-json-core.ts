@@ -130,6 +130,12 @@ export function canonicalJsonImageWithNodeLimit(value: unknown, depth: number, m
   return { image, json };
 }
 
+export function canonicalJsonWithDigest(value: Parameters<typeof canonicalJson>[0]) {
+  const json = canonicalJson(value);
+
+  return { json, digest: createHash('sha256').update(json).digest('hex') };
+}
+
 export function canonicalJsonDigest(value: unknown): string {
   return createHash('sha256').update(canonicalJson(value)).digest('hex');
 }

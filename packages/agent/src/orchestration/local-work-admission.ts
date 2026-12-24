@@ -19,13 +19,8 @@ import {
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { loadProjectSetContext, projectMayScopeRepositoryPath } from '../config/project-context.js';
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
-import {
-  HostStateStore,
-  completedSourceJournalObservationMatches,
-  type HostStateSnapshot,
-  type WorkIdentity,
-  type StateVersion,
-} from '../host-state.js';
+import { HostStateStore, type HostStateSnapshot, type WorkIdentity, type StateVersion } from '../host-state.js';
+import { completedSourceJournalObservationMatches } from './completed-source-journal.js';
 import {
   snapshotDeclaredSources,
   snapshotRuntimePackageSources,
