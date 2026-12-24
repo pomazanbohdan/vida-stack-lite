@@ -572,7 +572,7 @@
     "@stryker-mutator/api": "10.2.0",
     "@stryker-mutator/core": "10.2.0",
     "@types/bun": "1.5.0",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "fast-check": "4.11.1",
     "fast-xml-parser": "5.12.2",
     "istanbul-lib-coverage": "3.2.2",
