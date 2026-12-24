@@ -263,18 +263,8 @@ void test('current CRAP report returns measured maxima and rejects malformed, in
   );
 });
 
-// This fixture replaces the coverage collector only to test pre-push orchestration.
-// It builds rows from the real shared function inventory and emits current report
-// schemas with a shared run ID; it is not coverage, CRAP, or qualification evidence.
-type PipelineOutcome =
-  | 'pass'
-  | 'collection-failure'
-  | 'crap-failure'
-  | 'crap-schema'
-  | 'coverage-schema'
-  | 'run-mismatch'
-  | 'input-drift';
-function pipelineFixture(t: TestContext, outcome: PipelineOutcome = 'pass'): string {
+// Pre-push orchestration fixture: every case below ends before the release profile runs.
+function pipelineFixture(t: TestContext): string {
   const root = fixture(t);
   const pkg = path.join(root, 'packages/agent');
   mkdirSync(path.join(root, '.githooks'), { recursive: true });
@@ -286,6 +276,8 @@ function pipelineFixture(t: TestContext, outcome: PipelineOutcome = 'pass'): str
     'tooling/function-inventory.ts',
     'tooling/environment-path.ts',
     'tooling/babel-syntax.ts',
+    'src/contracts/forward-controller-values.ts',
+    'src/contracts/predicate-primitives.ts',
   ]) {
     const target = path.join(pkg, file);
     mkdirSync(path.dirname(target), { recursive: true });
@@ -301,12 +293,6 @@ function pipelineFixture(t: TestContext, outcome: PipelineOutcome = 'pass'): str
   );
   const manifestValue: unknown = JSON.parse(readFileSync(path.join(pkg, 'package.json'), 'utf8'));
   if (!isRecord(manifestValue)) throw new Error('Fixture package manifest must be an object.');
-  const scriptsValue = manifestValue.scripts;
-  if (!isRecord(scriptsValue)) throw new Error('Fixture package scripts must be an object.');
-  manifestValue.scripts = {
-    ...scriptsValue,
-    'test:coverage:pinned': 'bun tooling/fixture-coverage.mjs',
-  };
   const devDependencies = manifestValue.devDependencies;
   if (!isRecord(devDependencies)) throw new Error('Fixture development dependencies must be an object.');
   manifestValue.devDependencies = {
@@ -316,65 +302,6 @@ function pipelineFixture(t: TestContext, outcome: PipelineOutcome = 'pass'): str
   };
   writeFileSync(path.join(pkg, 'package.json'), JSON.stringify(manifestValue));
   writeFileSync(path.join(pkg, '.bun-version'), `${readPin()}\n`);
-  writeFileSync(
-    path.join(pkg, 'tooling/maintained-source-inventory.ts'),
-    "export function maintainedSourceInventory() { return { mutationSources: ['src/initial.ts'] }; }\n",
-  );
-  writeFileSync(path.join(pkg, 'src/initial.ts'), 'export function measured() { return 1; }\n');
-  writeFileSync(
-    path.join(pkg, 'tooling/fixture-coverage.mjs'),
-    `
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { functionInventory } from './function-inventory.ts';
-const outcome = ${JSON.stringify(outcome)};
-mkdirSync('.tmp', { recursive: true });
-appendFileSync('.tmp/calls', 'test:coverage:pinned\\n');
-if (outcome === 'collection-failure') process.exit(1);
-const runId = 'synthetic-run-0001';
-const selectorReceipt = { tests: ['tests/fixture.test.ts'], test_selection: { mode: 'full-current-test-set' }, test_inputs: [], test_fingerprint: 'fixture-only' };
-const source = readFileSync('src/initial.ts', 'utf8');
-const functions = functionInventory(source, 'src/initial.ts').map((row) => ({
-  identity: row.identity,
-  file: row.file,
-  start_offset: row.start,
-  end_offset: row.end,
-  complexity: row.complexity,
-  coverage: 1,
-  crap: row.complexity,
-  maximum_complexity: 10,
-  maximum_crap: 10,
-}));
-const report = {
-  schema: outcome === 'crap-schema' ? 'CandidateCrapReport/v1' : 'VidaCrapBudgetReport/v1',
-  status: outcome === 'crap-failure' ? 'fail' : 'pass',
-  baseline_ref: 'fixture-only',
-  budget_plan_sha256: '0'.repeat(64),
-  source_fingerprint: 'fixture-only',
-  coverage_run_id: runId,
-  baseline_coverage_report_ref: 'fixture-only',
-  baseline_coverage_report_sha256: '0'.repeat(64),
-  selector_receipt: selectorReceipt,
-  formula: 'CC^2 * (1 - function_coverage)^3 + CC',
-  existing_policy: 'fixture-only',
-  new_function_policy: 'fixture-only',
-  new_sources: [],
-  removed_sources: [],
-  functions,
-};
-const coverage = {
-  schema: outcome === 'coverage-schema' ? 'CandidateCoverageReport/v1' : 'VidaBunCoverageReport/v1',
-  run_id: outcome === 'run-mismatch' ? 'different-run' : runId,
-  manifest_path: 'fixture-only', manifest_sha256: '0'.repeat(64), sources: [], tests: ['tests/fixture.test.ts'],
-  test_selection: selectorReceipt.test_selection, module_inputs: [], execution_scope: {}, active_argv: [],
-  test_inputs: selectorReceipt.test_inputs, tool_inputs: [], source_maps: {}, source_fingerprint: 'fixture-only', test_fingerprint: selectorReceipt.test_fingerprint,
-  tool_fingerprint: 'fixture-only', runtime_executable_sha256: '0'.repeat(64), shards: [], processes: [], coverage: {},
-};
-mkdirSync('coverage/bun-unified', { recursive: true });
-writeFileSync('coverage/bun-unified/crap-budget-report.json', JSON.stringify(report));
-writeFileSync('coverage/bun-unified/coverage-final.json', JSON.stringify(coverage));
-if (outcome === 'input-drift') writeFileSync('src/initial.ts', 'export const drift = 1;\\n');
-`,
-  );
   git(root, 'add', '.');
   git(
     root,
@@ -384,7 +311,7 @@ if (outcome === 'input-drift') writeFileSync('src/initial.ts', 'export const dri
     'user.name=Fixture',
     'commit',
     '-qm',
-    'coverage hook fixture',
+    'pre-push hook fixture',
   );
   return root;
 }
@@ -396,58 +323,26 @@ function runPrePush(
   return execute(root, shell, ['.githooks/pre-push', 'origin', 'unused'], options);
 }
 
-void test('isolated pre-push accepts one synthetic current report pair from the collector command', (t: TestContext) => {
-  const root = pipelineFixture(t);
-  const head = git(root, 'rev-parse', 'HEAD').trim();
-  const result = runPrePush(root, { input: `local ${head} remote ${'0'.repeat(40)}\n` });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(readFileSync(path.join(root, 'packages/agent/.tmp/calls'), 'utf8'), 'test:coverage:pinned\n');
-});
-
-const pipelineFailures: readonly PipelineOutcome[] = [
-  'collection-failure',
-  'crap-failure',
-  'crap-schema',
-  'coverage-schema',
-  'run-mismatch',
-  'input-drift',
-];
-for (const outcome of pipelineFailures)
-  void test(`isolated pre-push rejects ${outcome} without accepting stale CRAP output`, (t: TestContext) => {
-    const root = pipelineFixture(t, outcome);
-    const crap = path.join(root, 'packages/agent/coverage/bun-unified/crap-budget-report.json');
-    mkdirSync(path.dirname(crap), { recursive: true });
-    writeFileSync(crap, JSON.stringify(currentCrapReport()));
-    const head = git(root, 'rev-parse', 'HEAD').trim();
-    const result = runPrePush(root, { input: `local ${head} remote ${'0'.repeat(40)}\n` });
-    assert.notEqual(result.status, 0);
-    if (outcome === 'collection-failure') assert.equal(existsSync(crap), false);
-    if (outcome !== 'input-drift')
-      assert.equal(readFileSync(path.join(root, 'packages/agent/.tmp/calls'), 'utf8'), 'test:coverage:pinned\n');
-  });
-
-void test('isolated pre-push returns before collection for deletions and denies alternate local objects', (t: TestContext) => {
+void test('isolated pre-push returns early for deletions and denies alternate local objects', (t: TestContext) => {
   const root = pipelineFixture(t);
   const head = git(root, 'rev-parse', 'HEAD').trim();
   const zero = '0'.repeat(40);
   const deletion = runPrePush(root, { input: `gone ${zero} remote ${head}\n` });
   assert.equal(deletion.status, 0, deletion.stderr);
-  assert.equal(existsSync(path.join(root, 'packages/agent/.tmp/calls')), false);
   const alternate = runPrePush(root, { input: `local ${'a'.repeat(40)} remote ${zero}\n` });
   assert.notEqual(alternate.status, 0);
   assert.match(alternate.stderr, /current HEAD/);
-  assert.equal(existsSync(path.join(root, 'packages/agent/.tmp/calls')), false);
 });
 
-void test('isolated pre-push preserves an existing collection lock without invoking the collector', (t: TestContext) => {
+void test('isolated pre-push preserves an existing collection lock and runs no profile', (t: TestContext) => {
   const root = pipelineFixture(t);
   const lock = path.join(root, '.git/vida-quality-run.lock');
   mkdirSync(lock);
   const head = git(root, 'rev-parse', 'HEAD').trim();
   const result = runPrePush(root, { input: `local ${head} remote ${'0'.repeat(40)}\n` });
   assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /EEXIST/);
   assert.ok(existsSync(lock));
-  assert.equal(existsSync(path.join(root, 'packages/agent/.tmp/calls')), false);
 });
 
 void test('isolated pre-push does not resolve or download Bun when the hook runtime is absent', (t: TestContext) => {
@@ -465,6 +360,5 @@ void test('isolated pre-push does not resolve or download Bun when the hook runt
   const head = git(root, 'rev-parse', 'HEAD').trim();
   const result = runPrePush(root, { input: `local ${head} remote ${'0'.repeat(40)}\n`, env: environment });
   assert.notEqual(result.status, 0);
-  assert.equal(existsSync(path.join(root, 'packages/agent/.tmp/calls')), false);
   assert.match(result.stderr, /bun.*(?:not found|not recognized)|command not found/iu);
 });
