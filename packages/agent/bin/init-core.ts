@@ -52,64 +52,6 @@ type TemplateEvidence = Omit<RenderedTemplate, 'content'>;
 type CleanInitializationPreservedFile =
   import('./consumer-clean-initialization-v2.ts').ConsumerCleanInitializationOperationV2['preserved'][number];
 
-type CleanInitializationWitnessEnvelope =
-  | {
-      readonly schema: 'ConsumerCleanInitializationOperation/v1';
-      readonly version: 1;
-      readonly phase: 'initializing';
-      readonly root: string;
-      readonly workspace_id: string;
-    }
-  | {
-      readonly schema: 'ConsumerCleanInitializationOperation/v2';
-      readonly version: 2;
-      readonly root: string;
-      readonly workspace_id: string;
-      readonly request: {
-        readonly projectRoot?: unknown;
-        readonly repository?: unknown;
-        readonly projectMappings?: unknown;
-        readonly executorModel?: unknown;
-      };
-      readonly preserved: readonly unknown[];
-    };
-
-const cleanInitializationWitnessEnvelopeValidator = isBunRuntime
-  ? new (requireRuntimeModule(Ajv2020))({
-      strict: true,
-      allErrors: false,
-      ownProperties: true,
-    }).compile<CleanInitializationWitnessEnvelope>({
-      oneOf: [
-        {
-          type: 'object',
-          properties: {
-            schema: { type: 'string', const: 'ConsumerCleanInitializationOperation/v1' },
-            version: { type: 'integer', const: 1 },
-            phase: { type: 'string', const: 'initializing' },
-            root: { type: 'string' },
-            workspace_id: { type: 'string' },
-          },
-          required: ['schema', 'version', 'phase', 'root', 'workspace_id'],
-          additionalProperties: true,
-        },
-        {
-          type: 'object',
-          properties: {
-            schema: { type: 'string', const: 'ConsumerCleanInitializationOperation/v2' },
-            version: { type: 'integer', const: 2 },
-            root: { type: 'string' },
-            workspace_id: { type: 'string' },
-            request: { type: 'object', additionalProperties: true },
-            preserved: { type: 'array' },
-          },
-          required: ['schema', 'version', 'root', 'workspace_id', 'request', 'preserved'],
-          additionalProperties: true,
-        },
-      ],
-    })
-  : null;
-
 type InitializationObservation = SafeRepositoryObservation & Pick<SafeRepositoryAccess, 'assertDirectory'>;
 
 type InitializationRequest = {
@@ -1831,37 +1773,18 @@ function assertCleanWitness(
     if (!readPending(current).equals(bytes)) throw new Error('Clean initialization pending witness differs');
   };
 
-  const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-
   if (hash(bytes) !== expectedHash) throw new Error('Clean initialization pending witness differs');
-  const validate = requireRuntimeModule(cleanInitializationWitnessEnvelopeValidator);
-
-  if (!validate(value)) throw new Error('Clean initialization pending witness differs');
-  const record = value;
+  const operation = requireRuntimeModule(cleanInitializationCodec).decodeCleanInitializationOperationV2(bytes);
   const workspace = requireRuntimeModule(workspaceIdentity).deriveWorkspaceId(request.repository, request.projectRoot);
 
   if (
-    record.schema === 'ConsumerCleanInitializationOperation/v1' &&
-    record.version === 1 &&
-    record.phase === 'initializing' &&
-    record.root === request.projectRoot &&
-    record.workspace_id === workspace &&
-    request.productModel === undefined &&
-    request.executorModel === undefined &&
-    (!expectedPrepared || (expectedPrepared.preserved ?? []).length === 0)
-  )
-    return { archivedConfig: null, preserved: [], assertUnchanged: assertPendingUnchanged };
-
-  if (
-    record.schema === 'ConsumerCleanInitializationOperation/v2' &&
-    record.root === request.projectRoot &&
-    record.workspace_id === workspace &&
-    record.request.projectRoot === request.projectRoot &&
-    record.request.repository === request.repository &&
-    JSON.stringify(record.request.projectMappings) === JSON.stringify(request.projectMappings) &&
-    record.request.executorModel === request.executorModel
+    operation.root === request.projectRoot &&
+    operation.workspace_id === workspace &&
+    operation.request.projectRoot === request.projectRoot &&
+    operation.request.repository === request.repository &&
+    JSON.stringify(operation.request.projectMappings) === JSON.stringify(request.projectMappings) &&
+    operation.request.executorModel === request.executorModel
   ) {
-    const operation = requireRuntimeModule(cleanInitializationCodec).validateCleanInitializationOperationV2(record);
     const preserved = operation.preserved;
     const original = operation.inventory.find((entry) => entry.path === 'agent-runtime.config.v1.yaml');
     const move = operation.moves.find((entry) => entry.source === 'agent-runtime.config.v1.yaml');

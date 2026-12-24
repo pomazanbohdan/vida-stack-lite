@@ -38,9 +38,6 @@
     "bin/consumer-clean-initialization-v2.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 4
     },
-    "bin/consumer-clean-initialization.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 3
-    },
     "bin/consumer-configuration-validation.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },

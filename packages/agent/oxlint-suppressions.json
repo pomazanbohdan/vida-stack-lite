@@ -51,11 +51,6 @@
       "count": 4
     }
   },
-  "bin/consumer-clean-initialization.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 3
-    }
-  },
   "bin/consumer-configuration-validation.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1

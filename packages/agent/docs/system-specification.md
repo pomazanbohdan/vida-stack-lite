@@ -77,13 +77,16 @@ remain UNKNOWN; closed failures retain their status. The
 [delivery record](next-actions.md#current-delivery-state) binds the installed
 Windows archive-recovery proof. Full qualification and attributable user
 Runtime acceptance remain open.
-The V1 [clean journal schema](../schemas/consumer-clean-initialization-operation.v1.schema.json)
-and [data validator](../bin/consumer-clean-initialization.ts) validate retained operation records. Its frozen plan binds the request, declared root/runtime
-identities, exact archive destinations, directory inventory and file sizes/hashes.
-Progress and subsequently captured prepared facts are outside that plan binding;
-the effect owner separately binds every complete journal image by its exact raw
-bytes for CAS. Declared identity and completed flags grant no physical proof or
-authority. Data validation performs no consumer filesystem observations or effects.
+A stored `ConsumerCleanInitializationOperation/v1` journal has no reader. The
+[V2 journal codec](../bin/consumer-clean-initialization-v2.ts) and the initializer
+refuse it by name and leave its bytes unchanged for the owner; it still fences
+ordinary initialization as a present pending journal. The V2 frozen plan binds the
+request, declared root/runtime identities, exact archive destinations, directory
+inventory and file sizes/hashes. Progress and subsequently captured prepared facts
+are outside that plan binding; the effect owner separately binds every complete
+journal image by its exact raw bytes for CAS. Declared identity and completed flags
+grant no physical proof or authority. Data validation performs no consumer
+filesystem observations or effects.
 The clean profile permits 10,000 inventory entries, 64 MiB per file, 512 MiB
 aggregate and 8 MiB serialized UTF-8. Its scoped canonical-node allowance preserves
 the ordinary ingress limits. Directory closure, path collisions, archive/move

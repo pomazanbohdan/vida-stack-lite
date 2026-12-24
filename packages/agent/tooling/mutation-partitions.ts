@@ -521,7 +521,6 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'bin/consumer-clean-initialization-capture.ts',
         'bin/consumer-clean-initialization-operation.ts',
         'bin/consumer-clean-initialization-v2.ts',
-        'bin/consumer-clean-initialization.ts',
         'src/config/clean-initialization-admission.ts',
       ],
       tests: [
@@ -531,7 +530,6 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'tests/consumer-clean-initialization-apply.test.ts',
         'tests/consumer-clean-initialization-capture.test.ts',
         'tests/consumer-clean-journal-v2.test.ts',
-        'tests/consumer-clean-journal.test.ts',
         'tests/prepared-initialization-admission.test.ts',
       ],
       report: 'mutation-bun-clean-initialization.json',

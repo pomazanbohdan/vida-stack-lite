@@ -371,5 +371,11 @@ export function sealCleanInitializationOperationV2(value: unknown): ConsumerClea
 export function decodeCleanInitializationOperationV2(bytes: Uint8Array): ConsumerCleanInitializationOperationV2 {
   if (bytes.byteLength > MAX_BYTES) fail('serialized size');
 
-  return validateCleanInitializationOperationV2(JSON.parse(decoder.decode(bytes)));
+  const value: unknown = JSON.parse(decoder.decode(bytes));
+
+  // A stored V1 journal has no reader. Refuse it by name and leave its bytes for the owner.
+  if (isObjectValue(value) && 'schema' in value && value.schema === 'ConsumerCleanInitializationOperation/v1')
+    fail('retired ConsumerCleanInitializationOperation/v1 journal is not supported');
+
+  return validateCleanInitializationOperationV2(value);
 }

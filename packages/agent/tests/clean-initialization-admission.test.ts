@@ -37,7 +37,6 @@ import {
   withExclusiveStorageInitConfigAdmission,
 } from '../src/config/storage-read-admission.ts';
 import type { InitConfigAdmissionProof } from '../src/config/storage-read-admission.ts';
-import { sealCleanInitializationOperation } from '../bin/consumer-clean-initialization.ts';
 import { initializeProject } from '../bin/init.ts';
 import {
   decodeCleanInitializationOperationV2,
@@ -646,37 +645,15 @@ function v2PendingBytes(root: string, workspaceId: string, operationId: string):
 }
 
 function v1PendingBytes(root: string, workspaceId: string, operationId: string): Buffer {
-  const archiveRoot = `.agent/clean-initialization-history/${operationId}/payload`;
-
   return Buffer.from(
-    JSON.stringify(
-      sealCleanInitializationOperation({
-        schema: 'ConsumerCleanInitializationOperation/v1',
-        version: 1,
-        operation_id: operationId,
-        root,
-        root_identity: 'root-id',
-        workspace_id: workspaceId,
-        request: { projectRoot: root, repository: 'repo', projectMappings: ['agent=packages/agent'] },
-        runtime: { version: '1.2.3', bundle_identity: 'bundle-id', resource_digest: digest },
-        archive_root: archiveRoot,
-        inventory: [{ type: 'file', path: 'AGENTS.md', identity: 'agents-id', size: 7, sha256: digest }],
-        moves: [
-          {
-            kind: 'archive',
-            source: 'AGENTS.md',
-            target: `${archiveRoot}/AGENTS.md`,
-            source_identity: 'agents-id',
-            type: 'file',
-            state: 'not-started',
-          },
-        ],
-        containers: [{ path: archiveRoot, state: 'not-started', identity: null }],
-        phase: 'intent',
-        prepared: null,
-        initialization: 'not-started',
-      }),
-    ),
+    JSON.stringify({
+      schema: 'ConsumerCleanInitializationOperation/v1',
+      version: 1,
+      operation_id: operationId,
+      root,
+      workspace_id: workspaceId,
+      phase: 'intent',
+    }),
   );
 }
 

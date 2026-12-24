@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,7 @@ import { withExclusiveInitConfigAdmission } from '../src/config/storage-read-adm
 import { CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH } from '../src/config/project-paths.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { cleanWitness } from './helpers/clean-witness.ts';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -69,15 +70,7 @@ test('fresh gate preparation binds the same executing package facts', async () =
   for (const directory of ['.agent', 'agent', 'codex', 'powers']) mkdirSync(path.join(root, directory));
   const workspace = deriveWorkspaceId(request.repository, root);
 
-  const clean =
-    JSON.stringify({
-      schema: 'ConsumerCleanInitializationOperation/v1',
-      version: 1,
-      phase: 'initializing',
-      operation_id: 'test',
-      root,
-      workspace_id: workspace,
-    }) + '\n';
+  const clean = cleanWitness(request, workspace);
 
   writeFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), clean);
   await withExclusiveInitConfigAdmission(root, workspace, async (proof) => {
@@ -87,6 +80,23 @@ test('fresh gate preparation binds the same executing package facts', async () =
     expect(prepared.bundleIdentity).toBe(binding.bundle_identity);
     expect(readdirSync(path.join(root, '.agent')).sort()).toEqual(before);
   });
+});
+
+test('refuses a retired v1 journal as a preparation witness and keeps its bytes', async () => {
+  const { root, request } = fixture();
+
+  for (const directory of ['.agent', 'agent', 'codex', 'powers']) mkdirSync(path.join(root, directory));
+  const workspace = deriveWorkspaceId(request.repository, root);
+  const stored = JSON.stringify({ schema: 'ConsumerCleanInitializationOperation/v1', version: 1 });
+  const pending = path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH);
+
+  writeFileSync(pending, stored);
+  await withExclusiveInitConfigAdmission(root, workspace, async (proof) => {
+    expect(() => prepareInitializationUnderAdmission(proof, request, hash(stored))).toThrow(
+      'retired ConsumerCleanInitializationOperation/v1 journal is not supported',
+    );
+  });
+  expect(readFileSync(pending, 'utf8')).toBe(stored);
 });
 
 test.each(['templates/AGENTS.template.md', 'package.json'])(
@@ -162,15 +172,7 @@ test('prepared route rejects a package directory identity drift before publishin
   for (const directory of ['.agent', 'agent', 'codex', 'powers']) mkdirSync(path.join(root, directory));
   const workspace = deriveWorkspaceId(request.repository, root);
 
-  const clean =
-    JSON.stringify({
-      schema: 'ConsumerCleanInitializationOperation/v1',
-      version: 1,
-      phase: 'initializing',
-      operation_id: 'test',
-      root,
-      workspace_id: workspace,
-    }) + '\n';
+  const clean = cleanWitness(request, workspace);
 
   writeFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), clean);
   await withExclusiveInitConfigAdmission(root, workspace, async (proof) => {

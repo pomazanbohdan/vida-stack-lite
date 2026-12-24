@@ -428,7 +428,7 @@ describe('clean initialization v2 contract', () => {
     expect(() => sealCleanInitializationOperationV2(invalidModel)).toThrow('draft shape');
   });
 
-  test('rejects malformed, oversized, and v1 bytes without changing the v1 reader', async () => {
+  test('rejects malformed, oversized, and retired v1 bytes', async () => {
     const oversizedFile = draft();
     oversizedFile.inventory[0]!.size = 67108865;
     expect(() => sealCleanInitializationOperationV2(oversizedFile)).toThrow('draft shape');
@@ -436,39 +436,11 @@ describe('clean initialization v2 contract', () => {
       'shape or serialized size',
     );
 
-    const { decodeCleanInitializationOperation, sealCleanInitializationOperation } =
-      await import('../bin/consumer-clean-initialization.ts');
-
-    const v1 = sealCleanInitializationOperation({
-      schema: 'ConsumerCleanInitializationOperation/v1',
-      version: 1,
-      operation_id: 'op-1',
-      root,
-      root_identity: 'root-id',
-      workspace_id: digest,
-      request: { projectRoot: root, repository: 'repo', projectMappings: ['agent=packages/agent'] },
-      runtime: { version: '1.2.3', bundle_identity: 'bundle-id', resource_digest: digest },
-      archive_root: '.agent/clean-initialization-history/op-1/payload',
-      inventory: [{ type: 'file', path: 'AGENTS.md', identity: 'file-id', size: 7, sha256: digest }],
-      moves: [
-        {
-          kind: 'archive',
-          source: 'AGENTS.md',
-          target: '.agent/clean-initialization-history/op-1/payload/AGENTS.md',
-          source_identity: 'file-id',
-          type: 'file',
-          state: 'not-started',
-        },
-      ],
-      containers: [{ path: '.agent/clean-initialization-history/op-1/payload', state: 'not-started', identity: null }],
-      phase: 'intent',
-      prepared: null,
-      initialization: 'not-started',
-    });
-
-    expect(decodeCleanInitializationOperation(Buffer.from(JSON.stringify(v1)))).toEqual(v1);
+    const v1 = { ...draft(), schema: 'ConsumerCleanInitializationOperation/v1', version: 1 };
+    expect(() => decodeCleanInitializationOperationV2(Buffer.from(JSON.stringify(v1)))).toThrow(
+      'retired ConsumerCleanInitializationOperation/v1 journal is not supported',
+    );
     expect(() => validateCleanInitializationOperationV2(v1)).toThrow();
-    expect(() => decodeCleanInitializationOperationV2(Buffer.from(JSON.stringify(v1)))).toThrow();
     expect(() => decodeCleanInitializationOperationV2(Uint8Array.of(0xc3, 0x28))).toThrow();
     expect(() => decodeCleanInitializationOperationV2(new Uint8Array(8 * 1024 * 1024 + 1))).toThrow();
     expect(() =>

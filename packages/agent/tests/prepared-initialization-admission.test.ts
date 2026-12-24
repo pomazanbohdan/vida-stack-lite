@@ -34,6 +34,7 @@ import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH } from '../src/config/project-paths.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { cleanWitness } from './helpers/clean-witness.ts';
 
 const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
 
@@ -70,15 +71,7 @@ test('prepared intent requires the live bound gate and resumes the exact journal
     for (const directory of ['.agent', 'agent', 'codex', 'powers']) mkdirSync(path.join(root, directory));
     const workspace = deriveWorkspaceId(request.repository, root);
 
-    const clean =
-      JSON.stringify({
-        schema: 'ConsumerCleanInitializationOperation/v1',
-        version: 1,
-        phase: 'initializing',
-        operation_id: 'test',
-        root,
-        workspace_id: workspace,
-      }) + '\n';
+    const clean = cleanWitness(request, workspace);
 
     writeFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), clean);
     const access = requireSafeRepositoryAccess(root);
@@ -121,29 +114,34 @@ test('prepared intent requires the live bound gate and resumes the exact journal
         intent: JSON.stringify({ ...JSON.parse(prepared.intent), config_digest: '0'.repeat(64) }) + '\n',
       };
 
+      const pendingFile = path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH);
+      const forgedWitness = cleanWitness(request, workspace, forgedIntent);
+      writeFileSync(pendingFile, forgedWitness);
       await Promise.resolve(
-        expect(finishPreparedInitializationUnderAdmission(proof, request, forgedIntent, digest(clean))).rejects.toThrow(
-          'Prepared initialization inputs changed',
-        ),
+        expect(
+          finishPreparedInitializationUnderAdmission(proof, request, forgedIntent, digest(forgedWitness)),
+        ).rejects.toThrow('Prepared initialization inputs changed'),
       );
+      const issued = cleanWitness(request, workspace, prepared);
+      writeFileSync(pendingFile, issued);
       await Promise.resolve(
         expect(
           finishPreparedInitializationUnderAdmission(
             proof,
             { ...request, reconcileExisting: true },
             prepared,
-            digest(clean),
+            digest(issued),
           ),
         ).rejects.toThrow('requires a fresh request'),
       );
       expect(readdirSync(path.join(root, '.agent')).sort()).toEqual(before);
-      expect(readFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), 'utf8')).toBe(clean);
+      expect(readFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), 'utf8')).toBe(issued);
       await access.writeExclusiveAtomicAsync(pendingPath, prepared.intent, 'test handoff');
       const stale = { ...prepared, resourceDigest: '0'.repeat(64) };
       await Promise.resolve(
         expect(
           Promise.resolve().then(() =>
-            finishPreparedInitializationUnderAdmission(proof, request, stale, digest(clean)),
+            finishPreparedInitializationUnderAdmission(proof, request, stale, digest(issued)),
           ),
         ).rejects.toThrow(),
       );
@@ -154,7 +152,7 @@ test('prepared intent requires the live bound gate and resumes the exact journal
               proof,
               { ...request, projectMappings: ['agent=codex', 'codex=agent', 'powers=powers'] },
               prepared,
-              digest(clean),
+              digest(issued),
             ),
           ),
         ).rejects.toThrow(),
@@ -165,7 +163,7 @@ test('prepared intent requires the live bound gate and resumes the exact journal
       await Promise.resolve(
         expect(
           Promise.resolve().then(() =>
-            finishPreparedInitializationUnderAdmission(proof, request, prepared, digest(clean)),
+            finishPreparedInitializationUnderAdmission(proof, request, prepared, digest(issued)),
           ),
         ).rejects.toThrow(),
       );
@@ -188,17 +186,17 @@ test('prepared intent requires the live bound gate and resumes the exact journal
           ),
         ).rejects.toThrow(),
       );
-      writeFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), clean + ' ');
+      writeFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), issued + ' ');
       await Promise.resolve(
         expect(
           Promise.resolve().then(() =>
-            finishPreparedInitializationUnderAdmission(proof, request, prepared, digest(clean)),
+            finishPreparedInitializationUnderAdmission(proof, request, prepared, digest(issued)),
           ),
         ).rejects.toThrow(),
       );
       expect(readFileSync(path.join(root, pendingPath), 'utf8')).toBe(prepared.intent);
-      writeFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), clean);
-      const running = finishPreparedInitializationUnderAdmission(proof, mutableRequest, rehydrated, digest(clean));
+      writeFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), issued);
+      const running = finishPreparedInitializationUnderAdmission(proof, mutableRequest, rehydrated, digest(issued));
       mutableRequest.repository = 'changed-repo';
       mutableRequest.projectMappings[0] = 'agent=powers';
       rehydrated.resourceDigest = '0'.repeat(64);
@@ -208,12 +206,12 @@ test('prepared intent requires the live bound gate and resumes the exact journal
       expect(finished.status).toBe('resumed_initialization');
       const receipt = readFileSync(path.join(root, finished.receipt), 'utf8');
       expect(receipt).toBe(prepared.intent);
-      expect(readFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), 'utf8')).toBe(clean);
-      expect((await finishPreparedInitializationUnderAdmission(proof, request, prepared, digest(clean))).status).toBe(
+      expect(readFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), 'utf8')).toBe(issued);
+      expect((await finishPreparedInitializationUnderAdmission(proof, request, prepared, digest(issued))).status).toBe(
         'already_completed',
       );
       expect(readFileSync(path.join(root, finished.receipt), 'utf8')).toBe(receipt);
-      expect(readFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), 'utf8')).toBe(clean);
+      expect(readFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), 'utf8')).toBe(issued);
     });
 
     if (!expired) throw new Error('Proof was not captured');
