@@ -42,6 +42,8 @@ const config = {
         'tooling/lint-hash-baseline.ts',
         'tooling/profile-workload.ts',
         'tooling/test-shard.ts',
+        // Selected by the pinned test-phase scripts through the launcher.
+        'tooling/gate-isolation.ts',
         'tooling/no-link-test-preload.ts',
         'tooling/quality-runtime-root.ts',
         'tooling/development-controller-qualification.ts',

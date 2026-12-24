@@ -1,0 +1,124 @@
+// Cross-file interference canary (PARITY-TRACE-INTERFERENCE.md §5 option 1):
+// pins the gate-runner isolation boundary that keeps the rebind family and its
+// shared module/native-state neighbors out of the shared gate process, and the
+// ordered polluter-first canary pair that detects the class if it ever
+// reproduces. Structural and fast; the pair detector itself runs in the
+// repair gate (tooling/gate-isolation.ts).
+import assert from 'node:assert/strict';
+import { test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
+import {
+  interferenceCanaryPair,
+  isolationPlan,
+  phaseTestFiles,
+  rebindIsolationFamily,
+  type IsolationGroup,
+} from '../tooling/gate-isolation.js';
+
+const gatePhases = ['test:pinned', 'test:repair:pinned'] as const;
+
+function gateScripts() {
+  const manifest: unknown = Bun.JSONC.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+
+  if (!isRecord(manifest) || !isRecord(manifest.scripts)) throw new Error('Malformed package manifest scripts.');
+
+  return manifest.scripts;
+}
+
+function phaseScript(scripts: ReturnType<typeof gateScripts>, phase: string): string {
+  const script = scripts[phase];
+
+  if (!isStringValue(script)) throw new Error(`public test phase ${phase} must exist as a string script`);
+
+  return script;
+}
+
+function planFor(scripts: ReturnType<typeof gateScripts>, phase: string) {
+  return isolationPlan(phaseTestFiles(phaseScript(scripts, phase)));
+}
+
+test('gate phase scripts route the rebind family through the isolation runner', () => {
+  const scripts = gateScripts();
+
+  for (const phase of gatePhases) {
+    const script = phaseScript(scripts, phase);
+
+    assert.ok(
+      script.includes('tooling/gate-isolation.ts'),
+      `${phase} must run through the gate-runner isolation boundary`,
+    );
+
+    const files = phaseTestFiles(script);
+
+    assert.ok(files.length > 0, `${phase} must list its test files`);
+
+    const isolated = new Set(
+      planFor(scripts, phase)
+        .filter((group) => group.kind !== 'shared-pool')
+        .flatMap((group) => group.files),
+    );
+
+    for (const file of files) {
+      if (!rebindIsolationFamily.includes(file)) continue;
+
+      assert.ok(
+        isolated.has(file),
+        `${phase}: ${file} shares the gate pool with the rebind family; the interference class can reproduce`,
+      );
+    }
+  }
+});
+
+test('the ordered interference canary pair is registered polluter-first for the repair gate', () => {
+  const scripts = gateScripts();
+  const repairPairs = planFor(scripts, 'test:repair:pinned').filter((group) => group.kind === 'canary-pair');
+
+  assert.equal(repairPairs.length, 1, 'the repair gate must register one ordered interference canary pair');
+
+  const pair = repairPairs[0];
+
+  assert.ok(pair, 'the repair gate canary pair must exist');
+  assert.deepEqual(
+    [...pair.files],
+    [...interferenceCanaryPair],
+    'the canary pair must run the rebind polluter before the delivery file',
+  );
+  assert.equal(
+    planFor(scripts, 'test:pinned').filter((group) => group.kind === 'canary-pair').length,
+    0,
+    'the pinned gate must not register a pair its file list does not carry',
+  );
+});
+
+test('isolation groups run every gate file exactly once', () => {
+  const scripts = gateScripts();
+
+  for (const phase of gatePhases) {
+    const files = phaseTestFiles(phaseScript(scripts, phase));
+    const planned: string[] = planFor(scripts, phase).flatMap((group) => [...group.files]);
+
+    assert.deepEqual([...planned].sort(), [...files].sort(), `${phase}: groups must cover the gate list exactly`);
+    assert.equal(new Set(planned).size, planned.length, `${phase}: no file may run in two groups`);
+  }
+});
+
+test('the shared pool stays one canonical process and isolated files run alone', () => {
+  const scripts = gateScripts();
+
+  for (const phase of gatePhases) {
+    const plan: readonly IsolationGroup[] = planFor(scripts, phase);
+    const pools = plan.filter((group) => group.kind === 'shared-pool');
+
+    assert.equal(pools.length, 1, `${phase} must keep exactly one shared-process pool`);
+
+    const pool = pools[0];
+
+    assert.ok(pool, `${phase} shared pool must exist`);
+    assert.ok(pool.files.length > 0, `${phase} shared pool must not be empty`);
+
+    for (const group of plan.filter((entry) => entry.kind === 'isolated-file'))
+      assert.equal(group.files.length, 1, `${phase}: an isolated group must run exactly one file alone`);
+  }
+});
