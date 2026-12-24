@@ -271,7 +271,7 @@
   },
   "bin/run.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 22
+      "count": 18
     },
     "anti-slop/no-unknown-returns": {
       "count": 1
@@ -2767,6 +2767,11 @@
   "src/contracts/run-stage-predicates.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 6
+    }
+  },
+  "src/contracts/run-readonly-release-guards.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
     }
   }
 }

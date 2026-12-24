@@ -31,9 +31,56 @@ import {
   runSpecialModeOptions,
   runTaskSourceOperations,
 } from './run-cli-options.ts';
-import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 import { sha256Hex as digest, SHA256_HEX, sha256Hex } from '../src/contracts/check-primitives.ts';
+
+import {
+  requireReadonlyReleaseArg,
+  isCompletedReadonlyReleaseRequest,
+  isReadonlyReleaseSnapshotRows,
+  requireOnlyReadonlyReleaseSnapshotRow,
+  requireFirstReadonlyReleaseValue,
+  requireOneReadonlyReleaseMatch,
+  assertReadonlyReleaseObservedFrontier,
+  isReadonlyReleaseEngineSnapshot,
+  isReadonlyReleaseEngineWave,
+  isReadonlyReleaseSuspendedWave,
+  isReadonlyReleaseSuccessfulWave,
+  parseReadonlyReleaseArray,
+  isReadonlyReleaseFrontierStep,
+  type ReadonlyReleaseEngineSnapshotRow,
+  type ReadonlyReleaseEngineWaveCandidate,
+} from '../src/contracts/run-readonly-release-guards.ts';
+
+// Public entrypoint contract: these stay importable from this module.
+export {
+  requireOneReadonlyReleaseMatch,
+  assertReadonlyReleaseObservedFrontier,
+  parseReadonlyReleaseArray,
+} from '../src/contracts/run-readonly-release-guards.ts';
+
+import {
+  isHistoricalOwnerReleaseRequest,
+  historicalOwnerReleaseContract,
+  historicalReleaseInspection,
+  isHistoricalRunHistory,
+  isHistoricalReleaseMode,
+  historicalConfiguredContexts,
+  requireHistoricalItem,
+  isHistoricalScopedSnapshot,
+  type HistoricalOwnerReleaseInspection,
+  type HistoricalOwnerReleaseRequest,
+} from '../src/contracts/run-historical-release-guards.ts';
+
+// Public entrypoint contract: these stay importable from this module.
+export {
+  historicalReleaseInspection,
+  isHistoricalRunHistory,
+  historicalConfiguredContexts,
+  requireHistoricalItem,
+  isHistoricalScopedSnapshot,
+} from '../src/contracts/run-historical-release-guards.ts';
 
 import {
   isUnpreparedRecoveryEnvelope,
@@ -41,7 +88,6 @@ import {
   isRecoveryReviewMode,
   isRecoveryReviewExport,
   hasRecoveryReviewOriginalContexts,
-  isNonEmptyArray,
 } from '../src/contracts/run-recovery-guards.ts';
 
 // Public entrypoint contract: these stay importable from this module.
@@ -2160,70 +2206,11 @@ type WorkItem = import('../src/runtime-kernel.ts').WorkExecutionContextRequest['
 
 type UnpreparedWorkRecoveryRequest = import('../src/host-state.ts').UnpreparedWorkRecoveryRequest;
 
-type StateVersion = import('../src/host-state.ts').StateVersion;
-
 type ScopedSourceSnapshot = import('../src/orchestration/scoped-source-snapshot.ts').ScopedSourceSnapshot;
 
 type HistoricalOwnerSuspension = Parameters<
   typeof import('../src/orchestration/suspend-local-work.ts').inspectHistoricalOwnerWork
 >[0];
-
-type HistoricalOwnerPredicate =
-  | 'completed_readonly'
-  | 'unknown_readonly'
-  | 'settled_writer_failed_validators'
-  | 'unissued_prepared'
-  | 'settled_research'
-  | 'readonly_bookkeeping';
-
-// Producer: parseHistoricalOwnerReleaseRequest JSON.parses the bounded (64 KiB) safe-repository-access request; every named field is validated by the inspection guard chain, matching the closed-record sibling TerminalOwnerReleaseInspection.
-type HistoricalOwnerReleaseInspection = {
-  expectedWork: StateVersion;
-  expectedLedger: StateVersion;
-  expectedJournal: StateVersion;
-  expectedMaintenanceGeneration: number;
-  baseline_binding: string;
-  receipt_binding: string;
-  current_config_binding: string;
-  engine_binding: string;
-  request_binding: string;
-  preimage_binding: string | null;
-  nativeSessionHandle: string;
-};
-
-type HistoricalOwnerReleaseRequest = {
-  schema: string;
-  identity: WorkIdentity;
-  attempt: number;
-  userRequestPointer: string;
-  requestIntent: 'next_work' | 'linked_correction';
-  predicate: HistoricalOwnerPredicate;
-  preimage_ref?: string;
-  inspection?: HistoricalOwnerReleaseInspection;
-};
-
-type CompletedReadonlyReleaseIdentity = WorkIdentity & { thread_id?: unknown };
-
-type CompletedReadonlyReleaseRequest = {
-  schema: 'CompletedReadonlyReleaseRequest/v1';
-  workspace_id: string;
-  identity: CompletedReadonlyReleaseIdentity;
-  attempt: number;
-  expectedWork: StateVersion;
-  expectedLedger: StateVersion;
-  expectedJournal: StateVersion;
-  nativeSessionHandle: string;
-  userRequestPointer: string;
-  requestIntent: 'linked_correction' | 'next_work';
-};
-
-type ReadonlyReleaseEngineSnapshotRow = { workflow_name: string; snapshot: string };
-
-type ReadonlyReleaseEngineWaveCandidate = { waveIndex: number | null; value: unknown };
-
-type ReadonlyReleaseEngineWave = { waveIndex: number; value: unknown };
-
-type ReadonlyReleaseEngineStepWave = ReadonlyReleaseEngineWave & { value: Record<string, CanonicalJsonValue> };
 
 interface RunWorkflowSessionReservations {
   [actionId: string]: import('../src/runtime-kernel.ts').WorkflowSessionReservation;
@@ -2340,124 +2327,6 @@ function assertUnpreparedRecoveryHostStable(file: string, before: ReturnType<typ
     before.ino !== after.ino
   )
     throw Error('Unprepared recovery Host substituted');
-}
-
-/** @param {unknown} value @returns {value is HistoricalOwnerReleaseInspection} */
-function isHistoricalOwnerReleaseInspection(value: unknown): value is HistoricalOwnerReleaseInspection {
-  return isHistoricalOwnerReleaseInspectionVersions(value) && isHistoricalOwnerReleaseInspectionBindings(value);
-}
-
-/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue>} */
-function isHistoricalOwnerReleaseInspectionVersions(value: unknown): value is Record<string, CanonicalJsonValue> {
-  return (
-    isRecord(value) &&
-    isStateVersion(value.expectedWork) &&
-    isStateVersion(value.expectedLedger) &&
-    isStateVersion(value.expectedJournal) &&
-    isNumberValue(value.expectedMaintenanceGeneration)
-  );
-}
-
-/** @param {unknown} value @returns {value is HistoricalOwnerReleaseInspection} */
-function isHistoricalOwnerReleaseInspectionBindings(value: unknown): value is HistoricalOwnerReleaseInspection {
-  return (
-    isRecord(value) &&
-    isString(value.baseline_binding) &&
-    isString(value.receipt_binding) &&
-    isString(value.current_config_binding) &&
-    isString(value.engine_binding) &&
-    isString(value.request_binding) &&
-    (value.preimage_binding === null || isString(value.preimage_binding)) &&
-    isString(value.nativeSessionHandle)
-  );
-}
-
-/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue>} */
-function isHistoricalOwnerReleaseHeader(value: unknown): value is Record<string, CanonicalJsonValue> {
-  return isHistoricalOwnerReleaseHeaderIdentity(value) && isHistoricalOwnerReleaseHeaderPredicate(value);
-}
-
-/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue>} */
-function isHistoricalOwnerReleaseHeaderIdentity(value: unknown): value is Record<string, CanonicalJsonValue> {
-  return (
-    isRecord(value) &&
-    isWorkIdentity(value.identity) &&
-    isNumberValue(value.attempt) &&
-    isString(value.userRequestPointer)
-  );
-}
-
-/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue>} */
-function isHistoricalOwnerReleaseHeaderPredicate(value: unknown): value is Record<string, CanonicalJsonValue> {
-  return (
-    isRecord(value) &&
-    (value.requestIntent === 'next_work' || value.requestIntent === 'linked_correction') &&
-    (value.predicate === 'completed_readonly' ||
-      value.predicate === 'unknown_readonly' ||
-      value.predicate === 'settled_writer_failed_validators' ||
-      value.predicate === 'unissued_prepared' ||
-      value.predicate === 'settled_research' ||
-      value.predicate === 'readonly_bookkeeping')
-  );
-}
-
-/** @param {unknown} predicate @param {readonly string[]} predicates @returns {predicate is string} */
-function isHistoricalReleasePredicate(predicate: unknown, predicates: readonly string[]): predicate is string {
-  return isString(predicate) && predicates.includes(predicate);
-}
-
-/** @param {unknown} value @param {string} schema @param {readonly string[]} predicates @param {'inspect' | 'apply'} mode @returns {value is HistoricalOwnerReleaseRequest} */
-function isHistoricalOwnerReleaseRequest(
-  value: unknown,
-  schema: string,
-  predicates: readonly string[],
-  mode: 'inspect' | 'apply',
-): value is HistoricalOwnerReleaseRequest {
-  if (!isHistoricalOwnerReleaseHeader(value)) return false;
-  const writer = value.predicate === 'settled_writer_failed_validators';
-
-  const keys = [
-    'schema',
-    'identity',
-    'attempt',
-    'userRequestPointer',
-    'requestIntent',
-    'predicate',
-    ...(writer ? ['preimage_ref'] : []),
-    ...(mode === 'apply' ? ['inspection'] : []),
-  ];
-
-  return (
-    exactKeys(value, keys) &&
-    value.schema === schema &&
-    isHistoricalReleasePredicate(value.predicate, predicates) &&
-    (!writer || isString(value.preimage_ref)) &&
-    (mode === 'inspect' || isHistoricalOwnerReleaseInspection(value.inspection))
-  );
-}
-
-/** @param {boolean} readonlyBookkeeping @param {boolean} settledResearch @param {boolean} unissuedOwner @returns {{schema: string, predicates: string[]}} */
-function historicalOwnerReleaseContract(
-  readonlyBookkeeping: boolean,
-  settledResearch: boolean,
-  unissuedOwner: boolean,
-) {
-  return {
-    schema: readonlyBookkeeping
-      ? 'ReadonlyBookkeepingOwnerReleaseRequest/v1'
-      : settledResearch
-        ? 'SettledResearchOwnerReleaseRequest/v1'
-        : unissuedOwner
-          ? 'UnissuedOwnerReleaseRequest/v1'
-          : 'HistoricalOwnerReleaseRequest/v1',
-    predicates: readonlyBookkeeping
-      ? ['readonly_bookkeeping']
-      : settledResearch
-        ? ['settled_research']
-        : unissuedOwner
-          ? ['unissued_prepared']
-          : ['completed_readonly', 'unknown_readonly', 'settled_writer_failed_validators'],
-  };
 }
 
 /** @param {string} source @param {string} schema @param {readonly string[]} predicates @param {'inspect' | 'apply'} mode @returns {HistoricalOwnerReleaseRequest} */
@@ -2712,182 +2581,9 @@ function requireTerminalReadonlyProvenance(
   return { actionId: resolvedRequestActionId, issueId: resolvedIssueId, binding };
 }
 
-/** @param {'inspect' | 'apply'} mode @param {HistoricalOwnerReleaseInspection | undefined} supplied @param {HistoricalOwnerReleaseInspection} current @returns {HistoricalOwnerReleaseInspection} */
-export function historicalReleaseInspection(
-  mode: 'inspect' | 'apply',
-  supplied: HistoricalOwnerReleaseInspection | undefined,
-  current: HistoricalOwnerReleaseInspection,
-): HistoricalOwnerReleaseInspection {
-  if (mode === 'apply' && supplied) return supplied;
-
-  return current;
-}
-
-/** @param {unknown} value @returns {value is {schema: 'VidaAgentRunResult/v1', next_actions: unknown[]}} */
-export function isHistoricalRunHistory(
-  value: unknown,
-): value is { schema: 'VidaAgentRunResult/v1'; next_actions: unknown[] } {
-  return isRecord(value) && value.schema === 'VidaAgentRunResult/v1' && isUnknownArray(value.next_actions);
-}
-
-/** @param {string} value @returns {value is 'inspect' | 'apply'} */
-function isHistoricalReleaseMode(value: string): value is 'inspect' | 'apply' {
-  return value === 'inspect' || value === 'apply';
-}
-
-/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue> & {schema: 'ConfiguredContext/v1', digest: string}} */
-function isHistoricalConfiguredContext(
-  value: unknown,
-): value is Record<string, CanonicalJsonValue> & { schema: 'ConfiguredContext/v1'; digest: string } {
-  return isRecord(value) && value.schema === 'ConfiguredContext/v1' && isString(value.digest);
-}
-
-/** @param {readonly unknown[]} actions @returns {Array<Record<string, CanonicalJsonValue> & {schema: 'ConfiguredContext/v1', digest: string}>} */
-export function historicalConfiguredContexts(
-  actions: readonly unknown[],
-): Array<Record<string, CanonicalJsonValue> & { schema: 'ConfiguredContext/v1'; digest: string }> {
-  return actions.flatMap((action) => {
-    if (!isRecord(action) || !isHistoricalConfiguredContext(action.configured_context)) return [];
-
-    return [action.configured_context];
-  });
-}
-
-/** @template T @param {T | undefined} value @returns {T} */
-export function requireHistoricalItem<T>(value: T | undefined): T {
-  if (value === undefined) throw Error('Historical context history action differs');
-
-  return value;
-}
-
-/** @param {unknown} value @param {(candidate: unknown) => candidate is string} relative @returns {value is ScopedSourceSnapshot} */
-export function isHistoricalScopedSnapshot(
-  value: unknown,
-  relative: (candidate: unknown) => candidate is string,
-): value is ScopedSourceSnapshot {
-  if (
-    !isRecord(value) ||
-    !exactKeys(value, ['digest', 'entries', 'schema']) ||
-    value.schema !== 'ScopedSourceSnapshot/v1'
-  )
-    return false;
-
-  if (!isNonEmptyArray(value.entries) || value.entries.length > 512) return false;
-  let prior;
-
-  for (const raw of value.entries) {
-    if (!isHistoricalScopedEntry(raw, relative, prior)) return false;
-    prior = raw.path;
-  }
-
-  return isString(value.digest);
-}
-
-/** @param {unknown} value @param {(candidate: unknown) => candidate is string} relative @param {string | undefined} prior @returns {value is Record<string, CanonicalJsonValue> & {path: string}} */
-function isHistoricalScopedEntry(
-  value: unknown,
-  relative: (candidate: unknown) => candidate is string,
-  prior: string | undefined,
-): value is Record<string, CanonicalJsonValue> & { path: string } {
-  if (!isHistoricalScopedEntryPath(value, relative, prior)) return false;
-
-  if (value.exists) return isHistoricalPresentScopedEntry(value);
-
-  return value.bytes === null && value.sha256 === null;
-}
-
-/** @param {unknown} value @param {(candidate: unknown) => candidate is string} relative @param {string | undefined} prior @returns {value is Record<string, CanonicalJsonValue> & {path: string}} */
-function isHistoricalScopedEntryPath(
-  value: unknown,
-  relative: (candidate: unknown) => candidate is string,
-  prior: string | undefined,
-): value is Record<string, CanonicalJsonValue> & { path: string } {
-  return (
-    isRecord(value) &&
-    exactKeys(value, ['bytes', 'exists', 'path', 'sha256']) &&
-    relative(value.path) &&
-    value.path.length <= 512 &&
-    (prior === undefined || prior < value.path) &&
-    isBooleanValue(value.exists)
-  );
-}
-
-/** @param {Record<string, CanonicalJsonValue>} value @returns {boolean} */
-function isHistoricalPresentScopedEntry(value: Record<string, CanonicalJsonValue>): boolean {
-  return (
-    isNumberValue(value.bytes) &&
-    Number.isSafeInteger(value.bytes) &&
-    value.bytes >= 0 &&
-    isString(value.sha256) &&
-    SHA256_HEX.test(value.sha256)
-  );
-}
-
-/** @param {readonly string[]} args @param {number} index @returns {string} */
-function requireReadonlyReleaseArg(args: readonly string[], index: number): string {
-  const value = args[index];
-
-  if (value === undefined) throw Error('Readonly release requires mode, exact root and request');
-
-  return value;
-}
-
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- public entrypoint contract: tests/run-entrypoint.test.ts imports readonlyReleaseThreadId from this module; the boundary derivation validates before the field read.
 export function readonlyReleaseThreadId(value: unknown): string | undefined {
   return boundaryReadonlyReleaseThreadId(value);
-}
-
-/** @param {unknown} value @returns {value is CompletedReadonlyReleaseRequest} */
-function isCompletedReadonlyReleaseRequest(value: unknown): value is CompletedReadonlyReleaseRequest {
-  return (
-    isCompletedReadonlyReleaseContext(value) &&
-    isCompletedReadonlyReleaseIdentity(value.identity) &&
-    isCompletedReadonlyReleaseCas(value) &&
-    isCompletedReadonlyReleaseIntent(value)
-  );
-}
-
-/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue> & {workspace_id: string, attempt: number}} */
-function isCompletedReadonlyReleaseContext(
-  value: unknown,
-): value is Record<string, CanonicalJsonValue> & { workspace_id: string; attempt: number } {
-  return (
-    isRecord(value) &&
-    value.schema === 'CompletedReadonlyReleaseRequest/v1' &&
-    isString(value.workspace_id) &&
-    isNumberValue(value.attempt)
-  );
-}
-
-/** @param {unknown} value @returns {value is CompletedReadonlyReleaseIdentity} */
-function isCompletedReadonlyReleaseIdentity(value: unknown): value is CompletedReadonlyReleaseIdentity {
-  return (
-    isRecord(value) &&
-    isString(value.repository_id) &&
-    isStringArray(value.project_ids) &&
-    isString(value.integrations_digest) &&
-    isString(value.work_id)
-  );
-}
-
-/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue>} */
-function isCompletedReadonlyReleaseCas(value: unknown): value is Record<string, CanonicalJsonValue> {
-  return (
-    isRecord(value) &&
-    isStateVersion(value.expectedWork) &&
-    isStateVersion(value.expectedLedger) &&
-    isStateVersion(value.expectedJournal)
-  );
-}
-
-/** @param {unknown} value @returns {value is CompletedReadonlyReleaseRequest} */
-function isCompletedReadonlyReleaseIntent(value: unknown): value is CompletedReadonlyReleaseRequest {
-  return (
-    isRecord(value) &&
-    isString(value.nativeSessionHandle) &&
-    isString(value.userRequestPointer) &&
-    (value.requestIntent === 'linked_correction' || value.requestIntent === 'next_work')
-  );
 }
 
 /** @param {ReturnType<typeof openCliWorkspaceDatabase>} database @param {string} runId @returns {ReadonlyReleaseEngineSnapshotRow[]} */
@@ -2904,154 +2600,11 @@ export function isReadonlyReleasePlan(value: unknown): value is { schema: string
   return boundaryIsReadonlyReleasePlan(value);
 }
 
-/** @param {unknown} value @returns {value is ReadonlyReleaseEngineSnapshotRow[]} */
-function isReadonlyReleaseSnapshotRows(value: unknown): value is ReadonlyReleaseEngineSnapshotRow[] {
-  return (
-    isUnknownArray(value) &&
-    value.every((row) => isRecord(row) && isString(row.workflow_name) && isString(row.snapshot))
-  );
-}
-
-/** @param {ReadonlyReleaseEngineSnapshotRow[]} rows @returns {ReadonlyReleaseEngineSnapshotRow} */
-function requireOnlyReadonlyReleaseSnapshotRow(
-  rows: ReadonlyReleaseEngineSnapshotRow[],
-): ReadonlyReleaseEngineSnapshotRow {
-  if (rows.length !== 1 || !rows[0]) throw Error('Readonly release original engine missing/ambiguous');
-
-  return rows[0];
-}
-
-/** @template T @param {readonly T[]} values @returns {T} */
-function requireFirstReadonlyReleaseValue<T>(values: readonly T[]): T {
-  const value = values[0];
-
-  if (value === undefined) throw Error('Readonly release actual engine frontier differs');
-
-  return value;
-}
-
-export function requireOneReadonlyReleaseMatch<T>(values: readonly T[]): T {
-  if (values.length !== 1 || values[0] === undefined) throw Error('Readonly release actual engine completion differs');
-
-  return values[0];
-}
-
-type ReadonlyReleaseObservedFrontierEntry = {
-  item: {
-    issue_id: string | null;
-    observation: unknown;
-    host_reservation?: unknown;
-    research_activation?: unknown;
-    research_normalization?: unknown;
-  };
-  issued: { action_id: string };
-  observed: {
-    status: string;
-    action_id: string;
-    issue_id: string;
-    output_digest: string;
-    summary: string;
-  };
-};
-
-/** @param {readonly {action_id: string}[]} expected @param {readonly ReadonlyReleaseObservedFrontierEntry[]} journal
- * @param {number} inertCount @param {(left: unknown, right: unknown) => boolean} equal
- * @param {(summary: string) => string} digest
- */
-export function assertReadonlyReleaseObservedFrontier(
-  expected: readonly { action_id: string }[],
-  journal: readonly ReadonlyReleaseObservedFrontierEntry[],
-  inertCount: number,
-  equal: (left: unknown, right: unknown) => boolean,
-  digest: (summary: string) => string,
-): void {
-  const refuse = () => {
-    throw Error('Readonly release actual engine frontier differs');
-  };
-
-  const actionIds = journal.map((entry) => entry.issued.action_id),
-    issueIds = journal.map((entry) => entry.item.issue_id),
-    expectedActionIds = expected.map((entry) => entry.action_id);
-
-  if (
-    inertCount !== 0 ||
-    expected.length === 0 ||
-    journal.length !== expected.length ||
-    new Set(expectedActionIds).size !== expectedActionIds.length ||
-    new Set(actionIds).size !== actionIds.length ||
-    new Set(issueIds).size !== issueIds.length ||
-    !equal([...actionIds].sort(), [...expectedActionIds].sort())
-  )
-    refuse();
-
-  for (const request of expected) {
-    const match = requireOneReadonlyReleaseMatch(
-      journal.filter((entry) => entry.issued.action_id === request.action_id),
-    );
-
-    if (
-      !equal(match.issued, request) ||
-      match.item.issue_id === null ||
-      match.item.observation === null ||
-      match.item.observation === undefined ||
-      match.item.host_reservation ||
-      match.item.research_activation ||
-      match.item.research_normalization ||
-      match.observed.status !== 'reported_complete' ||
-      match.observed.action_id !== request.action_id ||
-      match.observed.issue_id !== match.item.issue_id ||
-      match.observed.output_digest !== digest(match.observed.summary)
-    )
-      refuse();
-  }
-}
-
 /** @param {string} text @returns {CanonicalJsonValue} */
 function parseReadonlyReleaseEngineSnapshot(text: string) {
   const parsed: unknown = JSON.parse(text);
 
   return structuredJsonValue(parsed);
-}
-
-/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue> & {context: Record<string, CanonicalJsonValue>}} */
-function isReadonlyReleaseEngineSnapshot(
-  value: unknown,
-): value is Record<string, CanonicalJsonValue> & { context: Record<string, CanonicalJsonValue> } {
-  return isRecord(value) && isRecord(value.context);
-}
-
-/** @param {unknown} value @returns {value is ReadonlyReleaseEngineWave} */
-function isReadonlyReleaseEngineWave(value: unknown): value is ReadonlyReleaseEngineWave {
-  return isRecord(value) && isNumberValue(value.waveIndex);
-}
-
-/** @param {ReadonlyReleaseEngineWave} value @returns {value is ReadonlyReleaseEngineStepWave} */
-function isReadonlyReleaseSuspendedWave(value: ReadonlyReleaseEngineWave): value is ReadonlyReleaseEngineStepWave {
-  return isRecord(value.value) && value.value.status === 'suspended';
-}
-
-/** @param {ReadonlyReleaseEngineWave} value @returns {value is ReadonlyReleaseEngineStepWave} */
-function isReadonlyReleaseSuccessfulWave(value: ReadonlyReleaseEngineWave): value is ReadonlyReleaseEngineStepWave {
-  return isRecord(value.value) && value.value.status === 'success';
-}
-
-export function parseReadonlyReleaseArray<T>(values: unknown, parse: (value: unknown) => T): T[] {
-  if (!isUnknownArray(values)) throw Error('Readonly release actual engine completion differs');
-
-  return values.map((value) => parse(value));
-}
-
-/** @param {unknown} value @returns {value is Record<string, CanonicalJsonValue> & {suspendPayload: {requests: unknown[]}}} */
-function isReadonlyReleaseFrontierStep(
-  value: unknown,
-): value is Record<string, CanonicalJsonValue> & { suspendPayload: { requests: unknown[] } } {
-  return (
-    isRecord(value) &&
-    Object.hasOwn(value, 'payload') &&
-    Object.hasOwn(value, 'suspendPayload') &&
-    isRecord(value.suspendPayload) &&
-    isUnknownArray(value.suspendPayload.requests)
-  );
 }
 
 /** @param {unknown} value @param {string} flag @returns {string} */

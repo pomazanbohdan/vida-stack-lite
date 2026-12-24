@@ -585,6 +585,8 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'bin/run-request-fields.ts',
         'bin/terminal-owner-release-request.ts',
         'src/config/run-boundary.ts',
+        'src/contracts/run-historical-release-guards.ts',
+        'src/contracts/run-readonly-release-guards.ts',
         'src/contracts/run-recovery-guards.ts',
         'src/contracts/run-stage-predicates.ts',
         'src/contracts/run-state-guards.ts',
