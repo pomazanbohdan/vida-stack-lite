@@ -120,7 +120,7 @@ export function assertProjectConfigurationBundleCapability(): void {
 
 /** Select the active runtime configuration source for this repository. */
 export function activeRuntimeConfigurationSource(access: SafeRepositoryAccess): RuntimeConfigurationSource {
-  return selectedRuntimeConfigurationSource(access);
+  return selectRuntimeConfigurationSource(access).source;
 }
 
 const CONFIG_SCHEMA_ID = 'https://agent-runtime.invalid/schemas/agent-runtime-config.v1.schema.json';
@@ -2044,10 +2044,6 @@ function selectRuntimeConfigurationSource(
     history_bytes: historyBytes,
     outputs,
   };
-}
-
-function selectedRuntimeConfigurationSource(access: SafeRepositoryAccess): RuntimeConfigurationSource {
-  return selectRuntimeConfigurationSource(access).source;
 }
 
 function recheckRuntimeConfigurationSelection(

@@ -274,33 +274,6 @@ function requireFalse(value: unknown, label: string): false {
   return false;
 }
 
-function parseInspection(value: unknown): ExpiredIssuedSourceReportRecoveryInspection {
-  const fields = exactEnvelope(value, inspectionKeys, 'inspection');
-  requireRecovery(fields.schema === 'ExpiredIssuedSourceReportRecoveryInspection/v1', 'inspection schema is invalid');
-
-  return {
-    schema: 'ExpiredIssuedSourceReportRecoveryInspection/v1',
-    action_id: parseText(fields.action_id, 'action_id', 256),
-    issue_id: parseText(fields.issue_id, 'issue_id', 256),
-    host_attempt_id: parseText(fields.host_attempt_id, 'host_attempt_id', 256),
-    lease_generation: parseInteger(fields.lease_generation, 'lease_generation', 0),
-    lease_expires_at: parseText(fields.lease_expires_at, 'lease_expires_at', 64),
-    changed_paths: parseSourcePaths(fields.changed_paths),
-    marked_observation_digest: parseHash(fields.marked_observation_digest, 'marked_observation_digest'),
-    expected_work: parseStateVersion(fields.expected_work, 'expected_work'),
-    expected_ledger: parseStateVersion(fields.expected_ledger, 'expected_ledger'),
-    expected_journal: parseStateVersion(fields.expected_journal, 'expected_journal'),
-    expected_maintenance_generation: parseInteger(
-      fields.expected_maintenance_generation,
-      'expected_maintenance_generation',
-      0,
-    ),
-    journal_resume_status: parseJournalResumeStatus(fields.journal_resume_status),
-    source_write_rights: requireFalse(fields.source_write_rights, 'source_write_rights'),
-    runtime_acceptance: requireFalse(fields.runtime_acceptance, 'runtime_acceptance'),
-  };
-}
-
 export function validateExpiredIssuedSourceReportRecoveryRequest(
   value: unknown,
 ): ExpiredIssuedSourceReportRecoveryRequest & ParsedRecoveryPayloads {
@@ -333,5 +306,28 @@ export function validateExpiredIssuedSourceReportRecoveryInspectionRequest(
 export function validateExpiredIssuedSourceReportRecoveryInspection(
   value: unknown,
 ): ExpiredIssuedSourceReportRecoveryInspection {
-  return parseInspection(value);
+  const fields = exactEnvelope(value, inspectionKeys, 'inspection');
+  requireRecovery(fields.schema === 'ExpiredIssuedSourceReportRecoveryInspection/v1', 'inspection schema is invalid');
+
+  return {
+    schema: 'ExpiredIssuedSourceReportRecoveryInspection/v1',
+    action_id: parseText(fields.action_id, 'action_id', 256),
+    issue_id: parseText(fields.issue_id, 'issue_id', 256),
+    host_attempt_id: parseText(fields.host_attempt_id, 'host_attempt_id', 256),
+    lease_generation: parseInteger(fields.lease_generation, 'lease_generation', 0),
+    lease_expires_at: parseText(fields.lease_expires_at, 'lease_expires_at', 64),
+    changed_paths: parseSourcePaths(fields.changed_paths),
+    marked_observation_digest: parseHash(fields.marked_observation_digest, 'marked_observation_digest'),
+    expected_work: parseStateVersion(fields.expected_work, 'expected_work'),
+    expected_ledger: parseStateVersion(fields.expected_ledger, 'expected_ledger'),
+    expected_journal: parseStateVersion(fields.expected_journal, 'expected_journal'),
+    expected_maintenance_generation: parseInteger(
+      fields.expected_maintenance_generation,
+      'expected_maintenance_generation',
+      0,
+    ),
+    journal_resume_status: parseJournalResumeStatus(fields.journal_resume_status),
+    source_write_rights: requireFalse(fields.source_write_rights, 'source_write_rights'),
+    runtime_acceptance: requireFalse(fields.runtime_acceptance, 'runtime_acceptance'),
+  };
 }

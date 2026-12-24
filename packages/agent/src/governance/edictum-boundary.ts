@@ -1994,7 +1994,7 @@ function validateGovernanceBindings(bindings: GovernanceBindings): void {
   );
 }
 
-function issueControlKernel(bindings: GovernanceBindings): GovernanceControlKernel {
+export function createCompositionRootControlKernel(bindings: GovernanceBindings): GovernanceControlKernel {
   validateGovernanceBindings(bindings);
 
   const kernelCarrier: GovernanceControlKernel = { [controlKernelBrand]: true };
@@ -2004,10 +2004,6 @@ function issueControlKernel(bindings: GovernanceBindings): GovernanceControlKern
   controlKernelBindings.set(kernel, bindings);
 
   return kernel;
-}
-
-export function createCompositionRootControlKernel(bindings: GovernanceBindings): GovernanceControlKernel {
-  return issueControlKernel(bindings);
 }
 
 export function isTrustedGovernanceControlKernel(value: unknown): value is GovernanceControlKernel {

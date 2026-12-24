@@ -130,15 +130,6 @@ function elapsedMilliseconds(elapsedNs: bigint): number {
   return [() => Number.MAX_VALUE, () => elapsedNumber / 1_000_000][Number(Number.isFinite(elapsedNumber))]!();
 }
 
-function defaultSink(): RuntimeTimingSink {
-  return Object.freeze({
-    record: (event: RuntimeTimingEvent) => {
-      const prefix = ['runtime call', 'runtime call requires optimization'][Number(event.optimization_required)];
-      console.error(`${prefix}: ${JSON.stringify(event)}`);
-    },
-  });
-}
-
 function emit(sink: RuntimeTimingSink, event: RuntimeTimingEvent): void {
   void Promise.resolve()
     .then(() => sink.record(event))
@@ -203,7 +194,12 @@ export function defaultRuntimeClock(): RuntimeClock {
 }
 
 export function defaultRuntimeTimingSink(): RuntimeTimingSink {
-  return defaultSink();
+  return Object.freeze({
+    record: (event: RuntimeTimingEvent) => {
+      const prefix = ['runtime call', 'runtime call requires optimization'][Number(event.optimization_required)];
+      console.error(`${prefix}: ${JSON.stringify(event)}`);
+    },
+  });
 }
 
 export async function invokeTimed<T>(
@@ -212,7 +208,7 @@ export async function invokeTimed<T>(
   options: RuntimeTimingOptions = {},
 ): Promise<T> {
   const clock = options.clock ?? systemClock;
-  const sink = options.sink ?? defaultSink();
+  const sink = options.sink ?? defaultRuntimeTimingSink();
   const thresholdMs = options.thresholdMs === undefined ? RUNTIME_TIMING_THRESHOLD_MS : options.thresholdMs;
 
   if (!Number.isFinite(thresholdMs) || thresholdMs <= 0) throw new Error('runtime timing threshold must be positive');
