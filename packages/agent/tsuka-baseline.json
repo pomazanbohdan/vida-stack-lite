@@ -7,16 +7,6 @@
       "fingerprint": "8e1f9bb1c79789cc"
     },
     {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#windowsWriteAll",
-      "fingerprint": "2aad546e2feb6bf7"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#windowsWriteExclusive",
-      "fingerprint": "fc09f5f1e9e67694"
-    },
-    {
       "rule": "module-cycle",
       "key": "directories:src/config,src/documentation,src/governance,src/lifecycle,src/orchestration,src/work-items",
       "fingerprint": "c13e82131d08103a"

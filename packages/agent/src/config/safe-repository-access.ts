@@ -5950,6 +5950,26 @@ function windowsWriteAll(fd: number, bytes: Buffer): void {
   }
 }
 
+// Await-safe mirror of windowsWriteAll (tsuka-async DESIGN §3.3-f4): the same
+// positional loop and the same no-progress denial, over the promisified node:fs
+// callback API (G2 fd-io discipline: raw descriptors only, no FileHandle). Probe
+// evidence D:\temp\tsuka-async-g5\probe-g5-write-fsync.ts (Bun 1.5.0 Windows):
+// 3 MiB positional write byte-identical to the sync loop, empty-content no-op,
+// no fd-table leak across 50 create/fsync/close cycles.
+async function windowsWriteAllAsync(fd: number, bytes: Buffer, label: string): Promise<void> {
+  let offset = 0;
+
+  while (offset < bytes.byteLength) {
+    const written = asyncIoCount(
+      await writeAsync(fd, bytes, offset, bytes.byteLength - offset, offset),
+      label + ' write',
+    );
+
+    reject(written <= 0, 'native Windows write made no progress');
+    offset += written;
+  }
+}
+
 function windowsEnsureDirectory(root: string, target: string, label: string): string {
   reject(!windowsNativeBinding, label + ' requires the pinned native provider');
 
@@ -5986,6 +6006,44 @@ function windowsWriteExclusive(root: string, target: string, contents: string | 
     ).fd;
     windowsWriteAll(fd, bytes);
     fsyncSync(fd);
+    const stat = windowsNativeBinding!.fstatIdentity(fd);
+    reject(!stat.isFile || stat.nlink !== 1, label + ' target is not a private regular file');
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+    windowsCloseParent(opened);
+  }
+}
+
+// Await-safe mirror of windowsWriteExclusive (tsuka-async DESIGN §3.3-f4): the exact
+// step order (O_EXCL create -> write -> fsync -> single-link identity verify ->
+// close) with awaits only after the synchronous native create, at operation
+// boundaries between already-ordered steps (DESIGN §3.1 Rules 1/3). No
+// target-critical-section queue: the O_EXCL create is one synchronous native call
+// with no check-await-create shape, and a late writer still meets EEXIST and
+// denies (Rule 2: the queue never converts a denial into a retry). The close side
+// is untouched — closeSync under the cdd6df5cf bridge contract. Directory fsync is
+// deliberately absent: the Windows best-effort contract never syncs the parent,
+// and directory-fd fsync is EPERM on Bun 1.5 Windows (G5 probe case P6, recorded
+// in .agent/work/tsuka-async-g5/WORK.md); directory sync stays sync-side.
+async function windowsWriteExclusiveAsync(
+  root: string,
+  target: string,
+  contents: string | Uint8Array,
+  label: string,
+): Promise<void> {
+  reject(!windowsNativeBinding, label + ' requires the pinned native provider');
+  const bytes = boundedContentBytes(contents, label);
+  const opened = windowsOpenParent(root, target, label);
+  let fd: number | undefined;
+
+  try {
+    fd = windowsNativeBinding!.openBeneath(
+      opened.parentFd,
+      opened.basename,
+      windowsNativeOpenFlags(fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL),
+    ).fd;
+    await windowsWriteAllAsync(fd, bytes, label);
+    await fsyncAsync(fd);
     const stat = windowsNativeBinding!.fstatIdentity(fd);
     reject(!stat.isFile || stat.nlink !== 1, label + ' target is not a private regular file');
   } finally {
@@ -7224,7 +7282,7 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     ensureDirectory: (target, label) => windowsEnsureDirectory(root, target, label),
     ensureDirectoryAsync: async (target, label) => windowsEnsureDirectory(root, target, label),
     writeExclusive: (target, contents, label) => windowsWriteExclusive(root, target, contents, label),
-    writeExclusiveAsync: async (target, contents, label) => windowsWriteExclusive(root, target, contents, label),
+    writeExclusiveAsync: (target, contents, label) => windowsWriteExclusiveAsync(root, target, contents, label),
     writeExclusiveAtomicAsync: async (target, contents, label) => {
       assertFsSafeNativeCreateEnabled(label);
       reject(!windowsNativeBinding, label + ' requires the pinned native atomic create provider');
@@ -7236,7 +7294,7 @@ function windowsAccess(root: string): SafeRepositoryAccess {
       assertFsSafeNativeCreateEnabled(label);
       checkCreateCapability();
     },
-    writeExclusiveBytesAsync: async (target, contents, label) => windowsWriteExclusive(root, target, contents, label),
+    writeExclusiveBytesAsync: (target, contents, label) => windowsWriteExclusiveAsync(root, target, contents, label),
     replaceAtomic: (target, expectedHash, contents, label) =>
       windowsReplaceAtomic(root, target, expectedHash, contents, label),
     replaceAtomicAsync: async (target, expectedHash, contents, label) => {
