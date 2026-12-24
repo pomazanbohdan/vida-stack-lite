@@ -195,20 +195,6 @@ Coverage, frozen CRAP, мутації й поставка мають окрем�
 | Файлова система | Нативні докази для обох ОС охоплюють блокування, посилання та конфлікти |
 | Експорти | Публічний API сумісний з типами споживачів |
 
-#### Host maintenance — Work-read і recovery guards
-
-**P1 · S · відкрито, залишок названо.** Повторні читання Work прибрано й прив’язано
-до нативної поставки v0.1.32 ([докази A0/B1](../../../.agent/work/agent-flow-reactualize/a0/b1-source-native-link.md)).
-Ціль [дослідження](research/testing/refactoring-baseline.md) — три вибірки Work на нове
-захоплення fence замість 3 × (1 + N) — **не досягнута**. Лічильник SQL на Source
-`9d2e5acd2` (2026-12-25, Windows, тестовий verifier, порожня історія) дав для 0 / 1 / 100 Work
-один перелік ID і 0 / 1 / 100 точкових читань; усього 9 / 13 / 211 викликів.
-Для 100 Work це 101 вибірка замість 303.
-
-Залишок: у `#assertMaintenanceProjects` ([Host](../src/host-state.ts)) читати Work
-одним запитом. Зберегти порядок перших відмов, ліміт payload і декодування
-кожного рядка. Контроль — лічильник на 0/1/100 Work та наявні maintenance-тести.
-
 #### Agent–Powers runtime — AC-37, AC-39 і .vida
 
 **P1 · чекає рішення власника: owner і точна scope (крок 1).** [Powers acceptance](../../powers/docs/acceptance.md) · [Runtime decision](decisions/work-items/runtime-first-development.md)
@@ -692,16 +678,15 @@ Attributable user testing remains required for Runtime acceptance.
 
 За пріоритетом, без зовнішніх передумов. Source не заморожено, доки не почато Checkpoint A.
 За [межами роботи](#черга-виконання-agent) планові зміни належать періоду після B2,
-тому пункти 5–9 брати лише за окремим запитом.
+тому пункти 4–8 брати лише за окремим запитом.
 
-1. P1 · S — [Host maintenance](#host-maintenance--work-read-і-recovery-guards): один запит Work замість 1 + N.
-2. P1 · S — [тести без явного запуску](#тести--файли-без-явного-запуску): `run-entrypoint-mutation` і повний `bun run test`.
-3. P1 · M — A4-L: [відновлення після паузи](#черга-виконання-agent) через історичний Ledger.
-4. P1 · M — [час підготовки Windows](#windows--час-підготовки-stopped-source).
-5. P1 · M — прискорити знімок [runtime-коду](#runtime-код-і-конфігурація--один-доказ-на-операцію) без зменшення кількості перевірок (варіант в).
-6. P1 · L — pre-commit: [вхідні дані](#pre-commit--перевірка-вхідних-даних), [типи](#pre-commit--типи-аргументів-результатів-і-записів), по одній межі за крок.
-7. P2 — [маніфест Windows](#installer--windows-rollback-та-offline-isolation), [B9 і pre-push](#agent-quality--whole-product-докази), [Catalog Task 1, кроки 1–3](#execution-catalog-task-1--yaml-і-завершення-кваліфікації), [Runtime Task 3](#runtime-task-3--залишкова-кваліфікація-clean-init)–[5](#runtime-task-5--залишкова-clinative-parity).
-8. P2 · M — [спільний запуск процесів](#tooling--спільний-запуск-процесів-і-подвійні-реалізації), [тестовий scaffolding](#тести--спільний-scaffolding-і-незалежні-оракули).
-9. P3 — [декомпозиція run.ts](#cli-runts--чисті-перевірки-в-src-і-декомпозиція-run), [імена та необов’язкові поля](#pre-commit--імена-читабельність-і-необовязкові-поля).
+1. P1 · S — [тести без явного запуску](#тести--файли-без-явного-запуску): `run-entrypoint-mutation` і повний `bun run test`.
+2. P1 · M — A4-L: [відновлення після паузи](#черга-виконання-agent) через історичний Ledger.
+3. P1 · M — [час підготовки Windows](#windows--час-підготовки-stopped-source).
+4. P1 · M — прискорити знімок [runtime-коду](#runtime-код-і-конфігурація--один-доказ-на-операцію) без зменшення кількості перевірок (варіант в).
+5. P1 · L — pre-commit: [вхідні дані](#pre-commit--перевірка-вхідних-даних), [типи](#pre-commit--типи-аргументів-результатів-і-записів), по одній межі за крок.
+6. P2 — [маніфест Windows](#installer--windows-rollback-та-offline-isolation), [B9 і pre-push](#agent-quality--whole-product-докази), [Catalog Task 1, кроки 1–3](#execution-catalog-task-1--yaml-і-завершення-кваліфікації), [Runtime Task 3](#runtime-task-3--залишкова-кваліфікація-clean-init)–[5](#runtime-task-5--залишкова-clinative-parity).
+7. P2 · M — [спільний запуск процесів](#tooling--спільний-запуск-процесів-і-подвійні-реалізації), [тестовий scaffolding](#тести--спільний-scaffolding-і-незалежні-оракули).
+8. P3 — [декомпозиція run.ts](#cli-runts--чисті-перевірки-в-src-і-декомпозиція-run), [імена та необов’язкові поля](#pre-commit--імена-читабельність-і-необовязкові-поля).
 
 **Рішення власника:** дозвіл на поставку наступної версії; дозвіл на A3b; owner і scope AC-37/39 та `.vida`; старт Execution Catalog; допуск версій із провідним нулем; варіант для runtime-знімка; власник і умови вилучення repair-інструментів; доля [двох недоступних дослідницьких записів](#документи--застарілі-статуси-та-якорі).

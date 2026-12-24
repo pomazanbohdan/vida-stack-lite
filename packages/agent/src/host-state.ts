@@ -35,6 +35,7 @@ import {
   decodeWorkspaceSqlPayload,
   snapshotWorkspaceSqlProjection,
   readWorkspaceStateSqlRow,
+  readWorkspaceWorkSqlRows,
   readWorkspaceMastraSqlRow,
   readLatestWorkspaceMastraSqlRow,
   readSelectedWorkspaceMastraSqlRow,
@@ -9158,16 +9159,12 @@ export class HostStateStore {
       'maintenance project authority mismatch',
     );
 
-    const rows = this.#database
-      .query<{ id: string }, [string]>("SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'")
-      .all(this.#workspaceId);
-
     return this.#withStoredWorkHistoryReadCache(() => {
       const works: WorkState[] = [];
 
-      for (const row of rows) {
-        const loaded = this.#load('work', row.id);
-        const work: WorkState | null = loaded?.schema === 'WorkState/v1' ? loaded : null;
+      for (const row of readWorkspaceWorkSqlRows(this.#database, this.#workspaceId)) {
+        const loaded = this.#decodeStoredStateRow(row);
+        const work: WorkState | null = loaded.schema === 'WorkState/v1' ? loaded : null;
 
         requireState(work !== null, 'maintenance scope excludes persisted project');
         requireState(

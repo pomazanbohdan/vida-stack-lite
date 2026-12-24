@@ -151,7 +151,7 @@ describe('host-owned durable maintenance fence', () => {
     let historyCatalogReads = 0;
 
     const observedQuery: typeof database.query = (sql) => {
-      if (sql === "SELECT id FROM agent_host_state WHERE workspace_id=? AND kind='work'") scans++;
+      if (sql.includes(" FROM agent_host_state WHERE workspace_id=? AND kind='work'")) scans++;
 
       if (sql.includes(' FROM agent_host_state WHERE workspace_id=? AND kind=? AND id=?')) stateReads++;
 
@@ -213,11 +213,11 @@ describe('host-owned durable maintenance fence', () => {
 
           return {
             workCount,
-            planning: { scans: 1, stateReads: workCount + 1, historyCatalogReads },
+            planning: { scans: 1, stateReads: 1, historyCatalogReads },
             acquisition: historyCatalogReads,
             replay: historyCatalogReads,
-            inspection: { scans: 1, stateReads: workCount, historyCatalogReads },
-            release: { scans: 2, stateReads: 2 * workCount + 1, historyCatalogReads: 2 * historyCatalogReads },
+            inspection: { scans: 1, stateReads: 0, historyCatalogReads },
+            release: { scans: 2, stateReads: 1, historyCatalogReads: 2 * historyCatalogReads },
           };
         }),
       );
