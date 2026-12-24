@@ -15,12 +15,18 @@ import {
   rmdirSync,
   realpathSync,
   lstatSync,
+  fsync as fsyncFdCallback,
+  read as readFdCallback,
+  write as writeFdCallback,
   type BigIntStats,
 } from 'node:fs';
+import { mkdir as mkdirAsync, open as openAsync, realpath as realpathAsync } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { Result } from 'neverthrow';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { promisify } from 'node:util';
+import { withTargetCriticalSection } from './target-critical-section.js';
 import { root as createFsSafeRoot, type Root as FsSafeRoot } from '@openclaw/fs-safe';
 import { getFsSafeNativeConfig } from '@openclaw/fs-safe/config';
 import { assertNoSymlinkParentsSync, openRootFileSync, sameFileIdentity } from '@openclaw/fs-safe/advanced';
@@ -1614,6 +1620,28 @@ function openExclusiveLock(root: string, target: string, label: string): OpenedE
   );
 }
 
+/** Async mirror of openExclusiveLock: only the parent walk awaits; the lock lifecycle itself stays sync until the lock/guard family conversion (G3). */
+async function openExclusiveLockAsync(root: string, target: string, label: string): Promise<OpenedExclusiveLock> {
+  const parent = await openParentAsync(root, safeRelative(root, target, label), label);
+  const opened = { succeeded: false };
+
+  return withReclaimedEntryCleanup(
+    () => {
+      const lockName = resourceLockName(parent.name);
+      const lock = openExclusiveLockAt(parent.fd, lockName, label);
+      opened.succeeded = true;
+
+      return lock;
+    },
+    () =>
+      choose(
+        opened.succeeded,
+        () => undefined,
+        () => closeSync(parent.fd),
+      ),
+  );
+}
+
 function resourceLockName(resourceName: string): string {
   // Leave 56 bytes for the longest reclaim-guard quarantine component.
   const sidecar = resourceName + '.lock';
@@ -1681,6 +1709,82 @@ function readBoundedBuffer(
 
   while (true) {
     const bytesRead = readSync(fd, buffer, used, buffer.length - used, positional ? total : null);
+    total += bytesRead;
+    used += bytesRead;
+    reject(total > limit, label + ' exceeds the bounded repository read size');
+
+    if (bytesRead === 0) {
+      if (used > 0) chunks.push(buffer.subarray(0, used));
+
+      return Buffer.concat(chunks, total);
+    }
+
+    if (used === buffer.length) {
+      chunks.push(buffer);
+      buffer = Buffer.allocUnsafe(Math.min(boundedReadChunkBytes, limit - total + 1));
+      used = 0;
+    }
+  }
+}
+
+// Await-safe fd lifecycle family (tsuka-async DESIGN §3.3-f2): async mirrors of the
+// no-follow/bounded primitives. node:fs/promises exposes no read/write/fsync, so the
+// async fd IO promisifies the standard node:fs callback API (Node-compatible; probe
+// evidence D:\temp\tsuka-async-g2\probe-promisify.ts, Bun 1.5.0: read -> {bytesRead},
+// write -> {bytesWritten}, fsync(file fd) OK, fsync(dir fd) EPERM on Windows).
+// Neither return shape is assumed and an unknown shape denies (fail-closed).
+// Re-entrancy is a discipline rule, not guarded: an async custody entry point owns
+// its withTargetCriticalSection key; the composed helpers below must never re-queue
+// the same key, or they would wait on themselves forever.
+const readAsync = promisify(readFdCallback);
+const writeAsync = promisify(writeFdCallback);
+const fsyncAsync = promisify(fsyncFdCallback);
+
+/** Named IO-count union: the Node callback API resolves {bytesRead}/{bytesWritten} on both runtimes (probe-verified); any other shape denies (fail-closed). */
+type DescriptorIoCount = { readonly bytesRead?: number } | { readonly bytesWritten?: number };
+
+function asyncIoCount(result: DescriptorIoCount, label: string): number {
+  if (isRecordValue(result) && 'bytesRead' in result && isNumberValue(result.bytesRead)) return result.bytesRead;
+
+  if (isRecordValue(result) && 'bytesWritten' in result && isNumberValue(result.bytesWritten))
+    return result.bytesWritten;
+
+  fail(label + ' received an unreadable runtime IO result');
+}
+
+async function writeDescriptorAsync(fd: number, bytes: Buffer, label: string): Promise<void> {
+  let offset = 0;
+
+  while (offset < bytes.byteLength) {
+    const written = asyncIoCount(
+      await writeAsync(fd, bytes, offset, bytes.byteLength - offset, offset),
+      label + ' write',
+    );
+
+    reject(written <= 0, label + ' write made no progress');
+    offset += written;
+  }
+}
+
+/** Exact async mirror of readBoundedBuffer: same allocation hint, same total > limit bound, same one-byte overflow probe, same positional semantics and 0=EOF termination. */
+async function readBoundedBufferAsync(
+  fd: number,
+  label: string,
+  limit = maxRepositoryReadBytes,
+  positional = false,
+  initialSize = boundedReadChunkBytes - 1,
+): Promise<Buffer> {
+  let buffer = Buffer.allocUnsafe(Math.min(boundedReadChunkBytes, limit + 1, Math.max(1, initialSize + 1)));
+  const chunks: Buffer[] = [];
+  let total = 0;
+  let used = 0;
+
+  while (true) {
+    const bytesRead = asyncIoCount(
+      await readAsync(fd, buffer, used, buffer.length - used, positional ? total : null),
+      label,
+    );
+
     total += bytesRead;
     used += bytesRead;
     reject(total > limit, label + ' exceeds the bounded repository read size');
@@ -1821,6 +1925,33 @@ function directoryHandle(root: string, label: string): number {
   }
 }
 
+/** Raw-descriptor open for the async family: the handle wrapper is discarded; every close stays closeSync (bridge contract). */
+async function openDescriptorAsync(target: string, flags: number, mode?: number): Promise<number> {
+  return (await openAsync(target, flags, mode)).fd;
+}
+
+/** Async mirror of directoryHandle: identical no-follow open and /proc/self/fd identity recheck; a mismatch still closes and fails (fail-closed unchanged). The ancestor-chain lstat walk stays sync: bounded stat syscalls are shared with the sync surface. */
+async function directoryHandleAsync(root: string, label: string): Promise<number> {
+  reject(!linuxHandleProvider, `${label} requires a native directory-handle no-follow provider`);
+  assertAncestorChain(root, label);
+  const fd = await openDescriptorAsync(root, fsConstants.O_RDONLY | directoryFlag | noFollow);
+
+  try {
+    reject(
+      (await realpathAsync(`/proc/self/fd/${fd}`)) !== path.resolve(root),
+      `${label} root identity changed during no-follow open`,
+    );
+
+    return fd;
+  } finally {
+    choose(
+      (await realpathAsync(`/proc/self/fd/${fd}`)) !== path.resolve(root),
+      () => closeSync(fd),
+      () => undefined,
+    );
+  }
+}
+
 function childPath(fd: number, segment: string): string {
   return `/proc/self/fd/${fd}/${segment}`;
 }
@@ -1830,6 +1961,17 @@ function openParent(root: string, segments: readonly string[], label: string) {
 
   const fd = walkDirectories(root, segments.slice(0, -1), label, (parentFd, segment) =>
     openSync(childPath(parentFd, segment), fsConstants.O_RDONLY | directoryFlag | noFollow),
+  );
+
+  return { fd, name: segments.at(-1)! };
+}
+
+/** Async mirror of openParent: same empty-target denial, same per-segment no-follow directory walk. */
+async function openParentAsync(root: string, segments: readonly string[], label: string) {
+  reject(segments.length < 1, `${label} target is empty`);
+
+  const fd = await walkDirectoriesAsync(root, segments.slice(0, -1), label, (parentFd, segment) =>
+    openDescriptorAsync(childPath(parentFd, segment), fsConstants.O_RDONLY | directoryFlag | noFollow),
   );
 
   return { fd, name: segments.at(-1)! };
@@ -1867,6 +2009,39 @@ function walkDirectories(
   }
 }
 
+/** Async mirror of walkDirectories: identical hand-off order (open next, close predecessor), identical failure closes and finally guard. */
+async function walkDirectoriesAsync(
+  root: string,
+  segments: readonly string[],
+  label: string,
+  openNext: (parentFd: number, segment: string) => Promise<number>,
+): Promise<number> {
+  let currentFd = await directoryHandleAsync(root, label);
+
+  try {
+    for (const segment of segments) {
+      let nextFd = -1;
+
+      try {
+        nextFd = await openNext(currentFd, segment);
+        closeSync(currentFd);
+      } catch (error) {
+        if (nextFd >= 0) closeSync(nextFd);
+        throw error;
+      }
+
+      currentFd = nextFd;
+    }
+
+    const result = currentFd;
+    currentFd = -1;
+
+    return result;
+  } finally {
+    if (currentFd >= 0) closeSync(currentFd);
+  }
+}
+
 function openFile(
   root: string,
   segments: readonly string[],
@@ -1881,6 +2056,32 @@ function openFile(
 
   try {
     opened.fd = openSync(childPath(parent.fd, parent.name), flags | noFollow | extra, mode);
+
+    return opened;
+  } finally {
+    choose(
+      opened.fd < 0,
+      () => closeSync(parent.fd),
+      () => undefined,
+    );
+  }
+}
+
+/** Async mirror of openFile: same flags/extra composition, same parent-closure-on-failure discipline. */
+async function openFileAsync(
+  root: string,
+  segments: readonly string[],
+  label: string,
+  flags: number,
+  mode: number,
+  nonBlocking = false,
+) {
+  const parent = await openParentAsync(root, segments, label);
+  const extra = Number(nonBlocking) * nonBlockingFlag;
+  const opened = { fd: -1, parentFd: parent.fd };
+
+  try {
+    opened.fd = await openDescriptorAsync(childPath(parent.fd, parent.name), flags | noFollow | extra, mode);
 
     return opened;
   } finally {
@@ -2150,6 +2351,60 @@ function readBytesAtParent(
   }
 }
 
+/** Async mirror of readBytesAtParent: same no-follow/non-blocking open, same regular-file guard and bounded read; missing-with-allowMissing still yields null. */
+function readBytesAtParentAsync(
+  parentFd: number,
+  name: string,
+  label: string,
+  options?: { limit?: number; allowMissing?: false },
+): Promise<Buffer>;
+function readBytesAtParentAsync(
+  parentFd: number,
+  name: string,
+  label: string,
+  options: { limit?: number; allowMissing: true },
+): Promise<Buffer | null>;
+async function readBytesAtParentAsync(
+  parentFd: number,
+  name: string,
+  label: string,
+  { limit = maxRepositoryReadBytes, allowMissing = false }: { limit?: number; allowMissing?: boolean } = {},
+): Promise<Buffer | null> {
+  let fd: number;
+
+  try {
+    fd = await openDescriptorAsync(childPath(parentFd, name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
+  } catch (error) {
+    if (allowMissing && errnoCode(error) === 'ENOENT') return null;
+    throw error;
+  }
+
+  try {
+    const stats = fstatSync(fd, { bigint: true });
+    regularFile(stats, label);
+
+    return await readBoundedBufferAsync(fd, label, limit, false, boundedStatSize(stats, limit, label));
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Async mirror of readBytesUnlocked over the async parent walk and bounded read. */
+async function readBytesUnlockedAsync(
+  root: string,
+  target: string,
+  label: string,
+  limit = maxRepositoryReadBytes,
+): Promise<Buffer> {
+  const parent = await openParentAsync(root, safeRelative(root, target, label), label);
+
+  try {
+    return await readBytesAtParentAsync(parent.fd, parent.name, label, { limit });
+  } finally {
+    closeSync(parent.fd);
+  }
+}
+
 function linuxCasLockName(targetName: string): string {
   return resourceLockName('.' + targetName + '.cas');
 }
@@ -2211,23 +2466,37 @@ function acquireLinuxCasLock(root: string, target: string, label: string): Linux
   );
 }
 
-function releaseLinuxCasLock(lock: LinuxCasLock, release: boolean): void {
-  finalizeOwnedLock(lock.parentFd, lock.lockName, lock.lockFd, release, []);
+/** Async mirror of acquireLinuxCasLock: the parent walk awaits; the exclusive lock create stays sync (G3 owns that lifecycle). */
+async function acquireLinuxCasLockAsync(root: string, target: string, label: string): Promise<LinuxCasLock> {
+  const parent = await openParentAsync(root, safeRelative(root, target, label), label);
+  const opened = { succeeded: false };
+
+  return withReclaimedEntryCleanup(
+    () => {
+      const lockName = linuxCasLockName(parent.name);
+      const lockFd = openExclusiveLockAt(parent.fd, lockName, label).fd;
+      opened.succeeded = true;
+
+      return { parentFd: parent.fd, name: parent.name, lockName, lockFd };
+    },
+    () =>
+      choose(
+        opened.succeeded,
+        () => undefined,
+        () => closeSync(parent.fd),
+      ),
+  );
 }
 
-function finalizeOwnedLock(
-  parentFd: number,
-  name: string,
-  lockFd: number,
-  release: boolean,
-  failures: unknown[],
-): void {
-  if (release) {
-    try {
-      releaseExclusiveLock(parentFd, name, lockFd);
-    } catch (error) {
-      failures.push(error);
-    }
+function releaseLinuxCasLock(lock: LinuxCasLock): void {
+  finalizeOwnedLock(lock.parentFd, lock.lockName, lock.lockFd, []);
+}
+
+function finalizeOwnedLock(parentFd: number, name: string, lockFd: number, failures: unknown[]): void {
+  try {
+    releaseExclusiveLock(parentFd, name, lockFd);
+  } catch (error) {
+    failures.push(error);
   }
 
   for (const fd of [lockFd, parentFd]) {
@@ -2275,7 +2544,7 @@ function withLinuxCasLocks<T>(
 
   for (const lock of locks.reverse()) {
     try {
-      releaseLinuxCasLock(lock, true);
+      releaseLinuxCasLock(lock);
     } catch (error) {
       failures.push(error);
     }
@@ -2291,6 +2560,63 @@ function withLinuxCasLocks<T>(
     // naming its target path) stays the top-level message; a CAS release
     // failure must not silently replace it. The cleanup failure is chained
     // as the aggregate cause and retained in the ordered errors list.
+    throw new AggregateError(
+      failures,
+      primary instanceof Error
+        ? primary.message
+        : cleanup instanceof Error
+          ? cleanup.message
+          : 'Linux CAS lock cleanup failed',
+      { cause: cleanup },
+    );
+  }
+
+  return result;
+}
+
+/** Exact async mirror of withLinuxCasLocks: same sorted acquisition, deny-first ordering, release order and AggregateError shapes; only acquisition awaits. */
+async function withLinuxCasLocksAsync<T>(
+  root: string,
+  targets: readonly { readonly target: string; readonly label: string }[],
+  operation: (locks: readonly LinuxCasLock[]) => Promise<T>,
+): Promise<T> {
+  const ordered = targets
+    .map((item) => ({ ...item, key: safeRelative(root, item.target, item.label).join('/') }))
+    .sort((left, right) => left.key.localeCompare(right.key));
+
+  const locks: LinuxCasLock[] = [];
+  const lockKeys = new Set<string>();
+  const failures: unknown[] = [];
+  let result!: T;
+
+  try {
+    for (const item of ordered) {
+      if (lockKeys.has(item.key)) continue;
+      const lock = await acquireLinuxCasLockAsync(root, item.target, item.label);
+      locks.push(lock);
+      lockKeys.add(item.key);
+      rejectLinuxOrphanBackups(lock.parentFd, lock.name, item.label);
+    }
+
+    result = await operation(locks);
+  } catch (error) {
+    failures.push(error);
+  }
+
+  for (const lock of locks.reverse()) {
+    try {
+      releaseLinuxCasLock(lock);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+
+  if (failures.length === 1) throw failures[0];
+
+  if (failures.length > 1) {
+    const primary = failures[0];
+    const cleanup = failures[1];
+
     throw new AggregateError(
       failures,
       primary instanceof Error
@@ -2375,6 +2701,27 @@ function openOrCreateDirectoryAt(parentFd: number, segment: string): number {
   }
 }
 
+/** Async mirror of openOrCreateDirectoryAt: identical ENOENT-tolerant mkdir, parent fsync and reopen. */
+async function openOrCreateDirectoryAtAsync(parentFd: number, segment: string): Promise<number> {
+  const target = childPath(parentFd, segment);
+
+  try {
+    return await openDescriptorAsync(target, fsConstants.O_RDONLY | directoryFlag | noFollow);
+  } catch (error) {
+    if (errnoCode(error) !== 'ENOENT') throw error;
+
+    try {
+      await mkdirAsync(target, 0o700);
+    } catch (mkdirError) {
+      if (errnoCode(mkdirError) !== 'EEXIST') throw mkdirError;
+    }
+
+    await fsyncAsync(parentFd);
+
+    return await openDescriptorAsync(target, fsConstants.O_RDONLY | directoryFlag | noFollow);
+  }
+}
+
 function ensureDirectory(root: string, target: string, label: string): string {
   reject(!linuxHandleProvider, label + ' requires a native directory-handle no-follow provider');
   const segments = safeRelative(root, target, label);
@@ -2382,6 +2729,23 @@ function ensureDirectory(root: string, target: string, label: string): string {
   closeSync(fd);
 
   return path.resolve(root, target);
+}
+
+// Directory-custody critical section (DESIGN §3.1): the whole no-follow
+// mkdir/fsync/open walk is one section keyed on the provider, repository root and
+// canonical target, so concurrent async custody converges instead of interleaving.
+// Re-entrancy discipline: this entry point owns the key; walkDirectoriesAsync and
+// openOrCreateDirectoryAtAsync must never re-queue it.
+async function ensureDirectoryAsync(root: string, target: string, label: string): Promise<string> {
+  reject(!linuxHandleProvider, label + ' requires a native directory-handle no-follow provider');
+  const segments = safeRelative(root, target, label);
+
+  return withTargetCriticalSection(`linux-proc-fd|${root}|${segments.join('/')}`, async () => {
+    const fd = await walkDirectoriesAsync(root, segments, label, openOrCreateDirectoryAtAsync);
+    closeSync(fd);
+
+    return path.resolve(root, target);
+  });
 }
 
 function openDirectory(root: string, target: string, label: string): number {
@@ -2392,8 +2756,36 @@ function openDirectory(root: string, target: string, label: string): number {
   );
 }
 
+/** Async mirror of openDirectory: read-only no-follow walk; identity re-verification stays the guard, no queue (custody belongs to mutating entries). */
+async function openDirectoryAsync(root: string, target: string, label: string): Promise<number> {
+  const segments = target === '.' ? [] : safeRelative(root, target, label);
+
+  return walkDirectoriesAsync(root, segments, label, (parentFd, segment) =>
+    openDescriptorAsync(childPath(parentFd, segment), fsConstants.O_RDONLY | directoryFlag | noFollow),
+  );
+}
+
 function linuxDirectoryIdentity(root: string, target: string, label: string): string {
   const fd = openDirectory(root, target, label);
+
+  try {
+    const stats = fstatSync(fd, { bigint: true });
+    reject(any(!stats.isDirectory(), stats.isSymbolicLink()), `${label} must be a real directory`);
+
+    return JSON.stringify({
+      birthtime_ns: String(stats.birthtimeNs),
+      dev: String(stats.dev),
+      ino: String(stats.ino),
+      mode: String(stats.mode),
+    });
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Async root-identity mirror of linuxDirectoryIdentity: every async call site verifies the repository root '.', identical to the sync surface's root checks. */
+async function linuxDirectoryIdentityAsync(root: string, label: string): Promise<string> {
+  const fd = await openDirectoryAsync(root, '.', label);
 
   try {
     const stats = fstatSync(fd, { bigint: true });
@@ -2477,6 +2869,51 @@ function writeExclusiveUnlocked(root: string, target: string, contents: string |
 
 function writeExclusive(root: string, target: string, contents: string | Uint8Array, label: string): void {
   withLinuxCasLocks(root, [{ target, label }], () => writeExclusiveUnlocked(root, target, contents, label));
+}
+
+/** Async mirror of writeExclusiveUnlocked: same bounded content, same exclusive-create flags, same file+parent fsync order, same dual close. */
+async function writeExclusiveUnlockedAsync(
+  root: string,
+  target: string,
+  contents: string | Uint8Array,
+  label: string,
+): Promise<void> {
+  const bytes = boundedContentBytes(contents, label);
+
+  const opened = await openFileAsync(
+    root,
+    safeRelative(root, target, label),
+    label,
+    fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL,
+    0o600,
+  );
+
+  try {
+    await writeDescriptorAsync(opened.fd, bytes, label);
+    await fsyncAsync(opened.fd);
+    await fsyncAsync(opened.parentFd);
+  } finally {
+    closeSync(opened.fd);
+    closeSync(opened.parentFd);
+  }
+}
+
+// Exclusive-create custody section (DESIGN §3.1): one FIFO section per target so
+// concurrent async creates serialize instead of widening the in-process TOCTOU.
+// The O_EXCL backstop still decides the winner — the queue never converts a denial
+// into a retry (Rule 2): a late writer still meets EEXIST and denies. Re-entrancy
+// discipline: withLinuxCasLocksAsync and below must never re-queue this key.
+async function writeExclusiveEntryAsync(
+  root: string,
+  target: string,
+  contents: string | Uint8Array,
+  label: string,
+): Promise<void> {
+  return withTargetCriticalSection(`linux-proc-fd|${root}|${target}`, () =>
+    withLinuxCasLocksAsync(root, [{ target, label }], async () =>
+      writeExclusiveUnlockedAsync(root, target, contents, label),
+    ),
+  );
 }
 
 function writeExclusiveOwnedUnlocked(
@@ -2863,7 +3300,7 @@ function withExclusiveLock<T>(root: string, target: string, label: string, opera
     failures.push(error);
   }
 
-  finalizeOwnedLock(opened.parentFd, opened.name, opened.fd, true, failures);
+  finalizeOwnedLock(opened.parentFd, opened.name, opened.fd, failures);
 
   return result;
 }
@@ -2874,7 +3311,7 @@ async function withExclusiveLockAsync<T>(
   label: string,
   operation: () => Promise<T>,
 ): Promise<T> {
-  const opened = openExclusiveLock(root, target, label);
+  const opened = await openExclusiveLockAsync(root, target, label);
   const failures: unknown[] = [];
   let result!: T;
 
@@ -2884,7 +3321,7 @@ async function withExclusiveLockAsync<T>(
     failures.push(error);
   }
 
-  finalizeOwnedLock(opened.parentFd, opened.name, opened.fd, true, failures);
+  finalizeOwnedLock(opened.parentFd, opened.name, opened.fd, failures);
 
   return result;
 }
@@ -3209,6 +3646,355 @@ function replaceAtomicLinux(root: string, target: string, expectedHash: string, 
   if (recoveryError !== undefined) throw recoveryError;
 }
 
+/** Async mirror of verifyLinuxTargetPath: same no-follow re-open, identity/hash re-checks and close discipline; only the bounded read awaits. */
+async function verifyLinuxTargetPathAsync(
+  parentFd: number,
+  name: string,
+  label: string,
+  expectedHashes: readonly string[],
+  expectedIdentity?: BigIntStats,
+): Promise<void> {
+  const target = childPath(parentFd, name);
+  const fd = await openDescriptorAsync(target, fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
+
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    const pathStats = lstatSync(target, { bigint: true });
+    regularFile(opened, label + ' restored target');
+    const contentHash = rawHash(await readBoundedBufferAsync(fd, label));
+    reject(
+      any(
+        !sameFileIdentity(opened, pathStats),
+        expectedIdentity !== undefined && !sameFileIdentity(expectedIdentity, opened),
+        !expectedHashes.includes(contentHash),
+      ),
+      label + ' restored target path or content changed before backup retirement',
+    );
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Async mirror of recoverLinuxOrphanBackup: same ambiguity denials, same restore-then-retire order; the Result.fromThrowable ENOENT-tolerant probe becomes the identical try/catch (fail-closed unchanged). */
+async function recoverLinuxOrphanBackupAsync(
+  native: LinuxNativeBinding,
+  parentFd: number,
+  targetName: string,
+  expectedHash: string,
+  desiredHash: string,
+  label: string,
+): Promise<void> {
+  let restoredTargetIdentity: BigIntStats | undefined;
+  const names = linuxOrphanBackupNames(parentFd, targetName);
+  await choose(
+    names.length === 0,
+    async () => undefined,
+    async () => {
+      reject(names.length > 1, label + ' has multiple private backups and recovery is ambiguous');
+      const backupName = names[0]!;
+
+      const backupFd = await openDescriptorAsync(
+        childPath(parentFd, backupName),
+        fsConstants.O_RDONLY | noFollow | nonBlockingFlag,
+      );
+
+      try {
+        const backupIdentity = fstatSync(backupFd, { bigint: true });
+        regularFile(backupIdentity, label + ' private backup');
+        const backupSize = boundedStatSize(backupIdentity, maxRepositoryReadBytes, label + ' private backup');
+
+        const checkFd = await openDescriptorAsync(
+          childPath(parentFd, backupName),
+          fsConstants.O_RDONLY | noFollow | nonBlockingFlag,
+        );
+
+        try {
+          reject(
+            any(
+              !sameFileIdentity(backupIdentity, fstatSync(checkFd, { bigint: true })),
+              rawHash(await readBoundedBufferAsync(checkFd, label, maxRepositoryReadBytes, false, backupSize)) !==
+                expectedHash,
+            ),
+            label + ' private backup content is not the expected original',
+          );
+        } finally {
+          closeSync(checkFd);
+        }
+
+        let targetHash: string | null = null;
+
+        try {
+          const targetFd = await openDescriptorAsync(
+            childPath(parentFd, targetName),
+            fsConstants.O_RDONLY | noFollow | nonBlockingFlag,
+          );
+
+          try {
+            const targetStats = fstatSync(targetFd, { bigint: true });
+            regularFile(targetStats, label);
+
+            targetHash = rawHash(await readBoundedBufferAsync(targetFd, label));
+          } finally {
+            closeSync(targetFd);
+          }
+        } catch (error) {
+          if (errnoCode(error) === 'ENOENT') targetHash = null;
+          else throw error;
+        }
+
+        reject(
+          all(targetHash !== null, targetHash !== expectedHash, targetHash !== desiredHash),
+          label + ' orphan backup recovery is ambiguous; the target is not the expected or committed content',
+        );
+        await choose(
+          targetHash === null,
+          async () => {
+            const restoredFd = cloneOrCopyExclusive(native, backupFd, parentFd, targetName, label);
+
+            try {
+              await fsyncAsync(restoredFd);
+              const restoredStats = fstatSync(restoredFd, { bigint: true });
+              regularFile(restoredStats, label);
+              reject(
+                rawHash(await readBoundedBufferAsync(restoredFd, label)) !== expectedHash,
+                label + ' orphan backup restore content verification failed',
+              );
+              restoredTargetIdentity = restoredStats;
+              await fsyncAsync(parentFd);
+            } finally {
+              closeSync(restoredFd);
+            }
+          },
+          async () => undefined,
+        );
+
+        const currentBackupFd = await openDescriptorAsync(
+          childPath(parentFd, backupName),
+          fsConstants.O_RDONLY | noFollow | nonBlockingFlag,
+        );
+
+        try {
+          reject(
+            !sameFileIdentity(backupIdentity, fstatSync(currentBackupFd, { bigint: true })),
+            label + ' private backup identity changed during recovery',
+          );
+          await verifyLinuxTargetPathAsync(
+            parentFd,
+            targetName,
+            label,
+            [expectedHash, desiredHash],
+            restoredTargetIdentity,
+          );
+          reject(
+            !moveAndRemovePinnedLock(
+              parentFd,
+              backupName,
+              label + ' private backup recovery cleanup',
+              backupIdentity,
+              (stats) => all(stats.isFile(), stats.nlink === 1n),
+              false,
+            ),
+            label + ' private backup identity changed before recovery cleanup',
+          );
+          await fsyncAsync(parentFd);
+        } finally {
+          closeSync(currentBackupFd);
+        }
+      } finally {
+        closeSync(backupFd);
+      }
+    },
+  );
+}
+
+/** Async mirror of replaceAtomicLinux: same CAS lock, orphan-backup recovery, stage/verify/commit/verify order and recovery finally-block; all data IO and fsync await, descriptor-bound native ops and lock lifecycle stay sync. */
+async function replaceAtomicLinuxAsync(
+  root: string,
+  target: string,
+  expectedHash: string,
+  contents: string,
+  label: string,
+): Promise<void> {
+  const native = linuxNativeBinding;
+
+  if (!native) fail(label + ' requires the attested Linux descriptor-bound replacement primitive');
+  const desiredBytes = boundedContentBytes(contents, label);
+  const desiredHash = rawHash(desiredBytes);
+  const parent = await openParentAsync(root, safeRelative(root, target, label), label);
+  const name = parent.name;
+  const lockName = linuxCasLockName(name);
+  const siblingStem = linuxCasSiblingStem(name);
+  const tempName = '.' + siblingStem + '.' + randomUUID() + '.tmp';
+  const backupName = '.' + siblingStem + '.' + randomUUID() + (siblingStem === name ? '.cas-old' : '.cas-old-hashed');
+  let tempFd = -1;
+  let tempIdentity: BigIntStats | undefined;
+  let backupIdentity: BigIntStats | undefined;
+  let lockFd = -1;
+  let operationFailed = false;
+  let operationError: unknown;
+  let recoveryError: unknown;
+
+  try {
+    lockFd = openExclusiveLockAt(parent.fd, lockName, label).fd;
+    await recoverLinuxOrphanBackupAsync(native, parent.fd, name, expectedHash, desiredHash, label);
+
+    const currentFd = await openDescriptorAsync(
+      childPath(parent.fd, name),
+      fsConstants.O_RDONLY | noFollow | nonBlockingFlag,
+    );
+
+    const initialStats = fstatSync(currentFd, { bigint: true });
+
+    try {
+      const stats = initialStats;
+      regularFile(stats, label);
+      const initialSize = boundedStatSize(stats, maxRepositoryReadBytes, label);
+      reject(
+        rawHash(await readBoundedBufferAsync(currentFd, label, maxRepositoryReadBytes, false, initialSize)) !==
+          expectedHash,
+        label + ' expected content hash is stale',
+      );
+      const backupFd = cloneOrCopyExclusive(native, currentFd, parent.fd, backupName, label);
+
+      try {
+        backupIdentity = fstatSync(backupFd, { bigint: true });
+        regularFile(backupIdentity, label + ' private backup');
+        reject(
+          rawHash(await readBoundedBufferAsync(backupFd, label)) !== expectedHash,
+          label + ' private backup content differs from the expected original',
+        );
+      } finally {
+        closeSync(backupFd);
+      }
+
+      await fsyncAsync(parent.fd);
+    } finally {
+      closeSync(currentFd);
+    }
+
+    tempFd = await openDescriptorAsync(
+      childPath(parent.fd, tempName),
+      fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow,
+      0o600,
+    );
+    tempIdentity = fstatSync(tempFd, { bigint: true });
+    regularFile(tempIdentity, label + ' staged replacement');
+    await writeDescriptorAsync(tempFd, desiredBytes, label + ' staged replacement');
+    await fsyncAsync(tempFd);
+    reject(!tempIdentity, label + ' staged replacement identity is unavailable');
+    await verifyLinuxTargetPathAsync(parent.fd, name, label, [expectedHash], initialStats);
+    await verifyLinuxTargetPathAsync(parent.fd, tempName, label + ' staged replacement', [desiredHash], tempIdentity);
+    native.renameReplace(parent.fd, tempName, parent.fd, name);
+    closeSync(tempFd);
+    tempFd = -1;
+    await fsyncAsync(parent.fd);
+
+    const afterFd = await openDescriptorAsync(
+      childPath(parent.fd, name),
+      fsConstants.O_RDONLY | noFollow | nonBlockingFlag,
+    );
+
+    try {
+      const afterStats = fstatSync(afterFd, { bigint: true });
+      regularFile(afterStats, label);
+      reject(!sameFileIdentity(tempIdentity, afterStats), label + ' post-commit identity or hash verification failed');
+      reject(
+        rawHash(await readBoundedBufferAsync(afterFd, label)) !== desiredHash,
+        label + ' post-commit identity or hash verification failed',
+      );
+    } finally {
+      closeSync(afterFd);
+    }
+
+    reject(
+      !backupIdentity ||
+        !moveAndRemovePinnedLock(
+          parent.fd,
+          backupName,
+          label + ' private backup cleanup',
+          backupIdentity,
+          (stats) => all(stats.isFile(), stats.nlink === 1n),
+          false,
+        ),
+      label + ' private backup identity changed before cleanup',
+    );
+    await fsyncAsync(parent.fd);
+  } catch (error) {
+    operationFailed = true;
+    operationError = error;
+  } finally {
+    let recoveryComplete = lockFd < 0;
+
+    if (lockFd >= 0) {
+      try {
+        if (tempFd >= 0) {
+          try {
+            if (existsSync(childPath(parent.fd, tempName))) {
+              reject(
+                !tempIdentity ||
+                  !moveAndRemovePinnedLock(
+                    parent.fd,
+                    tempName,
+                    label + ' staged replacement recovery cleanup',
+                    tempIdentity,
+                    (stats) => all(stats.isFile(), stats.nlink === 1n),
+                    false,
+                  ),
+                label + ' staged replacement identity is unknown or changed during recovery',
+              );
+            }
+          } catch (error) {
+            recoveryError = error;
+          } finally {
+            closeSync(tempFd);
+            tempFd = -1;
+          }
+        }
+
+        if (linuxOrphanBackupNames(parent.fd, name).length > 0) {
+          try {
+            await recoverLinuxOrphanBackupAsync(native, parent.fd, name, expectedHash, desiredHash, label);
+          } catch (error) {
+            recoveryError ??= error;
+          }
+        }
+
+        recoveryComplete =
+          recoveryError === undefined &&
+          linuxOrphanBackupNames(parent.fd, name).length === 0 &&
+          !existsSync(childPath(parent.fd, tempName));
+      } catch (error) {
+        recoveryError ??= error;
+      } finally {
+        try {
+          if (recoveryComplete) releaseExclusiveLock(parent.fd, lockName, lockFd);
+        } catch (error) {
+          recoveryError ??= error;
+        } finally {
+          try {
+            closeSync(lockFd);
+          } finally {
+            closeSync(parent.fd);
+          }
+        }
+      }
+    } else {
+      closeSync(parent.fd);
+    }
+  }
+
+  if (operationFailed && recoveryError !== undefined)
+    throw new AggregateError(
+      [operationError, recoveryError],
+      recoveryError instanceof Error ? recoveryError.message : label + ' recovery failed',
+      { cause: operationError },
+    );
+
+  if (operationFailed) throw operationError;
+
+  if (recoveryError !== undefined) throw recoveryError;
+}
+
 function recoverLinuxOrphanBackup(
   native: LinuxNativeBinding,
   parentFd: number,
@@ -3357,11 +4143,17 @@ function fsSafeOpen(root: string, target: string, label: string, limit = maxRepo
   return { fd: opened.fd, stat: opened.stat };
 }
 
-function fsSafeReadBytes(root: string, target: string, label: string, limit = maxRepositoryReadBytes): Buffer {
+/** Async fs-safe bounded read: the fs-safe entry checks stay sync (bounded, non-blocking fast syscalls); only the bounded read awaits. */
+async function fsSafeReadBytesAsync(
+  root: string,
+  target: string,
+  label: string,
+  limit = maxRepositoryReadBytes,
+): Promise<Buffer> {
   const opened = fsSafeOpen(root, target, label, limit);
 
   try {
-    return readBoundedBuffer(opened.fd, label, limit);
+    return await readBoundedBufferAsync(opened.fd, label, limit);
   } finally {
     closeSync(opened.fd);
   }
@@ -4415,13 +5207,14 @@ function windowsWriteExclusiveOwned(
   return identity!;
 }
 
-function windowsReplaceAtomicUnlocked(
+/** Async Windows CAS replacement: same pinned-native opens, same staged/committed verification order; bounded reads and staging write/fsync await, descriptor-bound native ops stay sync. */
+async function windowsReplaceAtomicUnlockedAsync(
   root: string,
   target: string,
   expectedHash: string,
   contents: string,
   label: string,
-): void {
+): Promise<void> {
   reject(!windowsNativeBinding, label + ' requires the pinned native provider');
   const bytes = boundedContentBytes(contents, label);
   const opened = windowsOpenParent(root, target, label);
@@ -4443,7 +5236,10 @@ function windowsReplaceAtomicUnlocked(
         !currentIdentity.isFile() || currentIdentity.nlink !== 1n,
         label + ' target must be a regular single-link file',
       );
-      reject(rawHash(readBoundedBuffer(currentFd, label)) !== expectedHash, label + ' expected content hash is stale');
+      reject(
+        rawHash(await readBoundedBufferAsync(currentFd, label)) !== expectedHash,
+        label + ' expected content hash is stale',
+      );
     } finally {
       closeSync(currentFd);
     }
@@ -4453,8 +5249,8 @@ function windowsReplaceAtomicUnlocked(
       tempName,
       windowsNativeOpenFlags(fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL),
     ).fd;
-    windowsWriteAll(tempFd, bytes);
-    fsyncSync(tempFd);
+    await writeDescriptorAsync(tempFd, bytes, label);
+    await fsyncAsync(tempFd);
     const stagedIdentity = fstatSync(tempFd, { bigint: true });
     reject(
       !stagedIdentity.isFile() || stagedIdentity.nlink !== 1n,
@@ -4478,7 +5274,7 @@ function windowsReplaceAtomicUnlocked(
           !actual.isFile() || actual.nlink !== 1n || actual.dev !== identity.dev || actual.ino !== identity.ino,
           inputChanged,
         );
-        const observed = readBoundedBuffer(fd, label);
+        const observed = await readBoundedBufferAsync(fd, label);
         const matches = name === tempName ? observed.equals(bytes) : rawHash(observed) === expectedHash;
         reject(!matches, inputChanged);
       } finally {
@@ -4509,7 +5305,7 @@ function windowsReplaceAtomicUnlocked(
             resultIdentity.nlink !== 1n ||
             resultIdentity.dev !== stagedIdentity.dev ||
             resultIdentity.ino !== stagedIdentity.ino ||
-            !readBoundedBuffer(resultFd, label).equals(bytes),
+            !(await readBoundedBufferAsync(resultFd, label)).equals(bytes),
           label + ' replacement verification failed',
         );
       } finally {
@@ -4553,7 +5349,7 @@ async function windowsReplaceAtomicAsync(
     root,
     target + '.cas.lock',
     label + ' CAS',
-    async () => windowsReplaceAtomicUnlocked(root, target, expectedHash, contents, label),
+    async () => windowsReplaceAtomicUnlockedAsync(root, target, expectedHash, contents, label),
     lockRoot,
   );
 }
@@ -4757,24 +5553,24 @@ function windowsMoveNoReplaceAsync(
     const targetPath = windowsNativeRelative(root, target, label + ' target');
     reject(sourcePath === targetPath, label + ' source and target must differ');
 
-    const probe = (): 'source' | 'target' | 'conflict' => {
+    const probe = async (): Promise<'source' | 'target' | 'conflict'> => {
       const sourceExists = fsSafeFileExists(root, sourcePath, label + ' source probe');
       const targetExists = fsSafeFileExists(root, targetPath, label + ' target probe');
 
       if (sourceExists && !targetExists)
-        return rawHash(fsSafeReadBytes(root, sourcePath, label + ' source probe')) === expectedHash
+        return rawHash(await fsSafeReadBytesAsync(root, sourcePath, label + ' source probe')) === expectedHash
           ? 'source'
           : 'conflict';
 
       if (!sourceExists && targetExists)
-        return rawHash(fsSafeReadBytes(root, targetPath, label + ' target probe')) === expectedHash
+        return rawHash(await fsSafeReadBytesAsync(root, targetPath, label + ' target probe')) === expectedHash
           ? 'target'
           : 'conflict';
 
       return 'conflict';
     };
 
-    const before = probe();
+    const before = await probe();
 
     if (before === 'target') return 'already_moved';
 
@@ -4800,14 +5596,14 @@ function windowsMoveNoReplaceAsync(
         label + ' source must be a regular single-link file',
       );
       reject(
-        rawHash(readBoundedBuffer(sourceFd, label + ' source')) !== expectedHash,
+        rawHash(await readBoundedBufferAsync(sourceFd, label + ' source')) !== expectedHash,
         label + ' source digest changed',
       );
 
       try {
         windowsNativeBinding!.renameNoReplace(from.parentFd, from.basename, to.parentFd, to.basename);
       } catch (error) {
-        const after = probe();
+        const after = await probe();
 
         if (after === 'target')
           throw new SafeRepositoryMoveError(
@@ -4840,14 +5636,14 @@ function windowsMoveNoReplaceAsync(
           targetIdentity.nlink !== 1n ||
           targetIdentity.dev !== sourceIdentity.dev ||
           targetIdentity.ino !== sourceIdentity.ino ||
-          rawHash(readBoundedBuffer(targetFd, label + ' target')) !== expectedHash,
+          rawHash(await readBoundedBufferAsync(targetFd, label + ' target')) !== expectedHash,
         label + ' moved target failed source identity or digest verification',
       );
 
       return 'moved';
     } catch (error) {
       if (error instanceof SafeRepositoryMoveError) throw error;
-      const after = probe();
+      const after = await probe();
 
       if (after === 'source')
         throw new SafeRepositoryMoveError(
@@ -4942,6 +5738,39 @@ function linuxFileExistsUnlocked(root: string, target: string, label: string): b
     throw error;
   } finally {
     if (parentFd >= 0) closeSync(parentFd);
+  }
+}
+
+/** Async mirror of linuxFileExistsUnlocked: same .git spelling tolerance, same ENOENT=false, same parent-closure discipline. */
+async function linuxFileExistsUnlockedAsync(root: string, target: string, label: string): Promise<boolean> {
+  const absolute = path.resolve(root, target);
+  const relative = path.relative(root, absolute);
+  const segments = relative.toLowerCase() === '.git' ? ['.git'] : safeRelative(root, target, label);
+  let parentFd = -1;
+
+  try {
+    const parent = await openParentAsync(root, segments, label);
+    parentFd = parent.fd;
+
+    return await linuxFileExistsAtParentAsync(parent.fd, parent.name);
+  } catch (error) {
+    if (errnoCode(error) === 'ENOENT') return false;
+    throw error;
+  } finally {
+    if (parentFd >= 0) closeSync(parentFd);
+  }
+}
+
+/** Async mirror of linuxFileExistsAtParent: identical no-follow open probe and ENOENT=false. */
+async function linuxFileExistsAtParentAsync(parentFd: number, name: string): Promise<boolean> {
+  try {
+    const fd = await openDescriptorAsync(childPath(parentFd, name), fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
+    closeSync(fd);
+
+    return true;
+  } catch (error) {
+    if (errnoCode(error) === 'ENOENT') return false;
+    throw error;
   }
 }
 
@@ -5152,21 +5981,21 @@ async function linuxMoveNoReplaceAsync(
   const targetSegments = safeRelative(root, target, label + ' target');
   reject(sourceSegments.join('/') === targetSegments.join('/'), label + ' source and target must differ');
 
-  return withLinuxCasLocks(
+  return withLinuxCasLocksAsync(
     root,
     [
       { target: source, label: label + ' source' },
       { target, label: label + ' target' },
     ],
-    () => {
-      const probe = (candidate: string): string | null => {
-        if (!linuxFileExistsUnlocked(root, candidate, label + ' hash probe')) return null;
+    async () => {
+      const probe = async (candidate: string): Promise<string | null> => {
+        if (!(await linuxFileExistsUnlockedAsync(root, candidate, label + ' hash probe'))) return null;
 
-        return rawHash(readBytesUnlocked(root, candidate, label + ' hash probe'));
+        return rawHash(await readBytesUnlockedAsync(root, candidate, label + ' hash probe'));
       };
 
-      const sourceBefore = probe(source);
-      const targetBefore = probe(target);
+      const sourceBefore = await probe(source);
+      const targetBefore = await probe(target);
 
       if (sourceBefore === null && targetBefore === expectedHash) return 'already_moved';
 
@@ -5175,25 +6004,25 @@ async function linuxMoveNoReplaceAsync(
           'SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN',
           label + ' source/target state is conflicting',
         );
-      const from = openParent(root, sourceSegments, label + ' source');
-      const to = openParent(root, targetSegments, label + ' target');
+      const from = await openParentAsync(root, sourceSegments, label + ' source');
+      const to = await openParentAsync(root, targetSegments, label + ' target');
       let sourceFd = -1;
       let targetFd = -1;
 
       try {
-        sourceFd = openSync(childPath(from.fd, from.name), fsConstants.O_RDONLY | noFollow);
+        sourceFd = await openDescriptorAsync(childPath(from.fd, from.name), fsConstants.O_RDONLY | noFollow);
         const sourceStats = fstatSync(sourceFd, { bigint: true });
         regularFile(sourceStats, label + ' source');
         reject(
-          rawHash(readBoundedBuffer(sourceFd, label + ' source')) !== expectedHash,
+          rawHash(await readBoundedBufferAsync(sourceFd, label + ' source')) !== expectedHash,
           label + ' source digest changed',
         );
 
         try {
           linuxNativeBinding!.renameNoReplace(from.fd, from.name, to.fd, to.name);
         } catch (error) {
-          const sourceAfter = probe(source);
-          const targetAfter = probe(target);
+          const sourceAfter = await probe(source);
+          const targetAfter = await probe(target);
 
           if (sourceAfter === null && targetAfter === expectedHash)
             throw new SafeRepositoryMoveError(
@@ -5215,7 +6044,7 @@ async function linuxMoveNoReplaceAsync(
           );
         }
 
-        targetFd = openSync(childPath(to.fd, to.name), fsConstants.O_RDONLY | noFollow);
+        targetFd = await openDescriptorAsync(childPath(to.fd, to.name), fsConstants.O_RDONLY | noFollow);
         const targetStats = fstatSync(targetFd, { bigint: true });
         regularFile(targetStats, label + ' target');
         reject(
@@ -5223,19 +6052,19 @@ async function linuxMoveNoReplaceAsync(
           label + ' moved target identity differs from opened source',
         );
         reject(
-          rawHash(readBoundedBuffer(targetFd, label + ' target')) !== expectedHash,
+          rawHash(await readBoundedBufferAsync(targetFd, label + ' target')) !== expectedHash,
           label + ' moved target digest differs',
         );
-        fsyncSync(from.fd);
+        await fsyncAsync(from.fd);
 
         if (!sameFileIdentity(fstatSync(from.fd, { bigint: true }), fstatSync(to.fd, { bigint: true })))
-          fsyncSync(to.fd);
+          await fsyncAsync(to.fd);
 
         return 'moved';
       } catch (error) {
         if (error instanceof SafeRepositoryMoveError) throw error;
-        const sourceAfter = probe(source);
-        const targetAfter = probe(target);
+        const sourceAfter = await probe(source);
+        const targetAfter = await probe(target);
 
         if (sourceAfter === null && targetAfter === expectedHash)
           throw new SafeRepositoryMoveError(
@@ -5544,12 +6373,12 @@ function linuxAccess(root: string): SafeRepositoryAccess {
     ],
     assertAvailable: () => undefined,
     prepareExclusiveCreation: async () => {
-      linuxDirectoryIdentity(root, '.', 'exclusive-create root');
+      await linuxDirectoryIdentityAsync(root, 'exclusive-create root');
 
       return Object.freeze({
-        ensureDirectory: async (target: string, label: string) => ensureDirectory(root, target, label),
+        ensureDirectory: async (target: string, label: string) => ensureDirectoryAsync(root, target, label),
         writeExclusive: async (target: string, contents: string, label: string) =>
-          writeExclusive(root, target, contents, label),
+          writeExclusiveEntryAsync(root, target, contents, label),
       });
     },
     readText: (target, label) => readText(root, target, label),
@@ -5582,13 +6411,13 @@ function linuxAccess(root: string): SafeRepositoryAccess {
     directoryIdentity: (target, label) => directoryIdentity(root, target, label),
     observeFileIdentity: (target, label) => linuxObserveFileIdentity(root, target, label),
     ensureDirectory: (target, label) => ensureDirectory(root, target, label),
-    ensureDirectoryAsync: async (target, label) => ensureDirectory(root, target, label),
+    ensureDirectoryAsync: async (target, label) => ensureDirectoryAsync(root, target, label),
     writeExclusive: (target, contents, label) => writeExclusive(root, target, contents, label),
-    writeExclusiveAsync: async (target, contents, label) => writeExclusive(root, target, contents, label),
+    writeExclusiveAsync: async (target, contents, label) => writeExclusiveEntryAsync(root, target, contents, label),
     writeExclusiveAtomicAsync: async (target, contents, label) => {
       assertFsSafeNativeCreateEnabled(label);
       assertLinuxNativeProviderCurrent(label);
-      const identity = linuxDirectoryIdentity(root, '.', label);
+      const identity = await linuxDirectoryIdentityAsync(root, label);
       const bytes = boundedContentBytes(contents, label);
 
       const opened = await createFsSafeRoot(root, {
@@ -5598,24 +6427,31 @@ function linuxAccess(root: string): SafeRepositoryAccess {
         mode: 0o600,
       });
 
-      reject(linuxDirectoryIdentity(root, '.', label) !== identity, label + ' root changed during atomic-create setup');
+      reject(
+        (await linuxDirectoryIdentityAsync(root, label)) !== identity,
+        label + ' root changed during atomic-create setup',
+      );
       const relative = fsSafeRelative(root, target, label);
       assertFsSafeNativeCreateEnabled(label);
       assertLinuxNativeProviderCurrent(label);
       await opened.create(relative, bytes, { mkdir: false, mode: 0o600 });
       assertFsSafeNativeCreateEnabled(label);
       assertLinuxNativeProviderCurrent(label);
-      reject(linuxDirectoryIdentity(root, '.', label) !== identity, label + ' root changed during atomic publication');
       reject(
-        rawHash(fsSafeReadBytes(root, target, label)) !== rawHash(bytes),
+        (await linuxDirectoryIdentityAsync(root, label)) !== identity,
+        label + ' root changed during atomic publication',
+      );
+      reject(
+        rawHash(await fsSafeReadBytesAsync(root, target, label)) !== rawHash(bytes),
         label + ' atomic publication afterimage differs',
       );
     },
-    writeExclusiveBytesAsync: async (target, contents, label) => writeExclusive(root, target, contents, label),
+    writeExclusiveBytesAsync: async (target, contents, label) =>
+      writeExclusiveEntryAsync(root, target, contents, label),
     replaceAtomic: (target, expectedHash, contents, label) =>
       replaceAtomicLinux(root, target, expectedHash, contents, label),
     replaceAtomicAsync: async (target, expectedHash, contents, label) =>
-      replaceAtomicLinux(root, target, expectedHash, contents, label),
+      replaceAtomicLinuxAsync(root, target, expectedHash, contents, label),
     withExclusiveLock: (target, label, operation) => withExclusiveLock(root, target, label, operation),
     withExclusiveLockAsync: (target, label, operation) => withExclusiveLockAsync(root, target, label, operation),
     compareReserveReplace: (target, expectedHash, contents, label) =>

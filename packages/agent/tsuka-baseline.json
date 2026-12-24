@@ -18,13 +18,13 @@
     },
     {
       "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#directoryHandle",
-      "fingerprint": "effcb681fe5043ed"
+      "key": "src/config/safe-repository-access.ts#linuxOrphanBackupNames",
+      "fingerprint": "36d2d5a894f36ea2"
     },
     {
       "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#linuxOrphanBackupNames",
-      "fingerprint": "36d2d5a894f36ea2"
+      "key": "src/config/safe-repository-access.ts#linuxProcessIsAlive",
+      "fingerprint": "82085679a6c84e98"
     },
     {
       "rule": "blocking-in-async",
@@ -38,23 +38,13 @@
     },
     {
       "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#openDirectory",
-      "fingerprint": "b7c95ba682ea3663"
-    },
-    {
-      "rule": "blocking-in-async",
       "key": "src/config/safe-repository-access.ts#openExclusiveLockAt",
       "fingerprint": "c856eeab9406030a"
     },
     {
       "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#openFile",
-      "fingerprint": "25cf572b37ab5756"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#openParent",
-      "fingerprint": "c962845af5ef7880"
+      "key": "src/config/safe-repository-access.ts#readableClonedFile",
+      "fingerprint": "7d2fb598d870f1c9"
     },
     {
       "rule": "blocking-in-async",
@@ -73,18 +63,8 @@
     },
     {
       "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#readableClonedFile",
-      "fingerprint": "7d2fb598d870f1c9"
-    },
-    {
-      "rule": "blocking-in-async",
       "key": "src/config/safe-repository-access.ts#reclaimStaleReclaimGuard",
       "fingerprint": "6e1b156f83363c24"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#recoverLinuxOrphanBackup",
-      "fingerprint": "e5abad06afc65a32"
     },
     {
       "rule": "blocking-in-async",
@@ -108,18 +88,8 @@
     },
     {
       "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#replaceAtomicLinux",
-      "fingerprint": "e84245f6c2453541"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#verifyLinuxTargetPath",
-      "fingerprint": "b170c2ba2c31a3b7"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#windowsReplaceAtomicUnlocked",
-      "fingerprint": "49716a4174d37d93"
+      "key": "src/config/safe-repository-access.ts#staleReclaimGuardStats",
+      "fingerprint": "fb7241591765db30"
     },
     {
       "rule": "blocking-in-async",
@@ -138,8 +108,8 @@
     },
     {
       "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#writeExclusiveUnlocked",
-      "fingerprint": "8ac96c79f73b95fc"
+      "key": "src/config/safe-repository-access.ts#writeCopiedChunk",
+      "fingerprint": "ebf546a57a64456c"
     },
     {
       "rule": "module-cycle",
