@@ -516,13 +516,6 @@ Windows v0.1.29 не повернув діагностику дубльован�
 1. Додати `tooling/process.ts` з `runSync` і `git`; `bin` зберігає власний захищений `committedGit`. Повідомлення з `UNKNOWN` передавати параметром.
 2. Контролер реекспортує перевірку з `bin`, диференційний тест замінює один тест на тих самих фікстурах. Очікуване скорочення — близько 300 рядків.
 
-#### Observed і preflight — спільні ядра
-
-**P2 · M.** [observed-research-result](../src/orchestration/observed-research-result.ts) і [observed-synthesis-result](../src/orchestration/observed-synthesis-result.ts) мають близько 175 спільних рядків, зокрема `parsedObject`, `parseAccepted` і пролог побудови. [source-preflight](../src/orchestration/source-preflight.ts) і [source-preflight-operations](../src/orchestration/source-preflight-operations.ts) двічі перевіряють набір підготовок, включно з `preparationConfigMatches`.
-
-1. Винести спільне ядро observed-результату з префіксом повідомлення як параметром; тексти помилок закріплено тестами.
-2. Одна `verifyPreparationSet` у `source-preflight.ts`; зміну пройти через security review, бо це гейт. Очікуване скорочення — 200–290 рядків.
-
 #### CLI run.ts — чисті перевірки в src і декомпозиція run()
 
 **P3 · L · після примітивів перевірок.** `run()` у [run.ts](../bin/run.ts) — одна функція приблизно на 4 600 рядків (від рядка 7960). У файлі 179 чистих guard-функцій (~2 тис. рядків), у `runtime-config-rebind.ts` — ще 83. Таблиця меж вимагає, щоб чисті перевірки працювали без запуску команди.

@@ -34,6 +34,7 @@ import { workflowWorkItemSchema } from './workflow-session-reservation-contract.
 import {
   requiresSourcePrewriterSecurityReview,
   validateSourceWritePreflight,
+  verifyPreparationSet,
   type SourceWritePreflightInput,
 } from './source-preflight.js';
 import {
@@ -45,11 +46,7 @@ import {
 } from './admitted-development-packet.js';
 import { readAdmittedSessionExecutionContext } from './admitted-session-execution.js';
 import { lifecyclePreparationObservationSchema, validateWorkSessionRunBinding } from './final-assurance.js';
-import {
-  observedReceiptEvidenceReference,
-  sourcePreparationJournalEvidence,
-  validateObservedEvidenceReferences,
-} from './observed-receipt-evidence.js';
+import { observedReceiptEvidenceReference, validateObservedEvidenceReferences } from './observed-receipt-evidence.js';
 import type { LocalSourceWriteAuthorization } from './local-source-authorization.js';
 import type { LifecycleArtifactReference } from '../lifecycle/lifecycle-state.js';
 import type { MastraLedgerItem, MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';
@@ -57,7 +54,6 @@ import { parseSessionBridgeObservation, type SessionBridgeObservation } from './
 import {
   hasFreshCorrectiveGeneration,
   historicalCorrectiveAuthorizationConfigMatches,
-  historicalCorrectivePreparationConfigMatches,
 } from './historical-corrective-rebind.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
@@ -1354,101 +1350,19 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
     'development task packet is stale or differs from admitted scope',
   );
 
-  const kinds = lifecyclePreparationObservationSchema.shape.kind.options;
-
-  const currentReferences = work.lifecycle.references.filter(
-    (reference) =>
-      kinds.some((kind) => kind === reference.kind) &&
-      reference.artifact_schema === 'LifecyclePreparationObservation/v1' &&
-      reference.disposition === 'current',
+  const { records, journalEvidence } = verifyPreparationSet(
+    { ...context, work },
+    {
+      incomplete: 'current preparation set is incomplete',
+      reference: 'preparation reference is not current or its bytes changed',
+      record: 'lifecycle preparation record is invalid',
+      stale: 'lifecycle preparation is stale, foreign, has a GAP, or lacks required observations',
+      evidenceReference: 'preparation observation is missing its evidence reference',
+      missingMechanics: null,
+      journalEvidence: 'preparation cites a journal observation that is not current',
+      duplicate: 'lifecycle preparation set has duplicate kinds',
+    },
   );
-
-  requireCurrent(context.preparations.length === currentReferences.length, 'current preparation set is incomplete');
-
-  const journalItems = sourcePreparationJournalEvidence(
-    journal,
-    work,
-    context.planningJournal,
-    context.successorReceipt ?? null,
-  );
-
-  const records = new Map<string, ReturnType<typeof lifecyclePreparationObservationSchema.parse>>();
-
-  const mechanics = {
-    source_plan: ['scope_acceptance_trace', 'verification_rollback'],
-    platform_knowledge: ['platform_contracts', 'official_reference_lookup'],
-    implementation_policy: ['root_cause_owner', 'affected_callers', 'existing_primitives'],
-    change_impact_pre: ['affected_paths', 'invalidation', 'rollback'],
-    documentation_validation: ['current_inventory', 'current_clear'],
-  };
-
-  const preparationConfigMatches = (configDigest: string): boolean =>
-    historicalCorrectivePreparationConfigMatches({
-      receipt: context.successorReceipt ?? null,
-      identity: {
-        repository_id: binding.repository_id,
-        project_ids: binding.project_ids,
-        integrations_digest: binding.integrations_digest,
-        work_id: binding.lifecycle_work_id,
-      },
-      attempt: journal.state.attempt,
-      work,
-      configDigest,
-      correctionAuthorized: hasFreshCorrectiveGeneration(work, journal.state, context.successorReceipt ?? null),
-    });
-
-  for (const item of context.preparations) {
-    const reference = item.reference;
-    requireCurrent(
-      reference.schema === 'LifecycleArtifactReference/v1' &&
-        kinds.some((kind) => kind === reference.kind) &&
-        reference.artifact_schema === 'LifecyclePreparationObservation/v1' &&
-        reference.disposition === 'current' &&
-        reference.source_revision === binding.work_source_revision &&
-        reference.scope_id === binding.scope_id &&
-        canonicalJsonDigest(reference.ac_ids) === canonicalJsonDigest(binding.ac_ids) &&
-        sha256(item.bytes) === reference.sha256 &&
-        currentReferences.some((current) => canonicalJsonDigest(current) === canonicalJsonDigest(reference)),
-      'preparation reference is not current or its bytes changed',
-    );
-    let prepared: ReturnType<typeof lifecyclePreparationObservationSchema.parse>;
-
-    try {
-      prepared = lifecyclePreparationObservationSchema.parse(JSON.parse(Buffer.from(item.bytes).toString('utf8')));
-    } catch {
-      throw new Error('source write preflight: lifecycle preparation record is invalid');
-    }
-
-    requireCurrent(
-      prepared.kind === reference.kind &&
-        prepared.record_id === reference.record_id &&
-        prepared.work_id === binding.lifecycle_work_id &&
-        prepared.attempt === journal.state.attempt &&
-        prepared.source_revision === binding.work_source_revision &&
-        prepared.scope_id === binding.scope_id &&
-        preparationConfigMatches(prepared.config_digest) &&
-        canonicalJsonDigest(prepared.ac_ids) === canonicalJsonDigest(binding.ac_ids) &&
-        prepared.status === 'pass' &&
-        prepared.gaps.length === 0 &&
-        (mechanics[prepared.kind] ?? []).every((mechanic) =>
-          prepared.observations.some((observation) => observation.mechanic === mechanic),
-        ),
-      'lifecycle preparation is stale, foreign, has a GAP, or lacks required observations',
-    );
-    validateObservedEvidenceReferences(prepared.evidence_refs);
-    requireCurrent(
-      prepared.observations.every((observation) => prepared.evidence_refs.includes(observation.evidence_ref)),
-      'preparation observation is missing its evidence reference',
-    );
-
-    for (const referenceValue of prepared.evidence_refs) {
-      if (referenceValue.startsWith('artifact://session-observation/'))
-        requireCurrent(journalItems.has(referenceValue), 'preparation cites a journal observation that is not current');
-    }
-
-    requireCurrent(!records.has(prepared.kind), 'lifecycle preparation set has duplicate kinds');
-    records.set(prepared.kind, prepared);
-  }
 
   requireCurrent(records.has('source_plan'), 'task-source mutation requires a current source plan');
 
@@ -1461,7 +1375,7 @@ function validateTaskSourcePlanAndSecurity(context: TaskSourceMutationPolicyCont
         ) ?? [];
 
     const reviewers = securityReviewers(config, binding.workflow_id);
-    const evidence = security[0] && journalItems.get(security[0].evidence_ref);
+    const evidence = security[0] && journalEvidence.get(security[0].evidence_ref);
     requireCurrent(
       records.has('implementation_policy') &&
         security.length === 1 &&

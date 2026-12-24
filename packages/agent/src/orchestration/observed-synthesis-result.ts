@@ -1,35 +1,28 @@
-import { createHash } from 'node:crypto';
-import path from 'node:path';
 import { structuredJsonValue, type CanonicalJsonValue } from '../contracts/canonical-json-core.js';
-import { validateAcceptanceManifestSchema as validAcceptance } from '../contracts/acceptance-manifest-schema.js';
-import { validateImplementationScope as validScope } from '../contracts/implementation-scope.js';
-import { runtimeConfigDigest, type AgentRuntimeConfig } from '../config/runtime-config.js';
-import { sessionHandoffDatabaseRelativePath } from '../config/project-paths.js';
+import type { AgentRuntimeConfig } from '../config/runtime-config.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
 import type { WorkState } from '../host-state-types.js';
 import { qualifiedResearchSourceCatalog, resolveQualifiedResearchSource } from '../research-source-catalog.js';
 import {
-  validateActivationUse,
   validateResearchResult,
   validateResearchSynthesis,
   validateSynthesisExternalValidationForResults,
   validateSynthesisReferencesForResults,
-  type ActivationUse,
   type ResearchResult,
   type ResearchSynthesis,
 } from '../research-journal-contract.js';
-import type { LocalWorkAdmissionInput } from './local-work-admission.js';
 import type { MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';
 import { validateResearchJournalItem } from './mastra-session-ledger-codec.js';
 import {
-  parseSessionBridgeObservation,
-  type SessionBridgeObservation,
-  type SessionBridgeRequest,
-} from './mastra-session-bridge-contract.js';
+  admitObservedReport,
+  observedProvenance,
+  parseObservedSummary,
+  requireObserved,
+  sha256,
+  type ObservedReportInput,
+} from './observed-research-result.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
-
-const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 
 const substantiveKeys = [
   'schema',
@@ -58,21 +51,7 @@ export const synthesisObservationOutputContract = Object.freeze({
 });
 
 function requireSynthesis(condition: {} | null | undefined, message: string): asserts condition {
-  if (!condition) throw new Error(`observed synthesis result: ${message}`);
-}
-
-function parseAccepted<T extends object>(bytes: Buffer, valid: (value: unknown) => value is T, label: string): T {
-  let value: unknown;
-
-  try {
-    value = JSON.parse(bytes.toString('utf8'));
-  } catch {
-    throw new Error(`observed synthesis result: ${label} is not JSON`);
-  }
-
-  requireSynthesis(valid(value) && isPlainRecord(value), `${label} schema is invalid`);
-
-  return value;
+  requireObserved('synthesis', condition, message);
 }
 
 function observedCitations(entries: unknown, field: 'source_refs' | 'evidence_refs'): readonly unknown[] {
@@ -92,16 +71,7 @@ function observedCitations(entries: unknown, field: 'source_refs' | 'evidence_re
   });
 }
 
-export interface ObservedSynthesisResultInput {
-  readonly config: AgentRuntimeConfig;
-  readonly observation: SessionBridgeObservation;
-  readonly request: SessionBridgeRequest;
-  readonly issueId: string;
-  readonly activationUse: ActivationUse;
-  readonly work: WorkState;
-  readonly scopeBytes: Buffer;
-  readonly acceptanceBytes: Buffer;
-  readonly workItem: LocalWorkAdmissionInput['workItem'];
+export interface ObservedSynthesisResultInput extends ObservedReportInput {
   readonly researchResults: readonly ResearchResult[];
 }
 
@@ -310,69 +280,24 @@ export function synthesisSourceCatalog(results: readonly ResearchResult[]) {
 
 /** Bind agent synthesis to every admitted predecessor result and current issued action. */
 export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput): ResearchSynthesis {
-  const { config, request, issueId, work, workItem } = input;
-  const observation = parseSessionBridgeObservation(input.observation);
-  const activation = validateActivationUse(input.activationUse);
+  const { config, request } = input;
 
-  const scope = parseAccepted(input.scopeBytes, validScope, 'accepted scope');
-  const acceptance = parseAccepted(input.acceptanceBytes, validAcceptance, 'accepted acceptance');
-
-  const binding = work.binding;
-  const stage = config.workflows[request.workflow_id]?.stages.find((item) => item.id === request.stage_id);
-  const assignment = stage?.assignments[request.assignment_index];
-  requireSynthesis(
-    work.schema === 'WorkState/v1' &&
-      work.lease !== null &&
-      work.execution.run_id === request.run_id &&
-      work.execution.status === 'active' &&
-      workItem.id === binding.provider_work_item_id &&
-      canonicalJsonDigest(workItem) === binding.work_item_digest &&
-      request.workflow_id === binding.workflow_id &&
-      request.config_digest === runtimeConfigDigest(config) &&
-      request.config_digest === binding.config_digest &&
-      request.scope_digest === binding.work_source_revision &&
-      request.scope_digest === scope.source_revision &&
-      request.scope_digest === acceptance.source_revision &&
-      scope.scope_id === binding.scope_id &&
-      acceptance.scope === scope.scope_id &&
-      scope.work_id === binding.lifecycle_work_id &&
-      sha256(input.scopeBytes) === work.contracts.scope.sha256 &&
-      sha256(input.scopeBytes) === binding.scope_contract_digest &&
-      sha256(input.acceptanceBytes) === work.contracts.acceptance.sha256 &&
-      sha256(input.acceptanceBytes) === binding.acceptance_manifest_digest &&
-      canonicalJsonDigest(scope.ac_ids) === canonicalJsonDigest(acceptance.ac_ids) &&
-      canonicalJsonDigest(scope.ac_ids) === canonicalJsonDigest(binding.ac_ids) &&
-      scope.attribution?.thread_id === work.lease.thread_id &&
-      stage?.kind === 'synthesize' &&
+  const { observation, activation, scope, binding } = admitObservedReport(
+    'synthesis',
+    input,
+    (stage, use) =>
+      stage.kind === 'synthesize' &&
       stage.produces.includes('ResearchSynthesis/v1') &&
-      assignment?.role === request.role &&
-      observation.status === 'reported_complete' &&
-      observation.action_id === request.action_id &&
-      observation.issue_id === issueId &&
-      observation.output_digest === canonicalJsonDigest(observation.summary) &&
-      activation.work_item_id === binding.lifecycle_work_id &&
-      activation.source_revision === binding.work_source_revision &&
-      activation.scope_id === binding.scope_id &&
-      activation.phase === 'plan' &&
-      activation.lane === 'synthesizer',
-    'native report is outside the admitted synthesis action',
+      use.phase === 'plan' &&
+      use.lane === 'synthesizer',
   );
-  let content: unknown;
 
-  try {
-    content = JSON.parse(observation.summary);
-  } catch {
-    throw new Error('observed synthesis result: summary is not structured JSON');
-  }
+  const output = parseObservedSummary('synthesis', observation.summary, {
+    name: 'summary',
+    keys: substantiveKeys,
+    schema: 'VidaSynthesisObservationOutput/v1',
+  });
 
-  requireSynthesis(
-    isPlainRecord(content) &&
-      Object.keys(content).length === substantiveKeys.length &&
-      substantiveKeys.every((key) => Object.hasOwn(content, key)) &&
-      content.schema === 'VidaSynthesisObservationOutput/v1',
-    'synthesis summary has unsupported or missing fields',
-  );
-  const output = content;
   requireSynthesis(
     input.researchResults.length > 0 &&
       new Set(input.researchResults.map((result) => result.result_id)).size === input.researchResults.length &&
@@ -436,11 +361,7 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
     );
   }
 
-  const pointer = sessionHandoffDatabaseRelativePath(config);
-  requireSynthesis(
-    !path.posix.isAbsolute(pointer) && !pointer.includes('..') && !pointer.includes('\\') && !pointer.includes(':'),
-    'persisted observation pointer is unsafe',
-  );
+  const provenance = observedProvenance('synthesis', config, activation, observation);
 
   const body = {
     schema: 'ResearchSynthesis/v1' as const,
@@ -461,21 +382,7 @@ export function buildObservedSynthesisResult(input: ObservedSynthesisResultInput
     recommendation: output.recommendation,
     completeness: output.completeness,
     readiness: output.readiness,
-    instruction_activation: {
-      use_id: activation.use_id,
-      risk: activation.risk,
-      phase: activation.phase,
-      lane: activation.lane,
-      trigger: activation.trigger,
-      required_instruction_ids: activation.required_instruction_ids,
-      instruction_ids: activation.instruction_ids,
-      registry_digest: activation.registry_digest,
-      source_digests: activation.source_digests,
-    },
-    actor: observation.agent_id,
-    pointer,
-    created_at: activation.timestamp,
-    updated_at: activation.timestamp,
+    ...provenance,
   };
 
   // structuredJsonValue rebuilds the body as canonical JSON exactly as the validator's own shape gate does;

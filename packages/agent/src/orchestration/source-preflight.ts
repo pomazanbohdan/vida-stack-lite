@@ -272,14 +272,6 @@ function verifyPendingRequestPreview(
     fail('Host request is not a current unreserved Source attempt preview');
 }
 
-function parsePreparation(bytes: Uint8Array): LifecyclePreparationObservation {
-  try {
-    return lifecyclePreparationObservationSchema.parse(JSON.parse(Buffer.from(bytes).toString('utf8')));
-  } catch {
-    return fail('lifecycle preparation record does not match LifecyclePreparationObservation/v1');
-  }
-}
-
 function allJournalItems(journal: MastraSessionLedgerSnapshot): readonly MastraLedgerItem[] {
   return [...journal.state.completed.flatMap((wave) => wave.items), ...journal.state.items];
 }
@@ -356,6 +348,127 @@ function configuredSecurityReviewer(
     return [];
 
   return [{ stageId: stage.id, assignmentIndex: security!.assignmentIndex, role: security!.assignment.role }];
+}
+
+/** Error texts of one preflight gate; `missingMechanics: null` folds that rejection into `stale`. */
+export interface PreparationSetMessages {
+  readonly incomplete: string;
+  readonly reference: string;
+  readonly record: string;
+  readonly stale: string;
+  readonly evidenceReference: string;
+  readonly missingMechanics: ((kind: PreparationKind) => string) | null;
+  readonly journalEvidence: string;
+  readonly duplicate: string;
+}
+
+const preparationMechanics: Record<PreparationKind, readonly string[]> = {
+  source_plan: ['scope_acceptance_trace', 'verification_rollback'],
+  platform_knowledge: ['platform_contracts', 'official_reference_lookup'],
+  implementation_policy: ['root_cause_owner', 'affected_callers', 'existing_primitives'],
+  change_impact_pre: ['affected_paths', 'invalidation', 'rollback'],
+  documentation_validation: ['current_inventory', 'current_clear'],
+};
+
+/**
+ * The one preparation gate of Source writes and task-source mutations: the supplied set must be
+ * exactly the current lifecycle references, with unchanged bytes, passing current records,
+ * required mechanics and current journal citations.
+ */
+export function verifyPreparationSet(
+  input: Pick<SourceWritePreflightInput, 'journal' | 'planningJournal' | 'successorReceipt' | 'preparations'> & {
+    readonly work: NonNullable<HostStateSnapshot['work']>;
+  },
+  messages: PreparationSetMessages,
+) {
+  const { work, journal } = input;
+  const binding = work.binding;
+  const receipt = input.successorReceipt ?? null;
+  const preparationKinds: readonly string[] = lifecyclePreparationObservationSchema.shape.kind.options;
+
+  const currentReferences = work.lifecycle.references.filter(
+    (reference) =>
+      preparationKinds.includes(reference.kind) &&
+      reference.artifact_schema === 'LifecyclePreparationObservation/v1' &&
+      reference.disposition === 'current',
+  );
+
+  if (input.preparations.length !== currentReferences.length) fail(messages.incomplete);
+
+  const journalEvidence = sourcePreparationJournalEvidence(journal, work, input.planningJournal, receipt);
+
+  const configMatches = (configDigest: string): boolean =>
+    historicalCorrectivePreparationConfigMatches({
+      receipt,
+      identity: workIdentity(work),
+      attempt: journal.state.attempt,
+      work,
+      configDigest,
+      correctionAuthorized: hasFreshCorrectiveGeneration(work, journal.state, receipt),
+    });
+
+  const references: LifecycleArtifactReference[] = [];
+  const records = new Map<PreparationKind, LifecyclePreparationObservation>();
+
+  for (const item of input.preparations) {
+    const reference = item.reference;
+
+    if (
+      reference.schema !== 'LifecycleArtifactReference/v1' ||
+      !preparationKinds.includes(reference.kind) ||
+      reference.artifact_schema !== 'LifecyclePreparationObservation/v1' ||
+      reference.disposition !== 'current' ||
+      reference.source_revision !== binding.work_source_revision ||
+      reference.scope_id !== binding.scope_id ||
+      !same(reference.ac_ids, binding.ac_ids) ||
+      sha256(item.bytes) !== reference.sha256 ||
+      !currentReferences.some((current) => same(current, reference))
+    )
+      fail(messages.reference);
+    let record: LifecyclePreparationObservation;
+
+    try {
+      record = lifecyclePreparationObservationSchema.parse(JSON.parse(Buffer.from(item.bytes).toString('utf8')));
+    } catch {
+      fail(messages.record);
+    }
+
+    const missingMechanics = !preparationMechanics[record.kind].every((mechanic) =>
+      record.observations.some((observation) => observation.mechanic === mechanic),
+    );
+
+    if (
+      record.kind !== reference.kind ||
+      record.record_id !== reference.record_id ||
+      record.work_id !== binding.lifecycle_work_id ||
+      record.attempt !== journal.state.attempt ||
+      record.source_revision !== binding.work_source_revision ||
+      record.scope_id !== binding.scope_id ||
+      !configMatches(record.config_digest) ||
+      !same(record.ac_ids, binding.ac_ids) ||
+      record.status !== 'pass' ||
+      record.gaps.length !== 0 ||
+      (messages.missingMechanics === null && missingMechanics)
+    )
+      fail(messages.stale);
+    validateObservedEvidenceReferences(record.evidence_refs);
+
+    if (!record.observations.every((observation) => record.evidence_refs.includes(observation.evidence_ref)))
+      fail(messages.evidenceReference);
+
+    if (missingMechanics && messages.missingMechanics) fail(messages.missingMechanics(record.kind));
+
+    for (const evidenceRef of record.evidence_refs) {
+      if (evidenceRef.startsWith('artifact://session-observation/') && !journalEvidence.has(evidenceRef))
+        fail(messages.journalEvidence);
+    }
+
+    if (records.has(record.kind)) fail(messages.duplicate);
+    records.set(record.kind, record);
+    references.push(reference);
+  }
+
+  return { records, references, journalEvidence };
 }
 
 function validateSecurityObservation(
@@ -633,93 +746,19 @@ export function validateSourceWritePreflight(input: SourceWritePreflightInput): 
   )
     fail('development task packet is stale or differs from admitted scope');
 
-  const preparationKinds: readonly string[] = lifecyclePreparationObservationSchema.shape.kind.options;
-
-  const currentPreparationReferences = work.lifecycle.references.filter(
-    (reference) =>
-      preparationKinds.includes(reference.kind) &&
-      reference.artifact_schema === 'LifecyclePreparationObservation/v1' &&
-      reference.disposition === 'current',
+  const { records, references, journalEvidence } = verifyPreparationSet(
+    { ...input, work },
+    {
+      incomplete: 'preparation artifacts do not match current applicable lifecycle references',
+      reference: 'preparation reference is not current or its bytes changed',
+      record: 'lifecycle preparation record does not match LifecyclePreparationObservation/v1',
+      stale: 'lifecycle preparation is stale, foreign, or has a GAP',
+      evidenceReference: 'preparation observation is missing its evidence reference',
+      missingMechanics: (kind) => 'required lifecycle preparation observations are missing: ' + kind,
+      journalEvidence: 'preparation cites a journal observation that is not current',
+      duplicate: 'lifecycle preparation set has duplicate kinds',
+    },
   );
-
-  if (input.preparations.length !== currentPreparationReferences.length)
-    fail('preparation artifacts do not match current applicable lifecycle references');
-
-  const journalEvidence = sourcePreparationJournalEvidence(
-    journal,
-    work,
-    input.planningJournal,
-    input.successorReceipt ?? null,
-  );
-
-  const preparationConfigMatches = (configDigest: string): boolean =>
-    historicalCorrectivePreparationConfigMatches({
-      receipt: input.successorReceipt ?? null,
-      identity,
-      attempt: journal.state.attempt,
-      work,
-      configDigest,
-      correctionAuthorized: hasFreshCorrectiveGeneration(work, journal.state, input.successorReceipt ?? null),
-    });
-
-  const references: LifecycleArtifactReference[] = [];
-  const records = new Map<PreparationKind, LifecyclePreparationObservation>();
-
-  for (const item of input.preparations) {
-    const reference = item.reference;
-
-    if (
-      reference.schema !== 'LifecycleArtifactReference/v1' ||
-      !preparationKinds.includes(reference.kind) ||
-      reference.artifact_schema !== 'LifecyclePreparationObservation/v1' ||
-      reference.disposition !== 'current' ||
-      reference.source_revision !== binding.work_source_revision ||
-      reference.scope_id !== binding.scope_id ||
-      !same(reference.ac_ids, binding.ac_ids) ||
-      sha256(item.bytes) !== reference.sha256 ||
-      !currentPreparationReferences.some((current) => same(current, reference))
-    )
-      fail('preparation reference is not current or its bytes changed');
-    const record = parsePreparation(item.bytes);
-
-    if (
-      record.kind !== reference.kind ||
-      record.record_id !== reference.record_id ||
-      record.work_id !== identity.work_id ||
-      record.attempt !== journal.state.attempt ||
-      record.source_revision !== binding.work_source_revision ||
-      record.scope_id !== binding.scope_id ||
-      !preparationConfigMatches(record.config_digest) ||
-      !same(record.ac_ids, binding.ac_ids) ||
-      record.status !== 'pass' ||
-      record.gaps.length !== 0
-    )
-      fail('lifecycle preparation is stale, foreign, or has a GAP');
-    validateObservedEvidenceReferences(record.evidence_refs);
-
-    if (!record.observations.every((observation) => record.evidence_refs.includes(observation.evidence_ref)))
-      fail('preparation observation is missing its evidence reference');
-
-    const mechanics: Record<PreparationKind, readonly string[]> = {
-      source_plan: ['scope_acceptance_trace', 'verification_rollback'],
-      platform_knowledge: ['platform_contracts', 'official_reference_lookup'],
-      implementation_policy: ['root_cause_owner', 'affected_callers', 'existing_primitives'],
-      change_impact_pre: ['affected_paths', 'invalidation', 'rollback'],
-      documentation_validation: ['current_inventory', 'current_clear'],
-    };
-
-    if (!mechanics[record.kind].every((mechanic) => record.observations.some((item) => item.mechanic === mechanic)))
-      fail('required lifecycle preparation observations are missing: ' + record.kind);
-
-    for (const evidenceRef of record.evidence_refs) {
-      if (evidenceRef.startsWith('artifact://session-observation/') && !journalEvidence.has(evidenceRef))
-        fail('preparation cites a journal observation that is not current');
-    }
-
-    if (records.has(record.kind)) fail('lifecycle preparation set has duplicate kinds');
-    records.set(record.kind, record);
-    references.push(reference);
-  }
 
   if (!records.has('source_plan')) fail('Source write requires a current source plan');
 

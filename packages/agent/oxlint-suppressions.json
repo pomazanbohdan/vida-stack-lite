@@ -2221,14 +2221,6 @@
       "count": 1
     }
   },
-  "tests/source-preflight.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 3
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
-    }
-  },
   "tests/staged-runtime-witness.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1

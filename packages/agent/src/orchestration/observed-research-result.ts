@@ -41,8 +41,6 @@ const substantiveKeys = [
   'readiness',
 ] as const;
 
-const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
-
 /** Include this structured output contract in the issued research next_action. */
 export const researchObservationOutputContract = Object.freeze({
   schema: 'VidaResearchObservationOutputContract/v1',
@@ -51,29 +49,12 @@ export const researchObservationOutputContract = Object.freeze({
   evidence_refs: 'The observation evidence_refs must equal the source_refs source_id set.',
 });
 
-function requireResearch(condition: unknown, message: string): asserts condition {
-  if (!condition) throw new Error(`observed research result: ${message}`);
-}
+/** Selects the error-message prefix of the builder that uses these shared checks. */
+type ObservedResultLabel = 'research' | 'synthesis';
 
-function sorted(values: readonly string[]): readonly string[] {
-  return [...values].sort();
-}
+type ConfiguredStage = AgentRuntimeConfig['workflows'][string]['stages'][number];
 
-function parsedObject<T extends object>(bytes: Buffer, valid: (value: unknown) => value is T, label: string): T {
-  let value: unknown;
-
-  try {
-    value = JSON.parse(bytes.toString('utf8'));
-  } catch {
-    throw new Error(`observed research result: ${label} is not JSON`);
-  }
-
-  requireResearch(valid(value) && isPlainRecord(value), `${label} schema is invalid`);
-
-  return value;
-}
-
-export interface ObservedResearchResultInput {
+export interface ObservedReportInput {
   readonly config: AgentRuntimeConfig;
   readonly observation: SessionBridgeObservation;
   readonly request: SessionBridgeRequest;
@@ -85,18 +66,52 @@ export interface ObservedResearchResultInput {
   readonly workItem: LocalWorkAdmissionInput['workItem'];
 }
 
-/** Convert one persisted native research report; only substantive fields come from the agent. */
-export function buildObservedResearchResult(input: ObservedResearchResultInput): ResearchResult {
+export const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
+
+export function requireObserved(
+  label: ObservedResultLabel,
+  condition: {} | null | undefined,
+  message: string,
+): asserts condition {
+  if (!condition) throw new Error(`observed ${label} result: ${message}`);
+}
+
+function parseAccepted<T extends object>(
+  label: ObservedResultLabel,
+  bytes: Buffer,
+  valid: (value: unknown) => value is T,
+  name: string,
+): T {
+  let value: unknown;
+
+  try {
+    value = JSON.parse(bytes.toString('utf8'));
+  } catch {
+    throw new Error(`observed ${label} result: ${name} is not JSON`);
+  }
+
+  requireObserved(label, valid(value) && isPlainRecord(value), `${name} schema is invalid`);
+
+  return value;
+}
+
+/** Admit one persisted native report against its Host work, contracts and configured stage. */
+export function admitObservedReport(
+  label: ObservedResultLabel,
+  input: ObservedReportInput,
+  stageAdmits: (stage: ConfiguredStage, activation: ActivationUse) => boolean,
+) {
   const { config, request, issueId, work, workItem } = input;
   const observation = parseSessionBridgeObservation(input.observation);
   const activation = validateActivationUse(input.activationUse);
-  const scope = parsedObject(input.scopeBytes, validScope, 'accepted scope');
-  const acceptance = parsedObject(input.acceptanceBytes, validAcceptance, 'accepted acceptance');
+  const scope = parseAccepted(label, input.scopeBytes, validScope, 'accepted scope');
+  const acceptance = parseAccepted(label, input.acceptanceBytes, validAcceptance, 'accepted acceptance');
 
   const binding = work.binding;
   const stage = config.workflows[request.workflow_id]?.stages.find((item) => item.id === request.stage_id);
   const assignment = stage?.assignments[request.assignment_index];
-  requireResearch(
+  requireObserved(
+    label,
     work.schema === 'WorkState/v1' &&
       work.lease !== null &&
       work.execution.run_id === request.run_id &&
@@ -121,7 +136,8 @@ export function buildObservedResearchResult(input: ObservedResearchResultInput):
       canonicalJsonDigest(scope.ac_ids) === canonicalJsonDigest(acceptance.ac_ids) &&
       canonicalJsonDigest(scope.ac_ids) === canonicalJsonDigest(binding.ac_ids) &&
       scope.attribution?.thread_id === work.lease.thread_id &&
-      stage?.kind === 'research' &&
+      stage !== undefined &&
+      stageAdmits(stage, activation) &&
       assignment?.role === request.role &&
       observation.status === 'reported_complete' &&
       observation.action_id === request.action_id &&
@@ -130,24 +146,97 @@ export function buildObservedResearchResult(input: ObservedResearchResultInput):
       activation.work_item_id === binding.lifecycle_work_id &&
       activation.source_revision === binding.work_source_revision &&
       activation.scope_id === binding.scope_id,
-    'native report is outside the admitted research action',
+    `native report is outside the admitted ${label} action`,
   );
+
+  return { observation, activation, scope, binding };
+}
+
+/** The summary must be one JSON object with exactly the issued output keys and schema. */
+export function parseObservedSummary(
+  label: ObservedResultLabel,
+  summary: string,
+  expected: { readonly name: string; readonly keys: readonly string[]; readonly schema: string },
+) {
   let content: unknown;
 
   try {
-    content = JSON.parse(observation.summary);
+    content = JSON.parse(summary);
   } catch {
-    throw new Error('observed research result: research summary is not structured JSON');
+    throw new Error(`observed ${label} result: ${expected.name} is not structured JSON`);
   }
 
-  requireResearch(
+  requireObserved(
+    label,
     isPlainRecord(content) &&
-      Object.keys(content).length === substantiveKeys.length &&
-      substantiveKeys.every((key) => Object.hasOwn(content, key)) &&
-      content.schema === 'VidaResearchObservationOutput/v1',
-    'research summary has unsupported or missing fields',
+      Object.keys(content).length === expected.keys.length &&
+      expected.keys.every((key) => Object.hasOwn(content, key)) &&
+      content.schema === expected.schema,
+    `${label} summary has unsupported or missing fields`,
   );
-  const output = content;
+
+  return content;
+}
+
+/** Host-bound provenance fields of the produced record; agent output never supplies them. */
+export function observedProvenance(
+  label: ObservedResultLabel,
+  config: AgentRuntimeConfig,
+  activation: ActivationUse,
+  observation: SessionBridgeObservation,
+) {
+  const pointer = sessionHandoffDatabaseRelativePath(config);
+  requireObserved(
+    label,
+    !path.posix.isAbsolute(pointer) && !pointer.includes('..') && !pointer.includes('\\') && !pointer.includes(':'),
+    'persisted observation pointer is unsafe',
+  );
+
+  return {
+    instruction_activation: {
+      use_id: activation.use_id,
+      risk: activation.risk,
+      phase: activation.phase,
+      lane: activation.lane,
+      trigger: activation.trigger,
+      required_instruction_ids: activation.required_instruction_ids,
+      instruction_ids: activation.instruction_ids,
+      registry_digest: activation.registry_digest,
+      source_digests: activation.source_digests,
+    },
+    actor: observation.agent_id,
+    pointer,
+    created_at: activation.timestamp,
+    updated_at: activation.timestamp,
+  };
+}
+
+function requireResearch(condition: unknown, message: string): asserts condition {
+  requireObserved('research', condition, message);
+}
+
+function sorted(values: readonly string[]): readonly string[] {
+  return [...values].sort();
+}
+
+export type ObservedResearchResultInput = ObservedReportInput;
+
+/** Convert one persisted native research report; only substantive fields come from the agent. */
+export function buildObservedResearchResult(input: ObservedResearchResultInput): ResearchResult {
+  const { config, request } = input;
+
+  const { observation, activation, scope, binding } = admitObservedReport(
+    'research',
+    input,
+    (stage) => stage.kind === 'research',
+  );
+
+  const output = parseObservedSummary('research', observation.summary, {
+    name: 'research summary',
+    keys: substantiveKeys,
+    schema: 'VidaResearchObservationOutput/v1',
+  });
+
   const sourceRefs: unknown = output.source_refs;
   requireResearch(
     Array.isArray(sourceRefs) &&
@@ -180,11 +269,7 @@ export function buildObservedResearchResult(input: ObservedResearchResultInput):
     );
   }
 
-  const pointer = sessionHandoffDatabaseRelativePath(config);
-  requireResearch(
-    !path.posix.isAbsolute(pointer) && !pointer.includes('..') && !pointer.includes('\\') && !pointer.includes(':'),
-    'persisted observation pointer is unsafe',
-  );
+  const provenance = observedProvenance('research', config, activation, observation);
 
   const body = {
     schema: 'ResearchResult/v1' as const,
@@ -209,21 +294,7 @@ export function buildObservedResearchResult(input: ObservedResearchResultInput):
     recommendation: output.recommendation,
     completeness: output.completeness,
     readiness: output.readiness,
-    instruction_activation: {
-      use_id: activation.use_id,
-      risk: activation.risk,
-      phase: activation.phase,
-      lane: activation.lane,
-      trigger: activation.trigger,
-      required_instruction_ids: activation.required_instruction_ids,
-      instruction_ids: activation.instruction_ids,
-      registry_digest: activation.registry_digest,
-      source_digests: activation.source_digests,
-    },
-    actor: observation.agent_id,
-    pointer,
-    created_at: activation.timestamp,
-    updated_at: activation.timestamp,
+    ...provenance,
   };
 
   // structuredJsonValue rebuilds the body as canonical JSON exactly as the validator's own shape gate does;
