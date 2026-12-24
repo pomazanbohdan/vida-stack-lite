@@ -446,13 +446,13 @@ Windows v0.1.29 не повернув діагностику дубльован�
 
 #### Контракти — єдині примітиви перевірок
 
-**P1 · M · залишок.** Власники: [check-primitives](../src/contracts/check-primitives.ts) для SHA-256 і версій релізу, [predicate-primitives](../src/contracts/predicate-primitives.ts) для `hasExactKeys`. Слабші варіанти мають окремі імена. Зміну допуску вести окремо за [специфікацією](system-specification.md).
+**P1 · M · залишок.** Власники: [check-primitives](../src/contracts/check-primitives.ts) для SHA-256 і версій релізу, [predicate-primitives](../src/contracts/predicate-primitives.ts) для `hasExactKeys` і `joinedKeysMatch`. Слабші варіанти мають окремі імена. Зміну допуску вести окремо за [специфікацією](system-specification.md).
 
 | Родина | Варіанти, які не можна змішувати | Залишок |
 | --- | --- | --- |
-| Digest | `SHA256_HEX`, `sha256Hex` | Копії в `src/config`, `tooling`, `run.ts`, `host-state.ts`, `observed-*`, `source-preflight*` та в `bin` і `src` без швидкого доказу. JSON schema `pattern` лишаються рядками |
-| Версія | `STABLE_VERSION` і `stableVersionParts` без провідних нулів, `LOOSE_VERSION` їх допускає | `src/config`, `tooling`, `install.ts`, `development-controller.ts` |
-| `exactKeys` | `hasExactKeys`: лише власні enumerable string keys. `Reflect.ownKeys` у Completed і runtime-code rebind. Лише plain record у continue-initial-source та historical rebind | Копії з `join` і assert-обгортки |
+| Digest | `SHA256_HEX`, `sha256Hex`. `releaseDigest` і rebind `sha` приймають ширший `BinaryLike` | `execution-catalog`, `standalone`, `coverage-cli-prepared-inputs`, `development-controller-qualification`, `mutation-map-reporter`, `mutation-test-preload`: pre-commit не має придатного доказу. `bun-coverage-preload` і атестований `fs-safe-native-import-boundary` лишаються самодостатніми. JSON schema `pattern` лишаються рядками |
+| Версія | `STABLE_VERSION` і `stableVersionParts` без провідних нулів, `LOOSE_VERSION` їх допускає | Копій regex у `src`, `bin`, `tooling` немає. JSON schema `pattern` лишаються рядками |
+| `exactKeys` | `hasExactKeys`: лише власні enumerable string keys. `joinedKeysMatch` слабший: ключ із роздільником замінює два, тому роздільник кожного guard зберігається. `Reflect.ownKeys` у Completed і runtime-code rebind. Лише plain record у continue-initial-source та historical rebind | Guards із готовим рядком очікуваних ключів (`session-engine-snapshot`, `coverage-shard-eligibility`), разові inline-порівняння, порівняння без `join` в `execution-catalog`, `edictum-boundary`, `contour-progress` |
 | `StateVersion` | Будь-яка safe revision (recovery CLI), невід’ємна, додатна; з digest або без; exact чи відкриті ключі | Уся родина, крім [recovery CLI](../bin/recovery-request-fields.ts) |
 | Рівні ризику | `security`, `data_loss`, `migration`, `high` | Уся родина |
 
