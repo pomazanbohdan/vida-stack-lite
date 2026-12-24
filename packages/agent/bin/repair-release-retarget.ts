@@ -14,6 +14,7 @@ import {
 import { mkdirSync, lstatSync, readdirSync, realpathSync, type Stats } from 'node:fs';
 import path from 'node:path';
 import { root as safeRoot } from '@openclaw/fs-safe/root';
+import { ensureFsSafeAttestation } from '../src/config/safe-repository-access.js';
 import { extractArchive } from '@openclaw/fs-safe/archive';
 import {
   releaseIdPattern,
@@ -294,6 +295,9 @@ function sourceObservations(
 
 async function access(root: string): Promise<Awaited<ReturnType<typeof safeRoot>>> {
   releasePath(root, 'packages/agent/package.json');
+
+  // Installs the Windows close bridge before fs-safe is used directly.
+  await ensureFsSafeAttestation();
 
   return safeRoot(root, { hardlinks: 'reject', symlinks: 'reject', maxBytes: binaryLimit, mode: 0o600 });
 }

@@ -385,6 +385,21 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       report: 'mutation-bun-fs-safe-attestation.json',
     },
     {
+      name: 'bun-safe-repository-seams',
+      environment: 'bun',
+      sources: [
+        'src/config/deferred-attestation.ts',
+        'src/config/safe-repository-decision-core.ts',
+        'src/config/target-critical-section.ts',
+      ],
+      tests: [
+        'tests/deferred-attestation.test.ts',
+        'tests/safe-repository-decision-core.test.ts',
+        'tests/target-critical-section.test.ts',
+      ],
+      report: 'mutation-bun-safe-repository-seams.json',
+    },
+    {
       name: 'bun-service-operation-custody',
       environment: 'bun',
       sources: ['src/config/service-operation-custody.ts', 'src/config/service-operation-launch-capability.ts'],
@@ -832,6 +847,8 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       environment: 'bun',
       sources: [
         'src/contracts/canonical-json-core.ts',
+        'src/contracts/check-primitives.ts',
+        'src/contracts/schema-registry.ts',
         'src/contracts/forward-controller-values.ts',
         'src/contracts/implementation-scope.ts',
         'src/contracts/predicate-primitives.ts',
@@ -844,6 +861,8 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'tests/envelopes-boundary.test.ts',
         'tests/forward-controller-values.test.ts',
         'tests/canonical-json-core.test.ts',
+        'tests/check-primitives.unit.test.ts',
+        'tests/schema-registry.test.ts',
         'tests/fuzz-public-ingress.test.ts',
         'tests/fuzz-envelopes.test.ts',
         'tests/governance-completeness.test.ts',

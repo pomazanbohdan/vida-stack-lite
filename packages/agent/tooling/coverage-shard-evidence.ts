@@ -251,7 +251,8 @@ function validateInvocationOutputs(invocations: readonly CoverageShardInvocation
         let stat;
 
         try {
-          stat = lstatSync(current);
+          // Windows file ids exceed 2^53; number identities collide between distinct files.
+          stat = lstatSync(current, { bigint: true });
         } catch (error) {
           if (!isObjectValue(error) || error === null || !('code' in error) || error.code !== 'ENOENT') throw error;
           break;

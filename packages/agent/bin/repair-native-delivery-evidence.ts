@@ -6,6 +6,7 @@ import {
 import { existsSync, lstatSync, mkdirSync, opendirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { root as safeRoot } from '@openclaw/fs-safe/root';
+import { ensureFsSafeAttestation } from '../src/config/safe-repository-access.js';
 import {
   withReleaseRepairLocks,
   createRepairSourcePass,
@@ -990,6 +991,9 @@ function phase(root: string, operation: string, plan: RepairPlan): RepairState |
 async function access(root: string): Promise<Awaited<ReturnType<typeof safeRoot>>> {
   const packageFile = releasePath(root, 'packages/agent/package.json');
   require(realpathSync(packageFile) === packageFile, 'package containment differs');
+
+  // Installs the Windows close bridge before fs-safe is used directly.
+  await ensureFsSafeAttestation();
 
   return safeRoot(root, { hardlinks: 'reject', symlinks: 'reject', maxBytes: 512 * 1024 * 1024, mode: 0o600 });
 }

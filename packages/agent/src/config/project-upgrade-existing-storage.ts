@@ -166,6 +166,8 @@ function openImage(image: ClosedDatabaseImage, label: string): Database {
   const copy = Buffer.from(image.bytes);
   // sqlite3_deserialize requires rollback-mode headers. Keep the bound raw image unchanged.
   // https://www.sqlite.org/c3ref/deserialize.html
+  // A WAL read version under a rollback write version is a damaged header that SQLite may still open.
+  requireMerge(copy[18] !== 1 || copy[19] !== 2, label + ' image journal header is mixed');
 
   if (copy[18] === 2 && copy[19] === 2) {
     copy[18] = 1;

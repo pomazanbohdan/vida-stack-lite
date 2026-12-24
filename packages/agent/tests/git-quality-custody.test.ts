@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 import { spawnSync, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncReturns } from 'node:child_process';
 import {
   copyFileSync,
-  existsSync,
   linkSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -84,7 +84,7 @@ function fixture(profileInputs: ReadonlyMap<string, Buffer>): string {
     writeFileSync(target, bytes);
   }
 
-  for (const file of ['forward-controller-values.ts', 'predicate-primitives.ts']) {
+  for (const file of ['check-primitives.ts', 'forward-controller-values.ts', 'predicate-primitives.ts']) {
     const relative = `src/contracts/${file}`;
     mkdirSync(path.join(pkg, 'src/contracts'), { recursive: true });
     copyFileSync(path.join(packageRoot, relative), path.join(pkg, relative));
@@ -150,6 +150,14 @@ function withFixture(check: (root: string) => void, profileInputs: ReadonlyMap<s
   rmSync(root, { recursive: true, force: true });
 }
 
+function linkOrCopy(source: string, alias: string): void {
+  try {
+    linkSync(source, alias);
+  } catch {
+    copyFileSync(source, alias);
+  }
+}
+
 function push(root: string, input: string): SpawnSyncReturns<string> {
   const env = prependEnvironmentPath({ ...process.env }, path.dirname(process.execPath));
   // The selected runtime may have a platform-specific basename in this environment.
@@ -159,7 +167,8 @@ function push(root: string, input: string): SpawnSyncReturns<string> {
   const alias = path.join(bin, process.platform === 'win32' ? 'bun.exe' : 'bun');
 
   if (!existsSync(alias)) {
-    if (process.platform === 'win32') linkSync(process.execPath, alias);
+    // A hard link cannot cross drives; the fixture may sit on another volume than Bun.
+    if (process.platform === 'win32') linkOrCopy(process.execPath, alias);
     else symlinkSync(process.execPath, alias, 'file');
   }
 

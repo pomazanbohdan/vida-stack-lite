@@ -791,6 +791,10 @@ async function matchesWindowsNativeBindingAsync(
 }
 
 function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
+  // Sync consumers (config reads, initialization, repair) reach fs-safe without passing
+  // detectSafeRepositoryAccess, so this shared gate is their first use.
+  if (process.platform === 'win32') attestFsSafeRepositoryAccessSync();
+
   const expectedMethods = qualifiedWindowsMethods;
 
   if (
