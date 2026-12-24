@@ -276,6 +276,7 @@ function pipelineFixture(t: TestContext): string {
     'tooling/function-inventory.ts',
     'tooling/environment-path.ts',
     'tooling/babel-syntax.ts',
+    'src/contracts/check-primitives.ts',
     'src/contracts/forward-controller-values.ts',
     'src/contracts/predicate-primitives.ts',
   ]) {
