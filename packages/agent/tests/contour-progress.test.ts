@@ -1385,17 +1385,16 @@ type ScopedCrossRoleIdentityReuseFixture = {
   rationale: string;
 };
 
+const mainConfigAddedSources = mutationPartitions()
+  .find((row) => row.name === 'main-config')!
+  .sources!.filter((file) => !/\/(?:runtime-config|project-context)\.ts$/u.test(file));
+
 function frozenCrapV3() {
   const base = frozenCrapV2();
   const partition = mutationPartitions().find((row) => row.name === 'main-config')!;
   const originals = ['src/config/runtime-config.ts', 'src/config/legacy-project-context.ts'];
 
-  const currents = [
-    'src/config/runtime-config.ts',
-    'src/config/project-context.ts',
-    'src/config/config-json-snapshot-boundary.ts',
-    'src/config/runtime-config-error-boundary.ts',
-  ];
+  const currents = ['src/config/runtime-config.ts', 'src/config/project-context.ts', ...mainConfigAddedSources];
 
   const kept = (
     identity: string,
@@ -1422,10 +1421,7 @@ function frozenCrapV3() {
 
   const identityReuses: ScopedCrapIdentityReuseFixture[] = [];
 
-  const newSourcePaths: string[] = [
-      'src/config/config-json-snapshot-boundary.ts',
-      'src/config/runtime-config-error-boundary.ts',
-    ],
+  const newSourcePaths: string[] = [...mainConfigAddedSources],
     removedSourcePaths: string[] = [];
 
   return {
@@ -1747,11 +1743,7 @@ test('v3 requires explicit Source addition/removal paths even when every functio
     },
   ];
   expect(() => contourAttempts(report, receipt)).toThrow('Source paths');
-  report.new_source_paths = [
-    'src/config/project-context.ts',
-    'src/config/config-json-snapshot-boundary.ts',
-    'src/config/runtime-config-error-boundary.ts',
-  ];
+  report.new_source_paths = ['src/config/project-context.ts', ...mainConfigAddedSources];
   report.removed_source_paths = ['src/config/legacy-project-context.ts'];
   expect(contourAttempts(report, receipt)[0]).toMatchObject({ accepted: true, function_count: 2 });
 });
