@@ -222,11 +222,6 @@
       "fingerprint": "6cf5faf5407405ce"
     },
     {
-      "rule": "unread-data-field",
-      "key": "src/orchestration/source-preflight-operations.ts#ConfiguredSourcePrewriter.developerStageId",
-      "fingerprint": "7c4afee4330ea81f"
-    },
-    {
       "rule": "unsupplied-option",
       "key": "src/research-journal-contract.ts#ResearchDecisionRecordOptions.authority_checkpoint_path",
       "fingerprint": "ac3708c6b577882d"
