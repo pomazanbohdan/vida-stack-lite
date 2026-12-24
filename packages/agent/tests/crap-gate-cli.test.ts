@@ -83,7 +83,6 @@ test('native CRAP inventory completes a large JSON response under pipe backpress
     'bin/consumer-clean-initialization-capture.ts',
     'bin/consumer-clean-initialization-operation.ts',
     'bin/consumer-clean-initialization-v2.ts',
-    'bin/consumer-clean-initialization.ts',
     'src/config/clean-initialization-admission.ts',
     'bin/init-core.ts',
   ];

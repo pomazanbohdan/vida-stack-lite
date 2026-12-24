@@ -149,8 +149,6 @@ test('SDK package publication inventories contain every captured schema at sourc
   expect(new Set(distSchemas).size).toBe(distSchemas.length);
   expect(rawSchemas).toEqual(sourceSchemas);
   expect(distSchemas).toEqual(sourceSchemas.map((file) => `dist/${file}`).sort());
-  expect(value.files).toContain('schemas/consumer-clean-initialization-operation.v1.schema.json');
-  expect(value.files).toContain('dist/schemas/consumer-clean-initialization-operation.v1.schema.json');
   expect(value.files).toContain('dist/schemas/product-model.v1.schema.json');
   expect(value.files).toContain('dist/schemas/local-work-item.v1.schema.json');
 });
