@@ -1,4 +1,4 @@
-import { Ajv2020 } from 'ajv/dist/2020.js';
+import { sharedValidator } from '../contracts/schema-registry.js';
 import scopeSchema from '../../schemas/implementation-scope.v1.schema.json' with { type: 'json' };
 import { validateAcceptanceManifestSchema as validAcceptance } from '../contracts/acceptance-manifest-schema.js';
 import {
@@ -76,8 +76,7 @@ import { historicalCorrectiveFreshSuccessorJoin } from './historical-corrective-
 import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 import { sha256Hex as sha256, SHA256_HEX } from '../contracts/check-primitives.js';
 
-const validator = new Ajv2020({ strict: true, allErrors: true });
-const validScope = validator.compile<Scope>(scopeSchema);
+const validScope = sharedValidator<Scope>(scopeSchema, { strict: true, allErrors: true });
 
 interface Scope {
   readonly scope_id: string;

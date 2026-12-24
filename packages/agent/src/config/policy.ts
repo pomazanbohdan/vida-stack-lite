@@ -1,4 +1,4 @@
-import { Ajv2020 } from 'ajv/dist/2020.js';
+import { sharedValidator } from '../contracts/schema-registry.js';
 import path from 'node:path';
 import schema from '../../schemas/documentation-policy.v1.schema.json' with { type: 'json' };
 import { freezeJsonValue, rfc3339TimestampMilliseconds } from '../contracts/public-ingress.js';
@@ -21,12 +21,12 @@ export interface DocumentationPolicy {
   readonly updated_at: string;
 }
 
-const validator = new Ajv2020({
+const validator = sharedValidator<DocumentationPolicy>(schema, {
   strict: true,
   allErrors: false,
   ownProperties: true,
   formats: { 'date-time': true },
-}).compile<DocumentationPolicy>(schema);
+});
 
 export function documentationRelativePath(value: string): string {
   if (

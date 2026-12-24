@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { Ajv2020 } from 'ajv/dist/2020.js';
+import { sharedValidator } from './contracts/schema-registry.js';
 import observedEventSchema from '../schemas/documentation-change-event.v1.schema.json' with { type: 'json' };
 
-const validObservedResearchChangeEvent = new Ajv2020({
+const validObservedResearchChangeEvent = sharedValidator(observedEventSchema, {
   strict: true,
   allErrors: true,
   formats: { 'date-time': true },
-}).compile(observedEventSchema);
+});
 
 import {
   loadRuntimeConfig,

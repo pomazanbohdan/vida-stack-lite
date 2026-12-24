@@ -1,4 +1,4 @@
-import { Ajv2020 } from 'ajv/dist/2020.js';
+import { sharedValidator } from '../contracts/schema-registry.js';
 import operationSchema from '../../schemas/config-rebind-operation.v1.schema.json' with { type: 'json' };
 import { canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
 import type { AgentRuntimeConfig } from './runtime-config-model.js';
@@ -64,9 +64,10 @@ interface ProjectSplitV2ConfigRebindOperation extends ConfigRebindOperationBase 
 
 type ConfigRebindOperation = HistoricalConfigRebindOperation | ProjectSplitV2ConfigRebindOperation;
 
-const validateOperation = new Ajv2020({ strict: true, allErrors: false }).compile<ConfigRebindOperation>(
-  operationSchema,
-);
+const validateOperation = sharedValidator<ConfigRebindOperation>(operationSchema, {
+  strict: true,
+  allErrors: false,
+});
 
 function assertProjectRebind(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);

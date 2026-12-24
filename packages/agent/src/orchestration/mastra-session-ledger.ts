@@ -4,6 +4,7 @@
  * persistent-session-handoff.ts to break their import cycle: this module is a
  * neutral dependency of both and imports neither.
  */
+import { lazyValidator } from '../contracts/schema-registry.js';
 import { coordinationLedgerDigest, sameCoordinationStrings, type CoordinationLedger } from '../contracts/envelopes.js';
 import { isPlainRecord, type CanonicalJsonObject, type CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { canonicalJson, canonicalJsonDigest, freezeJsonValue } from '../contracts/public-ingress.js';
@@ -968,29 +969,31 @@ const dispatchPlanFields = {
   status: { const: 'prepared' },
 };
 
-const validDispatchPlan = sessionValidators.compile<ReadOnlyDispatchPlan>({
-  type: 'object',
-  required: Object.keys(dispatchPlanFields),
-  properties: { ...dispatchPlanFields, maintenance_generation: {} },
-  additionalProperties: true,
-  $defs: {
-    stateVersion: {
-      type: 'object',
-      required: ['revision', 'digest'],
-      properties: { revision: { type: 'number' }, digest: { type: 'string' } },
-      additionalProperties: true,
-    },
-  },
-  allOf: [
-    {
-      if: { properties: { schema: { const: 'VidaReadOnlyDispatchRepairPlan/v2' } } },
-      then: {
-        required: ['maintenance_generation'],
-        properties: { maintenance_generation: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER } },
+const validDispatchPlan = lazyValidator(() =>
+  sessionValidators.compile<ReadOnlyDispatchPlan>({
+    type: 'object',
+    required: Object.keys(dispatchPlanFields),
+    properties: { ...dispatchPlanFields, maintenance_generation: {} },
+    additionalProperties: true,
+    $defs: {
+      stateVersion: {
+        type: 'object',
+        required: ['revision', 'digest'],
+        properties: { revision: { type: 'number' }, digest: { type: 'string' } },
+        additionalProperties: true,
       },
     },
-  ],
-});
+    allOf: [
+      {
+        if: { properties: { schema: { const: 'VidaReadOnlyDispatchRepairPlan/v2' } } },
+        then: {
+          required: ['maintenance_generation'],
+          properties: { maintenance_generation: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER } },
+        },
+      },
+    ],
+  }),
+);
 
 function parseReadOnlyDispatchPlanRow(
   input: unknown,

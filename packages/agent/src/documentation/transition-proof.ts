@@ -1,5 +1,4 @@
-import { Ajv2020 } from 'ajv/dist/2020.js';
-import type { Schema, ValidateFunction } from 'ajv';
+import { sharedValidator } from '../contracts/schema-registry.js';
 import canonicalize from 'canonicalize';
 import transitionSchema from '../../schemas/documentation-policy-transition.v1.schema.json' with { type: 'json' };
 import scopeSchema from '../../schemas/implementation-scope.v1.schema.json' with { type: 'json' };
@@ -40,33 +39,24 @@ export interface DocumentationPolicyTransitionEnvelope extends RecordValue {
 const compareStrings = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 const digest = (value: unknown): string => sha(canonicalize(value)!);
 
-const validScope = deferredValidator(scopeSchema, (ownedSchema) =>
-  new Ajv2020({ strict: true, allErrors: true }).compile<ScopeProjection>(ownedSchema),
-);
+const validScope = sharedValidator<ScopeProjection>(scopeSchema, { strict: true, allErrors: true });
 
-function deferredValidator<T>(
-  schema: Schema,
-  compile: (schema: Schema) => ValidateFunction<T>,
-): (value: unknown) => value is T {
-  // Capture the same import-time schema as eager compilation; never retain
-  // consumer proof bytes or validated state between calls.
-  const ownedSchema = structuredClone(schema);
-  let validator: ValidateFunction<T> | undefined;
+const validPolicy = sharedValidator<PolicyProjection>(policySchema, {
+  strict: true,
+  allErrors: true,
+  formats: { 'date-time': true },
+});
 
-  return (value: unknown): value is T => (validator ??= compile(ownedSchema))(value);
-}
+const validTransition = sharedValidator<DocumentationPolicyTransitionEnvelope>(transitionSchema, {
+  strict: true,
+  allErrors: true,
+});
 
-const validPolicy = deferredValidator(policySchema, (ownedSchema) =>
-  new Ajv2020({ strict: true, allErrors: true, formats: { 'date-time': true } }).compile<PolicyProjection>(ownedSchema),
-);
-
-const validTransition = deferredValidator(transitionSchema, (ownedSchema) =>
-  new Ajv2020({ strict: true, allErrors: true }).compile<DocumentationPolicyTransitionEnvelope>(ownedSchema),
-);
-
-const validEvent = deferredValidator(eventSchema, (ownedSchema) =>
-  new Ajv2020({ strict: true, allErrors: true, formats: { 'date-time': true } }).compile<RecordValue>(ownedSchema),
-);
+const validEvent = sharedValidator<RecordValue>(eventSchema, {
+  strict: true,
+  allErrors: true,
+  formats: { 'date-time': true },
+});
 
 function requireProof(condition: unknown, message: string): asserts condition {
   if (!condition) throw Error('forward documentation proof: ' + message);

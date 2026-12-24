@@ -1,3 +1,4 @@
+import { sharedValidator } from './schema-registry.js';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { Schema, ValidateFunction } from 'ajv';
 import scopeSchema from '../../schemas/implementation-scope.v1.schema.json' with { type: 'json' };
@@ -20,7 +21,7 @@ export function compileImplementationScopeValidator(schema: Schema): ValidateFun
 }
 
 /** One shared validator for the immutable bundled implementation-scope contract. */
-export const validateImplementationScope = new Ajv2020({
+export const validateImplementationScope = sharedValidator<ImplementationScope>(scopeSchema, {
   strict: true,
   allErrors: true,
-}).compile<ImplementationScope>(scopeSchema);
+});

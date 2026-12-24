@@ -1,4 +1,4 @@
-import { Ajv2020 } from 'ajv/dist/2020.js';
+import { sharedValidator } from '../contracts/schema-registry.js';
 import {
   parseDocumentationPolicyTransitionEnvelope,
   type DocumentationPolicyTransitionEnvelope,
@@ -25,11 +25,11 @@ function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`documentation policy transition: ${message}`);
 }
 
-const validEvent = new Ajv2020({
+const validEvent = sharedValidator<RecordValue>(eventSchema, {
   strict: true,
   allErrors: true,
   formats: { 'date-time': true },
-}).compile<RecordValue>(eventSchema);
+});
 
 function isStringList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => isStringValue(item));

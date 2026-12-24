@@ -1,3 +1,4 @@
+import { lazyValidator } from '../contracts/schema-registry.js';
 import { isCurrentLocalSourceAuthorizationReference } from './local-source-authorization-reference.js';
 
 export { validateResearchJournalItem } from './mastra-session-ledger-codec.js';
@@ -108,7 +109,7 @@ const sessionValidators = new Ajv2020({
   allErrors: true,
 });
 
-const validSessionState = sessionValidators.compile<PersistentSessionHandoffState>(stateSchema);
+const validSessionState = lazyValidator(() => sessionValidators.compile<PersistentSessionHandoffState>(stateSchema));
 
 export interface PersistentSessionHandoffState {
   readonly schema: 'PersistentSessionHandoffState/v1';

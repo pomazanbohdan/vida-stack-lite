@@ -1,6 +1,6 @@
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
-import { Ajv2020 } from 'ajv/dist/2020.js';
+import { sharedValidator } from '../contracts/schema-registry.js';
 import { validateDocumentationClearCheckpointSchema as validCheckpoint } from './clear-checkpoint-validator.js';
 import eventSchema from '../../schemas/documentation-change-event.v1.schema.json' with { type: 'json' };
 import { canonicalJson, canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
@@ -58,7 +58,7 @@ export type DocumentationClearInput = {
   cycle?: number;
 };
 
-const validEvent = new Ajv2020({ strict: true, allErrors: true, formats: { 'date-time': true } }).compile(eventSchema);
+const validEvent = sharedValidator(eventSchema, { strict: true, allErrors: true, formats: { 'date-time': true } });
 
 const within = (file: string, root: string): boolean => file === root || file.startsWith(root + '/');
 

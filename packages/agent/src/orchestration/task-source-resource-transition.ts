@@ -1,4 +1,5 @@
 /** Private witness of an authorized same-database resource binding transition. */
+import { lazyValidator } from '../contracts/schema-registry.js';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { canonicalJson, canonicalJsonDigest } from '../contracts/public-ingress.js';
 import { validateWorkState } from '../contracts/work-state-schema.js';
@@ -219,35 +220,28 @@ const preparedOperationSchema = {
 
 const schemaCompiler = new Ajv2020({ allErrors: false });
 
-const receiptValidator = schemaCompiler.compile<TaskSourceResourceTransitionReceipt>({
-  anyOf: [
-    receiptSchema,
-    {
-      ...receiptSchema,
-      required: [...receiptSchema.required, 'prior_work'],
-      properties: {
-        ...receiptSchema.properties,
-        schema: { const: 'TaskSourceResourceTransitionReceipt/v2' },
-        prior_work: { type: 'object' },
+const isTaskSourceResourceTransitionReceipt = lazyValidator(() =>
+  schemaCompiler.compile<TaskSourceResourceTransitionReceipt>({
+    anyOf: [
+      receiptSchema,
+      {
+        ...receiptSchema,
+        required: [...receiptSchema.required, 'prior_work'],
+        properties: {
+          ...receiptSchema.properties,
+          schema: { const: 'TaskSourceResourceTransitionReceipt/v2' },
+          prior_work: { type: 'object' },
+        },
       },
-    },
-  ],
-});
+    ],
+  }),
+);
 
-const preparedOperationValidator = schemaCompiler.compile<JsonRecord>(preparedOperationSchema);
-const authorityValidator = schemaCompiler.compile<TaskSourceResourceTransitionAuthority>(authoritySchema);
+const isValidatedPreparedOperation = lazyValidator(() => schemaCompiler.compile<JsonRecord>(preparedOperationSchema));
 
-function isTaskSourceResourceTransitionAuthority(value: unknown): value is TaskSourceResourceTransitionAuthority {
-  return authorityValidator(value);
-}
-
-function isValidatedPreparedOperation(value: unknown): value is JsonRecord {
-  return preparedOperationValidator(value);
-}
-
-function isTaskSourceResourceTransitionReceipt(value: unknown): value is TaskSourceResourceTransitionReceipt {
-  return receiptValidator(value);
-}
+const isTaskSourceResourceTransitionAuthority = lazyValidator(() =>
+  schemaCompiler.compile<TaskSourceResourceTransitionAuthority>(authoritySchema),
+);
 
 function reject(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(message);
