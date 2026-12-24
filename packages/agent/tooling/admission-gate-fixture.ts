@@ -124,14 +124,30 @@ function copyFixtureFiles(sourceRoot: string, targetRoot: string, files: readonl
   }
 }
 
+/** The entry and every local module it imports statically, so a fixture copy cannot miss a new import. */
+function staticImportClosure(packageRoot: string, entry: string): string[] {
+  const transpiler = new Bun.Transpiler({ loader: 'ts' });
+  const files = new Set([entry]);
+
+  for (const file of files) {
+    const source = readFileSync(path.join(packageRoot, file), 'utf8').replace(/^#![^\r\n]*/u, '');
+
+    for (const { kind, path: specifier } of transpiler.scanImports(source)) {
+      if (kind !== 'import-statement' || !specifier.startsWith('.')) continue;
+
+      files.add(path.posix.join(path.posix.dirname(file), specifier).replace(/\.js$/u, '.ts'));
+    }
+  }
+
+  return [...files];
+}
+
 /** Copy an isolated controller observation package with its runtime imports. */
 export function createPrivateControllerPackage(controllerRoot: string, packageRoot: string) {
   const root = path.join(controllerRoot, 'private-package');
   const observer = path.join(root, 'bin/development-controller-observation.ts');
   copyFixtureFiles(packageRoot, root, [
-    'bin/development-controller-observation.ts',
-    'bin/run-request-fields.ts',
-    'src/contracts/predicate-primitives.ts',
+    ...staticImportClosure(packageRoot, 'bin/development-controller-observation.ts'),
     '.bun-version',
   ]);
 

@@ -544,6 +544,9 @@
     ]
   },
   "exclusive": [
+    "tests/repair-cli-behavior.test.ts",
+    "tests/consumer-configuration-archive-recovery.test.ts",
+    "tests/bun/terminal-assurance-atomic.test.ts",
     "tests/coverage-cli-child.test.ts",
     "tests/final-assurance-public.test.ts",
     "tests/init-entrypoint-v8.test.ts",
