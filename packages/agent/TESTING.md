@@ -73,6 +73,27 @@ registrations. New files must fit. Changing a file already over a limit must
 shrink it: no exceeded measure grows and at least one decreases. Platform skips that the suite already declares
 do not block a task; adding a disabled case still does.
 
+## Full test run
+
+`test` runs the current typecheck and then the [runner](tooling/gate-parallel.ts).
+It takes the union of the four gate scripts (`test:pinned`, `test:repair:pinned`,
+`test:host-state:pinned`, `test:run-entrypoint:pinned`), which still own the file
+lists and remain runnable alone. Each file runs once in its own `bun test` process.
+The ordered interference canary pair shares one.
+
+[Scheduling data](tooling/gate-shards.json) holds duration estimates, name shards
+of the longest files and the exclusive list. Exclusive files run alone first
+because their case deadlines are close to their idle duration. Add a file there
+when it fails only under load. A name shard repeats the file's hooks. The last
+shard selects every unlisted case, and the JUnit reports must show each case
+executed at most once.
+
+Cases without an explicit deadline get 30 seconds, up from 5 in the serial phase
+scripts. Explicit case and hook deadlines are unchanged. The pool uses at most 8
+processes; `VIDA_TEST_JOBS` overrides it. Logs stay in `.tmp/gate-parallel`.
+Run on mains power: battery throttling and sleep expire case deadlines.
+This run is a functional check, not coverage or mutation admission.
+
 ## Completion commands
 
 The [manifest](package.json) owns available commands and [Bun pin](.bun-version) owns runtime identity.

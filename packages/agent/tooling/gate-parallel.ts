@@ -1,0 +1,290 @@
+// Runner of the full `test` script. The four gate scripts in package.json stay
+// the owners of the file lists and remain runnable alone; this runner takes their
+// union, keeps the ordered canary pair of gate-isolation.ts and runs every file
+// exactly once, one `bun test` process per file, so no file shares module or
+// native state with another.
+//
+// tooling/gate-shards.json owns the scheduling data: estimated durations, name
+// shards of the longest files and the exclusive list. Exclusive files carry case
+// deadlines too close to their idle duration to share the machine, so they run
+// alone before the pool. Every shard but the last selects listed case names; the
+// last selects the complement, so a new or renamed case still runs.
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { availableParallelism, freemem } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+import { interferenceCanaryPair, isolationPlan, phaseTestFiles } from './gate-isolation.js';
+
+const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// Cases without an explicit deadline; the serial phase scripts keep 5000.
+const perTestTimeoutMs = 30_000;
+
+// The suite is bound by durable writes, not cores: more jobs mostly stretch every case.
+const maximumJobs = 8;
+
+export const parallelGatePhases = [
+  'test:pinned',
+  'test:repair:pinned',
+  'test:host-state:pinned',
+  'test:run-entrypoint:pinned',
+] as const;
+
+const shardPlanSchema = z.strictObject({
+  seconds: z.record(z.string(), z.number()),
+  shards: z.record(z.string(), z.array(z.array(z.string()))),
+  exclusive: z.array(z.string()),
+});
+
+export type ShardPlan = z.infer<typeof shardPlanSchema>;
+
+const manifestSchema = z.object({ scripts: z.record(z.string(), z.string()) });
+
+export type GateUnit = {
+  files: readonly string[];
+  /** Test-name pattern of one shard; absent when the unit runs whole files. */
+  pattern?: string;
+  shard?: string;
+  ordered: boolean;
+  exclusive: boolean;
+  seconds: number;
+};
+
+function escapePattern(name: string): string {
+  return name.replaceAll(/[$()*+.?[\\\]^{|}]/gu, '\\$&');
+}
+
+/** Patterns for N listed name groups plus the complement shard. */
+export function shardPatterns(groups: readonly (readonly string[])[]): readonly string[] {
+  const names = groups.flat();
+
+  if (groups.length === 0 || groups.some((group) => group.length === 0))
+    throw new Error('gate-parallel: a shard must list at least one test name');
+
+  if (new Set(names).size !== names.length) throw new Error('gate-parallel: a test name is listed in two shards');
+
+  const alternation = (group: readonly string[]): string => `(?:${group.map(escapePattern).join('|')})`;
+
+  return [...groups.map((group) => `^${alternation(group)}$`), `^(?!${alternation(names)}$)`];
+}
+
+/** Every listed file exactly once: whole, ordered pair, or a complete shard set. */
+export function parallelPlan(files: readonly string[], plan: ShardPlan): readonly GateUnit[] {
+  const units: GateUnit[] = [];
+  const seconds = (file: string): number => plan.seconds[file] ?? 1;
+
+  for (const group of isolationPlan(files)) {
+    if (group.kind === 'canary-pair') {
+      units.push({
+        files: group.files,
+        ordered: true,
+        exclusive: false,
+        seconds: group.files.reduce((total, file) => total + seconds(file), 0),
+      });
+      continue;
+    }
+
+    for (const file of group.files) {
+      const shards = plan.shards[file];
+
+      const exclusive = plan.exclusive.includes(file);
+
+      if (!shards) {
+        units.push({ files: [file], ordered: false, exclusive, seconds: seconds(file) });
+        continue;
+      }
+
+      const patterns = shardPatterns(shards);
+
+      for (const [index, pattern] of patterns.entries())
+        units.push({
+          files: [file],
+          pattern,
+          shard: `${index + 1}/${patterns.length}`,
+          ordered: false,
+          exclusive,
+          seconds: seconds(file) / patterns.length,
+        });
+    }
+  }
+
+  return units.sort((left, right) => right.seconds - left.seconds);
+}
+
+export type CaseOutcome = { id: string; executed: boolean };
+
+function junitCases(xml: string): readonly CaseOutcome[] {
+  const cases: CaseOutcome[] = [];
+
+  for (const match of xml.matchAll(/<testcase\b([^>]*?)(\/>|>([\s\S]*?)<\/testcase>)/gu)) {
+    const attributes = match[1] ?? '';
+    const read = (name: string): string => new RegExp(`\\s${name}="([^"]*)"`, 'u').exec(attributes)?.[1] ?? '';
+
+    cases.push({
+      id: `${read('classname')} › ${read('name')} @${read('line')}`,
+      executed: !(match[3] ?? '').includes('<skipped'),
+    });
+  }
+
+  return cases;
+}
+
+/** Cross-shard proof: same case inventory everywhere, no case executed twice. */
+export function shardCoverageFailures(file: string, reports: readonly (readonly CaseOutcome[])[]): string[] {
+  const inventory = (cases: readonly CaseOutcome[]): string =>
+    cases
+      .map((entry) => entry.id)
+      .sort()
+      .join('\n');
+
+  const executed = new Map<string, number>();
+  const listed = new Map<string, number>();
+  const failures: string[] = [];
+  const [first] = reports;
+
+  if (!first || first.length === 0) return [`${file}: shards reported no cases`];
+
+  if (reports.some((report) => inventory(report) !== inventory(first)))
+    failures.push(`${file}: shards reported different case inventories`);
+
+  for (const entry of first) listed.set(entry.id, (listed.get(entry.id) ?? 0) + 1);
+
+  for (const report of reports)
+    for (const entry of report) if (entry.executed) executed.set(entry.id, (executed.get(entry.id) ?? 0) + 1);
+
+  for (const [id, count] of executed)
+    if (count > (listed.get(id) ?? 0)) failures.push(`${file}: case executed in more than one shard: ${id}`);
+
+  return failures;
+}
+
+/** One job per free GiB past a 4 GiB reserve, at most a third of the logical cores. */
+function jobCount(freeBytes: number, cores: number, requested?: string): number {
+  if (requested !== undefined) {
+    const jobs = Number(requested);
+
+    if (!Number.isInteger(jobs) || jobs < 1)
+      throw new Error('gate-parallel: VIDA_TEST_JOBS must be a positive integer');
+
+    return jobs;
+  }
+
+  const free = Math.floor(freeBytes / 1024 ** 3) - 4;
+
+  return Math.max(1, Math.min(free, Math.floor(cores / 3), maximumJobs));
+}
+
+function readShardPlan(): ShardPlan {
+  return shardPlanSchema.parse(JSON.parse(readFileSync(path.join(packageRoot, 'tooling/gate-shards.json'), 'utf8')));
+}
+
+export function gateFiles(manifestText: string): readonly string[] {
+  const { scripts } = manifestSchema.parse(JSON.parse(manifestText));
+
+  return parallelGatePhases.flatMap((phase) => {
+    const script = scripts[phase];
+
+    if (script === undefined) throw new Error(`gate-parallel: missing gate script ${phase}`);
+
+    const files = phaseTestFiles(script);
+
+    if (files.length === 0) throw new Error(`gate-parallel: gate script ${phase} lists no files`);
+
+    return files;
+  });
+}
+
+async function runUnit(unit: GateUnit, report: string, logs: string): Promise<{ code: number; elapsed: number }> {
+  // Without a bunfig.toml bun keeps argument order; see gate-isolation.ts.
+  const cwd = unit.ordered ? logs : packageRoot;
+  const targets = unit.files.map((file) => (unit.ordered ? path.resolve(packageRoot, file) : `./${file}`));
+  const start = performance.now();
+
+  const proc = Bun.spawn(
+    [
+      process.execPath,
+      'test',
+      '--timeout',
+      String(perTestTimeoutMs),
+      ...(unit.pattern ? ['--test-name-pattern', unit.pattern] : []),
+      '--reporter=junit',
+      `--reporter-outfile=${report}`,
+      ...targets,
+    ],
+    { cwd, stdout: Bun.file(`${report}.out.log`), stderr: Bun.file(`${report}.log`), stdin: 'ignore' },
+  );
+
+  const code = await proc.exited;
+
+  return { code, elapsed: (performance.now() - start) / 1000 };
+}
+
+async function main(): Promise<void> {
+  const plan = readShardPlan();
+  const files = gateFiles(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+
+  if (interferenceCanaryPair.some((file) => !files.includes(file)))
+    throw new Error('gate-parallel: the interference canary pair is not listed');
+
+  const units = parallelPlan(files, plan);
+  const unknown = [...plan.exclusive, ...Object.keys(plan.shards)].filter((file) => !files.includes(file));
+
+  if (unknown.length > 0)
+    throw new Error(`gate-parallel: gate-shards.json names unlisted files: ${unknown.join(', ')}`);
+
+  const jobs = jobCount(freemem(), availableParallelism(), process.env.VIDA_TEST_JOBS);
+  const alone = units.flatMap((unit, index) => (unit.exclusive ? [index] : []));
+  const pooled = units.flatMap((unit, index) => (unit.exclusive ? [] : [index]));
+  const logs = path.join(packageRoot, '.tmp', 'gate-parallel');
+  rmSync(logs, { recursive: true, force: true });
+  mkdirSync(logs, { recursive: true });
+  console.log(
+    `gate-parallel: ${files.length} files, ${units.length} processes, ${alone.length} exclusive, then ${jobs} jobs`,
+  );
+
+  const started = performance.now();
+  const shardReports = new Map<string, (readonly CaseOutcome[])[]>();
+  const failures: string[] = [];
+
+  const worker = async (queue: number[]): Promise<void> => {
+    for (let index = queue.shift(); index !== undefined; index = queue.shift()) {
+      const unit = units[index];
+
+      if (!unit) return;
+
+      const report = path.join(logs, `${index}.xml`);
+      const { code, elapsed } = await runUnit(unit, report, logs);
+      const label = `${unit.files.join(' + ')}${unit.shard ? ` [shard ${unit.shard}]` : ''}`;
+      console.log(`gate-parallel: exit=${code} ${elapsed.toFixed(1)}s ${label}`);
+
+      if (code !== 0) {
+        failures.push(`${label} (exit ${code})`);
+        console.error(readFileSync(`${report}.log`, 'utf8'));
+      }
+
+      if (!unit.pattern) continue;
+
+      const [file] = unit.files;
+      const xml = Bun.file(report);
+      const cases = (await xml.exists()) ? junitCases(await xml.text()) : [];
+
+      if (file) shardReports.set(file, [...(shardReports.get(file) ?? []), cases]);
+    }
+  };
+
+  await worker(alone);
+  await Promise.all(Array.from({ length: jobs }, () => worker(pooled)));
+
+  for (const [file, reports] of shardReports) failures.push(...shardCoverageFailures(file, reports));
+
+  const wall = ((performance.now() - started) / 1000).toFixed(1);
+
+  for (const failure of failures) console.error(`gate-parallel: FAILED ${failure}`);
+
+  console.log(`gate-parallel: ${failures.length > 0 ? 'FAILED' : 'passed'} in ${wall}s; logs in ${logs}`);
+
+  if (failures.length > 0) process.exitCode = 1;
+}
+
+if (import.meta.main) await main();

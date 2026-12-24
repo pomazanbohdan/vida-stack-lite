@@ -39,6 +39,7 @@ import { coverageReviewEnvironmentSha256, coverageEnvironmentSha256 } from '../t
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
 import { isRecord as isRecordValue } from '../src/contracts/forward-controller-values.ts';
 import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { parallelGatePhases } from '../tooling/gate-parallel.js';
 
 interface CommandResult {
   status: number | null;
@@ -2456,7 +2457,7 @@ test('every public developer script enters the pinned bootstrap without recursio
     assert.equal(
       manifest.scripts[task],
       task === 'test'
-        ? 'bun bin/bun.ts run test:pinned && bun bin/bun.ts run test:repair:pinned && bun bin/bun.ts run test:host-state:pinned && bun bin/bun.ts run test:run-entrypoint:pinned'
+        ? 'bun bin/bun.ts run typecheck:pinned && bun bin/bun.ts tooling/gate-parallel.ts'
         : task === 'test:coverage'
           ? 'bun bin/bun.ts ../../tooling/agent/run-coverage.ts'
           : `bun bin/bun.ts run ${task}:pinned`,
@@ -2499,24 +2500,7 @@ test('public test phases assign each literal test file to one phase', () => {
     JSON.parse(readFileSync(path.resolve(import.meta.dirname, '../package.json'), 'utf8')),
   );
 
-  const aggregate = manifest.scripts.test;
-  assert.ok(aggregate, 'public test aggregate must exist');
-
-  const phaseNames = [...aggregate.matchAll(/run ([\w:-]+:pinned)/g)].map((match) => {
-    const phase = match[1];
-    assert.ok(phase, 'public test phase reference must include its name');
-
-    return phase;
-  });
-
-  assert.deepEqual(phaseNames, [
-    'test:pinned',
-    'test:repair:pinned',
-    'test:host-state:pinned',
-    'test:run-entrypoint:pinned',
-  ]);
-
-  const phaseMemberships = phaseNames.map((phase) => {
+  const phaseMemberships = parallelGatePhases.map((phase) => {
     const script = manifest.scripts[phase];
     assert.ok(script, `public test phase ${phase} must exist`);
 
