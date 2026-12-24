@@ -1,5 +1,5 @@
 import { isRecord } from './run-request-fields.ts';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   constants,
@@ -21,6 +21,7 @@ import type { ResearchResult, ResearchSynthesis } from '../src/research-decision
 import type { AnySchema } from 'ajv';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isBooleanValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { sha256Hex as sha, SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 interface ResearchRepairChange {
   path: string;
@@ -73,7 +74,6 @@ type Ajv2020Constructor = typeof import('ajv/dist/2020.js').default;
 type ResearchSchema = 'ResearchResult/v1' | 'ResearchSynthesis/v1';
 
 const parseJsonValue = (source: string): CanonicalJsonValue => structuredJsonValue(JSON.parse(source));
-const sha = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const json = (value: unknown): Buffer => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
 
 const stable = (value: unknown): string =>
@@ -182,7 +182,7 @@ function isCanonicalResearchRecord(value: unknown, raw: Buffer, schema: string):
     isRecord(value) &&
     value.schema === schema &&
     isStringValue(value.digest) &&
-    /^[a-f0-9]{64}$/.test(value.digest) &&
+    SHA256_HEX.test(value.digest) &&
     raw.equals(json(value))
   );
 }

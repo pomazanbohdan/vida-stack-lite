@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import schema from '../schemas/consumer-clean-initialization-operation.v2.schema.json' with { type: 'json' };
@@ -6,6 +5,7 @@ import { canonicalJsonImageWithNodeLimit } from '../src/contracts/canonical-json
 import { freezeJsonValue } from '../src/contracts/public-ingress.js';
 import { projectMappings } from './project-mapping-contract.ts';
 import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
+import { sha256Hex } from '../src/contracts/check-primitives.ts';
 
 type EffectState = 'not-started' | 'issued' | 'completed';
 
@@ -216,9 +216,7 @@ function immutablePlan(record: ConsumerCleanInitializationOperationV2) {
 }
 
 function immutableBinding(record: ConsumerCleanInitializationOperationV2): string {
-  return createHash('sha256')
-    .update(capture(immutablePlan(record)).json, 'utf8')
-    .digest('hex');
+  return sha256Hex(capture(immutablePlan(record)).json);
 }
 
 function checkSemantics(record: ConsumerCleanInitializationOperationV2): void {

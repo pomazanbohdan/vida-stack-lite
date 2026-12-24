@@ -54,6 +54,7 @@ import {
   validateInitialSourceContinuationRequest,
 } from '../src/orchestration/initial-source-continuation.ts';
 import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 const requireInitial: (condition: unknown, message: string) => asserts condition = (condition, message) => {
   if (!condition) throw Error('initial source continuation: ' + message);
@@ -205,7 +206,7 @@ function isWorkIdentity(value: unknown): value is WorkIdentity {
     projectIds.every((item) => /^[a-z0-9][a-z0-9-]{0,127}$/.test(item)) &&
     same(projectIds, [...new Set(projectIds)].sort(compareText)) &&
     isStringValue(value.integrations_digest) &&
-    /^[a-f0-9]{64}$/.test(value.integrations_digest) &&
+    SHA256_HEX.test(value.integrations_digest) &&
     isStringValue(value.work_id) &&
     /^[a-z0-9][a-z0-9-]{0,127}$/.test(value.work_id)
   );
@@ -276,7 +277,7 @@ function isScopedSourceEntries(value: unknown): value is ScopedSourceSnapshot['e
         !Number.isSafeInteger(entry.bytes) ||
         entry.bytes < 0 ||
         !isStringValue(entry.sha256) ||
-        !/^[a-f0-9]{64}$/.test(entry.sha256)
+        !SHA256_HEX.test(entry.sha256)
       )
         return false;
     } else if (entry.bytes !== null || entry.sha256 !== null) {
@@ -294,7 +295,7 @@ function isScopedSourceSnapshot(value: unknown): value is ScopedSourceSnapshot {
     !exactKeys(value, ['schema', 'entries', 'digest']) ||
     value.schema !== 'ScopedSourceSnapshot/v1' ||
     !isStringValue(value.digest) ||
-    !/^[a-f0-9]{64}$/.test(value.digest) ||
+    !SHA256_HEX.test(value.digest) ||
     !isScopedSourceEntries(value.entries)
   )
     return false;

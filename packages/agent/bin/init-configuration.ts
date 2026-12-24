@@ -1,5 +1,4 @@
 import { isRecord } from './run-request-fields.ts';
-import { createHash } from 'node:crypto';
 import { parseDocument, isScalar, isSeq, stringify } from 'yaml';
 import { type ProductModelDefinition } from '../src/config/product-model.ts';
 import { initializationObservationContext } from './init-core.ts';
@@ -38,6 +37,7 @@ import type {
   VersionedConsumerConfigurationRequest,
 } from './consumer-configuration-validation.ts';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { sha256Hex as digest } from '../src/contracts/check-primitives.ts';
 
 export type { ConsumerConfigurationRequestV1, ConsumerConfigurationRequestV2, VersionedConsumerConfigurationRequest };
 
@@ -91,7 +91,6 @@ const outputs = [
   ['templates/documentation-policy.template.v1.json', 'docs/agent-instructions/documentation-policy.v1.json'],
 ] as const;
 
-const digest = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex');
 const text = (data: Uint8Array): string => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data);
 
 /** Observes current consumer bytes and derives an opaque, non-authoritative plan. */

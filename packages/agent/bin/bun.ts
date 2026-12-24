@@ -1,6 +1,6 @@
 import { isRecord } from './run-request-fields.ts';
 import { spawnSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   existsSync,
@@ -23,7 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readCliErrorProperty as errorProperty } from './cli-error-properties.ts';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
-import { STABLE_VERSION } from '../src/contracts/check-primitives.ts';
+import { STABLE_VERSION, sha256Hex } from '../src/contracts/check-primitives.ts';
 
 const bundleRoot = fileURLToPath(new URL('../', import.meta.url));
 
@@ -637,7 +637,7 @@ export function pinnedEnvironment(
       installedPackage ? homedir() : path.dirname(canonical),
       '.tmp',
       'vida-bun-cache',
-      installedPackage ? createHash('sha256').update(canonical).digest('hex') : path.basename(canonical),
+      installedPackage ? sha256Hex(canonical) : path.basename(canonical),
       pin,
     );
   }

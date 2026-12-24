@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { isRecord } from './run-request-fields.ts';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { constants, closeSync, fsyncSync, lstatSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,7 @@ import type { DatabaseWorkOutcome } from '../src/config/workspace-database-raw.j
 import type { MaintenanceFence, MaintenanceFenceBinding, MaintenanceReleaseVerifier } from '../src/host-state.ts';
 import type { planResearchSourceIdentityRepair } from './repair-research-records.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { sha256Hex as sha, SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 type OptionValues = Record<string, string>;
 
@@ -28,7 +29,6 @@ type CanonicalJsonDigest = typeof import('../src/contracts/public-ingress.ts').c
 
 type RuntimeConfig = ReturnType<typeof import('../src/config/runtime-config.ts').loadRuntimeConfig>;
 
-const sha = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const json = (value: unknown): Buffer => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
 
 function required(condition: boolean, message: string): asserts condition {
@@ -137,7 +137,7 @@ function boundMaintenance(
   required(isRecord(selectorValue), 'active selector record malformed');
   const selector = selectorValue;
   required(
-    isString(selector.payload_manifest_sha256) && /^[a-f0-9]{64}$/.test(selector.payload_manifest_sha256),
+    isString(selector.payload_manifest_sha256) && SHA256_HEX.test(selector.payload_manifest_sha256),
     'active bundle digest unavailable',
   );
   const projectIds = config.projects.map((item) => item.project_id).sort();

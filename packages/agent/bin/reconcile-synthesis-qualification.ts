@@ -4,7 +4,7 @@ import {
   openCliWorkspaceDatabase,
 } from './workspace-database-cli.ts';
 import { reconcileCliContracts, reconcileExpectedOptions } from './reconcile-cli-contracts.ts';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { lstatSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { validateWorkState } from '../src/contracts/work-state-schema.ts';
@@ -40,6 +40,7 @@ import { parseMastraSessionLedgerState } from '../src/orchestration/mastra-sessi
 import { validateWorkSessionBinding } from '../src/orchestration/final-assurance.ts';
 import { parseSessionBridgeObservation } from '../src/orchestration/mastra-session-bridge-contract.ts';
 import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { sha256Hex as sha, SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 type HostStateStore = import('../src/host-state.ts').HostStateStore;
 
@@ -311,7 +312,7 @@ function isRepairPhase(value: unknown): value is RepairPhase {
 }
 
 function isDigest(value: unknown): value is string {
-  return isStringValue(value) && /^[a-f0-9]{64}$/.test(value);
+  return isStringValue(value) && SHA256_HEX.test(value);
 }
 
 function isRepairWorkRow(
@@ -517,8 +518,6 @@ function parseSynthesisRepairPlan(value: unknown): SynthesisRepairPlan {
     digest,
   };
 }
-
-const sha: (bytes: string | Uint8Array) => string = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 const required: (condition: unknown, message: string) => asserts condition = (condition, message) => {
   if (!condition) throw new Error(`vida synthesis qualification repair: ${message}`);
@@ -2070,7 +2069,7 @@ function activeSelectorDigest(access: SafeRepositoryAccess): string {
     isPlainRecord(selector) && isStringValue(selector.payload_manifest_sha256),
     'active runtime selector invalid',
   );
-  required(/^[a-f0-9]{64}$/.test(selector.payload_manifest_sha256), 'active bundle digest unavailable');
+  required(SHA256_HEX.test(selector.payload_manifest_sha256), 'active bundle digest unavailable');
 
   return selector.payload_manifest_sha256;
 }

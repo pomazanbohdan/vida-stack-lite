@@ -1,6 +1,7 @@
 import type { StateVersion, WorkIdentity } from '../src/host-state.ts';
 import { exactKeys, isRecord, isStateVersion, isString, isWorkIdentity } from './run-request-fields.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 export type TerminalOwnerSuspension = Parameters<
   typeof import('../src/orchestration/suspend-local-work.ts').suspendTerminalOwnerWork
@@ -55,7 +56,7 @@ function isTerminalOwnerEvidenceReference(value: unknown): value is TerminalOwne
     !/\p{Cc}/u.test(value.path) &&
     value.path.split('/').every((part) => part && part !== '.' && part !== '..') &&
     isStringValue(value.sha256) &&
-    /^[a-f0-9]{64}$/.test(value.sha256)
+    SHA256_HEX.test(value.sha256)
   );
 }
 
@@ -108,7 +109,7 @@ function isTerminalOwnerReleaseInspection(value: unknown): value is TerminalOwne
 }
 
 function isSha256(value: unknown): value is string {
-  return isStringValue(value) && /^[a-f0-9]{64}$/.test(value);
+  return isStringValue(value) && SHA256_HEX.test(value);
 }
 
 function isBoundedIdentifier(value: unknown, max: number): value is string {

@@ -49,6 +49,7 @@ import {
   scratch,
 } from '../src/config/local-release-artifacts-boundary.ts';
 import { isFunctionValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 type ReleaseStatus =
   | 'awaiting_assurance'
@@ -182,7 +183,7 @@ export function parseReleaseSourceObservation(value: unknown): SourceObservation
   requireRelease(
     Object.keys(value).sort().join() === ['path', 'identity', 'sha256'].sort().join() &&
       isStringValue(value.sha256) &&
-      /^[a-f0-9]{64}$/.test(value.sha256),
+      SHA256_HEX.test(value.sha256),
     'release Source file fields differ',
   );
 
@@ -1469,7 +1470,7 @@ function qualificationKeys(value: unknown, fields: readonly string[]): value is 
 }
 
 function qualificationHash(value: unknown): value is string {
-  return isStringValue(value) && /^[a-f0-9]{64}$/.test(value);
+  return isStringValue(value) && SHA256_HEX.test(value);
 }
 
 function qualificationNumber(value: unknown): value is number {

@@ -3,7 +3,6 @@ import {
   closeWorkspaceDatabaseWithAdmission,
   openCliWorkspaceDatabase,
 } from './workspace-database-cli.ts';
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { canonicalJsonDigest, optionalCanonicalJsonDigest, isPlainRecord } from '../src/contracts/public-ingress.ts';
@@ -30,6 +29,7 @@ import { currentNativeSelfAttestation } from './runtime-config-rebind.ts';
 import { releaseState, releaseJournalFile, readUniquePublicationQualification } from './local-release-artifacts.ts';
 import { releasePath } from '../src/config/local-release-artifacts-boundary.ts';
 import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { sha256Hex as sha256, SHA256_HEX as hashPattern, sha256Hex } from '../src/contracts/check-primitives.ts';
 
 type RecoveryRequest =
   import('../src/orchestration/completed-source-report-recovery.ts').CompletedSourceReportRecoveryRequest;
@@ -140,8 +140,6 @@ function requireArray(value: unknown, label: string): unknown[] {
 }
 
 const same = (left: unknown, right: unknown): boolean => canonicalJsonDigest(left) === canonicalJsonDigest(right);
-const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
-const hashPattern = /^[a-f0-9]{64}$/;
 
 function addRecoveryArgument(values: Record<string, string>, flag: string | undefined, value: string | undefined) {
   requireRecovery(isStringValue(flag) && flag.startsWith('--'), 'argument flag invalid');
@@ -818,10 +816,7 @@ export function verifyQualifiedRuntimeCodeEndpoints(
     requireRecovery(
       formed.schema === 'VidaLocalReleaseFormation/v1' &&
         formed.authority === 'local_consistency_only' &&
-        formationDigest ===
-          createHash('sha256')
-            .update(JSON.stringify(formationBody, null, 2) + '\n')
-            .digest('hex') &&
+        formationDigest === sha256Hex(JSON.stringify(formationBody, null, 2) + '\n') &&
         formed.operation_id === request.systemUpdateOperationId &&
         formed.version === self.package_version &&
         formed.run_id === update.run_id &&
@@ -839,7 +834,7 @@ export function verifyQualifiedRuntimeCodeEndpoints(
 
     requireRecord(formedResult.value, 'current formed result');
     requireRecovery(
-      createHash('sha256').update(formedResult.bytes).digest('hex') === formed.result_sha256 &&
+      sha256Hex(formedResult.bytes) === formed.result_sha256 &&
         formedResult.value.schema === 'VidaCIDeliveryResult/v1' &&
         formedResult.value.operation_id === formed.operation_id &&
         formedResult.value.request_id === formed.request_id &&

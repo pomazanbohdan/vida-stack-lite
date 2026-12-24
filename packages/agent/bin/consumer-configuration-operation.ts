@@ -23,6 +23,7 @@ import {
 } from './consumer-configuration-validation.ts';
 import type { Bytes, ConsumerConfigurationOperation, FrozenRelocation } from './consumer-configuration-validation.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 const pending = '.agent/runtime-initialization.pending.v1.json';
 
@@ -151,7 +152,7 @@ export async function applyConsumerConfiguration(
   const root = frozenRequest.projectRoot;
   const initialIdentity = rootIdentity(root);
 
-  if (!/^[a-f0-9]{64}$/.test(expectedBinding) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(operationId))
+  if (!SHA256_HEX.test(expectedBinding) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(operationId))
     throw new Error('Invalid operation identity or binding');
   const workspace = deriveWorkspaceId(frozenRequest.repository, root);
 

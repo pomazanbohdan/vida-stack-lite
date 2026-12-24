@@ -24,6 +24,7 @@ import { readPortableLock } from './install.ts';
 import { withOwnedHandle } from '../tooling/owned-cleanup-completion.ts';
 import { assertRuntimePackageExports, runtimeExecutableInventory } from '../tooling/maintained-source-inventory.ts';
 import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 type FileEntry = { readonly path: string; readonly bytes: number; readonly sha256: string };
 
@@ -114,7 +115,7 @@ function isPackageBinding(value: unknown): value is PackageBinding {
     Array.isArray(value.links) &&
     value.links.every(isLinkEntry) &&
     isStringValue(value.digest) &&
-    /^[a-f0-9]{64}$/.test(value.digest) &&
+    SHA256_HEX.test(value.digest) &&
     Array.isArray(value.runtime_paths) &&
     value.runtime_paths.every((entry) => isStringValue(entry))
   );

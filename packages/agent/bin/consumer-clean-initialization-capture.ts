@@ -1,4 +1,4 @@
-import { randomUUID, createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import type { AgentRuntimeConfig } from '../src/config/runtime-config.ts';
@@ -20,6 +20,7 @@ import {
   type ConsumerCleanInitializationOperationV2,
 } from './consumer-clean-initialization-v2.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { sha256Hex } from '../src/contracts/check-primitives.ts';
 
 const maxFileBytes = 8 * 1024 * 1024;
 
@@ -90,7 +91,7 @@ function fileObservation(root: string, relative: string, access: ReturnType<type
     path: relative,
     identity,
     size: bytes.byteLength,
-    sha256: createHash('sha256').update(bytes).digest('hex'),
+    sha256: sha256Hex(bytes),
   });
 }
 

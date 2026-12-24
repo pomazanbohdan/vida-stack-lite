@@ -155,10 +155,10 @@ export function parseConsumerProjectMoves(
   return moves.sort((a, b) => a.id.localeCompare(b.id));
 }
 
-import { createHash } from 'node:crypto';
 import { repositoryReadOnlyObservation, requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import type { ConsumerConfigurationOperation } from './consumer-configuration-validation.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { sha256Hex } from '../src/contracts/check-primitives.ts';
 
 interface InventoryFile {
   readonly source: string;
@@ -350,7 +350,7 @@ export function observeFrozenProjectMove(root: string, frozen: FrozenMove): Cons
     if (
       identify(actual, 'relocation file') !== file.identity ||
       bytes.length !== file.size ||
-      createHash('sha256').update(bytes).digest('hex') !== file.sha256
+      sha256Hex(bytes) !== file.sha256
     )
       throw new Error('Relocation file changed');
 
@@ -412,7 +412,7 @@ export function captureConsumerProjectMoveInventory(
       source,
       destination: move.newRoot + source.slice(move.oldRoot.length),
       identity: identityBefore,
-      sha256: createHash('sha256').update(bytes).digest('hex'),
+      sha256: sha256Hex(bytes),
       bytes,
     });
   }

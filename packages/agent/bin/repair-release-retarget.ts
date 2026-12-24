@@ -63,6 +63,7 @@ import {
 } from '../src/config/repair-release-retarget-boundary.ts';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 type InventoryCapture = Map<string, { bytes: Buffer; sha256: string } | null>;
 
@@ -431,9 +432,9 @@ function assertEligibleMetadata(state: ReturnType<typeof releaseState>): asserts
 } {
   require(Array.isArray(state.pack_metadata) &&
     isStringValue(state.source_binding) &&
-    /^[a-f0-9]{64}$/.test(state.source_binding) &&
+    SHA256_HEX.test(state.source_binding) &&
     isStringValue(state.tarball_sha256) &&
-    /^[a-f0-9]{64}$/.test(state.tarball_sha256), 'original operation is not eligible');
+    SHA256_HEX.test(state.tarball_sha256), 'original operation is not eligible');
 }
 
 function archiveName(value: [PackMetadataEntry]): string {
@@ -705,7 +706,7 @@ function nativeCandidate(candidateValue: JsonValue, operation: string): NativeCa
     candidateValue.operation_id === operation &&
     isStringValue(candidateValue.version) &&
     isStringValue(candidateValue.source_binding) &&
-    /^[a-f0-9]{64}$/.test(candidateValue.source_binding) &&
+    SHA256_HEX.test(candidateValue.source_binding) &&
     isStringValue(candidateValue.archive), 'candidate identity differs');
 
   const candidate: NativeCandidate = {
@@ -1039,7 +1040,7 @@ function loadPlan(root: string, operation: string): RetargetPlan {
       isStringValue(entry.copy), 'custody fields invalid');
     releaseRelative(entry.path);
     require(entry.copy === repair(operation) + '/custody/files/' + index &&
-      /^[a-f0-9]{64}$/.test(entry.sha256), 'custody entry differs');
+      SHA256_HEX.test(entry.sha256), 'custody entry differs');
   }
 
   require(new Set(plan.custody.map((entry) => observationPath(entry).toLowerCase())).size ===
@@ -1703,9 +1704,9 @@ function ordinarySuccessorObservations(
     keys(row, ['target', 'request_id', 'run_id', 'run_attempt', 'artifact_id', 'result_sha256']);
     require(row.target === (index === 0 ? 'bun-linux-x64' : 'bun-windows-x64') &&
       isStringValue(row.request_id) &&
-      /^[0-9a-f]{64}$/.test(row.request_id) &&
+      SHA256_HEX.test(row.request_id) &&
       isStringValue(row.result_sha256) &&
-      /^[0-9a-f]{64}$/.test(row.result_sha256), 'completed retarget ordinary install target differs');
+      SHA256_HEX.test(row.result_sha256), 'completed retarget ordinary install target differs');
     const target = base(current.operation_id) + '/ci/' + row.request_id;
     require(plan.custody.some(
       (entry) => entry.path === target + '/request.json',

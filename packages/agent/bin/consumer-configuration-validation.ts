@@ -4,7 +4,6 @@
  * executor modules both read this contract; it imports neither of them and
  * grants no write permission.
  */
-import { createHash } from 'node:crypto';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { z } from 'zod';
 import schema from '../schemas/consumer-configuration-operation.v2.schema.json' with { type: 'json' };
@@ -15,6 +14,7 @@ import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 import { projectMappings } from './project-mapping-contract.ts';
 import { parseConsumerProjectMoves, rebaseDocumentationPolicy } from './consumer-project-relocation.ts';
+import { sha256Hex } from '../src/contracts/check-primitives.ts';
 
 export interface ConsumerConfigurationRequestV1 {
   readonly schema?: never;
@@ -134,7 +134,7 @@ export function validateConsumerConfigurationOperation(value: unknown): Consumer
   ]) {
     const bytes = Buffer.from(entry.base64, 'base64');
 
-    if (bytes.toString('base64') !== entry.base64 || createHash('sha256').update(bytes).digest('hex') !== entry.sha256)
+    if (bytes.toString('base64') !== entry.base64 || sha256Hex(bytes) !== entry.sha256)
       throw new Error('Consumer configuration operation bytes differ from digest');
   }
 
@@ -150,7 +150,7 @@ export function validateConsumerConfigurationOperation(value: unknown): Consumer
   return value;
 }
 
-export const sha = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+export const sha = (bytes: string | Uint8Array) => sha256Hex(bytes);
 
 export const decoded = (entry: Bytes): Buffer => Buffer.from(entry.base64, 'base64');
 

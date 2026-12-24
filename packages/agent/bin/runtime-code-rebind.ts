@@ -3,7 +3,6 @@ import {
   closeWorkspaceDatabaseWithAdmission,
   openCliWorkspaceDatabase,
 } from './workspace-database-cli.ts';
-import { createHash } from 'node:crypto';
 import { closeSync, constants, fsyncSync, lstatSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -82,6 +81,7 @@ import {
   assertRuntimeCodeRebindPlanFields,
 } from '../src/config/runtime-code-rebind-boundary.ts';
 import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { sha256Hex as sha, SHA256_HEX as hash } from '../src/contracts/check-primitives.ts';
 
 type AgentRuntimeConfig = import('../src/config/runtime-config.ts').AgentRuntimeConfig;
 
@@ -330,10 +330,7 @@ function parseDeliveredContinuationPlan(value: unknown): DeliveredContinuationPl
   return plan;
 }
 
-const sha = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const identifier = /^[a-z0-9][a-z0-9._-]{0,79}$/;
-const hash = /^[a-f0-9]{64}$/;
-
 const planPath = (id: string) => `.agent/work/${id}/runtime-code-rebind-plan.v1.json`;
 
 const initialSourceFrontierPlanPath = (id: string) =>

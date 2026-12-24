@@ -66,6 +66,7 @@ import {
 } from './consumer-clean-initialization-v2.ts';
 import { projectMappings } from './project-mapping-contract.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { sha256Hex as pendingDigest, sha256Hex, SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 const label = 'Clean initialization operation';
 const maxPendingBytes = 8 * 1024 * 1024;
@@ -202,7 +203,7 @@ function assertFileObservation(root: string, entry: ConsumerCleanInitializationO
       identity === entry.identity &&
       identify(entry.path, 'clean initialization input') === entry.identity &&
       bytes.byteLength === entry.size &&
-      createHash('sha256').update(bytes).digest('hex') === entry.sha256 &&
+      sha256Hex(bytes) === entry.sha256 &&
       before.dev === after.dev &&
       before.ino === after.ino &&
       before.size === after.size &&
@@ -234,7 +235,7 @@ function assertFileObservationAt(
       identity === expected.identity &&
       identify(relative, 'clean initialization file') === expected.identity &&
       bytes.byteLength === expected.size &&
-      createHash('sha256').update(bytes).digest('hex') === expected.sha256 &&
+      sha256Hex(bytes) === expected.sha256 &&
       before.dev === after.dev &&
       before.ino === after.ino &&
       before.size === after.size &&
@@ -682,7 +683,7 @@ export function inspectConsumerCleanInitialization(repositoryRoot: string): Cons
     status,
     operation,
     plan_binding: operation.binding,
-    expectedState: { pending_sha256: createHash('sha256').update(bytes).digest('hex') },
+    expectedState: { pending_sha256: sha256Hex(bytes) },
   });
 }
 
@@ -869,10 +870,6 @@ type MutationInput = {
   readonly expectedState: ConsumerCleanInitializationExpectedState;
   readonly authorization: ConsumerCleanInitializationAuthorization;
 };
-
-function pendingDigest(bytes: Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex');
-}
 
 async function compareAndSwapPending(root: string, owner: PendingOwner, candidate: unknown): Promise<PendingOwner> {
   const latest = assertExactPending(root, owner.bytes);
@@ -1369,11 +1366,10 @@ function strictMutationRequest(
       path.resolve(repositoryRootValue) === repositoryRootValue &&
       isStringValue(operationIdValue) &&
       isStringValue(planBindingValue) &&
-      /^[a-f0-9]{64}$/u.test(planBindingValue) &&
+      SHA256_HEX.test(planBindingValue) &&
       isPlainRecord(expectedStateValue) &&
       Object.keys(expectedStateValue).length === 1 &&
-      (pendingSha256Value === null ||
-        (isStringValue(pendingSha256Value) && /^[a-f0-9]{64}$/u.test(pendingSha256Value))) &&
+      (pendingSha256Value === null || (isStringValue(pendingSha256Value) && SHA256_HEX.test(pendingSha256Value))) &&
       ((action !== 'resume' && action !== 'retire') || pendingSha256Value !== null) &&
       isPlainRecord(authorizationValue) &&
       Object.keys(authorizationValue).length === 3 &&

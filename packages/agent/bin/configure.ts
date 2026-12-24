@@ -29,6 +29,7 @@ import {
   inspectConsumerConfigurationOperation,
   resumeConsumerConfiguration,
 } from './consumer-configuration-operation.ts';
+import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 type Parsed =
   | { mode: ConfigureProfileRebindRequest['mode']; profileRebind: ConfigureProfileRebindRequest }
@@ -269,7 +270,7 @@ const relocationSchema = z.strictObject({
 });
 
 const planFields = {
-  binding: z.string().regex(/^[a-f0-9]{64}$/),
+  binding: z.string().regex(SHA256_HEX),
   operation_id: nonempty,
   changes: z.strictObject({
     added_projects: z.array(nonempty),

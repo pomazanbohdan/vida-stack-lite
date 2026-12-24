@@ -3,6 +3,7 @@ import { readCliErrorProperty } from './cli-error-properties.ts';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 const isBunRuntime = typeof Bun !== 'undefined';
 const executingPackageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1761,7 +1762,7 @@ function assertCleanWitness(
   request: CleanInitializationRequest,
   expectedPrepared?: PreparedInitialization,
 ): CleanInitializationWitness {
-  if (!/^[a-f0-9]{64}$/u.test(expectedHash)) throw new Error('Invalid clean pending witness');
+  if (!SHA256_HEX.test(expectedHash)) throw new Error('Invalid clean pending witness');
   const pendingPath = requireRuntimeModule(projectPaths).CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH;
 
   const readPending = (current: SafeRepositoryObservation) =>

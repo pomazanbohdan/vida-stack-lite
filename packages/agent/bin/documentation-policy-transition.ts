@@ -34,6 +34,7 @@ import type { Database as SqliteDatabase } from 'bun:sqlite';
 import type { MaintenanceFenceBinding as FenceBinding } from '../src/host-state.ts';
 import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
+import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 type CliValues = Record<string, string> & {
   '--mode': string;
@@ -311,7 +312,7 @@ function isActiveSelector(value: unknown): value is ActiveSelectorEvidence {
     isRecord(value) &&
     value.schema === 'ActiveRuntimeSelector/v1' &&
     isStringValue(value.payload_manifest_sha256) &&
-    /^[a-f0-9]{64}$/.test(value.payload_manifest_sha256)
+    SHA256_HEX.test(value.payload_manifest_sha256)
   );
 }
 

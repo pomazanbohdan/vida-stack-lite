@@ -39,6 +39,7 @@ import type {
 } from '../src/orchestration/persistent-session-handoff.ts';
 import type { ResearchSynthesis } from '../src/research-decision.ts';
 import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 type SqliteQueryBinding = SQLQueryBindings;
 
@@ -386,7 +387,7 @@ function isStateVersion(value: unknown): value is StateVersion {
     Number.isSafeInteger(value.revision) &&
     Number(value.revision) > 0 &&
     isStringValue(value.digest) &&
-    /^[a-f0-9]{64}$/.test(value.digest)
+    SHA256_HEX.test(value.digest)
   );
 }
 

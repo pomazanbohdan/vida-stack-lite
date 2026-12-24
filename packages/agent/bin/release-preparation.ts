@@ -26,6 +26,7 @@ import {
   reconcileCliContracts,
 } from './reconcile-cli-contracts.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 const releaseRoot = '.agent/work/agent-local-release';
 const intentPath = `${releaseRoot}/preparation.json`;
@@ -112,7 +113,7 @@ function parseNativePairRetirement(value: unknown): NativePairRetirement | null 
       isStringValue(value.version) &&
       nextReleasePatch(value.version) !== null &&
       isStringValue(value.pair_digest) &&
-      /^[a-f0-9]{64}$/.test(value.pair_digest) &&
+      SHA256_HEX.test(value.pair_digest) &&
       isNumberValue(value.ruleset_id) &&
       Number.isSafeInteger(value.ruleset_id) &&
       value.ruleset_id > 0,
@@ -201,7 +202,7 @@ function parseCommittedRecipe(value: unknown, prepared: PreparedRelease): Commit
     isStringValue(manifestBefore) &&
       isStringValue(manifestAfter) &&
       isStringValue(expected) &&
-      /^[a-f0-9]{64}$/.test(expected),
+      SHA256_HEX.test(expected),
     'committed release recipe binding differs',
   );
 
@@ -433,7 +434,7 @@ function validateIntent(value: unknown): PreparationIntent {
           /^[a-z0-9][a-z0-9-]{0,95}$/.test(witness.operation_id) &&
           (replacesPreparation
             ? isStringValue(supersededDigest) &&
-              /^[a-f0-9]{64}$/.test(supersededDigest) &&
+              SHA256_HEX.test(supersededDigest) &&
               committedRecipe !== null &&
               committedRecipe.expected_source_binding === witness.current_source_binding
             : witness.version === priorVersion) &&
@@ -452,7 +453,7 @@ function validateIntent(value: unknown): PreparationIntent {
           ].every((key) => {
             const digest = witness[key];
 
-            return isStringValue(digest) && /^[a-f0-9]{64}$/.test(digest);
+            return isStringValue(digest) && SHA256_HEX.test(digest);
           }) &&
           Array.isArray(witness.requests) &&
           witness.requests.length === 2 &&
@@ -461,7 +462,7 @@ function validateIntent(value: unknown): PreparationIntent {
               exactKeys(request, ['request_id', 'digest']) &&
               isStringValue(request.request_id) &&
               isStringValue(request.digest) &&
-              /^[a-f0-9]{64}$/.test(request.digest),
+              SHA256_HEX.test(request.digest),
           ) &&
           new Set(witness.requests.map((request: unknown) => (isRecord(request) ? request.request_id : undefined)))
             .size === 2,

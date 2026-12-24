@@ -1,6 +1,5 @@
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { createHash } from 'node:crypto';
 import {
   constants,
   closeSync,
@@ -31,6 +30,7 @@ import {
   runTaskSourceOperations,
 } from './run-cli-options.ts';
 import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { sha256Hex as digest, SHA256_HEX, sha256Hex } from '../src/contracts/check-primitives.ts';
 
 const isRunMain = Boolean(process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url);
 // Informational help must complete before loading operation-only runtime modules.
@@ -159,7 +159,6 @@ const bundleRoot = standaloneRuntime()?.root ?? path.resolve(path.dirname(fileUR
 const isBunRuntime = typeof Bun !== 'undefined';
 /** @param {Uint8Array} bytes @returns {string} */
 
-const digest = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 /** @param {unknown} value @returns {string} */
 
 const controllerJson = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
@@ -573,7 +572,7 @@ export function repairAuthority(
   generationRoot: string,
   skipInstalledBundle: boolean = false,
 ): void {
-  const hash = /^[a-f0-9]{64}$/;
+  const hash = SHA256_HEX;
 
   const plan = readControllerRecord(
     path.join(generationRoot, 'repair-plan.v1.json'),
@@ -1381,7 +1380,7 @@ export function forwardUpdateAuthority(
   if (seen.has(selector.generation) || seen.size >= 8)
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Forward parent chain cycles or exceeds bound.');
   seen.add(selector.generation);
-  const hash = /^[a-f0-9]{64}$/;
+  const hash = SHA256_HEX;
 
   const plan = readControllerRecord(
     path.join(generationRoot, 'forward-intent.v1.json'),
@@ -1779,7 +1778,7 @@ function activeSelector(projectRoot: string): ActiveSelectorState | null {
   checkedDirectory(agentRoot);
   const selector = readControllerRecord(selectorPath, 'ActiveRuntimeSelector/v1');
   requireActiveRuntimeSelectorRecord(selector);
-  const hash = /^[a-f0-9]{64}$/;
+  const hash = SHA256_HEX;
 
   const expectedKeys = [
     'schema',
@@ -3176,7 +3175,7 @@ function isHistoricalPresentScopedEntry(value: Record<string, CanonicalJsonValue
     Number.isSafeInteger(value.bytes) &&
     value.bytes >= 0 &&
     isString(value.sha256) &&
-    /^[a-f0-9]{64}$/.test(value.sha256)
+    SHA256_HEX.test(value.sha256)
   );
 }
 
@@ -3537,7 +3536,7 @@ function parseArgs(args: string[]): ParsedRunOptions {
     (changing &&
       (!/^[1-9][0-9]*$/.test(values.expected_revision ?? '') ||
         !Number.isSafeInteger(Number(values.expected_revision)) ||
-        !/^[a-f0-9]{64}$/.test(values.expected_digest ?? ''))) ||
+        !SHA256_HEX.test(values.expected_digest ?? ''))) ||
     [values.report, values.correct, values.prepare_assurance, values.reconcile]
       .filter(isString)
       .some(isNonCanonicalAbsolutePath) ||
@@ -3546,7 +3545,7 @@ function parseArgs(args: string[]): ParsedRunOptions {
         values.intake ||
         values.scope_paths.length > 0 ||
         !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(values.export_staged_witness ?? '') ||
-        !/^[a-f0-9]{64}$/.test(values.payload_manifest_sha256 ?? ''))) ||
+        !SHA256_HEX.test(values.payload_manifest_sha256 ?? ''))) ||
     (values.intake && (changing || !path.isAbsolute(values.intake) || path.resolve(values.intake) !== values.intake)) ||
     (values.continuation &&
       (changing ||
@@ -3587,7 +3586,7 @@ function parseArgs(args: string[]): ParsedRunOptions {
     !/^[a-z0-9][a-z0-9-]{0,127}$/.test(workId) ||
     !/^[1-9][0-9]*$/.test(attempt) ||
     !Number.isSafeInteger(Number(attempt)) ||
-    (values.scope_digest ? !/^[a-f0-9]{64}$/.test(values.scope_digest) : !deriveScope)
+    (values.scope_digest ? !SHA256_HEX.test(values.scope_digest) : !deriveScope)
   )
     fail('GAP-VIDA-RUN-CLI-003', 'Work attempt and scope must be valid explicit identifiers.');
   values.projects = [...new Set(values.projects)].sort();
@@ -6019,7 +6018,7 @@ async function readTerminalSynthesisArtifact(
   const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
   const bytes = requireSafeRepositoryAccess(repositoryRoot).readBytes(artifact.path, 'terminal synthesis artifact');
 
-  if (bytes.length > 64 * 1024 || createHash('sha256').update(bytes).digest('hex') !== artifact.sha256)
+  if (bytes.length > 64 * 1024 || sha256Hex(bytes) !== artifact.sha256)
     fail('GAP-VIDA-RUN-EXECUTION-001', 'Terminal synthesis bytes changed.');
   const { validateResearchSynthesis } = await import('../src/research-decision.ts');
   // SAFETY: bytes passed the sha256 recheck above and are JSON text by construction; validateResearchSynthesis rechecks shape and canonical membership.
@@ -6103,7 +6102,7 @@ async function prepareExpiredTerminalAssurance(args: readonly string[]) {
   const access = requireSafeRepositoryAccess(root);
 
   const versionSchema = z
-    .object({ revision: z.number().int().positive(), digest: z.string().regex(/^[0-9a-f]{64}$/u) })
+    .object({ revision: z.number().int().positive(), digest: z.string().regex(SHA256_HEX) })
     .strict();
 
   const request = z
@@ -6113,7 +6112,7 @@ async function prepareExpiredTerminalAssurance(args: readonly string[]) {
         .object({
           repository_id: z.string().min(1).max(256),
           project_ids: z.array(z.string().min(1).max(256)).length(1),
-          integrations_digest: z.string().regex(/^[0-9a-f]{64}$/u),
+          integrations_digest: z.string().regex(SHA256_HEX),
           work_id: z.string().min(1).max(256),
         })
         .strict(),
@@ -8552,15 +8551,13 @@ export async function run(args: string[] = process.argv.slice(2)) {
         } else if (bindingNow && !isWriterCorrection && !successorPlan) {
           // Schema-only successor detection when no plan was supplied: the
           // live executing-bundle schema plane decides, not the request.
-          const liveSchemaDigest = createHash('sha256')
-            .update(
-              readRuntimePackageResourceBytes(
-                runtimePackageAccess(),
-                'schemas/agent-runtime-config.v1.schema.json',
-                'current runtime schema',
-              ),
-            )
-            .digest('hex');
+          const liveSchemaDigest = sha256Hex(
+            readRuntimePackageResourceBytes(
+              runtimePackageAccess(),
+              'schemas/agent-runtime-config.v1.schema.json',
+              'current runtime schema',
+            ),
+          );
 
           if (bindingNow.schema_digest !== liveSchemaDigest)
             fail(
@@ -8706,14 +8703,12 @@ export async function run(args: string[] = process.argv.slice(2)) {
           verifyCurrent: () => {
             if (
               !canonicalRef ||
-              createHash('sha256')
-                .update(
-                  requireSafeRepositoryAccess(values.project_root).readBytes(
-                    canonicalRef.path,
-                    'historical terminal ownership intake',
-                  ),
-                )
-                .digest('hex') !== canonicalRef.sha256
+              sha256Hex(
+                requireSafeRepositoryAccess(values.project_root).readBytes(
+                  canonicalRef.path,
+                  'historical terminal ownership intake',
+                ),
+              ) !== canonicalRef.sha256
             )
               fail('GAP-VIDA-RUN-CONTEXT-001', 'Completed source ownership intake binding changed.');
           },
@@ -9093,7 +9088,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           };
 
           if (
-            createHash('sha256').update(bytes).digest('hex') !== admittedArtifact.sha256 ||
+            sha256Hex(bytes) !== admittedArtifact.sha256 ||
             (artifactSchema === 'ResearchResult/v1'
               ? validateResearchResult(parseAdmitted()).digest
               : (await import('../src/research-decision.ts')).validateResearchSynthesis(parseAdmitted()).digest) !==
@@ -9552,7 +9547,7 @@ export async function run(args: string[] = process.argv.slice(2)) {
           const stateVersion = z
             .object({
               revision: z.number().int().positive(),
-              digest: z.string().regex(/^[a-f0-9]{64}$/),
+              digest: z.string().regex(SHA256_HEX),
             })
             .strict();
 

@@ -22,7 +22,6 @@ function required(condition: boolean, message: string): asserts condition {
   if (!condition) throw new Error(`vida repair delivered-work-continuation: ${message}`);
 }
 
-const digestPattern = /^[a-f0-9]{64}$/;
 const same = (a: unknown, b: unknown): boolean => canonicalJsonDigest(a) === canonicalJsonDigest(b);
 
 type CliValues = Readonly<Record<string, string>>;
@@ -194,6 +193,7 @@ export {
 
 import { assertApplicableRepairBranch } from '../src/orchestration/delivered-work-continuation-repair.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { SHA256_HEX as digestPattern } from '../src/contracts/check-primitives.ts';
 
 export async function runDeliveredWorkContinuationRepair(
   args: Parameters<typeof parse>[0],
