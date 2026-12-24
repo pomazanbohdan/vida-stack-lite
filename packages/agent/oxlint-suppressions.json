@@ -680,7 +680,7 @@
   },
   "src/orchestration/delivered-work-continuation-repair.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 4
+      "count": 3
     }
   },
   "src/orchestration/delivered-work-continuation.ts": {
@@ -740,9 +740,6 @@
   "src/orchestration/mastra-boundary.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 7
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
     }
   },
   "src/orchestration/mastra-engine.ts": {
@@ -852,11 +849,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 3
-    }
-  },
-  "src/orchestration/session-handoff.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
     }
   },
   "src/orchestration/source-preflight-operations.ts": {

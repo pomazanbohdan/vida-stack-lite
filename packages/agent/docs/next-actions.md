@@ -55,14 +55,13 @@ A3b ведеться окремо до Checkpoint A. Перевірки на в�
 залишаються на активному Ledger. Для автоматичного rollover за порогом
 спочатку визначається резерв для завершення вже допущених робіт і безпечний перехід під maintenance fence.
 
-**Після B2** перша незалежна зміна — [CLI recovery](#cli-recovery--спільні-перевірки-ідентичності-та-версій).
 У поточному пілоті працює один виконавець над однією підзадачею. Паралельні колонки описують
 незалежність робіт. Спільні файли, збірку, індекс і важкі перевірки використовувати
 послідовно. Кожна поставка має власний цикл. [Порядок і тригери](../../../.agent/work/agent-flow-reactualize/S1-order.md)
 
 | Незалежний напрям після B2 | Залежності й результат |
 | --- | --- |
-| CLI та Host | CLI recovery входить у [примітиви перевірок](#контракти--єдині-примітиви-перевірок). Зміни спільних CLI-файлів послідовні |
+| CLI та Host | [Примітиви перевірок](#контракти--єдині-примітиви-перевірок). Зміни спільних CLI-файлів послідовні |
 | Runtime 3–5 | Окремо кваліфікувати clean-init, config/context і CLI parity. Вилучення V1 чекає рішення власника. [Читання конфігурації](#конфігурація--відокремити-читання-ресурсів-від-складання-моделі) та шлях SKILL.md належать Task 4. Розрив plan/resume чекає контракту config |
 | Якість і борг | Відбір тестів → зв’язок сценарію з функцією → незалежна звірка результату. Для [типів](#pre-commit--типи-аргументів-результатів-і-записів) брати одне джерело даних та його споживачів. Windows і [аудит Host](research/testing/refactoring-baseline.md) можуть готувати окремі докази |
 | [Execution Catalog](plans/execution-catalog-and-teams.md) | Після рішення про старт і Task 0 → кваліфікація та поставка 1 → 2 → 3 → 4. Для 5 потрібні контракт ролей і чинна lease. Контракти 5 відкривають 6. Після 6 окремо готувати докази 7 і 8, для 8 потрібна також 2 |
@@ -73,7 +72,7 @@ A3b ведеться окремо до Checkpoint A. Перевірки на в�
 **Межі роботи.** Під час поточного циклу відкриті лише причинні блокери й
 підготовка доказів. Між Checkpoint A та B2 Source незмінний. Планові зміни
 Agent належать періоду після B2. Збіги з T1–T8 мають одну реалізацію.
-Перший незалежний кандидат — [CLI recovery](#cli-recovery--спільні-перевірки-ідентичності-та-версій).
+Перший незалежний кандидат — [примітиви перевірок](#контракти--єдині-примітиви-перевірок).
 Код, що підлягає видаленню, не потребує дедуплікації. Зміни формату,
 повноважень і допустимих входів мають окреме обґрунтування у специфікації.
 S — локальна зміна, M — кілька споживачів, L — кілька перевірних результатів.
@@ -431,13 +430,6 @@ Windows v0.1.29 не повернув діагностику дубльован�
 1. Перейменувати локальні змінні за роллю в [CLI-тестах](../tests/run-entrypoint.test.ts) та [знімках сесії](../src/orchestration/session-engine-snapshot.ts). Окремо перевірити порожні рядки в [доступі до файлів](../src/config/safe-repository-access.ts) і `stopped-source-capture.test.ts`. Зберегти публічні назви та захищені перевірками конструкції.
 2. Для умовного додавання полів у [Host](../src/host-state.ts) та [пакеті розробки](../src/orchestration/admitted-development-packet.ts) порівняти наявність ключів, порядок, JSON і digest для обох гілок. Відсутнє поле має лишитися відсутнім. Запустити `bun/host-state.test.ts` та `admitted-development-packet.test.ts`, форматування і повний профіль Oxlint.
 
-#### CLI recovery — спільні перевірки ідентичності та версій
-
-**P1 · S · перший незалежний крок після B2.** [Failed prewriter](../bin/recover-failed-prewriter-owner.ts) і [issued Source](../bin/recover-issued-source-report.ts) мають однакові тіла `isWorkIdentity`, `isStateVersion` і `hasRecoveryApplyVersions`. Виправлення однієї копії може змінити допуск лише для однієї команди. Аудит 2026-12-13: тіла AST-рівні, різниться лише тип предиката `isStateVersion`; дубльовано також `hasExpectedRecoveryEnvelopeKeys` і розбір `--mode/--project-root/--request`. [run-request-fields](../bin/run-request-fields.ts) уже експортує слабші `isWorkIdentity` і `isStateVersion` для `run.ts` — не посилювати їх неявно. Це перший крок [єдиних примітивів перевірок](#контракти--єдині-примітиви-перевірок).
-
-1. Винести спільну перевірку полів JSON у внутрішній модуль `bin`. Залишити схеми, ключі зовнішнього запиту, діагностику та `inspect/apply` у командах. У [continue-initial-source](../bin/continue-initial-source.ts) вимоги до ID суворіші. Зберегти цю різницю.
-2. Додати парну матрицю в `recover-issued-source-report-cli.test.ts` і `delivered-work-continuation.test.ts`. Перевірити перестановку ключів, зайві й відсутні поля, типи project IDs, межі revision, невалідний digest, нульову та від’ємну generation. Звірити вихід і стан Work/Ledger/Journal на кожній відмові. Перевірити, що обидва файли справді запускаються в CI. Залишається одна реалізація трьох перевірок.
-
 #### Відновлення звітів — спільна перевірка властивостей запису
 
 **P2 · S · обсяг звужено аудитом 2026-12-13.** [Completed](../src/orchestration/completed-source-report-recovery.ts) і [expired issued](../src/orchestration/expired-issued-source-report-recovery.ts) у `683a5a6c` повторювали `exactEnvelope`, `text`, `exactKeys` та `stateVersion`. На `a2b8c145` expired issued уже не має `exactKeys` і `stateVersion`: його `parseStateVersion` використовує `exactEnvelope` з перевіркою дескрипторів. Спільними лишилися `exactEnvelope` (у Completed — перевірка-твердження, в expired issued — копія з іншими повідомленнями), `text`≈`parseText` і `hash`≈`parseHash`, разом близько 20 рядків. У Completed `exactEnvelope` повторює цикл дескрипторів `exactDataProperties`. [Контракт відновлення](system-specification.md#completed-source-report-recovery)
@@ -462,10 +454,15 @@ Windows v0.1.29 не повернув діагностику дубльован�
 
 #### Контракти — єдині примітиви перевірок
 
-**P1 · L · після B2, поглинає CLI recovery і крок 4 Runtime Task 5.** Однойменні перевірки розійшлися за семантикою (аудит 2026-12-13). 14 визначень `isStateVersion`, `stateVersion`, `validVersion` і `parseStateVersion` у `src` та `bin` мають щонайменше чотири різні межі revision. 22 визначення `exactKeys` та споріднених функцій використовують то `Object.keys`, що пропускає symbol і приховані ключі, то `Reflect.ownKeys`. Строгий вираз версії має вісім копій, нестрогий — чотири ([Runtime Task 5](#runtime-task-5--залишкова-clinative-parity)). Список рівнів ризику `security`, `data_loss`, `migration`, `high` повторено шість разів у `source-preflight.ts`, `source-preflight-operations.ts`, `workflow-plan.ts` і `runtime-config.ts`. SHA-256 hex має понад 40 локальних обгорток, шаблон `[a-f0-9]{64}` — понад 250 копій.
+**P1 · M · залишок.** Власники: [check-primitives](../src/contracts/check-primitives.ts) для SHA-256 і версій релізу, [predicate-primitives](../src/contracts/predicate-primitives.ts) для `hasExactKeys`. Слабші варіанти мають окремі імена. Зміну допуску вести окремо за [специфікацією](system-specification.md).
 
-1. Власник — [canonical-json-core](../src/contracts/canonical-json-core.ts), який уже має `isPlainRecord`. Додати `sha256Hex`, шаблон digest, `hasExactKeys` з явними варіантами строгості, розбір стабільної версії та список рівнів ризику. Слабші варіанти назвати окремо, а не посилювати неявно. До перенесення записати таблицю відмінностей.
-2. Переводити споживачів родинами: спершу digest і версії, потім рівні ризику, `exactKeys` і `StateVersion`. Для кожної родини перевірити symbol, приховане поле, getter, revision 0 і від’ємну, провідний нуль і переповнення версії. Готово, коли на кожну семантику лишилася одна реалізація; зміну допуску вести окремо за [специфікацією](system-specification.md).
+| Родина | Варіанти, які не можна змішувати | Залишок |
+| --- | --- | --- |
+| Digest | `SHA256_HEX`, `sha256Hex` | Копії в `src/config`, `tooling`, `run.ts`, `host-state.ts`, `observed-*`, `source-preflight*` та в `bin` і `src` без швидкого доказу. JSON schema `pattern` лишаються рядками |
+| Версія | `STABLE_VERSION` і `stableVersionParts` без провідних нулів, `LOOSE_VERSION` їх допускає | `src/config`, `tooling`, `install.ts`, `development-controller.ts` |
+| `exactKeys` | `hasExactKeys`: лише власні enumerable string keys. `Reflect.ownKeys` у Completed і runtime-code rebind. Лише plain record у continue-initial-source та historical rebind | Копії з `join` і assert-обгортки |
+| `StateVersion` | Будь-яка safe revision (recovery CLI), невід’ємна, додатна; з digest або без; exact чи відкриті ключі | Уся родина, крім [recovery CLI](../bin/recovery-request-fields.ts) |
+| Рівні ризику | `security`, `data_loss`, `migration`, `high` | Уся родина |
 
 #### Pre-commit — регресії попереджень Oxlint
 

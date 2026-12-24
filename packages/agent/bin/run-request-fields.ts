@@ -1,12 +1,12 @@
 import type { StateVersion, WorkIdentity } from '../src/host-state.ts';
-import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { hasExactKeys, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && isObjectValue(value) && !Array.isArray(value);
 }
 
 export function exactKeys<K extends string>(value: unknown, keys: readonly K[]): value is Record<K, unknown> {
-  return isRecord(value) && JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort());
+  return hasExactKeys(value, keys);
 }
 
 export function isString(value: unknown): value is string {

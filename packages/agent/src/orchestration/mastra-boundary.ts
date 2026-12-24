@@ -29,7 +29,7 @@ import {
   isRuntimeKernelHost,
   type RuntimeKernelHost,
 } from '../runtime-kernel.js';
-import { isBooleanValue, isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { hasExactKeys, isBooleanValue, isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export interface SanitizedDiagnostic {
@@ -251,13 +251,6 @@ export function createDeliveryEvidenceAuthority(host: RuntimeKernelHost): Delive
   trustedDeliveryEvidenceAuthorities.add(authority);
 
   return authority;
-}
-
-function hasExactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
-  const actual = Object.keys(value).sort();
-  const keys = [...expected].sort();
-
-  return actual.length === keys.length && actual.every((key, index) => key === keys[index]);
 }
 
 export interface TesterInstruction {

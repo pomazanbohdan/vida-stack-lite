@@ -13,7 +13,7 @@ import {
   type WorkflowLifecycleRisk,
 } from './workflow-plan.js';
 import type { CorrectiveExecution } from './final-assurance.js';
-import { isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { hasExactKeys, isStringValue } from '../contracts/predicate-primitives.js';
 import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 /** A serialized instruction for the orchestrating session. This module never issues an agent tool call. */
@@ -108,15 +108,6 @@ function requireCondition(condition: boolean, message: string): asserts conditio
   if (!condition) throw new Error(message);
 }
 
-function exactKeys(value: unknown, keys: readonly string[]): boolean {
-  return (
-    value !== null &&
-    isObjectValue(value) &&
-    !Array.isArray(value) &&
-    JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort())
-  );
-}
-
 function seal(state: Omit<SessionWorkflowHandoff, 'digest'>): SessionWorkflowHandoff {
   assertCanonicalJsonValue(state, '$');
 
@@ -126,7 +117,7 @@ function seal(state: Omit<SessionWorkflowHandoff, 'digest'>): SessionWorkflowHan
 function assertCurrent(config: AgentRuntimeConfig, state: SessionWorkflowHandoff): void {
   requireCondition(state?.schema === 'SessionWorkflowHandoff/v1', 'session handoff schema is invalid');
   requireCondition(
-    exactKeys(state, [
+    hasExactKeys(state, [
       'schema',
       'config_digest',
       'context',
@@ -176,7 +167,7 @@ export function validateSessionWorkflowHandoffFromConfig(
 
 function assertContext(context: SessionHandoffContext): void {
   requireCondition(
-    exactKeys(context, ['work_id', 'attempt', 'scope_digest']),
+    hasExactKeys(context, ['work_id', 'attempt', 'scope_digest']),
     'session handoff context fields are invalid',
   );
   requireCondition(context && /^[a-z0-9][a-z0-9-]{0,127}$/.test(context.work_id), 'session handoff work id is invalid');
@@ -538,7 +529,7 @@ export function validateSessionAgentOutcome(
   outcome: SessionAgentOutcome,
 ): void {
   requireCondition(
-    exactKeys(outcome, [
+    hasExactKeys(outcome, [
       'action_id',
       'handoff_digest',
       'work_id',
@@ -582,7 +573,7 @@ export function validateSessionAgentOutcome(
   );
   requireCondition(
     outcome.session_result &&
-      exactKeys(outcome.session_result, ['issue_id', 'agent_id', 'tool_call_ref', 'output_digest']) &&
+      hasExactKeys(outcome.session_result, ['issue_id', 'agent_id', 'tool_call_ref', 'output_digest']) &&
       isStringValue(outcome.session_result.issue_id) &&
       outcome.session_result.issue_id.length > 0 &&
       outcome.session_result.issue_id.length <= 256 &&

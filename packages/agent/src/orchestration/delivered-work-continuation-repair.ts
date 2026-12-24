@@ -26,7 +26,7 @@ import {
   validateDeliveredWorkContinuationRequest,
   deliveredContinuationProofBinding,
 } from './delivered-work-continuation.js';
-import { isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { hasExactKeys, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
 import { sha256Hex as sha256, SHA256_HEX } from '../contracts/check-primitives.js';
 
 export interface ConfiguredFrontierReceipt extends Omit<DeliveredWorkContinuationReceipt, 'historical_capture'> {
@@ -111,12 +111,6 @@ function parseSessionBridgeSnapshot(value: unknown): SessionBridgeSnapshot {
   };
 }
 
-const exactKeys = (value: unknown, keys: readonly string[]) =>
-  value !== null &&
-  isObjectValue(value) &&
-  !Array.isArray(value) &&
-  Object.keys(value).sort().join('\0') === [...keys].sort().join('\0');
-
 const same = (a: unknown, b: unknown) => canonicalJsonDigest(a) === canonicalJsonDigest(b);
 
 /** Immutable receipt structure only. Full wave derivation and live dependencies are checked separately. */
@@ -133,7 +127,7 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
     'future configured-frontier receipt exceeds bounds or lacks journal arrays',
   );
   required(
-    exactKeys(receipt, [
+    hasExactKeys(receipt, [
       'schema',
       'continuation_id',
       'attempt',
@@ -166,7 +160,7 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
       receipt.accepted_result === false &&
       receipt.runtime_acceptance === false &&
       receipt.historical_capture === null &&
-      exactKeys(receipt.frontier_snapshot, ['snapshot_bytes_base64', 'snapshot_sha256']) &&
+      hasExactKeys(receipt.frontier_snapshot, ['snapshot_bytes_base64', 'snapshot_sha256']) &&
       isStringValue(receipt.frontier_snapshot.snapshot_bytes_base64) &&
       receipt.frontier_snapshot.snapshot_bytes_base64.length <= 8 * 1024 * 1024 &&
       SHA256_HEX.test(receipt.frontier_snapshot.snapshot_sha256),
@@ -184,7 +178,13 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
     'configured-frontier receipt maintenance generation differs from its closed transition fence',
   );
   required(
-    exactKeys(receipt.authorization, ['schema', 'request_digest', 'principal', 'transition_digest', 'action_digest']) &&
+    hasExactKeys(receipt.authorization, [
+      'schema',
+      'request_digest',
+      'principal',
+      'transition_digest',
+      'action_digest',
+    ]) &&
       receipt.authorization.schema === 'VidaDeliveredWorkContinuationAuthorization/v1' &&
       isStringValue(receipt.authorization.principal) &&
       receipt.authorization.principal.trim().length > 0 &&
