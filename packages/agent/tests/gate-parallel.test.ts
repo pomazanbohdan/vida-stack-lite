@@ -2,14 +2,37 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { interferenceCanaryPair } from '../tooling/gate-isolation.js';
-import { gateFiles, parallelPlan, shardCoverageFailures, shardPatterns } from '../tooling/gate-parallel.js';
+import {
+  discoverTestFiles,
+  gateFiles,
+  parallelPlan,
+  readShardPlan,
+  shardCoverageFailures,
+  shardPatterns,
+} from '../tooling/gate-parallel.js';
 
 const manifest = readFileSync(path.resolve(import.meta.dirname, '../package.json'), 'utf8');
 
+const discovered = discoverTestFiles();
+
+const { excluded } = readShardPlan();
+
+test('every test file on disk is scheduled unless it is excluded with a reason', () => {
+  const files = gateFiles(manifest, discovered, excluded);
+
+  expect(discovered).toContain('tests/gate-parallel.test.ts');
+  expect(discovered.some((file) => file.startsWith('../../tests/agent/'))).toBe(true);
+  expect([...files, ...Object.keys(excluded)].sort()).toEqual([...discovered]);
+  expect(gateFiles(manifest, [...discovered, 'tests/brand-new.test.ts'], excluded)).toContain(
+    'tests/brand-new.test.ts',
+  );
+  expect(() => gateFiles(manifest, discovered, { 'tests/removed.test.ts': 'gone' })).toThrow('do not exist');
+});
+
 test('the full run schedules every listed gate file once and keeps the canary pair ordered', () => {
-  const files = gateFiles(manifest);
+  const files = gateFiles(manifest, discovered, excluded);
   const long = 'tests/stopped-source-capture.test.ts';
-  const units = parallelPlan(files, { seconds: {}, shards: { [long]: [['a case']] }, exclusive: [long] });
+  const units = parallelPlan(files, { seconds: {}, shards: { [long]: [['a case']] }, exclusive: [long], excluded: {} });
   const scheduled = units.flatMap((unit) => (unit.shard?.startsWith('2/') ? [] : unit.files));
 
   expect([...scheduled].sort()).toEqual([...files].sort());

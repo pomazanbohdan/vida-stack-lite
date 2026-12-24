@@ -37,7 +37,7 @@ export type IsolationGroup = {
   files: readonly string[];
 };
 
-const gateFilePattern = /^tests\/\S+\.(?:test|spec)\.(?:ts|mts|cts|tsx)$/u;
+const gateFilePattern = /^(?:\.\.\/\.\.\/)?tests\/\S+[._](?:test|spec)\.[cm]?[jt]sx?$/u;
 
 /** Literal test-file tokens of one gate script, in script order. */
 export function phaseTestFiles(script: string): string[] {

@@ -76,9 +76,11 @@ do not block a task; adding a disabled case still does.
 ## Full test run
 
 `test` runs the current typecheck and then the [runner](tooling/gate-parallel.ts).
-It takes the union of the four gate scripts (`test:pinned`, `test:repair:pinned`,
-`test:host-state:pinned`, `test:run-entrypoint:pinned`), which still own the file
-lists and remain runnable alone. Each file runs once in its own `bun test` process.
+It discovers every test file under `tests` and the repository's `tests/agent`, so
+a new file needs no registration. Only an `excluded` entry with its reason in the
+scheduling data keeps a file out. The four gate scripts (`test:pinned`,
+`test:repair:pinned`, `test:host-state:pinned`, `test:run-entrypoint:pinned`)
+remain named subsets that run alone. Each file runs once in its own `bun test` process.
 The ordered interference canary pair shares one.
 
 [Scheduling data](tooling/gate-shards.json) holds duration estimates, name shards

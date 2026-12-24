@@ -1,15 +1,17 @@
-// Runner of the full `test` script. The four gate scripts in package.json stay
-// the owners of the file lists and remain runnable alone; this runner takes their
-// union, keeps the ordered canary pair of gate-isolation.ts and runs every file
-// exactly once, one `bun test` process per file, so no file shares module or
-// native state with another.
+// Runner of the full `test` script. It discovers every test file under
+// packages/agent/tests and the repository's tests/agent, so a new file runs
+// without being listed anywhere. The only way out is an `excluded` entry with its
+// reason in tooling/gate-shards.json. It keeps the ordered canary pair of
+// gate-isolation.ts and runs every file exactly once, one `bun test` process per
+// file, so no file shares module or native state with another. The gate scripts in
+// package.json remain named subsets that run alone.
 //
-// tooling/gate-shards.json owns the scheduling data: estimated durations, name
-// shards of the longest files and the exclusive list. Exclusive files carry case
-// deadlines too close to their idle duration to share the machine, so they run
-// alone before the pool. Every shard but the last selects listed case names; the
-// last selects the complement, so a new or renamed case still runs.
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+// tooling/gate-shards.json also owns the scheduling data: estimated durations,
+// name shards of the longest files and the exclusive list. Exclusive files carry
+// case deadlines too close to their idle duration to share the machine, so they
+// run alone before the pool. Every shard but the last selects listed case names;
+// the last selects the complement, so a new or renamed case still runs.
+import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { availableParallelism, freemem } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +19,13 @@ import { z } from 'zod';
 import { interferenceCanaryPair, isolationPlan, phaseTestFiles } from './gate-isolation.js';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const repositoryRoot = path.resolve(packageRoot, '..', '..');
+
+// Test directories relative to the package root.
+const testDirectories = ['tests', '../../tests/agent'] as const;
+
+// The names `bun test` itself collects.
+const testFileName = /[._](?:test|spec)\.[cm]?[jt]sx?$/u;
 
 // Cases without an explicit deadline; the serial phase scripts keep 5000.
 const perTestTimeoutMs = 30_000;
@@ -35,6 +44,7 @@ const shardPlanSchema = z.strictObject({
   seconds: z.record(z.string(), z.number()),
   shards: z.record(z.string(), z.array(z.array(z.string()))),
   exclusive: z.array(z.string()),
+  excluded: z.record(z.string(), z.string().min(1)),
 });
 
 export type ShardPlan = z.infer<typeof shardPlanSchema>;
@@ -175,30 +185,56 @@ function jobCount(freeBytes: number, cores: number, requested?: string): number 
   return Math.max(1, Math.min(free, Math.floor(cores / 3), maximumJobs));
 }
 
-function readShardPlan(): ShardPlan {
+export function readShardPlan(): ShardPlan {
   return shardPlanSchema.parse(JSON.parse(readFileSync(path.join(packageRoot, 'tooling/gate-shards.json'), 'utf8')));
 }
 
-export function gateFiles(manifestText: string): readonly string[] {
-  const { scripts } = manifestSchema.parse(JSON.parse(manifestText));
+/** Every test file on disk, relative to the package root. */
+export function discoverTestFiles(): readonly string[] {
+  return testDirectories
+    .flatMap((directory) =>
+      readdirSync(path.join(packageRoot, directory), { recursive: true, encoding: 'utf8' })
+        .map((entry) => `${directory}/${entry.replaceAll('\\', '/')}`)
+        .filter((file) => testFileName.test(file) && !file.includes('/node_modules/')),
+    )
+    .sort();
+}
 
-  return parallelGatePhases.flatMap((phase) => {
+/** Discovered files minus the exclusions; stale exclusions and script entries fail. */
+export function gateFiles(
+  manifestText: string,
+  discovered: readonly string[],
+  excluded: ShardPlan['excluded'],
+): readonly string[] {
+  const { scripts } = manifestSchema.parse(JSON.parse(manifestText));
+  const present = new Set(discovered);
+
+  const listed = parallelGatePhases.flatMap((phase) => {
     const script = scripts[phase];
 
     if (script === undefined) throw new Error(`gate-parallel: missing gate script ${phase}`);
 
-    const files = phaseTestFiles(script);
-
-    if (files.length === 0) throw new Error(`gate-parallel: gate script ${phase} lists no files`);
-
-    return files;
+    return phaseTestFiles(script);
   });
+
+  const stale = [...listed, ...Object.keys(excluded)].filter((file) => !present.has(file));
+
+  if (stale.length > 0) throw new Error(`gate-parallel: listed test files do not exist: ${stale.join(', ')}`);
+
+  const contradictory = listed.filter((file) => Object.hasOwn(excluded, file));
+
+  if (contradictory.length > 0)
+    throw new Error(`gate-parallel: excluded files are still listed by a gate script: ${contradictory.join(', ')}`);
+
+  return discovered.filter((file) => !Object.hasOwn(excluded, file));
 }
 
 async function runUnit(unit: GateUnit, report: string, logs: string): Promise<{ code: number; elapsed: number }> {
   // Without a bunfig.toml bun keeps argument order; see gate-isolation.ts.
-  const cwd = unit.ordered ? logs : packageRoot;
-  const targets = unit.files.map((file) => (unit.ordered ? path.resolve(packageRoot, file) : `./${file}`));
+  const outside = unit.files.every((file) => file.startsWith('../../'));
+  const cwd = unit.ordered ? logs : outside ? repositoryRoot : packageRoot;
+
+  const targets = unit.files.map((file) => (unit.ordered || outside ? path.resolve(packageRoot, file) : `./${file}`));
   const start = performance.now();
 
   const proc = Bun.spawn(
@@ -222,16 +258,17 @@ async function runUnit(unit: GateUnit, report: string, logs: string): Promise<{ 
 
 async function main(): Promise<void> {
   const plan = readShardPlan();
-  const files = gateFiles(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+  const manifest = readFileSync(path.join(packageRoot, 'package.json'), 'utf8');
+  const files = gateFiles(manifest, discoverTestFiles(), plan.excluded);
 
   if (interferenceCanaryPair.some((file) => !files.includes(file)))
-    throw new Error('gate-parallel: the interference canary pair is not listed');
+    throw new Error('gate-parallel: the interference canary pair is not scheduled');
 
   const units = parallelPlan(files, plan);
   const unknown = [...plan.exclusive, ...Object.keys(plan.shards)].filter((file) => !files.includes(file));
 
   if (unknown.length > 0)
-    throw new Error(`gate-parallel: gate-shards.json names unlisted files: ${unknown.join(', ')}`);
+    throw new Error(`gate-parallel: gate-shards.json names unscheduled files: ${unknown.join(', ')}`);
 
   const jobs = jobCount(freemem(), availableParallelism(), process.env.VIDA_TEST_JOBS);
   const alone = units.flatMap((unit, index) => (unit.exclusive ? [index] : []));
