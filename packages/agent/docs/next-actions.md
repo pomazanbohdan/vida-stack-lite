@@ -434,6 +434,8 @@ Windows v0.1.29 не повернув діагностику дубльован�
 
 **Закрито · цикл дескрипторів один.** [Completed](../src/orchestration/completed-source-report-recovery.ts) перевіряє дескриптори лише через `exactDataProperties`. З [expired issued](../src/orchestration/expired-issued-source-report-recovery.ts) спільна `isBoundedText`; його `exactEnvelope` з власними повідомленнями та списками полів лишається окремим. Getter у `revision` обидва читачі відхиляють без виклику. [Контракт відновлення](system-specification.md#completed-source-report-recovery)
 
+Залишок: звірити, чи `completed-source-report-recovery-cli.test.ts` і `bun/host-state.test.ts` покривають коректний повтор, відмову для змінених версій, незмінність усіх трьох записів і відсутність нових прав запису. Об’єктний рівень (symbol, приховане поле, getter) покрито.
+
 #### Rebind — одне правило побудови MaintenanceFenceBinding
 
 **P1 · M · звірити з T2a та T2b до перенесення.** Винесення виконано 2026-12-22: спільна функція `fenceBinding` у `src/orchestration/rebind-fence-binding.ts` із TDD-тестом `tests/rebind-fence-binding.test.ts`; HCR звузив `Record` через `rebindFenceBindingPlan` (`failTransition` на невалідних полях); T2b — disjoint за T2a-аудитом. [Код операції](../bin/runtime-config-rebind.ts) і [перевірка історії](../src/orchestration/historical-corrective-rebind.ts) обчислюють однаковий `fenceBinding`: тіла байт-рівні (`runtime-config-rebind.ts:4451`, `historical-corrective-rebind.ts:299`). Розходження заблокує відновлення вже виконаної операції. `src` не імпортує `bin`, тому спільна функція живе в `src/orchestration` зі структурним типом параметра. [Відновлення після зміни конфігурації](system-specification.md#recovery-across-delivered-configuration)
