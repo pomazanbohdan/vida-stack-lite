@@ -23,7 +23,7 @@ import { parseMastraSessionLedgerState } from './mastra-session-ledger-codec.js'
 import { parseWorkflowSessionReservationData } from './workflow-session-reservation-contract.js';
 import { compareScopedSourceSnapshots } from './scoped-source-snapshot-comparison.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
+import { SHA256_HEX, sha256Hex, hasPositiveStateVersionFields, isBoundedText } from '../contracts/check-primitives.js';
 
 const requestKeys = [
   'schema',
@@ -229,30 +229,11 @@ function exactEnvelope(
 ): asserts value is Record<string, unknown> {
   requireRecovery(exactKeys(value, keys), `${label} fields differ`);
 
-  for (const key of keys) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    requireRecovery(
-      descriptor?.enumerable === true &&
-        Object.hasOwn(descriptor, 'value') &&
-        descriptor.get === undefined &&
-        descriptor.set === undefined,
-      `${label} fields must be data properties`,
-    );
-  }
+  requireRecovery(exactDataProperties(value, keys), `${label} fields must be data properties`);
 }
 
 function hash(value: unknown): value is string {
   return isStringValue(value) && SHA256_HEX.test(value);
-}
-
-function text(value: unknown, maximum: number): value is string {
-  return (
-    isStringValue(value) &&
-    value.length > 0 &&
-    value.length <= maximum &&
-    value.trim() === value &&
-    !/\p{Cc}/u.test(value)
-  );
 }
 
 function safeInteger(value: unknown): value is number {
@@ -293,7 +274,7 @@ function timestamp(value: unknown): value is string {
 function stateVersion(value: unknown): value is StateVersion {
   if (!exactDataProperties(value, ['revision', 'digest'])) return false;
 
-  return positiveSafeInteger(value.revision) && hash(value.digest);
+  return hasPositiveStateVersionFields(value);
 }
 
 function same(left: unknown, right: unknown, encode = canonicalJsonDigest): boolean {
@@ -310,19 +291,19 @@ function validIdentity(value: unknown): value is WorkIdentity {
   const projectIds = value.project_ids;
 
   if (
-    !text(value.repository_id, 256) ||
+    !isBoundedText(value.repository_id, 256) ||
     !Array.isArray(projectIds) ||
     projectIds.length === 0 ||
     projectIds.length > 64
   )
     return false;
-  const stringProjectIds = projectIds.filter((item: unknown): item is string => text(item, 256));
+  const stringProjectIds = projectIds.filter((item: unknown): item is string => isBoundedText(item, 256));
 
   return (
     stringProjectIds.length === projectIds.length &&
     same(stringProjectIds, [...new Set(stringProjectIds)].sort()) &&
     hash(value.integrations_digest) &&
-    text(value.work_id, 256)
+    isBoundedText(value.work_id, 256)
   );
 }
 
@@ -585,9 +566,9 @@ function validExpiredExecutionRebindChain(
       rebind.previous_ticket_id !== previousTicketId ||
       rebind.previous_source_revision !== predecessor.source_revision ||
       rebind.source_revision !== predecessor.source_revision ||
-      !text(rebind.rebind_id, 256) ||
-      !text(rebind.ticket_id, 256) ||
-      !text(rebind.decision_pointer, 512) ||
+      !isBoundedText(rebind.rebind_id, 256) ||
+      !isBoundedText(rebind.ticket_id, 256) ||
+      !isBoundedText(rebind.decision_pointer, 512) ||
       !same(rebind.resources, [resource]) ||
       !same(rebind.claimed_resources, [resource]) ||
       !same(rebind.retired_claim_ids, [previousClaimId]) ||
@@ -596,7 +577,7 @@ function validExpiredExecutionRebindChain(
       Number(rebind.from_ledger_revision) < previousRebindRevision ||
       Number(rebind.to_ledger_revision) !== Number(rebind.from_ledger_revision) + 1 ||
       Number(rebind.to_ledger_revision) > ledger.revision ||
-      !text(rebind.created_at, 64) ||
+      !isBoundedText(rebind.created_at, 64) ||
       !Number.isFinite(Date.parse(rebind.created_at))
     )
       return false;
@@ -703,11 +684,13 @@ function checkJournal(
       value.work_id === identity.work_id &&
       Number.isSafeInteger(value.attempt) &&
       value.attempt === attempt &&
-      text(value.workspace_id, 256) &&
-      text(value.run_id, 256) &&
+      isBoundedText(value.workspace_id, 256) &&
+      isBoundedText(value.run_id, 256) &&
       Array.isArray(value.items) &&
       Array.isArray(value.completed) &&
-      value.completed.every((wave) => isPlainRecord(wave) && text(wave.step_id, 256) && Array.isArray(wave.items)),
+      value.completed.every(
+        (wave) => isPlainRecord(wave) && isBoundedText(wave.step_id, 256) && Array.isArray(wave.items),
+      ),
     'Journal identity or shape invalid',
   );
 }
@@ -890,45 +873,45 @@ function validRecoveryRequestFields(value: unknown): value is RecoveryRequestFie
     value.schema === 'CompletedSourceReportRecoveryRequest/v1' &&
     validIdentity(value.identity) &&
     positiveSafeInteger(value.attempt) &&
-    text(value.actionId, 256) &&
-    text(value.issueId, 256) &&
-    text(value.hostAttemptId, 256) &&
-    text(value.nativeSessionHandle, 256) &&
+    isBoundedText(value.actionId, 256) &&
+    isBoundedText(value.issueId, 256) &&
+    isBoundedText(value.hostAttemptId, 256) &&
+    isBoundedText(value.nativeSessionHandle, 256) &&
     positiveSafeInteger(value.leaseGeneration) &&
     stateVersion(value.expectedWork) &&
     stateVersion(value.expectedLedger) &&
     stateVersion(value.expectedJournal) &&
     nonNegativeSafeInteger(value.expectedMaintenanceGeneration) &&
-    text(value.initialContinuationId, 256) &&
+    isBoundedText(value.initialContinuationId, 256) &&
     hash(value.initialContinuationRequestDigest) &&
     ((value.frontierReceiptId === null && value.frontierRequestDigest === null) ||
-      (text(value.frontierReceiptId, 256) && hash(value.frontierRequestDigest))) &&
+      (isBoundedText(value.frontierReceiptId, 256) && hash(value.frontierRequestDigest))) &&
     hash(value.sourceReservationDigest) &&
     hash(value.originalSourceAuthorizationDigest) &&
     hash(value.originalSourceScopeDigest) &&
     hash(value.evolvedJournalSourceScopeDigest) &&
-    text(value.reportId, 256) &&
+    isBoundedText(value.reportId, 256) &&
     hash(value.reportDigest) &&
     hash(value.sourceDiffDigest) &&
     sourcePaths(value.reportSourcePaths) &&
-    text(value.sourceSnapshotRef, 2048) &&
-    text(value.sourceDiffRef, 2048) &&
+    isBoundedText(value.sourceSnapshotRef, 2048) &&
+    isBoundedText(value.sourceDiffRef, 2048) &&
     sourcePaths(value.changedPaths) &&
     hash(value.oldRuntimeCodeDigest) &&
     runtimePaths(value.oldRuntimeCodePaths) &&
     hash(value.currentRuntimeCodeDigest) &&
     runtimePaths(value.currentRuntimeCodePaths) &&
-    text(value.oldManifestRef, 2048) &&
+    isBoundedText(value.oldManifestRef, 2048) &&
     hash(value.oldManifestDigest) &&
-    text(value.oldInstallRef, 2048) &&
-    text(value.currentManifestRef, 2048) &&
+    isBoundedText(value.oldInstallRef, 2048) &&
+    isBoundedText(value.currentManifestRef, 2048) &&
     hash(value.currentManifestDigest) &&
-    text(value.currentInstallRef, 2048) &&
-    text(value.systemUpdateRef, 2048) &&
-    text(value.systemUpdateOperationId, 256) &&
+    isBoundedText(value.currentInstallRef, 2048) &&
+    isBoundedText(value.systemUpdateRef, 2048) &&
+    isBoundedText(value.systemUpdateOperationId, 256) &&
     hash(value.nativeSelfAttestationDigest) &&
-    text(value.terminalCallerObservationRef, 2048) &&
-    text(value.terminalCommandReceiptRef, 2048)
+    isBoundedText(value.terminalCallerObservationRef, 2048) &&
+    isBoundedText(value.terminalCommandReceiptRef, 2048)
   );
 }
 
@@ -961,8 +944,8 @@ function validVerifiedCurrent(
 
   return (
     value.schema === 'CompletedSourceReportRecoveryVerifiedCurrent/v1' &&
-    text(terminal.ownerId, 256) &&
-    text(terminal.ownerThreadId, 256) &&
+    isBoundedText(terminal.ownerId, 256) &&
+    isBoundedText(terminal.ownerThreadId, 256) &&
     terminal.nativeSessionHandle === request.nativeSessionHandle &&
     terminal.attempt === request.attempt &&
     terminal.actionId === request.actionId &&

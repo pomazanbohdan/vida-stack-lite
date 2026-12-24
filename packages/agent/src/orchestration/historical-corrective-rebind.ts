@@ -26,7 +26,7 @@ import type { HostStateSnapshot, StateVersion, WorkIdentity, WorkState } from '.
 import type { MaintenanceFence } from './maintenance-fence.js';
 import { fenceBinding, type RebindFenceBindingPlan } from './rebind-fence-binding.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
+import { SHA256_HEX, sha256Hex, hasPositiveStateVersionFields } from '../contracts/check-primitives.js';
 
 /**
  * Historical corrective successor (spec "Historical corrective rebinding"):
@@ -97,14 +97,7 @@ function exactKeys(value: unknown, keys: readonly string[]): value is Record<str
 }
 
 function validVersion(value: unknown): value is StateVersion {
-  return (
-    exactKeys(value, ['revision', 'digest']) &&
-    isNumberValue(value.revision) &&
-    Number.isSafeInteger(value.revision) &&
-    value.revision > 0 &&
-    isStringValue(value.digest) &&
-    SHA256_HEX.test(value.digest)
-  );
+  return exactKeys(value, ['revision', 'digest']) && hasPositiveStateVersionFields(value);
 }
 
 function isSuccessorIdentity(value: unknown): value is WorkIdentity {

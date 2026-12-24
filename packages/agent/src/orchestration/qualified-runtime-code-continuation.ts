@@ -19,7 +19,7 @@ import type {
   WorkState,
 } from '../host-state-types.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
+import { SHA256_HEX, sha256Hex, hasPositiveStateVersionFields } from '../contracts/check-primitives.js';
 
 export type {
   QualifiedRuntimeCodeContinuationReceipt,
@@ -96,14 +96,7 @@ function exact(value: unknown, keys: readonly string[]): asserts value is Record
 }
 
 function version(value: unknown): value is StateVersion {
-  return (
-    isPlainRecord(value) &&
-    Object.keys(value).length === 2 &&
-    Number.isSafeInteger(value.revision) &&
-    Number(value.revision) > 0 &&
-    isStringValue(value.digest) &&
-    SHA256_HEX.test(value.digest)
-  );
+  return isPlainRecord(value) && Object.keys(value).length === 2 && hasPositiveStateVersionFields(value);
 }
 
 function paths(value: unknown): value is readonly string[] {

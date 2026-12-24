@@ -38,7 +38,7 @@ import {
 } from './runtime-config-error-boundary.js';
 import { isString, snapshotJson, snapshotRuntimeConfig, type JsonSnapshot } from './config-json-snapshot-boundary.js';
 import { runtimePackageAccess, readRuntimePackageResourceText } from './runtime-package-access.js';
-import { sha256Hex } from '../contracts/check-primitives.js';
+import { sha256Hex, SECURITY_RISK_FLAGS } from '../contracts/check-primitives.js';
 
 export const CONFIG_FILE = LEGACY_RUNTIME_CONFIGURATION_PATH;
 
@@ -1265,7 +1265,6 @@ function assertWorkflowReferences(config: AgentRuntimeConfig): void {
       const deliver = position('deliver');
       const configuredPrewriter = ordered.find((stage) => stage.id === 'review_source_prewrite');
       const developer = ordered[develop];
-      const prewriterRiskFlags = ['security', 'data_loss', 'migration', 'high'];
 
       const isReadOnlyPrewriter = (stage: WorkflowStage): boolean => {
         const sourcePlanner = stage.assignments.find((assignment) => assignment.role === 'source-planner');
@@ -1283,8 +1282,8 @@ function assertWorkflowReferences(config: AgentRuntimeConfig): void {
           stage.assignments[0]?.role === 'source-planner' && stage.assignments[1]?.role === 'security-prewriter',
           sourcePlanner?.profile === 'architect' && !sourcePlanner.risk_flags?.length,
           securityPrewriter?.profile === 'reviewer-security',
-          securityRiskFlags.length === prewriterRiskFlags.length &&
-            prewriterRiskFlags.every((risk) => securityRiskFlags.includes(risk)),
+          securityRiskFlags.length === SECURITY_RISK_FLAGS.length &&
+            SECURITY_RISK_FLAGS.every((risk) => securityRiskFlags.includes(risk)),
           stage.consumes.length === 1 && stage.consumes[0] === 'DevelopmentTaskPacket/v1',
           stage.produces.length === 1 && stage.produces[0] === 'LifecyclePreparationObservation/v1',
           config.agents.profiles.architect?.mutation_scope === 'none',

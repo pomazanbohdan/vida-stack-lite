@@ -1,7 +1,7 @@
 import type { StateVersion, WorkIdentity } from '../src/host-state.ts';
 import { type CanonicalJsonObject, isPlainRecord } from '../src/contracts/canonical-json-core.ts';
 import { isStringArrayValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
-import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
+import { hasSafeStateVersionFields } from '../src/contracts/check-primitives.ts';
 
 /** Request checks shared by the failed-prewriter and issued Source recovery commands. */
 
@@ -21,12 +21,7 @@ export function isRecoveryWorkIdentity(value: unknown): value is WorkIdentity {
 
 /** Any safe-integer revision passes; the positive-revision readers are deliberately separate. */
 function isRecoveryStateVersion(value: unknown): value is StateVersion {
-  return (
-    hasExpectedRecoveryEnvelopeKeys(value, 'digest,revision') &&
-    Number.isSafeInteger(value.revision) &&
-    isStringValue(value.digest) &&
-    SHA256_HEX.test(value.digest)
-  );
+  return hasExpectedRecoveryEnvelopeKeys(value, 'digest,revision') && hasSafeStateVersionFields(value);
 }
 
 type ApplyVersions = {

@@ -432,10 +432,7 @@ Windows v0.1.29 не повернув діагностику дубльован�
 
 #### Відновлення звітів — спільна перевірка властивостей запису
 
-**P2 · S · обсяг звужено аудитом 2026-12-13.** [Completed](../src/orchestration/completed-source-report-recovery.ts) і [expired issued](../src/orchestration/expired-issued-source-report-recovery.ts) у `683a5a6c` повторювали `exactEnvelope`, `text`, `exactKeys` та `stateVersion`. На `a2b8c145` expired issued уже не має `exactKeys` і `stateVersion`: його `parseStateVersion` використовує `exactEnvelope` з перевіркою дескрипторів. Спільними лишилися `exactEnvelope` (у Completed — перевірка-твердження, в expired issued — копія з іншими повідомленнями), `text`≈`parseText` і `hash`≈`parseHash`, разом близько 20 рядків. У Completed `exactEnvelope` повторює цикл дескрипторів `exactDataProperties`. [Контракт відновлення](system-specification.md#completed-source-report-recovery)
-
-1. Спершу злити цикл дескрипторів усередині Completed. Спільну перевірку для двох читачів виносити лише в межах [єдиних примітивів перевірок](#контракти--єдині-примітиви-перевірок). Перед зміною вкладених перевірок окремо встановити поведінку обох читачів для getter у `revision`. Зміну допустимих входів підтвердити за контрактом. Залишити списки полів, префікси помилок, умови завершення та повноваження у відповідному сценарії. Обидва вимагають додатної revision, тоді як попередній CLI-предикат перевіряє ціле безпечне число.
-2. У `completed-source-report-recovery-cli.test.ts` і `bun/host-state.test.ts` покрити коректний повтор та відмову для змінених версій. На рівні об’єкта відхилити symbol, приховане поле і getter без його виклику. Перевірити незмінність усіх трьох записів та відсутність нових прав запису.
+**Закрито · цикл дескрипторів один.** [Completed](../src/orchestration/completed-source-report-recovery.ts) перевіряє дескриптори лише через `exactDataProperties`. З [expired issued](../src/orchestration/expired-issued-source-report-recovery.ts) спільна `isBoundedText`; його `exactEnvelope` з власними повідомленнями та списками полів лишається окремим. Getter у `revision` обидва читачі відхиляють без виклику. [Контракт відновлення](system-specification.md#completed-source-report-recovery)
 
 #### Rebind — одне правило побудови MaintenanceFenceBinding
 
@@ -453,8 +450,8 @@ Windows v0.1.29 не повернув діагностику дубльован�
 | Digest | `SHA256_HEX`, `sha256Hex`. `releaseDigest` і rebind `sha` приймають ширший `BinaryLike` | `execution-catalog`, `standalone`, `coverage-cli-prepared-inputs`, `development-controller-qualification`, `mutation-map-reporter`, `mutation-test-preload`: pre-commit не має придатного доказу. `bun-coverage-preload` і атестований `fs-safe-native-import-boundary` лишаються самодостатніми. JSON schema `pattern` лишаються рядками |
 | Версія | `STABLE_VERSION` і `stableVersionParts` без провідних нулів, `LOOSE_VERSION` їх допускає | Копій regex у `src`, `bin`, `tooling` немає. JSON schema `pattern` лишаються рядками |
 | `exactKeys` | `hasExactKeys`: лише власні enumerable string keys. `joinedKeysMatch` слабший: ключ із роздільником замінює два, тому роздільник кожного guard зберігається. `Reflect.ownKeys` у Completed і runtime-code rebind. Лише plain record у continue-initial-source та historical rebind | Guards із готовим рядком очікуваних ключів (`session-engine-snapshot`, `coverage-shard-eligibility`), разові inline-порівняння, порівняння без `join` в `execution-catalog`, `edictum-boundary`, `contour-progress` |
-| `StateVersion` | Будь-яка safe revision (recovery CLI), невід’ємна, додатна; з digest або без; exact чи відкриті ключі | Уся родина, крім [recovery CLI](../bin/recovery-request-fields.ts) |
-| Рівні ризику | `security`, `data_loss`, `migration`, `high` | Уся родина |
+| `StateVersion` | Правила полів: `hasPositive…` (з digest), `hasSafe…` (будь-яка safe revision), `hasUnhashed…`, `hasUnchecked…`, `hasCoercedPositive…` (типізовані значення). Перевірка запису й ключів лишається у викликача | Одиничні варіанти: невід’ємна (capture-completed), додатна без digest-перевірки (ledger). Парсери з окремими повідомленнями (expired issued, task-source binding), zod-схеми |
+| Рівні ризику | `SECURITY_RISK_FLAGS` | Копій переліку немає |
 
 #### Pre-commit — регресії попереджень Oxlint
 

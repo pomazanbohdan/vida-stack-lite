@@ -17,7 +17,7 @@ import {
   type TaskSourceBindingRequest,
 } from './task-source-binding.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { hasCoercedPositiveStateVersionFields } from '../contracts/check-primitives.js';
 
 interface TaskSourceResourceTransitionAuthority {
   readonly source_authorization_sha256: string;
@@ -277,10 +277,7 @@ function checkedInput(input: TaskSourceResourceTransitionInput): CheckedTransiti
 }
 
 function stateVersion(value: StateVersion): StateVersion {
-  reject(
-    Number.isSafeInteger(value.revision) && value.revision > 0 && SHA256_HEX.test(value.digest),
-    'invalid StateVersion',
-  );
+  reject(hasCoercedPositiveStateVersionFields(value), 'invalid StateVersion');
 
   return value;
 }

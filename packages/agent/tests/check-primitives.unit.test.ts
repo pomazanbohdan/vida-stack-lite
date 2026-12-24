@@ -1,6 +1,16 @@
 import { expect, test } from 'bun:test';
 import { exactKeys } from '../bin/run-request-fields.ts';
-import { SHA256_HEX, sha256Hex, stableVersionParts, LOOSE_VERSION } from '../src/contracts/check-primitives.ts';
+import {
+  SHA256_HEX,
+  sha256Hex,
+  stableVersionParts,
+  LOOSE_VERSION,
+  hasPositiveStateVersionFields,
+  hasSafeStateVersionFields,
+  hasUnhashedStateVersionFields,
+  hasUncheckedStateVersionFields,
+  hasCoercedPositiveStateVersionFields,
+} from '../src/contracts/check-primitives.ts';
 
 test('digest and version rules keep their separate strictness', () => {
   expect(sha256Hex('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
@@ -27,4 +37,42 @@ test('the weak exact-key rule ignores symbol and hidden keys and never invokes a
 
   for (const value of [null, [1], {}, { revision: 1, extra: 1 }]) expect(exactKeys(value, ['revision'])).toBe(false);
   expect(reads).toBe(0);
+});
+
+test('StateVersion field rules keep their separate strictness', () => {
+  const digest = 'a'.repeat(64);
+
+  const rules = [
+    hasPositiveStateVersionFields,
+    hasSafeStateVersionFields,
+    hasUnhashedStateVersionFields,
+    hasUncheckedStateVersionFields,
+  ];
+
+  // Columns follow `rules`, from the strictest to the weakest.
+  for (const [value, expected] of [
+    [{ revision: 1, digest }, [true, true, true, true]],
+    [{ revision: 0, digest }, [false, true, true, true]],
+    [{ revision: -1, digest }, [false, true, true, true]],
+    [{ revision: 1, digest: 'x' }, [false, false, true, true]],
+    [{ revision: 1.5, digest }, [false, false, false, true]],
+    [{ revision: NaN, digest }, [false, false, false, true]],
+    [{ revision: '1', digest }, [false, false, false, false]],
+    [{ revision: 1, digest: [digest] }, [false, false, false, false]],
+  ] as const)
+    expect(rules.map((rule) => rule(value))).toEqual([...expected]);
+
+  // Keys belong to the caller: extra, symbol and hidden fields do not change the field rules.
+  const hidden = Object.defineProperty({ revision: 1, digest, [Symbol('extra')]: 1 }, 'hidden', { value: 1 });
+  expect(rules.every((rule) => rule(hidden))).toBe(true);
+
+  let reads = 0;
+  const getter = Object.defineProperty({ digest }, 'revision', { enumerable: true, get: () => (reads += 1) });
+  expect(hasPositiveStateVersionFields(getter)).toBe(true);
+  expect(reads).toBe(1);
+
+  const coerced = { revision: 1, digest };
+  Object.defineProperty(coerced, 'digest', { value: [digest] });
+  expect(hasCoercedPositiveStateVersionFields(coerced)).toBe(true);
+  expect(hasCoercedPositiveStateVersionFields({ revision: 0, digest })).toBe(false);
 });

@@ -39,7 +39,7 @@ import type {
 } from '../src/orchestration/persistent-session-handoff.ts';
 import type { ResearchSynthesis } from '../src/research-decision.ts';
 import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
-import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
+import { hasPositiveStateVersionFields } from '../src/contracts/check-primitives.ts';
 
 type SqliteQueryBinding = SQLQueryBindings;
 
@@ -382,13 +382,7 @@ function isSortedProjectIds(value: unknown): value is readonly string[] {
 }
 
 function isStateVersion(value: unknown): value is StateVersion {
-  return (
-    isRecord(value) &&
-    Number.isSafeInteger(value.revision) &&
-    Number(value.revision) > 0 &&
-    isStringValue(value.digest) &&
-    SHA256_HEX.test(value.digest)
-  );
+  return isRecord(value) && hasPositiveStateVersionFields(value);
 }
 
 function hasCorrectionPlanIdentity(value: Record<string, unknown>): boolean {

@@ -1,4 +1,4 @@
-import { HostStateError, hashPattern } from '../orchestration/host-state-error.js';
+import { HostStateError } from '../orchestration/host-state-error.js';
 import { coordinationComponentJson, coordinationLedgerJson } from '../contracts/envelopes.js';
 import { canonicalJsonAtDepth, canonicalJsonComponents, isPlainRecord } from '../contracts/canonical-json-core.js';
 import type { StoppedSourceCaptureReceiptRecord } from '../orchestration/final-assurance.js';
@@ -9,7 +9,7 @@ import type {
 } from '../orchestration/mastra-session-ledger.js';
 import type { StateVersion } from '../host-state-types.js';
 import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
-import { sha256Hex } from '../contracts/check-primitives.js';
+import { sha256Hex, hasPositiveStateVersionFields } from '../contracts/check-primitives.js';
 
 /**
  * Typed boundary for the persisted receipt payloads decoded by host-state.ts
@@ -138,9 +138,8 @@ import { sha256Hex } from '../contracts/check-primitives.js';
  *   when the condition is false), so the error class, message and
  *   evaluation order are unchanged. The assert pulls validGateVersion,
  *   which host-state keeps for its remaining callers and which is mirrored
- *   here verbatim together with its isKeyedObject helper; hashPattern is
- *   imported from its host-state-error leaf owner (re-exported by
- *   mastra-session-ledger) instead of copied. The
+ *   here verbatim together with its isKeyedObject helper; the field rule is
+ *   hasPositiveStateVersionFields. The
  *   shape has its type owner (HistoricalTerminalSynthesisCaptureReceipt
  *   in mastra-session-ledger.ts); the persisted-row gate stays a verbatim
  *   code mirror per the schema decision above.
@@ -396,17 +395,7 @@ function isKeyedObject(value: unknown): value is Record<string, unknown> {
 }
 
 function validGateVersion(value: unknown): value is StateVersion {
-  if (!isKeyedObject(value) || Object.keys(value).length !== 2) return false;
-  const revision: unknown = value.revision;
-  const digest: unknown = value.digest;
-
-  return (
-    isNumberValue(revision) &&
-    Number.isSafeInteger(revision) &&
-    revision > 0 &&
-    isStringValue(digest) &&
-    hashPattern.test(digest)
-  );
+  return isKeyedObject(value) && Object.keys(value).length === 2 && hasPositiveStateVersionFields(value);
 }
 
 /**

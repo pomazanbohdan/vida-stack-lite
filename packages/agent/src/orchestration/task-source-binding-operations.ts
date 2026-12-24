@@ -42,8 +42,8 @@ import {
   historicalCorrectiveAuthorizationConfigMatches,
   type HistoricalCorrectiveSuccessorReceipt,
 } from './historical-corrective-rebind.js';
-import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX, hasPositiveStateVersionFields } from '../contracts/check-primitives.js';
 
 export type TaskSourceBindingOperationMode = 'prepare' | 'inspect' | 'issue' | 'report' | 'recover';
 
@@ -109,14 +109,7 @@ function requireOperation(condition: boolean, message: string): asserts conditio
 }
 
 function isStateVersion(value: unknown): value is StateVersion {
-  return (
-    isRecord(value) &&
-    isNumberValue(value.revision) &&
-    Number.isSafeInteger(value.revision) &&
-    value.revision > 0 &&
-    isStringValue(value.digest) &&
-    SHA256_HEX.test(value.digest)
-  );
+  return isRecord(value) && hasPositiveStateVersionFields(value);
 }
 
 function errnoCode(error: unknown): string | undefined {

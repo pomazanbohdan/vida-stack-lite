@@ -24,6 +24,7 @@ import {
   isActivationEvidence,
 } from './read-only-dispatch-repair.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { hasUnhashedStateVersionFields } from '../src/contracts/check-primitives.ts';
 
 type ReadOnlyDispatchPlan = ReturnType<typeof planReadOnlyDispatchRepair>;
 
@@ -32,12 +33,7 @@ function isStringArray(value: unknown): value is string[] {
 }
 
 function isStateVersion(value: unknown): value is { revision: number; digest: string } {
-  return (
-    isRecord(value) &&
-    isNumberValue(value.revision) &&
-    Number.isSafeInteger(value.revision) &&
-    isStringValue(value.digest)
-  );
+  return isRecord(value) && hasUnhashedStateVersionFields(value);
 }
 
 function hasPlanIdentity(value: Record<string, unknown>): boolean {

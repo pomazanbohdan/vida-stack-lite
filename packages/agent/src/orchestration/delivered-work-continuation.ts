@@ -50,7 +50,7 @@ export type {
   DeliveredWorkContinuationRequest,
 } from './mastra-session-ledger.js';
 
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { SHA256_HEX, hasPositiveStateVersionFields } from '../contracts/check-primitives.js';
 
 interface RuntimeConfigDeliveryTransition {
   readonly schema: 'RuntimeConfigDeliveryTransition/v1';
@@ -317,19 +317,9 @@ function captureContinuationData(value: unknown) {
 function parseVersion(value: unknown): StateVersion | null {
   if (!hasExactKeys(value, ['revision', 'digest'])) return null;
 
-  const revision = value.revision,
-    digest = value.digest;
+  const fields = { revision: value.revision, digest: value.digest };
 
-  if (
-    !isNumberValue(revision) ||
-    !Number.isSafeInteger(revision) ||
-    revision <= 0 ||
-    !isStringValue(digest) ||
-    !SHA256_HEX.test(digest)
-  )
-    return null;
-
-  return { revision, digest };
+  return hasPositiveStateVersionFields(fields) ? fields : null;
 }
 
 // Boundary: raw record field (unknown); validated by this parser.

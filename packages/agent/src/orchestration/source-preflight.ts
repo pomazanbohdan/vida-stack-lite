@@ -37,9 +37,9 @@ import {
   type HistoricalCorrectiveSuccessorReceipt,
 } from './historical-corrective-rebind.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
-import { sha256Hex as sha256, SHA256_HEX } from '../contracts/check-primitives.js';
+import { sha256Hex as sha256, SHA256_HEX, SECURITY_RISK_FLAGS } from '../contracts/check-primitives.js';
 
-const sourcePrewriterSecurityRiskFlags = new Set(['security', 'data_loss', 'migration', 'high']);
+const sourcePrewriterSecurityRiskFlags = new Set(SECURITY_RISK_FLAGS);
 
 type LifecyclePreparationObservation = ReturnType<typeof lifecyclePreparationObservationSchema.parse>;
 
@@ -313,8 +313,6 @@ function configuredSecurityReviewer(
     }),
   );
 
-  const securityRiskFlags = ['security', 'data_loss', 'migration', 'high'];
-
   if (
     !stage ||
     !team ||
@@ -328,7 +326,7 @@ function configuredSecurityReviewer(
     securityAssignments.length !== 1 ||
     (stage.risk_flags ?? []).length !== 0 ||
     planner!.assignment.risk_flags?.length ||
-    !same([...(security!.assignment.risk_flags ?? [])].sort(), [...securityRiskFlags].sort()) ||
+    !same([...(security!.assignment.risk_flags ?? [])].sort(), [...SECURITY_RISK_FLAGS].sort()) ||
     !same(stage.consumes, ['DevelopmentTaskPacket/v1']) ||
     !same(stage.produces, ['LifecyclePreparationObservation/v1']) ||
     (team.stage_overrides[stage.id] ?? team.roles['source-planner']) !== planner!.assignment.profile ||

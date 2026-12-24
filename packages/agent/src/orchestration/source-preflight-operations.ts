@@ -56,7 +56,7 @@ import {
 } from './historical-corrective-rebind.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
-import { sha256Hex as sha256, SHA256_HEX } from '../contracts/check-primitives.js';
+import { sha256Hex as sha256, SHA256_HEX, SECURITY_RISK_FLAGS } from '../contracts/check-primitives.js';
 
 type PolicyDerivedInput =
   | 'authorization'
@@ -197,8 +197,6 @@ function configuredSourcePrewriter(
     }),
   );
 
-  const securityRiskFlags = ['security', 'data_loss', 'migration', 'high'];
-
   if (
     !stage ||
     matches.length !== 1 ||
@@ -213,7 +211,7 @@ function configuredSourcePrewriter(
     (stage.risk_flags ?? []).length !== 0 ||
     planner!.assignment.risk_flags?.length ||
     canonicalJsonDigest([...(reviewer!.assignment.risk_flags ?? [])].sort()) !==
-      canonicalJsonDigest([...securityRiskFlags].sort()) ||
+      canonicalJsonDigest([...SECURITY_RISK_FLAGS].sort()) ||
     canonicalJsonDigest(stage.consumes) !== canonicalJsonDigest(['DevelopmentTaskPacket/v1']) ||
     canonicalJsonDigest(stage.produces) !== canonicalJsonDigest(['LifecyclePreparationObservation/v1']) ||
     (team.stage_overrides[stage.id] ?? team.roles['source-planner']) !== planner!.assignment.profile ||
@@ -429,7 +427,6 @@ function attachObservedImplementationPolicyPreparation(input: {
   const prewriterProfile = prewriterAssignment && config.agents.profiles[prewriterAssignment.profile];
   const prewriterPolicy = prewriterProfile && config.agents.tool_policies[prewriterProfile.tools_policy];
   const developers = workflowStages.filter((stage) => stage.kind === 'develop');
-  const highRiskFlags = ['security', 'data_loss', 'migration', 'high'];
   requireCurrent(
     prewriter !== undefined &&
       prewriterAssignment !== undefined &&
@@ -444,7 +441,7 @@ function attachObservedImplementationPolicyPreparation(input: {
       canonicalJsonDigest(prewriter.produces) === canonicalJsonDigest(['LifecyclePreparationObservation/v1']) &&
       (prewriter.risk_flags ?? []).length === 0 &&
       canonicalJsonDigest([...(prewriterAssignment.risk_flags ?? [])].sort()) ===
-        canonicalJsonDigest([...highRiskFlags].sort()) &&
+        canonicalJsonDigest([...SECURITY_RISK_FLAGS].sort()) &&
       team?.enabled === true &&
       (team.stage_overrides[prewriter.id] ?? team.roles['security-prewriter']) === prewriterAssignment.profile &&
       (team.stage_overrides[prewriter.id] ?? team.roles['source-planner']) === plannerAssignments[0]!.profile &&

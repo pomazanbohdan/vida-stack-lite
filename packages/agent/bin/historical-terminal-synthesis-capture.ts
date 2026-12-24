@@ -15,6 +15,7 @@ import {
   isStringValue,
   joinedKeysMatch,
 } from '../src/contracts/predicate-primitives.ts';
+import { hasUnhashedStateVersionFields } from '../src/contracts/check-primitives.ts';
 
 const OPERATION = 'historical-terminal-synthesis-capture';
 
@@ -425,11 +426,7 @@ function validateIdentity(identity: unknown): asserts identity is WorkIdentity {
 
 function isStateVersion(value: unknown): value is StateVersion {
   return (
-    isRecord(value) &&
-    Object.keys(value).sort().join('|') === 'digest|revision' &&
-    isStringValue(value.digest) &&
-    isNumberValue(value.revision) &&
-    Number.isSafeInteger(value.revision)
+    isRecord(value) && Object.keys(value).sort().join('|') === 'digest|revision' && hasUnhashedStateVersionFields(value)
   );
 }
 

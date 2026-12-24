@@ -437,7 +437,7 @@ import {
   isStringValue,
 } from './contracts/predicate-primitives.js';
 import { z } from 'zod';
-import { sha256Hex, SHA256_HEX } from './contracts/check-primitives.js';
+import { sha256Hex, SHA256_HEX, hasPositiveStateVersionFields } from './contracts/check-primitives.js';
 
 function sameJson(left: unknown, right: unknown, encode = canonicalJson): boolean {
   return encode(left) === encode(right);
@@ -1455,17 +1455,7 @@ function hasThenFunction(value: unknown): boolean {
 }
 
 function validGateVersion(value: unknown): value is StateVersion {
-  if (!isKeyedObject(value) || Object.keys(value).length !== 2) return false;
-  const revision: unknown = value.revision;
-  const digest: unknown = value.digest;
-
-  return (
-    isNumberValue(revision) &&
-    Number.isSafeInteger(revision) &&
-    revision > 0 &&
-    isStringValue(digest) &&
-    hashPattern.test(digest)
-  );
+  return isKeyedObject(value) && Object.keys(value).length === 2 && hasPositiveStateVersionFields(value);
 }
 
 function assertReconciliationGateBinding(value: unknown): asserts value is ReconciliationGateBinding {

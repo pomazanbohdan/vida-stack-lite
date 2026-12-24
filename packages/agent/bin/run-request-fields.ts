@@ -1,5 +1,6 @@
 import type { StateVersion, WorkIdentity } from '../src/host-state.ts';
-import { hasExactKeys, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { hasExactKeys, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { hasUncheckedStateVersionFields } from '../src/contracts/check-primitives.ts';
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && isObjectValue(value) && !Array.isArray(value);
@@ -28,5 +29,5 @@ export function isWorkIdentity(value: unknown): value is WorkIdentity {
 }
 
 export function isStateVersion(value: unknown): value is StateVersion {
-  return exactKeys(value, ['revision', 'digest']) && isNumberValue(value.revision) && isString(value.digest);
+  return exactKeys(value, ['revision', 'digest']) && hasUncheckedStateVersionFields(value);
 }

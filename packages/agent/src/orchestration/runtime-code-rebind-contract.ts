@@ -1,7 +1,7 @@
 import { assertCanonicalJsonValue, isPlainRecord } from '../contracts/public-ingress.js';
 import type { RuntimeCodeRebindRequest, StateVersion, WorkIdentity } from '../host-state-types.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { SHA256_HEX, hasPositiveStateVersionFields } from '../contracts/check-primitives.js';
 
 function invalid(): never {
   throw new Error('runtime-code rebind request is invalid');
@@ -52,12 +52,11 @@ function stringArray(value: unknown): value is string[] {
 
 function parseStateVersion(value: unknown): StateVersion {
   if (!isPlainRecord(value) || !exactKeys(value, ['revision', 'digest'])) return invalid();
-  const { revision, digest } = value;
+  const fields = { revision: value.revision, digest: value.digest };
 
-  if (!Number.isSafeInteger(revision) || Number(revision) < 1 || !isStringValue(digest) || !SHA256_HEX.test(digest))
-    return invalid();
+  if (!hasPositiveStateVersionFields(fields)) return invalid();
 
-  return Object.freeze({ revision: Number(revision), digest });
+  return Object.freeze(fields);
 }
 
 export function parseRuntimeRebindStateVersion(value: unknown): StateVersion {

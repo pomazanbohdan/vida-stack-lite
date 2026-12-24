@@ -11,7 +11,7 @@ import { parseSessionBridgeObservation, type SessionBridgeObservation } from './
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { expiredLeaseCompletedReportReason } from './completed-source-journal.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX } from '../contracts/check-primitives.js';
+import { SHA256_HEX, isBoundedText } from '../contracts/check-primitives.js';
 
 export { expiredLeaseCompletedReportReason };
 
@@ -147,14 +147,7 @@ function parseHash(value: unknown, label: string): string {
 }
 
 function parseText(value: unknown, label: string, maximum: number): string {
-  requireRecovery(
-    isStringValue(value) &&
-      value.length > 0 &&
-      value.length <= maximum &&
-      value.trim() === value &&
-      !/\p{Cc}/u.test(value),
-    `${label} is invalid`,
-  );
+  requireRecovery(isBoundedText(value, maximum), `${label} is invalid`);
 
   return value;
 }

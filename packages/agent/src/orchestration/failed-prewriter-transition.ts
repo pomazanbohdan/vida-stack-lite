@@ -37,7 +37,7 @@ import {
   type ConfiguredFrontierReceipt,
 } from './delivered-work-continuation-repair.js';
 import { isObjectValue, isStringValue, joinedKeysMatch } from '../contracts/predicate-primitives.js';
-import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
+import { SHA256_HEX, sha256Hex, hasCoercedPositiveStateVersionFields } from '../contracts/check-primitives.js';
 
 export interface FailedPrewriterTransitionRequest {
   readonly schema: 'FailedPrewriterTransitionRequest/v1';
@@ -229,8 +229,7 @@ function requireTransition(condition: unknown, message: string): asserts conditi
 const exactKeys = (value: unknown, expected: string) =>
   value !== null && isObjectValue(value) && joinedKeysMatch(value, expected.split(','), ',');
 
-const stateVersion = (value: StateVersion) =>
-  value && Number.isSafeInteger(value.revision) && value.revision > 0 && SHA256_HEX.test(value.digest);
+const stateVersion = (value: StateVersion) => value && hasCoercedPositiveStateVersionFields(value);
 
 export function validateFailedPrewriterTransitionRequest(
   request: FailedPrewriterTransitionRequest,

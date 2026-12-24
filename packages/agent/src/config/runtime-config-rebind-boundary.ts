@@ -30,7 +30,7 @@ import {
   isStringValue,
   joinedKeysMatch,
 } from '../contracts/predicate-primitives.js';
-import { sha256Hex, SHA256_HEX } from '../contracts/check-primitives.js';
+import { sha256Hex, SHA256_HEX, hasSafeStateVersionFields } from '../contracts/check-primitives.js';
 
 /**
  * Typed boundary for the initialization-receipt intake consumed by
@@ -1097,13 +1097,7 @@ function isWorkIdentity(value: unknown): value is RebindWorkIdentity {
 
 /** The legacy bin state-version gate verbatim: the exact two-key record, then the revision number and the digest string in legacy order. */
 function isStateVersion(value: unknown): value is RebindStateVersion {
-  return (
-    isPlainRecord(value) &&
-    Object.keys(value).length === 2 &&
-    Number.isSafeInteger(value.revision) &&
-    isStringValue(value.digest) &&
-    SHA256_HEX.test(value.digest)
-  );
+  return isPlainRecord(value) && Object.keys(value).length === 2 && hasSafeStateVersionFields(value);
 }
 
 /** The legacy bin historical capture identity conjunction verbatim: the work-identity gate, the attempt number, the five reference strings and the request intent in legacy order. */

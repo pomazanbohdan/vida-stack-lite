@@ -4,10 +4,10 @@ import {
   type WorkflowDefinition,
   type WorkflowStage,
 } from '../config/runtime-config.js';
+import { SECURITY_RISK_FLAGS } from '../contracts/check-primitives.js';
 
 const sourceWritingWorkflowIds = new Set(['implementation_new', 'implementation_change', 'bug_fix', 'task_execution']);
 const sourcePrewriterId = 'review_source_prewrite';
-const sourcePrewriterRiskFlags = ['security', 'data_loss', 'migration', 'high'] as const;
 
 export type WorkflowLifecycleRisk = 'low' | 'medium' | 'high';
 
@@ -119,8 +119,8 @@ function configuredReadOnlySourcePrewriter(
     sourcePlanner?.profile === 'architect' &&
     !sourcePlanner.risk_flags?.length &&
     securityPrewriter?.profile === 'reviewer-security' &&
-    securityRiskFlags.length === sourcePrewriterRiskFlags.length &&
-    sourcePrewriterRiskFlags.every((risk) => securityRiskFlags.includes(risk)) &&
+    securityRiskFlags.length === SECURITY_RISK_FLAGS.length &&
+    SECURITY_RISK_FLAGS.every((risk) => securityRiskFlags.includes(risk)) &&
     stage.consumes.length === 1 &&
     stage.consumes[0] === 'DevelopmentTaskPacket/v1' &&
     stage.produces.length === 1 &&
@@ -161,7 +161,7 @@ export function compileDevelopmentWorkflow(
 
   const requiresSecurityPrewriter =
     sourceWritingWorkflowIds.has(workflowId) &&
-    Boolean(effectiveRiskFlags.some((risk) => sourcePrewriterRiskFlags.some((flag) => flag === risk)));
+    Boolean(effectiveRiskFlags.some((risk) => SECURITY_RISK_FLAGS.some((flag) => flag === risk)));
 
   const waves = workflowWaves(workflow!).map((wave) =>
     wave.map((stage) => ({

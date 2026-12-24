@@ -63,7 +63,12 @@ import {
   isStringValue,
   hasExactKeys,
 } from '../contracts/predicate-primitives.js';
-import { sha256Hex as retiredSourceDigest, SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
+import {
+  sha256Hex as retiredSourceDigest,
+  SHA256_HEX,
+  sha256Hex,
+  hasUncheckedStateVersionFields,
+} from '../contracts/check-primitives.js';
 
 /** Legacy parseJsonUnknown: JSON.parse, then structuredJsonValue; parse failures propagate unchanged. */
 export function parseRunJsonUnknown(text: string): CanonicalJsonValue {
@@ -884,12 +889,7 @@ function isWorkIdentity(value: unknown): value is WorkIdentity {
 
 /** The legacy bin isStateVersion verbatim: the exact-key set, then the revision number and the digest string in legacy order. */
 function isStateVersion(value: unknown): value is StateVersion {
-  return (
-    isRecord(value) &&
-    hasExactKeys(value, ['revision', 'digest']) &&
-    isNumberValue(value.revision) &&
-    isStringValue(value.digest)
-  );
+  return isRecord(value) && hasExactKeys(value, ['revision', 'digest']) && hasUncheckedStateVersionFields(value);
 }
 
 /** Legacy isInterruptedSourceRetirementEvidence verbatim: the six exact keys, the schema label, the interrupted status, the remaining strings and the writer array in legacy order. */
@@ -3686,7 +3686,7 @@ export function isCaptureStoppedSourceIdentity(value: unknown): value is WorkIde
 
 /** @param {unknown} value @returns {value is StateVersion} */
 export function isCaptureStoppedSourceVersion(value: unknown): value is StateVersion {
-  return isRecord(value) && isNumberValue(value.revision) && isStringValue(value.digest);
+  return isRecord(value) && hasUncheckedStateVersionFields(value);
 }
 
 /** @param {unknown} value @returns {value is StoppedSourceCaptureObservation} */
