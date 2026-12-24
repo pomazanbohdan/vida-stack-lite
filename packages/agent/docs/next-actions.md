@@ -1,6 +1,6 @@
 # Runtime next actions
 
-Owner: repository maintainers. Updated: 2026-12-22.
+Owner: repository maintainers. Updated: 2026-12-25.
 Class: derived task queue for Agent, Plugin and Powers. The [system specification](system-specification.md),
 [development lifecycle](../instructions/development-lifecycle.md) and
 [testing policy](../TESTING.md) retain their contract ownership.
@@ -24,20 +24,16 @@ Powers має власні [правила](../../powers/AGENTS.md) і [крит
 #### Черга виконання Agent
 
 **Перший результат** — підтвердити на встановленій версії корекцію після
-відомого збою writer. Реалізація A2b у `683a5a6c` вже входить до main.
-Відсутність квитанцій prewriter не визначає наслідків роботи writer.
-UNKNOWN лишається для інспекції без повтору. **A2b.1 Source:** на ревізії
-`95d34a20c` повну перевірку Source пройдено — `stopped-source-capture`,
-`lifecycle-state`, `runtime-config-rebind` (224 pass / 0 fail) і повний набір
-`test:host-state` (382 pass + 1 skip); докази в
-`.agent/work/a2b1-source-verification-20261222/WORK.md`. A2b.2 Runtime лишається
-відкритою до дозволеної поставки цієї ревізії.
+відомого збою writer (A2b.2 Runtime). Відсутність квитанцій prewriter не
+визначає наслідків роботи writer. UNKNOWN лишається для інспекції без повтору.
+A2b.1 Source пройдено на `95d34a20c` (224 pass і 382 pass + 1 skip, докази в
+`.agent/work/a2b1-source-verification-20261222/WORK.md`); після цієї ревізії
+Source змінювався, тому повна перевірка потрібна на поставлюваній ревізії.
 
-| Задача | Залежність | Доказ закриття |
+| Задача | Стан і передумова | Доказ закриття |
 | --- | --- | --- |
-| A2b.1 · Source | Реалізація B4 | На чистій ревізії пройдено повну перевірку Source, включно з переходами PLAN і EXECUTE, відмовами та збереженням стану |
-| A2b.2 · Runtime | A2b.1, дозволена поставка цієї ревізії | На одному встановленому пакеті підтверджено наслідки збою, захоплення стану і корекцію зі свіжим дозволом. Версія, виклик і результат зв’язані |
-| A3b.1 · prewriter | Ізольована задача з відомим збоєм читання до запуску writer | Підтверджено право відновлення через `--recover-failed-prewriter-owner` |
+| A2b.2 · Runtime | **Заблоковано:** дозвіл власника на наступну поставку. Встановлена v0.1.37 (`cedf7bd9`) не містить `683a5a6c` | На одному встановленому пакеті підтверджено наслідки збою, захоплення стану і корекцію зі свіжим дозволом. Версія, виклик і результат зв’язані |
+| A3b.1 · prewriter | **Заблоковано:** дозвіл на операцію на встановленому пакеті та ізольована задача з відомим збоєм читання до запуску writer. Обидві команди є у v0.1.37 | Підтверджено право відновлення через `--recover-failed-prewriter-owner` |
 | A3b.2 · prewriter | A3b.1, той самий запуск | Квитанція `--transition-failed-prewriter` узгоджена з першою операцією і станом після переходу |
 
 A3b ведеться окремо до Checkpoint A. Перевірки на встановленій версії
@@ -45,15 +41,16 @@ A3b ведеться окремо до Checkpoint A. Перевірки на в�
 
 | Порядок | Що розблоковує наступний крок | Що можна готувати паралельно |
 | --- | --- | --- |
-| 1. A2b · відомий збій writer | Для PLAN або EXECUTE доведено наслідок. Одна корекція в тій самій фазі потребує свіжого дозволу. Відмова зберігає стан | Звірка фактичного [відбору тестів](#тести--файли-без-явного-запуску) та підготовка входів B0 |
-| 2. T2a → A1b · часткова підготовка | T2a завершено. A1b закрито 2026-12-22 за рішенням власника 2026-12-20: Source-доказ для підготовки початкового Journal, точного повтору та окремого захищеного старту (VALIDATION-F: 37 pass / 0 fail / 279 expects); `GAP-VIDA-RUN-PREPARATION-001` лишається чинним для звичайної підготовки без придатного intake. Умови T1–T8 нижче | Аудит [Rebind](#rebind--одне-правило-побудови-maintenancefencebinding) без зміни спільних предикатів |
-| 3. A4 → B0 · окремі цикли | A4-L проводить історичне читання через відновлення роботи після паузи перед активацією rollover. A4-I має Source-доказ відновлення init за чинним наміром, кваліфікація Runtime відкрита. B0 завершено. B1 повторно відкривається лише за втрати доказу | Аналіз [часу підготовки Windows](#windows--час-підготовки-stopped-source) за готовими звітами |
-| 4. Checkpoint A → B2 | Профілі, звичайна задача, числова кваліфікація та незалежна звірка recovery прив’язані до однієї встановленої версії. До завершення B2 Source заморожено | Перевірка квитанцій і проєктування наступних змін без запису в Source |
+| 1. A2b · відомий збій writer | Для PLAN або EXECUTE доведено наслідок. Одна корекція в тій самій фазі потребує свіжого дозволу. Відмова зберігає стан | Звірка [відбору тестів](#тести--файли-без-явного-запуску) та підготовка входів |
+| 2. A4 → B0 · окремі цикли | A4-L · **частково**: читання архіву й перевірка походження release мають тести (`tests/host-ledger-archive.test.ts`), але відновлення після паузи їх ще не викликає. A4-I має Source-доказ відновлення init за чинним наміром, кваліфікація Runtime чекає поставки. B1 повторно відкривається лише за втрати доказу | Аналіз [часу підготовки Windows](#windows--час-підготовки-stopped-source) за готовими звітами |
+| 3. Checkpoint A → B2 | Профілі, звичайна задача, числова кваліфікація та незалежна звірка recovery прив’язані до однієї встановленої версії. До завершення B2 Source заморожено | Перевірка квитанцій і проєктування наступних змін без запису в Source |
 
 Перший доказ A4-L відтворює [відновлення після паузи](../src/orchestration/resume-paused-local-work.ts)
-за звільненими квитком, claim і записом release. CAS та перевірка конкурентів
-залишаються на активному Ledger. Для автоматичного rollover за порогом
-спочатку визначається резерв для завершення вже допущених робіт і безпечний перехід під maintenance fence.
+за звільненими квитком, claim і записом release. `readHistoricalCoordinationLedger` та
+`validatePausedLocalReleaseProvenance` не мають викликів у `src` і `bin`.
+CAS та перевірка конкурентів залишаються на активному Ledger. Для автоматичного
+rollover за порогом спочатку визначається резерв для завершення вже допущених
+робіт і безпечний перехід під maintenance fence.
 
 У поточному пілоті працює один виконавець над однією підзадачею. Паралельні колонки описують
 незалежність робіт. Спільні файли, збірку, індекс і важкі перевірки використовувати
@@ -82,31 +79,23 @@ S — локальна зміна, M — кілька споживачів, L �
 
 #### Runtime Task 6 — профілі, поставка і звичайна задача
 
-**Критерій P0.** Докази профілів і звичайної задачі стосуються однієї поставленої версії.
+**P0 · заблоковано поставкою.** Докази профілів і звичайної задачі стосуються однієї поставленої версії.
 Окремі відкриті докази — операції того самого запуску `--recover-failed-prewriter-owner`
 і `--transition-failed-prewriter`, числова кваліфікація та незалежне підтвердження
 меж відновлення. Відсутність доступу споживача до activated unobserved recovery
 залишається питанням специфікації поза P0. Технічна поставка не дає приймання.
 
-**Generic-механізми (R4-аналіз, валідовано Ember+Codex).** Фінальний список із [generic-mechanisms.md R4](../../../.agent/work/agent-flow-reactualize/generic-mechanisms.md):
+**Generic-механізми.** Список із [generic-mechanisms.md R4](../../../.agent/work/agent-flow-reactualize/generic-mechanisms.md).
+T1 і T2a завершено. A1b закрито 2026-12-22 без власного дизайну, тому умовні
+включення T2b-narrow, T4a і T8 в A1b не спрацювали. Усе нижче — після B2:
 
-1. **T1 — P1, всередині A1b як denial-test робота** (спільний `expectRowsUnchanged`; не standalone pre-A1b і не A2b-closeout ride). Реалізовано 2026-12-22 у `132af50f6`: `tests/helpers/agent-host-row-snapshot.ts` динамічно перелічує всі `agent_host_*` таблиці зі стабільним порядком і збереженням наявності таблиць; `historical-corrective-rebind.test.ts` мігровано з локального `rawRows` (17 викликів, 2 denial-хелпери). HCR-сюїт: 11 pass / 0 fail / 272 expects.
-2. **T2a — P1, після A2b, перед/разом зі стартом A1b, лише докази** (аудит binding-relation; сам по собі реалізації не авторизує). Доказ 2026-12-22 на `95d34a20c`: 22 виклики `validateWorkSessionBinding` (2 з lineage, 3 недосяжні без `corrective_execution`, 17 lineage-capable без resolved-контексту) і 3 no-lineage `...AndReturnCorrectiveAuthority`; `successorJoined` — justified-documented (prerequisites Host-reader); драфту A1b немає, тригер T2b-narrow оцінюється на старті A1b. Запис: `.agent/work/t2a-binding-relation-audit-20261222/WORK.md`.
-3. **T2b-narrow — P1 умовно, всередині A1b лише за тригера ≥3 A1b-touched сайтів ПОНАД власні нові сайти A1b АБО продемонстрованого parity-дефекту, ПЛЮС підтвердженої S-дельти для consumer API АБО явного рішення власника spec, що незмінений (byte-identical) предикат + новий consumer API є внутрішнім**; інакше виходить у T2b-wholesale, зберігаючи context-builder slice там, де A1b торкається цього assembly (спільний receipt/identity/attempt/Work context-builder для `source-preflight-operations`).
-4. **T5a — P2, після B2** (ніколи між Checkpoint A і B2).
-5. **T7 — P3 умовний backlog, після B2, лише якщо відтворене дублювання є залишковим шляхом stale-version (remaining stale-version path)** (ніколи між Checkpoint A і B2).
-6. **T4-residual+T3 (злиті) — P2, після B2, осі окремо** (custody route / observation origin / receipt proof / correction disposition); виняток: мінімальна перевірка в A1b, лише якщо затверджений дизайн A1b використовує stopped-writer capture.
-7. **T2b-wholesale — P2, після B2, завершення до Catalog Task 9.**
-8. **T6 — P3, разом із Catalog.**
-9. **T5b — P3, Catalog Task 6 (design/fixtures), Task 9 live.**
-10. **T4a — P2, після B2 за замовчуванням; в A1b лише коли ОБИДВІ умови: підтверджена робота A1b над пакетом/selector потребує classifier І S-gate A1b це покриває.**
-11. **T8 — P2, після B2 за замовчуванням; в A1b лише коли підтверджений контракт A1b partial-preparation потребує mechanics map на його boundary sites.**
+- P2: T5a (ніколи між Checkpoint A і B2); T4-residual+T3, осі окремо (custody route / observation origin / receipt proof / correction disposition); T2b-wholesale до Catalog Task 9; T4a; T8.
+- P3: T7 лише за відтвореного залишкового шляху stale-version; T6 разом із Catalog; T5b у Catalog Task 6 (design/fixtures), live у Task 9.
 
-[Умови циклу](#черга-виконання-agent) визначають порядок. B1 має доказ закриття в S1.
-Уніфікація формату denial поза обсягом. Capture-derivation уже має спільний
-власник `verifyWriterCaptureReceipt`.
+[Умови циклу](#черга-виконання-agent) визначають порядок. Уніфікація формату denial поза
+обсягом. Capture-derivation уже має спільного власника `verifyWriterCaptureReceipt`.
 
-Локальна кваліфікація цієї пари зберегла незапечатаний архів у стані `UNKNOWN`. Операція лишається для інспекції. Публічна поставка має власні квитанції у [стані поставки](#current-delivery-state). [Локальний стан](../../../.agent/work/task6-producer-timeout-r175/qualification-readback.json)
+Локальна кваліфікація пари Task 6 зберегла незапечатаний архів у стані `UNKNOWN`. Операція лишається для інспекції. Публічна поставка має власні квитанції у [стані поставки](#current-delivery-state). [Локальний стан](../../../.agent/work/task6-producer-timeout-r175/qualification-readback.json)
 
 #### P1 — Єдиний архітектурний контур тестування Agent Runtime
 
@@ -208,35 +197,29 @@ Coverage, frozen CRAP, мутації й поставка мають окрем�
 
 #### Host maintenance — Work-read і recovery guards
 
-**P1 · S · повторні читання прибрано в Source; лишилася звірка закриття.** Планування, інспекція, звільнення fence та перевірка міграції використовують Work з поточної транзакції. Вимірювання 0/1/100 Work і збережені Linux-таймаути наведено у `.agent/work/vida-open-queue-20261125/host-work-read-candidate/`. [Технічний борг Agent](#remaining-work-outside-the-implementation-plan)
+**P1 · S · відкрито, залишок названо.** Повторні читання Work прибрано й прив’язано
+до нативної поставки v0.1.32 ([докази A0/B1](../../../.agent/work/agent-flow-reactualize/a0/b1-source-native-link.md)).
+Ціль [дослідження](research/testing/refactoring-baseline.md) — три вибірки Work на нове
+захоплення fence замість 3 × (1 + N) — **не досягнута**. Лічильник SQL на Source
+`9d2e5acd2` (2026-12-25, Windows, тестовий verifier, порожня історія) дав для 0 / 1 / 100 Work
+один перелік ID і 0 / 1 / 100 точкових читань; усього 9 / 13 / 211 викликів.
+Для 100 Work це 101 вибірка замість 303.
 
-1. Прив’язати перевірений Source до нативної поставки через чинного власника — **закрито перевіркою A0/B1**: `51cd8a6e`, `2ea7707a`, `52082b35` є предками `a64f7283`, а квитанції поставки v0.1.32 прив’язують цей коміт до нативних артефактів ([докази A0/B1](../../../.agent/work/agent-flow-reactualize/a0/b1-source-native-link.md)).
-2. Контролі 0/1/100 Work підтвердили точний повтор held token і свіжу відмову після зміни Work під час перевірки дозволу на звільнення. У трьох Linux-повторах для кожного розміру після завершення звільнення й GC проба не виявила живих декодованих Work у кандидата.
-3. На Source `032814cd` Linux відхилив прострочений повтор за 2,58 с при ліміті 5 с. Усі 17 тверджень і чотири суміжні сценарії пройшли. Робочі каталоги фікстур розміщено в tmpfs. [Відмова](../../../.agent/work/t6-stale-retry-r57/vida-stale-retry-r57-9txgblos/stock-verification.json) · [Суміжні сценарії](../../../.agent/work/t6-stale-retry-r57/vida-no-effect-r57-9g1m3nhi/neighbor-verification.json)
-4. На 100 Work у перевіреному Source кількість читань переліку таблиць історії скоротилася зі 100 до одного за транзакційний обхід. Звільнення fence робить окремі читання до й після перевірки дозволу. Повтор відхиляє пошкоджений запис у новій таблиці зі збереженням fence. [Контролі](../../../.agent/work/t6-stale-retry-r57/history-windows.stderr)
-5. Узгодження Host читає maintenance fence один раз за транзакцію імпорту, відкриття або відновлення. Контролі підтвердили скорочення з двох SQL-запитів до одного, порядок відмов, відкат імпорту й точний повтор. Два Windows-тести TaskSource звіряють канонічні ключі ресурсів за спільним контрактом. [Host](../tests/bun/host-state.test.ts) · [TaskSource](../tests/bun/task-source-resource-transition.test.ts)
-6. Звільнення власника завершеного Source та відхиленої поставки використовує спільний знімок Work, Ledger і Journal. Транзакція відхиляє зміну версії Journal після знімка. Перевірено точний повтор і збереження чужих прав. [Перевірки](../../../.agent/work/t6-owner-release-r78/WORK.md)
-7. Перевірки початкового й налаштованого продовження Runtime використовують один знімок Work і Ledger для історії. Контроль зі справжнім Journal зафіксував 6 → 4 точкові SQL-читання на одну перевірку Runtime. Нативний producer повторно використовує вже перевірений знімок поточної транзакції. [Перевірка](../tests/runtime-package-access-reuse.test.ts)
-8. **Закриття.** Пункти 1–7 — результати без відкритого кроку (аудит 2026-12-13). Звірити лічильником SQL на поточному Source ціль [дослідження](research/testing/refactoring-baseline.md): три вибірки Work на нове захоплення fence замість 3 × (1 + N). Якщо ціль досягнуто, перенести запис до [завершених](#completed-dependencies-and-merged-queue-entries); інакше назвати залишок.
+Залишок: у `#assertMaintenanceProjects` ([Host](../src/host-state.ts)) читати Work
+одним запитом. Зберегти порядок перших відмов, ліміт payload і декодування
+кожного рядка. Контроль — лічильник на 0/1/100 Work та наявні maintenance-тести.
 
 #### Agent–Powers runtime — AC-37, AC-39 і .vida
 
-**P1 · окремий Agent-owned scope.** [Powers acceptance](../../powers/docs/acceptance.md) · [Runtime decision](decisions/work-items/runtime-first-development.md)
+**P1 · чекає рішення власника: owner і точна scope (крок 1).** [Powers acceptance](../../powers/docs/acceptance.md) · [Runtime decision](decisions/work-items/runtime-first-development.md)
 
 1. Визначити owner і точну scope для UI/human acceptance, похідного індексу та `.vida` cutover. Звірити залежності кожної зміни окремо.
 2. Для AC-37 перевірити стан очікування відповіді користувача. Для AC-39 — відновлення з нормативних source та external references.
 3. Для storage cutover підготувати inventory, backup і recovery через чинний owner до окремого дозволу. Записати виконані докази в їхніх AC.
 
-#### Agent–Codex — єдине правило шляху до SKILL.md
-
-**P1 · M · у межах Runtime Task 4.** Предикат `.codex/skills/<id>/SKILL.md` має три копії. [runtime-config](../src/config/runtime-config.ts) (рядок 1514) і [configured-context](../src/orchestration/configured-context.ts) (рядок 64) відхиляють будь-яке `..`. [runtime-config-rebind](../bin/runtime-config-rebind.ts) (рядок 1089) перевіряє лише регулярний вираз, а клас `[A-Za-z0-9._-]+` приймає і `a..b`, і цілий сегмент `..`: rebind пропускає `.codex/skills/../SKILL.md` (аудит 2026-12-13). Чи доходить такий шлях до читання файла, треба встановити через публічний сценарій.
-
-1. Перевірити чинний контракт `.codex/skills/<id>/SKILL.md` за [runtime-config-yaml.test.ts](../tests/runtime-config-yaml.test.ts). Перенести спільний предикат в Agent, зберегти повторну перевірку перед читанням та окремі повідомлення кожного виклику. Зафіксувати, як обробляються збережені записи rebind.
-2. У [configured-context.test.ts](../tests/configured-context.test.ts) та `runtime-config-rebind.test.ts` перевірити правильний ID, `a..b`, сегмент `..`, неправильний регістр і роздільник. Підтвердити відмову до читання неприйнятного шляху й незмінність байтів, digest та `ConfiguredContext/v1` для валідного. Звірити виконання обох файлів у штатному наборі, усунути прогалини в його складі.
-
 #### Execution Catalog Task 1 — YAML і завершення кваліфікації
 
-**P2 · кандидат, залишкові перевірки відкриті.** Структурна частина поставлена у v0.1.23. В ізольованому checkout зафіксовано 88/88 baseline тестів, 3 Killed, 4 Survived, 1 UNKNOWN і 645 не запущених мутантів. Коміту `f9bf852c` у цьому репозиторії немає (`git cat-file -e` повертає 128), тому кандидат звіряти за збереженими входами робочого запису. На поточному main цільові набори контракту, компілятора й `workflow-plan-contract` дали 50 проходжень (аудит 2026-12-13); з 88/88 це не порівнюється. Поточний цикл поставки — Runtime Task 6. Локальні докази у `.agent/work/vida-open-queue-20261125/WORK.md`. [План Task 1](plans/execution-catalog-and-teams.md#task-1--typed-final-contracts-and-finite-compiler-obligations)
+**P2 · кандидат, залишкові перевірки відкриті; кроки 1–3 не чекають дозволів.** Регресії `decision_equals` у `tests/` немає (2026-12-25). Структурна частина поставлена у v0.1.23. В ізольованому checkout зафіксовано 88/88 baseline тестів, 3 Killed, 4 Survived, 1 UNKNOWN і 645 не запущених мутантів. Коміту `f9bf852c` у цьому репозиторії немає (`git cat-file -e` повертає 128), тому кандидат звіряти за збереженими входами робочого запису. На поточному main цільові набори контракту, компілятора й `workflow-plan-contract` дали 50 проходжень (аудит 2026-12-13); з 88/88 це не порівнюється. Поточний цикл поставки — Runtime Task 6. Локальні докази у `.agent/work/vida-open-queue-20261125/WORK.md`. [План Task 1](plans/execution-catalog-and-teams.md#task-1--typed-final-contracts-and-finite-compiler-obligations)
 
 1. Звірити фінальний кандидат із поточним Source та зберегти докази точного контуру, зокрема Killed для 276 і Survived для 210.
 2. Долучити збережену регресію `decision_equals` під час інтеграції YAML-кандидата з `transitions`. Ізольований прогін прийняв валідний вхід за схемою та відхилив паралельного producer, нащадка й producer, доступного лише через correction. Поточна інтеграція використовує `edges` і `required_after`. Окремо оцінити мутанти діагностичних рядків проти контракту. [Контроль](../../../.agent/work/vida-open-queue-20261125/catalog-task1-forward-ancestry/decision-producer-reachability/run-20261130T012645171472Z/result.json) · [Тестовий патч](../../../.agent/work/vida-open-queue-20261125/catalog-task1-forward-ancestry/forward-ancestry-test.patch)
@@ -246,7 +229,7 @@ Coverage, frozen CRAP, мутації й поставка мають окрем�
 
 #### Execution Catalog Task 2 — merge, provenance та enablement
 
-**P2 · чекає поставки Task 1.** Підготовлені випадки disabled update, provenance conflict і custom rebind. [План Task 2](plans/execution-catalog-and-teams.md#task-2--local-catalog-merge-provenance-and-enable-semantics)
+**P2 · чекає поставки Task 1 та рішення власника про старт Catalog (Task 0 не виконано).** Підготовлені випадки disabled update, provenance conflict і custom rebind. [План Task 2](plans/execution-catalog-and-teams.md#task-2--local-catalog-merge-provenance-and-enable-semantics)
 
 1. Виконати [Task 0](plans/execution-catalog-and-teams.md#task-0--freeze-the-execution-boundary-and-causal-prerequisites) як передумову. Зафіксувати доставлений parser, schema, fixtures і належних callers.
 2. Підтвердити RED для disabled update, конфліктів ключа/походження й вибіркового full-fork rebind.
@@ -324,7 +307,7 @@ Coverage, frozen CRAP, мутації й поставка мають окрем�
 
 #### Runtime Task 3 — залишкова кваліфікація clean-init
 
-**P2 · поставлено, кваліфікація часткова.** [План Task 3](plans/runtime-project-model.md#task-3--clean-initarchiverepair-effect-owner) · [Нативні докази](#current-delivery-cycle)
+**P2 · поставлено, кваліфікація часткова; сценарії Windows можна запускати.** [План Task 3](plans/runtime-project-model.md#task-3--clean-initarchiverepair-effect-owner) · [Нативні докази](#current-delivery-cycle)
 
 1. Розкласти невиконані fault/recovery сценарії по наявних archive, retire і receipt owners.
 2. Linux підтвердив відмову при зайнятому Host fence, точний CAS до захоплення fence та чотири сценарії C3. Повторне приймання Windows залежить від завершення в межах чинних 45 с і 180 с відповідно. Межу 180 с для fault-сценаріїв у Windows задає `CLEAN_INIT_FAULT_CASE_TIMEOUT_MS` з `36a823b1`; у Linux вона 120 с.
@@ -332,7 +315,7 @@ Coverage, frozen CRAP, мутації й поставка мають окрем�
 
 #### Runtime Task 4 — залишкова кваліфікація config і context
 
-**P2 · v1 активний, докази часткові.** [План Task 4](plans/runtime-project-model.md#task-4--configcontext-adoption-and-codex-identity)
+**P2 · v1 активний, докази часткові.** Правило шляху `SKILL.md` виконано в `44e9a5c7e`. [План Task 4](plans/runtime-project-model.md#task-4--configcontext-adoption-and-codex-identity)
 
 1. Зібрати точні докази прийнятого product mapping і збереження фізичного storage.
 2. Відпрацювати ширші recovery та refusal випадки на bound fixture.
@@ -345,7 +328,7 @@ Coverage, frozen CRAP, мутації й поставка мають окрем�
 1. Звірити матрицю інтерактивного й explicit init, cancel та repeat з native receipts v0.1.23.
 2. Позначити невиконані сценарії help/argument handling, package parity і recovery.
 3. Запустити лише потрібні перевірки на чинному артефакті та записати платформу, args і фактичний exit.
-4. **Спільна перевірка версії · M.** У [packageIdentityMatches](../bin/development-controller.ts) вираз допускає `01.2.3` та компонент поза межами safe integer. [parseReleaseVersion](../bin/local-release-artifacts.ts) і `stableVersionParts` у [rebind](../bin/runtime-config-rebind.ts) суворіші. Звірити [правила версій](system-specification.md#build-version-selection) і розділити випадки читання історії та допуску нового кандидата. Для рівнозначних перевірок виділити чистий парсер без завантаження SQLite чи процесу релізу. У `version-policy.test.ts` та `development-controller.test.ts` зафіксувати нуль, провідний нуль, переповнення і розбіжність маніфесту з Bun pin. Зміну допуску провести окремо від перенесення. Аудит 2026-12-13 знайшов ширше розходження: строгий вираз повторено у `bin/bun.ts`, `bin/install.ts`, `local-release-artifacts.ts`, `runtime-config-rebind.ts`, `git-quality-hooks.ts`, `pack-sdk.ts`, `coverage-cli-child.ts` і `tooling/agent/release-github-publication.ts`, нестрогий `^\d+\.\d+\.\d+$` — у `development-controller.ts`, `standalone-resources.ts`, `mutation-generation.ts` і `forward-update-prepare.ts`. Перенесення вести в межах [єдиних примітивів перевірок](#контракти--єдині-примітиви-перевірок).
+4. **Спільна перевірка версії · M · перенесення виконано** ([check-primitives](../src/contracts/check-primitives.ts)). Відкрите лише звуження допуску `LOOSE_VERSION`, яке потребує рішення власника специфікації. Вихідне спостереження: у [packageIdentityMatches](../bin/development-controller.ts) вираз допускає `01.2.3` та компонент поза межами safe integer. [parseReleaseVersion](../bin/local-release-artifacts.ts) і `stableVersionParts` у [rebind](../bin/runtime-config-rebind.ts) суворіші. Звірити [правила версій](system-specification.md#build-version-selection) і розділити випадки читання історії та допуску нового кандидата.
 
 Windows v0.1.29 відхиляє `configure --help plan` з `GAP-VIDA-CLI-001`.
 Source використовує спільні декларації опцій у парсерах і довідці режимів
@@ -371,7 +354,7 @@ Windows v0.1.29 не повернув діагностику дубльован�
 1. У Windows пройшли встановлення v0.1.29, оновлення до v0.1.31, відкат після блокування квитанції та окремий цикл із видаленням. EXE та квитанція відновлені побайтово. Для фікстур підставлено `LocalAppData` і PATH.
 2. Перевірити незмінений поставлений скрипт у відокремленому Windows-профілі з реєстровим PATH. Звірити байти, квитанцію та збережені дані проєкту.
 3. Офлайн `install --check` v0.1.31 пройшов у zero-capability AppContainer. Cold і warm повернули `prerequisites_valid`. Зміна одного байта кешу дала відмову. Квитанція у кореневому `.agent/work/runtime-win-rollback-r98/offline-v031-r161-sDSObt/qualification.json`.
-4. **Маніфест Windows · M.** У [install-windows.ps1](../tooling/install-windows.ps1) об’єднати локальну перевірку форми `VidaStandaloneBuild/v1`, target, імені EXE і SHA-256 у `Get-LatestNativeRelease` та перед заміною файла. Зберегти обидва виклики, перевірку версії вибраного релізу, розміру фактично завантажених і підготовлених байтів та версії після встановлення. Перевірити однакові приклади з [build-standalone.ts](../tooling/build-standalone.ts) через `standalone-identity-target.test.ts`, `install-toolchain.test.ts` і `windows-latest-install.fixture.ps1`. Окремо підмінити кожне поле. Перевірити відмову до заміни або точне відновлення попередніх байтів після неї. Інсталятор залишається автономним.
+4. **Маніфест Windows · M · відкрито, без зовнішніх передумов.** У [install-windows.ps1](../tooling/install-windows.ps1) об’єднати локальну перевірку форми `VidaStandaloneBuild/v1`, target, імені EXE і SHA-256 у `Get-LatestNativeRelease` та перед заміною файла. Зберегти обидва виклики, перевірку версії вибраного релізу, розміру фактично завантажених і підготовлених байтів та версії після встановлення. Перевірити однакові приклади з [build-standalone.ts](../tooling/build-standalone.ts) через `standalone-identity-target.test.ts`, `install-toolchain.test.ts` і `windows-latest-install.fixture.ps1`. Окремо підмінити кожне поле. Перевірити відмову до заміни або точне відновлення попередніх байтів після неї. Інсталятор залишається автономним.
 
 #### Agent quality — whole-product докази
 
@@ -382,9 +365,8 @@ Windows v0.1.29 не повернув діагностику дубльован�
 3. Підтвердити process closure і SDK lock custody зі своїми receipts.
 4. Відтворити pre-push у linked worktree. Ізолювати Git-середовище fixture та перевірити збереження конфігурації основного репозиторію. Два запуски зафіксовано у `.agent/work/p0-task6-profile-rebind-20261126/push-and-merge.readback.json`.
 5. Mutation запускати для окремо дозволеного contour і commit. Звірити числові результати й решту GAP.
-6. **Збірка SDK у чистому дереві · M · B9.** У Windows залежності можуть опинитися в корені workspace. [Формування SDK](../tooling/build-package.ts) прив’язує `node_modules` пакета до тимчасового знімка і запускає `typescript/bin/tsc` з нього. Перевірено обидва варіанти на одному патчі. Залежності в корені workspace залишили знімок без TSC. Залежності в пакеті дали успішну збірку, побайтовий збіг обох lock-файлів і 18/18 тестів контролера й очищення. Звірити розташування за [Windows CI](../../../.github/workflows/agent-native-delivery.yml), виявляти відсутній компілятор до випуску декларацій та називати відсутню передумову. Не підбирати інший TSC через PATH. Підтвердити збірку за власним lock пакета, рівність `dist/portable/bun.lock` і `bun.lock`, `sdk-formation-capture.test.ts` та `development-controller.test.ts` на свіжих виходах.
+6. **Збірка SDK у чистому дереві · M · B9 · відсутній компілятор досі не називається.** У Windows залежності можуть опинитися в корені workspace. [Формування SDK](../tooling/build-package.ts) прив’язує `node_modules` пакета до тимчасового знімка і запускає `typescript/bin/tsc` з нього. Перевірено обидва варіанти на одному патчі. Залежності в корені workspace залишили знімок без TSC. Залежності в пакеті дали успішну збірку, побайтовий збіг обох lock-файлів і 18/18 тестів контролера й очищення. Звірити розташування за [Windows CI](../../../.github/workflows/agent-native-delivery.yml), виявляти відсутній компілятор до випуску декларацій та називати відсутню передумову. Не підбирати інший TSC через PATH. Підтвердити збірку за власним lock пакета, рівність `dist/portable/bun.lock` і `bun.lock`, `sdk-formation-capture.test.ts` та `development-controller.test.ts` на свіжих виходах.
 7. **Pre-commit у Windows.** Залежності workspace можуть посилатися за межі [знімка індексу](../tooling/staged-git-snapshot.ts). Так відтворено `ENOENT` для `@babel/parser`. Пакетне встановлення за [TESTING](../TESTING.md) із `packages/agent/bun.lock` дозволило дійти до Oxlint. У `c74d17ea` [хук](../tooling/knip-precommit.ts) пояснює, який пакет і версія потрібні. У межах B9 перевірити, що підготовка залежностей для збірки й pre-commit однакова. На чистому індексі зберегти вихід кожного етапу та підтвердити незмінність індексу в `knip-precommit.test.ts`.
-8. **Цикли імпортів.** Спочатку підтвердити цикл на чинному графі імпортів значень. Додатково звірити ребра [передачі сесії](../src/orchestration/persistent-session-handoff.ts) і підготовки запису. Для кожного виправлення перевірити статичні імпорти значень, завантаження з обох точок входу в чистому процесі й відповідні сценарії відновлення.
 
 **Архітектурний борг.** [Baseline](../lint-hash-baseline.json) містить відомі порушення. Зелений хук означає проходження гейта для конкретного знімка. Для вибору задачі перевірити залишок за правилом і файлом. Директиви в коді обліковувати окремо. [Стратегія v4 і v5](../../../docs/reports/Прискорення%20чистки%20архітектурного%20боргу.md).
 
@@ -429,32 +411,12 @@ prepare 8,2 с, inspect 0,7 с, verify 15,2 с (кваліфікація 14,0 с
 1. Почати з аргументів і результатів команд у [run.ts](../bin/run.ts), записів [Host](../src/host-state.ts) та [SQLite покриття](../tooling/coverage-cli-sqlite.ts). Використовувати контракт власника запису, виведення типів і точні варіанти результату. Зовнішні дані розбирати до доступу до полів. Зберегти відмінності між порожнім значенням, відсутнім рядком і помилкою читання.
 2. У [рішеннях дослідження](../src/research-decision.ts) та фікстурах перевірити ланцюжки приведень. Будувати негативні приклади як фактично некоректні входи. Підтвердити перевірку типів, `run-entrypoint.test.ts`, `bun/host-state.test.ts` і тести відповідного споживача. Для тих самих входів звірити серіалізацію, digest і відмови.
 
-#### Pre-commit — доступ через Reflect
-
-**P1 · S · перевірити область.** Записи `no-reflect-get` у baseline стосуються генератора в `docs/research`. Звірити його належність до перевірки окремо. Для пакетних тестів відкривати виправлення тільки за відтвореного порушення.
-
-1. Почати з `bun-toolchain.test.ts`, `project-upgrade-existing-storage.test.ts` і `bun/host-state.test.ts`. Для підміни окремого методу використати типізований spy та зберегти оригінальний отримувач виклику, аргументи й результат. Для динамічних ключів окремо встановити перелік дозволених властивостей.
-2. Перевірити успіх, виняток, відмову Promise і відновлення оригіналу після кожного сценарію. Запустити файли окремо, потім попарно в обох порядках. Звірити число викликів і відсутність витоку підмін. Не експортувати внутрішній стан продукту для тесту.
-
 #### Pre-commit — імена, читабельність і необов’язкові поля
 
 **P2 · S · перевірити залишок.** Для `require-readable-spacing` звірити `observed-evidence-references.ts`, `runtime-timing.ts` і `mutation-evidence.ts`. Інші зміни нижче застосовні лише за фактичної діагностики.
 
 1. Перейменувати локальні змінні за роллю в [CLI-тестах](../tests/run-entrypoint.test.ts) та [знімках сесії](../src/orchestration/session-engine-snapshot.ts). Окремо перевірити порожні рядки в [доступі до файлів](../src/config/safe-repository-access.ts) і `stopped-source-capture.test.ts`. Зберегти публічні назви та захищені перевірками конструкції.
 2. Для умовного додавання полів у [Host](../src/host-state.ts) та [пакеті розробки](../src/orchestration/admitted-development-packet.ts) порівняти наявність ключів, порядок, JSON і digest для обох гілок. Відсутнє поле має лишитися відсутнім. Запустити `bun/host-state.test.ts` та `admitted-development-packet.test.ts`, форматування і повний профіль Oxlint.
-
-#### Відновлення звітів — спільна перевірка властивостей запису
-
-**Закрито · цикл дескрипторів один.** [Completed](../src/orchestration/completed-source-report-recovery.ts) перевіряє дескриптори лише через `exactDataProperties`. З [expired issued](../src/orchestration/expired-issued-source-report-recovery.ts) спільна `isBoundedText`; його `exactEnvelope` з власними повідомленнями та списками полів лишається окремим. Getter у `revision` обидва читачі відхиляють без виклику. [Контракт відновлення](system-specification.md#completed-source-report-recovery)
-
-Залишок: звірити, чи `completed-source-report-recovery-cli.test.ts` і `bun/host-state.test.ts` покривають коректний повтор, відмову для змінених версій, незмінність усіх трьох записів і відсутність нових прав запису. Об’єктний рівень (symbol, приховане поле, getter) покрито.
-
-#### Rebind — одне правило побудови MaintenanceFenceBinding
-
-**P1 · M · звірити з T2a та T2b до перенесення.** Винесення виконано 2026-12-22: спільна функція `fenceBinding` у `src/orchestration/rebind-fence-binding.ts` із TDD-тестом `tests/rebind-fence-binding.test.ts`; HCR звузив `Record` через `rebindFenceBindingPlan` (`failTransition` на невалідних полях); T2b — disjoint за T2a-аудитом. [Код операції](../bin/runtime-config-rebind.ts) і [перевірка історії](../src/orchestration/historical-corrective-rebind.ts) обчислюють однаковий `fenceBinding`: тіла байт-рівні (`runtime-config-rebind.ts:4451`, `historical-corrective-rebind.ts:299`). Розходження заблокує відновлення вже виконаної операції. `src` не імпортує `bin`, тому спільна функція живе в `src/orchestration` зі структурним типом параметра. [Відновлення після зміни конфігурації](system-specification.md#recovery-across-delivered-configuration)
-
-1. Зафіксувати незалежний очікуваний `MaintenanceFenceBinding/v1` для відомого плану. Спільним зробити лише відображення перевірених полів плану в binding. Вхідні перевірки, доказ `released` і порівняння з фактичним Host лишити окремими. Залежність має йти з CLI в пакет.
-2. `runtime-config-rebind.test.ts` і `bun/historical-corrective-rebind.test.ts` мають читати старий запис побайтово та блокувати окремі підміни project IDs, operation, selector, state, попередньої квитанції, target і bundle. Очікуваний результат тесту не будувати новим спільним кодом. Виконано 2026-12-22 у `836a4de94`: `tests/helpers/rebind-plan-substitutions.ts` перебирає сім однопольових підмін плану; `runtime-config-rebind.test.ts` звіряє binding із незалежно побудованим `MaintenanceFenceBinding/v1` і відхиляє кожну підміну на побайтово прочитаному записі; `bun/historical-corrective-rebind.test.ts` відхиляє кожну підміну через verifier. Targeted: RCR 5 pass / 82 expects (46.71 s), HCR повний 11 pass / 284 expects (115.07 s).
 
 #### Контракти — єдині примітиви перевірок
 
@@ -468,30 +430,32 @@ prepare 8,2 с, inspect 0,7 с, verify 15,2 с (кваліфікація 14,0 с
 | `StateVersion` | Правила полів: `hasPositive…` (з digest), `hasSafe…` (будь-яка safe revision), `hasUnhashed…`, `hasUnchecked…`, `hasCoercedPositive…` (типізовані значення). Перевірка запису й ключів лишається у викликача | Одиничні варіанти: невід’ємна (capture-completed), додатна без digest-перевірки (ledger). Парсери з окремими повідомленнями (expired issued, task-source binding), zod-схеми |
 | Рівні ризику | `SECURITY_RISK_FLAGS` | Копій переліку немає |
 
-#### Pre-commit — регресії попереджень Oxlint
-
-**Закрито · контроль регресій.** [Гейт](../tooling/knip-precommit.ts) із `--max-warnings 0` проходить. За нового попередження відкрити лише відповідну причину.
-
-1. Усунути причину кожного попередження без вимкнення правила. Для `unbound-method` зберегти отримувач виклику.
-2. Готово, коли `lint:anti-slop` дає 0 попереджень, а відповідні тести проходять.
-
-#### Валідація — розбіжні перевірки кореня проєкту і знімка Source
-
-**Розслідувано 2026-12-24: дефекту не підтверджено, код не змінюється.**
-
-- Корінь: [project-mapping-contract](../bin/project-mapping-contract.ts) лише розбирає аргументи. `init` із керівним символом, `a.`, `a `, `con`, `ab~1` чи `.git` відмовляє на перевірці конфігурації до першого запису. `configure` з таким коренем доданого проєкту може дійти щонайбільше до `lstat` каталогу всередині репозиторію ([safe-repository-access](../src/config/safe-repository-access.ts) відхиляє вихід за корінь, керівні символи і `.git`), без читання вмісту та запису. Переміщення коренів мають власну строгу перевірку в [consumer-project-relocation](../bin/consumer-project-relocation.ts).
-- Знімок: `isScopedSourceSnapshot` у [run.ts](../bin/run.ts) перевіряє лише форму експорту `--recovery-review`. `begin` і `complete` вимагають збігу всього запиту зі свіжо обчисленим, `inspect` — із digest збереженої резервації; шляхи для читання беруться з журналу, не із запиту. Підроблений digest відхиляється в усіх трьох режимах.
-
 #### Repair-інструменти — власник і умова вилучення
 
-**P2 · M · вхід Execution Catalog Task 9.** Тимчасові інструменти мігрують наявні артефакти, але ні для одного не записано власника, beforeimage й умову вилучення, яких вимагає правило final-state. Разом близько 7,5 тис. рядків: [repair-release-retarget](../bin/repair-release-retarget.ts), [repair-native-delivery-evidence](../bin/repair-native-delivery-evidence.ts), [historical-terminal-synthesis-capture](../bin/historical-terminal-synthesis-capture.ts), [repair-research-records](../bin/repair-research-records.ts), [historical-normalization-resume](../bin/historical-normalization-resume.ts), [repair-delivered-work-continuation](../bin/repair-delivered-work-continuation.ts) з [delivered-work-continuation-repair](../src/orchestration/delivered-work-continuation-repair.ts), [repair-work-state](../bin/repair-work-state.ts), [read-only-dispatch-repair](../bin/read-only-dispatch-repair.ts) зі [спільним кодом](../src/orchestration/read-only-dispatch-repair.ts), [reconcile-readonly-dispatch](../bin/reconcile-readonly-dispatch.ts) і [synthesis-observation-correction](../bin/synthesis-observation-correction.ts). Rebind-команди мають розділи специфікації й до переліку не входять.
+**P2 · M · інвентар складено 2026-12-25; власник і умови чекають рішення.** Вхід Execution Catalog Task 9. Жоден інструмент не має записаного власника, дати чи умови вилучення, яких вимагає правило final-state. Разом 8,2 тис. рядків. Нічого не видалено.
 
-1. Для кожного інструмента записати власника, cohort артефактів, beforeimage, умову й дату вилучення. Інструмент без активного cohort видалити в межах Task 9.
-2. Спільне читання й запис заморожених планів (п’ять ручних писачів `O_EXCL` замість `SafeRepositoryAccess.writeExclusive`) робити лише для інструментів, що лишаються, після перевірки еквівалентності fsync і режиму 0600.
+«Cohort» — те, що знайдено в `.agent/work` цього репозиторію за schema планів і запитів. Репозиторії споживачів і бази Host не перевірялися, тому «не знайдено» не доводить відсутності. «Beforeimage» — за читанням коду.
+
+| Інструмент | Виклик | Cohort тут | Beforeimage в інструменті | Пропонована умова вилучення |
+| --- | --- | --- | --- | --- |
+| [release-retarget](../bin/repair-release-retarget.ts) (1867) | reconcile-artifacts; `release-local.ts` імпортує `stageNativeRetargetCandidate` | 2 операції, обидві `complete` | custody і beforeimage публікації | Спочатку перенести staging у власника релізу; repair — після terminal усіх операцій |
+| [native-delivery-evidence](../bin/repair-native-delivery-evidence.ts) (1491) | reconcile-artifacts; release tooling імпортує перевірку settled | не знайдено | custody і release beforeimage | Спочатку забрати перевірку settled з release tooling |
+| [historical-terminal-synthesis-capture](../bin/historical-terminal-synthesis-capture.ts) (1140) | `run.ts` | не знайдено | не знайдено | Немає Work із незахопленим historical synthesis |
+| [research-records](../bin/repair-research-records.ts) (757) | reconcile-artifacts; `forward-update-prepare.ts` | не знайдено | `before_sha256` записів і changelog | Немає записів зі старою identity джерела |
+| [historical-normalization-resume](../bin/historical-normalization-resume.ts) (596) | `run.ts` | не знайдено | не знайдено | Немає Work з незавершеною historical normalization |
+| [delivered-work-continuation](../bin/repair-delivered-work-continuation.ts) (305) і [код](../src/orchestration/delivered-work-continuation-repair.ts) (523) | reconcile-artifacts | не знайдено | лише в коді пакета | Вилучити тільки CLI і план repair: тип і перевірку квитанції імпортують runtime-модулі |
+| [work-state](../bin/repair-work-state.ts) (132) | reconcile-artifacts | не знайдено | не знайдено (пише Host) | Немає Work зі старим schema стану |
+| [read-only-dispatch](../bin/read-only-dispatch-repair.ts) (76), [код](../src/orchestration/read-only-dispatch-repair.ts) (382), [reconcile-readonly-dispatch](../bin/reconcile-readonly-dispatch.ts) (313) | reconcile-artifacts; код імпортує `host-state.ts` | не знайдено | не знайдено | Немає pending readonly dispatch старого формату |
+| [synthesis-observation-correction](../bin/synthesis-observation-correction.ts) (644) | reconcile-artifacts; [installation](installation.md) | не знайдено | preimages плану | Немає синтезів із помилковим observation |
+
+Поза первинним переліком лишається [reconcile-synthesis-qualification](../bin/reconcile-synthesis-qualification.ts) (~2,2 тис. рядків) з тим самим входом reconcile-artifacts: власник має вирішити, чи це тимчасовий repair.
+
+1. Власник: призначити відповідального, підтвердити cohort (разом зі споживачами), умову й дату для кожного рядка. Інструмент без активного cohort видалити в межах Task 9.
+2. Спільне читання й запис заморожених планів (ручні писачі `O_EXCL` замість `SafeRepositoryAccess.writeExclusive`) робити лише для інструментів, що лишаються, після перевірки еквівалентності fsync і режиму 0600.
 
 #### Runtime-код і конфігурація — один доказ на операцію
 
-**P1 · M · очікує рішення власника специфікації (2026-12-24).** Пункти 1–2 не реалізовано: один знімок на `run` прибирає повторні перевірки байтів, тобто послаблює допуск. За читанням коду (без виміру):
+**P1 · M · пункти 1–2 очікують рішення власника специфікації; варіант (в) його не потребує.** Пункти 1–2 не реалізовано: один знімок на `run` прибирає повторні перевірки байтів, тобто послаблює допуск. За читанням коду (без виміру):
 
 - `--renew-lease` і `--recover-expired-lease` у [run.ts](../bin/run.ts) читають пакет і повторно перевіряють `runtime.digest` у `verifyCurrent`, який [host-state.ts](../src/host-state.ts) викликає всередині транзакції під producer fence. `renew-lease` має ще попередню перевірку через `assertAdmittedRuntimeCodeCurrent`. Доказ, побудований до транзакції, не побачить підміну байта між читанням і записом.
 - `runtimeSource` в [admitted-session-execution](../src/orchestration/admitted-session-execution.ts) перевіряє пакет заново при кожному запиті ревізії від kernel. Зі збереженим доказом ця функція стає константою.
@@ -520,7 +484,7 @@ prepare 8,2 с, inspect 0,7 с, verify 15,2 с (кваліфікація 14,0 с
 
 #### CLI run.ts — чисті перевірки в src і декомпозиція run()
 
-**P3 · L · після примітивів перевірок.** `run()` у [run.ts](../bin/run.ts) — одна функція приблизно на 4 600 рядків (від рядка 7960). У файлі 179 чистих guard-функцій (~2 тис. рядків), у `runtime-config-rebind.ts` — ще 83. Таблиця меж вимагає, щоб чисті перевірки працювали без запуску команди.
+**P3 · L · відкрито.** `run()` у [run.ts](../bin/run.ts) — одна функція приблизно на 4 700 рядків (від рядка 6288). У файлі 179 чистих guard-функцій (~2 тис. рядків), у `runtime-config-rebind.ts` — ще 83. Таблиця меж вимагає, щоб чисті перевірки працювали без запуску команди.
 
 1. Переносити чисті перевірки до `src/contracts` родинами разом із [єдиними примітивами](#контракти--єдині-примітиви-перевірок); слабші guards не посилювати неявно.
 2. Розкласти `run()` за командами без зміни аргументів, кодів виходу й повідомлень; `run-entrypoint.test.ts` і `terminal-owner-release.test.ts` проходять без зміни очікувань.
@@ -534,7 +498,7 @@ prepare 8,2 с, inspect 0,7 с, verify 15,2 с (кваліфікація 14,0 с
 
 #### Тести — файли без явного запуску
 
-**P1 · S · залишок після переходу на пошук файлів.** `bun run test` через [runner](../tooling/gate-parallel.ts) знаходить усі тестові файли `tests/` і [кореневих тестів](../../../tests/agent). Виняток можливий лише як `excluded` із причиною в [gate-shards.json](../tooling/gate-shards.json). 2026-12-24 кожен раніше не названий файл запущено окремо на Windows.
+**P1 · S · залишок після переходу на пошук файлів, без зовнішніх передумов.** `bun run test` через [runner](../tooling/gate-parallel.ts) знаходить усі тестові файли `tests/` і [кореневих тестів](../../../tests/agent). Виняток можливий лише як `excluded` із причиною в [gate-shards.json](../tooling/gate-shards.json). 2026-12-24 кожен раніше не названий файл запущено окремо на Windows.
 
 1. `run-entrypoint-mutation.test.ts` виключено: усі кейси реєструються лише зі змінними mutation/coverage, і з `AGENT_RUNTIME_MUTATION_PART=bun` на Windows 22 із 46 падають. Заміна `path.relative` на шляхи з `/` дає 40 pass / 6 fail (`journal work is unavailable`, `GAP-VIDA-RUN-EXECUTION-001`). Суїт понад ліміт розміру, тому виправлення потребує його скорочення. Після виправлення прибрати виняток.
 2. Повний `bun run test` з новим складом ще не пройдено: перевірити дедлайни під навантаженням.
@@ -723,3 +687,21 @@ roots retain their original bindings and recovery owners. Removing a duplicate
 or obsolete queue entry changes documentation only. It does not settle,
 supersede, delete or authorize replay of a persisted runtime operation.
 Attributable user testing remains required for Runtime acceptance.
+
+## Agent: можна робити зараз
+
+За пріоритетом, без зовнішніх передумов. Source не заморожено, доки не почато Checkpoint A.
+За [межами роботи](#черга-виконання-agent) планові зміни належать періоду після B2,
+тому пункти 5–9 брати лише за окремим запитом.
+
+1. P1 · S — [Host maintenance](#host-maintenance--work-read-і-recovery-guards): один запит Work замість 1 + N.
+2. P1 · S — [тести без явного запуску](#тести--файли-без-явного-запуску): `run-entrypoint-mutation` і повний `bun run test`.
+3. P1 · M — A4-L: [відновлення після паузи](#черга-виконання-agent) через історичний Ledger.
+4. P1 · M — [час підготовки Windows](#windows--час-підготовки-stopped-source).
+5. P1 · M — прискорити знімок [runtime-коду](#runtime-код-і-конфігурація--один-доказ-на-операцію) без зменшення кількості перевірок (варіант в).
+6. P1 · L — pre-commit: [вхідні дані](#pre-commit--перевірка-вхідних-даних), [типи](#pre-commit--типи-аргументів-результатів-і-записів), по одній межі за крок.
+7. P2 — [маніфест Windows](#installer--windows-rollback-та-offline-isolation), [B9 і pre-push](#agent-quality--whole-product-докази), [Catalog Task 1, кроки 1–3](#execution-catalog-task-1--yaml-і-завершення-кваліфікації), [Runtime Task 3](#runtime-task-3--залишкова-кваліфікація-clean-init)–[5](#runtime-task-5--залишкова-clinative-parity).
+8. P2 · M — [спільний запуск процесів](#tooling--спільний-запуск-процесів-і-подвійні-реалізації), [тестовий scaffolding](#тести--спільний-scaffolding-і-незалежні-оракули).
+9. P3 — [декомпозиція run.ts](#cli-runts--чисті-перевірки-в-src-і-декомпозиція-run), [імена та необов’язкові поля](#pre-commit--імена-читабельність-і-необовязкові-поля).
+
+**Рішення власника:** дозвіл на поставку наступної версії; дозвіл на A3b; owner і scope AC-37/39 та `.vida`; старт Execution Catalog; допуск версій із провідним нулем; варіант для runtime-знімка; власник і умови вилучення repair-інструментів; доля [двох недоступних дослідницьких записів](#документи--застарілі-статуси-та-якорі).
