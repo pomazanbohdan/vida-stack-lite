@@ -28,6 +28,7 @@ import {
   isObjectValue,
   isRepositorySkillPath,
   isStringValue,
+  joinedKeysMatch,
 } from '../contracts/predicate-primitives.js';
 import { sha256Hex, SHA256_HEX } from '../contracts/check-primitives.js';
 
@@ -1217,12 +1218,7 @@ export function isConfiguredContextByteCount(value: unknown): value is number {
 /** The legacy bin exact-key-shape guard verbatim: the non-null object form check, the array exclusion and the sorted key-set equality against the caller-supplied key list, preserved byte-exact for the intake validators. */
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary gate for records without an owning schema: the guard narrows unknown intake values to a keyed record; each call site supplies its own expected key set.
 export function hasExactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
-  return (
-    value !== null &&
-    isObjectValue(value) &&
-    !Array.isArray(value) &&
-    Object.keys(value).sort().join('|') === [...keys].sort().join('|')
-  );
+  return value !== null && isObjectValue(value) && !Array.isArray(value) && joinedKeysMatch(value, keys, '|');
 }
 
 /** The legacy bin string-array guard verbatim: the array form check plus the every-element string check, preserved byte-exact for the intake validators. */

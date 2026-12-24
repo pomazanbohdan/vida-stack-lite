@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
-import { isStringValue } from '../src/contracts/predicate-primitives.js';
+import { isStringValue, joinedKeysMatch } from '../src/contracts/predicate-primitives.js';
 import { SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 export const QUALITY_BASELINE_REF = 'b549951';
@@ -228,7 +228,7 @@ type SnapshotInput = {
 };
 
 function hasExactKeys(value: Record<string, CanonicalJsonValue>, keys: string[]): boolean {
-  return Object.keys(value).sort().join(',') === [...keys].sort().join(',');
+  return joinedKeysMatch(value, keys, ',');
 }
 
 function hasSnapshotKeys(value: unknown): value is Record<string, CanonicalJsonValue> {

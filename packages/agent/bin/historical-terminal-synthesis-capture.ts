@@ -8,7 +8,13 @@ import {
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
-import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import {
+  isBooleanValue,
+  isNumberValue,
+  isObjectValue,
+  isStringValue,
+  joinedKeysMatch,
+} from '../src/contracts/predicate-primitives.ts';
 
 const OPERATION = 'historical-terminal-synthesis-capture';
 
@@ -211,12 +217,7 @@ function exactKeys(
   expected: readonly string[],
   label: string,
 ): asserts value is Record<string, unknown> {
-  if (
-    !value ||
-    Array.isArray(value) ||
-    !isObjectValue(value) ||
-    Object.keys(value).sort().join('|') !== [...expected].sort().join('|')
-  )
+  if (!value || Array.isArray(value) || !isObjectValue(value) || !joinedKeysMatch(value, expected, '|'))
     fail(`${label} shape invalid`);
 }
 

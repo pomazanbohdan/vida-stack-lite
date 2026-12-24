@@ -4,12 +4,14 @@ import * as fc from 'fast-check';
 import {
   isBigIntValue,
   isBooleanValue,
+  hasExactKeys,
   isFunctionValue,
   isNumberValue,
   isObjectValue,
   isStringValue,
   isSymbolValue,
   isUndefinedValue,
+  joinedKeysMatch,
 } from '../src/contracts/predicate-primitives.ts';
 
 const payloadArb = fc.oneof(
@@ -51,5 +53,13 @@ describe('predicate primitives differential equivalence', () => {
     fc.assert(fc.property(payloadArb, (x) => isObjectValue(x) === (typeof x === 'object')));
     expect(isObjectValue(null)).toBe(true);
     expect(isObjectValue([])).toBe(true);
+  });
+  test('joinedKeysMatch stays weaker than hasExactKeys for a key holding the separator', () => {
+    const merged = { 'digest,revision': 1 };
+    expect(joinedKeysMatch(merged, ['revision', 'digest'], ',')).toBe(true);
+    expect(joinedKeysMatch(merged, ['revision', 'digest'], '|')).toBe(false);
+    expect(hasExactKeys(merged, ['revision', 'digest'])).toBe(false);
+    expect(joinedKeysMatch({ revision: 1, digest: 2 }, ['revision', 'digest'], '|')).toBe(true);
+    expect(joinedKeysMatch({ revision: 1 }, ['revision', 'digest'], ',')).toBe(false);
   });
 });

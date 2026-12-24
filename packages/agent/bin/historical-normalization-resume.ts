@@ -10,7 +10,7 @@ import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.
 import type { HostStateSnapshot, WorkIdentity, WorkState } from '../src/host-state.ts';
 import type { ObservedResearchRecordPlan } from '../src/research-decision.ts';
 import { isRecord } from './run-request-fields.ts';
-import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { isNumberValue, isObjectValue, isStringValue, joinedKeysMatch } from '../src/contracts/predicate-primitives.ts';
 
 const OPERATION = 'historical-normalization-resume';
 
@@ -51,12 +51,7 @@ function exactKeys(
   expected: readonly string[],
   label: string,
 ): asserts value is Record<string, unknown> {
-  if (
-    !value ||
-    Array.isArray(value) ||
-    !isObjectValue(value) ||
-    Object.keys(value).sort().join('|') !== [...expected].sort().join('|')
-  )
+  if (!value || Array.isArray(value) || !isObjectValue(value) || !joinedKeysMatch(value, expected, '|'))
     fail(`${label} shape invalid`);
 }
 

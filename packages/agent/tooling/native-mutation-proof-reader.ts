@@ -36,7 +36,12 @@ import {
   type NativeMutationValidationContext,
   type NativeMutationBatchResult,
 } from './mutation-map.ts';
-import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import {
+  isBooleanValue,
+  isNumberValue,
+  isStringValue,
+  joinedKeysMatch,
+} from '../src/contracts/predicate-primitives.js';
 import { SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 type CandidateNativeMutationReport = {
@@ -117,8 +122,7 @@ function hasRequiredAndAllowedKeys(
   return required.every((key) => Object.hasOwn(value, key)) && Object.keys(value).every((key) => allowed.includes(key));
 }
 
-const exactKeys = (value: JsonObject, keys: readonly string[]) =>
-  Object.keys(value).sort().join('\0') === [...keys].sort().join('\0');
+const exactKeys = (value: JsonObject, keys: readonly string[]) => joinedKeysMatch(value, keys, '\0');
 
 const same = (left: unknown, right: unknown) => canonicalJson(left) === canonicalJson(right);
 

@@ -43,7 +43,13 @@ import {
   readReleaseBytes as read,
 } from './local-release-artifacts-boundary.js';
 import { isRecord } from '../contracts/forward-controller-values.js';
-import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import {
+  isBooleanValue,
+  isNumberValue,
+  isObjectValue,
+  isStringValue,
+  joinedKeysMatch,
+} from '../contracts/predicate-primitives.js';
 import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- verbatim move (B-E20bq): the file-wide record view of the repair JSON gates; the keys gate validates the record form and exact key set before typed field use.
@@ -53,7 +59,7 @@ export function keys(value: unknown, expected: readonly string[]): asserts value
   require(value &&
     isObjectValue(value) &&
     !Array.isArray(value) &&
-    Object.keys(value).sort().join() === expected.slice().sort().join(), 'repair contract fields differ');
+    joinedKeysMatch(value, expected, ','), 'repair contract fields differ');
 }
 
 export type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };

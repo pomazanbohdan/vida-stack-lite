@@ -25,7 +25,7 @@ import {
   reconcileAllowedOptions,
   reconcileCliContracts,
 } from './reconcile-cli-contracts.ts';
-import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { isNumberValue, isStringValue, joinedKeysMatch } from '../src/contracts/predicate-primitives.ts';
 import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 const releaseRoot = '.agent/work/agent-local-release';
@@ -93,7 +93,7 @@ type PreparationSuccessor = Readonly<{
 }>;
 
 function exactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
-  return isRecord(value) && Object.keys(value).sort().join(',') === [...keys].sort().join(',');
+  return isRecord(value) && joinedKeysMatch(value, keys, ',');
 }
 
 export function nextReleasePatch(value: unknown): string | null {

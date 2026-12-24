@@ -56,7 +56,13 @@ import { deriveWorkspaceId } from '../workspace-identity.js';
 import { loadRuntimeConfig, runtimeConfigDigest, type AgentRuntimeConfig } from './runtime-config.js';
 import { requireSafeRepositoryAccess, type SafeRepositoryAccess } from './safe-repository-access.js';
 import { withWorkspaceDatabaseClose } from './workspace-database-raw.js';
-import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import {
+  isBooleanValue,
+  isNumberValue,
+  isObjectValue,
+  isStringValue,
+  hasExactKeys,
+} from '../contracts/predicate-primitives.js';
 import { sha256Hex as retiredSourceDigest, SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 /** Legacy parseJsonUnknown: JSON.parse, then structuredJsonValue; parse failures propagate unchanged. */
@@ -177,17 +183,6 @@ const ACTIVE_SELECTOR_BASE_KEYS = [
 
 const ACTIVE_SELECTOR_PAYLOAD_KEYS = ['payload_manifest_sha256', 'state_policy', 'activation_decision_sha256'];
 
-/**
- * The legacy bin exactKeys comparison verbatim: the sorted own-key JSON
- * serialization of the value equals the sorted requested set, so no extra
- * keys are accepted. Kept inline as documented redundancy (B-E4b/B-E9
- * precedent) because src owns no byte-identical exported helper.
- */
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary entry: the value arrives unvalidated from caller data; the isRecord gate validates before the key read.
-function isExactSelectorKeys(value: unknown, keys: readonly string[]): boolean {
-  return isRecord(value) && JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort());
-}
-
 /** Legacy isActiveRuntimeSelectorRecord: conditional exact-key set, every selected key a string. */
 export function isActiveRuntimeSelectorRecord(value: unknown): value is ActiveRuntimeSelectorRecord {
   if (!isRecord(value)) return false;
@@ -197,7 +192,7 @@ export function isActiveRuntimeSelectorRecord(value: unknown): value is ActiveRu
       ? ACTIVE_SELECTOR_BASE_KEYS
       : [...ACTIVE_SELECTOR_BASE_KEYS, ...ACTIVE_SELECTOR_PAYLOAD_KEYS];
 
-  return isExactSelectorKeys(value, keys) && keys.every((key) => isStringValue(value[key]));
+  return hasExactKeys(value, keys) && keys.every((key) => isStringValue(value[key]));
 }
 
 /**
@@ -225,7 +220,7 @@ export function requireActiveRuntimeSelectorRecord(value: unknown, fail: RunFail
  * five-field mapped form; otherwise source_sha256 a string -> the four-field
  * same-byte form; otherwise the three-field base form. The guards own the
  * shape: exact own-key sets (the legacy sorted-JSON comparison, reused here
- * as isExactSelectorKeys), relative-path segments, lowercase hex digests and
+ * as hasExactKeys), relative-path segments, lowercase hex digests and
  * safe-integer non-negative sizes, with the same-byte equality
  * source_sha256 === sha256 enforced by the same-byte guard.
  *
@@ -294,7 +289,7 @@ function isDirectPreparedEntry(
 ): value is Extract<PreparedPayloadEntry, { source_path?: never; source_sha256?: never }> {
   return (
     isRecord(value) &&
-    isExactSelectorKeys(value, ['path', 'sha256', 'size']) &&
+    hasExactKeys(value, ['path', 'sha256', 'size']) &&
     hasPreparedPayloadCore(value.path, value.sha256, value.size)
   );
 }
@@ -305,7 +300,7 @@ function isSameBytePreparedEntry(
 ): value is Extract<PreparedPayloadEntry, { source_sha256: string; source_path?: never }> {
   return (
     isRecord(value) &&
-    isExactSelectorKeys(value, ['path', 'sha256', 'size', 'source_sha256']) &&
+    hasExactKeys(value, ['path', 'sha256', 'size', 'source_sha256']) &&
     hasPreparedPayloadCore(value.path, value.sha256, value.size) &&
     isPreparedDigest(value.source_sha256) &&
     value.source_sha256 === value.sha256
@@ -316,7 +311,7 @@ function isSameBytePreparedEntry(
 function isMappedPreparedEntry(value: unknown): value is Extract<PreparedPayloadEntry, { source_path: string }> {
   return (
     isRecord(value) &&
-    isExactSelectorKeys(value, ['path', 'sha256', 'size', 'source_path', 'source_sha256']) &&
+    hasExactKeys(value, ['path', 'sha256', 'size', 'source_path', 'source_sha256']) &&
     hasPreparedPayloadCore(value.path, value.sha256, value.size) &&
     isPreparedDigest(value.source_sha256) &&
     isPreparedRelativePath(value.source_path)
@@ -612,7 +607,7 @@ export function requireForwardUpdateAuthorization(value: unknown, fail: RunFail)
  * cutover decision evidence entry with isCutoverEvidence - the exact
  * own-key set ['actor', 'path', 'pointer', 'sha256', 'status'] (the
  * legacy bin exactKeys sorted-own-key JSON comparison, reused here as
- * the existing isExactSelectorKeys helper), then the five string typeof
+ * the existing hasExactKeys helper), then the five string typeof
  * checks in that order. The legacy requireForwardParentSelector gated
  * the forward parent selector with isActiveRuntimeSelectorRecord,
  * rejecting with the injected caller fail, code GAP-VIDA-RUN-SELECTOR-001
@@ -635,7 +630,7 @@ export type CutoverEvidence = { actor: string; path: string; pointer: string; sh
 export function isCutoverEvidence(value: unknown): value is CutoverEvidence {
   return (
     isRecord(value) &&
-    isExactSelectorKeys(value, ['actor', 'path', 'pointer', 'sha256', 'status']) &&
+    hasExactKeys(value, ['actor', 'path', 'pointer', 'sha256', 'status']) &&
     isStringValue(value.actor) &&
     isStringValue(value.path) &&
     isStringValue(value.pointer) &&
@@ -868,7 +863,7 @@ export function isRetiredSourceCaptureTerminal(value: unknown): value is Retired
  * dispatcher and the apply-request assertion wrapper) call the exported
  * predicates through the dynamic-import bindings and reference the exported
  * shapes through inline type imports. The exact-keys comparisons reuse the
- * internal isExactSelectorKeys copy of the legacy bin exactKeys behind the
+ * internal hasExactKeys copy of the legacy bin exactKeys behind the
  * isRecord gate exactly as the B-E14 isCutoverEvidence precedent does; the
  * identity and state-version predicates reuse the internal isString and
  * isStringArray verbatim copies as the internal guard chain (B-E4b/B-E9
@@ -879,7 +874,7 @@ export function isRetiredSourceCaptureTerminal(value: unknown): value is Retired
 function isWorkIdentity(value: unknown): value is WorkIdentity {
   return (
     isRecord(value) &&
-    isExactSelectorKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id']) &&
+    hasExactKeys(value, ['repository_id', 'project_ids', 'integrations_digest', 'work_id']) &&
     isStringValue(value.repository_id) &&
     isStringArray(value.project_ids) &&
     isStringValue(value.integrations_digest) &&
@@ -891,7 +886,7 @@ function isWorkIdentity(value: unknown): value is WorkIdentity {
 function isStateVersion(value: unknown): value is StateVersion {
   return (
     isRecord(value) &&
-    isExactSelectorKeys(value, ['revision', 'digest']) &&
+    hasExactKeys(value, ['revision', 'digest']) &&
     isNumberValue(value.revision) &&
     isStringValue(value.digest)
   );
@@ -901,7 +896,7 @@ function isStateVersion(value: unknown): value is StateVersion {
 export function isInterruptedSourceRetirementEvidence(value: unknown): value is InterruptedSourceRetirementEvidence {
   return (
     isRecord(value) &&
-    isExactSelectorKeys(value, [
+    hasExactKeys(value, [
       'schema',
       'source_thread_id',
       'source_thread_status',
@@ -932,7 +927,7 @@ export function isInterruptedSourceRetirementInspection(
 ): value is InterruptedSourceRetirementInspection {
   return (
     isRecord(value) &&
-    isExactSelectorKeys(value, ['identity', 'attempt']) &&
+    hasExactKeys(value, ['identity', 'attempt']) &&
     isWorkIdentity(value.identity) &&
     isNumberValue(value.attempt) &&
     Number.isSafeInteger(value.attempt) &&
@@ -974,7 +969,7 @@ export type InterruptedSourceRetirementInput = Record<string, unknown> & {
 export function isInterruptedSourceRetirementInput(value: unknown): value is InterruptedSourceRetirementInput {
   return (
     isRecord(value) &&
-    isExactSelectorKeys(value, [
+    hasExactKeys(value, [
       'identity',
       'attempt',
       'actionId',
@@ -1279,7 +1274,7 @@ function isRetiredSourcePacketBinding(value: unknown): value is RetiredSourceIss
  * through the B-E20d isRetiredSourceItem boundary predicate with 'Retired-
  * source thread item is invalid', and the thread/turn binding with 'Retired-
  * source original thread or interrupted turn differs'. The exact own-key
- * sets reuse isExactSelectorKeys (byte-identical to the legacy bin exactKeys)
+ * sets reuse hasExactKeys (byte-identical to the legacy bin exactKeys)
  * and the array gates are the inline Array.isArray checks of the legacy
  * isUnknownArray helper; the binding result reuses the B-E20d
  * RetiredSourceTurnBinding shape. The assembly readRetiredSourceNativeTurn
@@ -1315,8 +1310,8 @@ export type RetiredSourceExpected = {
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- byte-exact legacy bin/run.ts parameter type: the caller gates the artifact record before the guard reads its fields.
 function isRetiredSourceReadArtifact(artifact: Record<string, unknown>): boolean {
   return (
-    (isExactSelectorKeys(artifact, ['schema', 'data']) && artifact.schema === 'RetiredSourceTurnRead/v1') ||
-    (isExactSelectorKeys(artifact, ['schema', 'host', 'tool', 'max_output_chars_per_item', 'data']) &&
+    (hasExactKeys(artifact, ['schema', 'data']) && artifact.schema === 'RetiredSourceTurnRead/v1') ||
+    (hasExactKeys(artifact, ['schema', 'host', 'tool', 'max_output_chars_per_item', 'data']) &&
       artifact.schema === 'CoreNativeIssuedTurnRead/v1' &&
       isStringValue(artifact.host) &&
       artifact.tool === 'mcp__codex_app__read_thread')

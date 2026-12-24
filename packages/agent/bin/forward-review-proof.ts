@@ -1,7 +1,7 @@
 import { isRecord } from './run-request-fields.ts';
 import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { isStringValue, joinedKeysMatch } from '../src/contracts/predicate-primitives.ts';
 import { sha256Hex as sha, SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 interface ReviewItem {
@@ -29,7 +29,7 @@ function json(value: unknown): Buffer {
 }
 
 function keys(value: unknown, expected: readonly string[]): value is Record<string, unknown> {
-  return isRecord(value) && Object.keys(value).sort().join(',') === [...expected].sort().join(',');
+  return isRecord(value) && joinedKeysMatch(value, expected, ',');
 }
 
 function read(root: string, relative: unknown, operationId: string, receiptRoot: string): ReviewFile {

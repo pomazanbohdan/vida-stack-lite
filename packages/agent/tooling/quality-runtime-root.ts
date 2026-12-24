@@ -4,7 +4,7 @@ import path from 'node:path';
 import { requireCampaignStorage } from './contour-campaign.ts';
 import { withOwnedHandle } from './owned-cleanup-completion.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
-import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { isNumberValue, isStringValue, joinedKeysMatch } from '../src/contracts/predicate-primitives.js';
 import { sha256Hex as digest, SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 export type QualityRuntimeRoot = {
@@ -50,7 +50,7 @@ function assert(ok: boolean, message: string): asserts ok {
 }
 
 function exactKeys(value: Record<string, unknown>, keys: string[]): boolean {
-  return Object.keys(value).sort().join(',') === [...keys].sort().join(',');
+  return joinedKeysMatch(value, keys, ',');
 }
 
 function identity(value: {

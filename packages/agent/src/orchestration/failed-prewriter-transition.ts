@@ -36,7 +36,7 @@ import {
   validateConfiguredFrontierReceiptStructure,
   type ConfiguredFrontierReceipt,
 } from './delivered-work-continuation-repair.js';
-import { isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { isObjectValue, isStringValue, joinedKeysMatch } from '../contracts/predicate-primitives.js';
 import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 export interface FailedPrewriterTransitionRequest {
@@ -227,9 +227,7 @@ function requireTransition(condition: unknown, message: string): asserts conditi
 }
 
 const exactKeys = (value: unknown, expected: string) =>
-  value !== null &&
-  isObjectValue(value) &&
-  Object.keys(value).sort().join(',') === expected.split(',').sort().join(',');
+  value !== null && isObjectValue(value) && joinedKeysMatch(value, expected.split(','), ',');
 
 const stateVersion = (value: StateVersion) =>
   value && Number.isSafeInteger(value.revision) && value.revision > 0 && SHA256_HEX.test(value.digest);

@@ -83,6 +83,20 @@ export function hasExactKeys(value: unknown, keys: readonly string[]): value is 
 }
 
 /**
+ * Weaker than `hasExactKeys`: it compares the joined sorted names, so one key that contains
+ * the separator passes for two. Kept apart so that existing admission does not change.
+ * Callers keep their own record check.
+ */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- shared comparison for guards that admit unknown intake values; the body checks the record form.
+export function joinedKeysMatch(value: unknown, keys: readonly string[], separator: string): boolean {
+  return (
+    value !== null &&
+    isObjectValue(value) &&
+    Object.keys(value).sort().join(separator) === [...keys].sort().join(separator)
+  );
+}
+
+/**
  * Single owner of the `.codex/skills/<id>/SKILL.md` reference rule: the exact
  * case and `/` separators, and no `..` anywhere (the id class alone accepts it).
  * Stored rebind contexts are read under the same rule: a retained skill path
