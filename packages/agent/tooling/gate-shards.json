@@ -357,6 +357,7 @@
     ]
   },
   "exclusive": [
+    "tests/coverage-cli-child.test.ts",
     "tests/final-assurance-public.test.ts",
     "tests/init-entrypoint-v8.test.ts",
     "tests/bun/host-state.test.ts"
