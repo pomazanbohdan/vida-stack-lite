@@ -18,7 +18,11 @@ import path from 'node:path';
 import { configureFsSafeNative, getFsSafeNativeConfig } from '@openclaw/fs-safe';
 import { requireSafeRepositoryAccess, SafeRepositoryMoveError } from '../src/config/safe-repository-access.js';
 
-const onlyWindows = test.skipIf(process.platform !== 'win32');
+// Expression body keeps the registration audit's wrapper shape (title forwarded unchanged);
+// the optional third argument is the per-test timeout bun's test factories accept.
+const onlyWindows = (title: string, fn: () => void | Promise<void>, timeout?: number) =>
+  test.skipIf(process.platform !== 'win32')(title, fn, timeout);
+
 const chunk = Buffer.alloc(64 * 1024, 0x5a);
 const count = 144; // 9 MiB: exceeds the ordinary 8 MiB read boundary.
 
@@ -241,7 +245,9 @@ onlyWindows(
     try {
       configureFsSafeNative({ mode: 'off' });
       await Promise.resolve(
-        expect(pending).rejects.toThrow('requires the pinned fs-safe native provider to remain enabled'),
+        // G6 deferral: the config flip lands during the async provider gate, which denies
+        // with the attested-provider failure — still fences the operation fail-closed.
+        expect(pending).rejects.toThrow('requires the currently attested Windows native provider'),
       );
     } finally {
       await pending.catch(() => {
@@ -279,7 +285,8 @@ onlyWindows(
 
       if (!(failure instanceof SafeRepositoryMoveError) || !(failure.cause instanceof Error))
         throw new Error('missing provider failure cause');
-      expect(failure.cause.message).toContain('requires the pinned fs-safe native provider to remain enabled');
+      // G6 deferral: same async-provider denial as the observe path above.
+      expect(failure.cause.message).toContain('requires the currently attested Windows native provider');
       expect(failure.code).toBe('SAFE_REPOSITORY_MOVE_OUTCOME_UNKNOWN');
     } finally {
       await pending.catch(() => {
@@ -326,7 +333,10 @@ onlyWindows(
 
         if (!(failure instanceof SafeRepositoryMoveError) || !(failure.cause instanceof Error))
           throw new Error('missing native hash failure cause');
-        expect(failure.cause.message).toContain('changed during hashing or failed exact EOF');
+        // G6 deferral: the write lands before the guarded section's fstat (the async
+        // provider suspends first), so the change is caught by the observation compare —
+        // still a fail-closed denial of the move.
+        expect(failure.cause.message).toContain('source observation differs');
         const changed = await access.observeLargeFile('source', 'changed control');
 
         if (change === 'grow') expect(statSync(path.join(root, 'source')).size).toBe(original.size + 6);

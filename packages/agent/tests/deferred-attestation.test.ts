@@ -144,3 +144,58 @@ test('concurrent revalidations share exactly one drift computation', async () =>
   expect(computations).toBe(2);
   expect(attestation.state()).toBe('attested');
 });
+
+test('markAttested is the synchronous publish path: unknown becomes attested without any computation', async () => {
+  let computations = 0;
+
+  const attestation = createDeferredAttestation(async () => {
+    computations += 1;
+
+    return true;
+  });
+
+  expect(attestation.state()).toBe('unknown');
+  expect(attestation.observe()).toBe(false);
+
+  attestation.markAttested();
+
+  expect(attestation.state()).toBe('attested');
+  expect(attestation.observe()).toBe(true);
+  expect(await attestation.ensure()).toBe(true);
+  expect(computations).toBe(0);
+});
+
+test('a published attestation keeps drift revalidation exact', async () => {
+  let qualified = true;
+  let computations = 0;
+
+  const attestation = createDeferredAttestation(async () => {
+    computations += 1;
+
+    return qualified;
+  });
+
+  attestation.markAttested();
+  expect(attestation.state()).toBe('attested');
+
+  qualified = false;
+
+  expect(await attestation.revalidate()).toBe(false);
+  expect(attestation.state()).toBe('denied');
+  expect(attestation.observe()).toBe(false);
+  expect(await attestation.ensure()).toBe(false);
+  expect(computations).toBe(1);
+});
+
+test('the async compute settles through the same publish path as markAttested', async () => {
+  const attestation = createDeferredAttestation(async () => true);
+
+  expect(await attestation.ensure()).toBe(true);
+  expect(attestation.state()).toBe('attested');
+
+  // A second publish is idempotent: the settle path and markAttested agree.
+  attestation.markAttested();
+
+  expect(attestation.state()).toBe('attested');
+  expect(attestation.observe()).toBe(true);
+});

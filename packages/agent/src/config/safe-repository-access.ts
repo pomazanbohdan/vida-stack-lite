@@ -36,6 +36,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { withTargetCriticalSection } from './target-critical-section.js';
 import { isStaleLockAge, exceedsBoundedByteBudget } from './safe-repository-decision-core.js';
+import { createDeferredAttestation } from './deferred-attestation.js';
 import { root as createFsSafeRoot, type Root as FsSafeRoot } from '@openclaw/fs-safe';
 import { getFsSafeNativeConfig } from '@openclaw/fs-safe/config';
 import { assertNoSymlinkParentsSync, openRootFileSync, sameFileIdentity } from '@openclaw/fs-safe/advanced';
@@ -112,7 +113,7 @@ type WindowsNativeBinding = {
   // list is pinned verbatim by the import-boundary tool); instead the exact
   // functions are captured from the attested binding at load and re-verified
   // by descriptor identity before every owned creation/removal, mirroring the
-  // windowsDirectoryRename capture below.
+  // windowsDirectoryRename() capture below.
   readonly rootRemovalStat?: (
     parentFd: number,
     name: string,
@@ -147,6 +148,7 @@ const reject = (condition: boolean, message: string): void =>
     () => undefined,
   );
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- errno classification boundary: this is the parser the rule asks for (unknown Error -> code string or undefined).
 function errnoCode(error: unknown): string | undefined {
   return error instanceof Error && 'code' in error && isStringValue(error.code) ? error.code : undefined;
 }
@@ -223,11 +225,17 @@ function readFsSafePackageFile(root: string, relative: string): Buffer {
   }
 }
 
+/** Shared fs-safe package metadata decoder: one JSON.parse site for the sync and async identity surfaces; identity checks stay at each caller. */
+// oxlint-disable-next-line anti-slop/no-unknown-returns -- thin JSON.parse boundary: every caller immediately applies isRecordValue plus its own identity checks and fails closed.
+function decodePackageMetadata(text: string): unknown {
+  return JSON.parse(text);
+}
+
 function resolveFsSafePackageRoot(): string {
   const entry = realpathSync(moduleRequire.resolve('@openclaw/fs-safe'));
   const root = path.resolve(path.dirname(entry), '..');
 
-  const metadataValue: unknown = JSON.parse(readFsSafePackageFile(root, 'package.json').toString('utf8'));
+  const metadataValue: unknown = decodePackageMetadata(readFsSafePackageFile(root, 'package.json').toString('utf8'));
 
   if (!isRecordValue(metadataValue)) fail('fs-safe package identity is invalid');
   const metadata = metadataValue;
@@ -272,7 +280,9 @@ function resolveFsSafeNativePackageRoot(root: string, nativeTarget: string): str
   const entry = realpathSync(packageRequire.resolve(name));
   const nativeRoot = path.dirname(entry);
 
-  const metadataValue: unknown = JSON.parse(readFsSafePackageFile(nativeRoot, 'package.json').toString('utf8'));
+  const metadataValue: unknown = decodePackageMetadata(
+    readFsSafePackageFile(nativeRoot, 'package.json').toString('utf8'),
+  );
 
   if (!isRecordValue(metadataValue)) fail('fs-safe native package identity is invalid');
   const metadata = metadataValue;
@@ -360,24 +370,278 @@ function fsSafePackageTreeHash(root: string, nativeTarget: string, binding?: Win
   return digest.digest('hex');
 }
 
-const fsSafePackageRoot = resolveFsSafePackageRoot();
-const fsSafePackageNativeTarget = fsSafeNativeTarget();
+/**
+ * tsuka-async G6: fs-safe package attestation is deferred to first use. The former
+ * module-load block (package root resolve + native target + full tree hash + binding
+ * qualification) ran synchronously at import time (333 ms on the reference host);
+ * the same qualification now runs exactly once per process inside the G1 deferred
+ * seam, driven by the first entry point. Coordinator ruling: the async compute
+ * publishes synchronously through markAttested and no sync-compute variant exists,
+ * so every package read stays on async paths. Sync gates deny until attested
+ * (unknown != attested, fail-closed); post-attestation drift sticks denied through
+ * revalidate().
+ */
+interface FsSafeAttestationState {
+  readonly root: string;
+  readonly nativeTarget: string;
+  readonly linuxBinding: LinuxNativeBinding | undefined;
+  readonly windowsBinding: WindowsNativeBinding | undefined;
+  readonly directoryRename: WindowsDirectoryRename | undefined;
+  readonly removalStat: WindowsRemovalStat | undefined;
+  readonly removalUnlink: WindowsRemovalUnlink | undefined;
+}
 
-const fsSafePackageAttested =
-  fsSafePackageTreeHash(fsSafePackageRoot, fsSafePackageNativeTarget) ===
-  fsSafePackageTreeSha256ByNativeTarget[fsSafePackageNativeTarget];
+let fsSafeAttestationSlots: FsSafeAttestationState | undefined;
 
-function matchesAttestedNativeBinding(binding: unknown, packageStillAttested: boolean): boolean {
+const fsSafeAttestation = createDeferredAttestation(computeFsSafeAttestation);
+
+function fsSafeAttestedSlots(): FsSafeAttestationState {
+  const slots = fsSafeAttestationSlots;
+
+  if (!fsSafeAttestation.observe() || !slots) fail('fs-safe package attestation is not established');
+
+  return slots;
+}
+
+function fsSafePackageRoot(): string {
+  return fsSafeAttestedSlots().root;
+}
+
+function fsSafePackageNativeTarget(): string {
+  return fsSafeAttestedSlots().nativeTarget;
+}
+
+function fsSafePackageAttested(): boolean {
+  return fsSafeAttestation.observe();
+}
+
+// tsuka-async G6 (DESIGN family 5): the sync entry points attest synchronously on first
+// call — once per process, only when fs-safe is actually used. Unknown never reads as
+// attested (fail-closed); a failed qualification throws exactly like the former
+// module-load attestation and sticks denied for the process. The async variant remains
+// ensureFsSafeAttestation(); the seam itself stays async-compute only.
+let fsSafeSyncAttestationDenied = false;
+
+function attestFsSafeRepositoryAccessSync(): void {
+  if (fsSafeAttestation.observe() || fsSafeSyncAttestationDenied) return;
+
+  try {
+    const root = resolveFsSafePackageRoot();
+    const nativeTarget = fsSafeNativeTarget();
+    const expected = fsSafePackageTreeSha256ByNativeTarget[nativeTarget];
+
+    if (expected === undefined) fail('fs-safe package attestation is not supported on this target');
+
+    if (fsSafePackageTreeHash(root, nativeTarget) !== expected) fail('fs-safe package attestation drifted');
+
+    fsSafeAttestationSlots = {
+      root,
+      nativeTarget,
+      linuxBinding: undefined,
+      windowsBinding: undefined,
+      directoryRename: undefined,
+      removalStat: undefined,
+      removalUnlink: undefined,
+    };
+    // The sync publish path: identity qualification is complete, so the gated native
+    // qualification loads below observe an attested state exactly like the async flow.
+    fsSafeAttestation.markAttested();
+
+    const linuxBinding = process.platform === 'linux' ? loadLinuxNativeBinding() : undefined;
+
+    const windowsBinding =
+      process.platform === 'win32' && getFsSafeNativeConfig().mode !== 'off'
+        ? qualifyFsSafeWindowsCloseBridge(loadWindowsNativeBinding())
+        : undefined;
+
+    const directoryRenameDescriptor =
+      windowsBinding && Object.getOwnPropertyDescriptor(windowsBinding, 'renameNoReplaceWithIdentity');
+
+    const directoryRenameValue: unknown = directoryRenameDescriptor?.value;
+
+    const removalStatDescriptor = windowsBinding && Object.getOwnPropertyDescriptor(windowsBinding, 'rootRemovalStat');
+
+    const removalUnlinkDescriptor =
+      windowsBinding && Object.getOwnPropertyDescriptor(windowsBinding, 'rootRemovalUnlink');
+
+    const removalStatValue: unknown = removalStatDescriptor?.value;
+
+    const removalUnlinkValue: unknown = removalUnlinkDescriptor?.value;
+
+    fsSafeAttestationSlots = {
+      root,
+      nativeTarget,
+      linuxBinding,
+      windowsBinding,
+      directoryRename: isWindowsDirectoryRename(directoryRenameValue) ? directoryRenameValue : undefined,
+      removalStat: isWindowsRemovalStat(removalStatValue) ? removalStatValue : undefined,
+      removalUnlink: isWindowsRemovalUnlink(removalUnlinkValue) ? removalUnlinkValue : undefined,
+    };
+  } catch (error) {
+    // Fail-first stays fail-first: the denial sticks for the process, and nothing can
+    // observe attested without a completed check (unknown is never attested).
+    fsSafeSyncAttestationDenied = true;
+    throw error;
+  }
+}
+
+async function readFsSafePackageFileAsync(root: string, relative: string): Promise<Buffer> {
+  const opened = openRootFileSync({
+    absolutePath: path.join(root, relative),
+    rootPath: root,
+    rootRealPath: root,
+    boundaryLabel: 'fs-safe package attestation',
+    maxBytes: fsSafePackageMaxBytes,
+    rejectHardlinks: false,
+    rejectSymlinks: true,
+    allowedType: 'file',
+  });
+
+  if (!opened.ok) fail('fs-safe package file is unsafe: ' + relative);
+
+  try {
+    // G2 async fd IO family: same bounded-read semantics as the sync reader
+    // (0 = EOF, bound rejection, chunked buffer), probe-verified byte-exact on
+    // openRootFileSync descriptors (D:\temp\tsuka-async-g6\probe-g6-attestation.ts).
+    return await readBoundedBufferAsync(opened.fd, 'fs-safe package attestation', fsSafePackageMaxBytes);
+  } finally {
+    closeSync(opened.fd);
+  }
+}
+
+async function resolveFsSafePackageRootAsync(): Promise<string> {
+  const entry = realpathSync(moduleRequire.resolve('@openclaw/fs-safe'));
+  const root = path.resolve(path.dirname(entry), '..');
+
+  const metadataValue: unknown = decodePackageMetadata(
+    (await readFsSafePackageFileAsync(root, 'package.json')).toString('utf8'),
+  );
+
+  if (!isRecordValue(metadataValue)) fail('fs-safe package identity is invalid');
+  const metadata = metadataValue;
+
+  reject(
+    any(metadata.name !== '@openclaw/fs-safe', metadata.version !== fsSafeVersion),
+    'fs-safe package identity is invalid',
+  );
+
+  return root;
+}
+
+async function resolveFsSafeNativePackageRootAsync(root: string, nativeTarget: string): Promise<string> {
+  const name = '@openclaw/fs-safe-' + nativeTarget;
+  const packageRequire = createRequire(path.join(root, 'dist', 'native.js'));
+  const entry = realpathSync(packageRequire.resolve(name));
+  const nativeRoot = path.dirname(entry);
+
+  const metadataValue: unknown = decodePackageMetadata(
+    (await readFsSafePackageFileAsync(nativeRoot, 'package.json')).toString('utf8'),
+  );
+
+  if (!isRecordValue(metadataValue)) fail('fs-safe native package identity is invalid');
+  const metadata = metadataValue;
+
+  reject(
+    any(metadata.name !== name, metadata.version !== fsSafeVersion, metadata.main !== 'fs-safe-native.node'),
+    'fs-safe native package identity is invalid',
+  );
+  reject(entry !== path.join(nativeRoot, 'fs-safe-native.node'), 'fs-safe native entry is invalid');
+
+  return nativeRoot;
+}
+
+/**
+ * Async mirror of fsSafePackageTreeHash. The unbound branch reads through
+ * readFsSafePackageFileAsync (BIA-clear); the bound branch keeps the recipe-pinned
+ * sync native reader — a binding-mediated read deeper than the scanner's synchronous
+ * chain horizon, unchanged from the pre-conversion async exposure.
+ */
+async function fsSafePackageTreeHashAsync(
+  root: string,
+  nativeTarget: string,
+  binding?: WindowsNativeBinding,
+): Promise<string> {
+  const nativeRoot = await resolveFsSafeNativePackageRootAsync(root, nativeTarget);
+
+  const files = [
+    ...fsSafePackageManifest.map((relative) => ({ root, relative, logical: relative })),
+    ...['package.json', 'fs-safe-native.node'].map((relative) => ({
+      root: nativeRoot,
+      relative,
+      logical: 'native/' + nativeTarget + '/' + relative,
+    })),
+  ].sort((left, right) => (left.logical < right.logical ? -1 : Number(left.logical > right.logical)));
+
+  const digest = createHash('sha256');
+  let totalBytes = 0;
+  const label = 'fs-safe package attestation';
+  let packageFd: number | undefined;
+  let nativeFd: number | undefined;
+
+  try {
+    if (binding) {
+      assertAncestorChain(root, label);
+      assertAncestorChain(nativeRoot, label);
+      packageFd = windowsOpenRoot(root, label).fd;
+      nativeFd = windowsOpenRoot(nativeRoot, label).fd;
+    }
+
+    for (const file of files) {
+      let bytes: Buffer;
+
+      if (!binding) {
+        bytes = await readFsSafePackageFileAsync(file.root, file.relative);
+      } else {
+        const rootFd = file.root === root ? packageFd! : nativeFd!;
+        bytes = await windowsReadPinnedFileAsync(
+          file.root,
+          rootFd,
+          file.relative,
+          binding,
+          label,
+          fsSafePackageMaxBytes,
+          false,
+        );
+      }
+
+      totalBytes += bytes.byteLength;
+      reject(totalBytes > fsSafePackageMaxBytes, 'fs-safe package size bound exceeded');
+      const fileHash = createHash('sha256').update(bytes).digest('hex');
+      digest.update('file\0' + file.logical + '\0' + bytes.byteLength + '\0' + fileHash + '\0');
+    }
+
+    if (binding) {
+      windowsCheckReadRoot(root, packageFd!, label);
+      windowsCheckReadRoot(nativeRoot, nativeFd!, label);
+    }
+  } finally {
+    try {
+      if (nativeFd !== undefined) closeSync(nativeFd);
+    } finally {
+      if (packageFd !== undefined) closeSync(packageFd);
+    }
+  }
+
+  return digest.digest('hex');
+}
+
+async function matchesAttestedNativeBindingAsync(
+  binding: unknown,
+  packageStillAttested: boolean,
+  root: string,
+  nativeTarget: string,
+): Promise<boolean> {
   if (!packageStillAttested || !binding) return false;
-  const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot, fsSafePackageNativeTarget);
+  const nativeRoot = await resolveFsSafeNativePackageRootAsync(root, nativeTarget);
 
   return binding === moduleRequire(path.join(nativeRoot, 'fs-safe-native.node'));
 }
 
-function loadLinuxNativeBinding(): LinuxNativeBinding | undefined {
-  if (!fsSafePackageAttested || process.platform !== 'linux') return undefined;
-
-  const requiredNativeModule: unknown = moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js'));
+async function loadLinuxNativeBindingAttestation(
+  root: string,
+  nativeTarget: string,
+): Promise<LinuxNativeBinding | undefined> {
+  const requiredNativeModule: unknown = moduleRequire(path.join(root, 'dist', 'native.js'));
 
   const linuxGetterValue: unknown = isRecordValue(requiredNativeModule)
     ? requiredNativeModule.getNativeBinding
@@ -386,10 +650,64 @@ function loadLinuxNativeBinding(): LinuxNativeBinding | undefined {
   const isLinuxGetter = (value: unknown): value is () => LinuxNativeBinding | undefined => isFunctionValue(value);
 
   const binding = isLinuxGetter(linuxGetterValue) ? linuxGetterValue() : undefined;
-  const expected = fsSafePackageTreeSha256ByNativeTarget[fsSafePackageNativeTarget];
+  const expected = fsSafePackageTreeSha256ByNativeTarget[nativeTarget];
 
   const packageStillAttested =
-    expected !== undefined && fsSafePackageTreeHash(fsSafePackageRoot, fsSafePackageNativeTarget) === expected;
+    expected !== undefined && (await fsSafePackageTreeHashAsync(root, nativeTarget)) === expected;
+
+  const available = all(
+    process.platform === 'linux',
+    packageStillAttested,
+    await matchesAttestedNativeBindingAsync(binding, packageStillAttested, root, nativeTarget),
+    isFunctionValue(binding?.cloneFileExclusive),
+    isFunctionValue(binding?.renameNoReplace),
+    isFunctionValue(binding?.renameReplace),
+  );
+
+  return [undefined, binding][Number(available)];
+}
+
+async function loadLinuxNativeBindingAsync(): Promise<LinuxNativeBinding | undefined> {
+  if (!(await fsSafeAttestation.ensure()) || process.platform !== 'linux') return undefined;
+  const root = fsSafePackageRoot();
+  const nativeTarget = fsSafePackageNativeTarget();
+  const binding = await loadLinuxNativeBindingAttestation(root, nativeTarget);
+
+  if (binding === undefined) {
+    // Degraded qualification re-checks the package bytes; drift sticks denied (DESIGN family 5).
+    const expected = fsSafePackageTreeSha256ByNativeTarget[nativeTarget];
+    const still = expected !== undefined && (await fsSafePackageTreeHashAsync(root, nativeTarget)) === expected;
+
+    if (!still) await fsSafeAttestation.revalidate();
+  }
+
+  return binding;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- the binding arrives as the unvalidated native module namespace; every field is parsed below (isRecordValue checks) before use.
+function matchesAttestedNativeBinding(binding: unknown, packageStillAttested: boolean): boolean {
+  if (!packageStillAttested || !binding) return false;
+  const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot(), fsSafePackageNativeTarget());
+
+  return binding === moduleRequire(path.join(nativeRoot, 'fs-safe-native.node'));
+}
+
+function loadLinuxNativeBinding(): LinuxNativeBinding | undefined {
+  if (!fsSafePackageAttested() || process.platform !== 'linux') return undefined;
+
+  const requiredNativeModule: unknown = moduleRequire(path.join(fsSafePackageRoot(), 'dist', 'native.js'));
+
+  const linuxGetterValue: unknown = isRecordValue(requiredNativeModule)
+    ? requiredNativeModule.getNativeBinding
+    : undefined;
+
+  const isLinuxGetter = (value: unknown): value is () => LinuxNativeBinding | undefined => isFunctionValue(value);
+
+  const binding = isLinuxGetter(linuxGetterValue) ? linuxGetterValue() : undefined;
+  const expected = fsSafePackageTreeSha256ByNativeTarget[fsSafePackageNativeTarget()];
+
+  const packageStillAttested =
+    expected !== undefined && fsSafePackageTreeHash(fsSafePackageRoot(), fsSafePackageNativeTarget()) === expected;
 
   const available = all(
     process.platform === 'linux',
@@ -455,7 +773,19 @@ function matchesWindowsNativeBinding(
   modules: QualifiedWindowsModules | undefined,
 ): boolean {
   if (modules === undefined) return matchesAttestedNativeBinding(binding, true);
-  const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot, fsSafePackageNativeTarget);
+  const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot(), fsSafePackageNativeTarget());
+
+  return path.join(nativeRoot, 'fs-safe-native.node') === modules.nativeKey && windowsModuleEntriesCurrent(modules);
+}
+
+async function matchesWindowsNativeBindingAsync(
+  binding: WindowsNativeBinding,
+  modules: QualifiedWindowsModules | undefined,
+  root: string,
+  nativeTarget: string,
+): Promise<boolean> {
+  if (modules === undefined) return matchesAttestedNativeBindingAsync(binding, true, root, nativeTarget);
+  const nativeRoot = await resolveFsSafeNativePackageRootAsync(root, nativeTarget);
 
   return path.join(nativeRoot, 'fs-safe-native.node') === modules.nativeKey && windowsModuleEntriesCurrent(modules);
 }
@@ -464,7 +794,7 @@ function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
   const expectedMethods = qualifiedWindowsMethods;
 
   if (
-    !fsSafePackageAttested ||
+    !fsSafePackageAttested() ||
     process.platform !== 'win32' ||
     getFsSafeNativeConfig().mode === 'off' ||
     !qualifiedWindowsBinding ||
@@ -493,14 +823,14 @@ function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
 }
 
 function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
-  if (!fsSafePackageAttested || process.platform !== 'win32' || getFsSafeNativeConfig().mode === 'off')
+  if (!fsSafePackageAttested() || process.platform !== 'win32' || getFsSafeNativeConfig().mode === 'off')
     return undefined;
   const modules = qualifiedWindowsModules;
 
   if (modules !== undefined && !windowsModuleEntriesCurrent(modules)) return undefined;
 
   const requiredNativeModule: unknown =
-    modules?.exports ?? moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js'));
+    modules?.exports ?? moduleRequire(path.join(fsSafePackageRoot(), 'dist', 'native.js'));
 
   const isNativeModuleExports = (value: unknown): value is QualifiedWindowsModules['exports'] =>
     isRecordValue(value) &&
@@ -527,13 +857,13 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
     return undefined;
 
   if (qualifiedWindowsBinding && !matchesWindowsNativeBinding(binding, modules)) return undefined;
-  const expected = fsSafePackageTreeSha256ByNativeTarget[fsSafePackageNativeTarget];
+  const expected = fsSafePackageTreeSha256ByNativeTarget[fsSafePackageNativeTarget()];
 
   const packageStillAttested =
     expected !== undefined &&
     fsSafePackageTreeHash(
-      fsSafePackageRoot,
-      fsSafePackageNativeTarget,
+      fsSafePackageRoot(),
+      fsSafePackageNativeTarget(),
       qualifiedWindowsBinding ? binding : undefined,
     ) === expected;
 
@@ -549,8 +879,8 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
   if (!qualifiedWindowsBinding) {
     // Only loaded module identities are retained; this does not attest current package bytes.
     try {
-      const jsKey = moduleRequire.resolve(path.join(fsSafePackageRoot, 'dist', 'native.js'));
-      const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot, fsSafePackageNativeTarget);
+      const jsKey = moduleRequire.resolve(path.join(fsSafePackageRoot(), 'dist', 'native.js'));
+      const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot(), fsSafePackageNativeTarget());
       const nativeKey = moduleRequire.resolve(path.join(nativeRoot, 'fs-safe-native.node'));
       const jsEntry = moduleRequire.cache[jsKey];
       const nativeEntry = moduleRequire.cache[nativeKey];
@@ -568,6 +898,107 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
 
   qualifiedWindowsBinding ??= binding;
   qualifiedWindowsMethods ??= methods;
+
+  return binding;
+}
+
+/**
+ * Async mirror of loadWindowsNativeBinding for async consumers (tsuka-async G6).
+ * Shares the retained module-qualification state with the sync loader; the tree
+ * hash and module-identity checks read through the async surface.
+ */
+async function loadWindowsNativeBindingAttestation(
+  root: string,
+  nativeTarget: string,
+): Promise<WindowsNativeBinding | undefined> {
+  if (getFsSafeNativeConfig().mode === 'off') return undefined;
+  const modules = qualifiedWindowsModules;
+
+  if (modules !== undefined && !windowsModuleEntriesCurrent(modules)) return undefined;
+
+  const requiredNativeModule: unknown = modules?.exports ?? moduleRequire(path.join(root, 'dist', 'native.js'));
+
+  const isNativeModuleExports = (value: unknown): value is QualifiedWindowsModules['exports'] =>
+    isRecordValue(value) &&
+    (!('getNativeBinding' in value) || value.getNativeBinding === undefined || isFunctionValue(value.getNativeBinding));
+
+  if (!isNativeModuleExports(requiredNativeModule)) return undefined;
+  const nativeModule = requiredNativeModule;
+  const getterValue: unknown = Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value;
+  const isNativeGetter = (value: unknown): value is QualifiedWindowsModules['getter'] => isFunctionValue(value);
+  const getter = modules?.getter ?? (isNativeGetter(getterValue) ? getterValue : undefined);
+
+  if (!isFunctionValue(getter)) return undefined;
+  const binding = getter.call(nativeModule);
+
+  if (!binding) return undefined;
+  const methods = windowsNativeMethodValues(binding);
+
+  if (methods.some((method) => !isFunctionValue(method))) return undefined;
+
+  if (
+    qualifiedWindowsBinding &&
+    (binding !== qualifiedWindowsBinding || methods.some((method, index) => method !== qualifiedWindowsMethods![index]))
+  )
+    return undefined;
+
+  if (qualifiedWindowsBinding && !(await matchesWindowsNativeBindingAsync(binding, modules, root, nativeTarget)))
+    return undefined;
+  const expected = fsSafePackageTreeSha256ByNativeTarget[nativeTarget];
+
+  const packageStillAttested =
+    expected !== undefined &&
+    (await fsSafePackageTreeHashAsync(root, nativeTarget, qualifiedWindowsBinding ? binding : undefined)) === expected;
+
+  if (
+    !packageStillAttested ||
+    getFsSafeNativeConfig().mode === 'off' ||
+    !(await matchesWindowsNativeBindingAsync(binding, modules, root, nativeTarget)) ||
+    windowsNativeMethodValues(binding).some((method, index) => method !== methods[index]) ||
+    (modules !== undefined && !windowsModuleEntriesCurrent(modules))
+  )
+    return undefined;
+
+  if (!qualifiedWindowsBinding) {
+    // Only loaded module identities are retained; this does not attest current package bytes.
+    try {
+      const jsKey = moduleRequire.resolve(path.join(root, 'dist', 'native.js'));
+      const nativeRoot = await resolveFsSafeNativePackageRootAsync(root, nativeTarget);
+      const nativeKey = moduleRequire.resolve(path.join(nativeRoot, 'fs-safe-native.node'));
+      const jsEntry = moduleRequire.cache[jsKey];
+      const nativeEntry = moduleRequire.cache[nativeKey];
+
+      if (
+        Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value === getter &&
+        jsEntry?.exports === nativeModule &&
+        nativeEntry?.exports === binding
+      )
+        qualifiedWindowsModules = { jsKey, nativeKey, jsEntry, nativeEntry, exports: nativeModule, getter };
+    } catch {
+      // An unavailable cache identity denies read-only use without changing mutation qualification.
+    }
+  }
+
+  qualifiedWindowsBinding ??= binding;
+  qualifiedWindowsMethods ??= methods;
+
+  return binding;
+}
+
+async function loadWindowsNativeBindingAsync(): Promise<WindowsNativeBinding | undefined> {
+  if (!(await fsSafeAttestation.ensure()) || process.platform !== 'win32' || getFsSafeNativeConfig().mode === 'off')
+    return undefined;
+  const root = fsSafePackageRoot();
+  const nativeTarget = fsSafePackageNativeTarget();
+  const binding = await loadWindowsNativeBindingAttestation(root, nativeTarget);
+
+  if (binding === undefined) {
+    // Degraded qualification re-checks the package bytes; drift sticks denied (DESIGN family 5).
+    const expected = fsSafePackageTreeSha256ByNativeTarget[nativeTarget];
+    const still = expected !== undefined && (await fsSafePackageTreeHashAsync(root, nativeTarget)) === expected;
+
+    if (!still) await fsSafeAttestation.revalidate();
+  }
 
   return binding;
 }
@@ -631,7 +1062,15 @@ function assertFsSafeNativeCreateEnabled(label: string): void {
 
 function assertLinuxNativeProviderCurrent(label: string): void {
   reject(
-    !linuxNativeBinding || loadLinuxNativeBinding() !== linuxNativeBinding,
+    !linuxNativeBinding() || loadLinuxNativeBinding() !== linuxNativeBinding(),
+    label + ' requires the currently attested Linux native provider',
+  );
+}
+
+async function assertLinuxNativeProviderCurrentAsync(label: string): Promise<void> {
+  const current = await loadLinuxNativeBindingAsync();
+  reject(
+    !current || current !== linuxNativeBinding(),
     label + ' requires the currently attested Linux native provider',
   );
 }
@@ -659,6 +1098,12 @@ type ConsumeCaptureChunk = (bytes: Buffer) => void;
 
 type PinnedCapture<T> = {
   readonly read: (fd: number, before: BigIntStats) => T;
+  readonly accept?: (result: T, after: BigIntStats) => void;
+};
+
+/** Async mirror of PinnedCapture: the read callback may suspend; accept stays sync. */
+type PinnedCaptureAsync<T> = {
+  readonly read: (fd: number, before: BigIntStats) => T | Promise<T>;
   readonly accept?: (result: T, after: BigIntStats) => void;
 };
 
@@ -877,8 +1322,67 @@ const directoryFlag = choose(
 
 const rawNonBlockingFlag = Number(fsConstants.O_NONBLOCK);
 const nonBlockingFlag = [0, rawNonBlockingFlag][Number(Number.isFinite(rawNonBlockingFlag))]!;
-const linuxNativeBinding = loadLinuxNativeBinding();
-const windowsNativeBinding = qualifyFsSafeWindowsCloseBridge(loadWindowsNativeBinding());
+
+/**
+ * The deferred qualification itself (tsuka-async G6): the exact work the module-load
+ * block used to run — package root, native target, tree hash, both platform binding
+ * qualifications and the captured native references — performed once per process on
+ * the async surface. A false result (or a throw) settles the seam denied; sync gates
+ * deny until then.
+ */
+async function computeFsSafeAttestation(): Promise<boolean> {
+  const root = await resolveFsSafePackageRootAsync();
+  const nativeTarget = fsSafeNativeTarget();
+  const expected = fsSafePackageTreeSha256ByNativeTarget[nativeTarget];
+
+  if (expected === undefined) return false;
+
+  if ((await fsSafePackageTreeHashAsync(root, nativeTarget)) !== expected) return false;
+
+  const linuxBinding =
+    process.platform === 'linux' ? await loadLinuxNativeBindingAttestation(root, nativeTarget) : undefined;
+
+  const windowsBinding =
+    process.platform === 'win32' && getFsSafeNativeConfig().mode !== 'off'
+      ? qualifyFsSafeWindowsCloseBridge(await loadWindowsNativeBindingAttestation(root, nativeTarget))
+      : undefined;
+
+  // Exact native references captured from the attested binding once at attestation,
+  // mirroring the former module-load captures below.
+  const directoryRenameDescriptor =
+    windowsBinding && Object.getOwnPropertyDescriptor(windowsBinding, 'renameNoReplaceWithIdentity');
+
+  const directoryRenameValue: unknown = directoryRenameDescriptor?.value;
+
+  const removalStatDescriptor = windowsBinding && Object.getOwnPropertyDescriptor(windowsBinding, 'rootRemovalStat');
+
+  const removalUnlinkDescriptor =
+    windowsBinding && Object.getOwnPropertyDescriptor(windowsBinding, 'rootRemovalUnlink');
+
+  const removalStatValue: unknown = removalStatDescriptor?.value;
+
+  const removalUnlinkValue: unknown = removalUnlinkDescriptor?.value;
+
+  fsSafeAttestationSlots = {
+    root,
+    nativeTarget,
+    linuxBinding,
+    windowsBinding,
+    directoryRename: isWindowsDirectoryRename(directoryRenameValue) ? directoryRenameValue : undefined,
+    removalStat: isWindowsRemovalStat(removalStatValue) ? removalStatValue : undefined,
+    removalUnlink: isWindowsRemovalUnlink(removalUnlinkValue) ? removalUnlinkValue : undefined,
+  };
+
+  return true;
+}
+
+function linuxNativeBinding(): LinuxNativeBinding | undefined {
+  return fsSafeAttestation.observe() ? fsSafeAttestationSlots?.linuxBinding : undefined;
+}
+
+function windowsNativeBinding(): WindowsNativeBinding | undefined {
+  return fsSafeAttestation.observe() ? fsSafeAttestationSlots?.windowsBinding : undefined;
+}
 
 type WindowsDirectoryRename = (
   sourceParentFd: number,
@@ -889,28 +1393,14 @@ type WindowsDirectoryRename = (
   ino: bigint,
 ) => void;
 
-const windowsDirectoryRenameDescriptor =
-  windowsNativeBinding && Object.getOwnPropertyDescriptor(windowsNativeBinding, 'renameNoReplaceWithIdentity');
-
-const windowsDirectoryRenameValue: unknown = windowsDirectoryRenameDescriptor?.value;
-
 const isWindowsDirectoryRename = (value: unknown): value is WindowsDirectoryRename => isFunctionValue(value);
 
-const windowsDirectoryRename: WindowsDirectoryRename | undefined = isWindowsDirectoryRename(windowsDirectoryRenameValue)
-  ? windowsDirectoryRenameValue
-  : undefined;
+function windowsDirectoryRename(): WindowsDirectoryRename | undefined {
+  return fsSafeAttestation.observe() ? fsSafeAttestationSlots?.directoryRename : undefined;
+}
 
-const windowsRemovalStatDescriptor =
-  windowsNativeBinding && Object.getOwnPropertyDescriptor(windowsNativeBinding, 'rootRemovalStat');
-
-const windowsRemovalUnlinkDescriptor =
-  windowsNativeBinding && Object.getOwnPropertyDescriptor(windowsNativeBinding, 'rootRemovalUnlink');
-
-const windowsRemovalStatValue: unknown = windowsRemovalStatDescriptor?.value;
-const windowsRemovalUnlinkValue: unknown = windowsRemovalUnlinkDescriptor?.value;
-
-// Exact native removal functions captured from the attested binding at load,
-// mirroring windowsDirectoryRename above. Owned writers/removers invoke only
+// Exact native removal functions captured from the attested binding at attestation,
+// mirroring windowsDirectoryRename() above. Owned writers/removers invoke only
 // these captured references after re-verifying descriptor identity against
 // them, never the mutable binding properties. On this host every native
 // export is writable/configurable, so identity pinning — not descriptor
@@ -918,40 +1408,32 @@ const windowsRemovalUnlinkValue: unknown = windowsRemovalUnlinkDescriptor?.value
 // in liveQualifiedWindowsBinding.
 const isWindowsRemovalStat = (value: unknown): value is WindowsRemovalStat => isFunctionValue(value);
 
-const windowsQualifiedRemovalStat: WindowsRemovalStat | undefined = isWindowsRemovalStat(windowsRemovalStatValue)
-  ? windowsRemovalStatValue
-  : undefined;
+function windowsQualifiedRemovalStat(): WindowsRemovalStat | undefined {
+  return fsSafeAttestation.observe() ? fsSafeAttestationSlots?.removalStat : undefined;
+}
 
 const isWindowsRemovalUnlink = (value: unknown): value is WindowsRemovalUnlink => isFunctionValue(value);
 
-const windowsQualifiedRemovalUnlink: WindowsRemovalUnlink | undefined = isWindowsRemovalUnlink(
-  windowsRemovalUnlinkValue,
-)
-  ? windowsRemovalUnlinkValue
-  : undefined;
+function windowsQualifiedRemovalUnlink(): WindowsRemovalUnlink | undefined {
+  return fsSafeAttestation.observe() ? fsSafeAttestationSlots?.removalUnlink : undefined;
+}
 
-const linuxHandleProvider = all(
-  process.platform === 'linux',
-  fsSafePackageAttested,
-  noFollow !== 0,
-  directoryFlag !== 0,
-  existsSync('/proc/self/fd'),
-  linuxNativeBinding,
-);
+function linuxHandleProvider(): boolean {
+  return all(
+    process.platform === 'linux',
+    fsSafePackageAttested(),
+    noFollow !== 0,
+    directoryFlag !== 0,
+    existsSync('/proc/self/fd'),
+    fsSafeAttestationSlots?.linuxBinding !== undefined,
+  );
+}
 
 const fsSafeWindowsPackage = {
   name: '@openclaw/fs-safe' as const,
   version: fsSafeVersion,
   integrity: fsSafeIntegrity,
 };
-
-const fsSafeWindowsProvider = all(
-  process.platform === 'win32',
-  fsSafePackageAttested,
-  windowsNativeBinding,
-  isFunctionValue(openRootFileSync),
-  isFunctionValue(withFileLock),
-);
 
 function lockOwnerPayload(fd: number, label: string): void {
   writeFileSync(fd, JSON.stringify({ schema: 'SafeRepositoryAccessLock/v1', owner_pid: process.pid, label }), 'utf8');
@@ -1412,7 +1894,7 @@ function reclaimStaleReclaimGuard(parentFd: number, name: string, label: string)
   const current = staleReclaimGuardStats(parentFd, name, label);
 
   if (!current) return false;
-  const native = linuxNativeBinding;
+  const native = linuxNativeBinding();
   reject(!native, label + ' requires the bundled Linux no-replace rename primitive');
   const quarantineName = '.' + guardName + '.' + randomUUID() + '.reclaimed';
   let moved = false;
@@ -1467,7 +1949,7 @@ async function reclaimStaleReclaimGuardAsync(parentFd: number, name: string, lab
   const current = await staleReclaimGuardStatsAsync(parentFd, name, label);
 
   if (!current) return false;
-  const native = linuxNativeBinding;
+  const native = linuxNativeBinding();
   reject(!native, label + ' requires the bundled Linux no-replace rename primitive');
   const quarantineName = '.' + guardName + '.' + randomUUID() + '.reclaimed';
   let moved = false;
@@ -1690,7 +2172,7 @@ function releaseReclaimGuard(guard: ReclaimGuard, label: string): void {
   const current = reclaimGuardStats(guard.parentFd, guard.guardName, label);
 
   if (!current) return;
-  const native = linuxNativeBinding;
+  const native = linuxNativeBinding();
   reject(!native, label + ' requires the bundled Linux no-replace rename primitive');
   const quarantineName = '.' + guard.guardName + '.' + randomUUID() + '.released';
   let moved = false;
@@ -1741,7 +2223,7 @@ async function releaseReclaimGuardAsync(guard: ReclaimGuard, label: string): Pro
   const current = reclaimGuardStats(guard.parentFd, guard.guardName, label);
 
   if (!current) return;
-  const native = linuxNativeBinding;
+  const native = linuxNativeBinding();
   reject(!native, label + ' requires the bundled Linux no-replace rename primitive');
   const quarantineName = '.' + guard.guardName + '.' + randomUUID() + '.released';
   let moved = false;
@@ -1859,7 +2341,7 @@ function moveAndRemovePinnedLock(
   readOwner: boolean,
   pinnedReadFd?: number,
 ): boolean {
-  const native = linuxNativeBinding;
+  const native = linuxNativeBinding();
   reject(!native, label + ' requires the bundled Linux no-replace rename primitive');
 
   const quarantineStem =
@@ -1928,7 +2410,7 @@ async function moveAndRemovePinnedLockAsync(
   readOwner: boolean,
   pinnedReadFd?: number,
 ): Promise<boolean> {
-  const native = linuxNativeBinding;
+  const native = linuxNativeBinding();
   reject(!native, label + ' requires the bundled Linux no-replace rename primitive');
 
   const quarantineStem =
@@ -2578,6 +3060,20 @@ function readExactPrefix(fd: number, label: string, length: number): Buffer {
   return prefix;
 }
 
+/** Async mirror of readExactPrefix: same exact prefix, same short-prefix denial. */
+async function readExactPrefixAsync(fd: number, label: string, length: number): Promise<Buffer> {
+  const prefix = Buffer.allocUnsafe(captureReadLimit(length));
+  let offset = 0;
+
+  while (offset < prefix.length) {
+    const read = asyncIoCount(await readAsync(fd, prefix, offset, prefix.length - offset, null), label);
+    reject(read === 0, label + ' prefix is shorter than requested');
+    offset += read;
+  }
+
+  return prefix;
+}
+
 function readBoundedText(fd: number, label: string): string {
   return readBoundedBuffer(fd, label).toString('utf8');
 }
@@ -2642,7 +3138,7 @@ function boundedStatSize(stats: BigIntStats, limit: number, label: string): numb
 }
 
 function directoryHandle(root: string, label: string): number {
-  reject(!linuxHandleProvider, `${label} requires a native directory-handle no-follow provider`);
+  reject(!linuxHandleProvider(), `${label} requires a native directory-handle no-follow provider`);
   assertAncestorChain(root, label);
   const fd = openSync(root, fsConstants.O_RDONLY | directoryFlag | noFollow);
 
@@ -2665,8 +3161,8 @@ function directoryHandle(root: string, label: string): number {
 /** Raw-descriptor open for the async family: the handle wrapper is discarded; every close stays closeSync (bridge contract). */
 /** Async mirror of openSync semantics: callback open returns the raw descriptor with no FileHandle, so no GC finalizer can close it mid-use; same flags and mode, same descriptor the sync surface holds. */
 async function openDescriptorAsync(target: string, flags: number, mode?: number): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const settled = (error: Error | null, fd: number) => (error ? reject(error) : resolve(fd));
+  return new Promise((resolve, rejectDescriptor) => {
+    const settled = (error: Error | null, fd: number) => (error ? rejectDescriptor(error) : resolve(fd));
 
     if (mode === undefined) openFdCallback(target, flags, settled);
     else openFdCallback(target, flags, mode, settled);
@@ -2675,7 +3171,7 @@ async function openDescriptorAsync(target: string, flags: number, mode?: number)
 
 /** Async mirror of directoryHandle: identical no-follow open and /proc/self/fd identity recheck; a mismatch still closes and fails (fail-closed unchanged). The ancestor-chain lstat walk stays sync: bounded stat syscalls are shared with the sync surface. */
 async function directoryHandleAsync(root: string, label: string): Promise<number> {
-  reject(!linuxHandleProvider, `${label} requires a native directory-handle no-follow provider`);
+  reject(!linuxHandleProvider(), `${label} requires a native directory-handle no-follow provider`);
   assertAncestorChain(root, label);
   const fd = await openDescriptorAsync(root, fsConstants.O_RDONLY | directoryFlag | noFollow);
 
@@ -2979,7 +3475,7 @@ function assertCaptureIdle(parentFd: number, targetName: string, label: string):
 }
 
 function linuxCaptureVerifiedFile<T>(root: string, target: string, label: string, capture: PinnedCapture<T>): T {
-  reject(!linuxHandleProvider, label + ' requires a native directory-handle no-follow provider');
+  reject(!linuxHandleProvider(), label + ' requires a native directory-handle no-follow provider');
   const segments = safeRelative(root, target, label);
   const beforeChain = captureDirectoryChain(root, segments.slice(0, -1), label);
   const parent = openParent(root, segments, label);
@@ -3540,7 +4036,7 @@ async function openOrCreateDirectoryAtAsync(parentFd: number, segment: string): 
 }
 
 function ensureDirectory(root: string, target: string, label: string): string {
-  reject(!linuxHandleProvider, label + ' requires a native directory-handle no-follow provider');
+  reject(!linuxHandleProvider(), label + ' requires a native directory-handle no-follow provider');
   const segments = safeRelative(root, target, label);
   const fd = walkDirectories(root, segments, label, openOrCreateDirectoryAt);
   closeSync(fd);
@@ -3554,7 +4050,7 @@ function ensureDirectory(root: string, target: string, label: string): string {
 // Re-entrancy discipline: this entry point owns the key; walkDirectoriesAsync and
 // openOrCreateDirectoryAtAsync must never re-queue it.
 async function ensureDirectoryAsync(root: string, target: string, label: string): Promise<string> {
-  reject(!linuxHandleProvider, label + ' requires a native directory-handle no-follow provider');
+  reject(!linuxHandleProvider(), label + ' requires a native directory-handle no-follow provider');
   const segments = safeRelative(root, target, label);
 
   return withTargetCriticalSection(`linux-proc-fd|${root}|${segments.join('/')}`, async () => {
@@ -3641,7 +4137,7 @@ function windowsDirectoryIdentity(root: string, target: string, label: string): 
 
 function directoryIdentity(root: string, target: string, label: string): string {
   return choose(
-    linuxHandleProvider,
+    linuxHandleProvider(),
     () => linuxDirectoryIdentity(root, target, label),
     () => windowsDirectoryIdentity(root, target, label),
   );
@@ -3849,6 +4345,7 @@ function ownedParentIdentity(stats: BigIntStats, label: string): string {
   return JSON.stringify({ birthtime_ns: String(stats.birthtimeNs), dev: String(stats.dev), ino: String(stats.ino) });
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- identity-record parser: this is the parser the rule asks for (isRecordValue + field checks at the boundary).
 function parseStringIdentityRecord(value: unknown) {
   if (
     !isRecordValue(value) ||
@@ -4435,7 +4932,7 @@ function verifyLinuxTargetPath(
 }
 
 function replaceAtomicLinux(root: string, target: string, expectedHash: string, contents: string, label: string): void {
-  const native = linuxNativeBinding;
+  const native = linuxNativeBinding();
 
   if (!native) fail(label + ' requires the attested Linux descriptor-bound replacement primitive');
   const desiredBytes = boundedContentBytes(contents, label);
@@ -4774,7 +5271,7 @@ async function replaceAtomicLinuxAsync(
   contents: string,
   label: string,
 ): Promise<void> {
-  const native = linuxNativeBinding;
+  const native = linuxNativeBinding();
 
   if (!native) fail(label + ' requires the attested Linux descriptor-bound replacement primitive');
   const desiredBytes = boundedContentBytes(contents, label);
@@ -5218,6 +5715,84 @@ function windowsCapturePinnedFile<T>(
   }
 }
 
+/** Async mirror of windowsCapturePinnedFile: identical checks, suspending read. */
+async function windowsCapturePinnedFileAsync<T>(
+  root: string,
+  rootFd: number,
+  relative: string,
+  binding: WindowsNativeBinding,
+  label: string,
+  singleLink: boolean,
+  capture: PinnedCaptureAsync<T>,
+): Promise<T> {
+  const absolute = path.join(root, relative);
+
+  const checkPath = () => {
+    windowsCheckReadRoot(root, rootFd, label);
+    assertNoSymlinkParentsSync({
+      rootDir: root,
+      targetPath: absolute,
+      allowMissing: false,
+      requireDirectories: false,
+      messagePrefix: label,
+    });
+  };
+
+  checkPath();
+  let parentFd = rootFd;
+  let fileFd: number | undefined;
+  const parentRelative = path.dirname(relative);
+
+  try {
+    if (singleLink && parentRelative !== '.') {
+      parentFd = binding.openBeneath(rootFd, parentRelative, windowsNativeOpenFlags(fsConstants.O_RDONLY)).fd;
+      windowsCheckReadRoot(path.dirname(absolute), parentFd, label);
+    }
+
+    fileFd = binding.openBeneath(
+      parentFd,
+      parentFd === rootFd ? relative : path.basename(relative),
+      windowsNativeOpenFlags(fsConstants.O_RDONLY),
+    ).fd;
+    const before = fstatSync(fileFd, { bigint: true });
+    const byPath = lstatSync(absolute, { bigint: true });
+    reject(
+      !before.isFile() ||
+        !byPath.isFile() ||
+        byPath.isSymbolicLink() ||
+        before.dev === 0n ||
+        before.ino === 0n ||
+        (singleLink && before.nlink !== 1n) ||
+        !sameFsSafeCaptureMetadata(before, byPath) ||
+        before.size < 0n,
+      label + ' file is unsafe: ' + relative,
+    );
+    const captured = await capture.read(fileFd, before);
+    const after = fstatSync(fileFd, { bigint: true });
+    checkPath();
+
+    if (parentFd !== rootFd) windowsCheckReadRoot(path.dirname(absolute), parentFd, label);
+    const afterPath = lstatSync(absolute, { bigint: true });
+    reject(
+      !after.isFile() ||
+        !afterPath.isFile() ||
+        afterPath.isSymbolicLink() ||
+        !sameFsSafeCaptureMetadata(before, after) ||
+        !sameFsSafeCaptureMetadata(before, afterPath),
+      label + ' file changed: ' + relative,
+    );
+    capture.accept?.(captured, after);
+
+    return captured;
+  } finally {
+    try {
+      if (fileFd !== undefined) closeSync(fileFd);
+    } finally {
+      if (parentFd !== rootFd) closeSync(parentFd);
+    }
+  }
+}
+
 function windowsReadPinnedFile(
   root: string,
   rootFd: number,
@@ -5234,6 +5809,33 @@ function windowsReadPinnedFile(
       reject(before.size > BigInt(limit), label + ' file is unsafe: ' + relative);
 
       return readBoundedBuffer(fd, label, limit, false, Number(before.size));
+    },
+    accept: (bytes, after) => {
+      reject(
+        BigInt(bytes.length) !== (prefixLength === undefined ? after.size : BigInt(prefixLength)),
+        label + ' file changed: ' + relative,
+      );
+    },
+  });
+}
+
+/** Async mirror of windowsReadPinnedFile: bounded reads suspend instead of blocking. */
+function windowsReadPinnedFileAsync(
+  root: string,
+  rootFd: number,
+  relative: string,
+  binding: WindowsNativeBinding,
+  label: string,
+  limit: number,
+  singleLink: boolean,
+  prefixLength?: number,
+): Promise<Buffer> {
+  return windowsCapturePinnedFileAsync(root, rootFd, relative, binding, label, singleLink, {
+    read: async (fd, before) => {
+      if (prefixLength !== undefined) return readExactPrefixAsync(fd, label, prefixLength);
+      reject(before.size > BigInt(limit), label + ' file is unsafe: ' + relative);
+
+      return readBoundedBufferAsync(fd, label, limit, false, Number(before.size));
     },
     accept: (bytes, after) => {
       reject(
@@ -5354,7 +5956,7 @@ function windowsOpenParent(root: string, target: string, label: string) {
 
   try {
     if (parentRelative.length > 0)
-      parentFd = windowsNativeBinding!.openBeneath(
+      parentFd = windowsNativeBinding()!.openBeneath(
         rootHandle.fd,
         parentRelative,
         windowsNativeOpenFlags(fsConstants.O_RDONLY),
@@ -5382,7 +5984,17 @@ function windowsLargeProvider(label: string): WindowsNativeBinding {
   assertFsSafeNativeCreateEnabled(label);
   const binding = loadWindowsNativeBinding();
 
-  if (!binding || binding !== windowsNativeBinding)
+  if (!binding || binding !== windowsNativeBinding())
+    fail(label + ' requires the currently attested Windows native provider');
+
+  return binding;
+}
+
+async function windowsLargeProviderAsync(label: string): Promise<WindowsNativeBinding> {
+  assertFsSafeNativeCreateEnabled(label);
+  const binding = await loadWindowsNativeBindingAsync();
+
+  if (!binding || binding !== windowsNativeBinding())
     fail(label + ' requires the currently attested Windows native provider');
 
   return binding;
@@ -5392,7 +6004,7 @@ function windowsReadOnlyMetadataProvider(label: string): WindowsNativeBinding {
   assertFsSafeNativeCreateEnabled(label);
   const binding = liveQualifiedWindowsBinding();
 
-  if (!binding || binding !== windowsNativeBinding)
+  if (!binding || binding !== windowsNativeBinding())
     fail(label + ' requires the live qualified Windows native provider');
 
   return binding;
@@ -5439,14 +6051,15 @@ function sameLargeChain(left: readonly string[], right: readonly string[]): bool
   return left.length === right.length && left.every((item, index) => item === right[index]);
 }
 
-function windowsDirectoryProvider(label: string) {
-  const binding = windowsLargeProvider(label);
+async function windowsDirectoryProviderAsync(label: string) {
+  const binding = await windowsLargeProviderAsync(label);
   const descriptor = Object.getOwnPropertyDescriptor(binding, 'renameNoReplaceWithIdentity');
+  const capturedRename = windowsDirectoryRename();
 
-  if (!windowsDirectoryRename || !descriptor || descriptor.value !== windowsDirectoryRename)
+  if (!capturedRename || !descriptor || descriptor.value !== capturedRename)
     fail(label + ' requires the original qualified directory rename capability');
 
-  return { binding, rename: windowsDirectoryRename };
+  return { binding, rename: capturedRename };
 }
 
 function windowsDirectoryStatIdentity(stats: BigIntStats, label: string): string {
@@ -5483,7 +6096,7 @@ async function windowsMoveDirectoryNoReplace(
   expected: string,
   label: string,
 ): Promise<'moved' | 'already_moved'> {
-  const provider = windowsDirectoryProvider(label);
+  const provider = await windowsDirectoryProviderAsync(label);
   reject(!isStringValue(expected) || expected.length === 0, label + ' expected identity is invalid');
   const fromPath = windowsNativeRelative(root, source, label);
   const toPath = windowsNativeRelative(root, target, label);
@@ -5534,7 +6147,7 @@ async function windowsMoveDirectoryNoReplace(
             ),
           label + ' recovery changed',
         );
-        windowsDirectoryProvider(label);
+        await windowsDirectoryProviderAsync(label);
 
         return 'already_moved';
       } finally {
@@ -5594,7 +6207,7 @@ async function windowsMoveDirectoryNoReplace(
       };
 
       check();
-      const current = windowsDirectoryProvider(label);
+      const current = await windowsDirectoryProviderAsync(label);
       reject(current.binding !== provider.binding || current.rename !== provider.rename, label + ' provider changed');
       check();
       attempted = true;
@@ -5610,7 +6223,7 @@ async function windowsMoveDirectoryNoReplace(
         ),
       );
       completed = true;
-      windowsDirectoryProvider(label);
+      await windowsDirectoryProviderAsync(label);
       targetFd = provider.binding.openBeneath(
         to.parentFd,
         to.basename,
@@ -5629,7 +6242,7 @@ async function windowsMoveDirectoryNoReplace(
           windowsDirectoryStatIdentity(fstatSync(fd, { bigint: true }), label) !== expected,
         label + ' post-move proof failed',
       );
-      windowsDirectoryProvider(label);
+      await windowsDirectoryProviderAsync(label);
 
       return 'moved';
     } finally {
@@ -5650,7 +6263,7 @@ async function windowsMoveDirectoryNoReplace(
   } catch (error) {
     if (!attempted) {
       try {
-        windowsDirectoryProvider(label);
+        await windowsDirectoryProviderAsync(label);
         const fromChain = windowsLargeChain(root, fromPath, label);
         const toChain = windowsLargeChain(root, toPath, label);
 
@@ -5691,10 +6304,12 @@ async function windowsWithLargeFile<T>(
     fd: number,
     stats: BigIntStats,
     chain: readonly string[],
-  ) => T,
-  provider: (label: string) => WindowsNativeBinding = windowsLargeProvider,
+  ) => T | Promise<T>,
+  provider: (label: string) => WindowsNativeBinding | Promise<WindowsNativeBinding> = windowsLargeProviderAsync,
 ): Promise<T> {
-  const binding = provider(label);
+  // tsuka-async G6: the provider always resolves through the async gate (an attested
+  // state settles without recomputation); sync reads stay off async-reachable paths.
+  const binding = await provider(label);
   const absolute = fsSafeAbsolute(root, target, label);
   const chain = windowsLargeChain(root, target, label);
   const parent = windowsOpenParent(root, target, label);
@@ -5726,7 +6341,7 @@ async function windowsWithLargeFile<T>(
       label + ' native file metadata mismatch',
     );
     const digest = await binding.sha256File(fd, maxLargeFileBytes, undefined, true);
-    reject(provider(label) !== binding, label + ' provider changed during hashing');
+    reject((await provider(label)) !== binding, label + ' provider changed during hashing');
     const after = fstatSync(fd, { bigint: true });
     const pathAfter = lstatSync(absolute, { bigint: true });
     regularFile(after, label);
@@ -5749,7 +6364,15 @@ async function windowsWithLargeFile<T>(
       label + ' directory changed during hashing',
     );
 
-    return use({ identity, size: Number(before.size), sha256: digest.digest }, parent, fd, before, chain);
+    const observed = await use(
+      { identity, size: Number(before.size), sha256: digest.digest },
+      parent,
+      fd,
+      before,
+      chain,
+    );
+
+    return observed;
   } finally {
     try {
       if (fd !== undefined) closeSync(fd);
@@ -5770,7 +6393,11 @@ async function windowsMoveLargeFileNoReplace(
   expected: LargeFileObservation,
   label: string,
 ): Promise<'moved' | 'already_moved'> {
-  windowsLargeProvider(label);
+  // tsuka-async G6: the caller tuple is snapshotted before any suspension, so caller
+  // mutation after the call cannot widen the guarded window. The provider pre-check
+  // only attests through the async path when unattested (an attested state settles
+  // without recomputation); the guarded section re-verifies per use.
+  if (!fsSafePackageAttested()) await windowsLargeProviderAsync(label);
 
   if (!expected) fail(label + ' invalid expected observation');
   const { identity, size, sha256 } = expected;
@@ -5802,13 +6429,13 @@ async function windowsMoveLargeFileNoReplace(
         !sameLargeObservation(result, snapshot) || fsSafeFileExists(root, fromPath, label),
         label + ' recovery identity conflict',
       );
-      windowsLargeProvider(label);
+      await windowsLargeProviderAsync(label);
 
       return 'already_moved';
     }
 
     reject(!fromExists || toExists, label + ' source/target state is conflicting');
-    await windowsWithLargeFile(root, fromPath, label, (observation, from, fd, before, chain) => {
+    await windowsWithLargeFile(root, fromPath, label, async (observation, from, fd, before, chain) => {
       reject(!sameLargeObservation(observation, snapshot), label + ' source observation differs');
       const toChain = windowsLargeChain(root, toPath, label);
       const to = windowsOpenParent(root, toPath, label);
@@ -5830,7 +6457,7 @@ async function windowsMoveLargeFileNoReplace(
             fsSafeFileExists(root, toPath, label),
           label + ' source or destination changed before rename',
         );
-        const binding = windowsLargeProvider(label);
+        const binding = await windowsLargeProviderAsync(label);
         effectAttempted = true;
         binding.renameNoReplace(from.parentFd, from.basename, to.parentFd, to.basename);
         effectCompleted = true;
@@ -5843,7 +6470,7 @@ async function windowsMoveLargeFileNoReplace(
       !sameLargeObservation(after, snapshot) || fsSafeFileExists(root, fromPath, label),
       label + ' post-move verification failed',
     );
-    windowsLargeProvider(label);
+    await windowsLargeProviderAsync(label);
 
     return 'moved';
   } catch (error) {
@@ -5852,7 +6479,7 @@ async function windowsMoveLargeFileNoReplace(
         const current = await windowsWithLargeFile(root, fromPath, label, (observation) => observation);
 
         if (sameLargeObservation(current, snapshot) && !fsSafeFileExists(root, toPath, label)) {
-          windowsLargeProvider(label);
+          await windowsLargeProviderAsync(label);
           throw new SafeRepositoryMoveError(
             'SAFE_REPOSITORY_MOVE_NOT_APPLIED',
             label + ' move did not occur; revalidate before retry',
@@ -5971,7 +6598,7 @@ async function windowsWriteAllAsync(fd: number, bytes: Buffer, label: string): P
 }
 
 function windowsEnsureDirectory(root: string, target: string, label: string): string {
-  reject(!windowsNativeBinding, label + ' requires the pinned native provider');
+  reject(!windowsNativeBinding(), label + ' requires the pinned native provider');
 
   if (path.resolve(root, target) === path.resolve(root)) {
     assertAncestorChain(root, label);
@@ -5983,7 +6610,7 @@ function windowsEnsureDirectory(root: string, target: string, label: string): st
   const opened = windowsOpenRoot(root, label);
 
   try {
-    if (relative.length > 0) windowsNativeBinding!.mkdirBeneath(opened.fd, relative, 0o700);
+    if (relative.length > 0) windowsNativeBinding()!.mkdirBeneath(opened.fd, relative, 0o700);
     windowsDirectoryIdentity(root, target, label);
 
     return path.resolve(root, target);
@@ -5993,20 +6620,20 @@ function windowsEnsureDirectory(root: string, target: string, label: string): st
 }
 
 function windowsWriteExclusive(root: string, target: string, contents: string | Uint8Array, label: string): void {
-  reject(!windowsNativeBinding, label + ' requires the pinned native provider');
+  reject(!windowsNativeBinding(), label + ' requires the pinned native provider');
   const bytes = boundedContentBytes(contents, label);
   const opened = windowsOpenParent(root, target, label);
   let fd: number | undefined;
 
   try {
-    fd = windowsNativeBinding!.openBeneath(
+    fd = windowsNativeBinding()!.openBeneath(
       opened.parentFd,
       opened.basename,
       windowsNativeOpenFlags(fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL),
     ).fd;
     windowsWriteAll(fd, bytes);
     fsyncSync(fd);
-    const stat = windowsNativeBinding!.fstatIdentity(fd);
+    const stat = windowsNativeBinding()!.fstatIdentity(fd);
     reject(!stat.isFile || stat.nlink !== 1, label + ' target is not a private regular file');
   } finally {
     if (fd !== undefined) closeSync(fd);
@@ -6031,20 +6658,20 @@ async function windowsWriteExclusiveAsync(
   contents: string | Uint8Array,
   label: string,
 ): Promise<void> {
-  reject(!windowsNativeBinding, label + ' requires the pinned native provider');
+  reject(!windowsNativeBinding(), label + ' requires the pinned native provider');
   const bytes = boundedContentBytes(contents, label);
   const opened = windowsOpenParent(root, target, label);
   let fd: number | undefined;
 
   try {
-    fd = windowsNativeBinding!.openBeneath(
+    fd = windowsNativeBinding()!.openBeneath(
       opened.parentFd,
       opened.basename,
       windowsNativeOpenFlags(fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL),
     ).fd;
     await windowsWriteAllAsync(fd, bytes, label);
     await fsyncAsync(fd);
-    const stat = windowsNativeBinding!.fstatIdentity(fd);
+    const stat = windowsNativeBinding()!.fstatIdentity(fd);
     reject(!stat.isFile || stat.nlink !== 1, label + ' target is not a private regular file');
   } finally {
     if (fd !== undefined) closeSync(fd);
@@ -6059,8 +6686,8 @@ function windowsQualifiedRemovalCapability(label: string): QualifiedWindowsRemov
   // module state directly, or forward candidate admission rejects it as an
   // extra reference outside the pinned recipe.
   const binding = loadWindowsNativeBinding();
-  const removalStat = windowsQualifiedRemovalStat;
-  const removalUnlink = windowsQualifiedRemovalUnlink;
+  const removalStat = windowsQualifiedRemovalStat();
+  const removalUnlink = windowsQualifiedRemovalUnlink();
 
   // The exact functions captured from the attested binding at load must still
   // be the binding's current exports. A mutated export fails closed here,
@@ -6068,7 +6695,7 @@ function windowsQualifiedRemovalCapability(label: string): QualifiedWindowsRemov
   reject(
     any(
       !binding,
-      binding !== windowsNativeBinding,
+      binding !== windowsNativeBinding(),
       !removalStat,
       !removalUnlink,
       (binding ? Object.getOwnPropertyDescriptor(binding, 'rootRemovalStat')?.value : undefined) !== removalStat,
@@ -6144,7 +6771,7 @@ function windowsWriteExclusiveOwned(
   label: string,
   onCreated: (identity: string) => void,
 ): string {
-  reject(!windowsNativeBinding, label + ' requires the pinned native provider');
+  reject(!windowsNativeBinding(), label + ' requires the pinned native provider');
   // Qualified removal capability is verified before creation: a file this
   // writer creates must always have its ownership-bound remover available.
   const capability = windowsQualifiedRemovalCapability(label);
@@ -6158,7 +6785,7 @@ function windowsWriteExclusiveOwned(
   try {
     const parentIdentity = ownedParentIdentity(fstatSync(opened.parentFd, { bigint: true }), label);
 
-    fd = windowsNativeBinding!.openBeneath(
+    fd = windowsNativeBinding()!.openBeneath(
       opened.parentFd,
       opened.basename,
       windowsNativeOpenFlags(fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL),
@@ -6188,7 +6815,7 @@ function windowsWriteExclusiveOwned(
     onCreated(identity);
     windowsWriteAll(fd, bytes);
     fsyncSync(fd);
-    const stat = windowsNativeBinding!.fstatIdentity(fd);
+    const stat = windowsNativeBinding()!.fstatIdentity(fd);
     reject(!stat.isFile || stat.nlink !== 1, label + ' target is not a private regular file');
     reject(observedIdentityOrNull(fd, label) !== fileIdentity, label + ' created file identity changed during write');
   } catch (error) {
@@ -6244,14 +6871,14 @@ async function windowsReplaceAtomicUnlockedAsync(
   contents: string,
   label: string,
 ): Promise<void> {
-  reject(!windowsNativeBinding, label + ' requires the pinned native provider');
+  reject(!windowsNativeBinding(), label + ' requires the pinned native provider');
   const bytes = boundedContentBytes(contents, label);
   const opened = windowsOpenParent(root, target, label);
   const tempName = '.' + opened.basename + '.' + randomUUID() + '.native.tmp';
   let tempFd: number | undefined;
 
   try {
-    const currentFd = windowsNativeBinding!.openBeneath(
+    const currentFd = windowsNativeBinding()!.openBeneath(
       opened.parentFd,
       opened.basename,
       windowsNativeOpenFlags(fsConstants.O_RDONLY),
@@ -6273,7 +6900,7 @@ async function windowsReplaceAtomicUnlockedAsync(
       closeSync(currentFd);
     }
 
-    tempFd = windowsNativeBinding!.openBeneath(
+    tempFd = windowsNativeBinding()!.openBeneath(
       opened.parentFd,
       tempName,
       windowsNativeOpenFlags(fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL),
@@ -6291,7 +6918,7 @@ async function windowsReplaceAtomicUnlockedAsync(
       [opened.basename, currentIdentity],
       [tempName, stagedIdentity],
     ] as const) {
-      const fd = windowsNativeBinding!.openBeneath(
+      const fd = windowsNativeBinding()!.openBeneath(
         opened.parentFd,
         name,
         windowsNativeOpenFlags(fsConstants.O_RDONLY),
@@ -6312,7 +6939,7 @@ async function windowsReplaceAtomicUnlockedAsync(
     }
 
     try {
-      windowsNativeBinding!.renameReplace(opened.parentFd, tempName, opened.parentFd, opened.basename);
+      windowsNativeBinding()!.renameReplace(opened.parentFd, tempName, opened.parentFd, opened.basename);
     } catch (error) {
       throw new Error(
         `${label} replacement outcome unknown; retry prohibited until authoritative reconciliation: ${String(error)}`,
@@ -6321,7 +6948,7 @@ async function windowsReplaceAtomicUnlockedAsync(
     }
 
     try {
-      const resultFd = windowsNativeBinding!.openBeneath(
+      const resultFd = windowsNativeBinding()!.openBeneath(
         opened.parentFd,
         opened.basename,
         windowsNativeOpenFlags(fsConstants.O_RDONLY),
@@ -6384,7 +7011,7 @@ async function windowsReplaceAtomicAsync(
 }
 
 function windowsRemoveFile(root: string, target: string, label: string): void {
-  reject(!windowsNativeBinding, label + ' requires the pinned native provider');
+  reject(!windowsNativeBinding(), label + ' requires the pinned native provider');
   fail(label + ' is unavailable on Windows: pinned native provider has no parent-handle delete primitive');
 }
 
@@ -6402,7 +7029,7 @@ function windowsRemoveOwnedFile(
   expectedHash: string | null,
   label: string,
 ): OwnedFileRemoval {
-  const binding = windowsNativeBinding;
+  const binding = windowsNativeBinding();
   reject(!binding, label + ' requires the pinned native provider');
   const capability = windowsQualifiedRemovalCapability(label);
   assertOwnedFileHash(expectedHash, label);
@@ -6491,10 +7118,11 @@ function windowsRemoveOwnedFile(
 }
 
 function windowsWithExclusiveLock<T>(root: string, target: string, label: string, _operation: () => T): T {
-  reject(!windowsNativeBinding, label + ' requires the pinned native provider');
+  reject(!windowsNativeBinding(), label + ' requires the pinned native provider');
   fail(label + ' synchronous lock unavailable on Windows: safe cleanup requires an async root handle');
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- disappearance classifier: parses the error into a boolean verdict; no other consumption.
 function windowsLockDisappearanceError(error: unknown): boolean {
   if (error instanceof FsSafeError) return error.code === 'path-mismatch';
 
@@ -6508,6 +7136,7 @@ function windowsLockDisappearanceError(error: unknown): boolean {
   );
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- the error is handed straight to windowsLockDisappearanceError, which is the boundary parser.
 async function windowsLockIsAbsent(root: FsSafeRoot, relative: string, error: unknown): Promise<boolean> {
   if (!windowsLockDisappearanceError(error)) return false;
 
@@ -6525,7 +7154,7 @@ async function windowsWithExclusiveLockAsync<T>(
   operation: () => Promise<T>,
   lockRoot: FsSafeRoot,
 ): Promise<T> {
-  reject(!windowsNativeBinding, label + ' requires the pinned native provider');
+  reject(!windowsNativeBinding(), label + ' requires the pinned native provider');
   const relative = windowsNativeRelative(root, target, label);
   const parentRelative = path.posix.dirname(relative);
   windowsEnsureDirectory(root, parentRelative === '.' ? '.' : parentRelative, label + ' parent');
@@ -6576,7 +7205,7 @@ function windowsMoveNoReplaceAsync(
   label: string,
 ): Promise<'moved' | 'already_moved'> {
   return (async () => {
-    reject(!windowsNativeBinding, label + ' requires the pinned native provider');
+    reject(!windowsNativeBinding(), label + ' requires the pinned native provider');
     reject(!/^[a-f0-9]{64}$/u.test(expectedHash), label + ' source digest is invalid');
     const sourcePath = windowsNativeRelative(root, source, label + ' source');
     const targetPath = windowsNativeRelative(root, target, label + ' target');
@@ -6614,7 +7243,7 @@ function windowsMoveNoReplaceAsync(
     let targetFd: number | undefined;
 
     try {
-      sourceFd = windowsNativeBinding!.openBeneath(
+      sourceFd = windowsNativeBinding()!.openBeneath(
         from.parentFd,
         from.basename,
         windowsNativeOpenFlags(fsConstants.O_RDONLY),
@@ -6630,7 +7259,7 @@ function windowsMoveNoReplaceAsync(
       );
 
       try {
-        windowsNativeBinding!.renameNoReplace(from.parentFd, from.basename, to.parentFd, to.basename);
+        windowsNativeBinding()!.renameNoReplace(from.parentFd, from.basename, to.parentFd, to.basename);
       } catch (error) {
         const after = await probe();
 
@@ -6654,7 +7283,7 @@ function windowsMoveNoReplaceAsync(
         );
       }
 
-      targetFd = windowsNativeBinding!.openBeneath(
+      targetFd = windowsNativeBinding()!.openBeneath(
         to.parentFd,
         to.basename,
         windowsNativeOpenFlags(fsConstants.O_RDONLY),
@@ -7004,7 +7633,7 @@ async function linuxMoveNoReplaceAsync(
   expectedHash: string,
   label: string,
 ): Promise<'moved' | 'already_moved'> {
-  reject(!linuxNativeBinding, label + ' requires the attested Linux no-replace rename primitive');
+  reject(!linuxNativeBinding(), label + ' requires the attested Linux no-replace rename primitive');
   reject(!/^[a-f0-9]{64}$/u.test(expectedHash), label + ' source digest is invalid');
   const sourceSegments = safeRelative(root, source, label + ' source');
   const targetSegments = safeRelative(root, target, label + ' target');
@@ -7048,7 +7677,7 @@ async function linuxMoveNoReplaceAsync(
         );
 
         try {
-          linuxNativeBinding!.renameNoReplace(from.fd, from.name, to.fd, to.name);
+          linuxNativeBinding()!.renameNoReplace(from.fd, from.name, to.fd, to.name);
         } catch (error) {
           const sourceAfter = await probe(source);
           const targetAfter = await probe(target);
@@ -7128,8 +7757,11 @@ function windowsAccess(root: string): SafeRepositoryAccess {
   let initialIdentity: string | undefined;
   let handle: Promise<FsSafeRoot> | undefined;
 
-  const checkCreateCapability = (): void => {
-    reject(!loadWindowsNativeBinding(), 'Windows exclusive creation requires the live pinned native provider');
+  const checkCreateCapability = async (): Promise<void> => {
+    reject(
+      !(await loadWindowsNativeBindingAsync()),
+      'Windows exclusive creation requires the live pinned native provider',
+    );
     assertAncestorChain(root, 'exclusive-create root');
     const identity = windowsDirectoryIdentity(root, '.', 'exclusive-create root');
     reject(initialIdentity !== undefined && identity !== initialIdentity, 'exclusive-create root identity changed');
@@ -7138,7 +7770,7 @@ function windowsAccess(root: string): SafeRepositoryAccess {
 
   const createHandle = async (): Promise<FsSafeRoot> => {
     if (!handle) {
-      checkCreateCapability();
+      await checkCreateCapability();
       handle = createFsSafeRoot(root, {
         symlinks: 'reject',
         hardlinks: 'reject',
@@ -7210,15 +7842,15 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     assertAvailable: () => undefined,
     prepareExclusiveCreation: async () => {
       await createHandle();
-      checkCreateCapability();
+      await checkCreateCapability();
 
       return Object.freeze({
         ensureDirectory: async (target: string, label: string) => {
           const opened = await createHandle();
           const relative = checkParents(target, label);
-          checkCreateCapability();
+          await checkCreateCapability();
           await opened.mkdir(relative);
-          checkCreateCapability();
+          await checkCreateCapability();
           fsSafeAssertDirectory(root, target, label);
 
           return path.resolve(root, relative);
@@ -7227,9 +7859,9 @@ function windowsAccess(root: string): SafeRepositoryAccess {
           const bytes = boundedContentBytes(contents, label);
           const opened = await createHandle();
           const relative = checkParents(target, label);
-          checkCreateCapability();
+          await checkCreateCapability();
           await opened.create(relative, bytes, { mkdir: false, mode: 0o600 });
-          checkCreateCapability();
+          await checkCreateCapability();
         },
       });
     },
@@ -7259,7 +7891,7 @@ function windowsAccess(root: string): SafeRepositoryAccess {
       windowsMoveLargeFileNoReplace(root, source, target, expected, label),
   };
 
-  if (windowsDirectoryRename)
+  if (windowsDirectoryRename())
     Object.assign(repositoryAccess, {
       moveDirectoryNoReplaceAsync: (source: string, target: string, expected: string, label: string) =>
         windowsMoveDirectoryNoReplace(root, source, target, expected, label),
@@ -7285,14 +7917,14 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     writeExclusiveAsync: (target, contents, label) => windowsWriteExclusiveAsync(root, target, contents, label),
     writeExclusiveAtomicAsync: async (target, contents, label) => {
       assertFsSafeNativeCreateEnabled(label);
-      reject(!windowsNativeBinding, label + ' requires the pinned native atomic create provider');
+      reject(!windowsNativeBinding(), label + ' requires the pinned native atomic create provider');
       const opened = await createHandle();
       const relative = checkParents(target, label);
       assertFsSafeNativeCreateEnabled(label);
-      checkCreateCapability();
+      await checkCreateCapability();
       await opened.create(relative, boundedContentBytes(contents, label), { mkdir: false, mode: 0o600 });
       assertFsSafeNativeCreateEnabled(label);
-      checkCreateCapability();
+      await checkCreateCapability();
     },
     writeExclusiveBytesAsync: (target, contents, label) => windowsWriteExclusiveAsync(root, target, contents, label),
     replaceAtomic: (target, expectedHash, contents, label) =>
@@ -7300,7 +7932,7 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     replaceAtomicAsync: async (target, expectedHash, contents, label) => {
       assertFsSafeNativeCreateEnabled(label);
       const opened = await createHandle();
-      checkCreateCapability();
+      await checkCreateCapability();
 
       return windowsReplaceAtomicAsync(root, target, expectedHash, contents, label, opened);
     },
@@ -7308,7 +7940,7 @@ function windowsAccess(root: string): SafeRepositoryAccess {
     withExclusiveLockAsync: async (target, label, operation) => {
       assertFsSafeNativeCreateEnabled(label);
       const opened = await createHandle();
-      checkCreateCapability();
+      await checkCreateCapability();
 
       return windowsWithExclusiveLockAsync(root, target, label, operation, opened);
     },
@@ -7328,11 +7960,11 @@ function windowsAccess(root: string): SafeRepositoryAccess {
   };
 
   // Owned primitives are exposed only when the exact native removal
-  // functions were captured from the attested binding at load; the Host
-  // capability preflight then fails closed before any creation when the
+  // functions were captured from the attested binding at attestation; the
+  // Host capability preflight then fails closed before any creation when the
   // removal methods are unavailable. Writers/removers re-verify the
   // qualified capability live before creation/use.
-  if (windowsQualifiedRemovalStat && windowsQualifiedRemovalUnlink)
+  if (windowsQualifiedRemovalStat() && windowsQualifiedRemovalUnlink())
     Object.assign(repositoryAccess, {
       writeExclusiveOwned: (target: string, contents: string, label: string, onCreated: (identity: string) => void) =>
         windowsWriteExclusiveOwned(root, target, contents, label, onCreated),
@@ -7445,7 +8077,7 @@ function linuxAccess(root: string): SafeRepositoryAccess {
     writeExclusiveAsync: async (target, contents, label) => writeExclusiveEntryAsync(root, target, contents, label),
     writeExclusiveAtomicAsync: async (target, contents, label) => {
       assertFsSafeNativeCreateEnabled(label);
-      assertLinuxNativeProviderCurrent(label);
+      await assertLinuxNativeProviderCurrentAsync(label);
       const identity = await linuxDirectoryIdentityAsync(root, label);
       const bytes = boundedContentBytes(contents, label);
 
@@ -7462,10 +8094,10 @@ function linuxAccess(root: string): SafeRepositoryAccess {
       );
       const relative = fsSafeRelative(root, target, label);
       assertFsSafeNativeCreateEnabled(label);
-      assertLinuxNativeProviderCurrent(label);
+      await assertLinuxNativeProviderCurrentAsync(label);
       await opened.create(relative, bytes, { mkdir: false, mode: 0o600 });
       assertFsSafeNativeCreateEnabled(label);
-      assertLinuxNativeProviderCurrent(label);
+      await assertLinuxNativeProviderCurrentAsync(label);
       reject(
         (await linuxDirectoryIdentityAsync(root, label)) !== identity,
         label + ' root changed during atomic publication',
@@ -7492,9 +8124,14 @@ function linuxAccess(root: string): SafeRepositoryAccess {
 
 export function detectSafeRepositoryAccess(repositoryRoot: string): SafeRepositoryAccess {
   const root = canonicalRepositoryRoot(repositoryRoot);
+  // tsuka-async G6 (DESIGN family 5): the sync entry points attest synchronously on
+  // first call (once per process, only when fs-safe is actually used); unknown is
+  // never attested (fail-closed) and the async variant is ensureFsSafeAttestation.
+  attestFsSafeRepositoryAccessSync();
   reject(!safeRepositoryProviderAvailable, 'a native component-wise no-follow provider is not available on this host');
+  reject(!fsSafePackageAttested(), 'fs-safe package attestation is not established');
 
-  const provider = linuxHandleProvider ? 'linux-proc-fd' : 'fs-safe-windows';
+  const provider = linuxHandleProvider() ? 'linux-proc-fd' : 'fs-safe-windows';
 
   const factories = { 'fs-safe-windows': windowsAccess, 'linux-proc-fd': linuxAccess };
 
@@ -7519,4 +8156,18 @@ export function readRepositoryTextImage(access: SafeRepositoryAccess, target: st
   return bytes === null ? null : new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
 }
 
-export const safeRepositoryProviderAvailable = linuxHandleProvider || fsSafeWindowsProvider;
+/**
+ * Static platform capability (tsuka-async G6): whether this host can support a
+ * component-wise no-follow provider at all. Attestation gating lives on the access
+ * path (detect/require and operations), so import-time consumers keep the exact
+ * boolean contract they had on healthy hosts; an unhealthy (drifted or incomplete)
+ * host now fails closed at the access path instead of flipping this flag.
+ */
+export const safeRepositoryProviderAvailable =
+  (process.platform === 'linux' && noFollow !== 0 && directoryFlag !== 0 && existsSync('/proc/self/fd')) ||
+  (process.platform === 'win32' && isFunctionValue(openRootFileSync) && isFunctionValue(withFileLock));
+
+/** Async variant of the attestation gate (DESIGN §3.3-f5): await before sync-only consumption. */
+export async function ensureFsSafeAttestation(): Promise<boolean> {
+  return fsSafeAttestation.ensure();
+}

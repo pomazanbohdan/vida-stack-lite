@@ -116,7 +116,7 @@
   },
   "bin/fs-safe-native-import-boundary.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 3
+      "count": 1
     },
     "anti-slop/no-unknown-returns": {
       "count": 2
@@ -510,7 +510,7 @@
   },
   "src/config/safe-repository-access.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 9
+      "count": 5
     }
   },
   "src/config/service-operation-custody.ts": {
@@ -1684,6 +1684,14 @@
       "count": 1
     }
   },
+  "tests/helpers/windows-live-fs-probes.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 5
+    },
+    "anti-slop/no-unknown-returns": {
+      "count": 5
+    }
+  },
   "tests/historical-terminal-synthesis-capture.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 1
@@ -2305,11 +2313,8 @@
     }
   },
   "tests/windows-live-attestation.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 5
-    },
     "anti-slop/no-unknown-returns": {
-      "count": 8
+      "count": 2
     }
   },
   "tests/windows-owned-process.test.ts": {

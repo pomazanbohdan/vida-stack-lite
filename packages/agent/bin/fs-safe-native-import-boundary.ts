@@ -66,6 +66,7 @@ function isIdentifierNode(value: unknown): value is Identifier {
   return object(value) && value.type === 'Identifier' && isStringValue(value.name);
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- AST eraser: this is the parser the rule asks for (strips as/type-assertion/non-null/paren wrappers off unknown syntax nodes).
 function erased(value: unknown): unknown {
   while (
     object(value) &&
@@ -87,6 +88,7 @@ function isPatternArray(value: Pattern): value is readonly Pattern[] {
   return Array.isArray(value);
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- recipe matcher: the unknown side is already-parsed syntax data walked against the finite maintained pattern (erased + isUnknownArray + field checks).
 function matches(value: unknown, pattern: Pattern): boolean {
   value = erased(value);
 
@@ -147,6 +149,25 @@ const helpers = [
   'matchesAttestedNativeBinding',
   'loadLinuxNativeBinding',
   'loadWindowsNativeBinding',
+  // tsuka-async G6 deferred-attestation surface (existence-pinned; lazy slots replace
+  // the former module-load constants).
+  'fsSafeAttestation',
+  'fsSafeAttestedSlots',
+  'computeFsSafeAttestation',
+  'ensureFsSafeAttestation',
+  'readFsSafePackageFileAsync',
+  'resolveFsSafePackageRootAsync',
+  'resolveFsSafeNativePackageRootAsync',
+  'fsSafePackageTreeHashAsync',
+  'matchesAttestedNativeBindingAsync',
+  'matchesWindowsNativeBindingAsync',
+  'loadLinuxNativeBindingAttestation',
+  'loadLinuxNativeBindingAsync',
+  'loadWindowsNativeBindingAttestation',
+  'loadWindowsNativeBindingAsync',
+  'assertLinuxNativeProviderCurrentAsync',
+  'windowsLargeProviderAsync',
+  'windowsDirectoryProviderAsync',
 ];
 
 const imports = new Map([
@@ -160,6 +181,7 @@ const imports = new Map([
   ['fsSafePackageManifest', './fs-safe-attestation.js'],
   ['fsSafeVersion', './fs-safe-attestation.js'],
   ['fsSafePackageTreeSha256ByNativeTarget', './fs-safe-attestation.js'],
+  ['createDeferredAttestation', './deferred-attestation.js'],
 ]);
 
 const pinnedWindowsImports = new Map([
@@ -234,7 +256,7 @@ function windowsModuleEntriesCurrent(modules: QualifiedWindowsModules): boolean 
 }
 function matchesWindowsNativeBinding(binding: WindowsNativeBinding, modules: QualifiedWindowsModules | undefined): boolean {
   if (modules === undefined) return matchesAttestedNativeBinding(binding, true);
-  const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot, fsSafePackageNativeTarget);
+  const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot(), fsSafePackageNativeTarget());
   return path.join(nativeRoot, 'fs-safe-native.node') === modules.nativeKey && windowsModuleEntriesCurrent(modules);
 }
 function assertAncestorChain(root: string, label: string): void {
@@ -308,7 +330,7 @@ function readBoundedBuffer(
     const bytesRead = readSync(fd, buffer, used, buffer.length - used, positional ? total : null);
     total += bytesRead;
     used += bytesRead;
-    reject(total > limit, label + ' exceeds the bounded repository read size');
+    reject(exceedsBoundedByteBudget(total, limit), label + ' exceeds the bounded repository read size');
     if (bytesRead === 0) {
       if (used > 0) chunks.push(buffer.subarray(0, used));
       return Buffer.concat(chunks, total);
@@ -482,7 +504,7 @@ function fsSafePackageTreeHash(root: string, nativeTarget: string, binding?: Win
 function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
   const expectedMethods = qualifiedWindowsMethods;
   if (
-    !fsSafePackageAttested ||
+    !fsSafePackageAttested() ||
     process.platform !== 'win32' ||
     getFsSafeNativeConfig().mode === 'off' ||
     !qualifiedWindowsBinding ||
@@ -506,12 +528,12 @@ function liveQualifiedWindowsBinding(): WindowsNativeBinding | undefined {
   return binding;
 }
 function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
-  if (!fsSafePackageAttested || process.platform !== 'win32' || getFsSafeNativeConfig().mode === 'off')
+  if (!fsSafePackageAttested() || process.platform !== 'win32' || getFsSafeNativeConfig().mode === 'off')
     return undefined;
   const modules = qualifiedWindowsModules;
   if (modules !== undefined && !windowsModuleEntriesCurrent(modules)) return undefined;
   const requiredNativeModule: unknown =
-    modules?.exports ?? moduleRequire(path.join(fsSafePackageRoot, 'dist', 'native.js'));
+    modules?.exports ?? moduleRequire(path.join(fsSafePackageRoot(), 'dist', 'native.js'));
   const isNativeModuleExports = (value: unknown): value is QualifiedWindowsModules['exports'] =>
     isRecordValue(value) &&
     (!('getNativeBinding' in value) || value.getNativeBinding === undefined || isFunctionValue(value.getNativeBinding));
@@ -533,12 +555,12 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
   )
     return undefined;
   if (qualifiedWindowsBinding && !matchesWindowsNativeBinding(binding, modules)) return undefined;
-  const expected = fsSafePackageTreeSha256ByNativeTarget[fsSafePackageNativeTarget];
+  const expected = fsSafePackageTreeSha256ByNativeTarget[fsSafePackageNativeTarget()];
   const packageStillAttested =
     expected !== undefined &&
     fsSafePackageTreeHash(
-      fsSafePackageRoot,
-      fsSafePackageNativeTarget,
+      fsSafePackageRoot(),
+      fsSafePackageNativeTarget(),
       qualifiedWindowsBinding ? binding : undefined,
     ) === expected;
   if (
@@ -552,8 +574,8 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
   if (!qualifiedWindowsBinding) {
     // Only loaded module identities are retained; this does not attest current package bytes.
     try {
-      const jsKey = moduleRequire.resolve(path.join(fsSafePackageRoot, 'dist', 'native.js'));
-      const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot, fsSafePackageNativeTarget);
+      const jsKey = moduleRequire.resolve(path.join(fsSafePackageRoot(), 'dist', 'native.js'));
+      const nativeRoot = resolveFsSafeNativePackageRoot(fsSafePackageRoot(), fsSafePackageNativeTarget());
       const nativeKey = moduleRequire.resolve(path.join(nativeRoot, 'fs-safe-native.node'));
       const jsEntry = moduleRequire.cache[jsKey];
       const nativeEntry = moduleRequire.cache[nativeKey];
@@ -569,6 +591,84 @@ function loadWindowsNativeBinding(): WindowsNativeBinding | undefined {
   }
   qualifiedWindowsBinding ??= binding;
   qualifiedWindowsMethods ??= methods;
+  return binding;
+}
+async function loadWindowsNativeBindingAttestation(
+  root: string,
+  nativeTarget: string,
+): Promise<WindowsNativeBinding | undefined> {
+  if (getFsSafeNativeConfig().mode === 'off') return undefined;
+  const modules = qualifiedWindowsModules;
+
+  if (modules !== undefined && !windowsModuleEntriesCurrent(modules)) return undefined;
+
+  const requiredNativeModule: unknown =
+    modules?.exports ?? moduleRequire(path.join(root, 'dist', 'native.js'));
+
+  const isNativeModuleExports = (value: unknown): value is QualifiedWindowsModules['exports'] =>
+    isRecordValue(value) &&
+    (!('getNativeBinding' in value) || value.getNativeBinding === undefined || isFunctionValue(value.getNativeBinding));
+
+  if (!isNativeModuleExports(requiredNativeModule)) return undefined;
+  const nativeModule = requiredNativeModule;
+  const getterValue: unknown = Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value;
+  const isNativeGetter = (value: unknown): value is QualifiedWindowsModules['getter'] => isFunctionValue(value);
+  const getter = modules?.getter ?? (isNativeGetter(getterValue) ? getterValue : undefined);
+
+  if (!isFunctionValue(getter)) return undefined;
+  const binding = getter.call(nativeModule);
+
+  if (!binding) return undefined;
+  const methods = windowsNativeMethodValues(binding);
+
+  if (methods.some((method) => !isFunctionValue(method))) return undefined;
+
+  if (
+    qualifiedWindowsBinding &&
+    (binding !== qualifiedWindowsBinding || methods.some((method, index) => method !== qualifiedWindowsMethods![index]))
+  )
+    return undefined;
+
+  if (qualifiedWindowsBinding && !(await matchesWindowsNativeBindingAsync(binding, modules, root, nativeTarget)))
+    return undefined;
+  const expected = fsSafePackageTreeSha256ByNativeTarget[nativeTarget];
+
+  const packageStillAttested =
+    expected !== undefined &&
+    (await fsSafePackageTreeHashAsync(root, nativeTarget, qualifiedWindowsBinding ? binding : undefined)) === expected;
+
+  if (
+    !packageStillAttested ||
+    getFsSafeNativeConfig().mode === 'off' ||
+    !(await matchesWindowsNativeBindingAsync(binding, modules, root, nativeTarget)) ||
+    windowsNativeMethodValues(binding).some((method, index) => method !== methods[index]) ||
+    (modules !== undefined && !windowsModuleEntriesCurrent(modules))
+  )
+    return undefined;
+
+  if (!qualifiedWindowsBinding) {
+    // Only loaded module identities are retained; this does not attest current package bytes.
+    try {
+      const jsKey = moduleRequire.resolve(path.join(root, 'dist', 'native.js'));
+      const nativeRoot = await resolveFsSafeNativePackageRootAsync(root, nativeTarget);
+      const nativeKey = moduleRequire.resolve(path.join(nativeRoot, 'fs-safe-native.node'));
+      const jsEntry = moduleRequire.cache[jsKey];
+      const nativeEntry = moduleRequire.cache[nativeKey];
+
+      if (
+        Object.getOwnPropertyDescriptor(nativeModule, 'getNativeBinding')?.value === getter &&
+        jsEntry?.exports === nativeModule &&
+        nativeEntry?.exports === binding
+      )
+        qualifiedWindowsModules = { jsKey, nativeKey, jsEntry, nativeEntry, exports: nativeModule, getter };
+    } catch {
+      // An unavailable cache identity denies read-only use without changing mutation qualification.
+    }
+  }
+
+  qualifiedWindowsBinding ??= binding;
+  qualifiedWindowsMethods ??= methods;
+
   return binding;
 }
 ` +
@@ -614,6 +714,7 @@ function windowsCacheCalls(
   const module = initializer(loader, 3);
   const load = module?.type === 'LogicalExpression' ? erased(module.right) : null;
   const attested = initializer(loader, 18);
+
   const qualifiedRoot = initializer(matcher, 1);
   const cache = loader?.body.body[20];
 
@@ -646,6 +747,51 @@ function windowsCacheCalls(
   };
 }
 
+/** Collects module-identity loads inside one recipe-pinned declaration. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- AST walker entry: the node is already-parsed recipe syntax; every access below is shape-checked (Array.isArray/object/isCallExpression/type checks) before use.
+function collectLoaderCalls(node: unknown): CallExpression[] {
+  const found: CallExpression[] = [];
+
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- same AST-walker boundary as the entry; shape-checked before each access.
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+
+      return;
+    }
+
+    if (!object(value)) return;
+
+    if (isCallExpression(value)) {
+      const callee: unknown = value.callee;
+
+      // SAFETY: every cast below is guarded by the adjacent object()/type === 'Identifier'|'MemberExpression' checks in this same expression.
+      const isOwner =
+        object(callee) && callee.type === 'Identifier'
+          ? String((callee as { name?: string }).name) === 'moduleRequire'
+          : object(callee) &&
+            callee.type === 'MemberExpression' &&
+            object((callee as { object?: unknown }).object) &&
+            (callee as { object: { type?: string; name?: string } }).object.type === 'Identifier' &&
+            (callee as { object: { name?: string } }).object.name === 'moduleRequire' &&
+            object((callee as { property?: unknown }).property) &&
+            (callee as { property: { type?: string; name?: string } }).property.type === 'Identifier' &&
+            (callee as { property: { name?: string } }).property.name === 'resolve';
+
+      if (isOwner) found.push(value);
+    }
+
+    for (const key of Object.keys(value)) {
+      // SAFETY: object(value) checked above; Object.keys yields only own keys of the checked node.
+      visit((value as Record<string, unknown>)[key]); // oxlint-disable-line anti-slop/no-unsafe-dictionary-type -- syntax-tree child walk over the already shape-checked node's own properties.
+    }
+  };
+
+  visit(node);
+
+  return found;
+}
+
 function matchPinnedWindowsRecipe(
   recipe: BoundaryDeclarations,
   actual: BoundaryDeclarations,
@@ -668,15 +814,21 @@ function matchPinnedWindowsRecipe(
   );
 }
 
-const root = id('fsSafePackageRoot'),
-  target = id('fsSafePackageNativeTarget');
+const root = call(id('fsSafePackageRoot')),
+  target = call(id('fsSafePackageNativeTarget'));
 
-const digest = member(id('fsSafePackageTreeSha256ByNativeTarget'), 'fsSafePackageNativeTarget', true);
+const digest: Pattern = {
+  type: 'MemberExpression',
+  object: id('fsSafePackageTreeSha256ByNativeTarget'),
+  property: call(id('fsSafePackageNativeTarget')),
+  computed: true,
+};
+
 const treeHash = call(id('fsSafePackageTreeHash'), root, target);
 
 const metadata = (root: Pattern): Pattern =>
   call(
-    member(id('JSON'), 'parse'),
+    id('decodePackageMetadata'),
     call(member(call(id('readFsSafePackageFile'), root, text('package.json')), 'toString'), text('utf8')),
   );
 
@@ -791,9 +943,6 @@ function hasClosedBoundaryReferences(
 
   register(initializer(functions.get('fsSafePackageTreeHash'), 0));
   register(initializer(functions.get('matchesAttestedNativeBinding'), 1));
-  const attested = constants.get('fsSafePackageAttested')?.declarations[0]?.init;
-
-  if (attested?.type === 'BinaryExpression') register(attested.left);
 
   for (const name of ['loadLinuxNativeBinding', 'loadWindowsNativeBinding']) {
     if (name === 'loadWindowsNativeBinding' && windowsCache) {
@@ -807,8 +956,48 @@ function hasClosedBoundaryReferences(
     }
   }
 
+  // tsuka-async G6: the sync first-use pass (DESIGN family 5) re-runs the pinned tree
+  // hash once per process; that reference joins the closed synchronous set.
+  const syncAttestation = functions.get('attestFsSafeRepositoryAccessSync');
+
+  if (syncAttestation) {
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- AST walker closure: the attestation function is already-parsed syntax; every access is shape-checked before use.
+    const visitSync = (value: unknown): void => {
+      if (Array.isArray(value)) {
+        value.forEach(visitSync);
+
+        return;
+      }
+
+      if (!object(value)) return;
+
+      // SAFETY: object(value) checked above; the narrow shape only reads type/callee fields for the equality test.
+      const node = value as { type?: string; callee?: { type?: string; name?: string } };
+
+      if (
+        node.type === 'CallExpression' &&
+        node.callee?.type === 'Identifier' &&
+        node.callee.name === 'fsSafePackageTreeHash'
+      ) {
+        const rawNode: unknown = value;
+        // SAFETY: the equality test above established CallExpression shape on the checked node.
+        register(rawNode as Node);
+      }
+
+      for (const key of Object.keys(value)) {
+        // SAFETY: object(value) checked above; Object.keys yields only own keys of the checked node.
+        visitSync((value as Record<string, unknown>)[key]); // oxlint-disable-line anti-slop/no-unsafe-dictionary-type -- syntax-tree child walk over the already shape-checked node's own properties.
+      }
+    };
+
+    visitSync(syncAttestation);
+  }
+
+  // tsuka-async G6: the former fsSafePackageAttested constant no longer exists (the
+  // tree-hash call moved into the deferred compute, whose async callees are outside
+  // the finite synchronous reference set), so one registered reference drops.
   return (
-    expectedReferences.size === (windowsCache ? 9 : 7) &&
+    expectedReferences.size === (windowsCache ? 9 : 8) &&
     callReferences.length === expectedReferences.size &&
     !callReferences.some((node) => !expectedReferences.has(node))
   );
@@ -1043,17 +1232,34 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
           }),
         ),
       ) ||
-      !matches(
-        constants.get('fsSafePackageRoot'),
-        variable('fsSafePackageRoot', call(id('resolveFsSafePackageRoot'))),
+      !functionMatches(
+        functions.get('fsSafeAttestedSlots'),
+        [],
+        [
+          variable('slots', id('fsSafeAttestationSlots')),
+          {
+            type: 'IfStatement',
+            test: logical('||', unary('!', call(member(id('fsSafeAttestation'), 'observe'))), unary('!', id('slots'))),
+            consequent: expression(call(id('fail'), text('fs-safe package attestation is not established'))),
+            alternate: null,
+          },
+          returned(id('slots')),
+        ],
       ) ||
-      !matches(
-        constants.get('fsSafePackageNativeTarget'),
-        variable('fsSafePackageNativeTarget', call(id('fsSafeNativeTarget'))),
+      !functionMatches(
+        functions.get('fsSafePackageRoot'),
+        [],
+        [returned(member(call(id('fsSafeAttestedSlots')), 'root'))],
       ) ||
-      !matches(
-        constants.get('fsSafePackageAttested'),
-        variable('fsSafePackageAttested', binary('===', treeHash, digest)),
+      !functionMatches(
+        functions.get('fsSafePackageNativeTarget'),
+        [],
+        [returned(member(call(id('fsSafeAttestedSlots')), 'nativeTarget'))],
+      ) ||
+      !functionMatches(
+        functions.get('fsSafePackageAttested'),
+        [],
+        [returned(call(member(id('fsSafeAttestation'), 'observe')))],
       )
     )
       return allowed;
@@ -1275,7 +1481,7 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
               type: 'IfStatement',
               test: logical(
                 '||',
-                unary('!', id('fsSafePackageAttested')),
+                unary('!', call(id('fsSafePackageAttested'))),
                 binary('!==', member(id('process'), 'platform'), text(platform)),
               ),
               consequent: returned(id('undefined')),
@@ -1342,12 +1548,20 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
     }
 
     const resolution = erased(initializer(functions.get('resolveFsSafeNativePackageRoot'), 2));
+    const deferredResolution = erased(initializer(functions.get('resolveFsSafeNativePackageRootAsync'), 2));
     const identity = functions.get('matchesAttestedNativeBinding')?.body.body[2];
 
     const firstArgument: unknown =
       object(resolution) && Array.isArray(resolution.arguments) ? resolution.arguments[0] : undefined;
 
+    const deferredFirstArgument: unknown =
+      object(deferredResolution) && Array.isArray(deferredResolution.arguments)
+        ? deferredResolution.arguments[0]
+        : undefined;
+
     if (isCallExpression(firstArgument)) allowed.add(firstArgument);
+
+    if (isCallExpression(deferredFirstArgument)) allowed.add(deferredFirstArgument);
 
     if (
       identity?.type === 'ReturnStatement' &&
@@ -1355,6 +1569,49 @@ export function createFsSafeNativeImportBoundary(tree: Node, file: string, parse
       identity.argument.right.type === 'CallExpression'
     )
       allowed.add(identity.argument.right);
+
+    // tsuka-async G6: the deferred qualification cores hold the same module-identity
+    // loads as the pinned sync loaders. Admit each call only in its exact pinned
+    // shape, so a mutated argument stays unsealed exactly like the sync loaders.
+    const pinnedLinuxLoad = functions.get('loadLinuxNativeBindingAttestation');
+    const pinnedIdentity = functions.get('matchesAttestedNativeBindingAsync');
+    const pinnedWindowsLoad = functions.get('loadWindowsNativeBindingAttestation');
+
+    if (!pinnedLinuxLoad || !pinnedIdentity || !pinnedWindowsLoad) return new Set();
+
+    if (
+      !matches(
+        erased(pinnedLinuxLoad.body.body[0]),
+        variable(
+          'requiredNativeModule',
+          call(id('moduleRequire'), call(member(id('path'), 'join'), id('root'), text('dist'), text('native.js'))),
+        ),
+      ) ||
+      !matches(
+        erased(pinnedIdentity.body.body[2]),
+        returned(
+          binary(
+            '===',
+            id('binding'),
+            call(id('moduleRequire'), call(member(id('path'), 'join'), id('nativeRoot'), text('fs-safe-native.node'))),
+          ),
+        ),
+      )
+    )
+      return new Set();
+
+    type PinnedDeclaration = { declarations: { init: CallExpression }[] };
+
+    // SAFETY: the recipe-pinned shape check above (matches variable('requiredNativeModule', call(moduleRequire, ...))) established the declaration shape on body[0].
+    const linuxDeclaration = (pinnedLinuxLoad.body.body[0] as PinnedDeclaration).declarations[0];
+
+    if (linuxDeclaration) allowed.add(linuxDeclaration.init);
+    // SAFETY: the recipe-pinned shape check above (matches returned(binary('===', binding, call(moduleRequire, ...)))) established the return shape on body[2].
+    const identityRight = (pinnedIdentity.body.body[2] as { argument: { right: CallExpression } }).argument.right;
+    allowed.add(identityRight);
+
+    // The Windows deferred core is pinned whole by the recipe above; its loads follow it.
+    for (const load of collectLoaderCalls(pinnedWindowsLoad)) allowed.add(load);
 
     if (!hasClosedBoundaryReferences(functions, constants, callReferences, windowsCache)) return new Set();
 

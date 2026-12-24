@@ -21,15 +21,32 @@ export interface DeferredAttestation {
 
   /** Post-attestation drift check; only an attested state may re-run the computation. */
   revalidate(): Promise<boolean>;
+
+  /**
+   * Synchronous publish of a completed qualification (tsuka-async G6 coordinator
+   * ruling: the async compute publishes through this path; there is no sync-compute
+   * factory variant). The factory settle routes through it, and the product's sync
+   * entry points publish their own first-use qualification through it (DESIGN
+   * family 5); the seam object is module-internal, so the publish stays closed.
+   */
+  markAttested(): void;
 }
 
 export function createDeferredAttestation(compute: () => Promise<boolean>): DeferredAttestation {
   let state: DeferredAttestationState = 'unknown';
   let flight: Promise<boolean> | undefined;
 
-  const settle = (qualified: boolean): boolean => {
-    state = qualified ? 'attested' : 'denied';
+  const markAttested = (): void => {
+    state = 'attested';
     flight = undefined;
+  };
+
+  const settle = (qualified: boolean): boolean => {
+    if (qualified) markAttested();
+    else {
+      state = 'denied';
+      flight = undefined;
+    }
 
     return qualified;
   };
@@ -61,6 +78,7 @@ export function createDeferredAttestation(compute: () => Promise<boolean>): Defe
       return run();
     },
     observe: () => state === 'attested',
+    markAttested,
     revalidate: () => (state === 'attested' ? run() : Promise.resolve(false)),
   };
 }

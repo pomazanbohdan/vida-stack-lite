@@ -2,11 +2,6 @@
   "version": 1,
   "findings": [
     {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#readFsSafePackageFile",
-      "fingerprint": "8e1f9bb1c79789cc"
-    },
-    {
       "rule": "module-cycle",
       "key": "directories:src/config,src/documentation,src/governance,src/lifecycle,src/orchestration,src/work-items",
       "fingerprint": "c13e82131d08103a"

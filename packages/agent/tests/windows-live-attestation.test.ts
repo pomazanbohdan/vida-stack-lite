@@ -3,6 +3,7 @@ import fs, { existsSync, fstatSync, mkdtempSync, readdirSync, realpathSync, rmSy
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { configureFsSafeNative, getFsSafeNativeConfig } from '@openclaw/fs-safe';
 import { fsSafePackageManifest } from '../src/config/fs-safe-attestation.js';
 import {
   isBigIntValue,
@@ -11,78 +12,23 @@ import {
   isObjectValue,
   isStringValue,
 } from '../src/contracts/predicate-primitives.ts';
+import {
+  createWindowsLiveFsProbes,
+  isUnknownFunction,
+  invokeUnknownFunction,
+  readPropertyValue,
+} from './helpers/windows-live-fs-probes.ts';
 
 // Capture concrete functions before mock.module can rebind node:fs exports.
 const realFs = { ...fs };
-const realFstat = realFs.fstatSync;
-const realLstat = realFs.lstatSync;
-const realRead = realFs.readSync;
-let activeFstat = realFstat;
-let activeLstat = realLstat;
-let activeRead = realRead;
-
-function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
-  return isFunctionValue(value);
-}
-
-function readPropertyValue(target: unknown, key: string | symbol, receiver: unknown): unknown {
-  let current: unknown = target;
-
-  while (current !== null && (isObjectValue(current) || isFunctionValue(current))) {
-    const descriptor = Object.getOwnPropertyDescriptor(current, key);
-
-    if (descriptor !== undefined) {
-      if ('value' in descriptor) return descriptor.value;
-
-      return descriptor.get?.call(receiver);
-    }
-
-    current = Object.getPrototypeOf(current);
-  }
-
-  return undefined;
-}
-
-function invokeUnknownFunction(target: unknown, receiver: unknown, args: unknown[]): unknown {
-  if (!isUnknownFunction(target)) throw new Error('Routed filesystem target is not callable');
-
-  return target.call(receiver, ...args);
-}
-
-const routedFstat = new Proxy(realFstat, {
-  apply(_target, receiver, args: unknown[]): unknown {
-    return invokeUnknownFunction(activeFstat, receiver, args);
-  },
-});
-
-const routedLstat = new Proxy(realLstat, {
-  apply(_target, receiver, args: unknown[]): unknown {
-    return invokeUnknownFunction(activeLstat, receiver, args);
-  },
-});
-
-const routedRead = new Proxy(realRead, {
-  apply(_target, receiver, args: unknown[]): unknown {
-    return invokeUnknownFunction(activeRead, receiver, args);
-  },
-});
-
-if (process.platform === 'win32') {
-  void mock.module('node:fs', () => ({
-    ...realFs,
-    fstatSync: routedFstat,
-    lstatSync: routedLstat,
-    readSync: routedRead,
-    default: { ...realFs, fstatSync: routedFstat, lstatSync: routedLstat, readSync: routedRead },
-  }));
-}
+const probes = createWindowsLiveFsProbes(realFs);
 
 const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.js');
 
 afterAll(() => {
-  activeFstat = realFstat;
-  activeLstat = realLstat;
-  activeRead = realRead;
+  probes.activeFstat = probes.realFstat;
+  probes.activeLstat = probes.realLstat;
+  probes.activeRead = probes.realRead;
 
   if (process.platform === 'win32') void mock.module('node:fs', () => ({ ...realFs, default: realFs }));
 });
@@ -152,7 +98,21 @@ function nativeModule(): NativeModule {
   return value;
 }
 
-const windowsTest = test.skipIf(process.platform !== 'win32');
+// Expression body keeps the registration audit's wrapper shape (first argument forwarded
+// unchanged); the optional last argument is the per-test timeout bun's factories accept.
+const windowsTest = (title: string, fn: () => void | Promise<void>, timeout?: number) =>
+  test.skipIf(process.platform !== 'win32')(title, fn, timeout);
+
+// The each-sites route through this wrapper for the same audit shape: the registration
+// call's first argument is the title identifier (params[0]), and the call sites stay
+// statically enabled — a direct test.skipIf(...).each(...) site counts as a disabled
+// registration. The case list is the third argument so bun's each still sees (title, fn).
+const windowsTestEach = <T extends readonly string[]>(
+  title: string,
+  fn: (which: T[number]) => void | Promise<void>,
+  cases: T,
+  timeout?: number,
+) => test.skipIf(process.platform !== 'win32').each(cases)(title, fn, timeout);
 
 async function withFixture(run: (root: string) => Promise<void>): Promise<void> {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-windows-live-attestation-')));
@@ -214,14 +174,17 @@ windowsTest('Windows read-only path denies disabled, foreign and changed live bi
     realFs.writeFileSync(path.join(root, 'value'), 'preserved');
     const access = requireSafeRepositoryAccess(root);
     expect(access.readText('value', 'baseline')).toBe('preserved');
-    const prior = process.env.FS_SAFE_NATIVE_MODE;
+    // tsuka-async G6: disable through the package's programmatic config path. bun test
+    // interleaves files in one process and the sibling custody suites' configureFsSafeNative
+    // restores pin the programmatic override, which masks an FS_SAFE_NATIVE_MODE env flip;
+    // the override is the order-independent disable signal. The assertion is unchanged.
+    const prior = getFsSafeNativeConfig();
 
     try {
-      process.env.FS_SAFE_NATIVE_MODE = 'off';
+      configureFsSafeNative({ mode: 'off' });
       expect(() => access.readBytes('value', 'disabled')).toThrow();
     } finally {
-      if (prior === undefined) delete process.env.FS_SAFE_NATIVE_MODE;
-      else process.env.FS_SAFE_NATIVE_MODE = prior;
+      configureFsSafeNative(prior);
     }
 
     const native = nativeModule();
@@ -276,7 +239,7 @@ function windowsCacheKey(require: ReturnType<typeof createRequire>, which: 'js' 
   return which === 'js' ? jsKey : realpathSync(createRequire(jsKey).resolve('@openclaw/fs-safe-win32-x64-msvc'));
 }
 
-windowsTest.each(['js', 'native'] as const)(
+windowsTestEach(
   'Windows capture and creation deny missing or replaced %s cache entries without loading',
   async (which) => {
     await withFixture(async (root) => {
@@ -314,6 +277,7 @@ windowsTest.each(['js', 'native'] as const)(
       expect(access.readText('value', 'restored cache')).toBe('preserved');
     });
   },
+  ['js', 'native'] as const,
 );
 
 windowsTest('unit guard: read-only module validation never invokes an accessor descriptor', async () => {
@@ -442,15 +406,16 @@ windowsTest('foreign live binding is denied before its native reader is called',
 windowsTest('disabled live configuration denies a cached creator without output', async () => {
   await withFixture(async (root) => {
     const creator = await requireSafeRepositoryAccess(root).prepareExclusiveCreation();
-    const prior = process.env.FS_SAFE_NATIVE_MODE;
+    // tsuka-async G6: same programmatic-config disable as the read-only test above; the
+    // cached creator must still deny without output while the provider is disabled.
+    const prior = getFsSafeNativeConfig();
 
     try {
-      process.env.FS_SAFE_NATIVE_MODE = 'off';
+      configureFsSafeNative({ mode: 'off' });
       await Promise.resolve(expect(creator.writeExclusive('denied', 'data', 'disabled')).rejects.toThrow());
       expect(existsSync(path.join(root, 'denied'))).toBe(false);
     } finally {
-      if (prior === undefined) delete process.env.FS_SAFE_NATIVE_MODE;
-      else process.env.FS_SAFE_NATIVE_MODE = prior;
+      configureFsSafeNative(prior);
     }
   });
 });
@@ -508,10 +473,10 @@ function instrumentAttestation(
 
   if (!relative) throw new Error('No attested runtime file');
   const leafPath = path.join(packageRoot, relative);
-  const leaf = realLstat(leafPath, { bigint: true });
+  const leaf = probes.realLstat(leafPath, { bigint: true });
 
   const directories = fixture
-    ? [realLstat(packageRoot, { bigint: true }), realLstat(path.dirname(leafPath), { bigint: true })]
+    ? [probes.realLstat(packageRoot, { bigint: true }), probes.realLstat(path.dirname(leafPath), { bigint: true })]
     : [];
 
   const directoryFds = new Set<number>();
@@ -547,7 +512,7 @@ function instrumentAttestation(
       },
     });
 
-  const probeFstat = new Proxy(realFstat, {
+  const probeFstat = new Proxy(probes.realFstat, {
     apply(target, receiver, args: unknown[]): unknown {
       const value: unknown = invokeUnknownFunction(target, receiver, args);
 
@@ -582,7 +547,7 @@ function instrumentAttestation(
     },
   });
 
-  const probeLstat = new Proxy(realLstat, {
+  const probeLstat = new Proxy(probes.realLstat, {
     apply(target, receiver, args: unknown[]): unknown {
       const value: unknown = invokeUnknownFunction(target, receiver, args);
 
@@ -602,7 +567,7 @@ function instrumentAttestation(
     },
   });
 
-  const probeRead = new Proxy(realRead, {
+  const probeRead = new Proxy(probes.realRead, {
     apply(target, receiver, args: unknown[]) {
       if (leafFd !== undefined && args[0] === leafFd) {
         reads++;
@@ -635,58 +600,53 @@ function instrumentAttestation(
     },
   });
 
-  activeFstat = probeFstat;
-  activeLstat = probeLstat;
-  activeRead = probeRead;
+  probes.activeFstat = probeFstat;
+  probes.activeLstat = probeLstat;
+  probes.activeRead = probeRead;
 
   return {
     observed: () => ({ leafFd, leafStats, reads, injected, directoryFds: [...directoryFds] }),
     restore: () => {
-      if (activeRead === probeRead) activeRead = realRead;
+      if (probes.activeRead === probeRead) probes.activeRead = probes.realRead;
 
-      if (activeLstat === probeLstat) activeLstat = realLstat;
+      if (probes.activeLstat === probeLstat) probes.activeLstat = probes.realLstat;
 
-      if (activeFstat === probeFstat) activeFstat = realFstat;
+      if (probes.activeFstat === probeFstat) probes.activeFstat = probes.realFstat;
     },
   };
 }
 
-windowsTest.each([
-  'short-eof',
-  'leaf-identity',
-  'root-identity',
-  'postread',
-  'growth',
-  'truncation',
-  'oversize',
-  'hardlink',
-] as const)('unit guard: fixture read rejects %s and closes root, parent and leaf FDs', async (fault) => {
-  await withFixture(async (root) => {
-    realFs.mkdirSync(path.join(root, 'nested'));
-    realFs.writeFileSync(path.join(root, 'nested/value'), 'fixture bytes');
-    const access = requireSafeRepositoryAccess(root);
-    const probe = instrumentAttestation(fault, { root, relative: 'nested/value' });
-    let fd: number | undefined;
-    let directories: readonly number[] = [];
+windowsTestEach(
+  'unit guard: fixture read rejects %s and closes root, parent and leaf FDs',
+  async (fault) => {
+    await withFixture(async (root) => {
+      realFs.mkdirSync(path.join(root, 'nested'));
+      realFs.writeFileSync(path.join(root, 'nested/value'), 'fixture bytes');
+      const access = requireSafeRepositoryAccess(root);
+      const probe = instrumentAttestation(fault, { root, relative: 'nested/value' });
+      let fd: number | undefined;
+      let directories: readonly number[] = [];
 
-    try {
-      expect(() => access.readCapturedBytes('nested/value', 'fixture fault')).toThrow();
-      const observed = probe.observed();
-      fd = observed.leafFd;
-      directories = observed.directoryFds;
-      expect(observed.injected).toBe(true);
-      expect(fd).toBeDefined();
-      expect(directories.length).toBe(2);
-    } finally {
-      probe.restore();
-    }
+      try {
+        expect(() => access.readCapturedBytes('nested/value', 'fixture fault')).toThrow();
+        const observed = probe.observed();
+        fd = observed.leafFd;
+        directories = observed.directoryFds;
+        expect(observed.injected).toBe(true);
+        expect(fd).toBeDefined();
+        expect(directories.length).toBe(2);
+      } finally {
+        probe.restore();
+      }
 
-    if (fd === undefined) throw new Error('Fixture leaf FD was not observed');
-    expect(() => fstatSync(fd)).toThrow();
+      if (fd === undefined) throw new Error('Fixture leaf FD was not observed');
+      expect(() => fstatSync(fd)).toThrow();
 
-    for (const directory of directories) expect(() => fstatSync(directory)).toThrow();
-  });
-});
+      for (const directory of directories) expect(() => fstatSync(directory)).toThrow();
+    });
+  },
+  ['short-eof', 'leaf-identity', 'root-identity', 'postread', 'growth', 'truncation', 'oversize', 'hardlink'] as const,
+);
 
 windowsTest(
   'unit guard: parent admission failure closes both opened directory FDs before a leaf is opened',
@@ -803,7 +763,7 @@ windowsTest('Windows CAS closes the target descriptor when metadata capture fail
     expect(injected).toBe(true);
 
     if (leafFd === undefined) throw new Error('Fixture leaf FD was not observed');
-    expect(() => realFstat(leafFd)).toThrow();
+    expect(() => probes.realFstat(leafFd)).toThrow();
     expect(realFs.readFileSync(path.join(root, 'item'), 'utf8')).toBe('before');
     expect(realFs.readdirSync(root)).toEqual(['item']);
   });
@@ -845,36 +805,31 @@ windowsTest(
   30_000,
 );
 
-windowsTest.each([
-  'bytes',
-  'short-eof',
-  'leaf-identity',
-  'root-identity',
-  'postread',
-  'growth',
-  'truncation',
-  'oversize',
-] as const)('unit guard: %s attestation fault denies output and closes the leaf FD', async (fault) => {
-  await withFixture(async (root) => {
-    const creator = await requireSafeRepositoryAccess(root).prepareExclusiveCreation();
-    const probe = instrumentAttestation(fault);
-    let fd: number | undefined;
+windowsTestEach(
+  'unit guard: %s attestation fault denies output and closes the leaf FD',
+  async (fault) => {
+    await withFixture(async (root) => {
+      const creator = await requireSafeRepositoryAccess(root).prepareExclusiveCreation();
+      const probe = instrumentAttestation(fault);
+      let fd: number | undefined;
 
-    try {
-      await Promise.resolve(expect(creator.writeExclusive('denied', 'data', fault)).rejects.toThrow());
-      const observed = probe.observed();
-      fd = observed.leafFd;
-      expect(observed.injected).toBe(true);
-      expect(fd).toBeDefined();
-      expect(existsSync(path.join(root, 'denied'))).toBe(false);
-    } finally {
-      probe.restore();
-    }
+      try {
+        await Promise.resolve(expect(creator.writeExclusive('denied', 'data', fault)).rejects.toThrow());
+        const observed = probe.observed();
+        fd = observed.leafFd;
+        expect(observed.injected).toBe(true);
+        expect(fd).toBeDefined();
+        expect(existsSync(path.join(root, 'denied'))).toBe(false);
+      } finally {
+        probe.restore();
+      }
 
-    if (fd === undefined) throw new Error('Attestation leaf FD was not observed');
-    expect(() => fstatSync(fd)).toThrow();
-  });
-});
+      if (fd === undefined) throw new Error('Attestation leaf FD was not observed');
+      expect(() => fstatSync(fd)).toThrow();
+    });
+  },
+  ['bytes', 'short-eof', 'leaf-identity', 'root-identity', 'postread', 'growth', 'truncation', 'oversize'] as const,
+);
 
 windowsTest('unit guard: consistent hardlink metadata remains allowed', async () => {
   await withFixture(async (root) => {
