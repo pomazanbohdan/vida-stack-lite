@@ -550,9 +550,8 @@
     "tests/coverage-cli-child.test.ts",
     "tests/final-assurance-public.test.ts",
     "tests/init-entrypoint-v8.test.ts",
-    "tests/bun/host-state.test.ts"
+    "tests/bun/host-state.test.ts",
+    "tests/run-entrypoint-mutation-frontier.test.ts"
   ],
-  "excluded": {
-    "tests/run-entrypoint-mutation.test.ts": "Cases register only when a mutation or coverage variable is set. With AGENT_RUNTIME_MUTATION_PART=bun on Windows 40 of 46 pass and 6 fail on two bin/run.ts defects: run preparation reads the Journal of absent Work, and a prewriter report without Host Work leaves its ledger open (2026-12-25)."
-  }
+  "excluded": {}
 }
