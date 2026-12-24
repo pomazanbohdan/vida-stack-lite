@@ -8,6 +8,7 @@ import type { HostStateStore } from '../host-state.js';
 import { expectedJavascriptFiles } from '../../tooling/maintained-source-inventory.js';
 import { hasExactKeys, isBooleanValue, isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 import { compareScopedSourceSnapshots, requireSnapshot } from './scoped-source-snapshot-comparison.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 type SourceReader = Pick<SafeRepositoryAccess, 'fileExists' | 'readBytes' | 'readStableBytes'>;
 
@@ -107,7 +108,6 @@ export interface IssuedScopedSourceSnapshot extends ScopedSourceSnapshot {
 }
 
 const persistedScopePathPattern = /^[A-Za-z]:/;
-const persistedScopeDigestPattern = /^[a-f0-9]{64}$/;
 
 function validPersistedScopeText(value: string): boolean {
   return (
@@ -149,11 +149,7 @@ function parsePersistedScopeEntry(value: unknown, prior: string | undefined): Sc
   if (!validPersistedScopePath(path, prior)) return null;
 
   if (value.exists === true) {
-    if (
-      !validPersistedScopeBytes(value.bytes) ||
-      !isStringValue(value.sha256) ||
-      !persistedScopeDigestPattern.test(value.sha256)
-    )
+    if (!validPersistedScopeBytes(value.bytes) || !isStringValue(value.sha256) || !SHA256_HEX.test(value.sha256))
       return null;
 
     return { path, exists: true, bytes: value.bytes, sha256: value.sha256 };
@@ -190,7 +186,7 @@ export function parseScopedSourceSnapshot(candidate: unknown): ScopedSourceSnaps
     candidate.schema === 'ScopedSourceSnapshot/v1' &&
       entries !== null &&
       isStringValue(candidate.digest) &&
-      persistedScopeDigestPattern.test(candidate.digest) &&
+      SHA256_HEX.test(candidate.digest) &&
       candidate.digest === canonicalJsonDigest({ schema: candidate.schema, entries }),
     'task source journal scope entries are invalid',
   );
@@ -212,8 +208,6 @@ export interface ScopedSourceChange {
   readonly before: ScopedSourceEntry;
   readonly after: ScopedSourceEntry;
 }
-
-const sourceHash = /^[a-f0-9]{64}$/;
 
 /** Read declared runtime bytes from a retained formation manifest. This is byte evidence only. */
 export function snapshotRuntimeManifestSources(
@@ -244,7 +238,7 @@ export function snapshotRuntimeManifestSources(
         validPersistedScopeBytes(bytes) &&
         bytes <= MAX_RUNTIME_PACKAGE_RESOURCE_BYTES &&
         isStringValue(sha256) &&
-        sourceHash.test(sha256),
+        SHA256_HEX.test(sha256),
       'runtime manifest input shape is invalid',
     );
     canonicalPaths([path]);
@@ -280,7 +274,7 @@ export function compareRuntimeEndpointSnapshots(
         snapshot.schema === 'ScopedSourceSnapshot/v1' &&
         Boolean(Array.isArray(snapshot.entries)) &&
         isStringValue(snapshot.digest) &&
-        sourceHash.test(snapshot.digest),
+        SHA256_HEX.test(snapshot.digest),
       'runtime endpoint shape is invalid',
     );
     const paths = canonicalPaths(snapshot.entries.map((entry) => entry.path));
@@ -303,7 +297,7 @@ export function compareRuntimeEndpointSnapshots(
           !validPersistedScopeBytes(bytes) ||
           bytes > MAX_RUNTIME_PACKAGE_RESOURCE_BYTES ||
           !isStringValue(sha256) ||
-          !sourceHash.test(sha256)
+          !SHA256_HEX.test(sha256)
         )
           return false;
         totalBytes += bytes;

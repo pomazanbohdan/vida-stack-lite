@@ -27,6 +27,7 @@ import {
   deliveredContinuationProofBinding,
 } from './delivered-work-continuation.js';
 import { isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { sha256Hex as sha256, SHA256_HEX } from '../contracts/check-primitives.js';
 
 export interface ConfiguredFrontierReceipt extends Omit<DeliveredWorkContinuationReceipt, 'historical_capture'> {
   readonly historical_capture: null;
@@ -110,9 +111,6 @@ function parseSessionBridgeSnapshot(value: unknown): SessionBridgeSnapshot {
   };
 }
 
-const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-const digestPattern = /^[a-f0-9]{64}$/;
-
 const exactKeys = (value: unknown, keys: readonly string[]) =>
   value !== null &&
   isObjectValue(value) &&
@@ -171,7 +169,7 @@ export function validateConfiguredFrontierReceiptStructure(input: FrontierValida
       exactKeys(receipt.frontier_snapshot, ['snapshot_bytes_base64', 'snapshot_sha256']) &&
       isStringValue(receipt.frontier_snapshot.snapshot_bytes_base64) &&
       receipt.frontier_snapshot.snapshot_bytes_base64.length <= 8 * 1024 * 1024 &&
-      digestPattern.test(receipt.frontier_snapshot.snapshot_sha256),
+      SHA256_HEX.test(receipt.frontier_snapshot.snapshot_sha256),
     'future configured-frontier receipt or immutable snapshot is malformed',
   );
 

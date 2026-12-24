@@ -19,8 +19,8 @@ import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { parseMastraSessionLedgerState } from './mastra-session-ledger-codec.js';
 import { parseRuntimeRebindStateVersion } from './runtime-code-rebind-contract.js';
 import { z } from 'zod';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
-const hashPattern = /^[a-f0-9]{64}$/;
 const byteLimit = 64 * 1024 * 1024;
 
 const textSchema = z
@@ -29,7 +29,7 @@ const textSchema = z
   .max(4096)
   .refine((value) => value.trim() === value && !/\p{Cc}/u.test(value));
 
-const digestSchema = z.string().regex(hashPattern);
+const digestSchema = z.string().regex(SHA256_HEX);
 const positiveSafeIntegerSchema = z.number().min(1).refine(Number.isSafeInteger);
 const nonnegativeSafeIntegerSchema = z.number().min(0).refine(Number.isSafeInteger);
 

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import {
   parseDocumentationPolicyTransitionEnvelope,
@@ -18,10 +17,9 @@ import {
   closeWorkspaceDatabaseWithAdmission,
 } from '../config/storage-read-admission.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
+import { sha256Hex as sha } from '../contracts/check-primitives.js';
 
 type RecordValue = Record<string, unknown>;
-
-const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`documentation policy transition: ${message}`);

@@ -38,6 +38,7 @@ import {
   type ConfiguredFrontierReceipt,
 } from './delivered-work-continuation-repair.js';
 import { isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export interface FailedPrewriterTransitionRequest {
   readonly schema: 'FailedPrewriterTransitionRequest/v1';
@@ -232,7 +233,7 @@ const exactKeys = (value: unknown, expected: string) =>
   Object.keys(value).sort().join(',') === expected.split(',').sort().join(',');
 
 const stateVersion = (value: StateVersion) =>
-  value && Number.isSafeInteger(value.revision) && value.revision > 0 && /^[a-f0-9]{64}$/.test(value.digest);
+  value && Number.isSafeInteger(value.revision) && value.revision > 0 && SHA256_HEX.test(value.digest);
 
 export function validateFailedPrewriterTransitionRequest(
   request: FailedPrewriterTransitionRequest,
@@ -254,7 +255,7 @@ export function validateFailedPrewriterTransitionRequest(
       stateVersion(request.expectedJournal) &&
       Number.isSafeInteger(request.expectedMaintenanceGeneration) &&
       request.expectedMaintenanceGeneration >= 0 &&
-      /^[a-f0-9]{64}$/.test(request.targetProjectContextDigest),
+      SHA256_HEX.test(request.targetProjectContextDigest),
     'request identity, keys or current versions differ',
   );
   const proof = validateClosedConfigRebindProof(request.sourceTransition);

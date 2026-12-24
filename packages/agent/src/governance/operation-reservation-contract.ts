@@ -4,14 +4,14 @@ import type { CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { isPlainRecord, isStrictRfc3339Timestamp } from '../contracts/public-ingress.js';
 import { RESERVATION_FENCING_TOKEN, WORKFLOW_STORE_ID_PATTERN } from './workflow-approval-consumption-contract.js';
 import type { OperationReservation, WorkflowApprovalStoreIdentity } from './edictum-boundary.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 const OPERATION_RESERVATION_SCHEMA = 'OperationReservation/v1';
 const WORKFLOW_STORE_IDENTITY_SCHEMA = 'EdictumWorkflowApprovalStoreIdentity/v1';
-const HEX64_DIGEST = /^[a-f0-9]{64}$/;
 
-const operationKey = z.string().regex(HEX64_DIGEST);
-const requestDigest = z.string().regex(HEX64_DIGEST);
-const resultDigest = z.string().regex(HEX64_DIGEST);
+const operationKey = z.string().regex(SHA256_HEX);
+const requestDigest = z.string().regex(SHA256_HEX);
+const resultDigest = z.string().regex(SHA256_HEX);
 const storeId = z.string().regex(WORKFLOW_STORE_ID_PATTERN);
 const fencingToken = z.string().regex(RESERVATION_FENCING_TOKEN);
 const createdAt = z.string().refine((value) => isStrictRfc3339Timestamp(value));

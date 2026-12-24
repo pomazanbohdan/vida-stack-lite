@@ -64,6 +64,7 @@ import { consumeRuntimeEnvelope, type RuntimeEnvelopeRevisionBinding } from '../
 import { structuredJsonValue, type CanonicalJsonValue } from '../contracts/canonical-json-core.js';
 import { loadRuntimeConfig, runtimeConfigDigest, type AgentRuntimeConfig } from '../config/runtime-config.js';
 import { isBooleanValue, isFunctionValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 const pick = <T>(condition: boolean, whenTrue: T, whenFalse: T): T => (condition ? whenTrue : whenFalse);
 const all = (...conditions: readonly boolean[]): boolean => conditions.every(Boolean);
@@ -375,7 +376,7 @@ export function createConfiguredEdictumWorkflow(
         const tenant = args.tenant;
         const project = args.project;
         requireCondition(
-          all(isStringValue(operation_hash), /^[a-f0-9]{64}$/.test(stringValue(operation_hash))),
+          all(isStringValue(operation_hash), SHA256_HEX.test(stringValue(operation_hash))),
           'Edictum runtime.write operation hash is required',
         );
         requireCondition(
@@ -494,7 +495,7 @@ export function createConfiguredEdictumWorkflow(
     );
     requireCondition(
       all(
-        /^[a-f0-9]{64}$/.test(receipt.operation_hash),
+        SHA256_HEX.test(receipt.operation_hash),
         /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(receipt.tenant),
         Buffer.byteLength(receipt.tenant, 'utf8') <= WORKFLOW_APPROVAL_IDENTITY_MAX_BYTES,
         /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(receipt.project),
@@ -529,7 +530,7 @@ export function createConfiguredEdictumWorkflow(
       'Edictum workflow approval expiry is invalid',
     );
     requireCondition(
-      /^[a-f0-9]{64}$/.test(receipt.evidence_digest),
+      SHA256_HEX.test(receipt.evidence_digest),
       'Edictum workflow approval evidence digest format is invalid',
     );
     const { evidence_digest: _evidenceDigest, ...unsignedReceipt } = receipt;
@@ -702,7 +703,7 @@ function validateWorkflowHostBindings(bindings: WorkflowHostBindings): void {
     all(
       isStringValue(bindings.storeId),
       WORKFLOW_STORE_ID_PATTERN.test(bindings.storeId),
-      bindings.configDigest === undefined || /^[a-f0-9]{64}$/.test(bindings.configDigest),
+      bindings.configDigest === undefined || SHA256_HEX.test(bindings.configDigest),
     ),
     'Edictum workflow host durable store binding is invalid',
   );
@@ -773,7 +774,7 @@ const hostGovernanceBindings = new WeakMap<object, Readonly<HostGovernancePersis
 
 /** @internal Issued by HostStateStore; not part of the published package API. */
 export function issueHostGovernanceCapability(storage: HostGovernancePersistence): HostGovernanceCapability {
-  requireCondition(/^[a-f0-9]{64}$/.test(storage.workspaceId), 'host governance workspace is invalid');
+  requireCondition(SHA256_HEX.test(storage.workspaceId), 'host governance workspace is invalid');
   const brandCarrier: HostGovernanceCapability = { [hostGovernanceBrand]: true };
   const capability: HostGovernanceCapability = Object.freeze(brandCarrier);
   hostGovernanceBindings.set(
@@ -892,7 +893,7 @@ function validWorkflowApprovalBinding(value: unknown): value is WorkflowApproval
     isStringValue(record.approval_id),
     WORKFLOW_APPROVAL_IDENTITY_PATTERN.test(stringValue(record.approval_id)),
     isStringValue(record.operation_hash),
-    /^[a-f0-9]{64}$/.test(stringValue(record.operation_hash)),
+    SHA256_HEX.test(stringValue(record.operation_hash)),
     isStringValue(record.tenant),
     WORKFLOW_APPROVAL_IDENTITY_PATTERN.test(stringValue(record.tenant)),
     isStringValue(record.project),
@@ -1817,7 +1818,7 @@ function validateNewReservationTransition(
     'commit-unknown reservation cannot carry a result digest',
   );
   requireCondition(
-    any(status !== 'applied', all(Boolean(resultDigest), /^[a-f0-9]{64}$/.test(stringValue(resultDigest)))),
+    any(status !== 'applied', all(Boolean(resultDigest), SHA256_HEX.test(stringValue(resultDigest)))),
     'applied reservation requires a valid result digest',
   );
   requireCondition(

@@ -94,6 +94,8 @@ export type {
   SynthesisObservationCorrectionPlan,
 } from './mastra-session-ledger.js';
 
+import { SHA256_HEX } from '../contracts/check-primitives.js';
+
 interface Issuance {
   readonly action_id: string;
   readonly issue_id: string;
@@ -811,7 +813,7 @@ export class PersistentSessionHandoffStore {
 
   constructor(database: Database, workspaceId: string, config: AgentRuntimeConfig, repositoryRoot?: string) {
     requireState(
-      database instanceof Database && /^[a-f0-9]{64}$/.test(workspaceId),
+      database instanceof Database && SHA256_HEX.test(workspaceId),
       'session host database binding is invalid',
     );
     this.#database = database;

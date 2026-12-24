@@ -24,6 +24,7 @@ import { withHostStateExclusiveTransaction } from '../host-state.js';
 import { validateHostOperationReservation } from '../governance/edictum-boundary.js';
 import { deriveWorkspaceId } from '../workspace-identity.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export interface StagedRuntimeWitness {
   readonly schema: 'VidaStagedRuntimeWitness/v1';
@@ -57,7 +58,7 @@ export async function createStagedRuntimeWitness(input: {
   readonly selection: WorkItemSelection;
 }): Promise<StagedRuntimeWitness> {
   const { repositoryRoot, payloadManifestSha256, workId, attempt, lifecycleRisk, selection } = input;
-  requireWitness(/^[a-f0-9]{64}$/.test(payloadManifestSha256), 'payload digest is invalid');
+  requireWitness(SHA256_HEX.test(payloadManifestSha256), 'payload digest is invalid');
   requireWitness(
     isStringValue(workId) && workId.length > 0 && Number.isSafeInteger(attempt) && attempt >= 1,
     'work attempt is invalid',

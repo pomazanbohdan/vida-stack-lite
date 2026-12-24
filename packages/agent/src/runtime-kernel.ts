@@ -81,6 +81,7 @@ import {
   type RuntimeTimingSink,
 } from './runtime-timing.js';
 import { isFunctionValue, isObjectValue, isStringValue } from './contracts/predicate-primitives.js';
+import { SHA256_HEX } from './contracts/check-primitives.js';
 
 const hostBrand: unique symbol = Symbol('candidate-runtime-kernel-host');
 const trustedHosts = new WeakSet<object>();
@@ -1456,11 +1457,11 @@ function requireWorkflowAssignmentRequest(request: WorkflowAssignmentRequest): v
   for (const key of ['repositoryRoot', 'configDigest', 'teamId', 'workflowId', 'stageId', 'workItemId'] as const)
     requireTrustedHostText(request[key], 'workflow ' + key);
   requireCondition(
-    isStringValue(request.workItemDigest) && /^[a-f0-9]{64}$/.test(request.workItemDigest),
+    isStringValue(request.workItemDigest) && SHA256_HEX.test(request.workItemDigest),
     'workflow work item digest is invalid',
   );
   requireCondition(
-    isStringValue(request.workContextDigest) && /^[a-f0-9]{64}$/.test(request.workContextDigest),
+    isStringValue(request.workContextDigest) && SHA256_HEX.test(request.workContextDigest),
     'workflow work context digest is invalid',
   );
   requireCondition(

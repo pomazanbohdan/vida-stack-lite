@@ -1,11 +1,9 @@
 import { Buffer } from 'node:buffer';
-import { createHash } from 'node:crypto';
 import { isObjectValue, isStringValue } from './predicate-primitives.js';
+import { sha256Hex } from './check-primitives.js';
 
 /** Hash the supplied text or bytes directly, as the forward controllers historically did. */
-export function sha256(value: string | Uint8Array): string {
-  return createHash('sha256').update(value).digest('hex');
-}
+export const sha256 = sha256Hex;
 
 /** Preserve the forward-controller on-disk encoding, including its trailing newline. */
 export function prettyJSON(value: unknown): Buffer {

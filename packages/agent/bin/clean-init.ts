@@ -3,6 +3,7 @@ import type { UUID } from 'node:crypto';
 import path from 'node:path';
 import { cleanInitializationModes, cliCommandContracts, cliOptionsForMode } from './cli-command-contracts.ts';
 import { projectMappings as validateProjectMappings } from './project-mapping-contract.ts';
+import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 type Parsed =
   | { readonly mode: 'inspect'; readonly projectRoot: string }
@@ -29,8 +30,6 @@ type Parsed =
       readonly planBinding: string;
       readonly pendingSha256: string;
     };
-
-const sha256Pattern = /^[a-f0-9]{64}$/u;
 
 function isOperationId(value: string | undefined): value is UUID {
   return value !== undefined && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(value);
@@ -82,9 +81,9 @@ export function cleanInitializationArguments(args: readonly string[]): Parsed {
     if (
       !isOperationId(operationId) ||
       !planBinding ||
-      !sha256Pattern.test(planBinding) ||
+      !SHA256_HEX.test(planBinding) ||
       !pendingSha256 ||
-      !sha256Pattern.test(pendingSha256)
+      !SHA256_HEX.test(pendingSha256)
     )
       throw Error(`${mode} requires --operation-id, --approve-plan and exact --pending-sha256`);
 
@@ -117,7 +116,7 @@ export function cleanInitializationArguments(args: readonly string[]): Parsed {
   const operationId = scalar.get('--operation-id');
   const planBinding = scalar.get('--approve-plan');
 
-  if (!isOperationId(operationId) || !planBinding || !sha256Pattern.test(planBinding))
+  if (!isOperationId(operationId) || !planBinding || !SHA256_HEX.test(planBinding))
     throw Error('apply requires --operation-id and --approve-plan from the exact reviewed plan');
 
   const applyResult = {

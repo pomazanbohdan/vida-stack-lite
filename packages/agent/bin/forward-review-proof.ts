@@ -2,6 +2,7 @@ import { isRecord } from './run-request-fields.ts';
 import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { sha256Hex as sha, SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 interface ReviewItem {
   kind: string;
@@ -21,12 +22,6 @@ interface ValidReview extends Record<string, unknown> {
 interface ReviewFile {
   bytes: Buffer;
   parsed: unknown;
-}
-
-const hex = /^[a-f0-9]{64}$/;
-
-function sha(bytes: string | Uint8Array): string {
-  return new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
 }
 
 function json(value: unknown): Buffer {
@@ -78,8 +73,8 @@ function isReviewItem(item: unknown): item is ReviewItem {
     isStringValue(item.sha256) &&
     isStringValue(item.reverse_sha256) &&
     item.status === 'passed' &&
-    hex.test(item.sha256) &&
-    hex.test(item.reverse_sha256)
+    SHA256_HEX.test(item.sha256) &&
+    SHA256_HEX.test(item.reverse_sha256)
   );
 }
 
@@ -180,7 +175,7 @@ export function verifyForwardReviewSet(
   if (!['.agent/cutover', '.agent/release-assurance'].includes(receiptRoot))
     throw new Error('forward review receipt root invalid');
 
-  if (!hex.test(planSha) || !Array.isArray(evidence) || evidence.length !== 3)
+  if (!SHA256_HEX.test(planSha) || !Array.isArray(evidence) || evidence.length !== 3)
     throw new Error('forward review set invalid');
   const items: readonly unknown[] = evidence;
 

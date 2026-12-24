@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
@@ -15,6 +14,7 @@ import {
   type DocumentationPolicy as Policy,
 } from '../config/policy.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
+import { sha256Hex as sha256, SHA256_HEX } from '../contracts/check-primitives.js';
 
 type RecordValue = Record<string, unknown>;
 
@@ -58,11 +58,8 @@ export type DocumentationClearInput = {
   cycle?: number;
 };
 
-const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
-
 const validEvent = new Ajv2020({ strict: true, allErrors: true, formats: { 'date-time': true } }).compile(eventSchema);
 
-const digestPattern = /^[a-f0-9]{64}$/u;
 const within = (file: string, root: string): boolean => file === root || file.startsWith(root + '/');
 
 const asRecord = (value: unknown): RecordValue => {
@@ -77,7 +74,7 @@ function assertCheckpointDigest<T>(value: T): asserts value is DocumentationClea
   if (!validCheckpoint(value)) throw new Error('documentation CLEAR checkpoint schema invalid');
   const { digest, ...body } = value;
 
-  if (!digestPattern.test(digest) || canonicalJsonDigest(body) !== digest)
+  if (!SHA256_HEX.test(digest) || canonicalJsonDigest(body) !== digest)
     throw new Error('documentation CLEAR checkpoint digest invalid');
 
   if (Number.isNaN(Date.parse(value.created_at))) throw new Error('documentation CLEAR checkpoint timestamp invalid');

@@ -53,6 +53,7 @@ import {
   type CompletedSourceReportRecoveryReceipt,
 } from './completed-source-report-recovery.js';
 import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 interface UntrustedMastraStep extends Record<string, unknown> {
   readonly status?: unknown;
@@ -408,7 +409,7 @@ export function readRetainedUnissuedSessionEngineSnapshot(
       oldRunId.length > 0 &&
       isStringValue(oldWorkflowId) &&
       oldWorkflowId.length > 0 &&
-      /^[a-f0-9]{64}$/.test(oldConfigDigest) &&
+      SHA256_HEX.test(oldConfigDigest) &&
       journal.work_id === work.binding.lifecycle_work_id &&
       journal.attempt === binding.context.attempt &&
       binding.context.work_id === work.binding.lifecycle_work_id &&
@@ -783,7 +784,7 @@ export function readConfiguredContinuationSessionEngineSnapshot(
       receipt.frontier_snapshot !== undefined &&
       hasExactKeys(receipt.frontier_snapshot, 'snapshot_bytes_base64,snapshot_sha256') &&
       isStringValue(receipt.frontier_snapshot.snapshot_bytes_base64) &&
-      /^[a-f0-9]{64}$/.test(receipt.frontier_snapshot.snapshot_sha256),
+      SHA256_HEX.test(receipt.frontier_snapshot.snapshot_sha256),
     'configured continuation receipt identity or integrity binding differs',
   );
 

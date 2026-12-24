@@ -5,6 +5,7 @@ import type { SessionAgentAction, SessionHandoffContext } from './session-handof
 import type { ConfiguredContext } from './configured-context.js';
 import type { CorrectiveExecution } from './corrective-execution-contract.js';
 import { correctiveExecutionSchema } from './corrective-execution-contract.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export function sessionBridgeRunId(workspaceId: string, context: SessionHandoffContext, workflowId: string): string {
   return 'vida-' + canonicalJsonDigest({ workspaceId, context, workflowId });
@@ -13,18 +14,15 @@ export function sessionBridgeRunId(workspaceId: string, context: SessionHandoffC
 export const observationSchema = z
   .object({
     schema: z.literal('VidaSessionObservation/v1'),
-    action_id: z.string().regex(/^[a-f0-9]{64}$/),
-    host_attempt_id: z
-      .string()
-      .regex(/^[a-f0-9]{64}$/)
-      .optional(),
+    action_id: z.string().regex(SHA256_HEX),
+    host_attempt_id: z.string().regex(SHA256_HEX).optional(),
     changed_paths: z.array(z.string().min(1).max(512)).optional(),
     issue_id: z.string().uuid(),
     agent_id: z.string().min(1).max(256),
     tool_call_ref: z.string().min(1).max(256),
     status: z.enum(['reported_complete', 'reported_failed']),
     summary: z.string().min(1).max(4096),
-    output_digest: z.string().regex(/^[a-f0-9]{64}$/),
+    output_digest: z.string().regex(SHA256_HEX),
     evidence_refs: z.array(z.string().min(1).max(512)),
     recovery_reason: z.literal('expired_lease_completed_report').optional(),
   })
@@ -42,24 +40,21 @@ export const requestSchema = z
     run_id: z.string(),
     workflow_id: z.string(),
     wave_index: z.number().int().nonnegative(),
-    action_id: z.string().regex(/^[a-f0-9]{64}$/),
+    action_id: z.string().regex(SHA256_HEX),
     assignment_index: z.number().int().nonnegative(),
     stage_id: z.string(),
     role: z.string(),
-    config_digest: z.string().regex(/^[a-f0-9]{64}$/),
-    scope_digest: z.string().regex(/^[a-f0-9]{64}$/),
-    bindings_manifest_ref: z.string().regex(/^[a-f0-9]{64}$/),
+    config_digest: z.string().regex(SHA256_HEX),
+    scope_digest: z.string().regex(SHA256_HEX),
+    bindings_manifest_ref: z.string().regex(SHA256_HEX),
     corrective_execution: correctiveExecutionSchema.optional(),
-    configured_context_digest: z
-      .string()
-      .regex(/^[a-f0-9]{64}$/)
-      .optional(),
+    configured_context_digest: z.string().regex(SHA256_HEX).optional(),
     configured_context_files: z
       .array(
         z
           .object({
             path: z.string().min(1).max(512),
-            sha256: z.string().regex(/^[a-f0-9]{64}$/),
+            sha256: z.string().regex(SHA256_HEX),
           })
           .strict(),
       )

@@ -22,6 +22,7 @@ import type { MastraSessionLedgerState, MastraLedgerItem } from './persistent-se
 import type { SessionBridgeRequest } from './mastra-session-bridge.js';
 import path from 'node:path';
 import { isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export interface ActivationEvidence {
   readonly use: ActivationUse;
@@ -80,7 +81,6 @@ export const requireRepair: (condition: unknown, message: string) => asserts con
 
 const identifier = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 const workIdentifier = /^[a-z0-9][a-z0-9-]{0,127}$/;
-const hash = /^[a-f0-9]{64}$/;
 
 function isBoundedDispatchIdentity(value: unknown): value is string {
   return isStringValue(value) && value.length > 0 && value.length <= 256;
@@ -222,7 +222,7 @@ export function buildReadOnlyDispatchRepairPlan({
       workIdentifier.test(workId) &&
       Number.isSafeInteger(attempt) &&
       attempt > 0 &&
-      hash.test(actionId) &&
+      SHA256_HEX.test(actionId) &&
       isBoundedDispatchIdentity(issueId) &&
       isBoundedDispatchIdentity(nativeHandle) &&
       isStringValue(actor) &&

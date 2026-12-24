@@ -86,6 +86,7 @@ import { decodeWorkspaceSqlRow } from '../src/config/host-persisted-row.js';
 import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 import type { CanonicalJsonObject, CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import type { ObservedResearchBinding } from '../src/research-journal-contract.ts';
+import { SHA256_HEX, stableVersionParts } from '../src/contracts/check-primitives.ts';
 /** Closed set at the dynamic SQL identifier boundary. */
 
 type RebindSqlTable = 'agent_host_state' | 'agent_host_mastra_session_ledger' | 'agent_host_governance';
@@ -223,7 +224,7 @@ function synthesisPredecessorResultIds(value: unknown): string[] {
         isStringValue(reference.result_id) &&
         reference.result_id.length > 0 &&
         isStringValue(reference.digest) &&
-        /^[a-f0-9]{64}$/.test(reference.digest),
+        SHA256_HEX.test(reference.digest),
       'synthesis predecessor reference is malformed',
     );
     ids.push(reference.result_id);
@@ -568,7 +569,6 @@ const sourceCustodyByteLimit = 96 * 1024 * 1024;
 const identifier = /^[a-z0-9][a-z0-9._-]{0,79}$/;
 const profileOperationId = /^profile-config-[a-z0-9][a-z0-9._-]{0,64}$/;
 const profileYamlByteLimit = 1024 * 1024;
-const stableVersion = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const ajv = new Ajv2020({ strict: true, allErrors: true });
 
 const { operationSchema, sourceCorrectionSchema } = parseRebindSchemaPair();
@@ -710,18 +710,6 @@ function isMastraRunSnapshot(value: unknown): value is RebindMastraRunSnapshot {
 }
 
 type OriginalContextAction = import('../src/config/runtime-config-rebind-boundary.ts').OriginalContextActionBinding;
-
-function stableVersionParts(value: string): [number, number, number] | null {
-  if (!isStringValue(value) || !stableVersion.test(value)) return null;
-  const parts = value.split('.').map(Number);
-  const [major, minor, patch] = parts;
-
-  if (major === undefined || minor === undefined || patch === undefined) return null;
-
-  if (![major, minor, patch].every(Number.isSafeInteger)) return null;
-
-  return [major, minor, patch];
-}
 
 function isCurrentOrLaterStableVersion(candidate: string, baseline: string) {
   const left = stableVersionParts(candidate),
@@ -2849,7 +2837,7 @@ function selector(access: RebindSafeRepositoryAccess) {
 }
 
 function isSha256Text(value: unknown): value is string {
-  return isStringValue(value) && /^[a-f0-9]{64}$/.test(value);
+  return isStringValue(value) && SHA256_HEX.test(value);
 }
 
 function assertSourceRuntimeInventory(inventory: readonly string[]) {
@@ -3215,7 +3203,7 @@ function validSourceSnapshot(value: unknown): RebindScopedSourceSnapshot {
       value.entries.length > 0 &&
       value.entries.length <= 512 &&
       isStringValue(value.digest) &&
-      /^[a-f0-9]{64}$/.test(value.digest) &&
+      SHA256_HEX.test(value.digest) &&
       value.digest === canonicalJsonDigest({ schema: value.schema, entries: value.entries }),
     'source snapshot shape or digest differs',
   );
@@ -3373,7 +3361,7 @@ export function currentNativeSelfAttestation() {
       stableVersionParts(packageManifest.version) !== null &&
       pin === process.versions.bun &&
       executableBytes.length === stat.size &&
-      /^[a-f0-9]{64}$/.test(payloadId),
+      SHA256_HEX.test(payloadId),
     'native executable, package, pin or resource payload identity differs',
   );
 
@@ -4041,7 +4029,7 @@ export async function runConfigureProfileRebind(
         'profile baseline adoption requires a separate repository-relative baseline and the current root YAML target',
       );
   } else {
-    requireRebind(/^[a-f0-9]{64}$/.test(request.approval), 'profile rebind requires the exact plan digest');
+    requireRebind(SHA256_HEX.test(request.approval), 'profile rebind requires the exact plan digest');
   }
 
   return executeProfileRebind(request, options);

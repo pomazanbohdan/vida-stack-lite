@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { Schema, ValidateFunction } from 'ajv';
 import canonicalize from 'canonicalize';
@@ -7,6 +6,7 @@ import scopeSchema from '../../schemas/implementation-scope.v1.schema.json' with
 import policySchema from '../../schemas/documentation-policy.v1.schema.json' with { type: 'json' };
 import eventSchema from '../../schemas/documentation-change-event.v1.schema.json' with { type: 'json' };
 import { validateDocumentationClearCheckpointSchema as validCheckpoint } from './clear-checkpoint-validator.js';
+import { sha256Hex as sha } from '../contracts/check-primitives.js';
 
 type RecordValue = Record<string, unknown>;
 
@@ -38,7 +38,6 @@ export interface DocumentationPolicyTransitionEnvelope extends RecordValue {
 }
 
 const compareStrings = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
-const sha = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const digest = (value: unknown): string => sha(canonicalize(value)!);
 
 const validScope = deferredValidator(scopeSchema, (ownedSchema) =>

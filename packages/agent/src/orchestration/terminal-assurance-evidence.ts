@@ -23,6 +23,7 @@ import { snapshotDeclaredSources, snapshotRuntimePackageSources } from './scoped
 import { readSessionEngineSnapshot } from './session-engine-snapshot.js';
 import { createSessionActionProjector } from './session-handoff.js';
 import { workflowWorkItemSchema } from './workflow-session-reservation-contract.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 const terminalAssuranceAuthorizationSchema = z
   .object({
@@ -34,7 +35,7 @@ const terminalAssuranceAuthorizationSchema = z
       .min(1)
       .max(2048)
       .regex(/^[^\p{Cc}]+$/u),
-    request_digest: z.string().regex(/^[0-9a-f]{64}$/u),
+    request_digest: z.string().regex(SHA256_HEX),
     expires_at: z.string().datetime(),
   })
   .strict();

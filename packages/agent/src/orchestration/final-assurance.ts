@@ -1,5 +1,5 @@
 import z from 'zod';
-import { randomUUID, createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { AgentRuntimeConfig } from '../config/runtime-config.js';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../config/runtime-config.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
@@ -33,7 +33,7 @@ import type { CorrectiveAuthorityLineage } from './historical-corrective-rebind.
 export type { CorrectiveAuthorityLineage };
 
 const text = z.string().min(1).max(512);
-const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const digest = z.string().regex(SHA256_HEX);
 const perspectives = ['correctness', 'security', 'assurance'] as const;
 
 const prerequisiteKinds = [
@@ -120,6 +120,7 @@ export {
 
 import type { CorrectiveExecution } from './corrective-execution-contract.js';
 import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { sha256Hex as sha256, SHA256_HEX } from '../contracts/check-primitives.js';
 
 /** Completed waves retain terminal failures; a downstream wave may remain wholly unissued. */
 
@@ -290,7 +291,7 @@ function presenceEntry(value: unknown): PresenceEntryLike | null {
     const size: unknown = value.size;
 
     return isStringValue(entrySha256) &&
-      /^[a-f0-9]{64}$/.test(entrySha256) &&
+      SHA256_HEX.test(entrySha256) &&
       isNumberValue(size) &&
       Number.isSafeInteger(size) &&
       size >= 0
@@ -382,7 +383,7 @@ export function verifyWriterCaptureReceipt(
     !isNumberValue(capturedRevision) ||
     !Number.isSafeInteger(capturedRevision) ||
     !isStringValue(capturedDigest) ||
-    !/^[a-f0-9]{64}$/.test(capturedDigest)
+    !SHA256_HEX.test(capturedDigest)
   )
     return null;
   let originalState: MastraSessionLedgerState;
@@ -1022,8 +1023,6 @@ export interface FinalAssuranceSnapshot {
 function requireAssurance(value: {} | null | undefined, message: string): asserts value {
   if (!value) throw new Error('GAP-FINAL-ASSURANCE-001: ' + message);
 }
-
-const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 export function finalAssuranceStatus(
   state: FinalAssuranceState,

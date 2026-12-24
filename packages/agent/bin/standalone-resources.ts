@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   fstatSync,
@@ -26,6 +26,7 @@ import {
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
 import { standaloneDiscoveryFiles } from './cli-metadata.ts';
 import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { sha256Hex, SHA256_HEX, LOOSE_VERSION } from '../src/contracts/check-primitives.ts';
 
 export interface ResourceIndexEntry {
   readonly path: string;
@@ -42,7 +43,7 @@ interface ResourceDirectoryEntry {
   isFile(): boolean;
 }
 
-export const resourceDigest = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+export const resourceDigest = sha256Hex;
 
 export function discoveryResourceIdentity(index: readonly ResourceIndexEntry[]) {
   const owned = new Set(standaloneDiscoveryFiles);
@@ -256,7 +257,7 @@ function inventory(index: readonly ResourceIndexEntry[]) {
   for (const { path, sha256, bytes } of index) {
     const relative = resourcePath(path);
     assert.ok(
-      !folded.has(relative.toLowerCase()) && /^[a-f0-9]{64}$/.test(sha256) && Number.isSafeInteger(bytes) && bytes >= 0,
+      !folded.has(relative.toLowerCase()) && SHA256_HEX.test(sha256) && Number.isSafeInteger(bytes) && bytes >= 0,
       'Resource inventory is invalid',
     );
     folded.add(relative.toLowerCase());
@@ -310,7 +311,7 @@ function verifyResourceInventory(root: string, { files, directories }: ReturnTyp
 }
 
 function assertResourceIdentity(version: string, payloadId: string) {
-  assert.ok(/^\d+\.\d+\.\d+$/.test(version) && /^[a-f0-9]{64}$/.test(payloadId), 'Resource identity is invalid');
+  assert.ok(LOOSE_VERSION.test(version) && SHA256_HEX.test(payloadId), 'Resource identity is invalid');
 }
 
 function assertResourceCacheRoot(cache: string, privateRoot: string) {

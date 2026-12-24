@@ -1,7 +1,8 @@
 import z from 'zod';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 const text = z.string().min(1).max(512);
-const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const digest = z.string().regex(SHA256_HEX);
 
 export const correctiveExecutionSchema = z
   .object({

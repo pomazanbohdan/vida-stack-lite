@@ -23,6 +23,7 @@ import {
   hasFreshCorrectiveGeneration,
   historicalCorrectiveAuthorizationConfigMatches,
 } from './historical-corrective-rebind.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 const authorizationSchema = z
   .object({
@@ -31,8 +32,8 @@ const authorizationSchema = z
     user_instruction_ref: z.string().min(1).max(512),
     work_id: z.string().min(1).max(256),
     attempt: z.number().int().positive(),
-    scope_digest: z.string().regex(/^[a-f0-9]{64}$/),
-    config_digest: z.string().regex(/^[a-f0-9]{64}$/),
+    scope_digest: z.string().regex(SHA256_HEX),
+    config_digest: z.string().regex(SHA256_HEX),
     workflow_id: z.string().min(1).max(256),
     stage_ids: z.array(z.string().min(1)).min(1).max(64),
     implementation_paths: z.array(z.string().min(1)).min(1).max(512),

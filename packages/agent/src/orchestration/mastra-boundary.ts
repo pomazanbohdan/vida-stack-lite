@@ -30,6 +30,7 @@ import {
   type RuntimeKernelHost,
 } from '../runtime-kernel.js';
 import { isBooleanValue, isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export interface SanitizedDiagnostic {
   readonly error_class: string;
@@ -206,11 +207,11 @@ export function createDeliveryEvidenceAuthority(host: RuntimeKernelHost): Delive
       artifactId(input.receipt_id, 'validation receipt id');
       artifactId(input.packet_id, 'validation receipt packet id');
       assert(
-        isStringValue(input.packet_digest) && /^[a-f0-9]{64}$/.test(input.packet_digest),
+        isStringValue(input.packet_digest) && SHA256_HEX.test(input.packet_digest),
         'validation receipt packet digest is invalid',
       );
       assert(
-        isStringValue(input.implementation_fingerprint) && /^[a-f0-9]{64}$/.test(input.implementation_fingerprint),
+        isStringValue(input.implementation_fingerprint) && SHA256_HEX.test(input.implementation_fingerprint),
         'validation receipt fingerprint is invalid',
       );
       packetText(input.validator_role, 'validation receipt validator role', 256);
@@ -232,11 +233,11 @@ export function createDeliveryEvidenceAuthority(host: RuntimeKernelHost): Delive
       artifactId(input.instruction_id, 'test receipt instruction id');
       artifactId(input.packet_id, 'test receipt packet id');
       assert(
-        isStringValue(input.packet_digest) && /^[a-f0-9]{64}$/.test(input.packet_digest),
+        isStringValue(input.packet_digest) && SHA256_HEX.test(input.packet_digest),
         'test receipt packet digest is invalid',
       );
       assert(
-        isStringValue(input.implementation_fingerprint) && /^[a-f0-9]{64}$/.test(input.implementation_fingerprint),
+        isStringValue(input.implementation_fingerprint) && SHA256_HEX.test(input.implementation_fingerprint),
         'test receipt fingerprint is invalid',
       );
       assert(input.status === 'pass' || input.status === 'fail', 'test receipt status is invalid');
@@ -825,7 +826,7 @@ function validateFailureArtifact(config: AgentRuntimeConfig, failure: FailureArt
   logRefs.forEach((reference) => logReference(config, reference, 'failure log reference'));
   packetTextList(failure.broken_acceptance, 'failure broken acceptance', false);
   assert(
-    isStringValue(failure.failed_approach_fingerprint) && /^[a-f0-9]{64}$/.test(failure.failed_approach_fingerprint),
+    isStringValue(failure.failed_approach_fingerprint) && SHA256_HEX.test(failure.failed_approach_fingerprint),
     'failure fingerprint is invalid',
   );
   assert(isBooleanValue(failure.retryable), 'failure retryable flag is invalid');
@@ -851,7 +852,7 @@ export function buildFailureArtifact(config: AgentRuntimeConfig, input: FailureA
   const logRefs = packetTextList(input.log_refs, 'failure log references', false, 512);
   const brokenAcceptance = packetTextList(input.broken_acceptance, 'failure broken acceptance', false);
   assert(
-    isStringValue(input.failed_approach_fingerprint) && /^[a-f0-9]{64}$/.test(input.failed_approach_fingerprint),
+    isStringValue(input.failed_approach_fingerprint) && SHA256_HEX.test(input.failed_approach_fingerprint),
     'failure fingerprint is invalid',
   );
   assert(isBooleanValue(input.retryable), 'failure retryable flag is invalid');
@@ -1001,7 +1002,7 @@ export function validateImplementationResult(packet: DevelopmentTaskPacket, resu
   assert(result.packet_id === packet.packet_id, 'implementation result packet binding is invalid');
   assert(result.source_revision === packet.source_revision, 'implementation result source revision is stale');
   assert(
-    isStringValue(result.implementation_fingerprint) && /^[a-f0-9]{64}$/.test(result.implementation_fingerprint),
+    isStringValue(result.implementation_fingerprint) && SHA256_HEX.test(result.implementation_fingerprint),
     'implementation result fingerprint is invalid',
   );
   const changedPaths = safeOwnedPaths(result.changed_paths, true);
@@ -1023,7 +1024,7 @@ export function buildImplementationResult(
   assert(input.packet_id === packet.packet_id, 'implementation result packet binding is invalid');
   assert(input.source_revision === packet.source_revision, 'implementation result source revision is stale');
   assert(
-    isStringValue(input.implementation_fingerprint) && /^[a-f0-9]{64}$/.test(input.implementation_fingerprint),
+    isStringValue(input.implementation_fingerprint) && SHA256_HEX.test(input.implementation_fingerprint),
     'implementation result fingerprint is invalid',
   );
   const changedPaths = safeOwnedPaths(input.changed_paths, true);
@@ -1057,7 +1058,7 @@ export function buildTesterInstruction(
   validatePacketDigest(packet);
   artifactId(instructionId, 'tester instruction id');
   assert(
-    isStringValue(implementationFingerprint) && /^[a-f0-9]{64}$/.test(implementationFingerprint),
+    isStringValue(implementationFingerprint) && SHA256_HEX.test(implementationFingerprint),
     'tester instruction implementation fingerprint is invalid',
   );
 
@@ -1154,7 +1155,7 @@ function validateTesterInstruction(packet: DevelopmentTaskPacket, testerInstruct
   );
   assert(
     isStringValue(testerInstruction.implementation_fingerprint) &&
-      /^[a-f0-9]{64}$/.test(testerInstruction.implementation_fingerprint),
+      SHA256_HEX.test(testerInstruction.implementation_fingerprint),
     'tester instruction implementation fingerprint is invalid',
   );
   const expectedTests = packetTextList(testerInstruction.expected_tests, 'tester instruction expected tests', false);
@@ -1405,12 +1406,11 @@ function validateDeliveryInstructionArtifact(instruction: DeliveryInstruction): 
   artifactId(instruction.instruction_id, 'delivery instruction id');
   artifactId(instruction.packet_id, 'delivery packet id');
   assert(
-    isStringValue(instruction.packet_digest) && /^[a-f0-9]{64}$/.test(instruction.packet_digest),
+    isStringValue(instruction.packet_digest) && SHA256_HEX.test(instruction.packet_digest),
     'delivery instruction packet digest is invalid',
   );
   assert(
-    isStringValue(instruction.implementation_fingerprint) &&
-      /^[a-f0-9]{64}$/.test(instruction.implementation_fingerprint),
+    isStringValue(instruction.implementation_fingerprint) && SHA256_HEX.test(instruction.implementation_fingerprint),
     'delivery instruction fingerprint is invalid',
   );
   safeOwnedPaths(instruction.created, true);

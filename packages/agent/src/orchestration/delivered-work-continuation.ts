@@ -50,6 +50,8 @@ export type {
   DeliveredWorkContinuationRequest,
 } from './mastra-session-ledger.js';
 
+import { SHA256_HEX } from '../contracts/check-primitives.js';
+
 interface RuntimeConfigDeliveryTransition {
   readonly schema: 'RuntimeConfigDeliveryTransition/v1';
   readonly operation_path: string;
@@ -160,7 +162,6 @@ export interface DeliveredWorkContinuationVerifier {
   ) => DeliveredWorkContinuationAuthorization | null | Promise<DeliveredWorkContinuationAuthorization | null>;
 }
 
-const digestPattern = /^[a-f0-9]{64}$/;
 const identifierPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const pathPattern = /^[^\\\0\r\n]+$/;
 
@@ -324,7 +325,7 @@ function parseVersion(value: unknown): StateVersion | null {
     !Number.isSafeInteger(revision) ||
     revision <= 0 ||
     !isStringValue(digest) ||
-    !digestPattern.test(digest)
+    !SHA256_HEX.test(digest)
   )
     return null;
 
@@ -333,7 +334,7 @@ function parseVersion(value: unknown): StateVersion | null {
 
 // Boundary: raw record field (unknown); validated by this parser.
 function parseDigest(value: unknown): string | null {
-  return isStringValue(value) && digestPattern.test(value) ? value : null;
+  return isStringValue(value) && SHA256_HEX.test(value) ? value : null;
 }
 
 // Boundary: raw record field (unknown); validated by this parser.
@@ -408,7 +409,7 @@ function parseScopedSourceEntry(value: unknown, path: string): ScopedSourceEntry
       !Number.isSafeInteger(bytes) ||
       bytes < 0 ||
       !isStringValue(sha256) ||
-      !digestPattern.test(sha256)
+      !SHA256_HEX.test(sha256)
     )
       return null;
 
@@ -489,7 +490,7 @@ function parseWorkIdentity(value: unknown): WorkIdentity | null {
     !Array.isArray(projectValues) ||
     projectValues.length === 0 ||
     !isStringValue(integrationsDigest) ||
-    !digestPattern.test(integrationsDigest) ||
+    !SHA256_HEX.test(integrationsDigest) ||
     !isStringValue(workId) ||
     workId.length === 0
   )
@@ -1112,7 +1113,7 @@ export function projectConfiguredFrontierContinuationAction(input: {
       journal.run_id === engine.run_id &&
       journal.step_id === engine.step_id &&
       engine.requests.length === 1 &&
-      digestPattern.test(targetConfigDigest) &&
+      SHA256_HEX.test(targetConfigDigest) &&
       validScope(currentSourceScope) &&
       validScope(priorScope),
     'configured continuation has no current suspended frontier',

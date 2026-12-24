@@ -1,8 +1,7 @@
 import { assertCanonicalJsonValue, isPlainRecord } from '../contracts/public-ingress.js';
 import type { RuntimeCodeRebindRequest, StateVersion, WorkIdentity } from '../host-state-types.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
-
-const digestPattern = /^[a-f0-9]{64}$/;
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 function invalid(): never {
   throw new Error('runtime-code rebind request is invalid');
@@ -55,7 +54,7 @@ function parseStateVersion(value: unknown): StateVersion {
   if (!isPlainRecord(value) || !exactKeys(value, ['revision', 'digest'])) return invalid();
   const { revision, digest } = value;
 
-  if (!Number.isSafeInteger(revision) || Number(revision) < 1 || !isStringValue(digest) || !digestPattern.test(digest))
+  if (!Number.isSafeInteger(revision) || Number(revision) < 1 || !isStringValue(digest) || !SHA256_HEX.test(digest))
     return invalid();
 
   return Object.freeze({ revision: Number(revision), digest });
@@ -87,7 +86,7 @@ function parseSynthesisCorrection(value: unknown): NonNullable<RuntimeCodeRebind
 }
 
 function digestString(value: unknown): value is string {
-  return isStringValue(value) && digestPattern.test(value);
+  return isStringValue(value) && SHA256_HEX.test(value);
 }
 
 function parseCoreFields(value: Record<string, unknown>) {

@@ -32,6 +32,7 @@ import {
 import { compareScopedSourceSnapshots } from './scoped-source-snapshot-comparison.js';
 import { type ScopedSourceSnapshot } from './scoped-source-snapshot.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 function requireSuspension(value: unknown, message: string): asserts value {
   if (!value) throw new Error(`local work suspension: ${message}`);
@@ -148,7 +149,7 @@ function releaseTerminalOwner(
       current.journal &&
       canonicalJsonDigest(current.journal.version) === canonicalJsonDigest(input.journal.version) &&
       canonicalJsonDigest(current.journal.state) === canonicalJsonDigest(state) &&
-      /^[a-f0-9]{64}$/.test(requestDigest),
+      SHA256_HEX.test(requestDigest),
     'terminal owner journal or request binding differs',
   );
   requireSuspension(

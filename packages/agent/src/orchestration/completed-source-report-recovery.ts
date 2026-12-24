@@ -24,8 +24,7 @@ import { parseMastraSessionLedgerState } from './mastra-session-ledger-codec.js'
 import { parseWorkflowSessionReservationData } from './workflow-session-reservation-contract.js';
 import { compareScopedSourceSnapshots } from './scoped-source-snapshot-comparison.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
-
-const hashPattern = /^[a-f0-9]{64}$/;
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 const requestKeys = [
   'schema',
@@ -244,7 +243,7 @@ function exactEnvelope(
 }
 
 function hash(value: unknown): value is string {
-  return isStringValue(value) && hashPattern.test(value);
+  return isStringValue(value) && SHA256_HEX.test(value);
 }
 
 function text(value: unknown, maximum: number): value is string {

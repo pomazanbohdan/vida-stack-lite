@@ -1,6 +1,7 @@
 import type { StateVersion, WorkIdentity } from '../src/host-state.ts';
 import { type CanonicalJsonObject, isPlainRecord } from '../src/contracts/canonical-json-core.ts';
 import { isStringArrayValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 /** Request checks shared by the failed-prewriter and issued Source recovery commands. */
 
@@ -24,7 +25,7 @@ function isRecoveryStateVersion(value: unknown): value is StateVersion {
     hasExpectedRecoveryEnvelopeKeys(value, 'digest,revision') &&
     Number.isSafeInteger(value.revision) &&
     isStringValue(value.digest) &&
-    /^[a-f0-9]{64}$/.test(value.digest)
+    SHA256_HEX.test(value.digest)
   );
 }
 

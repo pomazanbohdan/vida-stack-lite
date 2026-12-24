@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import scopeSchema from '../../schemas/implementation-scope.v1.schema.json' with { type: 'json' };
 import { validateAcceptanceManifestSchema as validAcceptance } from '../contracts/acceptance-manifest-schema.js';
@@ -75,10 +74,10 @@ import { parseObservedTesterVerdict, parseObservedValidatorVerdict } from './obs
 import { observedReceiptEvidenceReference } from './observed-receipt-evidence.js';
 import { historicalCorrectiveFreshSuccessorJoin } from './historical-corrective-rebind.js';
 import { isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { sha256Hex as sha256, SHA256_HEX } from '../contracts/check-primitives.js';
 
 const validator = new Ajv2020({ strict: true, allErrors: true });
 const validScope = validator.compile<Scope>(scopeSchema);
-const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 
 interface Scope {
   readonly scope_id: string;
@@ -711,7 +710,7 @@ export function acceptedSourceAuthorizationRevision(
   requirePacket(
     reference.scope_id === work.binding.scope_id &&
       reference.source_revision === sourceRevision &&
-      /^[a-f0-9]{64}$/.test(reference.sha256),
+      SHA256_HEX.test(reference.sha256),
     'Source authorization reference is outside its accepted source lineage',
   );
 

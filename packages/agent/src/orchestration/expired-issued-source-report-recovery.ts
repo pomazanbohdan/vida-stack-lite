@@ -11,6 +11,7 @@ import { parseSessionBridgeObservation, type SessionBridgeObservation } from './
 import type { MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { expiredLeaseCompletedReportReason } from './completed-source-journal.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export { expiredLeaseCompletedReportReason };
 
@@ -68,8 +69,6 @@ export interface ExpiredIssuedSourceReportRecoveryInspection {
   readonly source_write_rights: false;
   readonly runtime_acceptance: false;
 }
-
-const hashPattern = /^[a-f0-9]{64}$/;
 
 const baseKeys = [
   'schema',
@@ -142,7 +141,7 @@ function exactEnvelope(value: unknown, keys: readonly string[], label: string) {
 }
 
 function parseHash(value: unknown, label: string): string {
-  requireRecovery(isStringValue(value) && hashPattern.test(value), `${label} is invalid`);
+  requireRecovery(isStringValue(value) && SHA256_HEX.test(value), `${label} is invalid`);
 
   return value;
 }

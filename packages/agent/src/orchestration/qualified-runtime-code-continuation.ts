@@ -20,6 +20,7 @@ import type {
   WorkState,
 } from '../host-state-types.js';
 import { isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export type {
   QualifiedRuntimeCodeContinuationReceipt,
@@ -78,7 +79,6 @@ const receiptKeys = [
   'runtime_acceptance',
 ];
 
-const hash = /^[a-f0-9]{64}$/;
 const compareIdentifiers = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
 const same = (a: unknown, b: unknown) => canonicalJsonDigest(a) === canonicalJsonDigest(b);
 const identityKeys = ['repository_id', 'project_ids', 'integrations_digest', 'work_id'];
@@ -103,7 +103,7 @@ function version(value: unknown): value is StateVersion {
     Number.isSafeInteger(value.revision) &&
     Number(value.revision) > 0 &&
     isStringValue(value.digest) &&
-    hash.test(value.digest)
+    SHA256_HEX.test(value.digest)
   );
 }
 
@@ -175,7 +175,7 @@ function assertQualifiedRuntimeCodeContinuationRequestValue(
       request.oldManifestDigest,
       request.currentManifestDigest,
       request.nativeSelfAttestationDigest,
-    ].every((item) => isStringValue(item) && hash.test(item)) &&
+    ].every((item) => isStringValue(item) && SHA256_HEX.test(item)) &&
       request.oldRuntimeCodeDigest !== request.currentRuntimeCodeDigest &&
       paths(request.oldRuntimeCodePaths) &&
       paths(request.currentRuntimeCodePaths),
@@ -342,7 +342,7 @@ function assertQualifiedRuntimeCodeContinuationReceiptValue(
     receipt.schema === 'QualifiedRuntimeCodeContinuationReceipt/v1' &&
       receipt.request_digest === canonicalJsonDigest(request) &&
       isStringValue(receipt.protected_work_digest) &&
-      hash.test(receipt.protected_work_digest) &&
+      SHA256_HEX.test(receipt.protected_work_digest) &&
       version(workVersion) &&
       workVersion.revision === request.expectedWork.revision + 1 &&
       receipt.status === 'adopted' &&
@@ -537,7 +537,7 @@ export async function refreshQualifiedRuntimeCodePreparedPlan({
     before = validateQualifiedRuntimeCodeContinuationRequest(previous.value),
     expected = expectedRequestId;
 
-  requireContinuation(isStringValue(expected) && /^[a-f0-9]{64}$/.test(expected), 'expected prior request ID invalid');
+  requireContinuation(isStringValue(expected) && SHA256_HEX.test(expected), 'expected prior request ID invalid');
   requireContinuation(
     Buffer.from(previous.bytes.toString('utf8')).equals(previous.bytes),
     'prepared plan UTF-8 bytes invalid',

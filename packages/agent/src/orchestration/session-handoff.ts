@@ -14,6 +14,7 @@ import {
 } from './workflow-plan.js';
 import type { CorrectiveExecution } from './final-assurance.js';
 import { isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 /** A serialized instruction for the orchestrating session. This module never issues an agent tool call. */
 export interface SessionAgentAction {
@@ -180,7 +181,7 @@ function assertContext(context: SessionHandoffContext): void {
   );
   requireCondition(context && /^[a-z0-9][a-z0-9-]{0,127}$/.test(context.work_id), 'session handoff work id is invalid');
   requireCondition(Number.isSafeInteger(context.attempt) && context.attempt > 0, 'session handoff attempt is invalid');
-  requireCondition(/^[a-f0-9]{64}$/.test(context.scope_digest), 'session handoff scope digest is invalid');
+  requireCondition(SHA256_HEX.test(context.scope_digest), 'session handoff scope digest is invalid');
 }
 
 function waveActions(

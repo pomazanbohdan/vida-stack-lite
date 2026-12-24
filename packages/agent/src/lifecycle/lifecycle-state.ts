@@ -1,6 +1,7 @@
 import { assertCanonicalJsonValue, canonicalJsonDigest, freezeJsonValue } from '../contracts/public-ingress.js';
 import { safeWorkflowOwnedPath } from '../runtime-kernel.js';
 import { verifyDocumentationClearReference } from '../documentation/clear.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export type LifecyclePhase = 'INTAKE' | 'TRACE' | 'PLAN' | 'EXECUTE' | 'VERIFY' | 'DELIVERY' | 'COMPLETE';
 
@@ -138,7 +139,6 @@ function verifyCurrentDocumentation(
   });
 }
 
-const digestPattern = /^[a-f0-9]{64}$/;
 const schemaPattern = /^[A-Za-z][A-Za-z0-9]*\/v1$/;
 const phases: readonly LifecyclePhase[] = ['INTAKE', 'TRACE', 'PLAN', 'EXECUTE', 'VERIFY', 'DELIVERY', 'COMPLETE'];
 
@@ -304,7 +304,7 @@ function validateReference(
   requireLifecycle(schemaPattern.test(reference.artifact_schema), 'lifecycle artifact schema must be current v1');
   requireLifecycle(reference.record_id.trim().length > 0, 'lifecycle record id missing');
   requireLifecycle(safeWorkflowOwnedPath(reference.path), 'lifecycle artifact path unsafe');
-  requireLifecycle(digestPattern.test(reference.sha256), 'lifecycle artifact digest invalid');
+  requireLifecycle(SHA256_HEX.test(reference.sha256), 'lifecycle artifact digest invalid');
   requireLifecycle(
     (reference.source_revision === work.lifecycle.source_revision ||
       (['implementation_scope', 'acceptance_manifest', 'execution_approval'].includes(reference.kind) &&
@@ -318,7 +318,7 @@ function validateReference(
   );
   requireLifecycle(reference.generation === null || reference.generation >= 1, 'lifecycle artifact generation invalid');
   requireLifecycle(
-    reference.implementation_fingerprint === null || digestPattern.test(reference.implementation_fingerprint),
+    reference.implementation_fingerprint === null || SHA256_HEX.test(reference.implementation_fingerprint),
     'lifecycle artifact fingerprint invalid',
   );
   requireLifecycle(
@@ -400,10 +400,7 @@ export function validateLifecycleAggregate(
   if (lifecycle.seal) {
     requireLifecycle(lifecycle.seal.sealed_revision <= lifecycle.revision, 'lifecycle seal revision invalid');
     requireLifecycle(Number.isFinite(Date.parse(lifecycle.seal.sealed_at)), 'lifecycle seal timestamp invalid');
-    requireLifecycle(
-      digestPattern.test(lifecycle.seal.implementation_fingerprint),
-      'lifecycle seal fingerprint invalid',
-    );
+    requireLifecycle(SHA256_HEX.test(lifecycle.seal.implementation_fingerprint), 'lifecycle seal fingerprint invalid');
   }
 
   requireLifecycle(lifecycle.assurance.review_generation >= 0, 'review generation invalid');

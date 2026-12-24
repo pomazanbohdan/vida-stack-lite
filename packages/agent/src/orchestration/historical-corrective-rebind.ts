@@ -27,6 +27,7 @@ import type { HostStateSnapshot, StateVersion, WorkIdentity, WorkState } from '.
 import type { MaintenanceFence } from './maintenance-fence.js';
 import { fenceBinding, type RebindFenceBindingPlan } from './rebind-fence-binding.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 /**
  * Historical corrective successor (spec "Historical corrective rebinding"):
@@ -82,8 +83,6 @@ export interface CorrectiveAuthorityLineage {
   readonly successorBinding: WorkState['binding'];
 }
 
-const digestPattern = /^[a-f0-9]{64}$/;
-
 function historicalCorrectiveSuccessorDeny(cause: string): never {
   throw new Error(
     `historical corrective successor denied: ${cause}; denied at the successor transaction without any CAS write; history remains retained and fenced`,
@@ -105,7 +104,7 @@ function validVersion(value: unknown): value is StateVersion {
     Number.isSafeInteger(value.revision) &&
     value.revision > 0 &&
     isStringValue(value.digest) &&
-    digestPattern.test(value.digest)
+    SHA256_HEX.test(value.digest)
   );
 }
 
@@ -131,7 +130,7 @@ function isSuccessorIdentity(value: unknown): value is WorkIdentity {
 
   return (
     isStringValue(value.integrations_digest) &&
-    digestPattern.test(value.integrations_digest) &&
+    SHA256_HEX.test(value.integrations_digest) &&
     isStringValue(value.work_id) &&
     value.work_id.length > 0
   );
@@ -176,9 +175,9 @@ function isHistoricalCorrectiveSuccessorRequestFields(value: {}): value is Histo
     !/\p{Cc}/u.test(nativeSessionHandle) &&
     isSuccessorConfig(config) &&
     isStringValue(targetRuntimeCodeDigest) &&
-    digestPattern.test(targetRuntimeCodeDigest) &&
+    SHA256_HEX.test(targetRuntimeCodeDigest) &&
     isStringValue(targetSchemaDigest) &&
-    digestPattern.test(targetSchemaDigest)
+    SHA256_HEX.test(targetSchemaDigest)
   );
 }
 
@@ -295,7 +294,7 @@ function parseOperationPlan(
       record.phase === 'applied' &&
       record.maintenance_released === true &&
       isStringValue(record.plan_digest) &&
-      digestPattern.test(record.plan_digest) &&
+      SHA256_HEX.test(record.plan_digest) &&
       isPlainRecord(plan) &&
       record.plan_digest === expectedPlanDigest,
     'transition operation record content differs from its retained plan',
@@ -356,7 +355,7 @@ function rebindFenceBindingPlan(plan: Record<string, CanonicalJsonValue>): Rebin
 }
 
 function requireTransitionDigest(value: unknown): value is string {
-  return isStringValue(value) && digestPattern.test(value);
+  return isStringValue(value) && SHA256_HEX.test(value);
 }
 
 function planInitializationSchemaDigest(plan: Record<string, CanonicalJsonValue>): string {
@@ -848,19 +847,19 @@ function isHistoricalCorrectiveSuccessorReceipt(value: unknown): value is Histor
   if (!isStringValue(operationId) || operationId.length === 0) return false;
   const transitionDigest: unknown = value.transition_digest;
 
-  if (!isStringValue(transitionDigest) || !digestPattern.test(transitionDigest)) return false;
+  if (!isStringValue(transitionDigest) || !SHA256_HEX.test(transitionDigest)) return false;
   const priorConfigDigest: unknown = value.prior_config_digest;
 
-  if (!isStringValue(priorConfigDigest) || !digestPattern.test(priorConfigDigest)) return false;
+  if (!isStringValue(priorConfigDigest) || !SHA256_HEX.test(priorConfigDigest)) return false;
   const targetConfigDigest: unknown = value.target_config_digest;
 
-  if (!isStringValue(targetConfigDigest) || !digestPattern.test(targetConfigDigest)) return false;
+  if (!isStringValue(targetConfigDigest) || !SHA256_HEX.test(targetConfigDigest)) return false;
   const targetRuntimeCodeDigest: unknown = value.target_runtime_code_digest;
 
-  if (!isStringValue(targetRuntimeCodeDigest) || !digestPattern.test(targetRuntimeCodeDigest)) return false;
+  if (!isStringValue(targetRuntimeCodeDigest) || !SHA256_HEX.test(targetRuntimeCodeDigest)) return false;
   const targetSchemaDigest: unknown = value.target_schema_digest;
 
-  if (!isStringValue(targetSchemaDigest) || !digestPattern.test(targetSchemaDigest)) return false;
+  if (!isStringValue(targetSchemaDigest) || !SHA256_HEX.test(targetSchemaDigest)) return false;
   const attempt: unknown = value.attempt;
 
   if (!isNumberValue(attempt) || !Number.isSafeInteger(attempt) || attempt <= 0) return false;

@@ -10,6 +10,7 @@ import type {
   TaskSourceScope,
 } from '../host-state-types.js';
 import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export type { TaskSourceBinding, TaskSourceBindingRequest } from '../host-state-types.js';
 
@@ -89,7 +90,6 @@ export interface TaskSourceBindingReport {
   readonly reason?: string;
 }
 
-const digestPattern = /^[a-f0-9]{64}$/;
 const operationPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 export function validateTaskSourceBindingRequest(candidate: unknown): TaskSourceBindingRequest {
@@ -394,7 +394,7 @@ function validateStateVersion(candidate: unknown, label: string): StateVersion {
     `${label} revision is invalid`,
   );
   const digest = value.digest;
-  requireBinding(isStringValue(digest) && digestPattern.test(digest), `${label} digest is invalid`);
+  requireBinding(isStringValue(digest) && SHA256_HEX.test(digest), `${label} digest is invalid`);
 
   return Object.freeze({ revision, digest });
 }
@@ -434,10 +434,10 @@ function validateExpectedHost(candidate: unknown): TaskSourceExpectedHost {
 
 function validateTaskSourceContext(value: TaskSourceBindingInputObject): TaskSourceContextBinding {
   const configDigest = value.config_digest;
-  requireBinding(isStringValue(configDigest) && digestPattern.test(configDigest), 'configuration digest is invalid');
+  requireBinding(isStringValue(configDigest) && SHA256_HEX.test(configDigest), 'configuration digest is invalid');
   const projectContextDigest = value.project_context_digest;
   requireBinding(
-    isStringValue(projectContextDigest) && digestPattern.test(projectContextDigest),
+    isStringValue(projectContextDigest) && SHA256_HEX.test(projectContextDigest),
     'ProjectContext digest is invalid',
   );
 
@@ -636,7 +636,7 @@ function validateScope(scope: TaskSourceBindingInputObject): TaskSourceScope {
         isNumberValue(bytes) && Number.isSafeInteger(bytes) && bytes >= 0,
         'source scope byte count is invalid',
       );
-      requireBinding(isStringValue(sha256) && digestPattern.test(sha256), 'source scope digest is invalid');
+      requireBinding(isStringValue(sha256) && SHA256_HEX.test(sha256), 'source scope digest is invalid');
       entries.push({ path: entryPath, exists, bytes, sha256 });
     } else {
       requireBinding(bytes === null && sha256 === null, 'absent source entries must have null content fields');

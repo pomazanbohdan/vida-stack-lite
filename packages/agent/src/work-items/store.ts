@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { WORK_ITEM_TYPES, getWorkItemType, type WorkItemCode, type WorkItemKind } from './catalog.js';
 import { formatWorkItemKey } from './key.js';
 import {
@@ -15,6 +15,7 @@ import {
 import { parse, stringify } from 'yaml';
 import { z } from 'zod';
 import { isObjectValue } from '../contracts/predicate-primitives.js';
+import { sha256Hex as hash } from '../contracts/check-primitives.js';
 
 const workItemCodeSchema = z.enum(WORK_ITEM_TYPES.map((item) => item.code));
 
@@ -186,8 +187,6 @@ interface PreparedJournal {
   completedCreates: CompletedCreates;
   item: LocalWorkItemRecord;
 }
-
-const hash = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
 
 const join = (...parts: string[]): string =>
   parts

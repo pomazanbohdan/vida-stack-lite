@@ -10,7 +10,6 @@
  * The text, digest, requireAssurance and sha256 primitives are leaf-local
  * copies, matching the ledger header's identical-copies precedent.
  */
-import { createHash } from 'node:crypto';
 import type { Buffer } from 'node:buffer';
 import { z } from 'zod';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
@@ -18,15 +17,14 @@ import { isPlainRecord } from '../contracts/canonical-json-core.js';
 import { canonicalJson } from '../contracts/public-ingress.js';
 import type { WorkState } from '../host-state-types.js';
 import type { LifecycleArtifactReference } from '../lifecycle/lifecycle-state.js';
+import { sha256Hex as sha256, SHA256_HEX } from '../contracts/check-primitives.js';
 
 const text = z.string().min(1).max(512);
-const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const digest = z.string().regex(SHA256_HEX);
 
 function requireAssurance(value: {}, message: string): asserts value {
   if (!value) throw new Error('GAP-FINAL-ASSURANCE-001: ' + message);
 }
-
-const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 export const correctiveAssignmentAuthorizationSchema = z
   .object({

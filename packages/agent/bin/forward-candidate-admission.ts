@@ -12,6 +12,7 @@ import { moduleDirectoryAnchorCalls } from './module-directory-anchors.ts';
 import { isImportMetaProperty, isNamedIdentifier, matchModuleRelativeUrl } from './module-url-resource-shape.ts';
 import type { Node as BabelNode, Program, VariableDeclarator as BabelVariableDeclarator } from '@babel/types';
 import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -302,7 +303,7 @@ function isSealedPayloadFile(value: unknown): value is SealedPayloadFile {
     isRecord(value) &&
     isStringValue(value.path) &&
     isStringValue(value.sha256) &&
-    /^[a-f0-9]{64}$/.test(value.sha256) &&
+    SHA256_HEX.test(value.sha256) &&
     isNumberValue(value.size) &&
     Number.isSafeInteger(value.size) &&
     value.size >= 0
@@ -323,7 +324,7 @@ function hasValidForwardDigestTuple(
   cutoff: string,
   successorManifest: string,
 ): boolean {
-  return [parentSelector, parentManifest, cutoff, successorManifest].every((value) => /^[a-f0-9]{64}$/.test(value));
+  return [parentSelector, parentManifest, cutoff, successorManifest].every((value) => SHA256_HEX.test(value));
 }
 
 function hasNonEmptyPointer(value: unknown): boolean {
@@ -391,7 +392,7 @@ export function verifyForwardCandidateAdmission({
   );
 
   requireAdmission(/^[a-z0-9][a-z0-9._-]{0,79}$/.test(selectedGeneration), 'selected generation invalid');
-  requireAdmission(/^[a-f0-9]{64}$/.test(selectedManifestSha), 'selected manifest digest invalid');
+  requireAdmission(SHA256_HEX.test(selectedManifestSha), 'selected manifest digest invalid');
   const directory = `.agent/cutover/${operationId}`;
   const intent = record(root, `${directory}/forward-intent.v1.json`);
   const overlay = record(root, `.agent/cutover/${selectedGeneration}/maintenance-lock.v1.json`);

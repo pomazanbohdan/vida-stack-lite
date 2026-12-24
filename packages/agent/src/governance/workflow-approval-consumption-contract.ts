@@ -1,13 +1,14 @@
 import z from 'zod';
 import { isPlainRecord, rfc3339TimestampMilliseconds } from '../contracts/public-ingress.js';
 import type { WorkflowApprovalConsumptionRecord } from './edictum-boundary.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export const WORKFLOW_APPROVAL_IDENTITY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 export const WORKFLOW_STORE_ID_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 export const RESERVATION_FENCING_TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const identityText = z.string().regex(WORKFLOW_APPROVAL_IDENTITY_PATTERN);
-const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const digest = z.string().regex(SHA256_HEX);
 const timestamp = z.string().refine((value) => rfc3339TimestampMilliseconds(value) !== null);
 const plainRecord = z.custom<Record<string, unknown>>(isPlainRecord);
 

@@ -10,8 +10,9 @@ import type {
 } from '../host-state.js';
 import type { MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';
 import { snapshotAdmittedTaskSources } from './scoped-source-snapshot.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
-const hash = z.string().regex(/^[a-f0-9]{64}$/);
+const hash = z.string().regex(SHA256_HEX);
 
 const proofSchema = z
   .object({

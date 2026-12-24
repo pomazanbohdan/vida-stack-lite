@@ -22,8 +22,9 @@ import type { HostStateStore } from './host-state.js';
 import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from './contracts/predicate-primitives.js';
 import { structuredJsonValue, type CanonicalJsonValue } from './contracts/canonical-json-core.js';
 import { z } from 'zod';
+import { sha256Hex, SHA256_HEX } from './contracts/check-primitives.js';
 
-export const DIGEST = /^[a-f0-9]{64}$/;
+export const DIGEST = SHA256_HEX;
 const JSON_SCHEMA_URI = 'https://json-schema.org/draft/2020-12/schema';
 export const RESULT_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
 export const USE_ID = /^[a-z0-9][a-z0-9._:-]{0,255}$/;
@@ -1362,9 +1363,7 @@ export function digest(value: unknown): string {
   return canonicalJsonDigest(value);
 }
 
-export function sha256(value: string | Uint8Array): string {
-  return createHash('sha256').update(value).digest('hex');
-}
+export const sha256 = sha256Hex;
 
 export function optionalText(value: CanonicalJsonValue | undefined, name: string, maximum: number): string | null {
   return value === null || value === undefined ? null : text(value, name, maximum);

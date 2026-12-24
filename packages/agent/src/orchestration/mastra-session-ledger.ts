@@ -103,6 +103,7 @@ import { checkedMaintenanceFence } from './maintenance-fence.js';
 // leaf (B-E20bz10 SCC segment 2b, strategy v4 Track 3); the ledger keeps its
 // local-session-inspection call sites by importing the validator from the leaf.
 import { validateWorkSessionBinding } from './work-session-binding.js';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 type Row = { revision: number; payload: string; digest: string; value: unknown };
 
@@ -1684,7 +1685,7 @@ export class MastraSessionLedger {
         digest === canonicalJsonDigest(body) &&
         plan.config_digest === this.#configDigest &&
         plan.predecessor_refs.length > 0 &&
-        /^[a-f0-9]{64}$/.test(plan.catalog_digest) &&
+        SHA256_HEX.test(plan.catalog_digest) &&
         isStringValue(plan.owner_correction_pointer) &&
         plan.owner_correction_pointer.length > 0,
       'synthesis correction plan is invalid',

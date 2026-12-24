@@ -23,6 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readCliErrorProperty as errorProperty } from './cli-error-properties.ts';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { STABLE_VERSION } from '../src/contracts/check-primitives.ts';
 
 const bundleRoot = fileURLToPath(new URL('../', import.meta.url));
 
@@ -193,7 +194,7 @@ export function readPin(root: string = bundleRoot): string {
   if (!identity.isFile() || identity.isSymbolicLink()) throw new Error('Bun pin must be a regular non-link file.');
   const pin = readFileSync(file, 'utf8').trim();
 
-  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(pin)) {
+  if (!STABLE_VERSION.test(pin)) {
     throw new Error('.bun-version must contain one exact stable Bun version.');
   }
 

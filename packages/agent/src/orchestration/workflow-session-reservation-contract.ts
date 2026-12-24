@@ -4,6 +4,7 @@ import { productDefinitionSchema, productModelSchema } from '../config/product-m
 import type { WorkflowSessionReservation } from '../runtime-kernel.js';
 import { workflowApprovalConsumptionRecordSchema } from '../governance/workflow-approval-consumption-contract.js';
 import z from 'zod';
+import { SHA256_HEX } from '../contracts/check-primitives.js';
 
 export const workflowWorkItemSchema = z
   .object({
@@ -27,7 +28,7 @@ export const workflowWorkItemSchema = z
   })
   .strict();
 
-const workContextDigestSchema = z.string().regex(/^[a-f0-9]{64}$/);
+const workContextDigestSchema = z.string().regex(SHA256_HEX);
 const workContextTextSchema = z.string().min(1).max(2048);
 
 export const workExecutionContextSchema = z
@@ -166,7 +167,7 @@ export const workflowAttemptReceiptSchema = z
   })
   .strict();
 
-const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const digest = z.string().regex(SHA256_HEX);
 const text = z.string().min(1);
 const repositoryMode = z.literal('monorepo');
 const processingScope = z.enum(['whole_repository', 'selected_project']);
