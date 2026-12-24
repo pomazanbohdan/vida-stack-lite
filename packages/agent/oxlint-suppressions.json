@@ -481,7 +481,7 @@
       "count": 1
     }
   },
-  "src/config/runtime-config.ts": {
+  "src/config/runtime-config-model.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 2
     }

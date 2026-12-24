@@ -300,6 +300,8 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       name: 'main-config',
       sources: [
         'src/config/runtime-config.ts',
+        'src/config/runtime-config-model.ts',
+        'src/config/runtime-package-access.ts',
         'src/config/project-context.ts',
         'src/config/config-json-snapshot-boundary.ts',
         'src/config/runtime-config-error-boundary.ts',

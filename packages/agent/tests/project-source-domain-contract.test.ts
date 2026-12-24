@@ -139,7 +139,7 @@ describe('project instruction source domains', () => {
 
   test('pins the complete canonical schema bytes to the schema activated by the validator', () => {
     const schemaBytes = readFileSync(path.join(packageRoot, 'schemas/agent-runtime-config.v1.schema.json'));
-    const source = readFileSync(path.join(packageRoot, 'src/config/runtime-config.ts'), 'utf8');
+    const source = readFileSync(path.join(packageRoot, 'src/config/runtime-config-model.ts'), 'utf8');
     const pin = source.match(/const CONFIG_SCHEMA_SHA256 = '([0-9a-f]{64})';/u)?.[1];
 
     if (pin === undefined) throw new Error('Runtime schema digest pin is missing.');

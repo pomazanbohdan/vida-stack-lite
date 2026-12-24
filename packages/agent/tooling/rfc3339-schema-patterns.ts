@@ -120,7 +120,7 @@ if (import.meta.main) {
   }
 
   if (configSchemaSha !== undefined) {
-    const owner = fileURLToPath(new URL('../src/config/runtime-config.ts', import.meta.url));
+    const owner = fileURLToPath(new URL('../src/config/runtime-config-model.ts', import.meta.url));
     const source = await Bun.file(owner).text();
     const pin = /const CONFIG_SCHEMA_SHA256 = '[a-f0-9]{64}';/g;
 

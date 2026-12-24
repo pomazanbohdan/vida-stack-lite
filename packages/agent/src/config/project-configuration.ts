@@ -7,7 +7,7 @@ import {
 
 export { PROJECT_CONFIGURATION_PATHS } from './project-paths.js';
 
-import { parseRuntimeConfigDocument, validateRuntimeConfig, type AgentRuntimeConfig } from './runtime-config.js';
+import { parseRuntimeConfigDocument, validateRuntimeConfig, type AgentRuntimeConfig } from './runtime-config-model.js';
 import { snapshotRuntimeConfig } from './config-json-snapshot-boundary.js';
 import { composeDocuments } from './project-configuration-compose-boundary.js';
 import { RuntimeConfigError } from './runtime-config-error-boundary.js';

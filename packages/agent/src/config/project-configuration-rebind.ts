@@ -1,7 +1,7 @@
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import operationSchema from '../../schemas/config-rebind-operation.v1.schema.json' with { type: 'json' };
 import { canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
-import type { AgentRuntimeConfig } from './runtime-config.js';
+import type { AgentRuntimeConfig } from './runtime-config-model.js';
 import { projectConfigurationInputDigest } from './project-configuration-input-boundary.js';
 import { projectConfigurationRebindPath } from './project-paths.js';
 import {

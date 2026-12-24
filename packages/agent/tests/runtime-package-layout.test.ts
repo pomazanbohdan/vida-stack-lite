@@ -132,9 +132,11 @@ test('runtime package fallback selects dist paths through the owned root', async
       },
     }));
 
-    const loaded: unknown = await import(`../src/config/runtime-config.ts?runtime-package-layout=${randomUUID()}`);
+    const loaded: unknown = await import(
+      `../src/config/runtime-package-access.ts?runtime-package-layout=${randomUUID()}`
+    );
 
-    if (!hasRuntimePackageCodePaths(loaded)) throw new Error('isolated runtime-config module shape is invalid');
+    if (!hasRuntimePackageCodePaths(loaded)) throw new Error('isolated runtime-package-access module shape is invalid');
     const isolated = loaded;
 
     expect(isolated.runtimePackageCodePaths('runtime-package', access)).toEqual([

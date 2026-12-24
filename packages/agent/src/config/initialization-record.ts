@@ -1,4 +1,4 @@
-import { readRuntimePackageResourceText, runtimePackageAccess } from './runtime-config.js';
+import { readRuntimePackageResourceText, runtimePackageAccess } from './runtime-package-access.js';
 import type { SafeRepositoryAccess } from './safe-repository-access.js';
 import { RUNTIME_INITIALIZATION_PATH } from './project-paths.js';
 import { validateRuntimeInitializationReceipt } from './runtime-initialization-receipt-validation.js';
