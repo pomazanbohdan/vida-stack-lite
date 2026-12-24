@@ -241,6 +241,7 @@ describe('TS-only maintained source gate', () => {
       'bin/bun.ts',
       'bin/run-request-fields.ts',
       'bin/cli-error-properties.ts',
+      'src/contracts/check-primitives.ts',
       'src/contracts/predicate-primitives.ts',
     ])
       put(root, `packages/agent/${file}`, readFileSync(path.join(maintainedPackage, file), 'utf8'));

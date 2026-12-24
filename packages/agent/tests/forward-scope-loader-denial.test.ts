@@ -15,6 +15,10 @@ const files = {
   'vida-agent/src/contracts/public-ingress.ts':
     "throw new Error('PUBLIC_INGRESS_IMPORT_SENTINEL');\nexport const canonicalJsonDigest = (_value: unknown): string => '';\n",
   [helperPath]: readFileSync(path.join(packageRoot, 'src/contracts/implementation-scope.ts'), 'utf8'),
+  'vida-agent/src/contracts/schema-registry.ts': readFileSync(
+    path.join(packageRoot, 'src/contracts/schema-registry.ts'),
+    'utf8',
+  ),
   'vida-agent/src/documentation/clear.ts': 'export {};\n',
   'vida-agent/src/config/safe-repository-access.ts': 'export {};\n',
   'vida-agent/src/orchestration/scoped-source-snapshot.ts': 'export {};\n',
