@@ -500,7 +500,7 @@ prepare 8,2 с, inspect 0,7 с, verify 15,2 с (кваліфікація 14,0 с
 
 **P1 · S · залишок після переходу на пошук файлів, без зовнішніх передумов.** `bun run test` через [runner](../tooling/gate-parallel.ts) знаходить усі тестові файли `tests/` і [кореневих тестів](../../../tests/agent). Виняток можливий лише як `excluded` із причиною в [gate-shards.json](../tooling/gate-shards.json). 2026-12-24 кожен раніше не названий файл запущено окремо на Windows.
 
-1. `run-entrypoint-mutation.test.ts` виключено: усі кейси реєструються лише зі змінними mutation/coverage, і з `AGENT_RUNTIME_MUTATION_PART=bun` на Windows 22 із 46 падають. Заміна `path.relative` на шляхи з `/` дає 40 pass / 6 fail (`journal work is unavailable`, `GAP-VIDA-RUN-EXECUTION-001`). Суїт понад ліміт розміру, тому виправлення потребує його скорочення. Після виправлення прибрати виняток.
+1. `run-entrypoint-mutation.test.ts` виключено: кейси реєструються лише зі змінними mutation/coverage. З `AGENT_RUNTIME_MUTATION_PART=bun` на Windows 40 із 46 проходять, 6 падають через два дефекти [run.ts](../bin/run.ts). `resolveExistingWorkPreparation` читає Journal для відсутнього Work (`journal work is unavailable`), а prewriter-звіт без Host Work не закриває ledger. Після виправлення розкласти суїт: хук запускає змінений суїт цілком, тому розкладання з червоними кейсами не комітиться.
 2. Повний `bun run test` з новим складом ще не пройдено: перевірити дедлайни під навантаженням.
 
 #### Документи — застарілі статуси та якорі

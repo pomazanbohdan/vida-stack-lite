@@ -124,6 +124,10 @@ const mutationMode = process.env.AGENT_RUNTIME_MUTATION_PART === 'bun';
 const v8CoverageMode = process.env.AGENT_RUNTIME_V8_COVERAGE === '1';
 const nativeCoverageMode = process.env.AGENT_RUNTIME_NATIVE_COVERAGE_MAIN === '1';
 
+function repositoryRelative(root: string, file: string): string {
+  return path.relative(root, file).replaceAll('\\', '/');
+}
+
 function isStateVersion(value: unknown): value is StateVersion {
   return (
     isRecord(value) &&
@@ -347,7 +351,10 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
     if (!project) throw new Error(`Mutation fixture project is missing: ${projectId}`);
     const projectRoot = path.resolve(root, project.project_root);
-    const sourcePath = options.sourcePath ?? path.relative(root, path.join(projectRoot, 'mutation-fixture-source.md'));
+
+    const sourcePath =
+      options.sourcePath ?? repositoryRelative(root, path.join(projectRoot, 'mutation-fixture-source.md'));
+
     const sourceAbsolutePath = path.resolve(root, sourcePath);
 
     if (!sourceAbsolutePath.startsWith(`${path.resolve(root)}${path.sep}`))
@@ -583,7 +590,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
         const after = inspectHostWorkspaceDatabase(
           root,
-          path.relative(root, databasePath),
+          repositoryRelative(root, databasePath),
           deriveWorkspaceId(config.repository.repository_id, root),
         );
 
@@ -631,7 +638,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         expect(requireIssuedActions(prepared)).toEqual([]);
         const nextActions = requireNextActions(prepared);
         expect(nextActions.length).toBeGreaterThan(0);
-        const databaseRelativePath = path.relative(root, sessionHandoffDatabasePath(root, config));
+        const databaseRelativePath = repositoryRelative(root, sessionHandoffDatabasePath(root, config));
         const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
         const before = inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId);
         expect(before.work).toHaveLength(1);
@@ -860,7 +867,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             message: `GAP-RTNEW-PATH-PROFILE-001: path documentation_policy_path is unavailable: ${missingPolicyPath}`,
           }),
         );
-        const databaseRelativePath = path.relative(root, sessionHandoffDatabasePath(root, activeConfig));
+        const databaseRelativePath = repositoryRelative(root, sessionHandoffDatabasePath(root, activeConfig));
 
         const afterFailure = inspectHostWorkspaceDatabase(
           root,
@@ -967,7 +974,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
         const after = inspectHostWorkspaceDatabase(
           root,
-          path.relative(root, databasePath),
+          repositoryRelative(root, databasePath),
           deriveWorkspaceId(config.repository.repository_id, root),
         );
 
@@ -1000,7 +1007,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const prepared = parseTestRunPayload(await run(admitted.admissionArgs));
         expect(prepared.status).toBe('prepared');
         const databasePath = sessionHandoffDatabasePath(root, config);
-        const databaseRelativePath = path.relative(root, databasePath);
+        const databaseRelativePath = repositoryRelative(root, databasePath);
         const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
         const before = inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId);
         const work = before.work[0];
@@ -1136,7 +1143,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
         const after = inspectHostWorkspaceDatabase(
           root,
-          path.relative(root, databasePath),
+          repositoryRelative(root, databasePath),
           deriveWorkspaceId(config.repository.repository_id, root),
         );
 
@@ -1242,7 +1249,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
         const after = inspectHostWorkspaceDatabase(
           root,
-          path.relative(root, databasePath),
+          repositoryRelative(root, databasePath),
           deriveWorkspaceId(config.repository.repository_id, root),
         );
 
@@ -1298,7 +1305,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
         const after = inspectHostWorkspaceDatabase(
           root,
-          path.relative(root, databasePath),
+          repositoryRelative(root, databasePath),
           deriveWorkspaceId(config.repository.repository_id, root),
         );
 
@@ -1382,7 +1389,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
         const afterFailure = inspectHostWorkspaceDatabase(
           root,
-          path.relative(root, databasePath),
+          repositoryRelative(root, databasePath),
           deriveWorkspaceId(config.repository.repository_id, root),
         );
 
@@ -1497,7 +1504,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         await bindControlledRuntimeInitialization(root, config, fixture.store);
         const workId = request.identity.work_id;
         const databasePath = path.resolve(sessionHandoffDatabasePath(root, config));
-        const databaseRelativePath = path.relative(root, databasePath);
+        const databaseRelativePath = repositoryRelative(root, databasePath);
         const { args, sourcePaths } = configuredFrontierRunArgs(root, request);
         acquireStorageReadAdmission(root, workspaceId, databaseRelativePath).close();
         const before = inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId);
@@ -1996,7 +2003,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           if (existsSync(databasePath)) {
             const observed = inspectHostWorkspaceDatabase(
               root,
-              path.relative(root, databasePath),
+              repositoryRelative(root, databasePath),
               deriveWorkspaceId(config.repository.repository_id, root),
             );
 
@@ -2163,7 +2170,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         const synthesis = requireRecord(result.research_synthesis, 'Terminal synthesis');
         expect(synthesis.schema).toBe('ResearchSynthesis/v1');
         assert.ok(isStringValue(synthesis.digest));
-        const relativeDatabase = path.relative(root, sessionHandoffDatabasePath(root, config));
+        const relativeDatabase = repositoryRelative(root, sessionHandoffDatabasePath(root, config));
         const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
         const before = inspectHostWorkspaceDatabase(root, relativeDatabase, workspaceId);
 
@@ -2416,7 +2423,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           version.digest,
         ];
 
-        const databaseRelativePath = path.relative(root, sessionHandoffDatabasePath(root, config));
+        const databaseRelativePath = repositoryRelative(root, sessionHandoffDatabasePath(root, config));
         const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
         const beforeRenewal = inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId);
         const beforeWork = beforeRenewal.work[0];
@@ -2788,7 +2795,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
             const observed = inspectHostWorkspaceDatabase(
               root,
-              path.relative(root, sessionHandoffDatabasePath(root, config)),
+              repositoryRelative(root, sessionHandoffDatabasePath(root, config)),
               deriveWorkspaceId(config.repository.repository_id, root),
             );
 
@@ -2835,7 +2842,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
             const inspectDatabases = () =>
               [
-                path.relative(root, sessionHandoffDatabasePath(root, config)),
+                repositoryRelative(root, sessionHandoffDatabasePath(root, config)),
                 sessionBridgeDatabaseRelativePath(config),
               ].map((relative) => {
                 const database = openAdmittedWorkspaceDatabase(root, relative, observed.workspace_id, true);
@@ -4804,7 +4811,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
         );
         const workspaceId = deriveWorkspaceId(sourceFixture.config.repository.repository_id, sourceFixture.root);
 
-        const databaseRelativePath = path.relative(
+        const databaseRelativePath = repositoryRelative(
           sourceFixture.root,
           sessionHandoffDatabasePath(sourceFixture.root, sourceFixture.config),
         );
@@ -5282,7 +5289,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           database.close(true);
         }
 
-        const databaseRelativePath = path.relative(sourceFixture.root, databasePath);
+        const databaseRelativePath = repositoryRelative(sourceFixture.root, databasePath);
         const beforeRecovery = inspectHostWorkspaceDatabase(sourceFixture.root, databaseRelativePath, workspaceId);
         const journal = beforeRecovery.journals[0];
         assert.ok(journal);
@@ -6088,7 +6095,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
           '--native-session-handle',
           input.nativeSessionHandle,
           '--request',
-          path.relative(sourceFixture.root, retirementPath),
+          repositoryRelative(sourceFixture.root, retirementPath),
         ];
 
         const foreignOwnerArgs = [...retirementArgs];
@@ -6514,7 +6521,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
         const workspaceId = deriveWorkspaceId(sourceFixture.config.repository.repository_id, sourceFixture.root);
 
-        const databaseRelativePath = path.relative(
+        const databaseRelativePath = repositoryRelative(
           sourceFixture.root,
           sessionHandoffDatabasePath(sourceFixture.root, sourceFixture.config),
         );
@@ -6840,18 +6847,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
 
           const initializeHostDatabase = () => {
             markInitialSourceTimingPhase('selected.database.started');
-            mkdirSync(path.dirname(databasePath), { recursive: true });
-            const database = new Database(databasePath, { strict: true });
-            new HostStateStore(
-              database,
-              deriveWorkspaceId(config.repository.repository_id, root),
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              root,
-            );
-            database.close();
+            openConfiguredMastraSessionLedger(root).close();
             markInitialSourceTimingPhase('selected.database.ready');
           };
 
@@ -6924,11 +6920,11 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             expect(
               inspectHostWorkspaceDatabase(
                 root,
-                path.relative(root, databasePath).replaceAll('\\', '/'),
+                repositoryRelative(root, databasePath),
                 deriveWorkspaceId(config.repository.repository_id, root),
               ).admission_attempts,
             ).toEqual([]);
-            const databaseRelativePath = path.relative(root, databasePath).replaceAll('\\', '/');
+            const databaseRelativePath = repositoryRelative(root, databasePath);
             const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
 
             const expectReadOnlyRefusal = async (expected: { code: string; message: string }) => {
@@ -7263,7 +7259,7 @@ if (mutationMode || v8CoverageMode || nativeCoverageMode) {
             const cutoffPath = path.join(stagedRoot, 'cutoff-witness.json');
             const selectorBytes = readFileSync(selectorPath);
             const cutoffBytes = readFileSync(cutoffPath);
-            const databaseRelativePath = path.relative(root, databasePath).replaceAll('\\', '/');
+            const databaseRelativePath = repositoryRelative(root, databasePath);
             const workspaceId = deriveWorkspaceId(config.repository.repository_id, root);
             acquireStorageReadAdmission(root, workspaceId, databaseRelativePath).close();
             const beforeDatabaseInspection = inspectHostWorkspaceDatabase(root, databaseRelativePath, workspaceId);
