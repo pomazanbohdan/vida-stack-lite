@@ -8,7 +8,7 @@
 import { Mastra } from '@mastra/core';
 import { Agent } from '@mastra/core/agent';
 import { createStep, createWorkflow } from '@mastra/core/workflows';
-import type { ToolHookContext, ToolHooks } from '@mastra/core/tools';
+import type { ToolBeforeHookResult, ToolHookContext, ToolHooks } from '@mastra/core/tools';
 import { LibSQLStore } from '@mastra/libsql';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -393,12 +393,9 @@ function selectConfiguredWorkflow(
 const externalToolNames = new Set(['web.search']);
 const egressDestinationKeys = new Set(['url', 'uri', 'href', 'destination', 'target']);
 
-interface DeniedToolCallResult {
-  readonly proceed: false;
-  readonly output: string;
-}
-
-const deniedToolCall = (): DeniedToolCallResult => ({
+// The denial shape is Mastra's ToolBeforeHookResult contract: the framework reads `proceed`
+// to skip the tool call, so no in-repo reader exists and the field must stay.
+const deniedToolCall = (): ToolBeforeHookResult<string> => ({
   proceed: false,
   output: 'Mastra tool denied by configured role policy',
 });
@@ -455,8 +452,8 @@ function allowedToolDecision(
   toolName: string,
   input: unknown,
   egressAllowlist: ReadonlySet<string>,
-): undefined | { readonly proceed: false; readonly output: string } {
-  const actions: readonly (() => undefined | { readonly proceed: false; readonly output: string })[] = [
+): undefined | ToolBeforeHookResult<string> {
+  const actions: readonly (() => undefined | ToolBeforeHookResult<string>)[] = [
     () => deniedToolCall(),
     () =>
       externalToolNames.has(toolName) && !allowedEgressDestination(input, egressAllowlist)
