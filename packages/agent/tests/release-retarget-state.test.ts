@@ -8702,6 +8702,18 @@ async function targetCandidateFixture(
   return { candidatePath, bytes, manifestBytes, asset, assetFile: file };
 }
 
+/** Pins the fixture package to the running Bun: engines, packageManager and .bun-version must agree. */
+function pinRunningBun(root: string, overrides: Record<string, CanonicalJsonValue>) {
+  const file = 'packages/agent/package.json';
+  write(root, file, {
+    ...fixtureJSONRecord(read(root, file).toString(), 'fixture manifest is not a record'),
+    ...overrides,
+    packageManager: `bun@${Bun.version}`,
+    engines: { bun: Bun.version, node: '24.0.0', npm: '12.x' },
+  });
+  write(root, 'packages/agent/.bun-version', Bun.version + '\n');
+}
+
 test('native build reports the failed build child and retains its issued intent', async () => {
   const deadline = performance.now() + 4000;
   const target = process.platform === 'win32' ? 'bun-windows-x64' : 'bun-linux-x64';
@@ -8709,15 +8721,7 @@ test('native build reports the failed build child and retains its issued intent'
 
   for (const oversized of [false, true]) {
     const value = await fixture();
-    const initial: unknown = JSON.parse(read(value.root, 'packages/agent/package.json').toString());
-    assert.ok(isFixtureRecord(initial));
-    write(value.root, 'packages/agent/package.json', {
-      ...initial,
-      packageManager: `bun@${Bun.version}`,
-      engines: { bun: Bun.version, node: '24.0.0' },
-      scripts: { 'ci:pinned': 'bun fail-ci.ts' },
-    });
-    write(value.root, 'packages/agent/.bun-version', Bun.version + '\n');
+    pinRunningBun(value.root, { scripts: { 'ci:pinned': 'bun fail-ci.ts' } });
     write(
       value.root,
       'packages/agent/fail-ci.ts',
@@ -8822,14 +8826,7 @@ test('native build reports the failed build child and retains its issued intent'
 
 test('the native producer emits candidate beside the formation result and archive', async () => {
   const value = await fixture();
-  const initial: unknown = JSON.parse(read(value.root, 'packages/agent/package.json').toString());
-  assert.ok(isFixtureRecord(initial));
-  write(value.root, 'packages/agent/package.json', {
-    ...initial,
-    packageManager: `bun@${Bun.version}`,
-    engines: { bun: Bun.version, node: '24.0.0' },
-  });
-  write(value.root, 'packages/agent/.bun-version', Bun.version + '\n');
+  pinRunningBun(value.root, {});
   write(value.root, 'packages/agent/tooling/install-windows.ps1', '# inert windows installer\n');
   const item = await targetCandidateFixture(value.root, nativeProducerTarget());
   const descriptor: unknown = JSON.parse(read(value.root, item.candidatePath).toString());
@@ -9475,14 +9472,7 @@ const sdkPackManifestExtra = {
 test('SDK pack refuses archive corruption during requalification before recording packed bytes', async () => {
   const { root, input } = await fixture();
   const packageRoot = path.join(root, 'packages/agent');
-  const original: unknown = JSON.parse(read(root, 'packages/agent/package.json').toString('utf8'));
-  assert.ok(isFixtureRecord(original));
-  write(root, 'packages/agent/package.json', {
-    ...original,
-    ...sdkPackManifestExtra,
-    packageManager: `bun@${Bun.version}`,
-  });
-  write(root, 'packages/agent/.bun-version', Bun.version + '\n');
+  pinRunningBun(root, sdkPackManifestExtra);
   mkdirSync(path.join(packageRoot, 'node_modules'));
   linkFixturePath(path.join(packageRoot, 'node_modules/tar'), path.resolve(import.meta.dir, '../node_modules/tar'));
   const pendingBefore = read(root, pending);
