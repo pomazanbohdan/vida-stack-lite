@@ -553,7 +553,7 @@
     "mutation:map:pinned": "bun tooling/mutation-gate.ts --map-inventory"
   },
   "dependencies": {
-    "@babel/parser": "8.1.5",
+    "@babel/parser": "8.1.9",
     "@cedar-policy/cedar-wasm": "4.15.0",
     "@mastra/core": "1.87.0",
     "@mastra/libsql": "1.33.0",
@@ -566,8 +566,8 @@
   },
   "devDependencies": {
     "@aranlucas/oxlint-plugin-anti-slop": "0.1.2",
-    "@babel/core": "8.1.5",
-    "@babel/types": "8.1.5",
+    "@babel/core": "8.1.9",
+    "@babel/types": "8.1.8",
     "@pfaulabs/tsuka": "0.5.1",
     "@stryker-mutator/api": "10.1.1",
     "@stryker-mutator/core": "10.1.1",
