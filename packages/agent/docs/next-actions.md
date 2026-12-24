@@ -497,10 +497,10 @@ Windows v0.1.29 не повернув діагностику дубльован�
 
 #### Валідація — розбіжні перевірки кореня проєкту і знімка Source
 
-**P1 · S · спершу розслідування.** `normalizeProjectRoot` у [project-mapping-contract](../bin/project-mapping-contract.ts) не перевіряє керівні символи й недопустимі сегменти, які відхиляє [project-context](../src/config/project-context.ts). `isScopedSourceSnapshot` у [run.ts](../bin/run.ts) не перевіряє digest знімка, а однойменна перевірка в [continue-initial-source](../bin/continue-initial-source.ts) і [parseScopedSourceSnapshot](../src/orchestration/scoped-source-snapshot.ts) перевіряють.
+**Розслідувано 2026-12-24: дефекту не підтверджено, код не змінюється.**
 
-1. Для кожної пари через публічний сценарій встановити, чи доходить значення, прийняте слабшою перевіркою, до стану або читання файла.
-2. Підтверджений дефект виправити переходом на строгого власника з тестом відмови. Інакше записати, чому слабшої перевірки достатньо.
+- Корінь: [project-mapping-contract](../bin/project-mapping-contract.ts) лише розбирає аргументи. `init` із керівним символом, `a.`, `a `, `con`, `ab~1` чи `.git` відмовляє на перевірці конфігурації до першого запису. `configure` з таким коренем доданого проєкту може дійти щонайбільше до `lstat` каталогу всередині репозиторію ([safe-repository-access](../src/config/safe-repository-access.ts) відхиляє вихід за корінь, керівні символи і `.git`), без читання вмісту та запису. Переміщення коренів мають власну строгу перевірку в [consumer-project-relocation](../bin/consumer-project-relocation.ts).
+- Знімок: `isScopedSourceSnapshot` у [run.ts](../bin/run.ts) перевіряє лише форму експорту `--recovery-review`. `begin` і `complete` вимагають збігу всього запиту зі свіжо обчисленим, `inspect` — із digest збереженої резервації; шляхи для читання беруться з журналу, не із запиту. Підроблений digest відхиляється в усіх трьох режимах.
 
 #### Мертві експорти та схеми без завантажувача
 
