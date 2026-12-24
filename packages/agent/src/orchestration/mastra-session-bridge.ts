@@ -74,12 +74,8 @@ export {
 
 export type { SessionBridgeObservation, SessionBridgeRequest } from './mastra-session-bridge-contract.js';
 
-function isConfiguredFrontierReceipt(
-  value: DeliveredWorkContinuationReceipt | null | undefined,
-): value is ConfiguredFrontierReceipt {
+function isConfiguredFrontierReceipt(value: DeliveredWorkContinuationReceipt): value is ConfiguredFrontierReceipt {
   return (
-    value !== null &&
-    value !== undefined &&
     value.request.action.kind === 'configured_frontier' &&
     value.historical_capture === null &&
     value.frontier_snapshot !== undefined
