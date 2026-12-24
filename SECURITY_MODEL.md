@@ -68,6 +68,8 @@ It prepares work, issues configured actions, accepts observed results, and gates
 
 Schema validation at ingress (AJV 2020, zod); canonical JSON digests; Cedar policy evaluation with receipts; Edictum pre/post conditions; CAS on SQLite rows; fs-safe root-confined I/O with symlink refusal and an integrity-attested native binding; pinned Bun and pinned action SHAs; `--ignore-scripts` installs; lock-pinned SHA-256 for Codex cloud tool downloads; manual Codex hook trust; workflow refuses mismatched repository/commit and reparse points; bounded, redacted public CLI diagnostics.
 
+**JSON schemas are trusted assets, not attacker-controlled input.** Every schema Ajv compiles is a committed repository asset (`packages/agent/schemas/**`, `src/contracts/**`) carrying a canonical `$id` in the non-resolvable `https://vida-agent.invalid/` namespace; no schema is loaded from project content, reported data or the network, so Ajv's code generation stays inside the trust boundary of A1/A2. If that ever changes and schemas can arrive from an untrusted source, the Ajv precompile/flag research recorded as P5 in the Bun 1.5 migration work record is the trigger to revisit this control.
+
 **Installer manifest is a consistency check only.** `install-windows.ps1` checks the EXE against the SHA-256 in `manifest.json`, but that manifest ships inside the same ZIP (or next to the EXE) and is unsigned. It binds bytes to the Windows x64 target and detects corruption; it does not authenticate the publisher ("A byte digest is not publisher authentication", system specification). Publisher/provenance authentication (code signing, signed attestations) is an open control gap, so artifact-substitution findings stay open.
 
 ## Out of scope / accepted risk
