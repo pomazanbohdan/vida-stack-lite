@@ -58,6 +58,8 @@ test('mastra engine and policy graph modules are owned by one active mutation pa
     environment: 'bun',
     sources: [
       'src/contracts/canonical-json-core.ts',
+      'src/contracts/check-primitives.ts',
+      'src/contracts/schema-registry.ts',
       'src/contracts/forward-controller-values.ts',
       'src/contracts/implementation-scope.ts',
       'src/contracts/predicate-primitives.ts',
@@ -70,6 +72,8 @@ test('mastra engine and policy graph modules are owned by one active mutation pa
       'tests/envelopes-boundary.test.ts',
       'tests/forward-controller-values.test.ts',
       'tests/canonical-json-core.test.ts',
+      'tests/check-primitives.unit.test.ts',
+      'tests/schema-registry.test.ts',
       'tests/fuzz-public-ingress.test.ts',
       'tests/fuzz-envelopes.test.ts',
       'tests/governance-completeness.test.ts',
