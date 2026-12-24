@@ -34,8 +34,25 @@ function fingerprint(value: Node | readonly (Node | undefined)[]) {
   );
 }
 
+/** node:test disables a case through its options object instead of a modifier. */
+function disabledOptions(args: readonly Node[]) {
+  return args.some(
+    (argument) =>
+      argument.type === 'ObjectExpression' &&
+      argument.properties.some(
+        (property) =>
+          property.type === 'ObjectProperty' &&
+          property.key.type === 'Identifier' &&
+          ['skip', 'todo', 'only'].includes(property.key.name) &&
+          !(property.value.type === 'BooleanLiteral' && !property.value.value),
+      ),
+  );
+}
+
 function disabledCall(call: Node): boolean {
   if (call.type !== 'CallExpression') return false;
+
+  if (disabledOptions(call.arguments)) return true;
   const target = call.callee;
 
   if (target.type === 'CallExpression') return disabledCall(target);
@@ -190,9 +207,12 @@ function inspectSuite(file: string, text: string) {
 
     if (disabledCall(node) || parents.some((parent) => disabledCall(parent.node)))
       disabled.set(identity, (disabled.get(identity) ?? 0) + 1);
-    const callback = node.arguments[1];
 
-    if (callback && (callback.type === 'ArrowFunctionExpression' || callback.type === 'FunctionExpression')) {
+    const callback = node.arguments
+      .slice(1)
+      .find((argument) => argument.type === 'ArrowFunctionExpression' || argument.type === 'FunctionExpression');
+
+    if (callback) {
       if (callback.body.type === 'BlockStatement' && !callback.body.body.length) empty++;
 
       const key = fingerprint([...scopes, callee, callback]);
@@ -300,12 +320,20 @@ const newDefect = z.strictObject({
   defect: z.string().trim().min(1),
 });
 
+// Retires behaviour that no longer exists. `script` names a deleted suite without any registration.
+const retirement = z.strictObject({
+  test: z.string().trim().min(1),
+  retired: z.union([removedLocation.omit({ test: true }), z.literal('script')]),
+  reason: z.string().trim().min(1),
+});
+
 const proofDeclaration = z
   .array(
     z.union([
       namedProof.extend({ source: z.string().trim().min(1) }),
       namedProof.extend({ replaces: removedLocation }),
       newDefect,
+      retirement,
     ]),
   )
   .min(1);
@@ -373,6 +401,7 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
       removed.set(registrationLocation(test, item), { title: item.title, blob });
   }
 
+  const scripts = new Map<string, string>();
   const registrations = [];
   const added = new Map<string, number>();
 
@@ -380,7 +409,7 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
     const previous = snapshot.previousBlob(id);
     const prior = inspectSuite(file, previous);
 
-    if (!prior.count) throw new Error('Cannot inventory the removed test suite: ' + file);
+    if (!prior.count) scripts.set(file, id);
 
     rememberRemoved(file, id, prior.registrations, []);
 
@@ -423,8 +452,36 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
     registrations.push({ file, before: prior.count, after: current.count });
   }
 
+  const retirements = [];
+
   for (const declaration of declarations) {
-    if ('defect' in declaration) continue;
+    if (!('retired' in declaration)) continue;
+    const { test, retired } = declaration;
+
+    if (retired === 'script') {
+      const removedBlob = scripts.get(test);
+
+      if (!removedBlob)
+        throw new Error('Script retirement must name one staged deleted suite without registrations: ' + test);
+
+      scripts.delete(test);
+      retirements.push({ ...declaration, removedBlob });
+      continue;
+    }
+
+    const location = registrationLocation(test, retired);
+    const original = removed.get(location);
+
+    if (!original) throw new Error('Retirement must name one staged removed registration: ' + location);
+
+    removed.delete(location);
+    retirements.push({ ...declaration, removedBlob: original.blob, removedTitle: original.title });
+  }
+
+  if (scripts.size) throw new Error('Cannot inventory the removed test suite: ' + [...scripts.keys()].join(', '));
+
+  for (const declaration of declarations) {
+    if ('defect' in declaration || 'retired' in declaration) continue;
     const { test, case: scenario } = declaration;
     const replacement = 'replaces' in declaration;
     const text = snapshot.stagedText(test);
@@ -483,7 +540,7 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
 
   if (removed.size)
     throw new Error(
-      'Removed test registrations need equivalent replacement proof:\n' +
+      'Removed test registrations need equivalent replacement proof or a retirement declaration:\n' +
         [...removed].map(([location, item]) => `${location} ${item.title}`).join('\n'),
     );
 
@@ -505,7 +562,9 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
       'Stage the matching test architecture change for this Agent task: ' + [...analysis.runtime].join(', '),
     );
 
-  if (!pair.sources.length && !pair.retired.length && !replacements.length && !defects.length) {
+  const reductions = replacements.length + retirements.length + pair.retired.length;
+
+  if (!pair.sources.length && !reductions && !defects.length) {
     if (mandatory) throw new Error('Stage one Agent implementation task before closeout.');
 
     return undefined;
@@ -521,13 +580,14 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
     generated: [...analysis.generated],
     declarations: evidence,
     replacements,
+    retirements,
     defects,
     reused,
     retired: pair.retired,
     tests: [...selected],
     focused,
     sources: pair.sources,
-    reduced: replacements.length > 0 || pair.retired.length > 0,
+    reduced: reductions > 0,
     registrations,
     delta: snapshot.stagedDelta,
   };
@@ -708,6 +768,7 @@ export function runTaskProof(
     automatic: proof.automatic,
     reused: proof.declarations,
     replacements: proof.replacements,
+    retirements: proof.retirements,
     defects: proof.defects,
     testBytes: proof.changes,
     testByteDelta: proof.changes.reduce((total, item) => total + item.afterBytes - item.beforeBytes, 0),

@@ -169,6 +169,48 @@ test('file and scenario budgets apply even to test-only commits', () => {
   expect(() => edit(long.replace('toBe(1)', 'toBe(2)') + '\n// more')).toThrow(/lines/u);
 });
 
+test('a retirement declaration must match one staged removal', () => {
+  const two = example + "test('gone',()=>expect(value).toBe(2));";
+  const reason = 'the behaviour was removed';
+  const retired = { line: 1, column: two.indexOf("test('gone'") + 1 };
+  const declare = (...entries: object[]) => JSON.stringify(entries);
+  const entry = { test: suite, retired, reason };
+
+  const edit = (reuse?: string, before = two, after: string | undefined = example) =>
+    stagedTaskProof(reduceSuite(before, after), false, reuse);
+
+  expect(() => edit()).toThrow(/replacement proof or a retirement/u);
+  expect(edit(declare(entry))?.retirements).toMatchObject([{ reason, removedBlob: 'abc' }]);
+
+  for (const wrong of [
+    declare({ ...entry, reason: ' ' }),
+    declare({ test: suite, retired }),
+    declare({ ...entry, source }),
+    declare({ ...entry, retired: { line: 1 } }),
+  ])
+    expect(() => edit(wrong)).toThrow(/"code"/u);
+
+  for (const wrong of [
+    declare({ ...entry, retired: { line: 2, column: 1 } }),
+    declare({ ...entry, test: other }),
+    declare(entry, entry),
+    declare(entry, { ...entry, retired: 'script' }),
+  ])
+    expect(() => edit(wrong)).toThrow(/must name one staged/u);
+
+  const script = "import assert from 'node:assert';assert.ok(true);";
+  const whole = declare({ test: suite, retired: 'script', reason });
+  const drop = (reuse?: string, before = script) => stagedTaskProof(reduceSuite(before), false, reuse);
+
+  expect(() => drop()).toThrow(/Cannot inventory/u);
+  expect(drop(whole)?.retirements).toMatchObject([{ retired: 'script' }]);
+  expect(() => drop(whole, example)).toThrow(/without registrations/u);
+
+  const native = "import test from 'node:test';test('a',()=>{});";
+  expect(() => drop(whole, native)).toThrow(/without registrations/u);
+  expect(() => edit(undefined, native, native.replace("'a',", "'a',{skip:true},"))).toThrow(/disabled/u);
+});
+
 test('body edits to an existing disabled suite keep its disabled registration identity', () => {
   const disabledHeader = "import {describe,expect,test} from 'bun:test';import {value} from '../src/value.js';";
   const before = disabledHeader + "describe.skipIf(flag)('group',()=>{test('existing',()=>expect(value).toBe(1));});";

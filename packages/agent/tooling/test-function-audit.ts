@@ -1339,6 +1339,10 @@ function bunTestTarget(target: BabelNode, call: CallExpression, scope: ImportSco
   if (binding && !binding.typeOnly && binding.modulePath === 'bun:test')
     return binding.exported === 'test' || binding.exported === 'it';
 
+  // Root suites register through node:test, which `bun test` runs; its default export is `test`.
+  if (binding && !binding.typeOnly && binding.modulePath === 'node:test')
+    return ['default', 'test', 'it'].includes(binding.exported ?? '');
+
   if (target.type === 'CallExpression') return bunTestMember(target.callee, call, scope, testFactories);
 
   return bunTestMember(target, call, scope, testModifiers);

@@ -100,13 +100,22 @@ same `VIDA_TASK_REUSE` array, once per suite that gains registrations. A registr
 that replaces a removed one needs no defect. A suite split into more cases than it
 removed needs one. The report lists the declarations for review.
 
-Removing a test registration requires an equivalent surviving case. In the same
+Removing a test registration requires an equivalent surviving case or a retirement
+declaration. In the same
 `VIDA_TASK_REUSE` array, use `test`, `case`, `criterion` and
 `replaces: { "test": "<old path>", "line": 1, "column": 1 }` in place of `source`.
 The gate lists unmapped registrations with their original Git coordinates.
 The survivor can be unchanged or staged. The report binds both versions.
 Review compares the original failure mode with the surviving assertion and
 checks changes to generated or imported inputs beyond the staged registration inventory.
+
+Retire a registration only when the behaviour it checked no longer exists:
+`{ "test": "<old path>", "retired": { "line": 1, "column": 1 }, "reason": "<what was removed, and where>" }`.
+A deleted suite without registrations (a top-level assertion script) uses
+`"retired": "script"`. Each declaration matches exactly one staged removal; unmatched,
+incomplete or extra fields are refused, and undeclared removals still block. The
+report records the reason with the removed blob for review to check.
+Suites register through `bun:test` or `node:test`.
 For review, set `VIDA_TASK_PROOF_FILE` to a new absolute path when running
 `quality:task`. Attach the resulting JSON and bind the verdict to its staged delta digest.
 
