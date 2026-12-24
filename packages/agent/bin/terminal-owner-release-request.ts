@@ -1,5 +1,6 @@
 import type { StateVersion, WorkIdentity } from '../src/host-state.ts';
-import { exactKeys, isRecord, isStateVersion, isString, isWorkIdentity } from './run-request-fields.ts';
+import { exactKeys, isRecord, isString } from './run-request-fields.ts';
+import { isStateVersion, isWorkIdentity } from '../src/contracts/run-state-guards.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
 

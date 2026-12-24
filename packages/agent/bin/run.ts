@@ -13,7 +13,9 @@ import {
 } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { standaloneRuntime } from './bun.ts';
-import { exactKeys, isRecord, isStateVersion, isString, isStringArray, isWorkIdentity } from './run-request-fields.ts';
+import { exactKeys, isRecord, isString, isStringArray } from './run-request-fields.ts';
+import { isStateVersion, isWorkIdentity } from '../src/contracts/run-state-guards.ts';
+
 import {
   isTerminalOwnerReleaseRequest,
   type TerminalOwnerEvidenceReference,
@@ -30,7 +32,59 @@ import {
   runTaskSourceOperations,
 } from './run-cli-options.ts';
 import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+
 import { sha256Hex as digest, SHA256_HEX, sha256Hex } from '../src/contracts/check-primitives.ts';
+
+import {
+  isUnpreparedRecoveryEnvelope,
+  requireRecoveryOperation,
+  isRecoveryReviewMode,
+  isRecoveryReviewExport,
+  hasRecoveryReviewOriginalContexts,
+  isNonEmptyArray,
+} from '../src/contracts/run-recovery-guards.ts';
+
+// Public entrypoint contract: these stay importable from this module.
+export { requireRecoveryOperation } from '../src/contracts/run-recovery-guards.ts';
+
+import {
+  compareStrings,
+  isUnknownArray,
+  exactStringFields,
+  isRepairParentLockBound,
+  isNonCanonicalAbsolutePath,
+  isIssuedWithoutObservation,
+  observationList,
+  isPacketOnlyDevelopmentStage,
+  isResearchPreparationUnsafe,
+  isResearchOutputStage,
+  isResearchOutputForStage,
+  addObservationForAction,
+  markUncertainResearchStatus,
+  describeUncertainIssuedAction,
+  isUnissuedKind,
+  describeIssuedAction,
+  sameImplementationPaths,
+  readExpectedStateVersion,
+  hasConfiguredDevelopmentStage,
+  isLifecycleRisk,
+  isResearchSourceReference,
+  isValidatedRenewalScope,
+  isNonEmptyString,
+  hasCompletedTerminalStage,
+  type RunIssuedAction,
+} from '../src/contracts/run-stage-predicates.ts';
+
+// Public entrypoint contract: these stay importable from this module.
+export {
+  compareStrings,
+  isPacketOnlyDevelopmentStage,
+  addObservationForAction,
+  markUncertainResearchStatus,
+  describeIssuedAction,
+  isResearchSourceReference,
+  hasCompletedTerminalStage,
+} from '../src/contracts/run-stage-predicates.ts';
 
 const isRunMain = Boolean(process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url);
 // Informational help must complete before loading operation-only runtime modules.
@@ -239,10 +293,6 @@ function assertControllerRecord(
     fail('GAP-VIDA-RUN-SELECTOR-001', 'Cutover authority has an invalid shape or encoding.');
 }
 
-export function compareStrings(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
 type CanonicalJsonValue = import('../src/contracts/canonical-json-core.ts').CanonicalJsonValue;
 
 type RunSessionSnapshot = import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeSnapshot;
@@ -284,165 +334,6 @@ function requireActiveRuntimeSelectorRecord(value: unknown): asserts value is Ac
 // oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns -- public entrypoint contract: tests/run-entrypoint.test.ts imports recordField from this module; the boundary implementation validates before the field read.
 export function recordField(value: unknown, key: string): unknown {
   return runRecordField(value, key, fail);
-}
-
-/** @param {unknown} value @returns {value is unknown[]} */
-function isUnknownArray(value: unknown): value is unknown[] {
-  return Array.isArray(value);
-}
-
-/**
- * @template {string} K
- * @template {K} S
- * @param {unknown} value
- * @param {readonly K[]} keys
- * @param {readonly S[]} stringFields
- * @returns {value is Record<K, CanonicalJsonValue> & Record<S, string>}
- */
-function exactStringFields<K extends string, S extends K>(
-  value: unknown,
-  keys: readonly K[],
-  stringFields: readonly S[],
-): value is Record<K, CanonicalJsonValue> & Record<S, string> {
-  return exactKeys(value, keys) && stringFields.every((key) => isStringValue(value[key]));
-}
-
-/** @param {Record<string, CanonicalJsonValue>} parentLock @param {Record<string, CanonicalJsonValue>} parent @returns {boolean} */
-function isRepairParentLockBound(
-  parentLock: Record<string, CanonicalJsonValue>,
-  parent: Record<string, CanonicalJsonValue>,
-): boolean {
-  return (
-    isRecord(parentLock.archive_manifest) &&
-    parentLock.archive_manifest.manifest_sha256 === parent.archive_manifest_sha256 &&
-    isRecord(parentLock.plan) &&
-    parentLock.plan.schema === 'VidaPreparedInstallPlan/v1' &&
-    parentLock.plan.plan_sha256 === parent.plan_sha256 &&
-    parentLock.plan.payload_manifest_sha256 === parent.payload_manifest_sha256 &&
-    parentLock.plan.archive_manifest_sha256 === parent.archive_manifest_sha256
-  );
-}
-
-/** @param {string} entry @returns {boolean} */
-function isNonCanonicalAbsolutePath(entry: string): boolean {
-  return !path.isAbsolute(entry) || path.resolve(entry) !== entry;
-}
-
-/** @template {{issue_id: unknown, observation: unknown}} Item @param {Item} item @returns {boolean} */
-function isIssuedWithoutObservation<Item extends { issue_id: unknown; observation: unknown }>(item: Item): boolean {
-  return item.issue_id !== null && item.observation === null;
-}
-
-/** @template {{observation: unknown}} Item @param {Item} item @returns {unknown[]} */
-function observationList<Item extends { observation: unknown }>(item: Item): unknown[] {
-  return item.observation ? [item.observation] : [];
-}
-
-export function isPacketOnlyDevelopmentStage(stage: { consumes: readonly string[] } | undefined): boolean {
-  return Boolean(
-    stage?.consumes.includes('DevelopmentTaskPacket/v1') && !stage.consumes.includes('ImplementationResult/v1'),
-  );
-}
-
-/** @template {{issue_id: unknown, observation: unknown, host_reservation?: unknown}} Item @param {Item} item @returns {boolean} */
-function isResearchPreparationUnsafe<
-  Item extends { issue_id: unknown; observation: unknown; host_reservation?: unknown },
->(item: Item): boolean {
-  return Boolean(item.issue_id === null || item.observation || item.host_reservation);
-}
-
-/** @template {{produces: readonly string[]}} Stage @param {Stage | undefined} stage @returns {boolean} */
-function isResearchOutputStage<Stage extends { produces: readonly string[] }>(stage: Stage | undefined): boolean {
-  return Boolean(stage?.produces.includes('ResearchResult/v1') || stage?.produces.includes('ResearchSynthesis/v1'));
-}
-
-/** @template {{id: string, produces: readonly string[]}} Stage @param {Stage} stage @param {string} stageId @returns {boolean} */
-function isResearchOutputForStage<Stage extends { id: string; produces: readonly string[] }>(
-  stage: Stage,
-  stageId: string,
-): boolean {
-  return stage.id === stageId && isResearchOutputStage(stage);
-}
-
-export function addObservationForAction<Item extends { request: { action_id: string } }>(
-  item: Item,
-  actionId: string,
-  observation: unknown,
-): Item | (Item & { observation: unknown }) {
-  return item.request.action_id === actionId ? { ...item, observation } : item;
-}
-
-export function markUncertainResearchStatus<Item extends { action_id: string; status: string }>(item: Item): Item {
-  return {
-    ...item,
-    status: item.status === 'research_preparation_incomplete' ? 'issued_outcome_uncertain' : item.status,
-  };
-}
-
-// Anti-slop campaign B-E20bz96: the described issued-action record keeps its owner-derived value contract.
-type DescribedIssuedAction = {
-  request: import('../src/orchestration/persistent-session-handoff.ts').MastraLedgerItem['request'];
-  action: import('../src/orchestration/session-handoff.ts').SessionAgentAction;
-  development_packet: import('../src/orchestration/mastra-boundary.ts').DevelopmentTaskPacket;
-  configured_context: import('../src/orchestration/configured-context.ts').ConfiguredContext | null;
-};
-
-/** @template {{issue_id: unknown, request: {action_id: string}}} Item @param {Item} item @param {boolean} issuedNow @param {(item: Item) => DescribedIssuedAction} describe @returns {DescribedIssuedAction & {prior_issue_outcome: string} | {request: {action_id: string}; issue_id: unknown; logical_action_id: string; prior_issue_outcome: string}} */
-function describeUncertainIssuedAction<Item extends { issue_id: unknown; request: { action_id: string } }>(
-  item: Item,
-  issuedNow: boolean,
-  describe: (item: Item) => DescribedIssuedAction,
-) {
-  if (issuedNow) return { ...describe(item), prior_issue_outcome: 'unknown' };
-
-  return {
-    request: item.request,
-    issue_id: item.issue_id,
-    logical_action_id: item.request.action_id,
-    prior_issue_outcome: 'unknown',
-  };
-}
-
-/** @template {{issue_id: unknown, kind: string}} Entry @param {Entry} entry @param {string} kind @returns {boolean} */
-function isUnissuedKind<Entry extends { issue_id: unknown; kind: string }>(entry: Entry, kind: string): boolean {
-  return !entry.issue_id && entry.kind === kind;
-}
-
-export function describeIssuedAction(
-  item: {
-    request: import('../src/orchestration/mastra-session-bridge-contract.ts').SessionBridgeRequest;
-    issue_id: string | null;
-    host_reservation?: { receipt: { attempt: { attempt_id: string } } } | null;
-    research_activation?: { use: unknown } | null;
-  },
-  researchBindings: Map<string, unknown>,
-  stages: readonly { id: string; kind: string }[],
-): RunIssuedAction {
-  const action = {
-    request: item.request,
-    issue_id: item.issue_id,
-    host_attempt_id: item.host_reservation?.receipt.attempt.attempt_id,
-  };
-
-  const activation = item.research_activation;
-
-  if (!activation) return action;
-  const bindings = researchBindings.get(item.request.action_id);
-  const researchStage = stages.find((stage) => stage.id === item.request.stage_id)?.kind === 'research';
-
-  const result = {
-    ...action,
-    instruction_activation: activation.use,
-    instruction_bindings: bindings,
-  };
-
-  if (researchStage)
-    Object.assign(result, {
-      research_instruction_activation: activation.use,
-      research_instruction_bindings: bindings,
-    });
-
-  return result;
 }
 
 // Anti-slop campaign B-E11: the boundary module owns the prepared payload entry shape.
@@ -2160,13 +2051,6 @@ function requireRunData<T>(value: T | null | undefined, message: string): T {
   return boundaryRequireRunData(value, message, fail);
 }
 
-/** @param {unknown} left @param {unknown} right @returns {boolean} */
-function sameImplementationPaths(left: unknown, right: unknown): boolean {
-  if (!isStringArray(left) || !isStringArray(right)) return false;
-
-  return JSON.stringify([...left].sort(compareStrings)) === JSON.stringify([...right].sort(compareStrings));
-}
-
 /** @template {{lease?: {thread_id: string} | null}} Work @param {Work} work @param {string} nativeSessionHandle @returns {asserts work is Work & {lease: {thread_id: string}}} */
 function requireCurrentLeaseOwner<Work extends { lease?: { thread_id: string } | null }>(
   work: Work,
@@ -2174,18 +2058,6 @@ function requireCurrentLeaseOwner<Work extends { lease?: { thread_id: string } |
 ): asserts work is Work & { lease: { thread_id: string } } {
   if (!work.lease || work.lease.thread_id !== nativeSessionHandle)
     fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal current owner lease is unavailable.');
-}
-
-/** @param {unknown} value @param {(value: unknown) => boolean} validate @returns {value is RenewalScope} */
-function isValidatedRenewalScope(value: unknown, validate: (value: unknown) => boolean): value is RenewalScope {
-  return validate(value) && isRenewalScope(value);
-}
-
-/** @param {unknown} revision @param {unknown} digest @returns {import('../src/host-state.ts').StateVersion | undefined} */
-function readExpectedStateVersion(revision: unknown, digest: unknown) {
-  if (!isStringValue(revision) || !isStringValue(digest)) return undefined;
-
-  return { revision: Number(revision), digest };
 }
 
 /** @param {import('../src/orchestration/delivered-work-continuation.ts').DeliveredWorkContinuationAction} action @returns {asserts action is import('../src/orchestration/delivered-work-continuation.ts').HistoricalTerminalReviewAction} */
@@ -2288,8 +2160,6 @@ type WorkItem = import('../src/runtime-kernel.ts').WorkExecutionContextRequest['
 
 type UnpreparedWorkRecoveryRequest = import('../src/host-state.ts').UnpreparedWorkRecoveryRequest;
 
-type RecoveryReviewBinding = import('../src/host-state.ts').RecoveryReviewBinding;
-
 type StateVersion = import('../src/host-state.ts').StateVersion;
 
 type ScopedSourceSnapshot = import('../src/orchestration/scoped-source-snapshot.ts').ScopedSourceSnapshot;
@@ -2331,12 +2201,6 @@ type HistoricalOwnerReleaseRequest = {
   preimage_ref?: string;
   inspection?: HistoricalOwnerReleaseInspection;
 };
-
-type InternalRecoveryReviewInput = Parameters<
-  typeof import('./runtime-config-rebind.ts').openInternalRecoveryReview
->[0];
-
-type RecoveryReviewExport = Omit<InternalRecoveryReviewInput, 'repositoryRoot'> & { observation?: unknown };
 
 type CompletedReadonlyReleaseIdentity = WorkIdentity & { thread_id?: unknown };
 
@@ -2436,16 +2300,6 @@ type TaskSourceRunOptions = Omit<
 
 type ParsedRunOptions = StandardRunOptions | TaskSourceRunOptions;
 
-type RunIssuedAction = {
-  request: import('../src/orchestration/mastra-session-bridge-contract.ts').SessionBridgeRequest;
-  issue_id: string | null;
-  host_attempt_id: string | undefined;
-  instruction_activation?: unknown;
-  instruction_bindings?: unknown;
-  research_instruction_activation?: unknown;
-  research_instruction_bindings?: unknown;
-};
-
 /** @param {unknown} value @returns {value is TaskSourceOperation} */
 function isTaskSourceOperation(value: unknown): value is TaskSourceOperation {
   return isStringValue(value) && runTaskSourceOperations.includes(value);
@@ -2454,52 +2308,6 @@ function isTaskSourceOperation(value: unknown): value is TaskSourceOperation {
 /** @param {ParsedRunOptions} value @returns {asserts value is StandardRunOptions} */
 function assertStandardRunOptions(value: ParsedRunOptions): asserts value is StandardRunOptions {
   if (value.task_source_operation !== undefined) throw Error('Task source operation cannot enter standard run mode');
-}
-
-/** @param {import('../src/config/runtime-config.ts').AgentRuntimeConfig} config @param {string} workflowId @param {string} stageId @returns {boolean} */
-function hasConfiguredDevelopmentStage(
-  config: import('../src/config/runtime-config.ts').AgentRuntimeConfig,
-  workflowId: string,
-  stageId: string,
-): boolean {
-  const workflow = config.workflows[workflowId];
-
-  return workflow !== undefined && workflow.stages.some((stage) => stage.id === stageId && stage.kind === 'develop');
-}
-
-/** @param {unknown} value @returns {value is 'low' | 'medium' | 'high'} */
-function isLifecycleRisk(value: unknown): value is 'low' | 'medium' | 'high' {
-  return value === 'low' || value === 'medium' || value === 'high';
-}
-
-export function isResearchSourceReference(value: unknown): value is { source_id: string } {
-  return isRecord(value) && isStringValue(value.source_id);
-}
-
-type RenewalScope = Record<string, CanonicalJsonValue> & {
-  work_id: string;
-  scope_id: string;
-  source_revision: string;
-  attribution: { thread_id: string };
-  allowed_paths: string[];
-  ac_ids: string[];
-  implementation_paths: string[];
-};
-
-/** @param {unknown} value @returns {value is RenewalScope} */
-function isRenewalScope(value: unknown): value is RenewalScope {
-  return (
-    isRecord(value) &&
-    value.schema === 'ImplementationScope/v1' &&
-    isStringValue(value.work_id) &&
-    isStringValue(value.scope_id) &&
-    isStringValue(value.source_revision) &&
-    isRecord(value.attribution) &&
-    isStringValue(value.attribution.thread_id) &&
-    isStringArray(value.allowed_paths) &&
-    isStringArray(value.ac_ids) &&
-    isStringArray(value.implementation_paths)
-  );
 }
 
 /** @param {string} key @returns {key is keyof typeof runScalarOptionFields} */
@@ -2519,34 +2327,6 @@ function runOptionKey(value: string | undefined): string {
   return value ?? '';
 }
 
-/** @param {unknown} value @returns {value is string} */
-function isNonEmptyString(value: unknown): value is string {
-  return isStringValue(value) && value.length > 0;
-}
-
-/**
- * @param {unknown} value
- * @param {readonly string[]} keys
- * @returns {value is Record<string, CanonicalJsonValue> & {identity: WorkIdentity, attempt: number, baselinePath: string, decisionPointer: string}}
- */
-function isUnpreparedRecoveryEnvelope(
-  value: unknown,
-  keys: readonly string[],
-): value is Record<string, CanonicalJsonValue> & {
-  identity: WorkIdentity;
-  attempt: number;
-  baselinePath: string;
-  decisionPointer: string;
-} {
-  return (
-    exactKeys(value, keys) &&
-    isWorkIdentity(value.identity) &&
-    isNumberValue(value.attempt) &&
-    isStringValue(value.baselinePath) &&
-    isStringValue(value.decisionPointer)
-  );
-}
-
 /** @param {string} file @param {ReturnType<typeof lstatSync>} before @returns {void} */
 function assertUnpreparedRecoveryHostStable(file: string, before: ReturnType<typeof lstatSync>): void {
   if (!before) throw Error('Unprepared recovery Host missing');
@@ -2560,142 +2340,6 @@ function assertUnpreparedRecoveryHostStable(file: string, before: ReturnType<typ
     before.ino !== after.ino
   )
     throw Error('Unprepared recovery Host substituted');
-}
-
-/** @template T @param {T | null} operation @returns {T} */
-export function requireRecoveryOperation<T>(operation: T | null): T {
-  if (operation === null) throw Error('Recovery review operation is unavailable');
-
-  return operation;
-}
-
-/** @param {unknown} value @returns {value is ScopedSourceSnapshot['entries'][number]} */
-function isScopedSourceEntry(value: unknown): value is ScopedSourceSnapshot['entries'][number] {
-  return (
-    exactKeys(value, ['path', 'exists', 'bytes', 'sha256']) &&
-    isString(value.path) &&
-    isBooleanValue(value.exists) &&
-    (value.bytes === null || isNumberValue(value.bytes)) &&
-    (value.sha256 === null || isString(value.sha256))
-  );
-}
-
-/** @param {unknown} value @returns {value is ScopedSourceSnapshot} */
-function isScopedSourceSnapshot(value: unknown): value is ScopedSourceSnapshot {
-  return (
-    exactKeys(value, ['schema', 'entries', 'digest']) &&
-    value.schema === 'ScopedSourceSnapshot/v1' &&
-    Array.isArray(value.entries) &&
-    value.entries.every(isScopedSourceEntry) &&
-    isString(value.digest)
-  );
-}
-
-/** @param {unknown} value @returns {value is RecoveryReviewBinding} */
-function isRecoveryReviewBinding(value: unknown): value is RecoveryReviewBinding {
-  if (
-    !exactKeys(value, [
-      'identity',
-      'attempt',
-      'callerSession',
-      'controllerId',
-      'userInstructionRef',
-      'historicalOwner',
-      'expectedWork',
-      'expectedLedger',
-      'expectedJournal',
-      'maintenanceGeneration',
-      'source',
-      'context',
-    ])
-  )
-    return false;
-  // SAFETY: the sole producer is recoveryReview's bounded JSON.parse of the caller-history export behind safe repository access, reached via the value.request read in isRecoveryReviewOptionalFields; CanonicalJsonValue is the structural JSON value domain produced by JSON.parse (canonical-json-core.ts), and the exactKeys gate cannot narrow to canonical, so assert at this single producer gate for the owner/versions predicates below.
-  const record = value as Record<string, CanonicalJsonValue>;
-
-  return (
-    isWorkIdentity(record.identity) &&
-    isNumberValue(record.attempt) &&
-    isRecoveryReviewOwner(record) &&
-    isRecoveryReviewVersions(record) &&
-    isNumberValue(record.maintenanceGeneration) &&
-    isScopedSourceSnapshot(record.source) &&
-    isRecord(record.context)
-  );
-}
-
-/** @param {Record<string, CanonicalJsonValue>} value @returns {boolean} */
-function isRecoveryReviewOwner(value: Record<string, CanonicalJsonValue>): boolean {
-  return (
-    isString(value.callerSession) &&
-    isString(value.controllerId) &&
-    isString(value.userInstructionRef) &&
-    isString(value.historicalOwner)
-  );
-}
-
-/** @param {Record<string, CanonicalJsonValue>} value @returns {boolean} */
-function isRecoveryReviewVersions(value: Record<string, CanonicalJsonValue>): boolean {
-  return (
-    isStateVersion(value.expectedWork) && isStateVersion(value.expectedLedger) && isStateVersion(value.expectedJournal)
-  );
-}
-
-/** @param {unknown} value @returns {value is 'prepare' | 'begin' | 'complete' | 'inspect'} */
-function isRecoveryReviewMode(value: string): value is 'prepare' | 'begin' | 'complete' | 'inspect' {
-  return value === 'prepare' || value === 'begin' || value === 'complete' || value === 'inspect';
-}
-
-/** @param {unknown} value @param {readonly string[]} keys @param {boolean} requestRequired @param {boolean} observationRequired @returns {value is RecoveryReviewExport} */
-function isRecoveryReviewExport(
-  value: unknown,
-  keys: readonly string[],
-  requestRequired: boolean,
-  observationRequired: boolean,
-): value is RecoveryReviewExport {
-  if (!isRecord(value) || !exactKeys(value, keys)) return false;
-  // SAFETY: recoveryReview JSON.parses the bounded caller-history export behind safe repository access; CanonicalJsonValue is the structural JSON value domain produced by JSON.parse (canonical-json-core.ts), and the isRecord/exactKeys gates cannot narrow to canonical, so assert at this single producer gate for the export predicates below.
-  const record = value as Record<string, CanonicalJsonValue>;
-
-  if (!isRecoveryReviewExportIdentity(record)) return false;
-
-  return isRecoveryReviewOptionalFields(record, requestRequired, observationRequired);
-}
-
-/** @param {Record<string, CanonicalJsonValue>} value @param {boolean} requestRequired @param {boolean} observationRequired @returns {boolean} */
-function isRecoveryReviewOptionalFields(
-  value: Record<string, CanonicalJsonValue>,
-  requestRequired: boolean,
-  observationRequired: boolean,
-): boolean {
-  return (
-    (!requestRequired || isRecoveryReviewBinding(value.request)) &&
-    (!observationRequired || Boolean(value.observation)) &&
-    (!hasRecoveryReviewOriginalContexts(value) || isNonEmptyArray(value.originalContexts)) &&
-    (!Object.hasOwn(value, 'request') || isRecoveryReviewBinding(value.request))
-  );
-}
-
-/** @param {Record<string, CanonicalJsonValue>} value @returns {boolean} */
-function isRecoveryReviewExportIdentity(value: Record<string, CanonicalJsonValue>): boolean {
-  return (
-    isWorkIdentity(value.identity) &&
-    isNumberValue(value.attempt) &&
-    isString(value.baselinePath) &&
-    isString(value.callerSession) &&
-    isString(value.controllerId) &&
-    isString(value.userInstructionRef)
-  );
-}
-
-/** @param {unknown} value @returns {boolean} */
-function hasRecoveryReviewOriginalContexts(value: unknown): boolean {
-  return isRecord(value) && Object.hasOwn(value, 'originalContexts');
-}
-
-/** @param {unknown} value @returns {value is unknown[]} */
-function isNonEmptyArray(value: unknown): value is unknown[] {
-  return Array.isArray(value) && value.length > 0;
 }
 
 /** @param {unknown} value @returns {value is HistoricalOwnerReleaseInspection} */
@@ -5928,43 +5572,6 @@ function hasRunSpecialSelector(args: readonly string[], selectorIndex: number): 
   const selector = runSpecialSelectors[selectorIndex];
 
   return isStringValue(selector) && args.includes(selector);
-}
-
-export function hasCompletedTerminalStage(
-  journal: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerSnapshot,
-  snapshot: import('../src/orchestration/mastra-session-bridge.ts').SessionBridgeSnapshot,
-  stage: Readonly<{ id: string; kind: string; produces: readonly string[] }> | undefined,
-  expectedRunId: string,
-  reconciliationRequired: boolean,
-): boolean {
-  if (
-    reconciliationRequired ||
-    !stage ||
-    !(stage.kind === 'deliver' || (stage.kind === 'synthesize' && stage.produces.includes('ResearchSynthesis/v1')))
-  )
-    return false;
-
-  if (
-    stage.kind === 'deliver' &&
-    journal.state.completed
-      .flatMap((wave) => wave.items)
-      .filter((item) => item.request.stage_id === stage.id && item.observation !== null).length !== 1
-  )
-    return false;
-  const observations = journal.state.completed.flatMap((wave) => wave.items.map((item) => item.observation));
-
-  return (
-    snapshot.status === 'success' &&
-    snapshot.run_id === expectedRunId &&
-    snapshot.run_id === journal.state.run_id &&
-    snapshot.step_id === null &&
-    snapshot.requests.length === 0 &&
-    journal.state.step_id === null &&
-    journal.state.items.length === 0 &&
-    observations.length > 0 &&
-    observations.every((observation) => observation !== null) &&
-    canonicalJson(observations) === canonicalJson(snapshot.observations)
-  );
 }
 
 function terminalSynthesisStage(

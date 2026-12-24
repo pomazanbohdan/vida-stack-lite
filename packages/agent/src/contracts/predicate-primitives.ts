@@ -73,7 +73,7 @@ export function isSymbolValue(value: unknown): value is symbol {
  * key-set equality against the caller-supplied key list.
  */
 // oxlint-disable-next-line anti-slop/no-unsafe-dictionary-type -- boundary gate for records without an owning schema: the guard narrows unknown intake values to a keyed record; each call site supplies its own expected key set.
-export function hasExactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+export function hasExactKeys<K extends string>(value: unknown, keys: readonly K[]): value is Record<K, unknown> {
   return (
     value !== null &&
     isObjectValue(value) &&
