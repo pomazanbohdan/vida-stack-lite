@@ -32,8 +32,8 @@ function overlaps(left: string, right: string): boolean {
 }
 
 function aliases(left: string, right: string): boolean {
-  const leftStat = statSync(left);
-  const rightStat = statSync(right);
+  const leftStat = statSync(left, { bigint: true });
+  const rightStat = statSync(right, { bigint: true });
 
   return leftStat.dev === rightStat.dev && leftStat.ino === rightStat.ino;
 }

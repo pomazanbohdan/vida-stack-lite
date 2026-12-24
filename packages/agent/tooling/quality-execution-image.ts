@@ -108,7 +108,7 @@ async function assertEmptyNodeModules(packageRoot: string): Promise<void> {
 }
 
 async function assertDependencyMount(packageRoot: string, manifest: ImageManifest): Promise<void> {
-  const mounted = await lstat(path.join(packageRoot, 'node_modules'));
+  const mounted = await lstat(path.join(packageRoot, 'node_modules'), { bigint: true });
   assert(
     mounted.isDirectory() &&
       !mounted.isSymbolicLink() &&
@@ -131,7 +131,7 @@ async function assertDependencyLink(packageRoot: string, manifest: ImageManifest
 
 async function verifyExternalDependency(manifest: ImageManifest): Promise<void> {
   const dependencyRoot = await realpath(manifest.dependency.root);
-  const stat = await lstat(dependencyRoot);
+  const stat = await lstat(dependencyRoot, { bigint: true });
   assert(
     dependencyRoot === manifest.image.dependency_root &&
       stat.isDirectory() &&
@@ -828,7 +828,7 @@ export async function prepareQualityExecutionImage(args: {
   if (sdkRows !== null) await restoreSdkFormationInputsFromQualityCapture(sourcePackage, inputs, sdkRows);
   const captured = await captureImageFiles(sourcePackage, sourceRepository, inputs, sdkRows, source.entries);
   const dependencyRoot = await realpath(path.join(sourcePackage, 'node_modules'));
-  const dependencyStat = await lstat(dependencyRoot);
+  const dependencyStat = await lstat(dependencyRoot, { bigint: true });
   assert(dependencyStat.isDirectory(), 'Captured dependency root is not a directory.');
   const dependencyIdentity = `${dependencyStat.dev}:${dependencyStat.ino}`;
 

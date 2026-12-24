@@ -486,12 +486,12 @@ export function isolatedCommand(
       ...(runtimeRoot ? [runtimeRoot.root] : []),
     ];
 
-    const scratchParentIdentity = statSync(canonicalRoot);
+    const scratchParentIdentity = statSync(canonicalRoot, { bigint: true });
 
     for (const input of protectedRoots) {
       const canonicalInput = realpathSync(input);
       const relative = path.relative(canonicalInput, canonicalRoot);
-      const identity = statSync(canonicalInput);
+      const identity = statSync(canonicalInput, { bigint: true });
 
       if (
         relative === '' ||
