@@ -16,17 +16,26 @@ import {
   realpathSync,
   lstatSync,
   fsync as fsyncFdCallback,
+  open as openFdCallback,
   read as readFdCallback,
   write as writeFdCallback,
   type BigIntStats,
 } from 'node:fs';
-import { mkdir as mkdirAsync, open as openAsync, realpath as realpathAsync } from 'node:fs/promises';
+import {
+  mkdir as mkdirAsync,
+  readFile as readFileAsync,
+  readdir as readdirAsync,
+  realpath as realpathAsync,
+  rmdir as rmdirAsync,
+  unlink as unlinkAsync,
+} from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { Result } from 'neverthrow';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { withTargetCriticalSection } from './target-critical-section.js';
+import { isStaleLockAge, exceedsBoundedByteBudget } from './safe-repository-decision-core.js';
 import { root as createFsSafeRoot, type Root as FsSafeRoot } from '@openclaw/fs-safe';
 import { getFsSafeNativeConfig } from '@openclaw/fs-safe/config';
 import { assertNoSymlinkParentsSync, openRootFileSync, sameFileIdentity } from '@openclaw/fs-safe/advanced';
@@ -966,8 +975,37 @@ function publishOwnedLockPayload(fd: number, label: string): void {
   }
 }
 
-function lockOwnerPid(fd: number): number | null {
-  const value: unknown = JSON.parse(readBoundedBuffer(fd, 'lock owner', maxRepositoryReadBytes, true).toString('utf8'));
+/** Async mirror of lockOwnerPayload: same bounded payload write, same fsync-before-return order. */
+async function lockOwnerPayloadAsync(fd: number, label: string): Promise<void> {
+  await writeDescriptorAsync(
+    fd,
+    Buffer.from(JSON.stringify({ schema: 'SafeRepositoryAccessLock/v1', owner_pid: process.pid, label }), 'utf8'),
+    label,
+  );
+  await fsyncAsync(fd);
+}
+
+/** Async mirror of publishOwnedLockPayload: same retain-sidecar-and-close-on-failure discipline, same AggregateError shape. */
+async function publishOwnedLockPayloadAsync(fd: number, label: string): Promise<void> {
+  try {
+    await lockOwnerPayloadAsync(fd, label);
+  } catch (error) {
+    // The caller has not received this descriptor. Retain the uncertain sidecar, but close its owned handle.
+    try {
+      closeSync(fd);
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Lock owner payload and descriptor close failed', {
+        cause: cleanupError,
+      });
+    }
+
+    throw error;
+  }
+}
+
+/** Shared lock-owner payload decoder: one JSON.parse site for the sync and async surfaces; malformed or wrong-schema stays null. */
+function decodeLockOwnerPid(text: string): number | null {
+  const value: unknown = JSON.parse(text);
 
   if (
     !isRecordValue(value) ||
@@ -979,6 +1017,17 @@ function lockOwnerPid(fd: number): number | null {
     return null;
 
   return value.owner_pid;
+}
+
+function lockOwnerPid(fd: number): number | null {
+  return decodeLockOwnerPid(readBoundedBuffer(fd, 'lock owner', maxRepositoryReadBytes, true).toString('utf8'));
+}
+
+/** Async mirror of lockOwnerPid: same bounded read, same schema/PID validation, unknown or malformed stays null. */
+async function lockOwnerPidAsync(fd: number): Promise<number | null> {
+  return decodeLockOwnerPid(
+    (await readBoundedBufferAsync(fd, 'lock owner', maxRepositoryReadBytes, true)).toString('utf8'),
+  );
 }
 // Linux proc stat field 3 is the state; comm may itself contain spaces and ')'.
 // Only the complete, PID-bound 52-field ABI record proves zombie exit.
@@ -1006,6 +1055,28 @@ function linuxProcessIsAlive(pid: number): boolean {
 
 function processIsAlive(pid: number): boolean {
   if (process.platform === 'linux') return linuxProcessIsAlive(pid);
+
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch (error) {
+    return errnoCode(error) !== 'ESRCH';
+  }
+}
+
+/** Async mirror of linuxProcessIsAlive: the PID-bound 52-field ABI record decides zombie exit; an unreadable or unknown record stays alive/unknown (fail-closed unchanged). */
+async function linuxProcessIsAliveAsync(pid: number): Promise<boolean> {
+  try {
+    return !isExitedLinuxProcess(pid, (await readFileAsync(`/proc/${pid}/stat`)).toString('utf8'));
+  } catch (error) {
+    return !(error instanceof Error && 'code' in error && error.code === 'ENOENT');
+  }
+}
+
+/** Async mirror of processIsAlive: the Linux /proc stat read awaits; the non-Linux liveness probe is a fast non-fs syscall and stays sync. */
+async function processIsAliveAsync(pid: number): Promise<boolean> {
+  if (process.platform === 'linux') return linuxProcessIsAliveAsync(pid);
 
   try {
     process.kill(pid, 0);
@@ -1085,18 +1156,62 @@ function readReclaimGuardOwner(guardPath: string, label: string): ReclaimGuardOw
     reject(!sameFileIdentity(ownerStats, opened), label + ' reclaim guard owner identity changed');
 
     try {
-      const value: unknown = JSON.parse(readBoundedText(fd, label + ' reclaim guard owner'));
+      const owner = decodeReclaimGuardOwner(readBoundedText(fd, label + ' reclaim guard owner'));
 
-      const owner: ReclaimGuardOwner | null =
-        isRecordValue(value) &&
-        value.schema === reclaimGuardSchema &&
-        isNumberValue(value.owner_pid) &&
-        Number.isInteger(value.owner_pid) &&
-        value.owner_pid > 0 &&
-        isStringValue(value.owner_token) &&
-        value.owner_token.length === 36
-          ? { owner_pid: value.owner_pid, owner_token: value.owner_token }
-          : null;
+      return {
+        present: true,
+        owner,
+        mtimeMs: statMtimeMilliseconds(ownerStats),
+      };
+    } catch (error) {
+      if (error instanceof SyntaxError)
+        return { present: true, owner: null, mtimeMs: statMtimeMilliseconds(ownerStats) };
+      throw error;
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Shared reclaim-guard owner decoder: one JSON.parse site for the sync and async surfaces; malformed owner JSON throws SyntaxError for the caller's fail-closed null-owner arm. */
+function decodeReclaimGuardOwner(text: string): ReclaimGuardOwner | null {
+  const value: unknown = JSON.parse(text);
+
+  return isRecordValue(value) &&
+    value.schema === reclaimGuardSchema &&
+    isNumberValue(value.owner_pid) &&
+    Number.isInteger(value.owner_pid) &&
+    value.owner_pid > 0 &&
+    isStringValue(value.owner_token) &&
+    value.owner_token.length === 36
+    ? { owner_pid: value.owner_pid, owner_token: value.owner_token }
+    : null;
+}
+
+/** Async mirror of readReclaimGuardOwner: same no-follow open, identity recheck, bounded read and schema validation; malformed owner JSON still yields a present record with a null owner (fail-closed unchanged). */
+async function readReclaimGuardOwnerAsync(guardPath: string, label: string): Promise<ReclaimGuardOwnerState> {
+  const ownerPath = reclaimGuardOwnerPath(guardPath);
+  let ownerStats: BigIntStats;
+
+  try {
+    ownerStats = lstatSync(ownerPath, { bigint: true });
+  } catch (error) {
+    if (errnoCode(error) === 'ENOENT') return { present: false, owner: null, mtimeMs: 0 };
+    throw error;
+  }
+
+  reject(
+    any(ownerStats.isSymbolicLink(), !ownerStats.isFile(), ownerStats.nlink !== 1n, ownerStats.size > 4096n),
+    label + ' reclaim guard owner is unsafe',
+  );
+  const fd = await openDescriptorAsync(ownerPath, fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
+
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    reject(!sameFileIdentity(ownerStats, opened), label + ' reclaim guard owner identity changed');
+
+    try {
+      const owner = decodeReclaimGuardOwner(await readBoundedTextAsync(fd, label + ' reclaim guard owner'));
 
       return {
         present: true,
@@ -1140,6 +1255,49 @@ function withReclaimedEntryCleanup<T>(operation: () => T, cleanup: () => void): 
   return result.value;
 }
 
+/** Async mirror of withReclaimedEntryCleanup: cleanup still runs on every path and the AggregateError/restore-error precedence shapes are unchanged; only the operation awaits. */
+async function withReclaimedEntryCleanupAsync<T>(
+  operation: () => Promise<T>,
+  cleanup: () => void | Promise<void>,
+): Promise<T> {
+  let resultOk = false;
+  let result: T | undefined;
+  let resultError: unknown;
+
+  try {
+    result = await operation();
+    resultOk = true;
+  } catch (error) {
+    resultError = error;
+  }
+
+  let cleanedOk = false;
+  let cleanedError: unknown;
+
+  try {
+    await cleanup();
+    cleanedOk = true;
+  } catch (error) {
+    cleanedError = error;
+  }
+
+  if (!resultOk && !cleanedOk) {
+    const failures = new AggregateError([resultError, cleanedError], 'Owned entry operation and cleanup failed', {
+      cause: resultError,
+    });
+
+    throw cleanedError instanceof SafeRepositoryLockRestoreError
+      ? new SafeRepositoryLockRestoreError('quarantined entry', 'original namespace', failures)
+      : failures;
+  }
+
+  if (!cleanedOk) throw cleanedError;
+
+  if (!resultOk) throw resultError;
+
+  return result!;
+}
+
 type ReclaimGuardPhase = 'admission' | 'release';
 
 function denyReclaimGuard(name: string, label: string, phase: ReclaimGuardPhase, quarantineName?: string): never {
@@ -1156,6 +1314,22 @@ function rejectRetainedLockQuarantine(parentFd: number, name: string, label: str
   const retained = readdirSync(childPath(parentFd, '.')).find(
     (entry) => entry.startsWith(prefix) && suffix.test(entry.slice(prefix.length)),
   );
+
+  if (retained !== undefined) denyReclaimGuard(name, label, phase, retained);
+}
+
+/** Async mirror of rejectRetainedLockQuarantine: same retained-quarantine regexes and the same admission/release denial (deny-first, unchanged). */
+async function rejectRetainedLockQuarantineAsync(
+  parentFd: number,
+  name: string,
+  label: string,
+  phase: ReclaimGuardPhase,
+): Promise<void> {
+  const prefix = '.' + name + '.';
+  const suffix = /^(?:[a-f0-9-]{36}[.]reclaimed|reclaim[.][a-f0-9-]{36}[.](?:reclaimed|released))$/u;
+
+  const entries = await readdirAsync(childPath(parentFd, '.'));
+  const retained = entries.find((entry) => entry.startsWith(prefix) && suffix.test(entry.slice(prefix.length)));
 
   if (retained !== undefined) denyReclaimGuard(name, label, phase, retained);
 }
@@ -1180,7 +1354,48 @@ function staleReclaimGuardStats(parentFd: number, name: string, label: string): 
     const ownerState = readReclaimGuardOwner(pinnedGuardPath, label);
     const referenceTime = Math.max(statMtimeMilliseconds(opened), ownerState.mtimeMs);
 
-    if (!ownerState.owner || Date.now() - referenceTime < staleLockAgeMs || processIsAlive(ownerState.owner.owner_pid))
+    if (
+      !ownerState.owner ||
+      !isStaleLockAge(referenceTime, Date.now(), staleLockAgeMs) ||
+      processIsAlive(ownerState.owner.owner_pid)
+    )
+      return null;
+
+    return current;
+  } catch (error) {
+    if (errnoCode(error) === 'ENOENT') return null;
+    throw error;
+  } finally {
+    if (guardFd >= 0) closeSync(guardFd);
+  }
+}
+
+/** Async mirror of staleReclaimGuardStats: same guard open, identity recheck, owner-only listing, age and owner-alive denials; a missing or unsafe guard still yields null (fail-closed unchanged). */
+async function staleReclaimGuardStatsAsync(parentFd: number, name: string, label: string): Promise<BigIntStats | null> {
+  const guardName = name + '.reclaim';
+  const current = reclaimGuardStats(parentFd, guardName, label);
+
+  if (!current) return null;
+  const guardPath = childPath(parentFd, guardName);
+  let guardFd = -1;
+
+  try {
+    guardFd = await openDescriptorAsync(guardPath, fsConstants.O_RDONLY | directoryFlag | noFollow);
+    const opened = fstatSync(guardFd, { bigint: true });
+
+    if (!sameFileIdentity(current, opened)) return null;
+    const pinnedGuardPath = childPath(guardFd, '.');
+    const entries = await readdirAsync(pinnedGuardPath);
+
+    if (entries.some((entry) => entry !== reclaimGuardOwnerFile)) return null;
+    const ownerState = await readReclaimGuardOwnerAsync(pinnedGuardPath, label);
+    const referenceTime = Math.max(statMtimeMilliseconds(opened), ownerState.mtimeMs);
+
+    if (
+      !ownerState.owner ||
+      !isStaleLockAge(referenceTime, Date.now(), staleLockAgeMs) ||
+      (await processIsAliveAsync(ownerState.owner.owner_pid))
+    )
       return null;
 
     return current;
@@ -1225,7 +1440,7 @@ function reclaimStaleReclaimGuard(parentFd: number, name: string, label: string)
 
       if (
         !ownerState.owner ||
-        Date.now() - referenceTime < staleLockAgeMs ||
+        !isStaleLockAge(referenceTime, Date.now(), staleLockAgeMs) ||
         processIsAlive(ownerState.owner.owner_pid)
       )
         return false;
@@ -1246,9 +1461,76 @@ function reclaimStaleReclaimGuard(parentFd: number, name: string, label: string)
   );
 }
 
+/** Async mirror of reclaimStaleReclaimGuard: same rename-before-verify-before-remove order, same identity/age/owner-alive denials, same restore-on-failure cleanup; only the listing, owner read, removal and fsync await. */
+async function reclaimStaleReclaimGuardAsync(parentFd: number, name: string, label: string): Promise<boolean> {
+  const guardName = name + '.reclaim';
+  const current = await staleReclaimGuardStatsAsync(parentFd, name, label);
+
+  if (!current) return false;
+  const native = linuxNativeBinding;
+  reject(!native, label + ' requires the bundled Linux no-replace rename primitive');
+  const quarantineName = '.' + guardName + '.' + randomUUID() + '.reclaimed';
+  let moved = false;
+  let removed = false;
+
+  return withReclaimedEntryCleanupAsync(
+    async () => {
+      try {
+        native!.renameNoReplace(parentFd, guardName, parentFd, quarantineName);
+        moved = true;
+      } catch (error) {
+        if (errnoCode(error) === 'ENOENT') return false;
+        throw error;
+      }
+
+      const quarantinePath = childPath(parentFd, quarantineName);
+      const movedStats = reclaimGuardStats(parentFd, quarantineName, label);
+
+      if (!movedStats || !sameFileIdentity(current, movedStats)) return false;
+      const entries = await readdirAsync(quarantinePath);
+
+      if (entries.some((entry) => entry !== reclaimGuardOwnerFile)) return false;
+      const ownerState = await readReclaimGuardOwnerAsync(quarantinePath, label);
+      const referenceTime = Math.max(statMtimeMilliseconds(movedStats), ownerState.mtimeMs);
+
+      if (
+        !ownerState.owner ||
+        !isStaleLockAge(referenceTime, Date.now(), staleLockAgeMs) ||
+        (await processIsAliveAsync(ownerState.owner.owner_pid))
+      )
+        return false;
+      await unlinkAsync(reclaimGuardOwnerPath(quarantinePath));
+      await rmdirAsync(quarantinePath);
+      removed = true;
+      await fsyncAsync(parentFd);
+
+      return true;
+    },
+    () => {
+      choose(
+        all(moved, !removed),
+        () => restoreReclaimedEntry(native!, parentFd, quarantineName, guardName),
+        () => undefined,
+      );
+    },
+  );
+}
+
 function mkdirReclaimGuard(parentFd: number, guardName: string): boolean {
   try {
     mkdirSync(childPath(parentFd, guardName), 0o700);
+
+    return true;
+  } catch (error) {
+    if (errnoCode(error) === 'EEXIST') return false;
+    throw error;
+  }
+}
+
+/** Async mirror of mkdirReclaimGuard: same 0o700 exclusive mkdir, same EEXIST-as-contention classification. */
+async function mkdirReclaimGuardAsync(parentFd: number, guardName: string): Promise<boolean> {
+  try {
+    await mkdirAsync(childPath(parentFd, guardName), 0o700);
 
     return true;
   } catch (error) {
@@ -1326,6 +1608,84 @@ function acquireReclaimGuard(
   }
 }
 
+/** Async mirror of acquireReclaimGuard: quarantine-deny first, stale-guard reclaim before the second mkdir attempt, same O_EXCL owner creation, same payload+fsync order, same guard/parent fsync order and same best-effort failure cleanup (close propagates, unlink/rmdir are retained-on-failure denials). */
+async function acquireReclaimGuardAsync(
+  parentFd: number,
+  name: string,
+  label: string,
+  phase: ReclaimGuardPhase,
+): Promise<ReclaimGuard | null> {
+  await rejectRetainedLockQuarantineAsync(parentFd, name, label, phase);
+  const guardName = name + '.reclaim';
+
+  if (!(await mkdirReclaimGuardAsync(parentFd, guardName))) {
+    if (
+      !(await reclaimStaleReclaimGuardAsync(parentFd, name, label)) ||
+      !(await mkdirReclaimGuardAsync(parentFd, guardName))
+    )
+      return null;
+  }
+
+  const guardPath = childPath(parentFd, guardName);
+  const ownerPath = reclaimGuardOwnerPath(guardPath);
+  const ownerToken = randomUUID();
+  let ownerFd = -1;
+  let ownerCreated = false;
+
+  try {
+    ownerFd = await openDescriptorAsync(
+      ownerPath,
+      fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow,
+      0o600,
+    );
+    ownerCreated = true;
+    await writeDescriptorAsync(
+      ownerFd,
+      Buffer.from(
+        JSON.stringify({
+          schema: reclaimGuardSchema,
+          owner_pid: process.pid,
+          owner_token: ownerToken,
+          acquired_at: new Date().toISOString(),
+        }),
+        'utf8',
+      ),
+      label,
+    );
+    await fsyncAsync(ownerFd);
+    closeSync(ownerFd);
+    ownerFd = -1;
+    const guardFd = await openDescriptorAsync(guardPath, fsConstants.O_RDONLY | directoryFlag | noFollow);
+
+    try {
+      await fsyncAsync(guardFd);
+    } finally {
+      closeSync(guardFd);
+    }
+
+    await fsyncAsync(parentFd);
+
+    return { parentFd, guardName, ownerToken };
+  } catch (error) {
+    if (ownerFd >= 0) closeSync(ownerFd);
+
+    if (ownerCreated)
+      try {
+        await unlinkAsync(ownerPath);
+      } catch {
+        // Best-effort cleanup: a retained partial owner file denies the next admission (fail-closed).
+      }
+
+    try {
+      await rmdirAsync(guardPath);
+    } catch {
+      // Best-effort cleanup: a retained failed guard directory denies admission instead of retrying.
+    }
+
+    throw error;
+  }
+}
+
 function releaseReclaimGuard(guard: ReclaimGuard, label: string): void {
   const current = reclaimGuardStats(guard.parentFd, guard.guardName, label);
 
@@ -1376,14 +1736,84 @@ function releaseReclaimGuard(guard: ReclaimGuard, label: string): void {
   );
 }
 
+/** Async mirror of releaseReclaimGuard: same owner-token identity check before quarantine removal, same rename-before-remove order, same restore-on-failure cleanup; only the listing, owner read, removal and fsync await. */
+async function releaseReclaimGuardAsync(guard: ReclaimGuard, label: string): Promise<void> {
+  const current = reclaimGuardStats(guard.parentFd, guard.guardName, label);
+
+  if (!current) return;
+  const native = linuxNativeBinding;
+  reject(!native, label + ' requires the bundled Linux no-replace rename primitive');
+  const quarantineName = '.' + guard.guardName + '.' + randomUUID() + '.released';
+  let moved = false;
+  let removed = false;
+
+  return withReclaimedEntryCleanupAsync(
+    async () => {
+      try {
+        native!.renameNoReplace(guard.parentFd, guard.guardName, guard.parentFd, quarantineName);
+        moved = true;
+      } catch (error) {
+        if (errnoCode(error) === 'ENOENT') return;
+        throw error;
+      }
+
+      const quarantinePath = childPath(guard.parentFd, quarantineName);
+      const movedStats = reclaimGuardStats(guard.parentFd, quarantineName, label);
+
+      if (!movedStats || !sameFileIdentity(current, movedStats)) return;
+      const entries = await readdirAsync(quarantinePath);
+
+      if (entries.some((entry) => entry !== reclaimGuardOwnerFile)) return;
+      const ownerState = await readReclaimGuardOwnerAsync(quarantinePath, label);
+
+      if (
+        !ownerState.owner ||
+        ownerState.owner.owner_pid !== process.pid ||
+        ownerState.owner.owner_token !== guard.ownerToken
+      )
+        return;
+      await unlinkAsync(reclaimGuardOwnerPath(quarantinePath));
+      await rmdirAsync(quarantinePath);
+      removed = true;
+      await fsyncAsync(guard.parentFd);
+    },
+    () => {
+      choose(
+        all(moved, !removed),
+        () => restoreReclaimedEntry(native!, guard.parentFd, quarantineName, guard.guardName),
+        () => undefined,
+      );
+    },
+  );
+}
+
 function requireReclaimGuard(parentFd: number, name: string, label: string, phase: ReclaimGuardPhase): ReclaimGuard {
   return acquireReclaimGuard(parentFd, name, label, phase) ?? denyReclaimGuard(name, label, phase);
+}
+
+/** Async mirror of requireReclaimGuard: same acquisition, same contention/pending-quarantine/release denial when the guard is unavailable. */
+async function requireReclaimGuardAsync(
+  parentFd: number,
+  name: string,
+  label: string,
+  phase: ReclaimGuardPhase,
+): Promise<ReclaimGuard> {
+  return (await acquireReclaimGuardAsync(parentFd, name, label, phase)) ?? denyReclaimGuard(name, label, phase);
 }
 
 function lockReclaimGuardExists(parentFd: number, name: string, label: string): boolean {
   rejectRetainedLockQuarantine(parentFd, name, label, 'admission');
 
   if (reclaimStaleReclaimGuard(parentFd, name, label)) return false;
+
+  return reclaimGuardStats(parentFd, name + '.reclaim', label) !== null;
+}
+
+/** Async mirror of lockReclaimGuardExists: same quarantine-deny-first admission, same stale reclaim, same existence verdict. */
+async function lockReclaimGuardExistsAsync(parentFd: number, name: string, label: string): Promise<boolean> {
+  await rejectRetainedLockQuarantineAsync(parentFd, name, label, 'admission');
+
+  if (await reclaimStaleReclaimGuardAsync(parentFd, name, label)) return false;
 
   return reclaimGuardStats(parentFd, name + '.reclaim', label) !== null;
 }
@@ -1398,6 +1828,23 @@ function withPinnedLockRead<T>(
 
   try {
     return operation(fd);
+  } finally {
+    if (pinnedReadFd === undefined) closeSync(fd);
+  }
+}
+
+/** Async mirror of withPinnedLockRead: a borrowed descriptor still stays with its caller; this scope closes only its own read. */
+async function withPinnedLockReadAsync<T>(
+  quarantinePath: string,
+  pinnedReadFd: number | undefined,
+  operation: (fd: number) => Promise<T>,
+): Promise<T> {
+  // A borrowed descriptor stays with its caller; this scope closes only its own read.
+  const fd =
+    pinnedReadFd ?? (await openDescriptorAsync(quarantinePath, fsConstants.O_RDONLY | noFollow | nonBlockingFlag));
+
+  try {
+    return await operation(fd);
   } finally {
     if (pinnedReadFd === undefined) closeSync(fd);
   }
@@ -1471,10 +1918,91 @@ function moveAndRemovePinnedLock(
   );
 }
 
+/** Async mirror of moveAndRemovePinnedLock: same rename-before-verify-before-unlink order, same pinned identity/age/owner rechecks and restore-on-failure cleanup; only the owner read, unlink and parent fsync await. */
+async function moveAndRemovePinnedLockAsync(
+  parentFd: number,
+  name: string,
+  label: string,
+  expected: BigIntStats,
+  predicate: (stats: BigIntStats, ownerPid: number | null) => boolean | Promise<boolean>,
+  readOwner: boolean,
+  pinnedReadFd?: number,
+): Promise<boolean> {
+  const native = linuxNativeBinding;
+  reject(!native, label + ' requires the bundled Linux no-replace rename primitive');
+
+  const quarantineStem =
+    Buffer.byteLength(name, 'utf8') <= 207
+      ? name
+      : 'vida-quarantine-' + createHash('sha256').update(name, 'utf8').digest('hex');
+
+  const quarantineName = '.' + quarantineStem + '.' + randomUUID() + '.reclaimed';
+  let moved = false;
+  let removed = false;
+
+  return withReclaimedEntryCleanupAsync(
+    async () => {
+      try {
+        native!.renameNoReplace(parentFd, name, parentFd, quarantineName);
+        moved = true;
+      } catch (error) {
+        if (errnoCode(error) === 'ENOENT') return false;
+        throw error;
+      }
+
+      const quarantinePath = childPath(parentFd, quarantineName);
+
+      return withPinnedLockReadAsync(quarantinePath, pinnedReadFd, async (quarantineFd) => {
+        const movedStats = fstatSync(quarantineFd, { bigint: true });
+        const pathStats = lstatSync(quarantinePath, { bigint: true });
+        const owner = readOwner ? await lockOwnerPidAsync(quarantineFd) : null;
+
+        const stillPinned = all(
+          sameFileIdentity(expected, movedStats),
+          sameFileIdentity(movedStats, pathStats),
+          !pathStats.isSymbolicLink(),
+          movedStats.nlink === 1n,
+          await predicate(movedStats, owner),
+        );
+
+        if (!stillPinned) return false;
+        const beforeUnlink = lstatSync(quarantinePath, { bigint: true });
+
+        if (!all(sameFileIdentity(movedStats, beforeUnlink), beforeUnlink.nlink === 1n, !beforeUnlink.isSymbolicLink()))
+          return false;
+        await unlinkAsync(quarantinePath);
+        removed = true;
+        await fsyncAsync(parentFd);
+
+        return true;
+      });
+    },
+    () => {
+      choose(
+        all(moved, !removed),
+        () => restoreReclaimedEntry(native!, parentFd, quarantineName, name),
+        () => undefined,
+      );
+    },
+  );
+}
+
 function reclaimStaleLock(parentFd: number, name: string, label: string, removal: Thunk<boolean>): boolean {
   const guard = requireReclaimGuard(parentFd, name, label, 'admission');
 
   return withReclaimedEntryCleanup(removal, () => releaseReclaimGuard(guard, label));
+}
+
+/** Async mirror of reclaimStaleLock: the guard-wrapped removal runs inside the caller's critical section; guard acquisition and release keep their exact order around it. */
+async function reclaimStaleLockAsync(
+  parentFd: number,
+  name: string,
+  label: string,
+  removal: () => Promise<boolean>,
+): Promise<boolean> {
+  const guard = await requireReclaimGuardAsync(parentFd, name, label, 'admission');
+
+  return withReclaimedEntryCleanupAsync(removal, () => releaseReclaimGuardAsync(guard, label));
 }
 
 function removeStaleLock(parentFd: number, name: string, label: string): boolean {
@@ -1489,7 +2017,11 @@ function removeStaleLock(parentFd: number, name: string, label: string): boolean
   }
 
   return choose(
-    all(before.isFile(), before.nlink === 1n, Date.now() - statMtimeMilliseconds(before) >= staleLockAgeMs),
+    all(
+      before.isFile(),
+      before.nlink === 1n,
+      isStaleLockAge(statMtimeMilliseconds(before), Date.now(), staleLockAgeMs),
+    ),
     () => {
       const fd = openSync(target, fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
 
@@ -1511,7 +2043,7 @@ function removeStaleLock(parentFd: number, name: string, label: string): boolean
               all(
                 stats.isFile(),
                 stats.nlink === 1n,
-                Date.now() - statMtimeMilliseconds(stats) >= staleLockAgeMs,
+                isStaleLockAge(statMtimeMilliseconds(stats), Date.now(), staleLockAgeMs),
                 ownerPid !== null && !processIsAlive(ownerPid),
               ),
             true,
@@ -1523,6 +2055,60 @@ function removeStaleLock(parentFd: number, name: string, label: string): boolean
       }
     },
     () => false,
+  );
+}
+
+/** Async mirror of removeStaleLock: same stale-age eligibility, same dead-owner requirement, same guard-wrapped pinned removal; only the open, owner read, liveness probe and removal await. */
+async function removeStaleLockAsync(parentFd: number, name: string, label: string): Promise<boolean> {
+  const target = childPath(parentFd, name);
+  let before: BigIntStats;
+
+  try {
+    before = lstatSync(target, { bigint: true });
+  } catch (error) {
+    if (errnoCode(error) === 'ENOENT') return false;
+    throw error;
+  }
+
+  return choose(
+    all(
+      before.isFile(),
+      before.nlink === 1n,
+      isStaleLockAge(statMtimeMilliseconds(before), Date.now(), staleLockAgeMs),
+    ),
+    async () => {
+      const fd = await openDescriptorAsync(target, fsConstants.O_RDONLY | noFollow | nonBlockingFlag);
+
+      try {
+        const opened = fstatSync(fd, { bigint: true });
+        const owner = await lockOwnerPidAsync(fd);
+        reject(!sameFileIdentity(before, opened), 'lock identity changed');
+        reject(owner === null || (await processIsAliveAsync(owner)), 'lock owner is alive');
+        // Only eligible dead-owner candidates contend for the reclaim namespace.
+        // Quarantine still rechecks the pinned identity, age and owner before removal.
+
+        return reclaimStaleLockAsync(parentFd, name, label, () =>
+          moveAndRemovePinnedLockAsync(
+            parentFd,
+            name,
+            label,
+            opened,
+            async (stats, ownerPid) =>
+              all(
+                stats.isFile(),
+                stats.nlink === 1n,
+                isStaleLockAge(statMtimeMilliseconds(stats), Date.now(), staleLockAgeMs),
+                ownerPid !== null && !(await processIsAliveAsync(ownerPid)),
+              ),
+            true,
+            fd,
+          ),
+        );
+      } finally {
+        closeSync(fd);
+      }
+    },
+    async () => false,
   );
 }
 
@@ -1599,6 +2185,99 @@ function openExclusiveLockAt(parentFd: number, name: string, label: string): Ope
   return { fd, parentFd, name };
 }
 
+/** Async mirror of openExclusiveLockAt: same guard-exists denial, same stale-lock recovery, same O_EXCL create with EEXIST-as-contention, same payload publish and same guard-release cleanup (close failure still aggregates with the release failure). The critical-section key belongs to the caller. */
+async function openExclusiveLockAtAsync(parentFd: number, name: string, label: string): Promise<OpenedExclusiveLock> {
+  const target = childPath(parentFd, name);
+  await choose(
+    await lockReclaimGuardExistsAsync(parentFd, name, label),
+    async () => {
+      throw new SafeRepositoryLockContentionError(label);
+    },
+    async () => undefined,
+  );
+  await choose(
+    existsSync(target),
+    async () => {
+      await choose(
+        await removeStaleLockAsync(parentFd, name, label),
+        async () => undefined,
+        async () => {
+          throw new SafeRepositoryLockContentionError(label);
+        },
+      );
+    },
+    async () => undefined,
+  );
+  const guard = await requireReclaimGuardAsync(parentFd, name, label, 'admission');
+  let ownedFd: number | undefined;
+
+  const fd = await withReclaimedEntryCleanupAsync(
+    async () => {
+      let createdFd: number;
+
+      try {
+        createdFd = await openDescriptorAsync(
+          target,
+          fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow,
+          0o600,
+        );
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'EEXIST')
+          throw new SafeRepositoryLockContentionError(label, error);
+        throw error;
+      }
+
+      ownedFd = createdFd;
+
+      try {
+        await publishOwnedLockPayloadAsync(createdFd, label);
+      } catch (error) {
+        ownedFd = undefined;
+        throw error;
+      }
+
+      return createdFd;
+    },
+    async () => {
+      let releaseError: unknown;
+      let releaseOk = false;
+
+      try {
+        await releaseReclaimGuardAsync(guard, label);
+        releaseOk = true;
+      } catch (error) {
+        releaseError = error;
+      }
+
+      if (releaseOk) return;
+
+      if (ownedFd === undefined) throw releaseError;
+      const fdToClose = ownedFd;
+      let closedOk = false;
+      let closeError: unknown;
+
+      try {
+        closeSync(fdToClose);
+        closedOk = true;
+      } catch (error) {
+        closeError = error;
+      }
+
+      ownedFd = undefined;
+
+      if (!closedOk)
+        throw new AggregateError([releaseError, closeError], 'Lock guard release and descriptor close failed', {
+          cause: releaseError,
+        });
+      throw releaseError;
+    },
+  );
+
+  ownedFd = undefined;
+
+  return { fd, parentFd, name };
+}
+
 function openExclusiveLock(root: string, target: string, label: string): OpenedExclusiveLock {
   const parent = openParent(root, safeRelative(root, target, label), label);
   const opened = { succeeded: false };
@@ -1620,15 +2299,15 @@ function openExclusiveLock(root: string, target: string, label: string): OpenedE
   );
 }
 
-/** Async mirror of openExclusiveLock: only the parent walk awaits; the lock lifecycle itself stays sync until the lock/guard family conversion (G3). */
+/** Async mirror of openExclusiveLock: the lock lifecycle awaits through the G3 async twins; the critical-section key belongs to the caller (withExclusiveLockAsync owns the whole acquire-to-release span). */
 async function openExclusiveLockAsync(root: string, target: string, label: string): Promise<OpenedExclusiveLock> {
   const parent = await openParentAsync(root, safeRelative(root, target, label), label);
   const opened = { succeeded: false };
 
-  return withReclaimedEntryCleanup(
-    () => {
+  return withReclaimedEntryCleanupAsync(
+    async () => {
       const lockName = resourceLockName(parent.name);
-      const lock = openExclusiveLockAt(parent.fd, lockName, label);
+      const lock = await openExclusiveLockAtAsync(parent.fd, lockName, label);
       opened.succeeded = true;
 
       return lock;
@@ -1693,6 +2372,54 @@ function releaseExclusiveLock(parentFd: number, name: string, fd: number): void 
   );
 }
 
+/** Async mirror of releaseExclusiveLock: same release-phase guard, same owner-identity recheck before quarantine removal, same guard release in the outer cleanup; only the open, owner read and removal await. */
+async function releaseExclusiveLockAsync(parentFd: number, name: string, fd: number): Promise<void> {
+  const guard = await requireReclaimGuardAsync(parentFd, name, 'exclusive lock release', 'release');
+
+  return withReclaimedEntryCleanupAsync(
+    async () => {
+      const owner = fstatSync(fd, { bigint: true });
+      let currentFd: number;
+
+      try {
+        currentFd = await openDescriptorAsync(
+          childPath(parentFd, name),
+          fsConstants.O_RDONLY | noFollow | nonBlockingFlag,
+        );
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
+        throw error;
+      }
+
+      const ownerMatches = all(
+        sameFileIdentity(owner, fstatSync(currentFd, { bigint: true })),
+        (await lockOwnerPidAsync(currentFd)) === process.pid,
+      );
+
+      await withReclaimedEntryCleanupAsync(
+        async () =>
+          choose(
+            ownerMatches,
+            async () => {
+              await moveAndRemovePinnedLockAsync(
+                parentFd,
+                name,
+                'exclusive lock release',
+                owner,
+                (_stats, ownerPid) => ownerPid === process.pid,
+                true,
+                currentFd,
+              );
+            },
+            async () => undefined,
+          ),
+        () => closeSync(currentFd),
+      );
+    },
+    () => releaseReclaimGuardAsync(guard, 'exclusive lock release'),
+  );
+}
+
 function readBoundedBuffer(
   fd: number,
   label: string,
@@ -1711,7 +2438,7 @@ function readBoundedBuffer(
     const bytesRead = readSync(fd, buffer, used, buffer.length - used, positional ? total : null);
     total += bytesRead;
     used += bytesRead;
-    reject(total > limit, label + ' exceeds the bounded repository read size');
+    reject(exceedsBoundedByteBudget(total, limit), label + ' exceeds the bounded repository read size');
 
     if (bytesRead === 0) {
       if (used > 0) chunks.push(buffer.subarray(0, used));
@@ -1733,6 +2460,11 @@ function readBoundedBuffer(
 // evidence D:\temp\tsuka-async-g2\probe-promisify.ts, Bun 1.5.0: read -> {bytesRead},
 // write -> {bytesWritten}, fsync(file fd) OK, fsync(dir fd) EPERM on Windows).
 // Neither return shape is assumed and an unknown shape denies (fail-closed).
+// Open follows the same callback shape for descriptor correctness: fs.promises.open
+// hands back a FileHandle whose GC finalizer closes the descriptor when the handle is
+// collected (an error on Bun 1.5), racing any in-flight use of the raw fd. G3 Linux
+// probe evidence D:\temp\tsuka-async-g3\probe-g3-serialization.ts: concurrent lock
+// load produced EBADF closes and /proc/self/fd ENOENT under the handle form.
 // Re-entrancy is a discipline rule, not guarded: an async custody entry point owns
 // its withTargetCriticalSection key; the composed helpers below must never re-queue
 // the same key, or they would wait on themselves forever.
@@ -1787,7 +2519,7 @@ async function readBoundedBufferAsync(
 
     total += bytesRead;
     used += bytesRead;
-    reject(total > limit, label + ' exceeds the bounded repository read size');
+    reject(exceedsBoundedByteBudget(total, limit), label + ' exceeds the bounded repository read size');
 
     if (bytesRead === 0) {
       if (used > 0) chunks.push(buffer.subarray(0, used));
@@ -1848,6 +2580,11 @@ function readExactPrefix(fd: number, label: string, length: number): Buffer {
 
 function readBoundedText(fd: number, label: string): string {
   return readBoundedBuffer(fd, label).toString('utf8');
+}
+
+/** Async mirror of readBoundedText: same bounded read, same UTF-8 decoding. */
+async function readBoundedTextAsync(fd: number, label: string): Promise<string> {
+  return (await readBoundedBufferAsync(fd, label)).toString('utf8');
 }
 
 function assertAncestorChain(root: string, label: string): void {
@@ -1926,8 +2663,14 @@ function directoryHandle(root: string, label: string): number {
 }
 
 /** Raw-descriptor open for the async family: the handle wrapper is discarded; every close stays closeSync (bridge contract). */
+/** Async mirror of openSync semantics: callback open returns the raw descriptor with no FileHandle, so no GC finalizer can close it mid-use; same flags and mode, same descriptor the sync surface holds. */
 async function openDescriptorAsync(target: string, flags: number, mode?: number): Promise<number> {
-  return (await openAsync(target, flags, mode)).fd;
+  return new Promise((resolve, reject) => {
+    const settled = (error: Error | null, fd: number) => (error ? reject(error) : resolve(fd));
+
+    if (mode === undefined) openFdCallback(target, flags, settled);
+    else openFdCallback(target, flags, mode, settled);
+  });
 }
 
 /** Async mirror of directoryHandle: identical no-follow open and /proc/self/fd identity recheck; a mismatch still closes and fails (fail-closed unchanged). The ancestor-chain lstat walk stays sync: bounded stat syscalls are shared with the sync surface. */
@@ -2466,15 +3209,15 @@ function acquireLinuxCasLock(root: string, target: string, label: string): Linux
   );
 }
 
-/** Async mirror of acquireLinuxCasLock: the parent walk awaits; the exclusive lock create stays sync (G3 owns that lifecycle). */
+/** Async mirror of acquireLinuxCasLock: the parent walk and the exclusive lock create await; the critical-section key belongs to the caller (withLinuxCasLocksAsync owns the acquire and release phases). */
 async function acquireLinuxCasLockAsync(root: string, target: string, label: string): Promise<LinuxCasLock> {
   const parent = await openParentAsync(root, safeRelative(root, target, label), label);
   const opened = { succeeded: false };
 
-  return withReclaimedEntryCleanup(
-    () => {
+  return withReclaimedEntryCleanupAsync(
+    async () => {
       const lockName = linuxCasLockName(parent.name);
-      const lockFd = openExclusiveLockAt(parent.fd, lockName, label).fd;
+      const lockFd = (await openExclusiveLockAtAsync(parent.fd, lockName, label)).fd;
       opened.succeeded = true;
 
       return { parentFd: parent.fd, name: parent.name, lockName, lockFd };
@@ -2492,9 +3235,42 @@ function releaseLinuxCasLock(lock: LinuxCasLock): void {
   finalizeOwnedLock(lock.parentFd, lock.lockName, lock.lockFd, []);
 }
 
+/** Async mirror of releaseLinuxCasLock: same finalize shape, only the release awaits. */
+async function releaseLinuxCasLockAsync(lock: LinuxCasLock): Promise<void> {
+  await finalizeOwnedLockAsync(lock.parentFd, lock.lockName, lock.lockFd, []);
+}
+
 function finalizeOwnedLock(parentFd: number, name: string, lockFd: number, failures: unknown[]): void {
   try {
     releaseExclusiveLock(parentFd, name, lockFd);
+  } catch (error) {
+    failures.push(error);
+  }
+
+  for (const fd of [lockFd, parentFd]) {
+    try {
+      closeSync(fd);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+
+  if (failures.length === 1) throw failures[0];
+
+  if (failures.length > 1) {
+    throw new AggregateError(failures, 'Owned lock operation or cleanup failed', { cause: failures[0] });
+  }
+}
+
+/** Async mirror of finalizeOwnedLock: same release attempt, same descriptor-closure collection and single/aggregate failure shapes; only the release awaits. */
+async function finalizeOwnedLockAsync(
+  parentFd: number,
+  name: string,
+  lockFd: number,
+  failures: unknown[],
+): Promise<void> {
+  try {
+    await releaseExclusiveLockAsync(parentFd, name, lockFd);
   } catch (error) {
     failures.push(error);
   }
@@ -2574,14 +3350,18 @@ function withLinuxCasLocks<T>(
   return result;
 }
 
-/** Exact async mirror of withLinuxCasLocks: same sorted acquisition, deny-first ordering, release order and AggregateError shapes; only acquisition awaits. */
+/** Exact async mirror of withLinuxCasLocks: same sorted acquisition, deny-first ordering, release order and AggregateError shapes; each lock's acquire and release sequence runs in that lock's critical section while the operation itself awaits between sections (the O_EXCL'd lock file serializes holders across the gap). */
 async function withLinuxCasLocksAsync<T>(
   root: string,
   targets: readonly { readonly target: string; readonly label: string }[],
   operation: (locks: readonly LinuxCasLock[]) => Promise<T>,
 ): Promise<T> {
   const ordered = targets
-    .map((item) => ({ ...item, key: safeRelative(root, item.target, item.label).join('/') }))
+    .map((item) => {
+      const segments = safeRelative(root, item.target, item.label);
+
+      return { ...item, key: segments.join('/'), lockName: linuxCasLockName(segments.at(-1)!) };
+    })
     .sort((left, right) => left.key.localeCompare(right.key));
 
   const locks: LinuxCasLock[] = [];
@@ -2592,7 +3372,14 @@ async function withLinuxCasLocksAsync<T>(
   try {
     for (const item of ordered) {
       if (lockKeys.has(item.key)) continue;
-      const lock = await acquireLinuxCasLockAsync(root, item.target, item.label);
+
+      // Lock-lifecycle critical section (DESIGN §3.1/§3.3-f1): the acquire sequence is one
+      // FIFO section keyed on the provider, repository root and canonical lock name.
+      // Re-entrancy discipline: acquireLinuxCasLockAsync and below must never re-queue it.
+      const lock = await withTargetCriticalSection(`linux-proc-fd|${root}|${item.lockName}`, () =>
+        acquireLinuxCasLockAsync(root, item.target, item.label),
+      );
+
       locks.push(lock);
       lockKeys.add(item.key);
       rejectLinuxOrphanBackups(lock.parentFd, lock.name, item.label);
@@ -2605,7 +3392,9 @@ async function withLinuxCasLocksAsync<T>(
 
   for (const lock of locks.reverse()) {
     try {
-      releaseLinuxCasLock(lock);
+      // The release sequence (release-phase guard, quarantine and guard removal) shares the
+      // lock's section key; the operation above already finished, so no section is held across it.
+      await withTargetCriticalSection(`linux-proc-fd|${root}|${lock.lockName}`, () => releaseLinuxCasLockAsync(lock));
     } catch (error) {
       failures.push(error);
     }
@@ -3311,19 +4100,29 @@ async function withExclusiveLockAsync<T>(
   label: string,
   operation: () => Promise<T>,
 ): Promise<T> {
-  const opened = await openExclusiveLockAsync(root, target, label);
-  const failures: unknown[] = [];
-  let result!: T;
+  // Lock-lifecycle critical section (DESIGN §3.1/§3.3-f1): the whole acquire -> operation ->
+  // release span is one FIFO section keyed on the provider, repository root and canonical lock
+  // name, so concurrent async holders converge instead of interleaving mid-sequence; the user
+  // operation() awaits inside the section under Rule 1(a): no other in-process op can hold this
+  // key. Re-entrancy discipline: this entry point owns the key; openExclusiveLockAtAsync,
+  // releaseExclusiveLockAsync and the guard helpers must never re-queue it.
+  const lockName = resourceLockName(safeRelative(root, target, label).at(-1)!);
 
-  try {
-    result = await operation();
-  } catch (error) {
-    failures.push(error);
-  }
+  return withTargetCriticalSection(`linux-proc-fd|${root}|${lockName}`, async () => {
+    const opened = await openExclusiveLockAsync(root, target, label);
+    const failures: unknown[] = [];
+    let result!: T;
 
-  finalizeOwnedLock(opened.parentFd, opened.name, opened.fd, failures);
+    try {
+      result = await operation();
+    } catch (error) {
+      failures.push(error);
+    }
 
-  return result;
+    await finalizeOwnedLockAsync(opened.parentFd, opened.name, opened.fd, failures);
+
+    return result;
+  });
 }
 
 function rawHash(value: string | Buffer): string {
@@ -3786,14 +4585,14 @@ async function recoverLinuxOrphanBackupAsync(
             restoredTargetIdentity,
           );
           reject(
-            !moveAndRemovePinnedLock(
+            !(await moveAndRemovePinnedLockAsync(
               parentFd,
               backupName,
               label + ' private backup recovery cleanup',
               backupIdentity,
               (stats) => all(stats.isFile(), stats.nlink === 1n),
               false,
-            ),
+            )),
             label + ' private backup identity changed before recovery cleanup',
           );
           await fsyncAsync(parentFd);
@@ -3807,7 +4606,7 @@ async function recoverLinuxOrphanBackupAsync(
   );
 }
 
-/** Async mirror of replaceAtomicLinux: same CAS lock, orphan-backup recovery, stage/verify/commit/verify order and recovery finally-block; all data IO and fsync await, descriptor-bound native ops and lock lifecycle stay sync. */
+/** Async mirror of replaceAtomicLinux: same CAS lock, orphan-backup recovery, stage/verify/commit/verify order and recovery finally-block; all data IO, fsync and the lock lifecycle await. */
 async function replaceAtomicLinuxAsync(
   root: string,
   target: string,
@@ -3820,179 +4619,191 @@ async function replaceAtomicLinuxAsync(
   if (!native) fail(label + ' requires the attested Linux descriptor-bound replacement primitive');
   const desiredBytes = boundedContentBytes(contents, label);
   const desiredHash = rawHash(desiredBytes);
-  const parent = await openParentAsync(root, safeRelative(root, target, label), label);
-  const name = parent.name;
-  const lockName = linuxCasLockName(name);
-  const siblingStem = linuxCasSiblingStem(name);
-  const tempName = '.' + siblingStem + '.' + randomUUID() + '.tmp';
-  const backupName = '.' + siblingStem + '.' + randomUUID() + (siblingStem === name ? '.cas-old' : '.cas-old-hashed');
-  let tempFd = -1;
-  let tempIdentity: BigIntStats | undefined;
-  let backupIdentity: BigIntStats | undefined;
-  let lockFd = -1;
-  let operationFailed = false;
-  let operationError: unknown;
-  let recoveryError: unknown;
+  const segments = safeRelative(root, target, label);
 
-  try {
-    lockFd = openExclusiveLockAt(parent.fd, lockName, label).fd;
-    await recoverLinuxOrphanBackupAsync(native, parent.fd, name, expectedHash, desiredHash, label);
-
-    const currentFd = await openDescriptorAsync(
-      childPath(parent.fd, name),
-      fsConstants.O_RDONLY | noFollow | nonBlockingFlag,
-    );
-
-    const initialStats = fstatSync(currentFd, { bigint: true });
+  // Lock-lifecycle critical section (DESIGN §3.1/§3.3-f1, family 3): the whole CAS lock
+  // acquire -> stage/verify/commit -> recovery -> release span is one FIFO section keyed on
+  // the provider, repository root and canonical .cas lock name, so the queue makes the lock
+  // internal and in-process-complete. Re-entrancy discipline: this entry point owns the key;
+  // the lock lifecycle helpers below must never re-queue it.
+  return withTargetCriticalSection(`linux-proc-fd|${root}|${linuxCasLockName(segments.at(-1)!)}`, async () => {
+    const parent = await openParentAsync(root, segments, label);
+    const name = parent.name;
+    const lockName = linuxCasLockName(name);
+    const siblingStem = linuxCasSiblingStem(name);
+    const tempName = '.' + siblingStem + '.' + randomUUID() + '.tmp';
+    const backupName = '.' + siblingStem + '.' + randomUUID() + (siblingStem === name ? '.cas-old' : '.cas-old-hashed');
+    let tempFd = -1;
+    let tempIdentity: BigIntStats | undefined;
+    let backupIdentity: BigIntStats | undefined;
+    let lockFd = -1;
+    let operationFailed = false;
+    let operationError: unknown;
+    let recoveryError: unknown;
 
     try {
-      const stats = initialStats;
-      regularFile(stats, label);
-      const initialSize = boundedStatSize(stats, maxRepositoryReadBytes, label);
-      reject(
-        rawHash(await readBoundedBufferAsync(currentFd, label, maxRepositoryReadBytes, false, initialSize)) !==
-          expectedHash,
-        label + ' expected content hash is stale',
+      lockFd = (await openExclusiveLockAtAsync(parent.fd, lockName, label)).fd;
+      await recoverLinuxOrphanBackupAsync(native, parent.fd, name, expectedHash, desiredHash, label);
+
+      const currentFd = await openDescriptorAsync(
+        childPath(parent.fd, name),
+        fsConstants.O_RDONLY | noFollow | nonBlockingFlag,
       );
-      const backupFd = cloneOrCopyExclusive(native, currentFd, parent.fd, backupName, label);
+
+      const initialStats = fstatSync(currentFd, { bigint: true });
 
       try {
-        backupIdentity = fstatSync(backupFd, { bigint: true });
-        regularFile(backupIdentity, label + ' private backup');
+        const stats = initialStats;
+        regularFile(stats, label);
+        const initialSize = boundedStatSize(stats, maxRepositoryReadBytes, label);
         reject(
-          rawHash(await readBoundedBufferAsync(backupFd, label)) !== expectedHash,
-          label + ' private backup content differs from the expected original',
+          rawHash(await readBoundedBufferAsync(currentFd, label, maxRepositoryReadBytes, false, initialSize)) !==
+            expectedHash,
+          label + ' expected content hash is stale',
         );
+        const backupFd = cloneOrCopyExclusive(native, currentFd, parent.fd, backupName, label);
+
+        try {
+          backupIdentity = fstatSync(backupFd, { bigint: true });
+          regularFile(backupIdentity, label + ' private backup');
+          reject(
+            rawHash(await readBoundedBufferAsync(backupFd, label)) !== expectedHash,
+            label + ' private backup content differs from the expected original',
+          );
+        } finally {
+          closeSync(backupFd);
+        }
+
+        await fsyncAsync(parent.fd);
       } finally {
-        closeSync(backupFd);
+        closeSync(currentFd);
       }
 
-      await fsyncAsync(parent.fd);
-    } finally {
-      closeSync(currentFd);
-    }
-
-    tempFd = await openDescriptorAsync(
-      childPath(parent.fd, tempName),
-      fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow,
-      0o600,
-    );
-    tempIdentity = fstatSync(tempFd, { bigint: true });
-    regularFile(tempIdentity, label + ' staged replacement');
-    await writeDescriptorAsync(tempFd, desiredBytes, label + ' staged replacement');
-    await fsyncAsync(tempFd);
-    reject(!tempIdentity, label + ' staged replacement identity is unavailable');
-    await verifyLinuxTargetPathAsync(parent.fd, name, label, [expectedHash], initialStats);
-    await verifyLinuxTargetPathAsync(parent.fd, tempName, label + ' staged replacement', [desiredHash], tempIdentity);
-    native.renameReplace(parent.fd, tempName, parent.fd, name);
-    closeSync(tempFd);
-    tempFd = -1;
-    await fsyncAsync(parent.fd);
-
-    const afterFd = await openDescriptorAsync(
-      childPath(parent.fd, name),
-      fsConstants.O_RDONLY | noFollow | nonBlockingFlag,
-    );
-
-    try {
-      const afterStats = fstatSync(afterFd, { bigint: true });
-      regularFile(afterStats, label);
-      reject(!sameFileIdentity(tempIdentity, afterStats), label + ' post-commit identity or hash verification failed');
-      reject(
-        rawHash(await readBoundedBufferAsync(afterFd, label)) !== desiredHash,
-        label + ' post-commit identity or hash verification failed',
+      tempFd = await openDescriptorAsync(
+        childPath(parent.fd, tempName),
+        fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow,
+        0o600,
       );
-    } finally {
-      closeSync(afterFd);
-    }
+      tempIdentity = fstatSync(tempFd, { bigint: true });
+      regularFile(tempIdentity, label + ' staged replacement');
+      await writeDescriptorAsync(tempFd, desiredBytes, label + ' staged replacement');
+      await fsyncAsync(tempFd);
+      reject(!tempIdentity, label + ' staged replacement identity is unavailable');
+      await verifyLinuxTargetPathAsync(parent.fd, name, label, [expectedHash], initialStats);
+      await verifyLinuxTargetPathAsync(parent.fd, tempName, label + ' staged replacement', [desiredHash], tempIdentity);
+      native.renameReplace(parent.fd, tempName, parent.fd, name);
+      closeSync(tempFd);
+      tempFd = -1;
+      await fsyncAsync(parent.fd);
 
-    reject(
-      !backupIdentity ||
-        !moveAndRemovePinnedLock(
-          parent.fd,
-          backupName,
-          label + ' private backup cleanup',
-          backupIdentity,
-          (stats) => all(stats.isFile(), stats.nlink === 1n),
-          false,
-        ),
-      label + ' private backup identity changed before cleanup',
-    );
-    await fsyncAsync(parent.fd);
-  } catch (error) {
-    operationFailed = true;
-    operationError = error;
-  } finally {
-    let recoveryComplete = lockFd < 0;
+      const afterFd = await openDescriptorAsync(
+        childPath(parent.fd, name),
+        fsConstants.O_RDONLY | noFollow | nonBlockingFlag,
+      );
 
-    if (lockFd >= 0) {
       try {
-        if (tempFd >= 0) {
-          try {
-            if (existsSync(childPath(parent.fd, tempName))) {
-              reject(
-                !tempIdentity ||
-                  !moveAndRemovePinnedLock(
-                    parent.fd,
-                    tempName,
-                    label + ' staged replacement recovery cleanup',
-                    tempIdentity,
-                    (stats) => all(stats.isFile(), stats.nlink === 1n),
-                    false,
-                  ),
-                label + ' staged replacement identity is unknown or changed during recovery',
-              );
-            }
-          } catch (error) {
-            recoveryError = error;
-          } finally {
-            closeSync(tempFd);
-            tempFd = -1;
-          }
-        }
-
-        if (linuxOrphanBackupNames(parent.fd, name).length > 0) {
-          try {
-            await recoverLinuxOrphanBackupAsync(native, parent.fd, name, expectedHash, desiredHash, label);
-          } catch (error) {
-            recoveryError ??= error;
-          }
-        }
-
-        recoveryComplete =
-          recoveryError === undefined &&
-          linuxOrphanBackupNames(parent.fd, name).length === 0 &&
-          !existsSync(childPath(parent.fd, tempName));
-      } catch (error) {
-        recoveryError ??= error;
+        const afterStats = fstatSync(afterFd, { bigint: true });
+        regularFile(afterStats, label);
+        reject(
+          !sameFileIdentity(tempIdentity, afterStats),
+          label + ' post-commit identity or hash verification failed',
+        );
+        reject(
+          rawHash(await readBoundedBufferAsync(afterFd, label)) !== desiredHash,
+          label + ' post-commit identity or hash verification failed',
+        );
       } finally {
+        closeSync(afterFd);
+      }
+
+      reject(
+        !backupIdentity ||
+          !(await moveAndRemovePinnedLockAsync(
+            parent.fd,
+            backupName,
+            label + ' private backup cleanup',
+            backupIdentity,
+            (stats) => all(stats.isFile(), stats.nlink === 1n),
+            false,
+          )),
+        label + ' private backup identity changed before cleanup',
+      );
+      await fsyncAsync(parent.fd);
+    } catch (error) {
+      operationFailed = true;
+      operationError = error;
+    } finally {
+      let recoveryComplete = lockFd < 0;
+
+      if (lockFd >= 0) {
         try {
-          if (recoveryComplete) releaseExclusiveLock(parent.fd, lockName, lockFd);
+          if (tempFd >= 0) {
+            try {
+              if (existsSync(childPath(parent.fd, tempName))) {
+                reject(
+                  !tempIdentity ||
+                    !(await moveAndRemovePinnedLockAsync(
+                      parent.fd,
+                      tempName,
+                      label + ' staged replacement recovery cleanup',
+                      tempIdentity,
+                      (stats) => all(stats.isFile(), stats.nlink === 1n),
+                      false,
+                    )),
+                  label + ' staged replacement identity is unknown or changed during recovery',
+                );
+              }
+            } catch (error) {
+              recoveryError = error;
+            } finally {
+              closeSync(tempFd);
+              tempFd = -1;
+            }
+          }
+
+          if (linuxOrphanBackupNames(parent.fd, name).length > 0) {
+            try {
+              await recoverLinuxOrphanBackupAsync(native, parent.fd, name, expectedHash, desiredHash, label);
+            } catch (error) {
+              recoveryError ??= error;
+            }
+          }
+
+          recoveryComplete =
+            recoveryError === undefined &&
+            linuxOrphanBackupNames(parent.fd, name).length === 0 &&
+            !existsSync(childPath(parent.fd, tempName));
         } catch (error) {
           recoveryError ??= error;
         } finally {
           try {
-            closeSync(lockFd);
+            if (recoveryComplete) await releaseExclusiveLockAsync(parent.fd, lockName, lockFd);
+          } catch (error) {
+            recoveryError ??= error;
           } finally {
-            closeSync(parent.fd);
+            try {
+              closeSync(lockFd);
+            } finally {
+              closeSync(parent.fd);
+            }
           }
         }
+      } else {
+        closeSync(parent.fd);
       }
-    } else {
-      closeSync(parent.fd);
     }
-  }
 
-  if (operationFailed && recoveryError !== undefined)
-    throw new AggregateError(
-      [operationError, recoveryError],
-      recoveryError instanceof Error ? recoveryError.message : label + ' recovery failed',
-      { cause: operationError },
-    );
+    if (operationFailed && recoveryError !== undefined)
+      throw new AggregateError(
+        [operationError, recoveryError],
+        recoveryError instanceof Error ? recoveryError.message : label + ' recovery failed',
+        { cause: operationError },
+      );
 
-  if (operationFailed) throw operationError;
+    if (operationFailed) throw operationError;
 
-  if (recoveryError !== undefined) throw recoveryError;
+    if (recoveryError !== undefined) throw recoveryError;
+  });
 }
 
 function recoverLinuxOrphanBackup(

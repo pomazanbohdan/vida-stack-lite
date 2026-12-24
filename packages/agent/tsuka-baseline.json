@@ -3,11 +3,6 @@
   "findings": [
     {
       "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#acquireReclaimGuard",
-      "fingerprint": "004d8021b35d3504"
-    },
-    {
-      "rule": "blocking-in-async",
       "key": "src/config/safe-repository-access.ts#copyBoundedDescriptors",
       "fingerprint": "2119d90d16ebc404"
     },
@@ -23,23 +18,8 @@
     },
     {
       "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#linuxProcessIsAlive",
-      "fingerprint": "82085679a6c84e98"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#lockOwnerPayload",
-      "fingerprint": "392827d7e5a42e40"
-    },
-    {
-      "rule": "blocking-in-async",
       "key": "src/config/safe-repository-access.ts#moveAndRemovePinnedLock",
       "fingerprint": "40531e5c000d9e13"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#openExclusiveLockAt",
-      "fingerprint": "c856eeab9406030a"
     },
     {
       "rule": "blocking-in-async",
@@ -48,48 +28,8 @@
     },
     {
       "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#readBoundedBuffer",
-      "fingerprint": "2106476c1f339043"
-    },
-    {
-      "rule": "blocking-in-async",
       "key": "src/config/safe-repository-access.ts#readFsSafePackageFile",
       "fingerprint": "8e1f9bb1c79789cc"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#readReclaimGuardOwner",
-      "fingerprint": "0410fcfbdbbf6653"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#reclaimStaleReclaimGuard",
-      "fingerprint": "6e1b156f83363c24"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#rejectRetainedLockQuarantine",
-      "fingerprint": "fa1e0afe612cdb64"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#releaseExclusiveLock",
-      "fingerprint": "a25eef68ff5d0d44"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#releaseReclaimGuard",
-      "fingerprint": "2aa4a663aef29a11"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#removeStaleLock",
-      "fingerprint": "2981fb00e23f1e9a"
-    },
-    {
-      "rule": "blocking-in-async",
-      "key": "src/config/safe-repository-access.ts#staleReclaimGuardStats",
-      "fingerprint": "fb7241591765db30"
     },
     {
       "rule": "blocking-in-async",
