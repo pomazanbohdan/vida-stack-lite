@@ -15,6 +15,7 @@ import {
 import { isRecord as evidenceRecord } from '../src/contracts/forward-controller-values.ts';
 import { isBooleanValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.js';
+import { sha256Hex as evidenceSha256, SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 export type MutationBodyEvent =
   | {
@@ -723,8 +724,6 @@ export function confirmedRunnerOutcome(exitCode: number | null, outcome: string,
 
 const canonicalEvidenceJson = (value: unknown) => JSON.stringify(value);
 
-const evidenceSha256 = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
-
 export const mutationToolInputs = [
   'stryker.config.ts',
   'tooling/mutation-gate.ts',
@@ -801,7 +800,7 @@ export function mutationReceiptMatches(
         Number(actualCapture.bytes) > 0 &&
         Number(actualCapture.bytes) <= 4 * 1024 * 1024 &&
         isStringValue(actualCapture.sha256) &&
-        /^[0-9a-f]{64}$/u.test(actualCapture.sha256) &&
+        SHA256_HEX.test(actualCapture.sha256) &&
         canonicalEvidenceJson(actualCapture) === canonicalEvidenceJson(expected.perTestCapture);
 
   return [
@@ -821,7 +820,7 @@ export function mutationReceiptMatches(
     canonicalEvidenceJson(value.test_context ?? null) === canonicalEvidenceJson(expected.testContext ?? null),
     value.junit_file === expected.junitFile,
     value.body_events_file === expected.bodyEventsFile,
-    isStringValue(value.body_events_sha256) && /^[0-9a-f]{64}$/u.test(value.body_events_sha256),
+    isStringValue(value.body_events_sha256) && SHA256_HEX.test(value.body_events_sha256),
     Number.isSafeInteger(value.body_events_bytes) &&
       Number(value.body_events_bytes) >= 0 &&
       Number(value.body_events_bytes) <= 4 * 1024 * 1024,
@@ -836,7 +835,7 @@ export function mutationReceiptMatches(
     value.signal === null,
     Number.isSafeInteger(value.exit_code),
     validObservedProcessCustody(value.process_custody),
-    isStringValue(value.junit_sha256) && /^[0-9a-f]{64}$/u.test(value.junit_sha256),
+    isStringValue(value.junit_sha256) && SHA256_HEX.test(value.junit_sha256),
     Number.isSafeInteger(value.junit_bytes) && Number(value.junit_bytes) > 0,
   ].every(Boolean);
 }
@@ -850,7 +849,7 @@ export function validCapturedOutput(value: unknown): boolean {
     value.retained_bytes === value.bytes &&
     value.truncated === false &&
     isStringValue(value.sha256) &&
-    /^[0-9a-f]{64}$/u.test(value.sha256)
+    SHA256_HEX.test(value.sha256)
   );
 }
 

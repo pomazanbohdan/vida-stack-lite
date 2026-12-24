@@ -62,6 +62,7 @@ import {
 } from './coverage-instrumented-sources.ts';
 import { isRecord as isObject } from '../src/contracts/forward-controller-values.ts';
 import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 type CoverageSummaryData = import('istanbul-lib-coverage').CoverageSummaryData;
 
@@ -178,7 +179,7 @@ const canonicalJsonSchema: z.ZodType<CanonicalJsonValue> = z.lazy(() =>
 
 const unknownArraySchema = z.array(canonicalJsonSchema);
 const runIdSchema = z.string().regex(/^[0-9a-f-]{36}$/u);
-const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/u);
+const sha256Schema = z.string().regex(SHA256_HEX);
 
 const reportShardsSchema = z.array(
   z.object({
@@ -420,7 +421,7 @@ async function assertHistoricalRuntimeArtifact(
   if (
     manifest.bun_version !== historicalPin ||
     !isStringValue(manifest.runtime_executable_sha256) ||
-    !/^[0-9a-f]{64}$/u.test(manifest.runtime_executable_sha256) ||
+    !SHA256_HEX.test(manifest.runtime_executable_sha256) ||
     manifest.runtime_executable_sha256 !== runtimeExecutableSha256 ||
     report.runtime_executable_sha256 !== runtimeExecutableSha256
   )
@@ -442,7 +443,7 @@ async function validateRuntimeBinding(
   if (
     manifest.bun_version !== (await readBunPin(root)) ||
     process.versions.bun !== manifest.bun_version ||
-    !/^[0-9a-f]{64}$/u.test(manifest.runtime_executable_sha256) ||
+    !SHA256_HEX.test(manifest.runtime_executable_sha256) ||
     manifest.runtime_executable_sha256 !== runtimeExecutableSha256 ||
     report.runtime_executable_sha256 !== runtimeExecutableSha256
   )
@@ -495,7 +496,7 @@ async function historicalSnapshotInputs(
       const file = entry.path;
       const digest = entry.sha256;
 
-      if (!isStringValue(file) || !isStringValue(digest) || !/^[0-9a-f]{64}$/u.test(digest) || seen.has(file))
+      if (!isStringValue(file) || !isStringValue(digest) || !SHA256_HEX.test(digest) || seen.has(file))
         throw new Error(`Historical coverage ${label} entry is invalid.`);
       seen.add(file);
 
@@ -1017,7 +1018,7 @@ function verifyLoadedIdentity(
     JSON.stringify(child.active_argv) !== JSON.stringify(expectedArgv) ||
     (serialScope?.serial_environment_sha256 !== undefined &&
       (!isStringValue(serialScope.serial_environment_sha256) ||
-        !/^[0-9a-f]{64}$/u.test(serialScope.serial_environment_sha256) ||
+        !SHA256_HEX.test(serialScope.serial_environment_sha256) ||
         child.environment_sha256 !== serialScope.serial_environment_sha256)) ||
     (manifest.schema === 'VidaBunCoverageRun/v3' &&
       (child.cwd !== shardInvocation?.cwd || child.environment_sha256 !== shardInvocation?.environment_sha256)) ||
@@ -1043,7 +1044,7 @@ function verifyExternalModules(values: CanonicalJsonValue | undefined) {
     if (
       !isStringValue(entry.path) ||
       !isStringValue(entry.sha256) ||
-      !/^[0-9a-f]{64}$/u.test(entry.sha256) ||
+      !SHA256_HEX.test(entry.sha256) ||
       entry.classification !== 'live-generated-local-module' ||
       seen.has(entry.path) ||
       !isExternalModulePath(entry.path)
@@ -1144,7 +1145,7 @@ function hasReceiptFields(
     Number.isSafeInteger(value.pid) &&
     value.pid > 0 &&
     isStringValue(value.sha256) &&
-    /^[0-9a-f]{64}$/u.test(value.sha256) &&
+    SHA256_HEX.test(value.sha256) &&
     isStringValue(value.shard_id) &&
     /^[A-Za-z0-9_-]+$/u.test(value.shard_id)
   );

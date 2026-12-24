@@ -9,6 +9,7 @@ import { completeOwnedCleanup } from './owned-cleanup-completion.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { validCapturedOutput, type MutationProcessResult, type collectExecutionIdentity } from './mutation-evidence.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 type Location = Mutant['location'];
 
@@ -112,7 +113,7 @@ export function mutationMapIdentity(
   const file = path.relative(root, path.resolve(root, mutant.fileName)).replaceAll('\\', '/');
   const source = sourceInputs.find((entry) => entry.path === file);
 
-  if (!source || !/^[a-f0-9]{64}$/u.test(source.sha256) || !mutant.mutatorName || !isStringValue(mutant.replacement))
+  if (!source || !SHA256_HEX.test(source.sha256) || !mutant.mutatorName || !isStringValue(mutant.replacement))
     throw new Error('Mutation map identity has no captured Source binding.');
 
   const tuple = {
@@ -470,7 +471,7 @@ function validateNativeMutationArtifactRef(value: NativeMutationArtifactRef): vo
     value.bytes < 1 ||
     value.bytes > maximumMutationMapArtifactBytes ||
     !isStringValue(value.sha256) ||
-    !/^[a-f0-9]{64}$/u.test(value.sha256)
+    !SHA256_HEX.test(value.sha256)
   )
     throw new Error('Native mutation proof artifact reference is invalid.');
 }
@@ -530,7 +531,7 @@ export function validateNativeMutationPartitionProof(
     planValue.qualification !== 'planning-only' ||
     canonicalJson(planValue.binding) !== canonicalJson(binding) ||
     !isStringValue(planValue.universe_sha256) ||
-    !/^[a-f0-9]{64}$/u.test(planValue.universe_sha256) ||
+    !SHA256_HEX.test(planValue.universe_sha256) ||
     !Array.isArray(planValue.batches) ||
     !planValue.batches.length
   )
@@ -1041,7 +1042,7 @@ export function assertGlobalMutationMap(
         !isStringValue(assignment.map.file) ||
         path.basename(assignment.map.file) !== assignment.map.file ||
         !isStringValue(assignment.map.sha256) ||
-        !/^[a-f0-9]{64}$/u.test(assignment.map.sha256) ||
+        !SHA256_HEX.test(assignment.map.sha256) ||
         !isNumberValue(assignment.map.bytes) ||
         !Number.isSafeInteger(assignment.map.bytes) ||
         assignment.map.bytes < 1

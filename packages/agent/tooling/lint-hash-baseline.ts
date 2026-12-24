@@ -17,9 +17,9 @@
  * baselined; warnings are non-gating). Generate requires the native
  * suppressions file to be absent so findings are raw.
  */
-import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { sha256Hex } from '../src/contracts/check-primitives.js';
 
 const AGENT_ROOT = path.join(import.meta.dir, '..');
 
@@ -72,7 +72,7 @@ const KEYWORDS = new Set([
 ]);
 
 function sha8(s: string): string {
-  return createHash('sha256').update(s).digest('hex').slice(0, 12);
+  return sha256Hex(s).slice(0, 12);
 }
 
 /** Strip block/line comments (snippets are short; string-aware enough for spans). */

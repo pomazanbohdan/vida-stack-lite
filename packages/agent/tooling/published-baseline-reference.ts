@@ -3,6 +3,7 @@ import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import type { PublishedFixtureIdentity } from './published-coverage-inputs.js';
 import { isRecord as isHistoricalRecord } from '../src/contracts/forward-controller-values.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 const historicalTests = [
   'tests/bun/host-state.test.mjs',
@@ -57,7 +58,7 @@ export function parseHistoricalReference(value: unknown, runId: string): Publish
     Object.keys(junit).sort().join(',') !== 'bytes,path,sha256' ||
     junit.path !== path.posix.join('coverage/bun-unified/runs', runId, 'processes/suite.junit.xml') ||
     !isStringValue(junit.sha256) ||
-    !/^[0-9a-f]{64}$/u.test(junit.sha256) ||
+    !SHA256_HEX.test(junit.sha256) ||
     !isNumberValue(junit.bytes) ||
     !Number.isSafeInteger(junit.bytes) ||
     Number(junit.bytes) < 1 ||

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +28,7 @@ import { readFileDescriptorBoundedSync } from '@openclaw/fs-safe/advanced';
 import { isFuzzRun, readRetainedFuzzRun } from './fuzz-evidence.ts';
 import { readCoverageTestCases, type CoverageTestCases } from './coverage-test-cases.ts';
 import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { sha256Hex, SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 const empty = { schema: 'VidaContourProgress/v1', attempts: [] };
 const maximumBytes = 32 * 1024 * 1024;
@@ -62,7 +63,7 @@ function load(file: string, withDigest = false): CanonicalJsonValue {
   const parsed: unknown = JSON.parse(bytes.toString('utf8'));
   const value = structuredJsonValue(parsed);
 
-  return withDigest ? { value, sha256: createHash('sha256').update(bytes).digest('hex') } : value;
+  return withDigest ? { value, sha256: sha256Hex(bytes) } : value;
 }
 
 export function checkContourProgressSnapshot(file: string): void {
@@ -194,7 +195,7 @@ function coverageRun(file: string, report: CanonicalJsonValue) {
       const fingerprint = report[name + '_fingerprint'];
       const key = name === 'source' ? 'source' : name + 's';
 
-      return isStringValue(fingerprint) && /^[a-f0-9]{64}$/u.test(fingerprint) && fingerprints[key] === fingerprint;
+      return isStringValue(fingerprint) && SHA256_HEX.test(fingerprint) && fingerprints[key] === fingerprint;
     }) ||
     outcome.selection.fingerprint !== report.test_fingerprint
   )

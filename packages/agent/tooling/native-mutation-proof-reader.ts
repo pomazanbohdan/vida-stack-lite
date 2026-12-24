@@ -37,6 +37,7 @@ import {
   type NativeMutationBatchResult,
 } from './mutation-map.ts';
 import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 type CandidateNativeMutationReport = {
   schema: 'CandidateNativeMutationReport/v1';
@@ -71,7 +72,7 @@ const fatalDecoder = new TextDecoder('utf-8', { fatal: true });
 
 const readerAggregateByteLimit = 128 * 1024 * 1024;
 
-const sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
+const sha256Schema = z.string().regex(SHA256_HEX);
 const nonEmptyStringSchema = z.string().min(1);
 const absolutePathSchema = nonEmptyStringSchema.refine((value) => path.isAbsolute(value));
 

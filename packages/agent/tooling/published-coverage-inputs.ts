@@ -4,6 +4,7 @@ import path from 'node:path';
 import { assertFixtureChildProof } from './fixture-child-observation.js';
 import { isRecord as fixtureRecord } from '../src/contracts/forward-controller-values.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { SHA256_HEX, sha256Hex } from '../src/contracts/check-primitives.js';
 
 export type PublishedFixtureIdentity = {
   readonly schema: 'PublishedCoverageFixture/v1';
@@ -48,7 +49,7 @@ export function parsePublishedFixtureIdentity(value: unknown): PublishedFixtureI
       !isStringValue(entry.blob_oid) ||
       !/^[0-9a-f]{40}$/u.test(entry.blob_oid) ||
       !isStringValue(entry.sha256) ||
-      !/^[0-9a-f]{64}$/u.test(entry.sha256)
+      !SHA256_HEX.test(entry.sha256)
     )
       throw new Error('Published fixture input identity is invalid.');
     paths.add(entry.path);
@@ -150,7 +151,7 @@ export function assertPublishedFixtureChildren(
   assertFixtureChildProof(receipt.fixture_children, {
     runId: receipt.run_id,
     parentPid: receipt.pid,
-    fixtureFingerprint: createHash('sha256').update(JSON.stringify(expected)).digest('hex'),
+    fixtureFingerprint: sha256Hex(JSON.stringify(expected)),
     maxOutputBytes: 32 * 1024 * 1024,
   });
 
@@ -195,7 +196,7 @@ export function publishedFixtureIdentity(
 
     if (!digest) {
       digest = {
-        sha256: createHash('sha256').update(value).digest('hex'),
+        sha256: sha256Hex(value),
         blobOid: createHash('sha1').update(`blob ${value.byteLength}\0`).update(value).digest('hex'),
       };
       digests.set(value, digest);

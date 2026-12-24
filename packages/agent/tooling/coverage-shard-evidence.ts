@@ -8,6 +8,7 @@ import type { InputDigest } from './bun-coverage-evidence.ts';
 import type { CoverageShardPlan } from './coverage-shard-plan.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 export type CoverageShardRunBinding = {
   schema: 'VidaBunCoverageRun/v3';
@@ -431,7 +432,7 @@ function digestRows(value: unknown): InputDigest[] {
       Object.keys(item).sort().join(',') !== 'path,sha256' ||
       !isStringValue(item.path) ||
       !isStringValue(item.sha256) ||
-      !/^[0-9a-f]{64}$/u.test(item.sha256) ||
+      !SHA256_HEX.test(item.sha256) ||
       seen.has(item.path)
     )
       return failClaim('Captured selected test input digest is malformed or duplicated.');
@@ -563,10 +564,10 @@ function validateCoverageShardPlanBinding(
     run.schema !== 'VidaBunCoverageRun/v3' ||
     !isStringValue(run.run_id) ||
     !/^[0-9a-f-]{36}$/u.test(run.run_id) ||
-    !/^[0-9a-f]{64}$/u.test(run.source_fingerprint) ||
-    !/^[0-9a-f]{64}$/u.test(run.test_fingerprint) ||
-    !/^[0-9a-f]{64}$/u.test(run.tool_fingerprint) ||
-    !/^[0-9a-f]{64}$/u.test(run.runtime_executable_sha256) ||
+    !SHA256_HEX.test(run.source_fingerprint) ||
+    !SHA256_HEX.test(run.test_fingerprint) ||
+    !SHA256_HEX.test(run.tool_fingerprint) ||
+    !SHA256_HEX.test(run.runtime_executable_sha256) ||
     !isStringValue(run.snapshot_directory) ||
     !path.isAbsolute(run.snapshot_directory) ||
     !unknownArray(run.tests)
@@ -613,7 +614,7 @@ function validateCoverageShardPlanBinding(
       !isStringValue(assignment.shard_id) ||
       assignments.has(assignment.shard_id) ||
       assignment.tests.length === 0 ||
-      !/^[0-9a-f]{64}$/u.test(assignment.selection_sha256)
+      !SHA256_HEX.test(assignment.selection_sha256)
     )
       failClaim('Coverage assignment is malformed or duplicated.');
 
@@ -669,7 +670,7 @@ function validateCoverageShardPlanBinding(
       invocation.argv.length === 0 ||
       !isStringValue(invocation.cwd) ||
       invocation.cwd.length === 0 ||
-      !/^[0-9a-f]{64}$/u.test(invocation.environment_sha256)
+      !SHA256_HEX.test(invocation.environment_sha256)
     )
       failClaim('Coverage shard argv, cwd or environment binding is malformed.');
     invocations.set(invocation.shard_id, invocation);
@@ -777,10 +778,10 @@ export function validateCoverageShardEvidence(input: {
     run.schema !== 'VidaBunCoverageRun/v3' ||
     !isStringValue(run.run_id) ||
     !/^[0-9a-f-]{36}$/u.test(run.run_id) ||
-    !/^[0-9a-f]{64}$/u.test(run.source_fingerprint) ||
-    !/^[0-9a-f]{64}$/u.test(run.test_fingerprint) ||
-    !/^[0-9a-f]{64}$/u.test(run.tool_fingerprint) ||
-    !/^[0-9a-f]{64}$/u.test(run.runtime_executable_sha256)
+    !SHA256_HEX.test(run.source_fingerprint) ||
+    !SHA256_HEX.test(run.test_fingerprint) ||
+    !SHA256_HEX.test(run.tool_fingerprint) ||
+    !SHA256_HEX.test(run.runtime_executable_sha256)
   )
     failClaim('Versioned coverage run identity or global input binding is invalid.');
   const planBinding = validateCoverageShardPlanBinding(run, plan);

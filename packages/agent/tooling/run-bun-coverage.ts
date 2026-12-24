@@ -220,7 +220,7 @@ export function focusedCoverageShardReview(
 
     if (
       hostState &&
-      (scope.platform !== 'linux' || scope.provider !== 'linux-proc-fd' || !/^[a-f0-9]{64}$/u.test(callerNamespace))
+      (scope.platform !== 'linux' || scope.provider !== 'linux-proc-fd' || !SHA256_HEX.test(callerNamespace))
     )
       return null;
     const capturedSelection = metadata.test_selection;
@@ -303,6 +303,7 @@ export function assertCurrentCoverageSdkFreshness(root: string, inputs: Coverage
 
 import { requireSafeRepositoryAccess, type SafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 type SourceDigest = InputDigest;
 
@@ -1533,7 +1534,7 @@ export async function runBunCoverage(options: RunBunCoverageOptions = {}): Promi
       if (
         !isStringValue(item.path) ||
         !isStringValue(item.sha256) ||
-        !/^[0-9a-f]{64}$/u.test(item.sha256) ||
+        !SHA256_HEX.test(item.sha256) ||
         item.classification !== 'live-generated-local-module' ||
         seen.has(item.path) ||
         !isExternalModulePath(item.path)

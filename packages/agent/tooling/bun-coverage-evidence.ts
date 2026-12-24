@@ -1,5 +1,4 @@
 import { Buffer } from 'node:buffer';
-import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { readdir, readFile } from 'node:fs/promises';
 import { closeSync, fstatSync } from 'node:fs';
@@ -22,6 +21,7 @@ import {
 } from './published-coverage-inputs.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { sha256Hex, SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 export type InputDigest = { path: string; sha256: string };
 
@@ -183,7 +183,8 @@ export const coverageToolInputs: string[] = [
   // Some legacy service tests select this adapter through a computed import,
   // so static runtime-import traversal cannot discover it before execution.
   'bin/local-release-artifacts.ts',
-  // The preload imports these before any runtime-import closure exists.
+  // The coverage tools import these before any runtime-import closure exists.
+  'src/contracts/check-primitives.ts',
   'src/contracts/forward-controller-values.ts',
   'src/contracts/predicate-primitives.ts',
 ];
@@ -197,7 +198,7 @@ const executionImageConfigInputs = [
   'bin/bun.ts',
 ] as const;
 
-export const sha256 = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+export const sha256 = (bytes: string | Uint8Array): string => sha256Hex(bytes);
 export const canonicalJson = (value: unknown): string | undefined => JSON.stringify(value);
 
 export function testSelectionFingerprint(
@@ -2040,7 +2041,7 @@ function checkedSdkImageRow(row: unknown): InputDigest {
     !isStringValue(row.path) ||
     !isSafeProjectionPath(row.path) ||
     !isStringValue(row.sha256) ||
-    !/^[a-f0-9]{64}$/u.test(row.sha256)
+    !SHA256_HEX.test(row.sha256)
   )
     throw new Error('SDK formation input rows are malformed.');
 

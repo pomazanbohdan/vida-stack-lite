@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { parse } from '@babel/parser';
 import { traverse, type Node } from '@babel/types';
-import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { typescriptSyntaxPlugins } from './babel-syntax.js';
@@ -15,6 +14,7 @@ import { junitTitle } from './coverage-test-cases.js';
 import { isRunnableMutationPartition, mutationPartitions, mutationPartitionSources } from './mutation-partitions.js';
 import { isBigIntValue } from '../src/contracts/predicate-primitives.js';
 import { selectedTestsRequireSdkArtifacts } from './bun-coverage-evidence.js';
+import { sha256Hex } from '../src/contracts/check-primitives.js';
 
 const ignored = new Set([
   'start',
@@ -501,7 +501,7 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
     if (focused.has(test))
       throw new Error('Declared proof requires a suite that runs without a separate case filter: ' + test);
 
-    const testSha256 = createHash('sha256').update(text).digest('hex');
+    const testSha256 = sha256Hex(text);
 
     if (replacement) {
       const location = registrationLocation(declaration.replaces.test, declaration.replaces);
@@ -772,7 +772,7 @@ export function runTaskProof(
     defects: proof.defects,
     testBytes: proof.changes,
     testByteDelta: proof.changes.reduce((total, item) => total + item.afterBytes - item.beforeBytes, 0),
-    deltaSha256: createHash('sha256').update(proof.delta).digest('hex'),
+    deltaSha256: sha256Hex(proof.delta),
     registrations: proof.registrations,
     retired: proof.retired,
     runs,

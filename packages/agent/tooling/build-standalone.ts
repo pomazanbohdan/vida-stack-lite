@@ -19,6 +19,7 @@ import { completeOwnedCleanup } from './owned-cleanup-completion.ts';
 import { captureStandaloneDependencies } from './standalone-dependency-capture.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 const targetName = (): string => 'bun-' + process.platform.replace('win32', 'windows') + '-' + process.arch;
 const manifestName = 'manifest.json';
@@ -162,7 +163,7 @@ function sortedPayload(entries: SourceInput[], payload: ReadonlyMap<string, Uint
 function manifestPayloadId(value: Record<string, unknown>): string {
   const payloadId = stringProperty(value, 'payloadId', 'standalone manifest');
 
-  if (!/^[a-f0-9]{64}$/u.test(payloadId)) throw new Error('standalone manifest.payloadId must be a SHA-256 digest');
+  if (!SHA256_HEX.test(payloadId)) throw new Error('standalone manifest.payloadId must be a SHA-256 digest');
 
   return payloadId;
 }

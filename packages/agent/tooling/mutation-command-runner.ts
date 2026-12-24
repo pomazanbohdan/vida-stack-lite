@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { mutationLimits } from './mutation-limits.ts';
 import { constants } from 'node:fs';
 import type { BigIntStats } from 'node:fs';
@@ -26,6 +25,7 @@ import {
 import { isPlainRecord, structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isRecord as record } from '../src/contracts/forward-controller-values.ts';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { sha256Hex as digest, sha256Hex, SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 const junitLimit = 4 * 1024 * 1024;
 const perTestCaptureFile = 'per-test-coverage.json';
@@ -89,10 +89,6 @@ type RunnerLogs = {
 };
 
 type RunnerIdentity = Awaited<ReturnType<typeof collectExecutionIdentity>>;
-
-function digest(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
-}
 
 export function mutationPartitionSourceBinding(
   partition: string,
@@ -258,7 +254,7 @@ async function junitDigest(file: string, allowEmpty = false): Promise<{ sha256: 
 
     if (!bytes) return null;
 
-    return { sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length };
+    return { sha256: sha256Hex(bytes), bytes: bytes.length };
   } catch {
     return null;
   }
@@ -334,7 +330,7 @@ function inputDigest(value: unknown): value is MutationInputDigest {
     isStringValue(digest.path) &&
     safeInputPath(digest.path) &&
     isStringValue(digest.sha256) &&
-    /^[0-9a-f]{64}$/u.test(digest.sha256)
+    SHA256_HEX.test(digest.sha256)
   );
 }
 
@@ -442,15 +438,15 @@ function descriptorHasValidDigests(
     inputDigests(value.tool_inputs) &&
     inputDigests(value.partition_source_inputs) &&
     isStringValue(value.input_fingerprint) &&
-    /^[0-9a-f]{64}$/u.test(value.input_fingerprint) &&
+    SHA256_HEX.test(value.input_fingerprint) &&
     isStringValue(value.test_fingerprint) &&
-    /^[0-9a-f]{64}$/u.test(value.test_fingerprint) &&
+    SHA256_HEX.test(value.test_fingerprint) &&
     isStringValue(value.tool_fingerprint) &&
-    /^[0-9a-f]{64}$/u.test(value.tool_fingerprint) &&
+    SHA256_HEX.test(value.tool_fingerprint) &&
     isStringValue(value.source_fingerprint) &&
-    /^[0-9a-f]{64}$/u.test(value.source_fingerprint) &&
+    SHA256_HEX.test(value.source_fingerprint) &&
     isStringValue(value.partition_source_fingerprint) &&
-    /^[0-9a-f]{64}$/u.test(value.partition_source_fingerprint) &&
+    SHA256_HEX.test(value.partition_source_fingerprint) &&
     Array.isArray(value.partition_sources) &&
     value.partition_sources.length > 0 &&
     value.partition_sources.every((source) => isStringValue(source) && safeInputPath(source))
@@ -848,8 +844,8 @@ function runnerConfig(): MutationRunnerConfig {
   if (
     !/^[a-z0-9-]+$/u.test(partition) ||
     !/^[0-9a-f-]{36}$/u.test(runId) ||
-    !/^[0-9a-f]{64}$/u.test(partitionSourceFingerprint) ||
-    !/^[0-9a-f]{64}$/u.test(sourceFingerprint)
+    !SHA256_HEX.test(partitionSourceFingerprint) ||
+    !SHA256_HEX.test(sourceFingerprint)
   )
     throw new Error('Mutation runner received an invalid partition or run ID.');
 

@@ -20,6 +20,7 @@ import type { CoverageInputs, FocusedDiagnosticSelection, InputDigest } from './
 import { expectedJavascriptFiles } from './maintained-source-inventory.ts';
 import { classifyMaintainedSourcePath, MAINTAINED_SOURCE_ROOTS } from './ts-only-source-gate.ts';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { sha256Hex as sha256, SHA256_HEX as digestPattern } from '../src/contracts/check-primitives.js';
 
 export type QualityExecutionImage = {
   schema: 'VidaQualityExecutionImage/v1';
@@ -62,8 +63,6 @@ type ImageManifest = {
   >;
 };
 
-const sha256 = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
-const digestPattern = /^[a-f0-9]{64}$/u;
 const sdkReceiptPath = 'dist/sdk-formation.json';
 const sdkOutputs = new Set(expectedJavascriptFiles.map((file) => `dist/src/${file}`));
 const sdkAllowed = new Set([sdkReceiptPath, ...sdkOutputs]);

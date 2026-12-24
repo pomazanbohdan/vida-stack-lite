@@ -4,6 +4,7 @@ import { planCoverageShards } from './coverage-shard-plan.ts';
 import type { CoverageShardPlan, ReviewedTestResource } from './coverage-shard-plan.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isBooleanValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { SHA256_HEX as digestPattern } from '../src/contracts/check-primitives.js';
 
 export type CoverageReviewScope = {
   source_fingerprint: string;
@@ -54,8 +55,6 @@ const reviewKeys = [
   'test_file',
   'test_sha256',
 ];
-
-const digestPattern = /^[0-9a-f]{64}$/u;
 
 function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
   return Object.keys(value).sort().join(',') === keys.join(',');

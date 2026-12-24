@@ -10,6 +10,7 @@ import type { CanonicalJsonObject, CanonicalJsonValue } from '../src/contracts/c
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import proofSchema from '../schemas/coverage-cli-child-proof.v1.schema.json' with { type: 'json' };
 import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 /**
  * Typed boundary for the CLI child proof reads in tooling/coverage-cli-child.ts.
@@ -609,7 +610,7 @@ export function validPreparedArgv(context: CliArgvGuardContext, value: unknown):
     options.get('--work-path') &&
     /^mutation-run-[a-f0-9-]{36}$/u.test(options.get('--work-id') ?? '') &&
     options.get('--attempt') === '1' &&
-    /^[a-f0-9]{64}$/u.test(options.get('--scope-digest') ?? '') &&
+    SHA256_HEX.test(options.get('--scope-digest') ?? '') &&
     options.get('--team') === 'default-development' &&
     options.get('--kind') === 'research' &&
     options.get('--intent') === 'information_research' &&
@@ -644,7 +645,7 @@ export function validIssueArgv(context: CliArgvGuardContext, value: unknown, pre
     /^(?:0|[1-9]\d*)$/u.test(argv[24]!) &&
     Number.isSafeInteger(Number(argv[24])) &&
     argv[25] === '--expected-digest' &&
-    /^[a-f0-9]{64}$/u.test(argv[26]!) &&
+    SHA256_HEX.test(argv[26]!) &&
     argv[27] === '--issue-wave' &&
     argv[28] === 'true'
   );
@@ -724,7 +725,7 @@ export function checkedCliLaunchCwd(
 export function checkedCliLaunchEnvironmentSha256(row: Record<string, unknown>): void {
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- legacy mirror (B-E17b): the leading pin typeof-checks environment_sha256 before the regex, exactly as the inline checkedLaunch gate did.
   assert.equal(typeof row.environment_sha256, 'string');
-  assert.match(String(row.environment_sha256), /^[a-f0-9]{64}$/u);
+  assert.match(String(row.environment_sha256), SHA256_HEX);
 }
 
 /**
@@ -907,7 +908,7 @@ export function preparedIssueTargets(
   assert.ok(isStringValue(intakeRealpathValue));
   assert.ok(isRecord(intakeIdentityValue));
   assert.ok(Number.isSafeInteger(intakeBytesValue) && Number(intakeBytesValue) > 0);
-  assert.ok(isStringValue(intakeSha256Value) && /^[a-f0-9]{64}$/u.test(intakeSha256Value));
+  assert.ok(isStringValue(intakeSha256Value) && SHA256_HEX.test(intakeSha256Value));
   const canonicalIntakePath = path.join(root, '.agent', 'work', workId, 'local-session-intake.v1.json');
 
   return issueCliInputRoles.map((role) => {
@@ -1134,7 +1135,7 @@ export function assertWorkItemInputs(
 
   for (const input of inputs) {
     checkedCliWorkItemInputDigest(input);
-    assert.match(String(input.sha256), /^[a-f0-9]{64}$/u);
+    assert.match(String(input.sha256), SHA256_HEX);
   }
 }
 

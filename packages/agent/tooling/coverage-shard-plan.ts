@@ -1,6 +1,7 @@
 import { canonicalJson, sha256 } from './bun-coverage-evidence.ts';
 import type { InputDigest } from './bun-coverage-evidence.ts';
 import { isBooleanValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 export type ReviewedTestResource = {
   test_file: string;
@@ -54,7 +55,7 @@ function safeRelativePath(value: unknown): value is string {
 }
 
 function validDigest<Value>(value: Value): value is Value & string {
-  return isStringValue(value) && /^[0-9a-f]{64}$/u.test(value);
+  return isStringValue(value) && SHA256_HEX.test(value);
 }
 
 function validateTestInputs(tests: readonly InputDigest[]): InputDigest[] {

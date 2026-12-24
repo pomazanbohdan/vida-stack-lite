@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { entryCrap } from './coverage-math.ts';
 import { Ajv } from 'ajv';
 import { canonicalJson } from '../src/contracts/canonical-json-core.ts';
@@ -21,6 +20,7 @@ import {
   type ScopedCrossRoleIdentityReuse,
 } from './crap-gate.ts';
 import { isBooleanValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { sha256Hex as digestCatalogKey, SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 type Digest = { path: string; sha256: string };
 
@@ -297,10 +297,6 @@ export type CompactSnapshot = {
   attempts: (Omit<Attempt, DigestField> & { digest_refs: Record<DigestField, string> })[];
 };
 
-function digestCatalogKey(encoded: string): string {
-  return createHash('sha256').update(encoded).digest('hex');
-}
-
 /**
  * Persist repeated immutable entries and lists once while keeping the v1 in-memory projection.
  * Legacy v1/v2 readers remain supported; no attempt fields or evidence are dropped.
@@ -411,7 +407,7 @@ function expandCompactSnapshot(value: unknown): Snapshot {
   const catalog: Record<string, Digest[]> = {};
 
   for (const [id, raw] of Object.entries(value.digest_catalog)) {
-    if (!/^[a-f0-9]{64}$/u.test(id) || !Array.isArray(raw)) throw new Error('Invalid contour digest catalog entry.');
+    if (!SHA256_HEX.test(id) || !Array.isArray(raw)) throw new Error('Invalid contour digest catalog entry.');
     const list = digests(raw);
     const encoded = canonicalJson(list);
 
@@ -856,7 +852,7 @@ function contourStageImageBinding(
     image.schema === 'VidaQualityExecutionImage/v1' &&
     image.source_commit === sourceCommit &&
     isStringValue(image.manifest_sha256) &&
-    /^[a-f0-9]{64}$/u.test(image.manifest_sha256)
+    SHA256_HEX.test(image.manifest_sha256)
   );
 }
 
@@ -1012,7 +1008,7 @@ function scopedCoverageBinding(report: Record<string, CanonicalJsonValue>): NonN
   const reportSha256 = text(report.coverage_report_sha256);
   const manifestSha256 = text(report.manifest_sha256);
 
-  if (![reportSha256, manifestSha256].every((digest) => /^[a-f0-9]{64}$/u.test(digest)))
+  if (![reportSha256, manifestSha256].every((digest) => SHA256_HEX.test(digest)))
     throw new Error('Scoped CRAP coverage report or manifest digest is malformed.');
 
   return { report_sha256: reportSha256, manifest_sha256: manifestSha256 };
@@ -1021,7 +1017,7 @@ function scopedCoverageBinding(report: Record<string, CanonicalJsonValue>): NonN
 // KEEP (unknown parameter): outermost report boundary; contour-progress-cli.ts recordContourReport passes
 // its report: unknown parameter and withSelections returns unknown, so callers are not uniformly typed.
 export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256?: string): Attempt[] {
-  if (artifactSha256 !== undefined && !/^[a-f0-9]{64}$/u.test(artifactSha256))
+  if (artifactSha256 !== undefined && !SHA256_HEX.test(artifactSha256))
     throw new Error('Invalid observed contour artifact digest.');
   const report = object(value);
 
@@ -1162,7 +1158,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       status: accepted ? ('focused-diagnostic' as const) : ('unknown' as const),
     };
 
-    if (artifactSha256 && isStringValue(report.manifest_sha256) && /^[a-f0-9]{64}$/u.test(report.manifest_sha256))
+    if (artifactSha256 && isStringValue(report.manifest_sha256) && SHA256_HEX.test(report.manifest_sha256))
       Object.assign(coverageAttempt, {
         coverage_binding: { report_sha256: artifactSha256, manifest_sha256: report.manifest_sha256 },
       });
@@ -1397,9 +1393,7 @@ export function contourAttempts(value: unknown, receipt: Receipt, artifactSha256
       throw new Error('Scoped CRAP v2 proof requires complete captured test, tool and module inputs.');
 
     if (
-      [...originalSources, ...sources, ...tests, ...tools, ...moduleInputs].some(
-        (row) => !/^[a-f0-9]{64}$/.test(row.sha256),
-      )
+      [...originalSources, ...sources, ...tests, ...tools, ...moduleInputs].some((row) => !SHA256_HEX.test(row.sha256))
     )
       throw new Error('Scoped CRAP v2 input digest is malformed.');
 

@@ -13,6 +13,7 @@ import { withOwnedHandle } from './owned-cleanup-completion.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
 import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.js';
+import { SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repositoryRoot = path.resolve(packageRoot, '../..');
@@ -251,7 +252,7 @@ export function assertMutationSummary(summary: Record<string, unknown>, inputs: 
     map.globally_qualified !== true ||
     map.file !== 'global-mutant-map.json' ||
     !isStringValue(map.sha256) ||
-    !/^[a-f0-9]{64}$/u.test(map.sha256) ||
+    !SHA256_HEX.test(map.sha256) ||
     !isNumberValue(map.bytes) ||
     !Number.isSafeInteger(map.bytes) ||
     map.bytes < 1

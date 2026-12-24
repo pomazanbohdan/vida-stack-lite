@@ -1,8 +1,8 @@
 import { UTC_LEAP_SECOND_DATES } from '../src/contracts/public-ingress.js';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { sha256Hex } from '../src/contracts/check-primitives.js';
 
 export function rfc3339LeapSecondAlternation(utcDates: readonly string[]): string {
   const two = (value: number) => String(value).padStart(2, '0');
@@ -113,8 +113,7 @@ if (import.meta.main) {
       text = text.replaceAll(JSON.stringify(before), JSON.stringify(after));
     await Bun.write(file, text);
 
-    if (name === 'agent-runtime-config.v1.schema.json')
-      configSchemaSha = createHash('sha256').update(text).digest('hex');
+    if (name === 'agent-runtime-config.v1.schema.json') configSchemaSha = sha256Hex(text);
     changed += replacements.length;
     console.log(`${name}: ${replacements.length} timestamp patterns updated`);
   }

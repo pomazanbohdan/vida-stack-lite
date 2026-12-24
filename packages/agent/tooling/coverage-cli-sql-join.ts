@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { sha256Hex as sha256, SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 type RecordValue = Record<string, CanonicalJsonValue>;
 
@@ -22,12 +22,10 @@ const methods = new Set([
   'Statement.run',
 ]);
 
-const sha256 = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
-
 const record = (value: unknown): value is RecordValue => isRecord(value);
 
 const text = (value: unknown): value is string => isStringValue(value);
-const digest = (value: unknown): value is string => isStringValue(value) && /^[a-f0-9]{64}$/.test(value);
+const digest = (value: unknown): value is string => isStringValue(value) && SHA256_HEX.test(value);
 
 // oxlint-disable-next-line typescript/no-base-to-string -- membership checks, fingerprints, keys and identity comparisons over parse-boundary members: the surrounding asserts runtime-validate each converted member (any non-string shape fails the downstream assertion anyway), so String() output is comparison material, not presentation.
 const stringify = (value: CanonicalJsonValue | undefined): string => String(value);
@@ -662,7 +660,7 @@ export function validateIssueSqlConsumption(
     'Work query does not bind the exact returned row key',
   );
   assert(
-    /^[a-f0-9]{64}$/u.test(workspaceId) && matchingWork.kind === 'work' && text(matchingWork.id),
+    SHA256_HEX.test(workspaceId) && matchingWork.kind === 'work' && text(matchingWork.id),
     'Work SQL row key differs from its query',
   );
   const work = matchingWork.decoded;

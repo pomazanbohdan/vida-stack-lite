@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { isRecord as record } from '../src/contracts/forward-controller-values.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { sha256Hex as hash, SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 type ChildProcessApis = typeof import('node:child_process');
 
@@ -51,8 +52,6 @@ export type FixtureChildProof = {
   children: ChildObservation[];
 };
 
-const hash = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
-
 function member<T extends object, K extends keyof T>(target: T, key: K): T[K] {
   return target[key];
 }
@@ -74,7 +73,7 @@ export function createFixtureChildObserver(actual: ChildApis, options: Options) 
     !options.runId ||
     !Number.isSafeInteger(options.parentPid) ||
     options.parentPid < 1 ||
-    !/^[0-9a-f]{64}$/u.test(options.fixtureFingerprint) ||
+    !SHA256_HEX.test(options.fixtureFingerprint) ||
     !Number.isSafeInteger(options.maxOutputBytes) ||
     options.maxOutputBytes < 0
   )
@@ -427,7 +426,7 @@ export function assertFixtureChildProof(value: unknown, expected: Options): void
   };
 
   const keys = (item: Record<string, unknown>, names: string) => Object.keys(item).sort().join(',') === names;
-  const digest = (item: unknown): item is string => isStringValue(item) && /^[0-9a-f]{64}$/u.test(item);
+  const digest = (item: unknown): item is string => isStringValue(item) && SHA256_HEX.test(item);
 
   const natural = (item: unknown): item is number => isNumberValue(item) && Number.isSafeInteger(item) && item >= 0;
 

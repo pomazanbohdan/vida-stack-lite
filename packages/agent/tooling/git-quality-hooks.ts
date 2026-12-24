@@ -1,5 +1,4 @@
 import { spawnSync, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncReturns } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import {
   closeSync,
   existsSync,
@@ -21,6 +20,7 @@ import { rejectFocusedTests } from './focused-test-guard.js';
 import { environmentPath, isolatedToolEnvironment, prependEnvironmentPath } from './environment-path.js';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { sha256Hex } from '../src/contracts/check-primitives.js';
 
 export { rejectFocusedTests };
 
@@ -514,8 +514,8 @@ export function validateFreshQualityReports(input: {
     schema: 'VidaSourceQualitySummary/v1',
     coverage_run_id: coverageRunId,
     ...maxima,
-    crap_report_sha256: createHash('sha256').update(input.crapReportBytes).digest('hex'),
-    coverage_report_sha256: createHash('sha256').update(input.coverageReportBytes).digest('hex'),
+    crap_report_sha256: sha256Hex(input.crapReportBytes),
+    coverage_report_sha256: sha256Hex(input.coverageReportBytes),
   };
 }
 

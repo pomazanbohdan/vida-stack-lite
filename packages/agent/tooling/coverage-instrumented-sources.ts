@@ -3,6 +3,7 @@ import { openRootFileSync, readFileDescriptorBoundedSync } from '@openclaw/fs-sa
 import path from 'node:path';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 export type InstrumentedSourceDigest = {
   path: string;
@@ -25,11 +26,11 @@ function isInstrumentedSourceEntry(value: unknown): value is InstrumentedSourceD
     isStringValue(value.path) &&
     canonicalSourcePath(value.path) &&
     isStringValue(value.source_sha256) &&
-    /^[0-9a-f]{64}$/u.test(value.source_sha256) &&
+    SHA256_HEX.test(value.source_sha256) &&
     isStringValue(value.artifact_path) &&
     canonicalSourcePath(value.artifact_path) &&
     isStringValue(value.artifact_sha256) &&
-    /^[0-9a-f]{64}$/u.test(value.artifact_sha256)
+    SHA256_HEX.test(value.artifact_sha256)
   );
 }
 
@@ -66,7 +67,7 @@ export function parseInstrumentedSourceDigests(
       !canonicalSourcePath(source.path) ||
       entry.path !== source.path ||
       entry.source_sha256 !== source.sha256 ||
-      !/^[0-9a-f]{64}$/u.test(source.sha256)
+      !SHA256_HEX.test(source.sha256)
     )
       throw new Error('Coverage instrumented-source order or source identity differs.');
     const expectedPath = instrumentedArtifactPath(source.path);
@@ -75,7 +76,7 @@ export function parseInstrumentedSourceDigests(
       entry.artifact_path !== expectedPath ||
       !canonicalSourcePath(entry.artifact_path) ||
       !isStringValue(entry.artifact_sha256) ||
-      !/^[0-9a-f]{64}$/u.test(entry.artifact_sha256)
+      !SHA256_HEX.test(entry.artifact_sha256)
     )
       throw new Error('Coverage instrumented-source artifact identity is invalid.');
 

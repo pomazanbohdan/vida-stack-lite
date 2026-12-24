@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 export const QUALITY_BASELINE_REF = 'b549951';
 export const QUALITY_BASELINE_COMMIT = 'b5499511e64b2165a8c97ae3d2b455b25b1ac5b6';
@@ -298,7 +299,7 @@ function hasBlobMetadata(value: Record<string, CanonicalJsonValue>): boolean {
     isStringValue(value.oid) &&
     /^[0-9a-f]{40}$/u.test(value.oid) &&
     isStringValue(value.sha256) &&
-    /^[0-9a-f]{64}$/u.test(value.sha256) &&
+    SHA256_HEX.test(value.sha256) &&
     isStringValue(value.bytes)
   );
 }

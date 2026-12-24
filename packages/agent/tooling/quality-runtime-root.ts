@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -6,6 +5,7 @@ import { requireCampaignStorage } from './contour-campaign.ts';
 import { withOwnedHandle } from './owned-cleanup-completion.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { sha256Hex as digest, SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 export type QualityRuntimeRoot = {
   root: string;
@@ -51,10 +51,6 @@ function assert(ok: boolean, message: string): asserts ok {
 
 function exactKeys(value: Record<string, unknown>, keys: string[]): boolean {
   return Object.keys(value).sort().join(',') === [...keys].sort().join(',');
-}
-
-function digest(bytes: Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex');
 }
 
 function identity(value: {
@@ -425,7 +421,7 @@ function parseManifest(value: unknown): Manifest {
         exactKeys(item, ['target', 'sha256', 'bytes', 'mode', 'stat_identity']) &&
         isStringValue(item.target) &&
         isStringValue(item.sha256) &&
-        /^[a-f0-9]{64}$/u.test(item.sha256) &&
+        SHA256_HEX.test(item.sha256) &&
         isStringValue(item.bytes) &&
         /^\d+$/u.test(item.bytes) &&
         isStringValue(item.mode) &&
@@ -460,7 +456,7 @@ export async function readQualityRuntimeRoot(
   manifestFile: string,
   manifestSha256: string,
 ): Promise<QualityRuntimeRoot> {
-  assert(path.isAbsolute(manifestFile) && /^[a-f0-9]{64}$/u.test(manifestSha256), 'Manifest pin is invalid.');
+  assert(path.isAbsolute(manifestFile) && SHA256_HEX.test(manifestSha256), 'Manifest pin is invalid.');
   assert((await realpath(manifestFile)) === manifestFile, 'Runtime manifest path must be canonical.');
   const handle = await open(manifestFile, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   let bytes: Buffer;

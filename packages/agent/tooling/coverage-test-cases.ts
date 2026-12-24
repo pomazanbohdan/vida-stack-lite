@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import type { CoverageInputs, InputDigest } from './bun-coverage-evidence.ts';
@@ -8,6 +7,7 @@ import type { MutationJUnitCase } from './mutation-evidence.ts';
 import type { CoverageProducerOutcome } from './run-bun-coverage.ts';
 import type { TestRegistrationSite } from './test-function-audit.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { sha256Hex, SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 type CaseLocation = Omit<TestRegistrationSite, 'title_start' | 'title_end'> & { id: number };
 
@@ -110,7 +110,7 @@ export async function captureCoverageTestCases(input: {
     if (failed !== (status === 1)) throw new Error('JUnit failures do not agree with the captured producer exit.');
     cases.push(...observed);
 
-    return { path, sha256: createHash('sha256').update(bytes).digest('hex') };
+    return { path, sha256: sha256Hex(bytes) };
   });
 
   return { manifest_sha256: manifestSha256, junit, files, cases };
@@ -150,7 +150,7 @@ export function observeLabelledJUnit(
 }
 
 function sha256(value: unknown): value is string {
-  return isStringValue(value) && /^[0-9a-f]{64}$/u.test(value);
+  return isStringValue(value) && SHA256_HEX.test(value);
 }
 
 function relativePath(value: unknown): value is string {

@@ -1,9 +1,10 @@
 import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { executionBudget } from '../bin/bun.ts';
 import { executeMutationCommand, junitOutcome, type MutationProcessResult } from './mutation-evidence.ts';
 import { isolatedToolEnvironment } from './environment-path.ts';
+import { sha256Hex as assuranceHash } from '../src/contracts/check-primitives.js';
 
 const selectedTests = [
   'tests/windows-owned-process.test.ts',
@@ -163,8 +164,6 @@ const assuranceExtraTests = [
   'tests/recover-issued-source-report-cli.test.ts',
   'tests/host-ledger-archive.test.ts',
 ];
-
-const assuranceHash = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
 
 export function releaseSourceProfileFiles(platform: 'win32-x64' | 'linux-x64'): string[] {
   return [

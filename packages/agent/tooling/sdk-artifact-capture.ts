@@ -3,6 +3,7 @@ import { expectedJavascriptFiles } from './maintained-source-inventory.ts';
 import { readQualityInputs, sha256 } from './bun-coverage-evidence.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 type ReceiptEntry = { path: string; bytes: number; sha256: string };
 
@@ -23,7 +24,7 @@ const receiptKeys = [
   'virtual_runtime_entry',
 ];
 
-const isDigest = (value: unknown): value is string => isStringValue(value) && /^[0-9a-f]{64}$/u.test(value);
+const isDigest = (value: unknown): value is string => isStringValue(value) && SHA256_HEX.test(value);
 
 function parseEntries(value: unknown, label: string): ReceiptEntry[] {
   if (!Array.isArray(value) || value.length > 20_000) throw new Error(`SDK formation ${label} inventory is invalid.`);

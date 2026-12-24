@@ -78,6 +78,7 @@ import {
   type CliSubject,
   type WorkItemScenario,
 } from './coverage-cli-child-boundary.ts';
+import { SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 type Digest = { path: string; sha256: string };
 
@@ -1806,8 +1807,8 @@ export function cliCoverageChildMaps(
       assert.deepEqual(Object.keys(clear).sort(), ['checkpoint_digest', 'path', 'sha256', 'status']);
       assert.equal(clear.status, 'pass');
       assert.equal(clear.path, '.agent/work/doc-clear-test/documentation-baseline-0001.v1.json');
-      assert.match(String(clear.sha256), /^[a-f0-9]{64}$/u);
-      assert.match(String(clear.checkpoint_digest), /^[a-f0-9]{64}$/u);
+      assert.match(String(clear.sha256), SHA256_HEX);
+      assert.match(String(clear.checkpoint_digest), SHA256_HEX);
     } else if (subject.role === 'documentation-help') {
       assert.equal(stderr.length, 0);
       assert.deepEqual(JSON.parse(stdout.toString('utf8')), cliMetadataResult(['documentation-clear', '--help'], {}));

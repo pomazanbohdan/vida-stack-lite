@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { closeSync, readdirSync, lstatSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -30,6 +29,7 @@ import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.js';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { sha256Hex as hash, SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 const nativeCaptureAccess =
   process.platform === 'linux' || process.platform === 'win32'
@@ -270,7 +270,6 @@ type TestIndex = {
 };
 
 const validPatternStates = new Set<PatternState>(['present', 'missing', 'not-applicable', 'unreviewed']);
-const hash = (text: string): string => createHash('sha256').update(text).digest('hex');
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const capturedFileMaxBytes = 8 * 1024 * 1024;
 
@@ -2501,7 +2500,7 @@ function isAuditMatrix(value: unknown): value is AuditMatrix {
 }
 
 function isSha256(value: unknown): value is string {
-  return isStringValue(value) && /^[a-f0-9]{64}$/u.test(value);
+  return isStringValue(value) && SHA256_HEX.test(value);
 }
 
 function loadMatrix(

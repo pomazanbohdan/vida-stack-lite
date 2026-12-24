@@ -24,6 +24,7 @@ import maintainedMutationSourcesSchema from '../schemas/maintained-source-invent
 import retainedRowSchema from '../schemas/reviewed-crap-retained-function-row.v1.schema.json' with { type: 'json' };
 import originalSourceInventorySchema from '../schemas/reviewed-crap-original-source-inventory.v1.schema.json' with { type: 'json' };
 import { isStringValue } from '../src/contracts/predicate-primitives.js';
+import { SHA256_HEX } from '../src/contracts/check-primitives.js';
 
 /**
  * Typed boundary for the CRAP gate artifacts consumed by tooling/crap-gate.ts:
@@ -560,9 +561,7 @@ export function assertReviewedCurrentSourceBindings(
       const reviewed = byPath.get(file);
       const current = actual.get(file);
 
-      return (
-        reviewed === undefined || current === undefined || !/^[0-9a-f]{64}$/u.test(current) || reviewed !== current
-      );
+      return reviewed === undefined || current === undefined || !SHA256_HEX.test(current) || reviewed !== current;
     })
   )
     throw new Error('Scoped CRAP review is not bound to the exact current Source selection and bytes.');

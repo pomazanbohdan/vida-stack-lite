@@ -5,6 +5,7 @@ import path from 'node:path';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.js';
 import { activeRuntimeConfigurationSource } from '../src/config/runtime-config.js';
 import { PROJECT_CONFIGURATION_PATHS } from '../src/config/project-paths.js';
+import { sha256Hex as sha256 } from '../src/contracts/check-primitives.js';
 
 type ManifestEntry = { path: string; bytes: number; mode: number; sha256: string };
 
@@ -16,10 +17,6 @@ function fileIdentity(stats: BigIntStats): string {
   return [stats.dev, stats.ino, stats.size, stats.mtimeMs, stats.ctimeMs, stats.mode, stats.nlink]
     .map(String)
     .join(':');
-}
-
-function sha256(bytes: string | Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex');
 }
 
 export function fingerprintDigestForManifest(manifest: readonly ManifestEntry[]): string {

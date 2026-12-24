@@ -13,6 +13,7 @@ import {
 } from './mutation-command-runner.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.js';
+import { SHA256_HEX as digestPattern } from '../src/contracts/check-primitives.js';
 
 /** Derive an owned mutable caller fixture, never select a root from report metadata. */
 export function coverageImageTestContext(
@@ -84,7 +85,6 @@ export async function assertCoverageImageTestContext(
 
 const configurationPaths = ['.bun-version', 'bunfig.toml', 'package.json', 'bun.lock'] as const;
 const configurationPathSet = new Set<string>(configurationPaths);
-const digestPattern = /^[0-9a-f]{64}$/u;
 const consumerBindingKeys = ['repository_root', 'root_identity_sha256', 'source', 'source_digest'] as const;
 
 function validDigest(value: unknown): value is string {

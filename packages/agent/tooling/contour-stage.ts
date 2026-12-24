@@ -1,5 +1,4 @@
 import { isDeepStrictEqual, parseArgs } from 'node:util';
-import { createHash } from 'node:crypto';
 import { qualityRuntimeEnvironment, readQualityRuntimeRoot } from './quality-runtime-root.ts';
 import {
   existsSync,
@@ -43,6 +42,7 @@ import {
   type QualityExecutionImage,
 } from './quality-execution-image.ts';
 import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.js';
+import { SHA256_HEX, sha256Hex } from '../src/contracts/check-primitives.js';
 
 type Lane = 'coverage' | 'frozen-crap' | 'crap-applicability' | 'mutation';
 
@@ -163,7 +163,7 @@ export function assertCacheRoutingReceipt(fixtureRoot: string, sourceSha256: str
     !path.isAbsolute(fixtureRoot) ||
     path.resolve(fixtureRoot) !== fixtureRoot ||
     realpathSync(fixtureRoot) !== fixtureRoot ||
-    !/^[0-9a-f]{64}$/u.test(sourceSha256)
+    !SHA256_HEX.test(sourceSha256)
   )
     throw new Error('Cache routing fixture identity is invalid.');
   const entries = readdirSync(fixtureRoot);
@@ -295,7 +295,7 @@ export function assertStageCoverageReport(
     report.manifest_path !== path.relative(packageRoot, expectedManifest).replaceAll('\\', '/') ||
     realpathSync(expectedManifest) !== expectedManifest ||
     !isStringValue(report.manifest_sha256) ||
-    !/^[0-9a-f]{64}$/u.test(report.manifest_sha256)
+    !SHA256_HEX.test(report.manifest_sha256)
   )
     throw new Error('Coverage report is outside its execution image.');
   const manifestBytes = readContourArtifact(expectedManifest);
@@ -388,7 +388,7 @@ export function classifyTrustedCoverageSelectionCandidate(
   for (const key of keys) {
     const digest = value[key];
 
-    if (!isStringValue(digest) || !/^[a-f0-9]{64}$/u.test(digest)) return refused;
+    if (!isStringValue(digest) || !SHA256_HEX.test(digest)) return refused;
     binding[key] = digest;
   }
 
@@ -943,7 +943,7 @@ async function main(): Promise<void> {
         exit_code: footer['exit-code'],
         file,
         bytes: bytes.byteLength,
-        sha256: createHash('sha256').update(bytes).digest('hex'),
+        sha256: sha256Hex(bytes),
       };
     } catch (error) {
       namespaceFailure = { error };
