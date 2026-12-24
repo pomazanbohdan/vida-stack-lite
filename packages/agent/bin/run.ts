@@ -5480,277 +5480,715 @@ async function resolveExistingWorkPreparation(input: ExistingWorkPreparationInpu
   return null;
 }
 
-export async function run(args: string[] = process.argv.slice(2)) {
-  const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
-  const { assertAdmittedRuntimeCodeCurrent } = await import('../src/orchestration/admitted-session-execution.ts');
+async function exportStagedWitness(
+  values: StandardRunOptions,
+  config: import('../src/config/runtime-config.ts').AgentRuntimeConfig,
+  selectionBase: Omit<WorkItemSelection, 'project'>,
+  pathProject: import('../src/config/project-context.ts').ProjectPathResolution,
+) {
+  const payloadManifestSha256 = requireOption(values.payload_manifest_sha256, '--payload-manifest-sha256'),
+    stagedWorkId = requireOption(values.work_id, '--work-id'),
+    stagedAttempt = Number(requireOption(values.attempt, '--attempt'));
 
-  if (hasRunSpecialSelector(args, 0)) {
-    boundaryAssertInitialSourceContinuationSignal(args, runSpecialSelectors[0]);
-    const { continueInitialSource } = await import('./continue-initial-source.ts');
-
-    return continueInitialSource(args.slice(2));
-  }
-
-  if (hasRunSpecialSelector(args, 1)) {
-    boundaryAssertUnpreparedRecoverySignal(args, runSpecialSelectors[1]);
-
-    return recoverUnpreparedWork(args.slice(2));
-  }
-
-  if (!isBunRuntime) {
-    const { runPinnedBun } = await import('./bun.ts');
-
-    return runPinnedBun([fileURLToPath(import.meta.url), ...args], {
-      root: bundleRoot,
-      cwd: bundleRoot,
-    });
-  }
-
-  if (hasRunSpecialSelector(args, 2)) {
-    boundaryAssertCompletedSourceReportRecoverySignal(
-      args,
-      runSpecialSelectors[2],
-      runSpecialModeOptions[2]?.conflicts ?? [],
-    );
-    const { recoverCompletedSourceReport } = await import('./recover-completed-source-report.ts');
-
-    return recoverCompletedSourceReport(args.slice(2));
-  }
-
-  if (hasRunSpecialSelector(args, 3)) {
-    boundaryAssertFailedPrewriterTransitionSignal(args, runSpecialSelectors[3]);
-    const { transitionFailedPrewriter } = await import('./transition-failed-prewriter.ts');
-
-    return transitionFailedPrewriter(args.slice(2));
-  }
-
-  if (hasRunSpecialSelector(args, 4)) {
-    boundaryAssertFailedPrewriterOwnerRecoverySignal(args, runSpecialSelectors[4]);
-    const { recoverFailedPrewriterOwner } = await import('./recover-failed-prewriter-owner.ts');
-
-    return recoverFailedPrewriterOwner(args.slice(2));
-  }
-
-  if (hasRunSpecialSelector(args, 5)) {
-    boundaryAssertRecoveryReviewSignal(args, runSpecialSelectors[5]);
-
-    return recoveryReview(args.slice(2));
-  }
-
-  if (hasRunSpecialSelector(args, 6)) {
-    boundaryAssertHistoricalReleaseSignal(args, runSpecialSelectors[6]);
-
-    return releaseHistoricalOwner(args.slice(2));
-  }
-
-  if (hasRunSpecialSelector(args, 7)) {
-    boundaryAssertHistoricalNormalizationResumeSignal(
-      args,
-      runSpecialSelectors[7],
-      runSpecialModeOptions[7]?.conflicts ?? [],
-    );
-    const { resumeHistoricalNormalization } = await import('./historical-normalization-resume.ts');
-
-    return resumeHistoricalNormalization(args.slice(2));
-  }
-
-  if (hasRunSpecialSelector(args, 8)) {
-    boundaryAssertHistoricalTerminalSynthesisCaptureSignal(
-      args,
-      runSpecialSelectors[8],
-      runSpecialModeOptions[8]?.conflicts ?? [],
-    );
-    const { captureHistoricalTerminalSynthesis } = await import('./historical-terminal-synthesis-capture.ts');
-
-    return captureHistoricalTerminalSynthesis(args.slice(2));
-  }
-
-  if (hasRunSpecialSelector(args, 9)) {
-    boundaryAssertUnissuedOwnerReleaseSignal(args, runSpecialSelectors[9]);
-
-    return releaseHistoricalOwner(args.slice(2), true);
-  }
-
-  if (hasRunSpecialSelector(args, 10)) {
-    boundaryAssertSettledResearchReleaseSignal(args, runSpecialSelectors[10]);
-
-    return releaseHistoricalOwner(args.slice(2), false, true);
-  }
-
-  if (hasRunSpecialSelector(args, 11)) {
-    boundaryAssertReadonlyBookkeepingReleaseSignal(args, runSpecialSelectors[11]);
-
-    return releaseHistoricalOwner(args.slice(2), false, false, true);
-  }
-
-  if (hasRunSpecialSelector(args, 12)) {
-    boundaryAssertInterruptedSourceRetirementSignal(
-      args,
-      runSpecialSelectors[12],
-      runSpecialModeOptions[12]?.conflicts ?? [],
-    );
-
-    return retireInterruptedSourceOwner(args.slice(2));
-  }
-
-  if (hasRunSpecialSelector(args, 13)) {
-    boundaryAssertCompletedReadonlyReleaseSignal(
-      args,
-      runSpecialSelectors[13],
-      runSpecialModeOptions[13]?.conflicts ?? [],
-    );
-
-    return releaseCompletedReadonly(args.slice(2));
-  }
-
-  if (hasRunSpecialSelector(args, 14)) {
-    boundaryAssertRetiredSourceCaptureSignal(args, runSpecialSelectors[14], runSpecialModeOptions[14]?.conflicts ?? []);
-
-    return captureRetiredSource(args.slice(2));
-  }
-
-  if (hasRunSpecialSelector(args, 15)) {
-    boundaryAssertStoppedSourceCaptureSignal(args, runSpecialSelectors[15], runSpecialModeOptions[15]?.conflicts ?? []);
-
-    return captureStoppedSource(args.slice(2));
-  }
-
-  if (hasRunSpecialSelector(args, 16)) {
-    boundaryAssertTerminalOwnerReleaseSignal(args, runSpecialSelectors[16], runSpecialModeOptions[16]?.conflicts ?? []);
-
-    return releaseTerminalOwner(args.slice(2));
-  }
-
-  if (hasRunSpecialSelector(args, 17)) {
-    boundaryAssertPrepareExpiredTerminalAssuranceSignal(
-      args,
-      runSpecialSelectors[17],
-      runSpecialModeOptions[17]?.conflicts ?? [],
-    );
-
-    return prepareExpiredTerminalAssurance(args.slice(2));
-  }
-
-  const { checkManifest, readPin } = await import('./bun.ts');
-  let values = parseArgs(args);
-  // The pre-activation cutover directory is expected to exist when exporting
-  // evidence. Normal work entry still requires an active selector there.
-  const selector = values.export_staged_witness ? null : activeSelector(values.project_root);
-  assertNoActiveCutoverMaintenance(selector);
+  const { createStagedRuntimeWitness } = await import('../src/orchestration/staged-runtime-witness.ts');
+  const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts');
   const { deriveWorkspaceId } = await import('../src/workspace-identity.ts');
+  const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+  const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
+
+  const project = loadProjectSetContext(values.project_root, config, config.repository.repository_id, values.projects);
+
+  const workspace = inspectCliHostWorkspaceDatabase(
+    values.project_root,
+    sessionHandoffDatabasePath(values.project_root, config),
+    deriveWorkspaceId(project.repository_id, values.project_root),
+  );
+
+  const work = workspace.work.find(
+    (entry) =>
+      entry.identity.work_id === values.work_id &&
+      entry.identity.repository_id === project.repository_id &&
+      entry.identity.integrations_digest === project.integrations_digest &&
+      JSON.stringify(entry.identity.project_ids) === JSON.stringify(project.project_ids),
+  )?.state;
+
+  const lifecycleRisk = work?.lifecycle.risk;
+
+  if (!isLifecycleRisk(lifecycleRisk))
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted Work lifecycle risk is unavailable.');
+
+  const witness = await createStagedRuntimeWitness({
+    repositoryRoot: values.project_root,
+    payloadManifestSha256,
+    workId: stagedWorkId,
+    attempt: stagedAttempt,
+    lifecycleRisk,
+    selection: { ...selectionBase, project: pathProject.project_id },
+  });
+
+  const access = requireSafeRepositoryAccess(values.project_root);
+  const directory = `.agent/cutover/${values.export_staged_witness}`;
+  access.ensureDirectory('.agent', 'staged witness owner');
+  access.ensureDirectory('.agent/cutover', 'staged witness directory');
+  access.ensureDirectory(directory, 'staged witness generation');
+  const observations = witness.ledger_state.completed.flatMap((wave) => wave.items.map((item) => item.observation));
+
+  const refs = observations.map((observation, index) => {
+    const relative = `${directory}/observation-${index}.json`;
+    const bytes = Buffer.from(controllerJson(observation));
+    access.writeExclusive(relative, bytes.toString('utf8'), 'staged native observation');
+
+    return { path: relative, sha256: digest(bytes) };
+  });
+
+  const witnessPath = `${directory}/witness.json`;
+  const witnessBytes = Buffer.from(controllerJson(witness));
+  access.writeExclusive(witnessPath, witnessBytes.toString('utf8'), 'staged runtime witness');
+
+  const evidence = {
+    schema: 'VidaStagedRuntimeEvidence/v1',
+    status: 'passed',
+    payload_manifest_sha256: values.payload_manifest_sha256,
+    workflow_id: witness.workflow_id,
+    run_id: witness.run_id,
+    witness: { path: witnessPath, sha256: digest(witnessBytes) },
+    observations: refs,
+  };
+
+  const evidencePath = `${directory}/staged_runtime.json`;
+  access.writeExclusive(evidencePath, controllerJson(evidence), 'staged runtime evidence');
+
+  return {
+    schema: 'VidaAgentRunResult/v1',
+    status: 'staged_witness_exported',
+    path: evidencePath,
+    sha256: digest(Buffer.from(controllerJson(evidence))),
+    workflow_id: witness.workflow_id,
+    run_id: witness.run_id,
+  };
+}
+
+async function recoverExpiredRunLease(
+  values: StandardRunOptions,
+  config: import('../src/config/runtime-config.ts').AgentRuntimeConfig,
+  selectionBase: Omit<WorkItemSelection, 'project'>,
+  pathProject: import('../src/config/project-context.ts').ProjectPathResolution,
+) {
+  const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
 
   const {
     loadRuntimeConfig,
-    readRuntimePackageResourceBytes,
-    readRuntimePackageResourceText,
     runtimeConfigDigest,
-    runtimePackageAccess,
     runtimePackageCodePaths,
-    selectWorkflow,
+    runtimePackageAccess,
+    readRuntimePackageResourceBytes,
   } = await import('../src/config/runtime-config.ts');
 
-  const { workflowWorkItemSchema } = await import('../src/orchestration/workflow-session-reservation-contract.ts');
-  const { resolveSelectedProjectForRepositoryPath } = await import('../src/config/project-context.ts');
-  const pin = readPin(bundleRoot);
-  checkManifest(bundleRoot, pin);
+  const recoveryAttempt = Number(requireOption(values.attempt, '--attempt')),
+    nativeSessionHandle = requireOption(values.native_session_handle, '--native-session-handle'),
+    leaseGeneration = Number(requireOption(values.lease_generation, '--lease-generation')),
+    expectedRevision = Number(requireOption(values.expected_revision, '--expected-revision')),
+    expectedDigest = requireOption(values.expected_digest, '--expected-digest');
 
-  if (Bun.version !== pin) fail('GAP-VIDA-RUN-BUN-001', `Pinned Bun ${pin} is required; running ${Bun.version}.`);
-  const config = loadRuntimeConfig(values.project_root);
+  const {
+    readInitialSourceContinuationLineageView,
+    acceptedSourceAuthorizationRevision,
+    validateInitialSourceContinuationLineage,
+  } = await import('../src/orchestration/admitted-development-packet.ts');
 
-  if (!values.scope_digest && !values.task_source_operation) {
-    const { inspectScope } = await import('./scope.ts');
+  const { readLocalSourceWriteAuthorization } = await import('../src/orchestration/local-source-authorization.ts');
+  const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+  const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');
 
-    const snapshot = await inspectScope([
-      '--project-root',
-      values.project_root,
-      '--repository',
-      values.repository,
-      ...values.projects.flatMap((project) => ['--project', project]),
-      ...values.scope_paths.flatMap((relative) => ['--path', relative]),
-    ]);
+  const { snapshotDeclaredSources, snapshotRuntimePackageSources } =
+    await import('../src/orchestration/scoped-source-snapshot.ts');
 
-    values = Object.freeze({ ...values, scope_digest: snapshot.digest });
-  }
+  const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
+  const { inspectLocalSession } = await import('../src/orchestration/inspect-local-session.ts');
 
-  if (selector?.currentMutableOutput && selector.currentMutableOutput.path !== config.research_decision.paths.changelog)
-    fail('GAP-VIDA-RUN-SELECTOR-001', 'Selected mutable-output path differs from validated current configuration.');
-  const configDigest = runtimeConfigDigest(config);
+  const { completedSourceJournalObservationMatches } = await import('../src/orchestration/completed-source-journal.ts');
 
-  if (selector && config.runtime.bundle !== 'vida-agent')
-    fail('GAP-VIDA-RUN-SELECTOR-001', 'Selected bundle differs from configured runtime.');
-  const { readRuntimeInitializationAuthority } = await import('../src/runtime-initialization.ts');
-  let initializationAuthority;
+  const { isAcceptedCompletedSourceWave } = await import('../src/orchestration/completed-source-report-recovery.ts');
+  const project = loadProjectSetContext(values.project_root, config, values.repository, values.projects);
+
+  const identity = {
+    repository_id: project.repository_id,
+    project_ids: project.project_ids,
+    integrations_digest: project.integrations_digest,
+    work_id: values.work_id,
+  };
+
+  const ledger = openConfiguredMastraSessionLedger(values.project_root);
+  let recoveryCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
 
   try {
-    initializationAuthority = readRuntimeInitializationAuthority(values.project_root, config);
-  } catch {
-    fail('GAP-VIDA-RUN-CONTEXT-001', 'Runtime initialization authority is unavailable.');
-  }
+    const journal = ledger.resume(values.work_id, recoveryAttempt);
+    const host = ledger.hostState.readHostStateSnapshot(identity);
 
-  const initialization = initializationAuthority.receipt;
-  const initializationBinding = initializationAuthority.binding;
+    if (
+      !journal ||
+      !host.work ||
+      !host.work.lease ||
+      !host.workVersion ||
+      !host.ledgerVersion ||
+      host.work.binding.team_id !== values.team ||
+      host.work.binding.workflow_id !== values.workflow
+    )
+      fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery admitted work or selection differs.');
 
-  if (
-    initializationBinding.repository_id !== config.repository.repository_id ||
-    (!values.task_source_operation && initializationBinding.repository_id !== values.repository)
-  )
-    fail('GAP-VIDA-RUN-CONTEXT-001', 'Runtime initialization repository identity is stale.');
-  const configuredProjectIds = config.projects.map((entry) => entry.project_id).sort(compareStrings);
+    const access = requireSafeRepositoryAccess(values.project_root);
+    const initialLineage = readInitialSourceContinuationLineageView(ledger.hostState, identity, recoveryAttempt);
 
-  if (
-    !isStringArray(initializationBinding.project_ids) ||
-    JSON.stringify([...initializationBinding.project_ids].sort(compareStrings)) !== JSON.stringify(configuredProjectIds)
-  )
-    fail('GAP-VIDA-RUN-CONTEXT-001', 'Runtime initialization project configuration is stale.');
-  assertInitializationIntegrations(initializationAuthority, canonicalJsonDigest(config.integrations));
+    const expiredLeaseRecoveryArguments = {
+      identity,
+      attempt: recoveryAttempt,
+      nativeSessionHandle,
+      generation: leaseGeneration,
+      expectedWork: host.workVersion,
+      expectedLedger: host.ledgerVersion,
+      expectedJournal: { revision: expectedRevision, digest: expectedDigest },
+      expectedMaintenanceGeneration: host.maintenanceGeneration,
+    };
 
-  if (initializationBinding.config_digest !== configDigest)
-    fail('GAP-VIDA-RUN-CONTEXT-001', 'Runtime initialization configuration is stale.');
+    if (journal.state.corrective_execution)
+      Object.assign(expiredLeaseRecoveryArguments, {
+        correctiveEngine: { config, selection: { ...selectionBase, project: pathProject.project_id } },
+      });
 
-  if (initializationBinding.workspace_id !== deriveWorkspaceId(config.repository.repository_id, values.project_root))
-    fail('GAP-VIDA-RUN-CONTEXT-001', 'Runtime initialization workspace identity is stale.');
-  const { assertRuntimePackageExports } = await import('../tooling/maintained-source-inventory.ts');
-  assertRuntimePackageExports(runtimePackageAccess().repository_root);
+    ledger.hostState.recoverExpiredLocalLease(
+      Object.assign(expiredLeaseRecoveryArguments, {
+        verifyCurrent: (
+          work: import('../src/host-state.ts').WorkState,
+          state: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerState,
+          sourceRoot: string | undefined,
+        ) => {
+          const sourceScope = requireRunData(state.source_scope, 'Expired recovery source scope is unavailable.');
+          const corrective = state.corrective_execution;
 
-  if (values.task_source_operation) {
-    const { executeTaskSourceBindingOperation } =
-      await import('../src/orchestration/task-source-binding-operations.ts');
+          const acceptedCurrentSourceWave = isAcceptedCompletedSourceWave(
+            work,
+            state,
+            initialLineage?.completedSourceReportRecovery,
+          );
 
-    const taskSourceBindingOperationArguments = {
+          const currentConfig = loadRuntimeConfig(values.project_root);
+
+          const approval = work.lifecycle.references.find(
+            (reference) =>
+              reference.kind === 'execution_approval' &&
+              reference.disposition === 'current' &&
+              reference.decision === 'approved',
+          );
+
+          if (!approval || approval.artifact_schema !== 'LocalSourceWriteAuthorization/v1')
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery requires the existing attributable source authority.');
+          const existingAuthority = readLocalSourceWriteAuthorization(values.project_root, approval.path);
+          const authority = existingAuthority.authorization;
+
+          const acceptedAuthorityRevision = acceptedSourceAuthorizationRevision(work, state, approval, initialLineage);
+
+          if (
+            existingAuthority.sha256 !== approval.sha256 ||
+            authority.schema !== 'LocalSourceWriteAuthorization/v1' ||
+            authority.action !== 'source.write' ||
+            approval.scope_id !== work.binding.scope_id ||
+            approval.source_revision !== acceptedAuthorityRevision ||
+            authority.user_instruction_ref !== approval.record_id ||
+            approval.principal !== 'local-session:' + canonicalJsonDigest(values.native_session_handle) ||
+            authority.native_session_handle !== nativeSessionHandle ||
+            authority.work_id !== values.work_id ||
+            authority.attempt !== recoveryAttempt ||
+            authority.scope_digest !== acceptedAuthorityRevision ||
+            authority.config_digest !== work.binding.config_digest ||
+            authority.workflow_id !== work.binding.workflow_id ||
+            !sameImplementationPaths(authority.implementation_paths, work.binding.implementation_paths) ||
+            authority.stage_ids.some(
+              (id) => !hasConfiguredDevelopmentStage(currentConfig, work.binding.workflow_id, id),
+            )
+          )
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery existing source authority changed.');
+
+          if (values.rebind_current_bundle !== 'true')
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery requires explicit current bundle rebind.');
+
+          for (const wave of state.completed)
+            for (const item of wave.items) {
+              const stage = currentConfig.workflows[work.binding.workflow_id]?.stages.find(
+                (entry) => entry.id === item.request.stage_id,
+              );
+
+              const assignment = stage?.assignments[item.request.assignment_index];
+              const profile = assignment && currentConfig.agents.profiles[assignment.profile];
+              const recoveredSource = initialLineage?.completedSourceReportRecovery;
+
+              const retainedInitialResult = Boolean(
+                recoveredSource &&
+                item.request.action_id === recoveredSource.action_id &&
+                item.issue_id === recoveredSource.issue_id &&
+                completedSourceJournalObservationMatches(work, item),
+              );
+
+              const retainedRequestScope = recoveredSource?.record.prior_journal.source_scope?.digest;
+
+              if (
+                !assignment ||
+                !profile ||
+                (profile.mutation_scope === 'repository_source' &&
+                  !retainedInitialResult &&
+                  !(corrective && item.host_reservation)) ||
+                item.request.role !== assignment.role ||
+                item.request.config_digest !== work.binding.config_digest ||
+                (item.request.scope_digest !== sourceScope.digest &&
+                  item.request.scope_digest !== retainedRequestScope &&
+                  !(corrective && item.request.scope_digest === work.binding.work_source_revision)) ||
+                !item.observation ||
+                item.observation.status !== 'reported_complete' ||
+                item.observation.output_digest !== canonicalJsonDigest(item.observation.summary)
+              )
+                fail(
+                  'GAP-VIDA-RUN-CONTEXT-001',
+                  'Expired recovery predecessor evidence is not accepted readonly current-source evidence.',
+                );
+
+              if (item.research_normalization) {
+                const plan = item.research_normalization;
+
+                const artifact = work.artifacts.find(
+                  (entry) =>
+                    entry.path === plan.record_path &&
+                    entry.sha256 === plan.record_sha256 &&
+                    entry.stage_id === item.request.stage_id,
+                );
+
+                if (
+                  !artifact ||
+                  digest(access.readBytes(artifact.path, 'expired recovery accepted research')) !== artifact.sha256 ||
+                  plan.observation_digest !== canonicalJsonDigest(item.observation)
+                )
+                  fail(
+                    'GAP-VIDA-RUN-CONTEXT-001',
+                    'Expired recovery requires an already admitted unchanged canonical research artifact.',
+                  );
+              } else if (
+                stage.produces.includes('ResearchResult/v1') ||
+                stage.produces.includes('ResearchSynthesis/v1')
+              ) {
+                fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery cannot import unnormalized research.');
+              }
+            }
+
+          if (
+            work.lifecycle.references.some(
+              (reference) =>
+                reference.kind === 'execution_approval' &&
+                reference.disposition === 'current' &&
+                reference.artifact_schema !== 'LocalSourceWriteAuthorization/v1',
+            )
+          )
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery cannot retain bundle-bound execution approval.');
+
+          for (const item of state.items) {
+            const stage = currentConfig.workflows[work.binding.workflow_id]?.stages.find(
+              (entry) => entry.id === item.request.stage_id,
+            );
+
+            const assignment = stage?.assignments[item.request.assignment_index];
+            const profile = assignment && currentConfig.agents.profiles[assignment.profile];
+
+            if (
+              !assignment ||
+              !profile ||
+              item.request.role !== assignment.role ||
+              item.request.config_digest !== work.binding.config_digest ||
+              (profile.mutation_scope === 'repository_source' && item.issue_id !== null && !acceptedCurrentSourceWave)
+            )
+              fail(
+                'GAP-VIDA-RUN-CONTEXT-001',
+                'Expired lease recovery current request or issued writer binding is unsafe.',
+              );
+          }
+
+          if (
+            runtimeConfigDigest(currentConfig) !== work.binding.config_digest ||
+            work.binding.repository_id !== values.repository ||
+            JSON.stringify(work.binding.project_ids) !== JSON.stringify(values.projects) ||
+            (corrective
+              ? work.binding.work_source_revision !== values.scope_digest
+              : sourceScope.digest !== values.scope_digest &&
+                !(
+                  initialLineage?.completedSourceReportRecovery &&
+                  work.binding.work_source_revision === values.scope_digest
+                ))
+          )
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery configuration, projects or scope differs.');
+          const verifiedSourceRoot = requireRunData(sourceRoot, 'Expired recovery source root is unavailable.');
+          const sourcePaths = sourceScope.entries.map((entry) => entry.path);
+
+          if (corrective) {
+            if (!sameImplementationPaths(sourcePaths, work.lifecycle.scope.allowed_paths))
+              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired corrective recovery source paths differ.');
+
+            for (const contract of [work.contracts.scope, work.contracts.acceptance])
+              if (digest(access.readBytes(contract.path, 'expired corrective recovery contract')) !== contract.sha256)
+                fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired corrective recovery contract bytes changed.');
+          }
+
+          const source = snapshotDeclaredSources(requireSafeRepositoryAccess(verifiedSourceRoot), sourcePaths);
+
+          if (source.digest !== sourceScope.digest)
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery declared source changed.');
+          const intakeRef = work.artifacts.find((entry) => entry.artifact_id === 'local-session-intake');
+
+          if (!intakeRef) fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery intake is unavailable.');
+          const intakeBytes = access.readBytes(intakeRef.path, 'expired lease recovery intake');
+
+          if (digest(intakeBytes) !== intakeRef.sha256)
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery intake changed.');
+          const intakeValue = parseRunJsonUnknown(intakeBytes.toString('utf8'));
+          const intake = boundaryRequireRunRecord(intakeValue, 'Persisted intake is invalid.', fail);
+          const inventory = runtimePackageCodePaths(currentConfig.runtime.bundle);
+
+          if (
+            canonicalJsonDigest(intake.runtime_code_paths) !== canonicalJsonDigest(inventory) &&
+            !initialLineage?.frontierCodeRebind &&
+            !initialLineage?.completedSourceReportRecovery
+          )
+            fail(
+              'GAP-VIDA-RUN-CONTEXT-001',
+              'Expired recovery intake requires qualified canonical runtime inventory repair.',
+            );
+
+          const runtime = snapshotRuntimePackageSources(
+            runtimePackageAccess(),
+            currentConfig.runtime.bundle,
+            inventory,
+          );
+
+          if (initialLineage?.frontierCodeRebind || initialLineage?.completedSourceReportRecovery) {
+            validateInitialSourceContinuationLineage(
+              work,
+              initialLineage.receipt,
+              state,
+              initialLineage.frontierCodeRebind,
+              initialLineage.completedSourceReportRecovery,
+              initialLineage.runtimeCodeContinuations,
+            );
+
+            if (
+              canonicalJsonDigest(
+                initialLineage.runtimeCodeContinuations?.at(-1)?.request.currentRuntimeCodePaths ??
+                  initialLineage.completedSourceReportRecovery?.record.request.currentRuntimeCodePaths ??
+                  initialLineage.frontierCodeRebind?.record.request.runtimeCodePaths,
+              ) !== canonicalJsonDigest(inventory) ||
+              runtime.digest !== work.binding.runtime_code_digest
+            )
+              fail(
+                'GAP-VIDA-RUN-CONTEXT-001',
+                'Expired recovery current code does not match its qualified frontier record.',
+              );
+          }
+
+          const schema = digest(
+            readRuntimePackageResourceBytes(
+              runtimePackageAccess(),
+              'schemas/agent-runtime-config.v1.schema.json',
+              'expired lease recovery schema',
+            ),
+          );
+
+          if (
+            schema !== work.binding.schema_digest ||
+            intake.native_session_handle !== values.native_session_handle ||
+            canonicalJsonDigest(intake.work_item) !== work.binding.work_item_digest
+          )
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery schema, intake or owner changed.');
+
+          return { runtimeCodeDigest: runtime.digest, authorityPointer: approval.record_id };
+        },
+      }),
+    );
+
+    return inspectLocalSession({
       repositoryRoot: values.project_root,
-      mode: values.task_source_operation,
-      requestPath: values.task_source_request,
-    };
-
-    if (values.task_source_report)
-      Object.assign(taskSourceBindingOperationArguments, { reportPath: values.task_source_report });
-
-    return {
-      schema: 'VidaAgentRunResult/v1',
-      status: `task_source_${values.task_source_operation}`,
-      operation: await executeTaskSourceBindingOperation(taskSourceBindingOperationArguments),
-      initialization_status: initialization.workspace_binding_status,
-    };
+      config,
+      projectIds: project.project_ids,
+      integrationsDigest: project.integrations_digest,
+      workId: values.work_id,
+      attempt: Number(values.attempt),
+    });
+  } catch (error) {
+    recoveryCloseOutcome = { ok: false, error };
+    throw error;
+  } finally {
+    finishWorkspaceDatabaseClose(
+      ledger,
+      recoveryCloseOutcome,
+      (owner) => owner.close(),
+      'Run operation and owned ledger close both failed',
+    );
   }
+}
 
-  assertStandardRunOptions(values);
+async function renewRunLease(
+  values: StandardRunOptions,
+  config: import('../src/config/runtime-config.ts').AgentRuntimeConfig,
+) {
+  const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
+  const { assertAdmittedRuntimeCodeCurrent } = await import('../src/orchestration/admitted-session-execution.ts');
 
-  if (values.projects.some((id) => !config.projects.some((project) => project.project_id === id)))
-    fail('GAP-VIDA-RUN-CONTEXT-001', 'The project context is not bound to the requested identity.');
-  let pathProject;
+  const {
+    loadRuntimeConfig,
+    runtimeConfigDigest,
+    runtimePackageCodePaths,
+    runtimePackageAccess,
+    readRuntimePackageResourceBytes,
+    readRuntimePackageResourceText,
+  } = await import('../src/config/runtime-config.ts');
+
+  const { completedSourceJournalObservationMatches } = await import('../src/orchestration/completed-source-journal.ts');
+
+  const { readLocalSourceWriteAuthorization } = await import('../src/orchestration/local-source-authorization.ts');
+  const { loadProjectSetContext } = await import('../src/config/project-context.ts');
+  const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');
+
+  const { snapshotDeclaredSources, snapshotRuntimePackageSources } =
+    await import('../src/orchestration/scoped-source-snapshot.ts');
+
+  const { compareScopedSourceSnapshots } = await import('../src/orchestration/scoped-source-snapshot-comparison.ts');
+
+  const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
+  const { inspectLocalSession } = await import('../src/orchestration/inspect-local-session.ts');
+  const { Ajv2020 } = await import('ajv/dist/2020.js');
+
+  const validateScope = new Ajv2020({ strict: true, allErrors: true }).compile(
+    JSON.parse(
+      readRuntimePackageResourceText(
+        runtimePackageAccess(),
+        'schemas/implementation-scope.v1.schema.json',
+        'renew scope schema',
+      ),
+    ),
+  );
+
+  const project = loadProjectSetContext(values.project_root, config, values.repository, values.projects);
+
+  const identity = {
+    repository_id: project.repository_id,
+    project_ids: project.project_ids,
+    integrations_digest: project.integrations_digest,
+    work_id: values.work_id,
+  };
+
+  const ledger = openConfiguredMastraSessionLedger(values.project_root);
+  let renewalCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
 
   try {
-    pathProject = resolveSelectedProjectForRepositoryPath(config.projects, values.work_path, values.projects);
-  } catch {
-    fail('GAP-VIDA-RUN-CONTEXT-001', 'The work path is not bound to the selected project context.');
+    const renewalAttempt = Number(requireOption(values.attempt, '--attempt')),
+      nativeSessionHandle = requireOption(values.native_session_handle, '--native-session-handle'),
+      leaseGeneration = Number(requireOption(values.lease_generation, '--lease-generation')),
+      expectedRevision = Number(requireOption(values.expected_revision, '--expected-revision')),
+      expectedDigest = requireOption(values.expected_digest, '--expected-digest');
+
+    const journal = ledger.resume(values.work_id, renewalAttempt);
+    const host = ledger.hostState.readHostStateSnapshot(identity);
+
+    if (
+      !journal ||
+      !host.work ||
+      !host.work.lease ||
+      !host.workVersion ||
+      !host.ledgerVersion ||
+      host.work.binding.team_id !== values.team ||
+      host.work.binding.workflow_id !== values.workflow
+    )
+      fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal admitted work or selection differs.');
+    assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, identity);
+    const access = requireSafeRepositoryAccess(values.project_root);
+    ledger.hostState.renewActiveLocalLease({
+      identity,
+      attempt: renewalAttempt,
+      nativeSessionHandle,
+      generation: leaseGeneration,
+      expectedWork: host.workVersion,
+      expectedLedger: host.ledgerVersion,
+      expectedJournal: { revision: expectedRevision, digest: expectedDigest },
+      expectedMaintenanceGeneration: host.maintenanceGeneration,
+      verifyCurrent: (work, state, sourceRoot) => {
+        requireCurrentLeaseOwner(work, nativeSessionHandle);
+        const currentConfig = loadRuntimeConfig(values.project_root);
+        /** @type {import('../src/orchestration/local-source-authorization.ts').LocalSourceWriteAuthorization | undefined} */
+
+        let currentWriterAuthority:
+          | import('../src/orchestration/local-source-authorization.ts').LocalSourceWriteAuthorization
+          | undefined;
+
+        for (const item of state.items) {
+          const settledWriter = item.host_reservation && completedSourceJournalObservationMatches(work, item);
+
+          const stage = currentConfig.workflows[work.binding.workflow_id]?.stages.find(
+            (entry) => entry.id === item.request.stage_id,
+          );
+
+          const assignment = stage?.assignments[item.request.assignment_index];
+          const profile = assignment && currentConfig.agents.profiles[assignment.profile];
+
+          if (
+            !assignment ||
+            !profile ||
+            item.request.role !== assignment.role ||
+            item.request.config_digest !== work.binding.config_digest ||
+            (profile.mutation_scope === 'repository_source' &&
+              item.issue_id !== null &&
+              !settledWriter &&
+              (!item.host_reservation ||
+                item.host_reservation.receipt.identity.work_id !== work.binding.lifecycle_work_id ||
+                item.host_reservation.receipt.attempt.lease.ticket_id !== work.lease.ticket_id ||
+                item.host_reservation.receipt.attempt.lease.generation !== work.lease.generation))
+          )
+            fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal current request or issued writer binding is unsafe.');
+
+          if (profile.mutation_scope === 'repository_source' && item.issue_id !== null && !settledWriter) {
+            const reference = work.lifecycle.references.find(
+              (entry) =>
+                entry.kind === 'execution_approval' &&
+                entry.artifact_schema === 'LocalSourceWriteAuthorization/v1' &&
+                entry.disposition === 'current' &&
+                entry.decision === 'approved',
+            );
+
+            if (!reference) fail('GAP-VIDA-RUN-CONTEXT-001', 'Writer heartbeat source authority was revoked.');
+            const bound = readLocalSourceWriteAuthorization(values.project_root, reference.path);
+            const authority = bound.authorization;
+            currentWriterAuthority = authority;
+
+            if (
+              bound.sha256 !== reference.sha256 ||
+              authority.work_id !== work.binding.lifecycle_work_id ||
+              authority.attempt !== Number(values.attempt) ||
+              authority.native_session_handle !== nativeSessionHandle ||
+              authority.scope_digest !== work.binding.work_source_revision ||
+              authority.config_digest !== work.binding.config_digest ||
+              authority.workflow_id !== work.binding.workflow_id ||
+              !authority.stage_ids.includes(item.request.stage_id) ||
+              !sameImplementationPaths(authority.implementation_paths, work.binding.implementation_paths)
+            )
+              fail('GAP-VIDA-RUN-CONTEXT-001', 'Writer heartbeat source authority changed.');
+          }
+        }
+
+        if (
+          runtimeConfigDigest(currentConfig) !== work.binding.config_digest ||
+          work.binding.repository_id !== values.repository ||
+          JSON.stringify(work.binding.project_ids) !== JSON.stringify(values.projects) ||
+          state.source_scope?.digest !== values.scope_digest
+        )
+          fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal configuration, projects or scope differs.');
+        const sourceScope = requireRunData(state.source_scope, 'Lease renewal source scope is unavailable.');
+        const verifiedSourceRoot = requireRunData(sourceRoot, 'Lease renewal source root is unavailable.');
+
+        const source = snapshotDeclaredSources(
+          requireSafeRepositoryAccess(verifiedSourceRoot),
+          sourceScope.entries.map((entry) => entry.path),
+        );
+
+        const scopeBytes = access.readBytes(work.contracts.scope.path, 'renew bound scope');
+        /** @type {unknown} */
+        const scope: unknown = JSON.parse(scopeBytes.toString('utf8'));
+
+        if (
+          digest(scopeBytes) !== work.contracts.scope.sha256 ||
+          !isValidatedRenewalScope(scope, validateScope) ||
+          scope.work_id !== work.binding.lifecycle_work_id ||
+          scope.scope_id !== work.binding.scope_id ||
+          scope.source_revision !== work.binding.work_source_revision ||
+          scope.attribution.thread_id !== nativeSessionHandle ||
+          !sameImplementationPaths(
+            sourceScope.entries.map((entry) => entry.path),
+            scope.allowed_paths,
+          ) ||
+          !sameImplementationPaths(scope.allowed_paths, work.lifecycle.scope.allowed_paths) ||
+          canonicalJsonDigest(scope.ac_ids) !== canonicalJsonDigest(work.binding.ac_ids) ||
+          !sameImplementationPaths(scope.implementation_paths, work.binding.implementation_paths)
+        )
+          fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal bound scope differs.');
+        const changes = compareScopedSourceSnapshots(sourceScope, source);
+
+        if (
+          changes.some(
+            (change) =>
+              !currentWriterAuthority ||
+              !scope.allowed_paths.includes(change.path) ||
+              !currentWriterAuthority.implementation_paths.includes(change.path),
+          )
+        )
+          fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal source changed outside issued writer authority.');
+        const intakeRef = work.artifacts.find((entry) => entry.artifact_id === 'local-session-intake');
+
+        if (!intakeRef) fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal intake is unavailable.');
+        const intakeBytes = access.readBytes(intakeRef.path, 'lease renewal intake');
+
+        if (digest(intakeBytes) !== intakeRef.sha256) fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal intake changed.');
+        const intakeValue = parseRunJsonUnknown(intakeBytes.toString('utf8'));
+        const intake = boundaryRequireRunRecord(intakeValue, 'Persisted intake is invalid.', fail);
+        const inventory = runtimePackageCodePaths(currentConfig.runtime.bundle);
+
+        if (canonicalJsonDigest(intake.runtime_code_paths) !== canonicalJsonDigest(inventory))
+          fail(
+            'GAP-VIDA-RUN-CONTEXT-001',
+            'Lease renewal intake requires qualified canonical runtime inventory repair.',
+          );
+
+        const runtime = snapshotRuntimePackageSources(runtimePackageAccess(), currentConfig.runtime.bundle, inventory);
+
+        const schema = digest(
+          readRuntimePackageResourceBytes(
+            runtimePackageAccess(),
+            'schemas/agent-runtime-config.v1.schema.json',
+            'lease renewal schema',
+          ),
+        );
+
+        if (
+          runtime.digest !== work.binding.runtime_code_digest ||
+          schema !== work.binding.schema_digest ||
+          intake.native_session_handle !== nativeSessionHandle ||
+          canonicalJsonDigest(intake.work_item) !== work.binding.work_item_digest
+        )
+          fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal bundle, intake or owner changed.');
+      },
+    });
+
+    return inspectLocalSession({
+      repositoryRoot: values.project_root,
+      config,
+      projectIds: project.project_ids,
+      integrationsDigest: project.integrations_digest,
+      workId: values.work_id,
+      attempt: Number(values.attempt),
+    });
+  } catch (error) {
+    renewalCloseOutcome = { ok: false, error };
+    throw error;
+  } finally {
+    finishWorkspaceDatabaseClose(
+      ledger,
+      renewalCloseOutcome,
+      (owner) => owner.close(),
+      'Run operation and owned ledger close both failed',
+    );
   }
+}
 
-  if (!values.projects.includes(pathProject.project_id))
-    fail('GAP-VIDA-RUN-CONTEXT-001', 'The work path is outside the selected project context.');
-  /** @type {WorkItem | undefined} */
+async function readSelectedWorkItem(
+  values: StandardRunOptions,
+  config: import('../src/config/runtime-config.ts').AgentRuntimeConfig,
+  pathProject: import('../src/config/project-context.ts').ProjectPathResolution,
+  requestedIntake: LocalSessionIntake | null,
+): Promise<WorkItem | undefined> {
+  const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
+  const { workflowWorkItemSchema } = await import('../src/orchestration/workflow-session-reservation-contract.ts');
+
   let selectedWorkItem: WorkItem | undefined;
-
-  const requestedIntake = values.intake ? await readLocalSessionIntake(values.intake) : null;
 
   if (requestedIntake) selectedWorkItem = parseWorkflowWorkItem(workflowWorkItemSchema, requestedIntake.work_item);
   else {
@@ -5812,6 +6250,352 @@ export async function run(args: string[] = process.argv.slice(2)) {
     }
   }
 
+  return selectedWorkItem;
+}
+
+async function runTaskSourceOperation(
+  values: TaskSourceRunOptions,
+  initialization: import('../src/runtime-initialization.ts').RuntimeInitializationAuthority['receipt'],
+) {
+  const { executeTaskSourceBindingOperation } = await import('../src/orchestration/task-source-binding-operations.ts');
+
+  const taskSourceBindingOperationArguments = {
+    repositoryRoot: values.project_root,
+    mode: values.task_source_operation,
+    requestPath: values.task_source_request,
+  };
+
+  if (values.task_source_report)
+    Object.assign(taskSourceBindingOperationArguments, { reportPath: values.task_source_report });
+
+  return {
+    schema: 'VidaAgentRunResult/v1',
+    status: `task_source_${values.task_source_operation}`,
+    operation: await executeTaskSourceBindingOperation(taskSourceBindingOperationArguments),
+    initialization_status: initialization.workspace_binding_status,
+  };
+}
+
+async function requireCurrentRunInitialization(
+  values: ParsedRunOptions,
+  config: import('../src/config/runtime-config.ts').AgentRuntimeConfig,
+  configDigest: string,
+) {
+  const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
+  const { deriveWorkspaceId } = await import('../src/workspace-identity.ts');
+  const { runtimePackageAccess } = await import('../src/config/runtime-config.ts');
+
+  const { readRuntimeInitializationAuthority } = await import('../src/runtime-initialization.ts');
+  let initializationAuthority;
+
+  try {
+    initializationAuthority = readRuntimeInitializationAuthority(values.project_root, config);
+  } catch {
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Runtime initialization authority is unavailable.');
+  }
+
+  const initialization = initializationAuthority.receipt;
+  const initializationBinding = initializationAuthority.binding;
+
+  if (
+    initializationBinding.repository_id !== config.repository.repository_id ||
+    (!values.task_source_operation && initializationBinding.repository_id !== values.repository)
+  )
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Runtime initialization repository identity is stale.');
+  const configuredProjectIds = config.projects.map((entry) => entry.project_id).sort(compareStrings);
+
+  if (
+    !isStringArray(initializationBinding.project_ids) ||
+    JSON.stringify([...initializationBinding.project_ids].sort(compareStrings)) !== JSON.stringify(configuredProjectIds)
+  )
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Runtime initialization project configuration is stale.');
+  assertInitializationIntegrations(initializationAuthority, canonicalJsonDigest(config.integrations));
+
+  if (initializationBinding.config_digest !== configDigest)
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Runtime initialization configuration is stale.');
+
+  if (initializationBinding.workspace_id !== deriveWorkspaceId(config.repository.repository_id, values.project_root))
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'Runtime initialization workspace identity is stale.');
+  const { assertRuntimePackageExports } = await import('../tooling/maintained-source-inventory.ts');
+  assertRuntimePackageExports(runtimePackageAccess().repository_root);
+
+  return initialization;
+}
+
+function selectUnpinnedRunCommand(args: readonly string[] & string[]) {
+  if (hasRunSpecialSelector(args, 0)) {
+    return async () => {
+      boundaryAssertInitialSourceContinuationSignal(args, runSpecialSelectors[0]);
+      const { continueInitialSource } = await import('./continue-initial-source.ts');
+
+      return continueInitialSource(args.slice(2));
+    };
+  }
+
+  if (hasRunSpecialSelector(args, 1)) {
+    return async () => {
+      boundaryAssertUnpreparedRecoverySignal(args, runSpecialSelectors[1]);
+
+      return recoverUnpreparedWork(args.slice(2));
+    };
+  }
+
+  return undefined;
+}
+
+function selectPinnedRunCommand(args: readonly string[] & string[]) {
+  if (hasRunSpecialSelector(args, 2)) {
+    return async () => {
+      boundaryAssertCompletedSourceReportRecoverySignal(
+        args,
+        runSpecialSelectors[2],
+        runSpecialModeOptions[2]?.conflicts ?? [],
+      );
+      const { recoverCompletedSourceReport } = await import('./recover-completed-source-report.ts');
+
+      return recoverCompletedSourceReport(args.slice(2));
+    };
+  }
+
+  if (hasRunSpecialSelector(args, 3)) {
+    return async () => {
+      boundaryAssertFailedPrewriterTransitionSignal(args, runSpecialSelectors[3]);
+      const { transitionFailedPrewriter } = await import('./transition-failed-prewriter.ts');
+
+      return transitionFailedPrewriter(args.slice(2));
+    };
+  }
+
+  if (hasRunSpecialSelector(args, 4)) {
+    return async () => {
+      boundaryAssertFailedPrewriterOwnerRecoverySignal(args, runSpecialSelectors[4]);
+      const { recoverFailedPrewriterOwner } = await import('./recover-failed-prewriter-owner.ts');
+
+      return recoverFailedPrewriterOwner(args.slice(2));
+    };
+  }
+
+  if (hasRunSpecialSelector(args, 5)) {
+    return async () => {
+      boundaryAssertRecoveryReviewSignal(args, runSpecialSelectors[5]);
+
+      return recoveryReview(args.slice(2));
+    };
+  }
+
+  if (hasRunSpecialSelector(args, 6)) {
+    return async () => {
+      boundaryAssertHistoricalReleaseSignal(args, runSpecialSelectors[6]);
+
+      return releaseHistoricalOwner(args.slice(2));
+    };
+  }
+
+  if (hasRunSpecialSelector(args, 7)) {
+    return async () => {
+      boundaryAssertHistoricalNormalizationResumeSignal(
+        args,
+        runSpecialSelectors[7],
+        runSpecialModeOptions[7]?.conflicts ?? [],
+      );
+      const { resumeHistoricalNormalization } = await import('./historical-normalization-resume.ts');
+
+      return resumeHistoricalNormalization(args.slice(2));
+    };
+  }
+
+  if (hasRunSpecialSelector(args, 8)) {
+    return async () => {
+      boundaryAssertHistoricalTerminalSynthesisCaptureSignal(
+        args,
+        runSpecialSelectors[8],
+        runSpecialModeOptions[8]?.conflicts ?? [],
+      );
+      const { captureHistoricalTerminalSynthesis } = await import('./historical-terminal-synthesis-capture.ts');
+
+      return captureHistoricalTerminalSynthesis(args.slice(2));
+    };
+  }
+
+  if (hasRunSpecialSelector(args, 9)) {
+    return async () => {
+      boundaryAssertUnissuedOwnerReleaseSignal(args, runSpecialSelectors[9]);
+
+      return releaseHistoricalOwner(args.slice(2), true);
+    };
+  }
+
+  if (hasRunSpecialSelector(args, 10)) {
+    return async () => {
+      boundaryAssertSettledResearchReleaseSignal(args, runSpecialSelectors[10]);
+
+      return releaseHistoricalOwner(args.slice(2), false, true);
+    };
+  }
+
+  if (hasRunSpecialSelector(args, 11)) {
+    return async () => {
+      boundaryAssertReadonlyBookkeepingReleaseSignal(args, runSpecialSelectors[11]);
+
+      return releaseHistoricalOwner(args.slice(2), false, false, true);
+    };
+  }
+
+  if (hasRunSpecialSelector(args, 12)) {
+    return async () => {
+      boundaryAssertInterruptedSourceRetirementSignal(
+        args,
+        runSpecialSelectors[12],
+        runSpecialModeOptions[12]?.conflicts ?? [],
+      );
+
+      return retireInterruptedSourceOwner(args.slice(2));
+    };
+  }
+
+  if (hasRunSpecialSelector(args, 13)) {
+    return async () => {
+      boundaryAssertCompletedReadonlyReleaseSignal(
+        args,
+        runSpecialSelectors[13],
+        runSpecialModeOptions[13]?.conflicts ?? [],
+      );
+
+      return releaseCompletedReadonly(args.slice(2));
+    };
+  }
+
+  if (hasRunSpecialSelector(args, 14)) {
+    return async () => {
+      boundaryAssertRetiredSourceCaptureSignal(
+        args,
+        runSpecialSelectors[14],
+        runSpecialModeOptions[14]?.conflicts ?? [],
+      );
+
+      return captureRetiredSource(args.slice(2));
+    };
+  }
+
+  if (hasRunSpecialSelector(args, 15)) {
+    return async () => {
+      boundaryAssertStoppedSourceCaptureSignal(
+        args,
+        runSpecialSelectors[15],
+        runSpecialModeOptions[15]?.conflicts ?? [],
+      );
+
+      return captureStoppedSource(args.slice(2));
+    };
+  }
+
+  if (hasRunSpecialSelector(args, 16)) {
+    return async () => {
+      boundaryAssertTerminalOwnerReleaseSignal(
+        args,
+        runSpecialSelectors[16],
+        runSpecialModeOptions[16]?.conflicts ?? [],
+      );
+
+      return releaseTerminalOwner(args.slice(2));
+    };
+  }
+
+  if (hasRunSpecialSelector(args, 17)) {
+    return async () => {
+      boundaryAssertPrepareExpiredTerminalAssuranceSignal(
+        args,
+        runSpecialSelectors[17],
+        runSpecialModeOptions[17]?.conflicts ?? [],
+      );
+
+      return prepareExpiredTerminalAssurance(args.slice(2));
+    };
+  }
+
+  return undefined;
+}
+
+export async function run(args: string[] = process.argv.slice(2)) {
+  const { canonicalJsonDigest } = await import('../src/contracts/public-ingress.ts');
+  const { assertAdmittedRuntimeCodeCurrent } = await import('../src/orchestration/admitted-session-execution.ts');
+
+  const unpinnedCommand = selectUnpinnedRunCommand(args);
+
+  if (unpinnedCommand) return unpinnedCommand();
+
+  if (!isBunRuntime) {
+    const { runPinnedBun } = await import('./bun.ts');
+
+    return runPinnedBun([fileURLToPath(import.meta.url), ...args], {
+      root: bundleRoot,
+      cwd: bundleRoot,
+    });
+  }
+
+  const pinnedCommand = selectPinnedRunCommand(args);
+
+  if (pinnedCommand) return pinnedCommand();
+
+  const { checkManifest, readPin } = await import('./bun.ts');
+  let values = parseArgs(args);
+  // The pre-activation cutover directory is expected to exist when exporting
+  // evidence. Normal work entry still requires an active selector there.
+  const selector = values.export_staged_witness ? null : activeSelector(values.project_root);
+  assertNoActiveCutoverMaintenance(selector);
+
+  const { loadRuntimeConfig, runtimeConfigDigest, selectWorkflow } = await import('../src/config/runtime-config.ts');
+
+  const { workflowWorkItemSchema } = await import('../src/orchestration/workflow-session-reservation-contract.ts');
+  const { resolveSelectedProjectForRepositoryPath } = await import('../src/config/project-context.ts');
+  const pin = readPin(bundleRoot);
+  checkManifest(bundleRoot, pin);
+
+  if (Bun.version !== pin) fail('GAP-VIDA-RUN-BUN-001', `Pinned Bun ${pin} is required; running ${Bun.version}.`);
+  const config = loadRuntimeConfig(values.project_root);
+
+  if (!values.scope_digest && !values.task_source_operation) {
+    const { inspectScope } = await import('./scope.ts');
+
+    const snapshot = await inspectScope([
+      '--project-root',
+      values.project_root,
+      '--repository',
+      values.repository,
+      ...values.projects.flatMap((project) => ['--project', project]),
+      ...values.scope_paths.flatMap((relative) => ['--path', relative]),
+    ]);
+
+    values = Object.freeze({ ...values, scope_digest: snapshot.digest });
+  }
+
+  if (selector?.currentMutableOutput && selector.currentMutableOutput.path !== config.research_decision.paths.changelog)
+    fail('GAP-VIDA-RUN-SELECTOR-001', 'Selected mutable-output path differs from validated current configuration.');
+  const configDigest = runtimeConfigDigest(config);
+
+  if (selector && config.runtime.bundle !== 'vida-agent')
+    fail('GAP-VIDA-RUN-SELECTOR-001', 'Selected bundle differs from configured runtime.');
+  const initialization = await requireCurrentRunInitialization(values, config, configDigest);
+
+  if (values.task_source_operation) return runTaskSourceOperation(values, initialization);
+
+  assertStandardRunOptions(values);
+
+  if (values.projects.some((id) => !config.projects.some((project) => project.project_id === id)))
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'The project context is not bound to the requested identity.');
+  let pathProject;
+
+  try {
+    pathProject = resolveSelectedProjectForRepositoryPath(config.projects, values.work_path, values.projects);
+  } catch {
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'The work path is not bound to the selected project context.');
+  }
+
+  if (!values.projects.includes(pathProject.project_id))
+    fail('GAP-VIDA-RUN-CONTEXT-001', 'The work path is outside the selected project context.');
+  const requestedIntake = values.intake ? await readLocalSessionIntake(values.intake) : null;
+  const selectedWorkItem = await readSelectedWorkItem(values, config, pathProject, requestedIntake);
+
   const selectionBase = workflowSelectionBase(
     workflowWorkItemSchema,
     values.team,
@@ -5829,686 +6613,11 @@ export async function run(args: string[] = process.argv.slice(2)) {
   const activeWorkflow = config.workflows[values.workflow];
   requireRunValue(activeWorkflow, 'Configured workflow is unavailable for the selected run.');
 
-  if (values.export_staged_witness) {
-    const payloadManifestSha256 = requireOption(values.payload_manifest_sha256, '--payload-manifest-sha256'),
-      stagedWorkId = requireOption(values.work_id, '--work-id'),
-      stagedAttempt = Number(requireOption(values.attempt, '--attempt'));
+  if (values.export_staged_witness) return exportStagedWitness(values, config, selectionBase, pathProject);
 
-    const { createStagedRuntimeWitness } = await import('../src/orchestration/staged-runtime-witness.ts');
-    const { sessionHandoffDatabasePath } = await import('../src/config/project-paths.ts');
-    const { deriveWorkspaceId } = await import('../src/workspace-identity.ts');
-    const { loadProjectSetContext } = await import('../src/config/project-context.ts');
-    const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
+  if (values.recover_expired_lease) return recoverExpiredRunLease(values, config, selectionBase, pathProject);
 
-    const project = loadProjectSetContext(
-      values.project_root,
-      config,
-      config.repository.repository_id,
-      values.projects,
-    );
-
-    const workspace = inspectCliHostWorkspaceDatabase(
-      values.project_root,
-      sessionHandoffDatabasePath(values.project_root, config),
-      deriveWorkspaceId(project.repository_id, values.project_root),
-    );
-
-    const work = workspace.work.find(
-      (entry) =>
-        entry.identity.work_id === values.work_id &&
-        entry.identity.repository_id === project.repository_id &&
-        entry.identity.integrations_digest === project.integrations_digest &&
-        JSON.stringify(entry.identity.project_ids) === JSON.stringify(project.project_ids),
-    )?.state;
-
-    const lifecycleRisk = work?.lifecycle.risk;
-
-    if (!isLifecycleRisk(lifecycleRisk))
-      fail('GAP-VIDA-RUN-CONTEXT-001', 'Current admitted Work lifecycle risk is unavailable.');
-
-    const witness = await createStagedRuntimeWitness({
-      repositoryRoot: values.project_root,
-      payloadManifestSha256,
-      workId: stagedWorkId,
-      attempt: stagedAttempt,
-      lifecycleRisk,
-      selection: { ...selectionBase, project: pathProject.project_id },
-    });
-
-    const access = requireSafeRepositoryAccess(values.project_root);
-    const directory = `.agent/cutover/${values.export_staged_witness}`;
-    access.ensureDirectory('.agent', 'staged witness owner');
-    access.ensureDirectory('.agent/cutover', 'staged witness directory');
-    access.ensureDirectory(directory, 'staged witness generation');
-    const observations = witness.ledger_state.completed.flatMap((wave) => wave.items.map((item) => item.observation));
-
-    const refs = observations.map((observation, index) => {
-      const relative = `${directory}/observation-${index}.json`;
-      const bytes = Buffer.from(controllerJson(observation));
-      access.writeExclusive(relative, bytes.toString('utf8'), 'staged native observation');
-
-      return { path: relative, sha256: digest(bytes) };
-    });
-
-    const witnessPath = `${directory}/witness.json`;
-    const witnessBytes = Buffer.from(controllerJson(witness));
-    access.writeExclusive(witnessPath, witnessBytes.toString('utf8'), 'staged runtime witness');
-
-    const evidence = {
-      schema: 'VidaStagedRuntimeEvidence/v1',
-      status: 'passed',
-      payload_manifest_sha256: values.payload_manifest_sha256,
-      workflow_id: witness.workflow_id,
-      run_id: witness.run_id,
-      witness: { path: witnessPath, sha256: digest(witnessBytes) },
-      observations: refs,
-    };
-
-    const evidencePath = `${directory}/staged_runtime.json`;
-    access.writeExclusive(evidencePath, controllerJson(evidence), 'staged runtime evidence');
-
-    return {
-      schema: 'VidaAgentRunResult/v1',
-      status: 'staged_witness_exported',
-      path: evidencePath,
-      sha256: digest(Buffer.from(controllerJson(evidence))),
-      workflow_id: witness.workflow_id,
-      run_id: witness.run_id,
-    };
-  }
-
-  if (values.recover_expired_lease) {
-    const recoveryAttempt = Number(requireOption(values.attempt, '--attempt')),
-      nativeSessionHandle = requireOption(values.native_session_handle, '--native-session-handle'),
-      leaseGeneration = Number(requireOption(values.lease_generation, '--lease-generation')),
-      expectedRevision = Number(requireOption(values.expected_revision, '--expected-revision')),
-      expectedDigest = requireOption(values.expected_digest, '--expected-digest');
-
-    const {
-      readInitialSourceContinuationLineageView,
-      acceptedSourceAuthorizationRevision,
-      validateInitialSourceContinuationLineage,
-    } = await import('../src/orchestration/admitted-development-packet.ts');
-
-    const { readLocalSourceWriteAuthorization } = await import('../src/orchestration/local-source-authorization.ts');
-    const { loadProjectSetContext } = await import('../src/config/project-context.ts');
-    const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');
-
-    const { snapshotDeclaredSources, snapshotRuntimePackageSources } =
-      await import('../src/orchestration/scoped-source-snapshot.ts');
-
-    const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
-    const { inspectLocalSession } = await import('../src/orchestration/inspect-local-session.ts');
-
-    const { completedSourceJournalObservationMatches } =
-      await import('../src/orchestration/completed-source-journal.ts');
-
-    const { isAcceptedCompletedSourceWave } = await import('../src/orchestration/completed-source-report-recovery.ts');
-    const project = loadProjectSetContext(values.project_root, config, values.repository, values.projects);
-
-    const identity = {
-      repository_id: project.repository_id,
-      project_ids: project.project_ids,
-      integrations_digest: project.integrations_digest,
-      work_id: values.work_id,
-    };
-
-    const ledger = openConfiguredMastraSessionLedger(values.project_root);
-    let recoveryCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
-
-    try {
-      const journal = ledger.resume(values.work_id, recoveryAttempt);
-      const host = ledger.hostState.readHostStateSnapshot(identity);
-
-      if (
-        !journal ||
-        !host.work ||
-        !host.work.lease ||
-        !host.workVersion ||
-        !host.ledgerVersion ||
-        host.work.binding.team_id !== values.team ||
-        host.work.binding.workflow_id !== values.workflow
-      )
-        fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery admitted work or selection differs.');
-
-      const access = requireSafeRepositoryAccess(values.project_root);
-      const initialLineage = readInitialSourceContinuationLineageView(ledger.hostState, identity, recoveryAttempt);
-
-      const expiredLeaseRecoveryArguments = {
-        identity,
-        attempt: recoveryAttempt,
-        nativeSessionHandle,
-        generation: leaseGeneration,
-        expectedWork: host.workVersion,
-        expectedLedger: host.ledgerVersion,
-        expectedJournal: { revision: expectedRevision, digest: expectedDigest },
-        expectedMaintenanceGeneration: host.maintenanceGeneration,
-      };
-
-      if (journal.state.corrective_execution)
-        Object.assign(expiredLeaseRecoveryArguments, {
-          correctiveEngine: { config, selection: { ...selectionBase, project: pathProject.project_id } },
-        });
-
-      ledger.hostState.recoverExpiredLocalLease(
-        Object.assign(expiredLeaseRecoveryArguments, {
-          verifyCurrent: (
-            work: import('../src/host-state.ts').WorkState,
-            state: import('../src/orchestration/persistent-session-handoff.ts').MastraSessionLedgerState,
-            sourceRoot: string | undefined,
-          ) => {
-            const sourceScope = requireRunData(state.source_scope, 'Expired recovery source scope is unavailable.');
-            const corrective = state.corrective_execution;
-
-            const acceptedCurrentSourceWave = isAcceptedCompletedSourceWave(
-              work,
-              state,
-              initialLineage?.completedSourceReportRecovery,
-            );
-
-            const currentConfig = loadRuntimeConfig(values.project_root);
-
-            const approval = work.lifecycle.references.find(
-              (reference) =>
-                reference.kind === 'execution_approval' &&
-                reference.disposition === 'current' &&
-                reference.decision === 'approved',
-            );
-
-            if (!approval || approval.artifact_schema !== 'LocalSourceWriteAuthorization/v1')
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery requires the existing attributable source authority.');
-            const existingAuthority = readLocalSourceWriteAuthorization(values.project_root, approval.path);
-            const authority = existingAuthority.authorization;
-
-            const acceptedAuthorityRevision = acceptedSourceAuthorizationRevision(
-              work,
-              state,
-              approval,
-              initialLineage,
-            );
-
-            if (
-              existingAuthority.sha256 !== approval.sha256 ||
-              authority.schema !== 'LocalSourceWriteAuthorization/v1' ||
-              authority.action !== 'source.write' ||
-              approval.scope_id !== work.binding.scope_id ||
-              approval.source_revision !== acceptedAuthorityRevision ||
-              authority.user_instruction_ref !== approval.record_id ||
-              approval.principal !== 'local-session:' + canonicalJsonDigest(values.native_session_handle) ||
-              authority.native_session_handle !== nativeSessionHandle ||
-              authority.work_id !== values.work_id ||
-              authority.attempt !== recoveryAttempt ||
-              authority.scope_digest !== acceptedAuthorityRevision ||
-              authority.config_digest !== work.binding.config_digest ||
-              authority.workflow_id !== work.binding.workflow_id ||
-              !sameImplementationPaths(authority.implementation_paths, work.binding.implementation_paths) ||
-              authority.stage_ids.some(
-                (id) => !hasConfiguredDevelopmentStage(currentConfig, work.binding.workflow_id, id),
-              )
-            )
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery existing source authority changed.');
-
-            if (values.rebind_current_bundle !== 'true')
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery requires explicit current bundle rebind.');
-
-            for (const wave of state.completed)
-              for (const item of wave.items) {
-                const stage = currentConfig.workflows[work.binding.workflow_id]?.stages.find(
-                  (entry) => entry.id === item.request.stage_id,
-                );
-
-                const assignment = stage?.assignments[item.request.assignment_index];
-                const profile = assignment && currentConfig.agents.profiles[assignment.profile];
-                const recoveredSource = initialLineage?.completedSourceReportRecovery;
-
-                const retainedInitialResult = Boolean(
-                  recoveredSource &&
-                  item.request.action_id === recoveredSource.action_id &&
-                  item.issue_id === recoveredSource.issue_id &&
-                  completedSourceJournalObservationMatches(work, item),
-                );
-
-                const retainedRequestScope = recoveredSource?.record.prior_journal.source_scope?.digest;
-
-                if (
-                  !assignment ||
-                  !profile ||
-                  (profile.mutation_scope === 'repository_source' &&
-                    !retainedInitialResult &&
-                    !(corrective && item.host_reservation)) ||
-                  item.request.role !== assignment.role ||
-                  item.request.config_digest !== work.binding.config_digest ||
-                  (item.request.scope_digest !== sourceScope.digest &&
-                    item.request.scope_digest !== retainedRequestScope &&
-                    !(corrective && item.request.scope_digest === work.binding.work_source_revision)) ||
-                  !item.observation ||
-                  item.observation.status !== 'reported_complete' ||
-                  item.observation.output_digest !== canonicalJsonDigest(item.observation.summary)
-                )
-                  fail(
-                    'GAP-VIDA-RUN-CONTEXT-001',
-                    'Expired recovery predecessor evidence is not accepted readonly current-source evidence.',
-                  );
-
-                if (item.research_normalization) {
-                  const plan = item.research_normalization;
-
-                  const artifact = work.artifacts.find(
-                    (entry) =>
-                      entry.path === plan.record_path &&
-                      entry.sha256 === plan.record_sha256 &&
-                      entry.stage_id === item.request.stage_id,
-                  );
-
-                  if (
-                    !artifact ||
-                    digest(access.readBytes(artifact.path, 'expired recovery accepted research')) !== artifact.sha256 ||
-                    plan.observation_digest !== canonicalJsonDigest(item.observation)
-                  )
-                    fail(
-                      'GAP-VIDA-RUN-CONTEXT-001',
-                      'Expired recovery requires an already admitted unchanged canonical research artifact.',
-                    );
-                } else if (
-                  stage.produces.includes('ResearchResult/v1') ||
-                  stage.produces.includes('ResearchSynthesis/v1')
-                ) {
-                  fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery cannot import unnormalized research.');
-                }
-              }
-
-            if (
-              work.lifecycle.references.some(
-                (reference) =>
-                  reference.kind === 'execution_approval' &&
-                  reference.disposition === 'current' &&
-                  reference.artifact_schema !== 'LocalSourceWriteAuthorization/v1',
-              )
-            )
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired recovery cannot retain bundle-bound execution approval.');
-
-            for (const item of state.items) {
-              const stage = currentConfig.workflows[work.binding.workflow_id]?.stages.find(
-                (entry) => entry.id === item.request.stage_id,
-              );
-
-              const assignment = stage?.assignments[item.request.assignment_index];
-              const profile = assignment && currentConfig.agents.profiles[assignment.profile];
-
-              if (
-                !assignment ||
-                !profile ||
-                item.request.role !== assignment.role ||
-                item.request.config_digest !== work.binding.config_digest ||
-                (profile.mutation_scope === 'repository_source' && item.issue_id !== null && !acceptedCurrentSourceWave)
-              )
-                fail(
-                  'GAP-VIDA-RUN-CONTEXT-001',
-                  'Expired lease recovery current request or issued writer binding is unsafe.',
-                );
-            }
-
-            if (
-              runtimeConfigDigest(currentConfig) !== work.binding.config_digest ||
-              work.binding.repository_id !== values.repository ||
-              JSON.stringify(work.binding.project_ids) !== JSON.stringify(values.projects) ||
-              (corrective
-                ? work.binding.work_source_revision !== values.scope_digest
-                : sourceScope.digest !== values.scope_digest &&
-                  !(
-                    initialLineage?.completedSourceReportRecovery &&
-                    work.binding.work_source_revision === values.scope_digest
-                  ))
-            )
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery configuration, projects or scope differs.');
-            const verifiedSourceRoot = requireRunData(sourceRoot, 'Expired recovery source root is unavailable.');
-            const sourcePaths = sourceScope.entries.map((entry) => entry.path);
-
-            if (corrective) {
-              if (!sameImplementationPaths(sourcePaths, work.lifecycle.scope.allowed_paths))
-                fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired corrective recovery source paths differ.');
-
-              for (const contract of [work.contracts.scope, work.contracts.acceptance])
-                if (digest(access.readBytes(contract.path, 'expired corrective recovery contract')) !== contract.sha256)
-                  fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired corrective recovery contract bytes changed.');
-            }
-
-            const source = snapshotDeclaredSources(requireSafeRepositoryAccess(verifiedSourceRoot), sourcePaths);
-
-            if (source.digest !== sourceScope.digest)
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery declared source changed.');
-            const intakeRef = work.artifacts.find((entry) => entry.artifact_id === 'local-session-intake');
-
-            if (!intakeRef) fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery intake is unavailable.');
-            const intakeBytes = access.readBytes(intakeRef.path, 'expired lease recovery intake');
-
-            if (digest(intakeBytes) !== intakeRef.sha256)
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery intake changed.');
-            const intakeValue = parseRunJsonUnknown(intakeBytes.toString('utf8'));
-            const intake = boundaryRequireRunRecord(intakeValue, 'Persisted intake is invalid.', fail);
-            const inventory = runtimePackageCodePaths(currentConfig.runtime.bundle);
-
-            if (
-              canonicalJsonDigest(intake.runtime_code_paths) !== canonicalJsonDigest(inventory) &&
-              !initialLineage?.frontierCodeRebind &&
-              !initialLineage?.completedSourceReportRecovery
-            )
-              fail(
-                'GAP-VIDA-RUN-CONTEXT-001',
-                'Expired recovery intake requires qualified canonical runtime inventory repair.',
-              );
-
-            const runtime = snapshotRuntimePackageSources(
-              runtimePackageAccess(),
-              currentConfig.runtime.bundle,
-              inventory,
-            );
-
-            if (initialLineage?.frontierCodeRebind || initialLineage?.completedSourceReportRecovery) {
-              validateInitialSourceContinuationLineage(
-                work,
-                initialLineage.receipt,
-                state,
-                initialLineage.frontierCodeRebind,
-                initialLineage.completedSourceReportRecovery,
-                initialLineage.runtimeCodeContinuations,
-              );
-
-              if (
-                canonicalJsonDigest(
-                  initialLineage.runtimeCodeContinuations?.at(-1)?.request.currentRuntimeCodePaths ??
-                    initialLineage.completedSourceReportRecovery?.record.request.currentRuntimeCodePaths ??
-                    initialLineage.frontierCodeRebind?.record.request.runtimeCodePaths,
-                ) !== canonicalJsonDigest(inventory) ||
-                runtime.digest !== work.binding.runtime_code_digest
-              )
-                fail(
-                  'GAP-VIDA-RUN-CONTEXT-001',
-                  'Expired recovery current code does not match its qualified frontier record.',
-                );
-            }
-
-            const schema = digest(
-              readRuntimePackageResourceBytes(
-                runtimePackageAccess(),
-                'schemas/agent-runtime-config.v1.schema.json',
-                'expired lease recovery schema',
-              ),
-            );
-
-            if (
-              schema !== work.binding.schema_digest ||
-              intake.native_session_handle !== values.native_session_handle ||
-              canonicalJsonDigest(intake.work_item) !== work.binding.work_item_digest
-            )
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Expired lease recovery schema, intake or owner changed.');
-
-            return { runtimeCodeDigest: runtime.digest, authorityPointer: approval.record_id };
-          },
-        }),
-      );
-
-      return inspectLocalSession({
-        repositoryRoot: values.project_root,
-        config,
-        projectIds: project.project_ids,
-        integrationsDigest: project.integrations_digest,
-        workId: values.work_id,
-        attempt: Number(values.attempt),
-      });
-    } catch (error) {
-      recoveryCloseOutcome = { ok: false, error };
-      throw error;
-    } finally {
-      finishWorkspaceDatabaseClose(
-        ledger,
-        recoveryCloseOutcome,
-        (owner) => owner.close(),
-        'Run operation and owned ledger close both failed',
-      );
-    }
-  }
-
-  if (values.renew_lease) {
-    const { completedSourceJournalObservationMatches } =
-      await import('../src/orchestration/completed-source-journal.ts');
-
-    const { readLocalSourceWriteAuthorization } = await import('../src/orchestration/local-source-authorization.ts');
-    const { loadProjectSetContext } = await import('../src/config/project-context.ts');
-    const { openConfiguredMastraSessionLedger } = await import('../src/orchestration/persistent-session-handoff.ts');
-
-    const { snapshotDeclaredSources, snapshotRuntimePackageSources } =
-      await import('../src/orchestration/scoped-source-snapshot.ts');
-
-    const { compareScopedSourceSnapshots } = await import('../src/orchestration/scoped-source-snapshot-comparison.ts');
-
-    const { requireSafeRepositoryAccess } = await import('../src/config/safe-repository-access.ts');
-    const { inspectLocalSession } = await import('../src/orchestration/inspect-local-session.ts');
-    const { Ajv2020 } = await import('ajv/dist/2020.js');
-
-    const validateScope = new Ajv2020({ strict: true, allErrors: true }).compile(
-      JSON.parse(
-        readRuntimePackageResourceText(
-          runtimePackageAccess(),
-          'schemas/implementation-scope.v1.schema.json',
-          'renew scope schema',
-        ),
-      ),
-    );
-
-    const project = loadProjectSetContext(values.project_root, config, values.repository, values.projects);
-
-    const identity = {
-      repository_id: project.repository_id,
-      project_ids: project.project_ids,
-      integrations_digest: project.integrations_digest,
-      work_id: values.work_id,
-    };
-
-    const ledger = openConfiguredMastraSessionLedger(values.project_root);
-    let renewalCloseOutcome: RunLedgerCloseOutcome = { ok: true, value: undefined };
-
-    try {
-      const renewalAttempt = Number(requireOption(values.attempt, '--attempt')),
-        nativeSessionHandle = requireOption(values.native_session_handle, '--native-session-handle'),
-        leaseGeneration = Number(requireOption(values.lease_generation, '--lease-generation')),
-        expectedRevision = Number(requireOption(values.expected_revision, '--expected-revision')),
-        expectedDigest = requireOption(values.expected_digest, '--expected-digest');
-
-      const journal = ledger.resume(values.work_id, renewalAttempt);
-      const host = ledger.hostState.readHostStateSnapshot(identity);
-
-      if (
-        !journal ||
-        !host.work ||
-        !host.work.lease ||
-        !host.workVersion ||
-        !host.ledgerVersion ||
-        host.work.binding.team_id !== values.team ||
-        host.work.binding.workflow_id !== values.workflow
-      )
-        fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal admitted work or selection differs.');
-      assertAdmittedRuntimeCodeCurrent(values.project_root, ledger.hostState, identity);
-      const access = requireSafeRepositoryAccess(values.project_root);
-      ledger.hostState.renewActiveLocalLease({
-        identity,
-        attempt: renewalAttempt,
-        nativeSessionHandle,
-        generation: leaseGeneration,
-        expectedWork: host.workVersion,
-        expectedLedger: host.ledgerVersion,
-        expectedJournal: { revision: expectedRevision, digest: expectedDigest },
-        expectedMaintenanceGeneration: host.maintenanceGeneration,
-        verifyCurrent: (work, state, sourceRoot) => {
-          requireCurrentLeaseOwner(work, nativeSessionHandle);
-          const currentConfig = loadRuntimeConfig(values.project_root);
-          /** @type {import('../src/orchestration/local-source-authorization.ts').LocalSourceWriteAuthorization | undefined} */
-
-          let currentWriterAuthority:
-            | import('../src/orchestration/local-source-authorization.ts').LocalSourceWriteAuthorization
-            | undefined;
-
-          for (const item of state.items) {
-            const settledWriter = item.host_reservation && completedSourceJournalObservationMatches(work, item);
-
-            const stage = currentConfig.workflows[work.binding.workflow_id]?.stages.find(
-              (entry) => entry.id === item.request.stage_id,
-            );
-
-            const assignment = stage?.assignments[item.request.assignment_index];
-            const profile = assignment && currentConfig.agents.profiles[assignment.profile];
-
-            if (
-              !assignment ||
-              !profile ||
-              item.request.role !== assignment.role ||
-              item.request.config_digest !== work.binding.config_digest ||
-              (profile.mutation_scope === 'repository_source' &&
-                item.issue_id !== null &&
-                !settledWriter &&
-                (!item.host_reservation ||
-                  item.host_reservation.receipt.identity.work_id !== work.binding.lifecycle_work_id ||
-                  item.host_reservation.receipt.attempt.lease.ticket_id !== work.lease.ticket_id ||
-                  item.host_reservation.receipt.attempt.lease.generation !== work.lease.generation))
-            )
-              fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal current request or issued writer binding is unsafe.');
-
-            if (profile.mutation_scope === 'repository_source' && item.issue_id !== null && !settledWriter) {
-              const reference = work.lifecycle.references.find(
-                (entry) =>
-                  entry.kind === 'execution_approval' &&
-                  entry.artifact_schema === 'LocalSourceWriteAuthorization/v1' &&
-                  entry.disposition === 'current' &&
-                  entry.decision === 'approved',
-              );
-
-              if (!reference) fail('GAP-VIDA-RUN-CONTEXT-001', 'Writer heartbeat source authority was revoked.');
-              const bound = readLocalSourceWriteAuthorization(values.project_root, reference.path);
-              const authority = bound.authorization;
-              currentWriterAuthority = authority;
-
-              if (
-                bound.sha256 !== reference.sha256 ||
-                authority.work_id !== work.binding.lifecycle_work_id ||
-                authority.attempt !== Number(values.attempt) ||
-                authority.native_session_handle !== nativeSessionHandle ||
-                authority.scope_digest !== work.binding.work_source_revision ||
-                authority.config_digest !== work.binding.config_digest ||
-                authority.workflow_id !== work.binding.workflow_id ||
-                !authority.stage_ids.includes(item.request.stage_id) ||
-                !sameImplementationPaths(authority.implementation_paths, work.binding.implementation_paths)
-              )
-                fail('GAP-VIDA-RUN-CONTEXT-001', 'Writer heartbeat source authority changed.');
-            }
-          }
-
-          if (
-            runtimeConfigDigest(currentConfig) !== work.binding.config_digest ||
-            work.binding.repository_id !== values.repository ||
-            JSON.stringify(work.binding.project_ids) !== JSON.stringify(values.projects) ||
-            state.source_scope?.digest !== values.scope_digest
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal configuration, projects or scope differs.');
-          const sourceScope = requireRunData(state.source_scope, 'Lease renewal source scope is unavailable.');
-          const verifiedSourceRoot = requireRunData(sourceRoot, 'Lease renewal source root is unavailable.');
-
-          const source = snapshotDeclaredSources(
-            requireSafeRepositoryAccess(verifiedSourceRoot),
-            sourceScope.entries.map((entry) => entry.path),
-          );
-
-          const scopeBytes = access.readBytes(work.contracts.scope.path, 'renew bound scope');
-          /** @type {unknown} */
-          const scope: unknown = JSON.parse(scopeBytes.toString('utf8'));
-
-          if (
-            digest(scopeBytes) !== work.contracts.scope.sha256 ||
-            !isValidatedRenewalScope(scope, validateScope) ||
-            scope.work_id !== work.binding.lifecycle_work_id ||
-            scope.scope_id !== work.binding.scope_id ||
-            scope.source_revision !== work.binding.work_source_revision ||
-            scope.attribution.thread_id !== nativeSessionHandle ||
-            !sameImplementationPaths(
-              sourceScope.entries.map((entry) => entry.path),
-              scope.allowed_paths,
-            ) ||
-            !sameImplementationPaths(scope.allowed_paths, work.lifecycle.scope.allowed_paths) ||
-            canonicalJsonDigest(scope.ac_ids) !== canonicalJsonDigest(work.binding.ac_ids) ||
-            !sameImplementationPaths(scope.implementation_paths, work.binding.implementation_paths)
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal bound scope differs.');
-          const changes = compareScopedSourceSnapshots(sourceScope, source);
-
-          if (
-            changes.some(
-              (change) =>
-                !currentWriterAuthority ||
-                !scope.allowed_paths.includes(change.path) ||
-                !currentWriterAuthority.implementation_paths.includes(change.path),
-            )
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal source changed outside issued writer authority.');
-          const intakeRef = work.artifacts.find((entry) => entry.artifact_id === 'local-session-intake');
-
-          if (!intakeRef) fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal intake is unavailable.');
-          const intakeBytes = access.readBytes(intakeRef.path, 'lease renewal intake');
-
-          if (digest(intakeBytes) !== intakeRef.sha256)
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal intake changed.');
-          const intakeValue = parseRunJsonUnknown(intakeBytes.toString('utf8'));
-          const intake = boundaryRequireRunRecord(intakeValue, 'Persisted intake is invalid.', fail);
-          const inventory = runtimePackageCodePaths(currentConfig.runtime.bundle);
-
-          if (canonicalJsonDigest(intake.runtime_code_paths) !== canonicalJsonDigest(inventory))
-            fail(
-              'GAP-VIDA-RUN-CONTEXT-001',
-              'Lease renewal intake requires qualified canonical runtime inventory repair.',
-            );
-
-          const runtime = snapshotRuntimePackageSources(
-            runtimePackageAccess(),
-            currentConfig.runtime.bundle,
-            inventory,
-          );
-
-          const schema = digest(
-            readRuntimePackageResourceBytes(
-              runtimePackageAccess(),
-              'schemas/agent-runtime-config.v1.schema.json',
-              'lease renewal schema',
-            ),
-          );
-
-          if (
-            runtime.digest !== work.binding.runtime_code_digest ||
-            schema !== work.binding.schema_digest ||
-            intake.native_session_handle !== nativeSessionHandle ||
-            canonicalJsonDigest(intake.work_item) !== work.binding.work_item_digest
-          )
-            fail('GAP-VIDA-RUN-CONTEXT-001', 'Lease renewal bundle, intake or owner changed.');
-        },
-      });
-
-      return inspectLocalSession({
-        repositoryRoot: values.project_root,
-        config,
-        projectIds: project.project_ids,
-        integrationsDigest: project.integrations_digest,
-        workId: values.work_id,
-        attempt: Number(values.attempt),
-      });
-    } catch (error) {
-      renewalCloseOutcome = { ok: false, error };
-      throw error;
-    } finally {
-      finishWorkspaceDatabaseClose(
-        ledger,
-        renewalCloseOutcome,
-        (owner) => owner.close(),
-        'Run operation and owned ledger close both failed',
-      );
-    }
-  }
+  if (values.renew_lease) return renewRunLease(values, config);
 
   if (!values.inspect) {
     const { loadProjectSetContext } = await import('../src/config/project-context.ts');
