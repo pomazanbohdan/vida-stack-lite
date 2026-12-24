@@ -1758,9 +1758,9 @@
       "count": 1
     }
   },
-  "tests/initialization.test.ts": {
+  "tests/helpers/initialization-fixture.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 2
+      "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
