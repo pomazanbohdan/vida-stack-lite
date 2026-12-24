@@ -53,6 +53,7 @@ import { validateRuntimeInitializationReceipt } from './runtime-initialization-r
 import { validateProjectInitializationReceipt } from './project-initialization-record.js';
 import { canonicalJson, canonicalJsonDigest, freezeJsonValue, isPlainRecord } from '../contracts/public-ingress.js';
 import { structuredJsonValue, type CanonicalJsonValue } from '../contracts/canonical-json-core.js';
+import { isRepositorySkillPath } from '../contracts/predicate-primitives.js';
 import {
   MAX_RUNTIME_PACKAGE_RESOURCE_BYTES,
   readRuntimePackageSourceResourceBytes,
@@ -1396,7 +1397,7 @@ function assertWorkflowReferences(config: AgentRuntimeConfig): void {
 
       for (const skillRef of skillRefs)
         assertCondition(
-          /^\.codex\/skills\/[A-Za-z0-9._-]+\/SKILL\.md$/.test(skillRef) && !skillRef.includes('..'),
+          isRepositorySkillPath(skillRef),
           'workflow ' + workflowId + ' stage ' + stage.id + ' has an unsafe context skill ref',
         );
     }

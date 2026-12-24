@@ -22,7 +22,13 @@ import {
   runtimePackageAccess,
   type AgentRuntimeConfig,
 } from './runtime-config.js';
-import { isBooleanValue, isNumberValue, isObjectValue, isStringValue } from '../contracts/predicate-primitives.js';
+import {
+  isBooleanValue,
+  isNumberValue,
+  isObjectValue,
+  isRepositorySkillPath,
+  isStringValue,
+} from '../contracts/predicate-primitives.js';
 
 /**
  * Typed boundary for the initialization-receipt intake consumed by
@@ -1288,10 +1294,7 @@ export function expectedOriginalContextEntries(
   }
 
   for (const location of skillRefs) {
-    requireRebind(
-      isStringValue(location) && /^\.codex\/skills\/[A-Za-z0-9._-]+\/SKILL\.md$/.test(location),
-      'original context skill selection is invalid',
-    );
+    requireRebind(isRepositorySkillPath(location), 'original context skill selection is invalid');
     expected.push({ id: location, kind: 'skill', location, title: path.basename(path.dirname(location)) });
   }
 

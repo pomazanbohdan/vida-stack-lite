@@ -10,7 +10,7 @@ import {
 } from '../config/runtime-config.js';
 import { requireSafeRepositoryAccess, type SafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
-import { isStringValue } from '../contracts/predicate-primitives.js';
+import { isRepositorySkillPath, isStringValue } from '../contracts/predicate-primitives.js';
 
 const MAX_REFS = 16;
 const MAX_FILE_BYTES = 64 * 1024;
@@ -61,10 +61,7 @@ function canonicalList(values: readonly string[], label: string): readonly strin
 }
 
 function canonicalSkillPath(value: string): string {
-  requireContext(
-    /^\.codex\/skills\/[A-Za-z0-9._-]+\/SKILL\.md$/.test(value) && !value.includes('..'),
-    'skill reference is not a configured repository skill path',
-  );
+  requireContext(isRepositorySkillPath(value), 'skill reference is not a configured repository skill path');
 
   return value;
 }

@@ -24,6 +24,7 @@ import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { buildConfiguredContext, type ConfiguredContextRequest } from '../src/orchestration/configured-context.ts';
 import * as safeRepositoryAccess from '../src/config/safe-repository-access.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { expectedOriginalContextEntries } from '../src/config/runtime-config-rebind-boundary.ts';
 
 const sourceRoot =
   process.env.AGENT_RUNTIME_TEST_REPOSITORY_ROOT ?? path.resolve(fileURLToPath(new URL('../../../', import.meta.url)));
@@ -327,6 +328,72 @@ describe('configured local context', () => {
     expect(() => buildConfiguredContext(root, config, { ...base, skill_refs: ['.codex/skills/../SKILL.md'] })).toThrow(
       /skill reference/,
     );
+  });
+
+  const unsafeSkillPaths = [
+    ['embedded dots', '.codex/skills/a..b/SKILL.md'],
+    ['parent segment', '.codex/skills/../SKILL.md'],
+    ['wrong directory case', '.codex/Skills/clio/SKILL.md'],
+    ['wrong file case', '.codex/skills/clio/skill.md'],
+    ['wrong separator', '.codex\\skills\\clio\\SKILL.md'],
+  ] as const;
+
+  const rebindProjection = (location: string) => {
+    const candidate = structuredClone(config);
+    const [workflowId, workflow] = Object.entries(candidate.workflows)[0]!;
+    const stage = workflow.stages[0]!;
+    Object.assign(stage, { context_source_ids: [], context_skill_refs: [location] });
+
+    return expectedOriginalContextEntries(candidate, workflowId, stage.id);
+  };
+
+  test.each(unsafeSkillPaths)('rejects a skill path with %s before any read', (_name, location) => {
+    let reads = 0;
+    const originalRequire = safeRepositoryAccess.requireSafeRepositoryAccess;
+
+    const accessSpy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((requestedRoot) => {
+      const access = originalRequire(requestedRoot);
+
+      return {
+        ...access,
+        readBytes(target: string, label: string): Buffer {
+          reads++;
+
+          return access.readBytes(target, label);
+        },
+      };
+    });
+
+    try {
+      expect(() => buildConfiguredContext(root, config, { ...base, skill_refs: [location] })).toThrow(
+        'configured context: skill reference is not a configured repository skill path',
+      );
+      expect(() => rebindProjection(location)).toThrow('original context skill selection is invalid');
+      expect(reads).toBe(0);
+    } finally {
+      accessSpy.mockRestore();
+    }
+  });
+
+  test('keeps the bytes, digest and rebind projection of a valid skill path', () => {
+    const location = '.codex/skills/clio/SKILL.md';
+    const bytes = readFileSync(path.join(root, location));
+    const context = buildConfiguredContext(root, config, { ...base, source_ids: [], skill_refs: [location] });
+    const { digest, ...body } = context;
+    const projection = { id: location, kind: 'skill' as const, location, title: 'clio' };
+
+    expect(context.entries).toEqual([
+      {
+        ...projection,
+        status: 'local_excerpt',
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        bytes: bytes.length,
+        content: bytes.toString('utf8'),
+        truncated: false,
+      },
+    ]);
+    expect(digest).toBe(canonicalJsonDigest(body));
+    expect(rebindProjection(location)).toEqual([projection]);
   });
 
   test.skipIf(process.platform !== 'linux')(

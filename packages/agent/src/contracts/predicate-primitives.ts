@@ -81,3 +81,13 @@ export function hasExactKeys(value: unknown, keys: readonly string[]): value is 
     JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort())
   );
 }
+
+/**
+ * Single owner of the `.codex/skills/<id>/SKILL.md` reference rule: the exact
+ * case and `/` separators, and no `..` anywhere (the id class alone accepts it).
+ * Stored rebind contexts are read under the same rule: a retained skill path
+ * that fails it is denied, never rewritten.
+ */
+export function isRepositorySkillPath(value: string): boolean {
+  return /^\.codex\/skills\/[A-Za-z0-9._-]+\/SKILL\.md$/.test(value) && !value.includes('..');
+}
