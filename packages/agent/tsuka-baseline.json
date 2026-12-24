@@ -8,18 +8,8 @@
     },
     {
       "rule": "overwide-contract",
-      "key": "src/orchestration/mastra-session-bridge.ts#isConfiguredFrontierReceipt(value)",
-      "fingerprint": "ffef47e96bb939a2"
-    },
-    {
-      "rule": "overwide-contract",
       "key": "src/orchestration/mastra-session-ledger.ts#inspectLocalSessionSnapshot(db)",
       "fingerprint": "11a3d07bbac77b7d"
-    },
-    {
-      "rule": "pass-through",
-      "key": "src/config/runtime-config.ts#activeRuntimeConfigurationSource",
-      "fingerprint": "a0aeca24f25e0742"
     },
     {
       "rule": "pass-through",
@@ -30,11 +20,6 @@
       "rule": "pass-through",
       "key": "src/documentation/policy-transition.ts#parseDocumentationPolicyTransition",
       "fingerprint": "c685228f23920184"
-    },
-    {
-      "rule": "pass-through",
-      "key": "src/governance/edictum-boundary.ts#createCompositionRootControlKernel",
-      "fingerprint": "c15c5db9b4232470"
     },
     {
       "rule": "pass-through",
@@ -53,11 +38,6 @@
     },
     {
       "rule": "pass-through",
-      "key": "src/orchestration/expired-issued-source-report-recovery.ts#validateExpiredIssuedSourceReportRecoveryInspection",
-      "fingerprint": "ba8e3712128c6aab"
-    },
-    {
-      "rule": "pass-through",
       "key": "src/orchestration/task-source-binding-operations.ts#createTaskSourceMutationPolicyRequest",
       "fingerprint": "374abbd59b86b6db"
     },
@@ -67,19 +47,9 @@
       "fingerprint": "dd7f984874e64805"
     },
     {
-      "rule": "pass-through",
-      "key": "src/runtime-timing.ts#defaultRuntimeTimingSink",
-      "fingerprint": "fe5bdac5fa692784"
-    },
-    {
       "rule": "type-clone",
       "key": "src/documentation/transition-proof.ts#FileChange",
       "fingerprint": "0ede0eecb7b499a9"
-    },
-    {
-      "rule": "unread-data-field",
-      "key": "src/orchestration/mastra-engine.ts#DeniedToolCallResult.proceed",
-      "fingerprint": "6cf5faf5407405ce"
     },
     {
       "rule": "unsupplied-option",
