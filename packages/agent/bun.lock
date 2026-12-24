@@ -33,7 +33,7 @@
         "knip": "6.55.0",
         "oxlint": "1.98.0",
         "oxlint-tsgolint": "7.0.2009",
-        "tar": "8.1.0",
+        "tar": "8.2.0",
         "typescript": "7.0.2",
       },
     },
@@ -893,7 +893,7 @@
 
     "strnum": ["strnum@2.5.1", "", { "dependencies": { "anynum": "^1.0.1" } }, "sha512-UM4nTLWzQiDBseVxUGxN0wJzIk0UU89Qi7pKXz9qISo+lhviJikTuikBsK/oFRlpvYHvSdz0TVoLyQ+sEpYwxA=="],
 
-    "tar": ["tar@8.1.0", "", {}, "sha512-0QsCa04wk0hddEWM4hSNMtgewhgvFTW+KzMKJzsSIGO2/snEWyaD9s72p9Is8SXHvbd6sxjInzzT39/yxOWTTw=="],
+    "tar": ["tar@8.2.0", "", {}, "sha512-vxGfN5kBxjZVoLlDE+kbbPdhK1rwJNuY4mnltxJwXEaaxm4lxL6NfAmPdZtfPfSFnzfx61PRypIhthZrjI+U8g=="],
 
     "tinyexec": ["tinyexec@1.6.0", "", {}, "sha512-0NVlXz0MHQ2c6UkCEgasj3w0M8hMj3KBF1Gy35yH0yJtOowfcoRj3pei9jZYJz5a4Z4MMLL/S7/5d2Tg0fX4Cw=="],
 
