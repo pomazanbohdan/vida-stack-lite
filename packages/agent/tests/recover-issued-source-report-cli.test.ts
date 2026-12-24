@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { main as publicCliMain } from '../bin/vida-agent.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { recoverFailedPrewriterOwner } from '../bin/recover-failed-prewriter-owner.ts';
+import { recoverIssuedSourceReport } from '../bin/recover-issued-source-report.ts';
 
 test('issued Source recovery CLI refuses switched and malformed envelopes before effects', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-issued-recovery-refusal-'));
@@ -102,5 +104,75 @@ test('issued Source recovery CLI refuses switched and malformed envelopes before
   } finally {
     if (complete) rmSync(root, { recursive: true, force: true });
     else console.error(`Retained failed recovery fixture: ${root}`);
+  }
+});
+
+const identity = {
+  repository_id: 'repo',
+  project_ids: ['agent'],
+  integrations_digest: 'a'.repeat(64),
+  work_id: 'work',
+};
+
+const version = { revision: 1, digest: 'b'.repeat(64) };
+
+const applyVersions = {
+  expectedWork: version,
+  expectedLedger: version,
+  expectedJournal: version,
+  expectedMaintenanceGeneration: 0,
+};
+
+const commands = [
+  {
+    recover: recoverIssuedSourceReport,
+    base: {
+      schema: 'IssuedSourceReportRecoveryRequest/v1',
+      identity,
+      attempt: 1,
+      actionId: 'action',
+      issueId: 'issue',
+      hostAttemptId: 'host',
+      nativeSessionHandle: 'session',
+      leaseGeneration: 1,
+      reportPath: 'report.json',
+      decisionPointer: 'decision',
+    },
+  },
+  {
+    recover: recoverFailedPrewriterOwner,
+    base: { schema: 'FailedPrewriterOwnerRecoveryRequest/v1', identity, attempt: 1, nativeSessionHandle: 'session' },
+  },
+];
+
+const refused = [
+  { extra: 1 },
+  { identity: { ...identity, extra: 1 } },
+  { identity: { repository_id: 'repo', project_ids: ['agent'], work_id: 'work' } },
+  { identity: { ...identity, project_ids: [1] } },
+  { expectedWork: { ...version, revision: 1.5 } },
+  { expectedLedger: { ...version, revision: Number.MAX_SAFE_INTEGER + 1 } },
+  { expectedJournal: { ...version, digest: 'B'.repeat(64) } },
+  { expectedWork: { ...version, extra: 1 } },
+  { expectedMaintenanceGeneration: -1 },
+];
+
+test('both recovery commands refuse the same malformed identity and version fields before effects', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'vida-recovery-field-matrix-'));
+  const args = ['--mode', 'apply', '--project-root', root, '--request', 'request.json'];
+
+  try {
+    for (const { recover, base } of commands) {
+      for (const change of refused) {
+        writeFileSync(path.join(root, 'request.json'), JSON.stringify({ ...base, ...applyVersions, ...change }));
+
+        expect(() => recover(args)).toThrow(
+          /request shape or owner invalid|expected Host and Journal versions invalid/,
+        );
+        expect(readdirSync(root)).toEqual(['request.json']);
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

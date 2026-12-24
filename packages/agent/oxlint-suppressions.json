@@ -226,18 +226,12 @@
   },
   "bin/recover-failed-prewriter-owner.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 5
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 6
+      "count": 4
     }
   },
   "bin/recover-issued-source-report.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 4
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 6
+      "count": 3
     }
   },
   "bin/release-preparation.ts": {

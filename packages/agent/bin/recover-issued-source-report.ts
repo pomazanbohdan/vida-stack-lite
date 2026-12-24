@@ -5,8 +5,14 @@ import {
   assertCliWorkspaceDatabaseFile,
 } from './workspace-database-cli.ts';
 import path from 'node:path';
+import {
+  hasExpectedRecoveryEnvelopeKeys,
+  hasRecoveryApplyVersions,
+  isRecoveryWorkIdentity,
+} from './recovery-request-fields.ts';
 import { cliErrorResult } from './cli-metadata.ts';
-import { canonicalJsonDigest, isPlainRecord } from '../src/contracts/public-ingress.ts';
+import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import type { CanonicalJsonObject } from '../src/contracts/canonical-json-core.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { loadRuntimeConfig, runtimeConfigDigest } from '../src/config/runtime-config.ts';
 import { loadProjectSetContext } from '../src/config/project-context.ts';
@@ -58,46 +64,16 @@ function same(left: unknown, right: unknown): boolean {
   return canonicalJsonDigest(left) === canonicalJsonDigest(right);
 }
 
-function keys(value: Record<string, unknown>): string {
-  return Object.keys(value).sort().join(',');
-}
-
 function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-function isWorkIdentity(value: unknown): value is WorkIdentity {
-  return (
-    isPlainRecord(value) &&
-    keys(value) === 'integrations_digest,project_ids,repository_id,work_id' &&
-    isStringValue(value.repository_id) &&
-    Array.isArray(value.project_ids) &&
-    value.project_ids.every((item: unknown) => isStringValue(item)) &&
-    isStringValue(value.integrations_digest) &&
-    isStringValue(value.work_id)
-  );
-}
-
-function isStateVersion(value: unknown): value is { readonly revision: number; readonly digest: string } {
-  return (
-    isPlainRecord(value) &&
-    keys(value) === 'digest,revision' &&
-    Number.isSafeInteger(value.revision) &&
-    isStringValue(value.digest) &&
-    /^[a-f0-9]{64}$/.test(value.digest)
-  );
-}
-
-function hasExpectedRecoveryEnvelopeKeys(value: unknown, expectedKeys: string): value is Record<string, unknown> {
-  return isPlainRecord(value) && keys(value) === expectedKeys;
-}
-
-function hasRecoveryBaseFields(value: Record<string, unknown>): value is Record<string, unknown> & RecoveryBase {
+function hasRecoveryBaseFields(value: CanonicalJsonObject): value is CanonicalJsonObject & RecoveryBase {
   return (
     value.schema === 'IssuedSourceReportRecoveryRequest/v1' &&
     Number.isSafeInteger(value.attempt) &&
     Number(value.attempt) > 0 &&
-    isWorkIdentity(value.identity) &&
+    isRecoveryWorkIdentity(value.identity) &&
     isStringValue(value.actionId) &&
     value.actionId.length > 0 &&
     value.actionId.length <= 256 &&
@@ -122,21 +98,6 @@ function hasRecoveryBaseFields(value: Record<string, unknown>): value is Record<
     isStringValue(value.decisionPointer) &&
     value.decisionPointer.length > 0 &&
     value.decisionPointer.length <= 2048
-  );
-}
-
-type ApplyVersions = Pick<
-  ApplyRecoveryRequest,
-  'expectedWork' | 'expectedLedger' | 'expectedJournal' | 'expectedMaintenanceGeneration'
->;
-
-function hasRecoveryApplyVersions(value: Record<string, unknown>): value is Record<string, unknown> & ApplyVersions {
-  return (
-    isStateVersion(value.expectedWork) &&
-    isStateVersion(value.expectedLedger) &&
-    isStateVersion(value.expectedJournal) &&
-    Number.isSafeInteger(value.expectedMaintenanceGeneration) &&
-    Number(value.expectedMaintenanceGeneration) >= 0
   );
 }
 
