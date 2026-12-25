@@ -168,7 +168,7 @@ function manifestPayloadId(value: Record<string, unknown>): string {
   return payloadId;
 }
 
-function inspectNativeIdentity(file: string): Record<string, unknown> {
+function runStandaloneProbe(file: string, mode: 'identity' | 'cli'): string {
   const env: NodeJS.ProcessEnv = {
     HOME: tmpdir(),
     TMPDIR: tmpdir(),
@@ -185,7 +185,16 @@ function inspectNativeIdentity(file: string): Record<string, unknown> {
     }
   }
 
-  const result = spawnSync(file, ['--vida-internal-native-identity-v1'], {
+  const cli = mode === 'cli';
+  const label = cli ? 'Standalone Bun CLI' : 'Standalone identity';
+
+  const args = cli
+    ? ['--no-env-file', '--no-install', '-e', 'process.stdout.write(Bun.version)']
+    : ['--vida-internal-native-identity-v1'];
+
+  if (cli) env.BUN_BE_BUN = '1';
+
+  const result = spawnSync(file, args, {
     cwd: tmpdir(),
     env,
     encoding: 'utf8',
@@ -196,10 +205,15 @@ function inspectNativeIdentity(file: string): Record<string, unknown> {
 
   assert.ifError(result.error);
   assert.equal(result.signal, null);
-  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.status, 0, `${label} failed: ${result.stderr}`);
   assert.equal(result.stderr, '');
-  assert.ok(result.stdout !== null, 'Standalone identity response is missing');
-  const identity = readJsonRecord(Buffer.from(result.stdout), 'standalone identity response');
+  assert.ok(result.stdout !== null, `${label} response is missing`);
+
+  return result.stdout;
+}
+
+function inspectNativeIdentity(file: string): Record<string, unknown> {
+  const identity = readJsonRecord(Buffer.from(runStandaloneProbe(file, 'identity')), 'standalone identity response');
   assertExactFields(
     identity,
     ['schema', 'version', 'pin', 'target', 'payloadId', 'resourceIndexDigest'],
@@ -290,11 +304,9 @@ export function standaloneEntrySource(input: {
   return `import payload from './payload.tar.gz' with {type:'file'}; import {runStandalone} from ${JSON.stringify(entry)}; await runStandalone({payload,index:${JSON.stringify(index)},payloadId:${JSON.stringify(payloadId)},resourceIndexDigest:${JSON.stringify(resourceIndexDigest)},version:${JSON.stringify(version)},pin:${JSON.stringify(pin)},bin:${JSON.stringify(bin)}});`;
 }
 
-/** Bun 1.5 AOT compile settings for the standalone executable; every autoload stays off for a hermetic binary. */
+/** Bun 1.5 AOT omits the interpreter needed by BUN_BE_BUN child commands. */
 export function standaloneCompileOptions(outfile: string) {
   return {
-    aot: true,
-    aotAllowCodeFromDisk: true,
     outfile,
     autoloadDotenv: false,
     autoloadBunfig: false,
@@ -338,7 +350,8 @@ function verifyStandaloneSnapshot(input: StandaloneVerificationInput, expectedMa
   const bytes = readResource(folder, manifest.asset.file);
   assert.equal(bytes.length, manifest.asset.bytes);
   assert.equal(resourceDigest(bytes), manifest.asset.sha256);
-  assert.deepEqual(inspectNativeIdentity(path.join(folder, manifest.asset.file)), {
+  const executable = path.join(folder, manifest.asset.file);
+  assert.deepEqual(inspectNativeIdentity(executable), {
     schema: 'VidaStandaloneIdentity/v1',
     version: manifest.version,
     pin: manifest.pin,
@@ -346,6 +359,7 @@ function verifyStandaloneSnapshot(input: StandaloneVerificationInput, expectedMa
     payloadId: manifest.payloadId,
     resourceIndexDigest: manifest.payloadId,
   });
+  assert.equal(runStandaloneProbe(executable, 'cli'), manifest.pin, 'Standalone Bun CLI pin differs');
   assert.ok(
     readResource(folder, manifest.asset.file).equals(bytes),
     'Standalone asset changed during identity inspection',
