@@ -113,7 +113,7 @@ import {
   rfc3339TimestampMilliseconds,
 } from './contracts/public-ingress.js';
 import { isStringValue } from './contracts/predicate-primitives.js';
-import { structuredJsonValue } from './contracts/canonical-json-core.js';
+import { structuredJsonValue, type CanonicalJsonValue } from './contracts/canonical-json-core.js';
 
 export {
   COMPLETENESS_STATUSES,
@@ -293,7 +293,7 @@ function directoryEntries(root: string, relative: string, label: string): readon
   return entries;
 }
 
-function validateDecisionEvidence(input: unknown): DecisionEvidenceRef[] {
+function validateDecisionEvidence(input: CanonicalJsonValue | undefined): DecisionEvidenceRef[] {
   if (!Array.isArray(input) || input.length < 1 || input.length > 128) fail('decision evidence_refs invalid');
   const seen = new Set<string>();
   const evidenceRefs: DecisionEvidenceRef[] = [];
@@ -462,7 +462,7 @@ function validateDecision(
   assertDigest(value, 'DecisionRecord');
 }
 
-function validateAuthority(value: unknown): DecisionAuthority {
+function validateAuthority(value: CanonicalJsonValue | undefined): DecisionAuthority {
   const authority = asRecord(value, 'decision authority');
   exactKeys(authority, AUTHORITY_KEYS, 'decision authority');
 
@@ -892,7 +892,7 @@ function resolveCanonicalEvidence(
   });
 }
 
-function validateRevisit(value: unknown): void {
+function validateRevisit(value: CanonicalJsonValue | undefined): void {
   if (value === null || value === undefined) return;
   const revisit = asRecord(value, 'decision revisit');
   exactKeys(revisit, REVISIT_KEYS, 'decision revisit');
@@ -961,10 +961,8 @@ function validateActivationUseRegistry(value: ActivationUse, registry: Instructi
     fail('activation use does not match deterministic registry resolution', 'GAP-INSTRUCTION-USE-REGISTRY-001');
 }
 
-function slug(value: unknown, defaultValue: string): string {
-  const normalized = scalarText(value) ?? '';
-
-  const candidate = normalized
+function slug(value: string, defaultValue: string): string {
+  const candidate = value
     .normalize('NFKD')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -974,7 +972,7 @@ function slug(value: unknown, defaultValue: string): string {
   return RESULT_ID.test(candidate) ? candidate : defaultValue;
 }
 
-function topicSlug(value: unknown, prefix: string): string {
+function topicSlug(value: CanonicalJsonValue | undefined, prefix: string): string {
   const source = scalarText(value) ?? '';
 
   return slug(source, prefix + '-' + digest(source).slice(0, 16));
@@ -1304,6 +1302,7 @@ function validateResearchIdentity(
   }
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; asRecord proves canonical JSON before any field is read.
 export function validateDecisionRecord(value: unknown, options: ResearchDecisionRecordOptions = {}): DecisionRecord {
   const record = asRecord(value, 'DecisionRecord');
 

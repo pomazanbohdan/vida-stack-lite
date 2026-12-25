@@ -695,9 +695,6 @@
     "src/orchestration/workflow-session-reservation-contract.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
-    "src/research-decision.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 8
-    },
     "src/research-journal-contract.ts|anti-slop(no-object-parameters)|d2e2adf7177b": {
       "count": 1
     },
