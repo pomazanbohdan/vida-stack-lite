@@ -1566,6 +1566,10 @@ function trustedPrincipal(principal: string, admitControlCharacters = false): bo
   );
 }
 
+function hasVerificationFunction(verifier: { readonly verify: (...args: never[]) => void }): boolean {
+  return isFunctionValue(verifier.verify);
+}
+
 /** An absent verifier is admitted; a present one is exactly `{ principal, verify }`. */
 function trustedVerifier(
   verifier: { readonly principal: string; readonly verify: (...args: never[]) => void } | undefined,
@@ -1578,7 +1582,7 @@ function trustedVerifier(
         isObjectValue(verifier) &&
         Object.keys(verifier).length === 2 &&
         trustedPrincipal(verifier.principal, admitControlCharacters) &&
-        isFunctionValue(verifier.verify)),
+        hasVerificationFunction(verifier)),
     message,
   );
 }
@@ -6685,9 +6689,7 @@ export class HostStateStore {
         (verifyTaskSourceMutation !== null &&
           isObjectValue(verifyTaskSourceMutation) &&
           Object.keys(verifyTaskSourceMutation).length === 1 &&
-          // KEEP typeof: verify is a declared method here (unlike the sibling verifier function-property types);
-          // isFunctionValue's narrowing would expose the bare method reference and trip typescript(unbound-method).
-          typeof verifyTaskSourceMutation.verify === 'function'),
+          hasVerificationFunction(verifyTaskSourceMutation)),
       'trusted task source policy verifier invalid',
     );
     this.#verifyTaskSourceMutation = verifyTaskSourceMutation?.verify.bind(verifyTaskSourceMutation);

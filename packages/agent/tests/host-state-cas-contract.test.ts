@@ -143,7 +143,11 @@ test.each<[number, string]>([
   [9, 'trusted delivered-work continuation verifier invalid'],
   [11, 'trusted historical corrective successor verifier invalid'],
 ])('constructor argument %i keeps its verifier refusal', (position, message) => {
-  for (const invalid of [null, {}, { principal: ' padded ', verify }, { principal, verify: true }]) {
+  const invalidVerifiers: unknown[] = [null, {}, { principal: ' padded ', verify }, { principal, verify: true }];
+
+  if (position === 8) invalidVerifiers.push({ verify: true });
+
+  for (const invalid of invalidVerifiers) {
     const database = new Database(':memory:');
     const args: unknown[] = [database, 'a'.repeat(64)];
     args[position] = invalid;
