@@ -2036,7 +2036,7 @@ export function retiredSourceEffects(root: string, items: RetiredSourceItem[], s
 function readRetiredSourceNativeEvidenceBytes(root: string, reference: string): Buffer {
   const file = path.resolve(root, reference),
     relative = path.relative(root, file),
-    before = lstatSync(file);
+    before = lstatSync(file, { bigint: true });
 
   if (
     relative.startsWith('..') ||
@@ -2044,20 +2044,20 @@ function readRetiredSourceNativeEvidenceBytes(root: string, reference: string): 
     realpathSync(file) !== file ||
     !before.isFile() ||
     before.isSymbolicLink() ||
-    before.nlink !== 1
+    before.nlink !== 1n
   )
     throw Error('Retired-source native evidence path differs');
 
-  if (before.size > 5 * 1024 * 1024) throw Error('Retired-source native evidence changed or exceeds its bound');
+  if (before.size > 5n * 1024n * 1024n) throw Error('Retired-source native evidence changed or exceeds its bound');
 
   const bytes = readFileSync(file),
-    after = lstatSync(file);
+    after = lstatSync(file, { bigint: true });
 
   if (
     bytes.length > 5 * 1024 * 1024 ||
     !after.isFile() ||
     after.isSymbolicLink() ||
-    after.nlink !== 1 ||
+    after.nlink !== 1n ||
     before.dev !== after.dev ||
     before.ino !== after.ino ||
     before.size !== after.size

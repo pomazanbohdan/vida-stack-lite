@@ -111,8 +111,8 @@ function parse(args: readonly string[]) {
 const maxPlanBytes = 64 * 1024 * 1024;
 
 function safeIdentity(file: string, label: string) {
-  const info = lstatSync(file);
-  required(info.isFile() && !info.isSymbolicLink() && info.nlink === 1, `${label} must be a single-link regular file`);
+  const info = lstatSync(file, { bigint: true });
+  required(info.isFile() && !info.isSymbolicLink() && info.nlink === 1n, `${label} must be a single-link regular file`);
 
   return { dev: info.dev, ino: info.ino };
 }
@@ -120,21 +120,21 @@ function safeIdentity(file: string, label: string) {
 function readPlan(access: SafeRepositoryAccess, root: string, repairId: string): CanonicalJsonValue {
   const relative = `.agent/work/${repairId}/repair-plan.v1.json`;
   const file = path.join(root, relative);
-  const before = lstatSync(file);
+  const before = lstatSync(file, { bigint: true });
   required(
-    before.isFile() && !before.isSymbolicLink() && before.nlink === 1 && before.size <= maxPlanBytes,
+    before.isFile() && !before.isSymbolicLink() && before.nlink === 1n && before.size <= BigInt(maxPlanBytes),
     'repair plan path or size is unsafe',
   );
   const bytes = access.readBytes(relative, 'delivered-work continuation repair plan');
-  const after = lstatSync(file);
+  const after = lstatSync(file, { bigint: true });
   required(
     after.isFile() &&
       !after.isSymbolicLink() &&
-      after.nlink === 1 &&
+      after.nlink === 1n &&
       before.dev === after.dev &&
       before.ino === after.ino &&
       before.size === after.size &&
-      before.mtimeMs === after.mtimeMs &&
+      before.mtimeNs === after.mtimeNs &&
       bytes.length <= maxPlanBytes,
     'repair plan identity changed or bounded read exceeded',
   );

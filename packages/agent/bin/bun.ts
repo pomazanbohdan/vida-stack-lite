@@ -241,7 +241,7 @@ export function syncPin(root: string = bundleRoot): boolean {
     ancestor = parent;
   }
 
-  const identity = lstatSync(file);
+  const identity = lstatSync(file, { bigint: true });
 
   if (!identity.isFile() || identity.isSymbolicLink()) throw new Error('Bun manifest must be a regular file.');
   const before = readFileSync(file, 'utf8');
@@ -259,14 +259,14 @@ export function syncPin(root: string = bundleRoot): boolean {
   let primaryFailure: { error: unknown } | undefined;
 
   try {
-    descriptor = openSync(temporary, 'wx', identity.mode & 0o777);
+    descriptor = openSync(temporary, 'wx', Number(identity.mode & 0o777n));
     ownsTemporary = true;
     stageIdentity = fstatSync(descriptor, { bigint: true });
     writeFileSync(descriptor, before.includes('\r\n') ? after.replaceAll('\n', '\r\n') : after);
     fsyncSync(descriptor);
     closeSync(descriptor);
     descriptor = undefined;
-    const current = lstatSync(file);
+    const current = lstatSync(file, { bigint: true });
 
     if (
       !current.isFile() ||

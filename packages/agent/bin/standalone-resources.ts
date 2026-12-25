@@ -141,34 +141,34 @@ export function readResource(root: string, relative: string) {
 
 function readResourceAt(file: string, relative: string, expectedBytes?: number) {
   resourceDirectory(path.dirname(file));
-  const before = lstatSync(file);
+  const before = lstatSync(file, { bigint: true });
   assert.ok(
-    before.isFile() && !before.isSymbolicLink() && before.nlink === 1,
+    before.isFile() && !before.isSymbolicLink() && before.nlink === 1n,
     `Resource file must be regular and unlinked: ${relative}`,
   );
 
-  if (expectedBytes !== undefined) assert.equal(before.size, expectedBytes, 'Resource payload differs');
+  if (expectedBytes !== undefined) assert.equal(before.size, BigInt(expectedBytes), 'Resource payload differs');
   const descriptor = openSync(file, 'r');
   let outcome: { readonly ok: true; readonly value: Buffer } | { readonly ok: false; readonly error: unknown };
   let closeFailure: { readonly error: unknown } | undefined;
 
   try {
-    const opened = fstatSync(descriptor);
+    const opened = fstatSync(descriptor, { bigint: true });
     assert.ok(
-      opened.dev === before.dev && opened.ino === before.ino && opened.nlink === 1,
+      opened.dev === before.dev && opened.ino === before.ino && opened.nlink === 1n,
       'Resource identity changed',
     );
 
-    if (expectedBytes !== undefined) assert.equal(opened.size, expectedBytes, 'Resource payload differs');
+    if (expectedBytes !== undefined) assert.equal(opened.size, BigInt(expectedBytes), 'Resource payload differs');
 
     const bytes = expectedBytes === undefined ? readFileSync(descriptor) : readIndexedBytes(descriptor, expectedBytes),
-      after = lstatSync(file);
+      after = lstatSync(file, { bigint: true });
 
     assert.ok(
       after.dev === opened.dev &&
         after.ino === opened.ino &&
         after.size === opened.size &&
-        after.nlink === 1 &&
+        after.nlink === 1n &&
         !after.isSymbolicLink(),
       'Resource changed during read',
     );
@@ -407,7 +407,7 @@ export async function materializeResources({
     }
   }
 
-  const lockInfo = fstatSync(descriptor),
+  const lockInfo = fstatSync(descriptor, { bigint: true }),
     marker = randomUUID();
 
   writeFileSync(descriptor, marker);
@@ -503,14 +503,14 @@ export async function materializeResources({
         () => {
           if (retainLock) return;
           checkCache();
-          const current = lstatSync(lock);
+          const current = lstatSync(lock, { bigint: true });
 
           if (
             current.dev === lockInfo.dev &&
             current.ino === lockInfo.ino &&
             current.isFile() &&
             !current.isSymbolicLink() &&
-            current.nlink === 1 &&
+            current.nlink === 1n &&
             readFileSync(lock, 'utf8') === marker
           )
             unlinkSync(lock);

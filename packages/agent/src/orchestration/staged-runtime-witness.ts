@@ -73,9 +73,9 @@ export async function createStagedRuntimeWitness(input: {
   const configBytes = access.readBytes('agent-runtime.config.v1.yaml', 'staged witness config');
 
   const physical = path.join(repositoryRoot, databasePath),
-    before = lstatSync(physical);
+    before = lstatSync(physical, { bigint: true });
 
-  requireWitness(before.isFile() && !before.isSymbolicLink() && before.nlink === 1, 'journal database path is unsafe');
+  requireWitness(before.isFile() && !before.isSymbolicLink() && before.nlink === 1n, 'journal database path is unsafe');
   requireWitness(
     Buffer.from(configBytes.toString('utf8'), 'utf8').equals(configBytes),
     'staged configuration is not UTF-8',
@@ -256,11 +256,11 @@ export async function createStagedRuntimeWitness(input: {
       access.readBytes('agent-runtime.config.v1.yaml', 'staged witness final config').equals(configBytes),
       'configuration changed during inspection',
     );
-    const after = lstatSync(physical);
+    const after = lstatSync(physical, { bigint: true });
     requireWitness(
       after.isFile() &&
         !after.isSymbolicLink() &&
-        after.nlink === 1 &&
+        after.nlink === 1n &&
         after.ino === before.ino &&
         after.dev === before.dev,
       'journal database was substituted',

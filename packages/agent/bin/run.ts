@@ -10,6 +10,7 @@ import {
   readSync,
   readdirSync,
   realpathSync,
+  type BigIntStats,
 } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { standaloneRuntime } from './bun.ts';
@@ -2312,15 +2313,15 @@ function runOptionKey(value: string | undefined): string {
   return value ?? '';
 }
 
-/** @param {string} file @param {ReturnType<typeof lstatSync>} before @returns {void} */
-function assertUnpreparedRecoveryHostStable(file: string, before: ReturnType<typeof lstatSync>): void {
+/** @param {string} file @param {BigIntStats | undefined} before @returns {void} */
+function assertUnpreparedRecoveryHostStable(file: string, before: BigIntStats | undefined): void {
   if (!before) throw Error('Unprepared recovery Host missing');
-  const after = lstatSync(file);
+  const after = lstatSync(file, { bigint: true });
 
   if (
     !after.isFile() ||
     after.isSymbolicLink() ||
-    after.nlink !== 1 ||
+    after.nlink !== 1n ||
     before.dev !== after.dev ||
     before.ino !== after.ino
   )
@@ -2988,20 +2989,20 @@ function readBoundedReport(file: string): CanonicalJsonValue {
   let fd;
 
   try {
-    const stat = lstatSync(file);
+    const stat = lstatSync(file, { bigint: true });
 
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size < 1 || stat.size > 32768)
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n || stat.size < 1n || stat.size > 32768n)
       fail('GAP-VIDA-RUN-REPORT-001', 'Report file is unsafe or too large.');
     fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    const opened = fstatSync(fd);
+    const opened = fstatSync(fd, { bigint: true });
 
     if (
       !opened.isFile() ||
-      opened.nlink !== 1 ||
+      opened.nlink !== 1n ||
       opened.dev !== stat.dev ||
       opened.ino !== stat.ino ||
-      opened.size < 1 ||
-      opened.size > 32768
+      opened.size < 1n ||
+      opened.size > 32768n
     )
       fail('GAP-VIDA-RUN-REPORT-001', 'Report file changed or is unsafe.');
     const bytes = Buffer.alloc(32769);
@@ -3245,9 +3246,9 @@ async function recoverUnpreparedWork(args: string[]) {
   if (!access.fileExists(relative, 'existing unprepared Host')) throw Error('Unprepared recovery Host unavailable');
 
   const file = sessionHandoffDatabasePath(root, current),
-    before = lstatSync(file);
+    before = lstatSync(file, { bigint: true });
 
-  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1)
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n)
     throw Error('Unprepared recovery Host path unsafe');
 
   const database = openCliWorkspaceDatabase(
