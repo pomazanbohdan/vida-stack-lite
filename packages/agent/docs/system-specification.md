@@ -3428,7 +3428,9 @@ by the same fence operation returns the stored receipt. Every suspended,
 unsuperseded, incomplete Work must keep an exact earlier locator or have exactly
 one released ticket with its release in the closing Ledger, with a matching
 Journal; several releases, no release, a retained stopped-source or terminal
-synthesis capture, or pending research bookkeeping refuse the rollover.
+synthesis capture, or pending research bookkeeping refuse the rollover. An
+unanswered read-only request on a paused Work does not refuse it: the request has
+no write effect, and a refusal would prevent replacement after rollover.
 
 A read-only replacement activation or report on the paused Work moves the
 locator's `journal_version` in the same transaction as the Journal write. Any
