@@ -23,6 +23,7 @@ import type { CurrentCoverageReviewCallback } from '../tooling/run-bun-coverage.
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import type { SafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { mutationPartitions } from '../tooling/mutation-partitions.ts';
+import { hostStateReviewedTestInputs } from './helpers/host-state-reviewed-inputs.ts';
 import {
   coverageAssignmentPlanSha256,
   validateCoverageShardLaunchBinding,
@@ -52,54 +53,6 @@ const configurationRows = [
   { path: 'package.json', sha256: '3'.repeat(64) },
   { path: 'bun.lock', sha256: '4'.repeat(64) },
 ];
-
-const hostStateReviewedTestInputs = [
-  {
-    path: 'tests/automatic-work-absorption.test.ts',
-    sha256: '7e7312c3047b710265249c90ac166468f932e0bc80852f5e76f9e3cbae8798b8',
-  },
-  {
-    path: 'tests/bun/host-state-completed-source-report-recovery-frontier.test.ts',
-    sha256: '6fbb71f61b5019b75116d714b794307baa42f732ca1894d531a809a7b48657b0',
-  },
-  {
-    path: 'tests/bun/host-state-completed-source-report-recovery.test.ts',
-    sha256: 'a0db0e4681485dd441ef5b58036e7db51abcb16d393aa6aaded2d78d3b6c0892',
-  },
-  {
-    path: 'tests/bun/host-state-current-v1.test.ts',
-    sha256: '7d28268d648a0dbe236245b5ca4ce8b15b144f10d16979fae8f9f3487c44aaac',
-  },
-  {
-    path: 'tests/bun/host-state-expired-issued-source-report-recovery.test.ts',
-    sha256: 'ebc53083bf7ad994f998697c898c93b1035c450527b5a702312639ee0a5a7d52',
-  },
-  {
-    path: 'tests/bun/host-state-session-producer.test.ts',
-    sha256: '63d1739b5b89f84c7a3e784b480b7746e667e1990368678a8d8069026727ae94',
-  },
-  { path: 'tests/bun/host-state.test.ts', sha256: 'ddc5096ff2211d5e071e38ff94f81a0220e40249c709fe39500b8aa0b2d2cd5d' },
-  {
-    path: 'tests/bun/task-source-writer-report.test.ts',
-    sha256: 'b163e252328574bbd93f1ae23ea9f9aaf599243755cfd9dae3df55d7539b7836',
-  },
-  {
-    path: 'tests/bun/terminal-assurance-atomic.test.ts',
-    sha256: '263ed0a47a2e2c9dd6f794dd8b1c191554c2a8e3601f348a6943470942e54b32',
-  },
-  {
-    path: 'tests/bun/terminal-assurance-authorized.test.ts',
-    sha256: '129976d8ddd3b16c9d1f20ef29d8af2bbacc047bbdb13e8de1180154803bf453',
-  },
-  {
-    path: 'tests/bun/terminal-assurance-evidence.test.ts',
-    sha256: '99763a0d63d2d4eb19b576e9a3fdbccf86c0aca49a6308434dbe3283f2cf9627',
-  },
-  {
-    path: 'tests/stopped-source-capture.test.ts',
-    sha256: '88ce74a716974a7b3667efbfbf6e398599e4d1377bb2f61274f77bef53930a8f',
-  },
-] satisfies readonly InputDigest[];
 
 const mainRuntimeCoreReviewedTestInputs = [
   {

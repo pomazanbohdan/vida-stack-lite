@@ -139,6 +139,14 @@ const publicTests = [
   'tests/scoped-source-snapshot.test.ts',
   'tests/run-entrypoint.test.ts',
   'tests/automatic-work-absorption.test.ts',
+  'tests/automatic-work-admission-context.test.ts',
+  'tests/automatic-work-admission-evidence.test.ts',
+  'tests/automatic-work-admission-fixture.test.ts',
+  'tests/automatic-work-consumer-recovery.test.ts',
+  'tests/automatic-work-correction.test.ts',
+  'tests/automatic-work-source-report.test.ts',
+  'tests/automatic-work-source-writer.test.ts',
+  'tests/automatic-work-state-repair.test.ts',
   'tests/admitted-runtime-canonical-intake.test.ts',
 ];
 

@@ -168,7 +168,15 @@ const mainRuntimeCoreShardTests: readonly InputDigest[] = [
 const mainRuntimeCoreShardReviewRef = 'packages/agent/TESTING.md#main-runtime-core-focused-shard-resource-review';
 
 const hostStateTestDigests = {
-  'tests/automatic-work-absorption.test.ts': '7e7312c3047b710265249c90ac166468f932e0bc80852f5e76f9e3cbae8798b8',
+  'tests/automatic-work-absorption.test.ts': 'eb142bf16cdcd99b11b033c01f74beab82930470ee032706d503c2aa809a6cca',
+  'tests/automatic-work-admission-context.test.ts': '33bf68b8baa375c72c3d9eac8ccce8005e1c9586bfb63696490b52533cfa70fe',
+  'tests/automatic-work-admission-evidence.test.ts': 'd2d97c3701bdc3e0062c3d971c9352d52e85243b9ac4de81a427d0e4fb282c72',
+  'tests/automatic-work-admission-fixture.test.ts': 'b64ee6c5774c4f16fa6671e26b451727982740d1fd64d727c9796388ca147e1d',
+  'tests/automatic-work-consumer-recovery.test.ts': '6c1580cfe77509a94062e379d5a83af9f6682d455dfb0318bdcf40acdfd62602',
+  'tests/automatic-work-correction.test.ts': 'a0829a75bb56789e45cd2c2ab21dd9f2946436194edce7a100d65c8aac229624',
+  'tests/automatic-work-source-report.test.ts': '4de0129f5c569b6f0eee0ac34ce0a80b2338b94ea79f1399e268838e311dc1f7',
+  'tests/automatic-work-source-writer.test.ts': 'dd05941dce939627932c6d6150e9e1c2d7168ab3e1b1b5b9350f6130b117a829',
+  'tests/automatic-work-state-repair.test.ts': 'aaade4334c7f6a3576469ef33106a2dad5a7eac16e361cd05f64413411c17d19',
   'tests/bun/host-state.test.ts': 'ddc5096ff2211d5e071e38ff94f81a0220e40249c709fe39500b8aa0b2d2cd5d',
   'tests/bun/host-state-completed-source-report-recovery.test.ts':
     'a0db0e4681485dd441ef5b58036e7db51abcb16d393aa6aaded2d78d3b6c0892',

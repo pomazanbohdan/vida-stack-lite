@@ -43,6 +43,7 @@ import {
 import { createPreparedReadCapture } from '../tooling/coverage-cli-prepared-inputs.ts';
 import { createFixtureChildObserver } from '../tooling/fixture-child-observation.ts';
 import { mutationPartitions } from '../tooling/mutation-partitions.ts';
+import { publicCliSelectedTests } from './helpers/public-cli-selected-tests.ts';
 import { mergeCoverageShardCounters } from '../tooling/coverage-shard-evidence.ts';
 import { cliCommandContracts } from '../bin/cli-command-contracts.ts';
 import { cliMetadataResult } from '../bin/cli-metadata.ts';
@@ -1457,13 +1458,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               ? ['tests/bun-toolchain.test.ts', 'tests/bun-cache-routing.test.ts']
               : variant === 'run'
                 ? ['tests/run-entrypoint.test.ts', 'tests/bun-cache-routing.test.ts']
-                : [
-                    'tests/scope-help-parity.test.ts',
-                    'tests/scoped-source-snapshot.test.ts',
-                    'tests/run-entrypoint.test.ts',
-                    'tests/automatic-work-absorption.test.ts',
-                    'tests/admitted-runtime-canonical-intake.test.ts',
-                  ];
+                : publicCliSelectedTests;
 
       const expectedExit = variant === 'controller' ? 1 : 0;
       const argument = variant === 'controller' ? 'inspect' : variant === 'toolchain' ? '--version' : '--help';
@@ -2111,7 +2106,7 @@ for (const variant of ['controller', 'public', 'toolchain', 'run', 'doc'] as con
               ? 'Ran 3 tests across 3 files.'
               : variant === 'toolchain' || variant === 'run'
                 ? 'Ran 2 tests across 2 files.'
-                : 'Ran 5 tests across 5 files.',
+                : `Ran ${selectedTests.length} tests across ${selectedTests.length} files.`,
         );
         const reportFiles = readdirSync(directory).filter((file) => file.endsWith('.json'));
         expect(reportFiles).toHaveLength(1);
