@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import assert from 'node:assert/strict';
 import { Database } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
-import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { isSeq, parseDocument } from 'yaml';
 import { execFile, type ChildProcess } from 'node:child_process';
@@ -30,6 +29,7 @@ import {
   RuntimeInitializationBindingError,
 } from '../../src/runtime-initialization.ts';
 import { HostStateStore, openHostStateDatabase } from '../../src/host-state.ts';
+import { loadFreshRuntimeInitializationModule } from '../helpers/fresh-runtime-initialization.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../../src/config/storage-read-admission.ts';
 import {
   PROJECT_UPGRADE_OPERATION_PATH,
@@ -84,22 +84,6 @@ const initializationSchemaSha256 = createHash('sha256')
   .digest('hex');
 
 const initializationTemplates = fixtureInitializationTemplates(repositoryRoot, bundleRoot);
-const runtimeInitializationRequire = createRequire(import.meta.url);
-
-async function loadFreshRuntimeInitializationModule() {
-  const modulePath = runtimeInitializationRequire.resolve('../../src/runtime-initialization.ts');
-
-  if (!runtimeInitializationRequire.cache[modulePath])
-    throw new Error('Runtime initialization module cache entry is unavailable');
-  const previous = await import('../../src/runtime-initialization.ts');
-  delete runtimeInitializationRequire.cache[modulePath];
-
-  const fresh = await import('../../src/runtime-initialization.ts');
-
-  if (fresh === previous) throw new Error('Runtime initialization module was not reloaded');
-
-  return fresh;
-}
 
 function invokeWorkspaceIdentityAtJavaScriptBoundary(
   repositoryId: string | number | { toString: () => string },
