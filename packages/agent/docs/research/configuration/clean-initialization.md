@@ -12,7 +12,7 @@ title: Clean initialization — preservation та effect owner
 - [Публічний CLI](../../../bin/clean-init.ts) і [власник ефектів](../../../bin/consumer-clean-initialization-operation.ts) виконують V2 plan, inspect, apply, resume та retire. Операції перевіряють зв'язування з репозиторієм, згоду й точні байти журналу.
 - Збережений журнал V1 не читається: [кодек V2](../../../bin/consumer-clean-initialization-v2.ts) та ініціалізатор відмовляють явно й не змінюють його байтів. [Спостереження V2](../../../bin/consumer-clean-initialization-capture.ts) захищає `.agent/work` і налаштовані продуктові шляхи. Переміщення проєктів має власний [контур конфігурації](../../../bin/consumer-project-relocation.ts).
 - [Ініціалізатор](../../../bin/init-core.ts) готує і завершує конфігурацію під чинним допуском init/config і звіряє точний журнал.
-- Перевірки охоплюють [кодек V2](../../../tests/consumer-clean-journal-v2.test.ts), [спостереження V2](../../../tests/consumer-clean-initialization-capture.test.ts) і [ефекти та відновлення V2](../../../tests/consumer-clean-initialization-apply.test.ts).
+- Перевірки охоплюють [кодек V2](../../../tests/consumer-clean-journal-v2.test.ts), [спостереження V2](../../../tests/consumer-clean-initialization-capture.test.ts) і ефекти V2 ([apply](../../../tests/consumer-clean-initialization-apply.test.ts), [публікація](../../../tests/consumer-clean-initialization-publication.test.ts), [дрейф](../../../tests/consumer-clean-initialization-drift.test.ts), [повторне захоплення](../../../tests/consumer-clean-initialization-reacquisition.test.ts), [відновлення](../../../tests/consumer-clean-initialization-recovery.test.ts)).
 
 ## Визначені межі
 
