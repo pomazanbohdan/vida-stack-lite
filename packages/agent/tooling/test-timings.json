@@ -1,7 +1,15 @@
 {
   "version": 1,
   "files": {
-    "tests/automatic-work-absorption.test.ts": 338406,
+    "tests/automatic-work-absorption.test.ts": 12880,
+    "tests/automatic-work-admission-context.test.ts": 23000,
+    "tests/automatic-work-admission-evidence.test.ts": 8280,
+    "tests/automatic-work-admission-fixture.test.ts": 920,
+    "tests/automatic-work-consumer-recovery.test.ts": 2760,
+    "tests/automatic-work-correction.test.ts": 266800,
+    "tests/automatic-work-source-report.test.ts": 7360,
+    "tests/automatic-work-source-writer.test.ts": 10120,
+    "tests/automatic-work-state-repair.test.ts": 4600,
     "tests/bun/host-state.test.ts": 858014,
     "tests/canonical-json-core.test.ts": 68,
     "tests/contour-progress.test.ts": 3661,

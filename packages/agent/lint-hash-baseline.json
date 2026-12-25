@@ -809,14 +809,8 @@
     "tests/audit-partial-init.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 2
     },
-    "tests/automatic-work-absorption.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
-      "count": 10
-    },
-    "tests/automatic-work-absorption.test.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
-      "count": 1
-    },
-    "tests/automatic-work-absorption.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
-      "count": 7
+    "tests/automatic-work-state-repair.test.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 2
     },
     "tests/baseline-function-mapping.test.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
       "count": 1
@@ -1136,7 +1130,22 @@
     "tests/helpers/ajv-compile-observer.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
+    "tests/helpers/automatic-work-absorption-support.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 6
+    },
+    "tests/helpers/automatic-work-absorption-support.ts|anti-slop(no-unsafe-dictionary-type)|f16d351599bf": {
+      "count": 7
+    },
     "tests/helpers/automatic-work-admission-fixture.ts|anti-slop(no-runtime-typeof)|772931f4eb50": {
+      "count": 1
+    },
+    "tests/helpers/automatic-work-consumer-recovery-cases.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/helpers/automatic-work-correction-cases.ts|anti-slop(no-unknown-returns)|d2e2adf7177b": {
+      "count": 1
+    },
+    "tests/helpers/automatic-work-correction-repair-cases.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {
       "count": 1
     },
     "tests/helpers/bounded-subprocess.ts|anti-slop(no-unknown-parameters)|d2e2adf7177b": {

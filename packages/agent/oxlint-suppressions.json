@@ -992,15 +992,9 @@
       "count": 2
     }
   },
-  "tests/automatic-work-absorption.test.ts": {
+  "tests/automatic-work-state-repair.test.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 10
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 7
+      "count": 2
     }
   },
   "tests/baseline-function-mapping.test.ts": {
@@ -1410,8 +1404,31 @@
       "count": 1
     }
   },
+  "tests/helpers/automatic-work-absorption-support.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 6
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 7
+    }
+  },
   "tests/helpers/automatic-work-admission-fixture.ts": {
     "anti-slop/no-runtime-typeof": {
+      "count": 1
+    }
+  },
+  "tests/helpers/automatic-work-consumer-recovery-cases.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "tests/helpers/automatic-work-correction-cases.ts": {
+    "anti-slop/no-unknown-returns": {
+      "count": 1
+    }
+  },
+  "tests/helpers/automatic-work-correction-repair-cases.ts": {
+    "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },
