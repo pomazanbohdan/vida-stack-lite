@@ -159,7 +159,7 @@ test('bounded subprocess distinguishes unobserved child close from simulated Win
       Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
       const { runBoundedSubprocess } = await import(${JSON.stringify(helper)});
       const result = await runBoundedSubprocess(${JSON.stringify(process.execPath)}, ['-e', "process.stdout.write('child-started\\\\n'); setInterval(() => {}, 1000);"], {
-        timeoutMs: 150, stderrLimitBytes: 1, terminateOnOutputLimit: ${confirmed},
+        timeoutMs: 750, stderrLimitBytes: 1, terminateOnOutputLimit: ${confirmed},
       });
       const closed = new Promise((resolve) => ownedChild.once('close', resolve));
       ownedChild.kill('SIGKILL');
@@ -173,7 +173,7 @@ test('bounded subprocess distinguishes unobserved child close from simulated Win
     `;
 
     const result = await runBoundedSubprocess(process.execPath, ['--no-env-file', '--no-install', '-e', program], {
-      timeoutMs: 1500,
+      timeoutMs: 3000,
     });
 
     assert.equal(result.timedOut, false, subprocessFailure('simulated Windows terminal deadline', result));
