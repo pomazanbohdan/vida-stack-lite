@@ -18,6 +18,7 @@ import {
   type CommittedReleaseEvidence,
 } from '../../packages/agent/bin/local-release-artifacts.ts';
 import {
+  observeReleasePath,
   parseReleasePackMetadata,
   parseReleaseVersion,
   readReleaseBytes,
@@ -25,6 +26,7 @@ import {
   releaseJSON,
   releasePath,
   releaseRelative,
+  sameReleaseFileImage,
 } from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
 export {
   withReleaseAdmission,
@@ -53,7 +55,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import type { Stats } from 'node:fs';
+import type { BigIntStats } from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -1230,17 +1232,14 @@ function sealedNativePairSource(root: string, operation: string): NativePairProo
 /** Reuse an owned committed tree within one installed receipt. */
 function retainedNativePairSource(root: string, operation: string) {
   let held: ReturnType<typeof sealedNativePairSource> | undefined;
-  let installer: { identity: string; bytes: Buffer } | undefined;
+  let installer: { identity: BigIntStats; bytes: Buffer } | undefined;
   const captureInstaller = (sourceRoot: string) => {
     const file = releasePath(sourceRoot, 'install/install.sh');
-    const identity = (info: Stats) => {
-      if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1)
-        throw Error('Committed native installer is unsafe; preserve UNKNOWN.');
-      return json([info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs, info.nlink]);
-    };
-    const before = identity(lstatSync(file));
+    const before = lstatSync(file, { bigint: true });
+    if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n)
+      throw Error('Committed native installer is unsafe; preserve UNKNOWN.');
     const bytes = readReleaseBytes(sourceRoot, 'install/install.sh');
-    if (identity(lstatSync(releasePath(sourceRoot, 'install/install.sh'))) !== before)
+    if (!sameReleaseFileImage(before, lstatSync(releasePath(sourceRoot, 'install/install.sh'), { bigint: true })))
       throw Error('Committed native installer changed; preserve UNKNOWN.');
     return { identity: before, bytes };
   };
@@ -1260,7 +1259,11 @@ function retainedNativePairSource(root: string, operation: string) {
         recheck() {
           retained.recheck?.();
           const current = captureInstaller(sourceRoot);
-          if (!installer || current.identity !== installer.identity || !current.bytes.equals(installer.bytes))
+          if (
+            !installer ||
+            !sameReleaseFileImage(installer.identity, current.identity) ||
+            !current.bytes.equals(installer.bytes)
+          )
             throw Error('Committed native installer changed; preserve UNKNOWN.');
         },
         release() {},
@@ -2488,23 +2491,11 @@ export function parseDispositionPreparationArgs(args: readonly string[]): {
 }
 /** @param {string} root @param {string} relative @returns {unknown} */
 export function readDispositionProposal(root: string, relative: string): unknown {
-  const file = releasePath(root, releaseRelative(relative));
-  const stat = lstatSync(file);
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 8 * 1024 * 1024)
-    throw new Error('Disposition proposal file is unsafe.');
+  const { file, stat } = observeReleasePath(root, relative);
+  if (!stat?.isFile() || stat.size > 8 * 1024 * 1024) throw new Error('Disposition proposal file is unsafe.');
   const bytes = readFileSync(file);
-  const current = lstatSync(file);
-  if (
-    bytes.length > 8 * 1024 * 1024 ||
-    !current.isFile() ||
-    current.isSymbolicLink() ||
-    current.nlink !== 1 ||
-    current.dev !== stat.dev ||
-    current.ino !== stat.ino ||
-    current.size !== stat.size ||
-    current.mtimeMs !== stat.mtimeMs ||
-    current.ctimeMs !== stat.ctimeMs
-  )
+  const current = lstatSync(file, { bigint: true });
+  if (bytes.length > 8 * 1024 * 1024 || current.isSymbolicLink() || !sameReleaseFileImage(stat, current))
     throw new Error('Disposition proposal changed or is unsafe.');
   const proposal = parseJson(bytes.toString('utf8'));
   if (!proposal || typeof proposal !== 'object' || Array.isArray(proposal))
@@ -4064,10 +4055,10 @@ export function publishNativeExecutable(
   )
     throw new Error('Native source asset differs.');
   nativePath(path.dirname(destination), true);
-  const before = existsSync(destination) ? lstatSync(destination) : null;
+  const before = existsSync(destination) ? lstatSync(destination, { bigint: true }) : null;
   let priorBytes;
   if (before) {
-    if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || !prior || prior.path !== destination)
+    if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n || !prior || prior.path !== destination)
       throw new Error('Native destination has an unowned or linked prior artifact.');
     priorBytes = readFileSync(destination);
     if (priorBytes.length !== prior.bytes || sha(priorBytes) !== prior.sha256)
@@ -4083,12 +4074,10 @@ export function publishNativeExecutable(
     descriptor = undefined;
     if (priorBytes) {
       const beforeImage = requirePresentValue(before, 'Prior native artifact disappeared before publication.');
-      const current = lstatSync(destination);
+      const current = lstatSync(destination, { bigint: true });
       if (
-        !current.isFile() ||
         current.isSymbolicLink() ||
-        current.nlink !== 1 ||
-        current.ino !== beforeImage.ino ||
+        !sameReleaseFileImage(beforeImage, current) ||
         !readFileSync(destination).equals(priorBytes)
       )
         throw new Error('Prior native artifact changed before publication.');
@@ -4202,21 +4191,12 @@ function verifyInstalledTree(
   for (const file of files) {
     const target = path.join(destination, file.path);
     nativePath(path.dirname(target));
-    const info = lstatSync(target);
-    if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size !== file.size)
+    const info = lstatSync(target, { bigint: true });
+    if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1n || info.size !== BigInt(file.size))
       throw new Error(`Installed ${distribution} release tree differs.`);
     const actual = readFileSync(target);
-    const after = lstatSync(target);
-    if (
-      !after.isFile() ||
-      after.isSymbolicLink() ||
-      after.nlink !== 1 ||
-      after.dev !== info.dev ||
-      after.ino !== info.ino ||
-      after.size !== info.size ||
-      after.mtimeMs !== info.mtimeMs ||
-      after.ctimeMs !== info.ctimeMs
-    )
+    const after = lstatSync(target, { bigint: true });
+    if (after.isSymbolicLink() || !sameReleaseFileImage(info, after))
       throw new Error(`Installed ${distribution} release tree changed.`);
     if (publishedMembers) {
       const expectedMember = publishedMembers.get(file.path);
@@ -4574,8 +4554,9 @@ function openSealedSdkPack(root: string, operation: string, folder: string): Sea
 }
 
 function captureSdkDist(packageRoot: string) {
-  const identity = (stat: Stats) => [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs, stat.nlink].join(':');
-  const root = lstatSync(packageRoot);
+  const identity = (stat: BigIntStats) =>
+    [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs, stat.nlink].join(':');
+  const root = lstatSync(packageRoot, { bigint: true });
   if (!root.isDirectory() || root.isSymbolicLink()) throw Error('SDK formation root is unsafe.');
   const rootIdentity = identity(root);
   const excluded = new Set(['node_modules', 'dist', 'coverage', '.pack-inspect']);
@@ -4584,7 +4565,7 @@ function captureSdkDist(packageRoot: string) {
   let receipt: Buffer | undefined;
   const scan = (relative: string): void => {
     const file = releasePath(packageRoot, relative);
-    const stat = lstatSync(file);
+    const stat = lstatSync(file, { bigint: true });
     if (stat.isSymbolicLink()) throw Error('SDK formation linked entry.');
     const captured = identity(stat);
     if (stat.isDirectory()) {
@@ -4599,13 +4580,13 @@ function captureSdkDist(packageRoot: string) {
       }
       return;
     }
-    if (!stat.isFile() || stat.nlink !== 1) throw Error('SDK formation output is unsafe.');
+    if (!stat.isFile() || stat.nlink !== 1n) throw Error('SDK formation output is unsafe.');
     const bytes = readReleaseBytes(
       packageRoot,
       relative,
       relative === 'dist/sdk-formation.json' ? 8 * 1024 * 1024 : 64 * 1024 * 1024,
     );
-    if (identity(lstatSync(releasePath(packageRoot, relative))) !== captured)
+    if (identity(lstatSync(releasePath(packageRoot, relative), { bigint: true })) !== captured)
       throw Error('SDK formation output changed during capture.');
     nodes.push({ relative, identity: captured, directory: false });
     if (relative === 'dist/sdk-formation.json') receipt = bytes;
@@ -4614,7 +4595,7 @@ function captureSdkDist(packageRoot: string) {
   scan('dist');
   if (!receipt) throw Error('SDK formation receipt missing.');
   const recheckRoot = (): void => {
-    const current = lstatSync(packageRoot);
+    const current = lstatSync(packageRoot, { bigint: true });
     if (!current.isDirectory() || current.isSymbolicLink() || identity(current) !== rootIdentity)
       throw Error('SDK formation root changed during capture.');
   };
@@ -4622,13 +4603,13 @@ function captureSdkDist(packageRoot: string) {
     recheckRoot();
     for (const node of nodes) {
       const file = releasePath(packageRoot, node.relative);
-      const stat = lstatSync(file);
+      const stat = lstatSync(file, { bigint: true });
       if (
         stat.isSymbolicLink() ||
         identity(stat) !== node.identity ||
         (node.directory
           ? !stat.isDirectory() || json(readdirSync(file).sort()) !== json(node.names)
-          : !stat.isFile() || stat.nlink !== 1)
+          : !stat.isFile() || stat.nlink !== 1n)
       )
         throw Error('SDK formation inventory changed during capture.');
     }

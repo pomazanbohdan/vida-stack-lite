@@ -1,4 +1,5 @@
 import {
+  type BigIntStats,
   closeSync,
   existsSync,
   fsyncSync,
@@ -43,6 +44,7 @@ import {
   releaseJSON as canonicalJSON,
   readReleaseBytes,
   releasePath,
+  sameReleaseFileImage,
 } from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
 import {
   readNativeRetargetCandidate,
@@ -2902,18 +2904,11 @@ export async function readCIProducerFormationMembers(args: {
     1024 * 1024,
   );
   check(currentInstaller.equals(installer_bytes), 'supplied installer differs from current Source');
-  const transportInfo = lstatSync(releasePath(root, transport_path));
+  const transportInfo = lstatSync(releasePath(root, transport_path), { bigint: true });
   check(
-    transportInfo.isFile() && !transportInfo.isSymbolicLink() && transportInfo.nlink === 1,
+    transportInfo.isFile() && !transportInfo.isSymbolicLink() && transportInfo.nlink === 1n,
     'producer transport identity invalid',
   );
-  const transportIdentity = JSON.stringify([
-    transportInfo.dev,
-    transportInfo.ino,
-    transportInfo.size,
-    transportInfo.mtimeMs,
-    transportInfo.ctimeMs,
-  ]);
   const transport = regularBytes(root, transport_path, ciTransportLimit);
   const transportSha256 = digest(transport);
   if (args.expected_transport_digest !== undefined)
@@ -2948,9 +2943,8 @@ export async function readCIProducerFormationMembers(args: {
     checkCIWorkspaceIdentity(snapshot, 'producer workspace identity invalid');
     snapshot.store.write('formation.zip', transport, { maxBytes: ciTransportLimit });
     const zip = snapshot.path('formation.zip');
-    const info = lstatSync(zip);
-    check(info.isFile() && !info.isSymbolicLink() && info.nlink === 1, 'producer snapshot identity invalid');
-    const identity = JSON.stringify([info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs]);
+    const info = lstatSync(zip, { bigint: true });
+    check(info.isFile() && !info.isSymbolicLink() && info.nlink === 1n, 'producer snapshot identity invalid');
     check(snapshot.read('formation.zip').equals(transport), 'producer snapshot differs');
     const directory = snapshot.dir;
     await extractArchive({
@@ -2974,14 +2968,10 @@ export async function readCIProducerFormationMembers(args: {
           : 'skip',
       onFiltered: 'reject-archive',
     });
-    const after = lstatSync(zip);
+    const after = lstatSync(zip, { bigint: true });
     checkCIWorkspaceIdentity(snapshot, 'producer snapshot changed');
     check(
-      after.isFile() &&
-        !after.isSymbolicLink() &&
-        after.nlink === 1 &&
-        JSON.stringify([after.dev, after.ino, after.size, after.mtimeMs, after.ctimeMs]) === identity &&
-        snapshot.read('formation.zip').equals(transport),
+      !after.isSymbolicLink() && sameReleaseFileImage(info, after) && snapshot.read('formation.zip').equals(transport),
       'producer snapshot changed',
     );
     const selectedInstaller =
@@ -3006,18 +2996,10 @@ export async function readCIProducerFormationMembers(args: {
           }
         : {}),
     };
-    const transportAfter = lstatSync(releasePath(root, transport_path));
+    const transportAfter = lstatSync(releasePath(root, transport_path), { bigint: true });
     check(
-      transportAfter.isFile() &&
-        !transportAfter.isSymbolicLink() &&
-        transportAfter.nlink === 1 &&
-        JSON.stringify([
-          transportAfter.dev,
-          transportAfter.ino,
-          transportAfter.size,
-          transportAfter.mtimeMs,
-          transportAfter.ctimeMs,
-        ]) === transportIdentity &&
+      !transportAfter.isSymbolicLink() &&
+        sameReleaseFileImage(transportInfo, transportAfter) &&
         regularBytes(root, transport_path, ciTransportLimit).equals(transport),
       'producer transport changed during reads',
     );
@@ -3225,25 +3207,20 @@ export async function observeGitHubPublisherAttempt(input: {
     checkCIWorkspaceIdentity(snapshot, 'publication ZIP workspace differs');
     snapshot.store.write('publication.zip', zipBytes, { maxBytes: 2 * 1024 * 1024 });
     const file = snapshot.path('publication.zip');
-    const before = lstatSync(file);
+    const before = lstatSync(file, { bigint: true });
     check(
       before.isFile() &&
         !before.isSymbolicLink() &&
-        before.nlink === 1 &&
+        before.nlink === 1n &&
         snapshot.read('publication.zip').equals(zipBytes),
       'publication ZIP snapshot differs',
     );
     receipt = await reader.readArchiveEntry(file, 'receipt.json', { kind: 'zip', maxBytes: 1024 * 1024 });
-    const after = lstatSync(file);
+    const after = lstatSync(file, { bigint: true });
     checkCIWorkspaceIdentity(snapshot, 'publication ZIP snapshot changed');
     check(
-      after.isFile() &&
-        !after.isSymbolicLink() &&
-        after.nlink === 1 &&
-        equal(
-          [before.dev, before.ino, before.size, before.mtimeMs, before.ctimeMs],
-          [after.dev, after.ino, after.size, after.mtimeMs, after.ctimeMs],
-        ) &&
+      !after.isSymbolicLink() &&
+        sameReleaseFileImage(before, after) &&
         snapshot.read('publication.zip').equals(zipBytes),
       'publication ZIP snapshot changed',
     );
@@ -3436,7 +3413,7 @@ async function observeGitHubCIDeliveryInternal(
   let resultBytes: Buffer | undefined;
   let archiveBytes: Buffer | undefined;
   let snapshot: ReturnType<typeof ownedTempWorkspace> | undefined;
-  let snapshotIdentity: string | undefined;
+  let snapshotIdentity: BigIntStats | undefined;
   let observationFailure: Error | undefined;
   let cleanupFailure: Error | undefined;
   try {
@@ -3459,9 +3436,9 @@ async function observeGitHubCIDeliveryInternal(
           directory.ino === snapshot.exactIdentity.ino,
         'formation snapshot directory differs',
       );
-      const info = lstatSync(selectedZip);
-      check(info.isFile() && !info.isSymbolicLink() && info.nlink === 1, 'formation snapshot identity invalid');
-      snapshotIdentity = JSON.stringify([info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs]);
+      const info = lstatSync(selectedZip, { bigint: true });
+      check(info.isFile() && !info.isSymbolicLink() && info.nlink === 1n, 'formation snapshot identity invalid');
+      snapshotIdentity = info;
       check(snapshot.read('formation.zip').equals(transport), 'formation snapshot differs');
       const candidateValue = parseFormationJSON(
         await readArchiveEntry(selectedZip, 'candidate.json', {
@@ -3493,7 +3470,7 @@ async function observeGitHubCIDeliveryInternal(
       maxBytes: ciArchiveLimit,
     });
     if (snapshot) {
-      const info = lstatSync(selectedZip);
+      const info = lstatSync(selectedZip, { bigint: true });
       const directory = lstatSync(snapshot.dir, { bigint: true });
       check(
         directory.isDirectory() &&
@@ -3501,10 +3478,9 @@ async function observeGitHubCIDeliveryInternal(
           snapshot.exactIdentity !== undefined &&
           directory.dev === snapshot.exactIdentity.dev &&
           directory.ino === snapshot.exactIdentity.ino &&
-          info.isFile() &&
+          snapshotIdentity !== undefined &&
           !info.isSymbolicLink() &&
-          info.nlink === 1 &&
-          JSON.stringify([info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs]) === snapshotIdentity &&
+          sameReleaseFileImage(snapshotIdentity, info) &&
           snapshot.read('formation.zip').equals(transport),
         'formation snapshot changed',
       );

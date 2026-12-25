@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { readDispositionProposal } from '../../../tooling/agent/release-local.ts';
 import {
   parseReleaseFileIdentity,
   releaseSourceInputs,
@@ -111,6 +112,16 @@ test('adjacent file ids above 2^53 stay distinct in saved and compared identitie
   expect(parseReleaseFileIdentity(JSON.parse(JSON.stringify(high)))).toEqual(high);
   expect(sameReleaseFileImage(withId(file, HIGH), withId(file, HIGH))).toBe(true);
   expect(sameReleaseFileImage(withId(file, LOW), withId(file, HIGH))).toBe(false);
+});
+
+test('disposition rejects a byte-identical replacement with an adjacent file id above 2^53', () => {
+  const { root, file } = fixture();
+  writeFileSync(file, '{"approved":false}');
+  expect(readDispositionProposal(root, 'source/member.txt')).toEqual({ approved: false });
+  reportIds(file, [LOW, HIGH]);
+  expect(() => readDispositionProposal(root, 'source/member.txt')).toThrow(
+    'Disposition proposal changed or is unsafe.',
+  );
 });
 
 test('a saved rounded id stays readable and never matches an observed file', () => {
