@@ -8,7 +8,7 @@ import {
 import { runtimeConfigDigest, type AgentRuntimeConfig } from '../config/runtime-config.js';
 import { requireSafeRepositoryAccess } from '../config/safe-repository-access.js';
 import { snapshotDeclaredSources } from './scoped-source-snapshot.js';
-import { selectPausedLocalOwner } from './resume-paused-local-work.js';
+import { selectLinkedPausedLocalOwner, type PausedReleaseArchiveReader } from './resume-paused-local-work.js';
 import {
   readHistoricalObservedActivationUse,
   validateActivationUse,
@@ -213,9 +213,12 @@ export function buildReadOnlyDispatchRepairPlan({
   actor,
   timestamp,
   projectContext,
+  readPausedReleaseArchive,
 }: ReadOnlyDispatchRepairInput & {
   snapshot: HostWorkSessionSnapshot;
   projectContext?: ProjectContext;
+  /** Without it only the active Ledger can prove the pause. */
+  readPausedReleaseArchive?: PausedReleaseArchiveReader;
 }): ReadOnlyDispatchRepairPlan {
   requireRepair(
     identifier.test(repairId) &&
@@ -291,17 +294,25 @@ export function buildReadOnlyDispatchRepairPlan({
       ),
     'paused work authority or scoped source changed',
   );
-  selectPausedLocalOwner(
+
+  const identity = {
+    repository_id: project.repository_id,
+    project_ids: [...project.project_ids],
+    integrations_digest: project.integrations_digest,
+    work_id: workId,
+  };
+
+  selectLinkedPausedLocalOwner(
     workValue,
     ledgerValue,
-    {
-      repository_id: project.repository_id,
-      project_ids: project.project_ids,
-      integrations_digest: project.integrations_digest,
-      work_id: workId,
-    },
-    nativeHandle,
-    state.source_scope.digest,
+    { identity, nativeSessionHandle: nativeHandle, sourceDigest: state.source_scope.digest },
+    readPausedReleaseArchive?.({
+      identity,
+      attempt,
+      run_id: state.run_id,
+      work_version: work.version,
+      journal_version: journal.version,
+    }),
   );
 
   const pending = state.items.filter((item) => item.issue_id !== null && item.observation === null);

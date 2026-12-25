@@ -3,7 +3,7 @@ import type { Database } from 'bun:sqlite';
 import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import { coordinationLedgerJson, type CoordinationLedger } from '../../src/contracts/envelopes.ts';
-import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
+import { canonicalJson } from '../../src/contracts/public-ingress.ts';
 import type { HostStateStore } from '../../src/host-state.ts';
 import { resumePausedLocalWork } from '../../src/orchestration/resume-paused-local-work.ts';
 import { suspendPresent } from '../helpers/continuation-fixture.ts';
@@ -23,6 +23,7 @@ import {
   type OwnerRecoveryContext,
   persistJournalFixture,
 } from '../helpers/owner-recovery-fixture.ts';
+import { acquireRolloverFence, rolloverStore } from '../helpers/ledger-rollover-fixture.ts';
 import { type ReadonlyReleaseContext, unknownReadonlyFixture } from '../helpers/readonly-release-fixture.ts';
 
 let database!: Database;
@@ -69,7 +70,14 @@ async function pausedWork() {
     root,
     sourceLeaseConfig,
     ownerRecovery: {
-      previewJournal: () => ownerRecoveryPreviewJournal(ownerRecoveryContext),
+      previewJournal: () => {
+        // The real Host reads this Journal back during rollover, so its action identity must be canonical.
+        const preview = ownerRecoveryPreviewJournal(ownerRecoveryContext);
+
+        firstOf(preview.state.items, 'preview item').request.action_id = 'a'.repeat(64);
+
+        return preview;
+      },
       previewRequest: (initial, journal) => ownerRecoveryPreviewRequest(ownerRecoveryContext, initial, journal),
       persist: (journal) => persistJournalFixture(ownerRecoveryContext, journal),
     },
@@ -89,78 +97,44 @@ function writeActiveLedger(ledger: CoordinationLedger) {
   database
     .query("UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='ledger'")
     .run(ledger.revision, payload, sha256Hex(payload), ledger.workspace_id);
+
+  return { revision: ledger.revision, digest: sha256Hex(payload) };
 }
 
-/** Fixture for the rollover commit, which has no Source writer yet: archive, locator and empty successor. */
-function rollOver({ journal, paused }: Paused) {
-  const closed = paused.ledger;
-  const ticket = firstOf(closed.tickets, 'paused ticket');
-  const release = firstOf(closed.operations, 'pause release');
-  const bytes = coordinationLedgerJson(closed);
-  const archive = { workspace_id: closed.workspace_id, revision: closed.revision, digest: sha256Hex(bytes) };
+type Version = { readonly revision: number; readonly digest: string };
 
-  const successor: CoordinationLedger = {
-    ...closed,
-    revision: closed.revision + 1,
-    tickets: [],
-    claims: [],
-    operations: [],
-  };
+function assertLocator(
+  value: unknown,
+): asserts value is { readonly work_version: Version; readonly journal_version: Version } {
+  expect(value).toMatchObject({ schema: 'PausedReleaseArchiveLocator/v1' });
+}
 
-  const receipt = {
-    schema: 'LedgerRolloverReceipt/v1',
-    workspace_id: closed.workspace_id,
-    operation_id: 'rollover-fixture',
-    start_head: { revision: archive.revision, digest: archive.digest },
-    archived_head: { revision: archive.revision, digest: archive.digest },
-    new_head: { revision: successor.revision, digest: sha256Hex(coordinationLedgerJson(successor)) },
-    maintenance_generation: 1,
-  };
-
-  const locator = {
-    schema: 'PausedReleaseArchiveLocator/v1',
-    identity,
-    attempt: 1,
-    run_id: paused.work.execution.run_id!,
-    work_version: paused.workVersion,
-    journal_version: journal.version,
-    ticket_id: ticket.ticket_id,
-    claim_id: ticket.claim_ids[0]!,
-    release_operation_id: release.operation_id,
-    operation_id: receipt.operation_id,
-    archive,
-  };
-
+function installSchema() {
   installLedgerRolloverSchemaOnCopy(database, sha256Hex(database.serialize()));
-  database
-    .query('INSERT INTO agent_host_ledger_archive VALUES (?,?,?,?,?,?,?)')
-    .run(
-      archive.workspace_id,
-      archive.revision,
-      archive.digest,
-      receipt.operation_id,
-      Buffer.from(bytes),
-      canonicalJson(receipt),
-      canonicalJsonDigest(receipt),
-    );
-  database
-    .query('INSERT INTO agent_host_ledger_archive_locator VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-    .run(
-      archive.workspace_id,
-      'paused_release',
-      identity.work_id,
-      1,
-      locator.run_id,
-      paused.work.revision,
-      receipt.operation_id,
-      archive.revision,
-      archive.digest,
-      canonicalJson(locator),
-      canonicalJsonDigest(locator),
-    );
-  writeActiveLedger(successor);
+}
 
-  return { locator, successor, ticket };
+/** Disposable fixture: the rollover commit under a real held fence, then release and reopen. */
+function rollOver({ paused }: Paused, operationId = 'rollover-fixture') {
+  const maintenance = rolloverStore(database, identity.project_ids);
+  const receipt = acquireRolloverFence(maintenance, operationId, identity.project_ids);
+  const rollover = maintenance.commitLedgerRollover(receipt, paused.ledgerVersion);
+  const row = database.query<{ payload: string }, []>('SELECT payload FROM agent_host_ledger_archive_locator').get();
+
+  const locator: unknown = JSON.parse(row!.payload);
+  assertLocator(locator);
+
+  return { maintenance, receipt, rollover, locator };
+}
+
+async function rolledOver(paused: Paused) {
+  installSchema();
+  const result = rollOver(paused);
+
+  await result.maintenance.releaseMaintenanceFence(result.receipt);
+
+  const successor = readPresentSnapshot(result.maintenance, identity).ledger;
+
+  return { ...result, successor, ticket: firstOf(paused.paused.ledger.tickets, 'paused ticket') };
 }
 
 function resume({ initial, journal, paused }: Paused) {
@@ -191,7 +165,7 @@ function expectRefusalWithoutEffects(paused: Paused, message: RegExp) {
 
 test('paused resume reacquires rights from the exact archived release under active CAS', async () => {
   const paused = await pausedWork();
-  const { successor, ticket } = rollOver(paused);
+  const { successor, ticket } = await rolledOver(paused);
 
   expect(resume(paused)).toMatchObject({ status: 'resumed' });
   const host = readPresentSnapshot(store, identity);
@@ -210,7 +184,7 @@ test('paused resume reacquires rights from the exact archived release under acti
 
 test('paused resume refuses a missing locator for an archived release without effects', async () => {
   const paused = await pausedWork();
-  rollOver(paused);
+  await rolledOver(paused);
   database.exec('DELETE FROM agent_host_ledger_archive_locator');
 
   expectRefusalWithoutEffects(paused, /no exact owner-attributed released ticket is available/u);
@@ -218,7 +192,7 @@ test('paused resume refuses a missing locator for an archived release without ef
 
 test('paused resume refuses a locator of another pause, ticket or rollover without effects', async () => {
   const paused = await pausedWork();
-  const { locator } = rollOver(paused);
+  const { locator } = await rolledOver(paused);
   const write = database.query('UPDATE agent_host_ledger_archive_locator SET payload=?,digest=?');
 
   for (const [drift, message] of [
@@ -241,7 +215,7 @@ test('paused resume refuses a locator of another pause, ticket or rollover witho
 
 test('paused resume keeps the contender check on the active Ledger', async () => {
   const paused = await pausedWork();
-  const { successor, ticket } = rollOver(paused);
+  const { successor, ticket } = await rolledOver(paused);
 
   writeActiveLedger({
     ...successor,
@@ -263,4 +237,115 @@ test('paused resume keeps the contender check on the active Ledger', async () =>
   });
 
   expectRefusalWithoutEffects(paused, /overlapping earlier owner must be queued or reconciled/u);
+});
+
+function rolloverRows() {
+  return {
+    archive: database.query('SELECT * FROM agent_host_ledger_archive').all(),
+    locator: database.query('SELECT * FROM agent_host_ledger_archive_locator').all(),
+    state: database.query('SELECT * FROM agent_host_state ORDER BY kind,id').all(),
+  };
+}
+
+test('rollover commits archive, locator and empty successor, and repeats without a second write', async () => {
+  const paused = await pausedWork();
+  installSchema();
+  const closed = paused.paused.ledger;
+  const { maintenance, receipt, rollover, locator } = rollOver(paused);
+  const committed = rolloverRows();
+
+  expect(maintenance.commitLedgerRollover(receipt, paused.paused.ledgerVersion)).toEqual(rollover);
+  expect(rolloverRows()).toEqual(committed);
+  await maintenance.releaseMaintenanceFence(receipt);
+
+  expect(readPresentSnapshot(maintenance, identity).ledger).toMatchObject({
+    revision: closed.revision + 1,
+    open_generation: closed.open_generation + 1,
+    next_sequence: closed.next_sequence,
+    tickets: [],
+    claims: [],
+    operations: [],
+  });
+  expect(locator).toMatchObject({
+    work_version: paused.paused.workVersion,
+    journal_version: paused.journal.version,
+    ticket_id: closed.tickets[0]!.ticket_id,
+    operation_id: rollover.operation_id,
+    archive: { revision: closed.revision, digest: paused.paused.ledgerVersion.digest },
+  });
+
+  expect(maintenance.commitLedgerRollover(receipt, paused.paused.ledgerVersion)).toEqual(rollover);
+  expect(rolloverRows().archive).toEqual(committed.archive);
+});
+
+test('rollover rolls every row back when a write inside the commit fails', async () => {
+  const paused = await pausedWork();
+  installSchema();
+
+  for (const [name, event] of [
+    ['fault_locator', 'BEFORE INSERT ON agent_host_ledger_archive_locator'],
+    ['fault_ledger', 'BEFORE UPDATE ON agent_host_state'],
+  ] as const) {
+    const before = rolloverRows();
+    database.exec(`CREATE TEMP TRIGGER ${name} ${event} BEGIN SELECT RAISE(ABORT, '${name}'); END`);
+
+    expect(() => rollOver(paused, name)).toThrow(name);
+    expect(rolloverRows()).toEqual(before);
+    database.exec(`DROP TRIGGER temp.${name}`);
+    database.exec('DELETE FROM agent_host_maintenance');
+  }
+});
+
+test('rollover refuses a stale Ledger version, an ambiguous pause and an unlinked pause', async () => {
+  const paused = await pausedWork();
+  installSchema();
+  const maintenance = rolloverStore(database, identity.project_ids);
+  const receipt = acquireRolloverFence(maintenance, 'refused', identity.project_ids);
+  const closed = paused.paused.ledger;
+  const ticket = firstOf(closed.tickets, 'paused ticket');
+  const claim = firstOf(closed.claims, 'paused claim');
+  const release = firstOf(closed.operations, 'pause release');
+
+  const refuse = (message: RegExp, version: { revision: number; digest: string }) => {
+    const before = rolloverRows();
+
+    expect(() => maintenance.commitLedgerRollover(receipt, version)).toThrow(message);
+    expect(rolloverRows()).toEqual(before);
+  };
+
+  refuse(/compare-and-swap/u, { ...paused.paused.ledgerVersion, digest: 'd'.repeat(64) });
+
+  const ambiguous = writeActiveLedger({
+    ...closed,
+    next_sequence: closed.next_sequence + 1,
+    tickets: [
+      ticket,
+      { ...ticket, ticket_id: 'second-release', sequence: closed.next_sequence, claim_ids: ['second-claim'] },
+    ],
+    claims: [claim, { ...claim, claim_id: 'second-claim', ticket_id: 'second-release' }],
+    operations: [release, { ...release, operation_id: 'second-release-op', ticket_id: 'second-release' }],
+  });
+
+  refuse(/exactly one released ticket/u, ambiguous);
+  refuse(/exactly one released ticket/u, writeActiveLedger({ ...closed, operations: [] }));
+});
+
+test('a later rollover keeps the exact earlier locator of a still paused Work', async () => {
+  const paused = await pausedWork();
+  await rolledOver(paused);
+  const before = rolloverRows();
+  // Fixture only: a retained released fence blocks a second rollover until its proof has its own owner.
+  database.exec('DELETE FROM agent_host_maintenance');
+  const maintenance = rolloverStore(database, identity.project_ids);
+  const receipt = acquireRolloverFence(maintenance, 'rollover-later', identity.project_ids);
+
+  const current = database
+    .query<{ revision: number; digest: string }, []>("SELECT revision,digest FROM agent_host_state WHERE kind='ledger'")
+    .get()!;
+
+  maintenance.commitLedgerRollover(receipt, current);
+  await maintenance.releaseMaintenanceFence(receipt);
+
+  expect(rolloverRows().locator).toEqual(before.locator);
+  expect(resume(paused)).toMatchObject({ status: 'resumed' });
 });

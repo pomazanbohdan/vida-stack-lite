@@ -2,7 +2,7 @@ import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import type { HostStateStore, StateVersion, WorkIdentity, WorkState } from '../host-state.js';
 import type { MastraSessionLedger } from './persistent-session-handoff.js';
 import { sameCoordinationStrings, type CoordinationLedger } from '../contracts/envelopes.js';
-import { isNumberValue } from '../contracts/predicate-primitives.js';
+import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
 function requireResume(condition: {} | null | undefined, message: string): asserts condition {
   if (!condition) throw new Error(`paused local work resume: ${message}`);
@@ -135,7 +135,7 @@ export function assertNoPausedLocalContenders(activeLedger: CoordinationLedger, 
 }
 
 /** Select the same proven released owner before intent publication and lease reacquisition. */
-export function selectPausedLocalOwner(
+function selectPausedLocalOwner(
   work: WorkState,
   ledger: CoordinationLedger,
   identity: WorkIdentity,
@@ -155,12 +155,66 @@ export function selectPausedLocalOwner(
   return owner;
 }
 
+/** Rollover links a pause only when the closing Ledger holds one possible release for the Work. */
+export function selectRolloverPausedRelease(
+  allowedResources: readonly string[],
+  ledger: CoordinationLedger,
+  identity: WorkIdentity,
+  sourceDigest: string,
+) {
+  const candidates = ledger.tickets.filter(
+    (ticket) =>
+      ticket.work_id === identity.work_id &&
+      ticket.status === 'released' &&
+      ledger.operations.some((operation) => operation.ticket_id === ticket.ticket_id && operation.kind === 'release'),
+  );
+
+  requireResume(candidates.length === 1, 'rollover needs exactly one released ticket for this pause');
+  const ticket = candidates[0]!;
+
+  const { oldClaim } = validatePausedLocalReleaseProvenance(
+    allowedResources,
+    ledger,
+    identity,
+    ticket.thread_id,
+    sourceDigest,
+    ticket.ticket_id,
+  );
+
+  const release = ledger.operations.find(
+    (operation) => operation.ticket_id === ticket.ticket_id && operation.kind === 'release',
+  )!;
+
+  const releaseOperationId = release.operation_id;
+  requireResume(isStringValue(releaseOperationId), 'released owner operation identity is missing');
+
+  return { ticket_id: ticket.ticket_id, claim_id: oldClaim.claim_id, release_operation_id: releaseOperationId };
+}
+
+type ArchivedPausedRelease = NonNullable<ReturnType<HostStateStore['readPausedReleaseArchive']>>;
+
+export type PausedReleaseArchiveReader = (
+  point: Parameters<HostStateStore['readPausedReleaseArchive']>[0],
+) => ArchivedPausedRelease | undefined;
+
+/** The archive proves an exactly linked pause; without a link the release must be in the active Ledger. */
+export function selectLinkedPausedLocalOwner(
+  work: WorkState,
+  activeLedger: CoordinationLedger,
+  input: { readonly identity: WorkIdentity; readonly nativeSessionHandle: string; readonly sourceDigest: string },
+  archived: ArchivedPausedRelease | undefined,
+) {
+  return archived
+    ? selectArchivedPausedLocalOwner(work, activeLedger, input, archived)
+    : selectPausedLocalOwner(work, activeLedger, input.identity, input.nativeSessionHandle, input.sourceDigest);
+}
+
 /** Archived rows prove only the release; rights and contenders stay with the active Ledger. */
 function selectArchivedPausedLocalOwner(
   work: WorkState,
   activeLedger: CoordinationLedger,
   input: { readonly identity: WorkIdentity; readonly nativeSessionHandle: string; readonly sourceDigest: string },
-  archived: NonNullable<ReturnType<HostStateStore['readPausedReleaseArchive']>>,
+  archived: ArchivedPausedRelease,
 ) {
   const owner = validatePausedLocalReleaseProvenance(
     work.binding.allowed_resources,
@@ -242,9 +296,7 @@ export function resumePausedLocalWork(input: {
     journal_version: journal.version,
   });
 
-  const { prior, oldClaim } = archived
-    ? selectArchivedPausedLocalOwner(work, host.ledger, input, archived)
-    : selectPausedLocalOwner(work, host.ledger, input.identity, input.nativeSessionHandle, input.sourceDigest);
+  const { prior, oldClaim } = selectLinkedPausedLocalOwner(work, host.ledger, input, archived);
 
   const now = input.now ?? new Date().toISOString();
   requireResume(Number.isFinite(Date.parse(now)), 'resume timestamp invalid');

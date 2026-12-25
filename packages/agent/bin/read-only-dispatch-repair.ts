@@ -43,7 +43,12 @@ export function planReadOnlyDispatchRepair(
     input.attempt,
   );
 
-  return buildReadOnlyDispatchRepairPlan({ ...input, snapshot, projectContext: project });
+  return buildReadOnlyDispatchRepairPlan({
+    ...input,
+    snapshot,
+    projectContext: project,
+    readPausedReleaseArchive: (point) => store.readPausedReleaseArchive(point),
+  });
 }
 
 /** Host owns the producer-fenced commit and repeats only synchronous validation. */

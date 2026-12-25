@@ -67,6 +67,7 @@ import { compareScopedSourceSnapshots } from './scoped-source-snapshot-compariso
 import { attachObservedSourcePreparation } from './source-preflight-operations.js';
 import type { WorkflowSessionReservation } from '../runtime-kernel.js';
 import type { HostStateStore } from '../host-state.js';
+import { transferWorkspacePausedReleaseLocator } from '../config/host-ledger-archive.js';
 import {
   validateActivationUse,
   validateObservedActivationUseWritePlan,
@@ -942,7 +943,13 @@ interface ReadOnlyDispatchPlanFields {
 type ReadOnlyDispatchPlan = ReadOnlyDispatchPlanFields &
   (
     | { readonly schema: 'VidaReadOnlyDispatchRepairPlan/v1'; readonly maintenance_generation?: unknown }
-    | { readonly schema: 'VidaReadOnlyDispatchRepairPlan/v2'; readonly maintenance_generation: number }
+    | {
+        readonly schema: 'VidaReadOnlyDispatchRepairPlan/v2';
+        readonly maintenance_generation: number;
+        readonly repository_id: string;
+        readonly project_ids: readonly string[];
+        readonly integrations_digest: string;
+      }
   );
 
 const dispatchPlanFields = {
@@ -987,8 +994,13 @@ const validDispatchPlan = lazyValidator(() =>
       {
         if: { properties: { schema: { const: 'VidaReadOnlyDispatchRepairPlan/v2' } } },
         then: {
-          required: ['maintenance_generation'],
-          properties: { maintenance_generation: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER } },
+          required: ['maintenance_generation', 'repository_id', 'project_ids', 'integrations_digest'],
+          properties: {
+            maintenance_generation: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+            repository_id: { type: 'string' },
+            project_ids: { type: 'array', items: { type: 'string' } },
+            integrations_digest: { type: 'string' },
+          },
         },
       },
     ],
@@ -1474,6 +1486,34 @@ export class MastraSessionLedger {
       : null;
   }
 
+  /** A replacement keeps the pause open, so its archive link follows the new Journal version. */
+  #carryPausedReleaseLink(
+    plan: ReadOnlyDispatchPlan,
+    before: MastraSessionLedgerSnapshot,
+    next: MastraSessionLedgerState,
+  ): void {
+    // A v1 plan predates the rollover tables and carries no exact Work version.
+    if (plan.schema === 'VidaReadOnlyDispatchRepairPlan/v1') return;
+
+    transferWorkspacePausedReleaseLocator(
+      this.#database,
+      this.#workspaceId,
+      {
+        identity: {
+          repository_id: plan.repository_id,
+          project_ids: [...plan.project_ids],
+          integrations_digest: plan.integrations_digest,
+          work_id: plan.work_id,
+        },
+        attempt: plan.attempt,
+        run_id: next.run_id,
+        work_version: plan.work_version,
+        journal_version: before.version,
+      },
+      { revision: before.version.revision + 1, digest: canonicalJsonDigest(next) },
+    );
+  }
+
   /** Switch one native issue under CAS; Mastra's logical action and old v1 shape remain stable. */
   activateReadOnlyReplacement(
     workId: string,
@@ -1590,6 +1630,7 @@ export class MastraSessionLedger {
           );
 
         requireState(updated.changes === 1, 'read-only dispatch journal CAS conflict');
+        this.#carryPausedReleaseLink(plan, current, state);
         this.#database.exec(
           'CREATE TABLE IF NOT EXISTS agent_host_readonly_dispatch_activation (workspace_id TEXT NOT NULL, work_id TEXT NOT NULL, attempt INTEGER NOT NULL, logical_action_id TEXT NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(workspace_id,work_id,attempt,logical_action_id))',
         );
@@ -1900,6 +1941,7 @@ export class MastraSessionLedger {
           );
 
         requireState(changed.changes === 1, 'replacement report journal CAS conflict');
+        this.#carryPausedReleaseLink(plan, current, state);
         this.#database.exec(
           'CREATE TABLE IF NOT EXISTS agent_host_readonly_dispatch_outcome (workspace_id TEXT NOT NULL, work_id TEXT NOT NULL, attempt INTEGER NOT NULL, logical_action_id TEXT NOT NULL, payload TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(workspace_id,work_id,attempt,logical_action_id))',
         );

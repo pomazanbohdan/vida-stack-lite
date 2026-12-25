@@ -24,6 +24,8 @@ const receiptSchema = z.strictObject({
   maintenance_generation: revisionSchema,
 });
 
+export type LedgerRolloverReceipt = Readonly<z.infer<typeof receiptSchema>>;
+
 const archiveProjection = z.strictObject({
   workspace_id: digestSchema,
   archived_revision: revisionSchema,
@@ -57,6 +59,8 @@ const pausedReleaseLocatorSchema = z.strictObject({
   operation_id: textSchema,
   archive: archiveKeySchema,
 });
+
+export type PausedReleaseLocator = Readonly<z.infer<typeof pausedReleaseLocatorSchema>>;
 
 const locatorProjection = z.strictObject({
   operation_id: textSchema,
@@ -106,10 +110,107 @@ export function readWorkspacePausedReleaseArchive(database: Database, workspaceI
 
   const archived = readArchive(database, workspaceId, locator.archive);
 
-  if (archived.operationId !== locator.operation_id)
+  if (archived.receipt.operation_id !== locator.operation_id)
     throw new Error('paused release locator differs from its archive rollover');
 
   return { ledger: archived.ledger, locator };
+}
+
+/** The committed receipt of this rollover operation, verified against its archive row. */
+export function readWorkspaceLedgerRollover(database: Database, workspaceId: string, operationId: string) {
+  if (!hasLedgerRolloverSchema(database)) return undefined;
+
+  const row = database
+    .query<{ archived_revision: number; archived_digest: string }, [string, string]>(
+      'SELECT archived_revision,archived_digest FROM agent_host_ledger_archive WHERE workspace_id=? AND operation_id=?',
+    )
+    .get(workspaceId, operationId);
+
+  return row
+    ? readArchive(database, workspaceId, {
+        workspace_id: workspaceId,
+        revision: row.archived_revision,
+        digest: row.archived_digest,
+      }).receipt
+    : undefined;
+}
+
+/** Inserts are exclusive: an existing row for the same archive or pause fails the caller's transaction. */
+export function insertWorkspaceLedgerArchive(
+  database: Database,
+  ledgerBytes: Uint8Array,
+  receipt: LedgerRolloverReceipt,
+): void {
+  const checked = receiptSchema.parse(receipt);
+
+  database
+    .query('INSERT INTO agent_host_ledger_archive VALUES (?,?,?,?,?,?,?)')
+    .run(
+      checked.workspace_id,
+      checked.archived_head.revision,
+      checked.archived_head.digest,
+      checked.operation_id,
+      ledgerBytes,
+      canonicalJson(checked),
+      canonicalJsonDigest(checked),
+    );
+}
+
+export function insertWorkspacePausedReleaseLocator(database: Database, locator: PausedReleaseLocator): void {
+  const checked = pausedReleaseLocatorSchema.parse(locator);
+
+  database
+    .query('INSERT INTO agent_host_ledger_archive_locator VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+    .run(
+      checked.archive.workspace_id,
+      'paused_release',
+      checked.identity.work_id,
+      checked.attempt,
+      checked.run_id,
+      checked.work_version.revision,
+      checked.operation_id,
+      checked.archive.revision,
+      checked.archive.digest,
+      canonicalJson(checked),
+      canonicalJsonDigest(checked),
+    );
+}
+
+/**
+ * Carry an exact pause link across a Journal write that keeps the pause open. The caller's transaction
+ * must hold that write; without a locator there is nothing to carry.
+ */
+export function transferWorkspacePausedReleaseLocator(
+  database: Database,
+  workspaceId: string,
+  from: PausedReleasePoint,
+  journalVersion: PausedReleasePoint['journal_version'],
+): void {
+  if (!database.inTransaction) throw new Error('paused release transfer requires its Journal transaction');
+
+  const current = readWorkspacePausedReleaseArchive(database, workspaceId, from);
+
+  if (!current) return;
+
+  const next = pausedReleaseLocatorSchema.parse({ ...current.locator, journal_version: journalVersion });
+
+  const changed = database
+    .query(
+      "UPDATE agent_host_ledger_archive_locator SET payload=?,digest=? WHERE workspace_id=? AND kind='paused_release' " +
+        'AND work_id=? AND attempt=? AND run_id=? AND work_revision=? AND digest=?',
+    )
+    .run(
+      canonicalJson(next),
+      canonicalJsonDigest(next),
+      workspaceId,
+      from.identity.work_id,
+      from.attempt,
+      from.run_id,
+      from.work_version.revision,
+      canonicalJsonDigest(current.locator),
+    );
+
+  if (changed.changes !== 1) throw new Error('paused release locator transfer conflict');
 }
 
 export function readWorkspaceLedgerArchive(database: Database, workspaceId: string, locator: LedgerArchiveKey) {
@@ -191,5 +292,5 @@ function readArchive(database: Database, workspaceId: string, locator: LedgerArc
   )
     throw new Error('historical Ledger still contains live coordination rights');
 
-  return { ledger: result.ledger, operationId: receipt.operation_id };
+  return { ledger: result.ledger, receipt };
 }

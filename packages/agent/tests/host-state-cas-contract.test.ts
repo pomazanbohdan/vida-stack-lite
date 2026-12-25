@@ -43,6 +43,7 @@ const sites: [number, string][] = [
   [7, 'attempt work compare-and-swap conflict'],
   [7, 'migration rebind compare-and-swap conflict'],
   [7, 'state write did not change exactly one row'],
+  [8, 'Ledger rollover compare-and-swap conflict'],
   [8, 'successor ledger CAS conflict'],
   [9, 'repair work CAS conflict'],
   [9, 'successor work CAS conflict'],

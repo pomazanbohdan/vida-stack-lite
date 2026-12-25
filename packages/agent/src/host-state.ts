@@ -8,10 +8,16 @@ import {
   type CanonicalJsonValue,
 } from './contracts/canonical-json-core.js';
 import { validateWorkState } from './contracts/work-state-schema.js';
+import { selectRolloverPausedRelease } from './orchestration/resume-paused-local-work.js';
 import {
+  insertWorkspaceLedgerArchive,
+  insertWorkspacePausedReleaseLocator,
   readWorkspaceLedgerArchive,
+  readWorkspaceLedgerRollover,
   readWorkspacePausedReleaseArchive,
   type LedgerArchiveKey,
+  type LedgerRolloverReceipt,
+  type PausedReleaseLocator,
   type PausedReleasePoint,
 } from './config/host-ledger-archive.js';
 import { assertLedgerRolloverSchema } from './config/host-ledger-rollover-schema.js';
@@ -10395,6 +10401,174 @@ export class HostStateStore {
       .transaction(() => readWorkspacePausedReleaseArchive(this.#database, this.#workspaceId, point))
       .deferred();
   }
+  /**
+   * One explicit rollover under the caller's held fence: archive, receipt, paused-release locators and
+   * the empty successor commit together. Nothing triggers it; the caller releases the fence after it.
+   */
+  commitLedgerRollover(receipt: MaintenanceFenceReceipt, expectedLedger: StateVersion): LedgerRolloverReceipt {
+    const input = snapshot(receipt);
+    requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
+
+    return this.#transactionWithProducerFence(() => {
+      assertLedgerRolloverSchema(this.#database);
+      const operationId = input.fence.binding.operation_id;
+      const committed = readWorkspaceLedgerRollover(this.#database, this.#workspaceId, operationId);
+
+      if (committed) {
+        requireState(
+          canonicalJsonDigest(committed.archived_head) === canonicalJsonDigest(expectedLedger),
+          'Ledger rollover operation archived another Ledger version',
+        );
+
+        return snapshot(committed);
+      }
+
+      const { fence, works } = this.#assertMaintenanceReceipt(input);
+      this.#assertMaintenanceQuiescent(works);
+      const { ledger, version } = this.#readLedgerState();
+      requireState(ledger !== null, 'Ledger rollover requires a shared Ledger');
+      matchesExpected(version, expectedLedger);
+      requireState(
+        ledger.tickets.every((ticket) => ticket.status === 'released' || ticket.status === 'read_only'),
+        'open coordination tickets block Ledger rollover',
+      );
+
+      const successor: CoordinationLedger = {
+        ...ledger,
+        revision: ledger.revision + 1,
+        open_generation: ledger.open_generation + 1,
+        tickets: [],
+        claims: [],
+        notices: [],
+        dispositions: [],
+        contours: [],
+        batches: [],
+        rebinds: [],
+        operations: [],
+        retirements: [],
+      };
+
+      const successorVersion = { revision: successor.revision, digest: coordinationLedgerDigest(successor) };
+      const archive = { workspace_id: this.#workspaceId, revision: version!.revision, digest: version!.digest };
+
+      const rollover: LedgerRolloverReceipt = {
+        schema: 'LedgerRolloverReceipt/v1',
+        workspace_id: this.#workspaceId,
+        operation_id: operationId,
+        start_head: version!,
+        archived_head: version!,
+        new_head: successorVersion,
+        maintenance_generation: fence.generation,
+      };
+
+      const points = this.#linkPausedWorksForRollover(works, ledger, { operation_id: operationId, archive });
+      insertWorkspaceLedgerArchive(this.#database, Buffer.from(coordinationLedgerJson(ledger)), rollover);
+
+      for (const { locator } of points) {
+        if (locator) insertWorkspacePausedReleaseLocator(this.#database, locator);
+      }
+
+      const changed = this.#database
+        .query(
+          "UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='ledger' AND id='shared' AND revision=? AND digest=?",
+        )
+        .run(
+          successorVersion.revision,
+          coordinationLedgerJson(successor),
+          successorVersion.digest,
+          this.#workspaceId,
+          version!.revision,
+          version!.digest,
+        );
+
+      requireState(changed.changes === 1, 'Ledger rollover compare-and-swap conflict');
+      // Readback before commit: a row the readers would refuse rolls the whole rollover back.
+      readWorkspaceLedgerArchive(this.#database, this.#workspaceId, archive);
+
+      for (const { point } of points) {
+        requireState(
+          readWorkspacePausedReleaseArchive(this.#database, this.#workspaceId, point) !== undefined,
+          'Ledger rollover paused release readback is missing',
+        );
+      }
+
+      return snapshot(rollover);
+    }).immediate();
+  }
+
+  /** Every suspended Work keeps an exact archived release, or the rollover is refused. */
+  #linkPausedWorksForRollover(
+    works: readonly WorkState[],
+    ledger: CoordinationLedger,
+    closing: { readonly operation_id: string; readonly archive: LedgerArchiveKey },
+  ): readonly { readonly point: PausedReleasePoint; readonly locator: PausedReleaseLocator | null }[] {
+    return works.flatMap<{ point: PausedReleasePoint; locator: PausedReleaseLocator | null }>((work) => {
+      if (work.lifecycle.phase === 'COMPLETE' || work.request_transition?.successor_work_id != null) return [];
+      const workId = work.binding.lifecycle_work_id;
+
+      for (const table of ['agent_host_stopped_source_capture', 'agent_host_historical_terminal_synthesis_capture']) {
+        requireState(
+          !historyTableExists(this.#database, table) ||
+            this.#database
+              .query(`SELECT 1 FROM ${table} WHERE workspace_id=? AND work_id=?`)
+              .get(this.#workspaceId, workId) === null,
+          'Ledger rollover has no archive locator for this retained capture',
+        );
+      }
+
+      if (work.execution.status !== 'suspended') return [];
+
+      const identity: PausedReleasePoint['identity'] = {
+        repository_id: work.binding.repository_id,
+        project_ids: [...work.binding.project_ids],
+        integrations_digest: work.binding.integrations_digest,
+        work_id: workId,
+      };
+
+      const workRow = readWorkspaceStateSqlRow(this.#database, this.#workspaceId, 'work', identityKey(identity));
+      const journal = this.#readWorkSessionJournal(identity, work);
+      requireState(workRow !== null && journal !== null, 'paused work has no Journal to link at rollover');
+      requireState(
+        !journal.state.items.some(
+          (item) => item.issue_id !== null && item.observation === null && item.research_activation,
+        ),
+        'Ledger rollover has no archive locator for pending research bookkeeping',
+      );
+
+      const point: PausedReleasePoint = {
+        identity,
+        attempt: journal.attempt,
+        run_id: work.execution.run_id!,
+        work_version: { revision: workRow.revision, digest: workRow.digest },
+        journal_version: journal.version,
+      };
+
+      // An exact locator of an earlier rollover stays valid.
+      if (readWorkspacePausedReleaseArchive(this.#database, this.#workspaceId, point))
+        return [{ point, locator: null }];
+
+      requireState(
+        work.execution.run_id === journal.state.run_id &&
+          journal.state.source_scope?.digest === work.binding.work_source_revision,
+        'paused work Journal differs from its Work',
+      );
+
+      const release = selectRolloverPausedRelease(
+        work.binding.allowed_resources,
+        ledger,
+        identity,
+        work.binding.work_source_revision,
+      );
+
+      return [
+        {
+          point,
+          locator: { schema: 'PausedReleaseArchiveLocator/v1' as const, ...point, ...release, ...closing },
+        },
+      ];
+    });
+  }
+
   /** Inspect closed ownership against an exact captured fence; no working capability escapes this read. */
   readTerminalHostStateSnapshot(identity: WorkIdentity, expectedFence: MaintenanceFence | null): HostStateSnapshot {
     const expected = expectedFence === null ? null : checkedMaintenanceFence(expectedFence);
@@ -10768,6 +10942,8 @@ export class HostStateStore {
         actor: plan.actor,
         timestamp: plan.timestamp,
         snapshot: { host, journal },
+        readPausedReleaseArchive: (point) =>
+          readWorkspacePausedReleaseArchive(this.#database, this.#workspaceId, point),
       });
 
       const planPayload = canonicalJson(plan);

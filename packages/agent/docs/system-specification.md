@@ -3402,11 +3402,26 @@ work, attempt, run and paused Work revision. Its canonical
 present locator that differs in any field, digest or archived record refuses
 before effects; no other release is substituted. Without a locator the release
 must be proven in the active Ledger. The newest archive, a release revision and
-the current head are never used to find one. Contender checks, generation, FIFO
-sequence and Host/Journal CAS stay on the active state. No Source writer
-publishes locators: rollover publication and activation remain open. A version
-change between pause and resume, including read-only replacement activation,
-refuses until the publishing transition owns its transfer.
+the current head are never used to find one. Read-only repair preflight applies
+the same rule. Contender checks, generation, FIFO sequence and Host/Journal CAS
+stay on the active state.
+
+`commitLedgerRollover` is the only publisher. It runs once per explicit call under
+the caller's held maintenance fence; no threshold, CLI command or Runtime path
+calls it. One transaction writes the archive, its receipt, every new locator and
+the empty successor with the next revision and open generation and an unchanged
+`next_sequence`; any refusal or failed write leaves all of them absent. A repeat
+by the same fence operation returns the stored receipt. Every suspended,
+unsuperseded, incomplete Work must keep an exact earlier locator or have exactly
+one released ticket with its release in the closing Ledger, with a matching
+Journal; several releases, no release, a retained stopped-source or terminal
+synthesis capture, or pending research bookkeeping refuse the rollover.
+
+A read-only replacement activation or report on the paused Work moves the
+locator's `journal_version` in the same transaction as the Journal write. Any
+other version change between pause and resume refuses. The drain and pending
+record, automatic triggering, the writer-correction and config-rebind archive
+readers, schema installation on a working store and activation remain open.
 
 Risk filtering preserves each action's original configured assignment index.
 The configured DAG's declared terminal stages identify terminal synthesis
