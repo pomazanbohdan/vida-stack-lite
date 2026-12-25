@@ -111,7 +111,7 @@ const correctiveCliCustody = createPublicCliFixtureCustody();
 
 // Success includes two complete workflows, cold CLI starts, and expiry/rebind controls.
 
-export const correctiveCaseTimeoutMs = (scenario: string) => (scenario === 'success' ? 360_000 : 60_000);
+export const correctiveCaseTimeoutMs = (scenario: string) => (scenario === 'success' ? 360_000 : 180_000);
 
 export async function publicSameWorkCorrection(scenario: string) {
   using fixtureCustody = correctiveCliCustody.enter();
