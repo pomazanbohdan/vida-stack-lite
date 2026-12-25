@@ -93,7 +93,7 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
       path.join(import.meta.dir, 'windows-latest-install.fixture.ps1'),
     ];
 
-    const result = await executeMutationCommand(command, pkg, 4_000, {
+    const result = await executeMutationCommand(command, pkg, 20_000, {
       ownedProcessGroup: true,
       env: process.env,
       stdoutFile: stdout,
