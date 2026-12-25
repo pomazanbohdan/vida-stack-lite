@@ -85,7 +85,6 @@
         "ResearchDecisionError": {},
         "registryDigest": {},
         "sha256": {},
-        "validateDecisionRecord": {},
         "validateInstructionRegistry": {}
       },
       "types": {
@@ -95,7 +94,6 @@
         "DecisionAuthority": {},
         "DecisionEvidenceRef": {},
         "DecisionOption": {},
-        "DecisionRecord": {},
         "DecisionRevisit": {},
         "DocumentationChangeEvent": {},
         "ExternalValidation": {},
@@ -108,7 +106,6 @@
         "ResearchDecisionActivationClass": {},
         "ResearchDecisionEvidenceClass": {},
         "ResearchDecisionOptionStatus": {},
-        "ResearchDecisionRecordOptions": {},
         "ResearchDecisionStatus": {},
         "ResearchFinding": {},
         "ResearchOption": {},
