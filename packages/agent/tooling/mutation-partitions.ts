@@ -1040,6 +1040,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'src/orchestration/workflow-obligations.ts',
       ],
       tests: [
+        'tests/execution-catalog-compiler-gates.test.ts',
         'tests/execution-catalog-compiler.test.ts',
         'tests/execution-catalog-contract.test.ts',
         'tests/workflow-plan-contract.test.ts',
