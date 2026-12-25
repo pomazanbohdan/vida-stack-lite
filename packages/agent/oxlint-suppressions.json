@@ -900,17 +900,6 @@
       "count": 1
     }
   },
-  "src/research-journal-contract.ts": {
-    "anti-slop/no-object-parameters": {
-      "count": 1
-    },
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 7
-    }
-  },
   "src/runtime-initialization.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 1

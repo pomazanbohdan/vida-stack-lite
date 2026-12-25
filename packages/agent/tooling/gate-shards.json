@@ -373,6 +373,7 @@
     "tests/research-journal-common-bindings-differential.test.ts": 0,
     "tests/research-journal-completeness-differential.test.ts": 0,
     "tests/research-journal-external-differential.test.ts": 0,
+    "tests/research-journal-input-validation.test.ts": 0,
     "tests/research-journal-instruction-entry-differential.test.ts": 0,
     "tests/research-journal-instruction-registry-differential.test.ts": 0,
     "tests/research-journal-ready-trace-differential.test.ts": 0,

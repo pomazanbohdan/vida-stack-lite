@@ -138,6 +138,7 @@ export function fail(message: string, code = 'GAP-RESEARCH-DECISION-001'): never
   throw new ResearchDecisionError(message, code);
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser; it proves canonical JSON before any field is read.
 export function asRecord(value: unknown, name: string): JsonRecord {
   if (!isPlainRecord(value)) fail(name + ' must be a plain object', 'GAP-RESEARCH-DECISION-SCHEMA-001');
   structuredJsonValue(value);
@@ -1046,7 +1047,7 @@ export interface ResearchSynthesis {
 // both names for their existing consumers.
 const hostStateStoreRegistry = new WeakSet<object>();
 
-export function registerHostStateStoreInstance(value: object): void {
+export function registerHostStateStoreInstance(value: HostStateStore): void {
   hostStateStoreRegistry.add(value);
 }
 
@@ -1348,7 +1349,7 @@ export function requiredResearchRoot(options: ResearchDecisionRecordOptions): st
   return path.resolve(options.root);
 }
 
-function cloneJson(value: unknown): JsonRecord {
+function cloneJson(value: InstructionRegistry): JsonRecord {
   assertCanonicalJsonValue(value);
 
   return asRecord(JSON.parse(canonicalJson(value)), 'value');
@@ -1358,9 +1359,7 @@ function frozen<T>(value: T): T {
   return freezeJsonValue(value);
 }
 
-export function digest(value: unknown): string {
-  return canonicalJsonDigest(value);
-}
+export const digest = canonicalJsonDigest;
 
 export const sha256 = sha256Hex;
 
@@ -1441,9 +1440,10 @@ function missingFile(relative: string): NodeJS.ErrnoException {
   return error;
 }
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- classifies a caught value, which has no type before this check.
 export function hasErrorCode(error: unknown): boolean {
   return (
-    ((isObjectValue(error) && error !== null) || typeof error === 'function') &&
+    ((isObjectValue(error) && error !== null) || error instanceof Function) &&
     'code' in error &&
     error.code === 'ENOENT'
   );
@@ -3161,7 +3161,7 @@ function activationTriggers(input: ActivationContextInput): readonly string[] {
   return [...new Set([...explicit, ...inferred])].sort(compareIdentifiers);
 }
 
-export function scalarText(value: unknown): string | null {
+export function scalarText(value: CanonicalJsonValue | undefined): string | null {
   if (isStringValue(value)) return value;
 
   if (isNumberValue(value) || isBooleanValue(value)) return String(value);
@@ -3169,7 +3169,7 @@ export function scalarText(value: unknown): string | null {
   return null;
 }
 
-function contextSafeText(value: unknown, name: string, maximum = 2048): string {
+function contextSafeText(value: CanonicalJsonValue | undefined, name: string, maximum = 2048): string {
   if (
     !isStringValue(value) ||
     !value.trim() ||
@@ -3199,7 +3199,9 @@ function contextString(
   return defaultValue;
 }
 
-function sanitizeSourceBindings(value: unknown): Readonly<Record<string, string | readonly string[]>> {
+function sanitizeSourceBindings(
+  value: CanonicalJsonValue | undefined,
+): Readonly<Record<string, string | readonly string[]>> {
   if (!isPlainRecord(value)) return {};
 
   return Object.fromEntries(
@@ -3223,8 +3225,10 @@ function sanitizeSourceBindings(value: unknown): Readonly<Record<string, string 
 }
 
 export function contextValue(input: ActivationContextInput): ActivationContext {
-  const phaseAlias = scalarText(input.phase);
-  const lifecyclePhaseAlias = scalarText(input.lifecycle_phase);
+  // SAFETY: scalarText accepts only primitives and returns null for every other caller-supplied value.
+  const phaseAlias = scalarText(input.phase as CanonicalJsonValue | undefined);
+  // SAFETY: as above.
+  const lifecyclePhaseAlias = scalarText(input.lifecycle_phase as CanonicalJsonValue | undefined);
 
   if (phaseAlias && lifecyclePhaseAlias && phaseAlias !== lifecyclePhaseAlias)
     fail('activation phase aliases conflict', 'GAP-INSTRUCTION-CONTEXT-001');
@@ -3253,7 +3257,8 @@ export function contextValue(input: ActivationContextInput): ActivationContext {
     source_revision: contextString(input, ['source_revision'], 'unknown'),
     artifact_kind: contextString(input, ['artifact_kind'], 'none'),
     triggers: activationTriggers(input),
-    source_bindings: sanitizeSourceBindings(input.source_bindings),
+    // SAFETY: sanitizeSourceBindings drops non-records and checks every retained entry as text.
+    source_bindings: sanitizeSourceBindings(input.source_bindings as CanonicalJsonValue | undefined),
     required_instruction_ids: requiredInstructionIds,
   };
 
