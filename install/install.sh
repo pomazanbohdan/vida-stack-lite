@@ -97,7 +97,11 @@ semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 release_version=${tag#v}
 download() {
   local item=$1 destination=$2 limit=$3
-  curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 120 "$repo/releases/download/$tag/$item" | head -c "$((limit + 1))" > "$destination" || fail "Could not download $item."
+  local -a timing=(--max-time 120)
+  if [[ $item == vida-agent-bun-linux-x64 ]]; then
+    timing=(--max-time 900 --speed-limit 1 --speed-time 120)
+  fi
+  curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 "${timing[@]}" "$repo/releases/download/$tag/$item" | head -c "$((limit + 1))" > "$destination" || fail "Could not download $item."
   [[ $(wc -c < "$destination") -le $limit ]] || fail "$item exceeds its size limit."
 }
 manifest=$stage/vida-agent-bun-linux-x64.manifest.json

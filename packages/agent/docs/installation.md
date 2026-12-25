@@ -35,7 +35,10 @@ receipt and JUnit are audit evidence, not a second admission proof.
 
 Linux uses the published `install.sh` with Bash and system utilities. It verifies
 the selected release checksum and installs the native executable without jq or an
-external language runtime. On an exact repeat, it verifies the published
+external language runtime. The executable download has a 15-minute deadline
+and stops if throughput stays below one byte per second for two minutes.
+Checksum and manifest downloads keep their two-minute deadlines.
+On an exact repeat, it verifies the published
 manifest and asset availability, then validates the owned executable and its
 receipt in place. CI retains its external-install result for the exact
 published release. [Runtime next actions](next-actions.md) records remaining

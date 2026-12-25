@@ -100,7 +100,13 @@ function releaseMock(f: ReturnType<typeof fixture>, mode = 'success', target = f
     `#!/bin/sh
 method=GET
 while [ "$#" -gt 0 ]; do
-  case "$1" in https:*) url=$1 ;; -fsSIL) method=HEAD ;; esac
+  case "$1" in
+    https:*) url=$1 ;;
+    -fsSIL) method=HEAD ;;
+    --max-time) deadline=$2 ;;
+    --speed-time) stall=$2 ;;
+    --speed-limit) minimum=$2 ;;
+  esac
   shift
 done
 printf '%s\\n' "$url" >> "$REQUEST_LOG"
@@ -126,6 +132,9 @@ case "$url" in
       exit 0
     fi
     [ "$MODE" != missing-binary-body ] || exit 22
+    if [ "$MODE" = slow-transfer ]; then
+      [ "$deadline" = 900 ] && [ "$stall" = 120 ] && [ "$minimum" = 1 ] || exit 28
+    fi
     cat "$FIXTURE/${executableName}" ;;
   *) exit 1 ;;
 esac
@@ -156,7 +165,7 @@ test('freezes the release tag and installs the two checksum-bound assets', () =>
   if (!isLinuxHost()) return;
 
   const f = fixture('1.2.3', false, 'home\\slash"quote');
-  const env = releaseMock(f);
+  const env = releaseMock(f, 'slow-transfer');
   const result = f.run([], env);
   expect(result.status, result.stderr).toBe(0);
   expect(JSON.parse(result.stdout)).toMatchObject({
