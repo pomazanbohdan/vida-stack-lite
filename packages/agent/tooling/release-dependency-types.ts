@@ -6,5 +6,3 @@ export type AgentFsSafeArchiveModule = typeof import('@openclaw/fs-safe/archive'
 export type AgentReadArchiveEntry = AgentFsSafeArchiveModule['readArchiveEntry'];
 
 export type AgentLoadZipArchiveWithPreflight = AgentFsSafeArchiveModule['loadZipArchiveWithPreflight'];
-
-export type AgentExtractArchiveModule = Pick<AgentFsSafeArchiveModule, 'extractArchive'>;

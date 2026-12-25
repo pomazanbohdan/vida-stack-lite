@@ -12,11 +12,10 @@ import {
 import { createRequire } from 'node:module';
 import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import type { observePublishedRelease } from './release-github-publication.ts';
 import { readBunPackBytes, type BunPackEntry } from '../../packages/agent/tooling/bun-pack-metadata.ts';
 import { sdkCompatibilityManifest } from '../../packages/agent/tooling/pack-sdk.ts';
-import { fsSafeArchiveEntry } from '../../packages/agent/tooling/fs-safe-archive-entry.ts';
+import { fsSafeArchiveEntry, importFsSafeArchive } from '../../packages/agent/tooling/fs-safe-archive-entry.ts';
 import { ownedTempWorkspace, cleanupOwnedWorkspace } from '../../packages/agent/tooling/owned-staging.ts';
 import { finishWorkspaceDatabaseClose } from '../../packages/agent/src/config/workspace-database-raw.js';
 import { readRuntimeConfigIdentityForObservation } from '../../packages/agent/src/config/runtime-config.ts';
@@ -2234,14 +2233,6 @@ interface QualifiedZipReader {
   loadZipArchiveWithPreflight: AgentLoadZipArchiveWithPreflight;
   extractArchive: AgentFsSafeArchiveModule['extractArchive'];
 }
-function isQualifiedArchiveModule(value: unknown): value is AgentFsSafeArchiveModule {
-  return (
-    isRecord(value) &&
-    typeof value.readArchiveEntry === 'function' &&
-    typeof value.loadZipArchiveWithPreflight === 'function' &&
-    typeof value.extractArchive === 'function'
-  );
-}
 async function qualifiedZIPReader(root: string, sourceRoot = root): Promise<QualifiedZipReader> {
   try {
     const archiveEntry = fsSafeArchiveEntry(path.join(root, 'packages/agent'));
@@ -2251,8 +2242,7 @@ async function qualifiedZIPReader(root: string, sourceRoot = root): Promise<Qual
     const declared = parseJSON(regularBytes(sourceRoot, 'packages/agent/package.json').toString('utf8'));
     const lock = regularBytes(sourceRoot, 'packages/agent/bun.lock').toString('utf8');
     validateCIZIPReaderVersions({ declared, lock, fsSafe, zip });
-    const loaded: unknown = await import(pathToFileURL(archiveEntry).href);
-    check(isQualifiedArchiveModule(loaded), 'qualified archive entry or preflight capability unavailable');
+    const loaded = await importFsSafeArchive(path.join(root, 'packages/agent'));
     const { readArchiveEntry, loadZipArchiveWithPreflight, extractArchive } = loaded;
     return { readArchiveEntry, loadZipArchiveWithPreflight, extractArchive };
   } catch {

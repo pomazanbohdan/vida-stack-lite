@@ -1,5 +1,4 @@
-import { fsSafeArchiveEntry } from '../../packages/agent/tooling/fs-safe-archive-entry.ts';
-import type { AgentExtractArchiveModule } from '../../packages/agent/tooling/release-dependency-types.ts';
+import { importFsSafeArchive } from '../../packages/agent/tooling/fs-safe-archive-entry.ts';
 // Repository-owned CI producer. Importing this module never builds or installs.
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -274,9 +273,6 @@ function isCommandRecord(value: unknown): value is CommandRecord {
     typeof value.stdout === 'string' &&
     typeof value.stderr === 'string'
   );
-}
-function isArchiveModule(value: unknown): value is AgentExtractArchiveModule {
-  return isRecord(value) && typeof value.extractArchive === 'function';
 }
 function readPackageManifest(root: string): {
   version: string;
@@ -838,9 +834,7 @@ async function nativeBuild(ctx: NativeCIContext, invoke: NativeCICommandRunner):
     'CI native pack identity differs',
   );
   const archive = physical(ctx.root, 'output/' + packedEntry.filename);
-  const archiveModule: unknown = await import(pathToFileURL(fsSafeArchiveEntry(ctx.packageRoot)).href);
-  requireCI(isArchiveModule(archiveModule), 'qualified archive API is malformed');
-  const { extractArchive } = archiveModule;
+  const { extractArchive } = await importFsSafeArchive(ctx.packageRoot);
   releaseDirectory(ctx.root, 'package');
   await extractArchive({
     archivePath: path.join(ctx.root, 'output', packedEntry.filename),
