@@ -301,6 +301,7 @@
     "tests/payload-source-provenance.test.ts": 0,
     "tests/owned-staging.test.ts": 0,
     "tests/mutation-evidence-mixed-errors.test.ts": 0,
+    "tests/mutation-output-slow-sync.test.ts": 0,
     "tests/mutation-evidence-classifier.test.ts": 0,
     "tests/mutation-artifact-reader.test.ts": 0,
     "tests/measured-quality-maxima.test.ts": 0,

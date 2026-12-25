@@ -1170,13 +1170,68 @@ export async function settleTimedOutChild(
   return makeTimedOutChildResult(child, settled, ownedProcessGroup);
 }
 
-function captureMutationOutput(stream: ReadableStream<Uint8Array>, file: string, limit: number = 4 * 1024 * 1024) {
-  const reader = stream.getReader();
+/** Upper bound on the time our own capture-file I/O may add to the output drain window. */
+const OUTPUT_LOCAL_IO_ALLOWANCE_MS = 3_000;
 
-  return { cancel: () => reader.cancel(), result: consumeOutput(reader, file, limit) };
+function localIoMeter() {
+  let spent = 0;
+  let since: number | null = null;
+
+  return {
+    spentMs: () => spent + (since === null ? 0 : Date.now() - since),
+    async track<T>(operation: Promise<T>): Promise<T> {
+      since = Date.now();
+
+      try {
+        return await operation;
+      } finally {
+        spent += Date.now() - since;
+        since = null;
+      }
+    },
+  };
 }
 
-async function consumeOutput(reader: OutputReader, file: string, limit: number): Promise<CapturedOutput> {
+type LocalIoMeter = ReturnType<typeof localIoMeter>;
+
+/**
+ * The drain window detects an output pipe that stays open after the child. Opening, writing and syncing the capture
+ * files is local work, so a slow disk extends the window instead of turning a drained stream into a lost capture.
+ */
+async function awaitCapturedOutput<T>(results: Promise<T>, meters: readonly LocalIoMeter[], waitMs: number) {
+  const startedAt = Date.now();
+  const baseline = meters.map((meter) => meter.spentMs());
+  const completed = results.then((value) => ({ complete: true as const, results: value }));
+
+  for (;;) {
+    const localIoMs = Math.max(...meters.map((meter, index) => meter.spentMs() - baseline[index]!));
+    const remaining = waitMs + Math.min(OUTPUT_LOCAL_IO_ALLOWANCE_MS, localIoMs) - (Date.now() - startedAt);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const observation = await Promise.race([
+      completed,
+      new Promise<{ complete: false }>((resolve) => {
+        timer = setTimeout(() => resolve({ complete: false }), Math.max(0, remaining));
+      }),
+    ]).finally(() => clearTimeout(timer));
+
+    if (observation.complete || remaining <= 0) return observation;
+  }
+}
+
+function captureMutationOutput(stream: ReadableStream<Uint8Array>, file: string, limit: number = 4 * 1024 * 1024) {
+  const reader = stream.getReader();
+  const localIo = localIoMeter();
+
+  return { cancel: () => reader.cancel(), localIo, result: consumeOutput(reader, file, limit, localIo) };
+}
+
+async function consumeOutput(
+  reader: OutputReader,
+  file: string,
+  limit: number,
+  localIo: LocalIoMeter,
+): Promise<CapturedOutput> {
   let handle: Awaited<ReturnType<typeof open>> | null = null;
   const hash = createHash('sha256');
   let bytes = 0;
@@ -1184,7 +1239,7 @@ async function consumeOutput(reader: OutputReader, file: string, limit: number):
   const failures: unknown[] = [];
 
   try {
-    handle = file ? await open(file, 'wx', 0o600) : null;
+    handle = file ? await localIo.track(open(file, 'wx', 0o600)) : null;
 
     while (true) {
       const { done, value } = await reader.read();
@@ -1194,7 +1249,7 @@ async function consumeOutput(reader: OutputReader, file: string, limit: number):
       hash.update(value);
       const length = Math.min(value.byteLength, Math.max(0, limit - retained));
 
-      if (length && handle) await handle.writeFile(value.subarray(0, length));
+      if (length && handle) await localIo.track(handle.writeFile(value.subarray(0, length)));
       retained += length;
     }
   } catch (error) {
@@ -1216,7 +1271,7 @@ async function consumeOutput(reader: OutputReader, file: string, limit: number):
   if (handle) {
     for (const operation of ['sync', 'close'] as const) {
       try {
-        await handle[operation]();
+        await localIo.track(handle[operation]());
       } catch (error) {
         failures.push(error);
       }
@@ -1370,16 +1425,8 @@ async function observeMutationProcess(
     | Promise<{ complete: false } | { complete: true; results: Awaited<typeof outputResults> }>
     | undefined;
 
-  const observeOutput = (waitMs: number) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    return Promise.race([
-      outputResults.then((results) => ({ complete: true as const, results })),
-      new Promise<{ complete: false }>((resolve) => {
-        timer = setTimeout(() => resolve({ complete: false }), waitMs);
-      }),
-    ]).finally(() => clearTimeout(timer));
-  };
+  const observeOutput = (waitMs: number) =>
+    awaitCapturedOutput(outputResults, [stdout.localIo, stderr.localIo], waitMs);
 
   let result: MutationProcessResult;
 
