@@ -334,6 +334,7 @@
     "tests/coverage-cli-foreign-spawn.test.ts": 0,
     "tests/coverage-image-context.test.ts": 0,
     "tests/deferred-attestation.test.ts": 0,
+    "tests/execution-catalog-compiler-gates.test.ts": 0,
     "tests/execution-catalog-compiler.test.ts": 0,
     "tests/final-crap-evidence.test.ts": 0,
     "tests/forward-review-digest.test.ts": 0,
