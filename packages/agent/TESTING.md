@@ -75,13 +75,19 @@ do not block a task; adding a disabled case still does.
 
 ## Full test run
 
+From `packages/agent`, run `bun run build` before `bun run test` on a clean
+checkout or after build inputs change. Contained-controller tests require current
+public exports in `dist`. For focused work, use `bun run test:targeted` with an
+explicit `./tests/...` path and check that the intended cases actually ran.
+
 `test` runs the current typecheck and then the [runner](tooling/gate-parallel.ts).
 It discovers every test file under `tests` and the repository's `tests/agent`, so
 a new file needs no registration. Only an `excluded` entry with its reason in the
 scheduling data keeps a file out. The four gate scripts (`test:pinned`,
 `test:repair:pinned`, `test:host-state:pinned`, `test:run-entrypoint:pinned`)
-remain named subsets that run alone. Each file runs once in its own `bun test` process.
-The ordered interference canary pair shares one.
+remain named subsets that run alone. Each unsharded file gets its own `bun test`
+process except for the ordered interference canary pair, which shares one.
+Each name shard runs in a separate process.
 
 [Scheduling data](tooling/gate-shards.json) holds duration estimates, name shards
 of the longest files and the exclusive list. Exclusive files run alone first
@@ -92,7 +98,9 @@ executed at most once.
 
 Cases without an explicit deadline get 30 seconds, up from 5 in the serial phase
 scripts. Explicit case and hook deadlines are unchanged. The pool uses at most 8
-processes; `VIDA_TEST_JOBS` overrides it. Logs stay in `.tmp/gate-parallel`.
+processes by default. A positive integer in `VIDA_TEST_JOBS` overrides that
+default. Copy needed evidence from `.tmp/gate-parallel` before the next run
+replaces it.
 Run on mains power: battery throttling and sleep expire case deadlines.
 This run is a functional check, not coverage or mutation admission.
 

@@ -101,13 +101,6 @@ use partial receipts, child-local worker IDs, direct-child exit or released
 measurement reservation as proof of descendant/effect quiescence or numeric
 qualification. Preserve one final evidence owner and one checked global merge.
 
-## Bun reference documentation
-
-Use current official documentation for the affected Bun behavior:
-
-- [Runtime behavior and per-test timeouts](https://bun.com/docs/test/runtime-behavior.md)
-- [Lifecycle hooks](https://bun.com/docs/test/lifecycle.md)
-- [Mock restoration](https://bun.com/docs/test/mocks.md)
-- [Coverage limitations](https://bun.com/docs/test/code-coverage.md)
-- [Runtime plugin loading](https://bun.com/docs/runtime/plugins.md)
-- [SQLite close behavior](https://bun.com/docs/runtime/sqlite#close-throwonerror-boolean-false)
+For native resource diagnostics, check [plugin loading](https://bun.com/docs/runtime/plugins)
+and [SQLite connection lifetime](https://bun.com/reference/bun/sqlite/Database/close).
+Finalize prepared statements before measuring release of database handles.
