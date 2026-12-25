@@ -64,7 +64,6 @@
         "MAX_CONFIGURED_CONTEXT_FILE_BYTES": {},
         "MAX_CONFIGURED_CONTEXT_REFERENCES": {},
         "MAX_CONFIGURED_CONTEXT_TOTAL_BYTES": {},
-        "expectedOriginalContextEntries": {},
         "isConfiguredContextByteCount": {},
         "isRebindConfiguredContext": {},
         "isRebindConfiguredContextEntry": {},

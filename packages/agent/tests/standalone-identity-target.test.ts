@@ -180,6 +180,99 @@ test('standalone checks the captured dependency manifest against its pin and its
   },
 );
 
+// The field substitutions windows-latest-install.fixture.ps1 applies to the installer's manifest check.
+(process.platform === 'win32' && process.arch === 'x64' ? test : test.skip)(
+  'verifier refuses each substituted manifest field before running the executable',
+  async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'vida-manifest-fields-'));
+
+    try {
+      const write = (relative: string, data: string) => {
+        const file = path.join(root, relative);
+        mkdirSync(path.dirname(file), { recursive: true });
+        writeFileSync(file, data);
+      };
+
+      write(
+        'package.json',
+        JSON.stringify({
+          version: '1.2.3',
+          packageManager: `bun@${Bun.version}`,
+          engines: { bun: Bun.version },
+          dependencies: {},
+          files: ['src/**', 'bin/**'],
+          bin: { agent: './bin/main.ts' },
+        }),
+      );
+      write('.bun-version', Bun.version + '\n');
+
+      for (const file of [
+        'bun.lock',
+        'bunfig.toml',
+        'TESTING.md',
+        'src/main.ts',
+        'bin/main.ts',
+        'tooling/maintained-source-inventory.ts',
+        'tooling/build-standalone.ts',
+        'tooling/standalone-dependency-capture.ts',
+        'tooling/pack-sdk.ts',
+        'tooling/owned-staging.ts',
+        'schemas/source.json',
+        'templates/a',
+        'instructions/a',
+      ])
+        write(file, 'fixture');
+
+      for (const file of standaloneDiscoveryFiles) if (!existsSync(path.join(root, file))) write(file, 'fixture');
+
+      for (const file of expectedJavascriptFiles) write('dist/src/' + file, 'fixture');
+      write('dist/schemas/source.json', 'fixture');
+
+      const inputs = standaloneBuildInputInventory(root).map((file) => {
+        const bytes = readResource(root, file);
+
+        return { path: file, bytes: bytes.length, sha256: resourceDigest(bytes) };
+      });
+
+      const folder = path.join(root, 'native');
+      const file = 'vida-agent-bun-windows-x64.exe';
+      const body = 'inert executable bytes; not executed';
+      const asset = { file, bytes: Buffer.byteLength(body), sha256: resourceDigest(body) };
+
+      const manifest = {
+        schema: 'VidaStandaloneBuild/v1',
+        version: '1.2.3',
+        pin: Bun.version,
+        target: 'bun-windows-x64',
+        inputs,
+        payloadId: 'a'.repeat(64),
+        asset,
+      };
+
+      write('native/' + file, body);
+
+      for (const [field, substituted] of Object.entries({
+        schema: { ...manifest, schema: 'VidaStandaloneBuild/v2' },
+        version: { ...manifest, version: '1.2.4' },
+        target: { ...manifest, target: 'bun-linux-x64' },
+        file: { ...manifest, asset: { ...asset, file: 'vida-agent-bun-linux-x64' } },
+        sha256: { ...manifest, asset: { ...asset, sha256: '0'.repeat(64) } },
+        bytes: { ...manifest, asset: { ...asset, bytes: asset.bytes + 1 } },
+        asset: { ...manifest, asset: null },
+      })) {
+        write('native/manifest.json', JSON.stringify(substituted));
+        await assert.rejects(
+          verifyStandalone({ root, folder }),
+          field === 'asset' ? /asset must be an object/ : { code: 'ERR_ASSERTION', operator: 'strictEqual' },
+          field,
+        );
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
 test('embedded routes dispatch their packaged WorkItem and Source report commands', () => {
   const base = realpathSync(tmpdir());
   const root = realpathSync(mkdtempSync(path.join(base, 'vida-embedded-command-')));

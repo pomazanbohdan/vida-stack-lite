@@ -171,6 +171,12 @@ function Save-HttpsFile([Uri] $Uri, [string] $Destination, [long] $MaximumBytes,
         } finally { $response.Dispose() }
     }
 }
+# VidaStandaloneBuild/v1 identity of the Windows asset. Callers own the version and byte-length checks.
+function Test-NativeManifest($Manifest, [string] $NativeHash) {
+    return $Manifest -is [pscustomobject] -and $Manifest.asset -is [pscustomobject] -and
+        $Manifest.schema -ceq 'VidaStandaloneBuild/v1' -and $Manifest.target -ceq 'bun-windows-x64' -and
+        $Manifest.asset.file -ceq 'vida-agent-bun-windows-x64.exe' -and $Manifest.asset.sha256 -ieq $NativeHash
+}
 function Get-LatestNativeRelease([string] $Stage) {
     $latest = Join-Path $Stage 'latest.json'
     Save-HttpsFile ([Uri]'https://api.github.com/repos/pomazanbohdan/vida-stack-lite/releases/latest') $latest 1048576 5 'api.github.com'
@@ -203,10 +209,7 @@ function Get-LatestNativeRelease([string] $Stage) {
     Save-HttpsFile ([Uri]($base + '/vida-agent-bun-windows-x64.manifest.json')) $manifest 1048576 5 'github.com'
     $manifestBytes = Read-InstallManifestBytes $manifest $manifestHash
     $manifestValue = [Text.Encoding]::UTF8.GetString($manifestBytes) | ConvertFrom-Json
-    if ($manifestValue -isnot [pscustomobject] -or $manifestValue.asset -isnot [pscustomobject] -or
-        $manifestValue.schema -cne 'VidaStandaloneBuild/v1' -or $manifestValue.version -cne $version -or
-        $manifestValue.target -cne 'bun-windows-x64' -or $manifestValue.asset.file -cne 'vida-agent-bun-windows-x64.exe' -or
-        $manifestValue.asset.sha256 -ine $nativeHash) {
+    if (-not (Test-NativeManifest $manifestValue $nativeHash) -or $manifestValue.version -cne $version) {
         throw 'Manifest differs from the selected release.'
     }
     Save-HttpsFile ([Uri]($base + '/vida-agent-bun-windows-x64.exe')) $inputPath 268435456 5 'github.com'
@@ -395,7 +398,7 @@ try {
     if ((Get-FileDigest $inputPath) -ine $inputHash) { throw 'Input changed during preparation.' }
     $candidateHash = Get-FileDigest $pending
     if (-not $isZip -and $candidateHash -ine $inputHash) { throw 'Copied executable differs from the selected input.' }
-    if ($hasManifest -and ($manifest -isnot [pscustomobject] -or $manifest.asset -isnot [pscustomobject] -or $manifest.schema -cne 'VidaStandaloneBuild/v1' -or $manifest.target -cne 'bun-windows-x64' -or $manifest.asset.file -cne 'vida-agent-bun-windows-x64.exe' -or $manifest.asset.sha256 -ine $candidateHash -or $manifest.asset.bytes -ne (Get-Item -LiteralPath $pending).Length)) { throw 'Native bytes differ from the manifest.' }
+    if ($hasManifest -and (-not (Test-NativeManifest $manifest $candidateHash) -or $manifest.asset.bytes -ne (Get-Item -LiteralPath $pending).Length)) { throw 'Native bytes differ from the manifest.' }
     if ($latestVersion -and (-not $hasManifest -or $manifest.version -cne $latestVersion -or
         (Get-FileDigest (Join-Path $stage 'manifest.json')) -ine $latestManifestHash)) { throw 'Selected release manifest changed.' }
     if ($exists -and (Get-FileDigest $command) -ine $priorHash) { throw 'Installed file changed before replacement.' }

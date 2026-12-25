@@ -12,7 +12,7 @@ $functions = $scriptAst.FindAll({ param($node) $node -is [Management.Automation.
 foreach ($name in @(
     'Assert-SafePath', 'Get-InstallFileItem', 'Get-FileDigest', 'Restore-InstallReplacement',
     'Copy-Limited', 'Read-InstallFileCapture', 'Read-InstallManifestBytes', 'Read-InstallReceipt',
-    'New-HttpsRequest', 'Save-HttpsFile', 'Get-LatestNativeRelease'
+    'New-HttpsRequest', 'Save-HttpsFile', 'Test-NativeManifest', 'Get-LatestNativeRelease'
 )) {
     $definitions = @($functions.Where({ $_.Name -ceq $name }))
     if ($definitions.Count -ne 1) { throw "Expected one maintained function: $name" }
@@ -179,6 +179,78 @@ try {
     if ((Hash ([IO.File]::ReadAllBytes((Join-Path $substitution 'manifest.json')))) -cne (Hash $wrongManifest)) {
         throw 'Manifest validation did not use its captured bytes.'
     }
+    # One substituted field per case, refused by release selection and by the installer itself.
+    $manifestText = [Text.Encoding]::UTF8.GetString($manifest)
+    $otherHash = '0' * 64
+    $substitutions = [ordered]@{
+        schema = @('VidaStandaloneBuild/v1', 'VidaStandaloneBuild/v2')
+        version = @('"1.2.3"', '"1.2.4"')
+        target = @('"bun-windows-x64"', '"bun-linux-x64"')
+        file = @('vida-agent-bun-windows-x64.exe', 'vida-agent-bun-linux-x64')
+        sha256 = @((Hash $native), $otherHash)
+        bytes = @(('"bytes":' + $native.Length), ('"bytes":' + ($native.Length + 1)))
+        asset = @('"asset":{', '"asset":null,"other":{')
+    }
+    foreach ($field in $substitutions.Keys) {
+        $mutated = Utf8 $manifestText.Replace($substitutions[$field][0], $substitutions[$field][1])
+        if ((Hash $mutated) -ceq (Hash $manifest)) { throw "Substitution $field changed nothing." }
+        $stageRoot = Join-Path $root ('field-' + $field)
+        [void][IO.Directory]::CreateDirectory($stageRoot)
+        $mutatedSums = Utf8 ((Hash $mutated) + "  vida-agent-bun-windows-x64.manifest.json`n" + (Hash $native) + "  vida-agent-bun-windows-x64.exe`n")
+        Queue-Response $latest 200 (Utf8 '{"tag_name":"v1.2.3","draft":false,"prerelease":false}')
+        Queue-Response ($release + '/SHA256SUMS-windows-x64') 200 $mutatedSums
+        Queue-Response ($release + '/vida-agent-bun-windows-x64.manifest.json') 200 $mutated
+        # Length is only known once the executable has been downloaded.
+        if ($field -ceq 'bytes') { Queue-Response ($release + '/vida-agent-bun-windows-x64.exe') 200 $native }
+        Expect-Failure { Get-LatestNativeRelease $stageRoot } 'Manifest differs'
+        if ($script:responses.Count -ne 0) { throw "Refusal of $field left a queued response." }
+    }
+
+    # Run the maintained script against a fixture profile: its known folder and user PATH are substituted.
+    $fixtureUser = @{ Path = 'C:\fixture' }
+    $installerText = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Installer).ProviderPath)
+    foreach ($pair in @(
+        @("[Environment]::GetFolderPath('LocalApplicationData')", ("'" + (Join-Path $root 'profile') + "'")),
+        @("[Environment]::GetEnvironmentVariable('Path','User')", '$fixtureUser.Path'),
+        @("[Environment]::SetEnvironmentVariable('Path', ", '$fixtureUser.Path = @(')
+    )) {
+        if (-not $installerText.Contains($pair[0])) { throw "Installer isolation point is missing: $($pair[0])" }
+        $installerText = $installerText.Replace($pair[0], $pair[1])
+    }
+    $installerText = $installerText.Replace(", 'User')", ')[0]')
+    if ($installerText -match 'GetFolderPath|(Get|Set)EnvironmentVariable\(') { throw 'Installer still reaches the real profile.' }
+    $isolated = Join-Path $root 'isolated-installer.ps1'
+    [IO.File]::WriteAllText($isolated, $installerText)
+    $installedBin = Join-Path $root 'profile\Programs\vida-agent\bin'
+    [void][IO.Directory]::CreateDirectory($installedBin)
+    $installed = Join-Path $installedBin 'vida-agent.exe'
+    $previousBytes = Utf8 'previous installed bytes'
+    [IO.File]::WriteAllBytes($installed, $previousBytes)
+    $sourceRoot = Join-Path $root 'local-source'
+    [void][IO.Directory]::CreateDirectory($sourceRoot)
+    $localSource = Join-Path $sourceRoot 'vida-agent-bun-windows-x64.exe'
+    [IO.File]::WriteAllBytes($localSource, $native)
+    # Only release selection knows the expected version before replacement.
+    foreach ($field in @($substitutions.Keys).Where({ $_ -cne 'version' }) + @('none')) {
+        $text = if ($field -ceq 'none') { $manifestText } else { $manifestText.Replace($substitutions[$field][0], $substitutions[$field][1]) }
+        [IO.File]::WriteAllText((Join-Path $sourceRoot 'manifest.json'), $text)
+        $warnings = [Collections.Generic.List[string]]::new()
+        # A matching manifest reaches replacement; the inert executable then fails its postcheck.
+        & {
+            function Write-Warning([string] $Message) { $warnings.Add($Message) }
+            Expect-Failure { & $isolated -Action update -Source $localSource } 'Operation failed'
+        }
+        $rolledBack = @($warnings | Where-Object { "$_" -match 'Native replacement rolled back' }).Count -eq 1
+        if ($rolledBack -ne ($field -ceq 'none')) { throw "Replacement outcome differs for $field." }
+        if ((Hash ([IO.File]::ReadAllBytes($installed))) -cne (Hash $previousBytes)) { throw "Previous bytes were not kept for $field." }
+        $stages = @(Get-ChildItem -LiteralPath $installedBin -Directory -Filter 'install-*')
+        $failure = [IO.File]::ReadAllText((Join-Path $stages[0].FullName 'failure.operator-only.txt'))
+        if ($field -cne 'none' -and $failure -notmatch 'Native bytes differ from the manifest') { throw "Wrong refusal for $field." }
+        foreach ($leftover in @($stages.FullName) + @((Join-Path $installedBin 'vida-agent.pending'))) {
+            if (Test-Path -LiteralPath $leftover) { Remove-Item -LiteralPath $leftover -Recurse -Force }
+        }
+    }
+    if ($fixtureUser.Path -cne 'C:\fixture') { throw 'Fixture user PATH changed.' }
     $userManifest = Join-Path $root 'local-manifest.json'
     [IO.File]::WriteAllBytes($userManifest, $manifest)
     if ((Hash (Read-InstallManifestBytes $userManifest)) -cne (Hash $manifest)) { throw 'Local manifest bytes differ.' }
