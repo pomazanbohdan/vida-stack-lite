@@ -8,7 +8,12 @@ import {
   type CanonicalJsonValue,
 } from './contracts/canonical-json-core.js';
 import { validateWorkState } from './contracts/work-state-schema.js';
-import { readWorkspaceLedgerArchive, type LedgerArchiveKey } from './config/host-ledger-archive.js';
+import {
+  readWorkspaceLedgerArchive,
+  readWorkspacePausedReleaseArchive,
+  type LedgerArchiveKey,
+  type PausedReleasePoint,
+} from './config/host-ledger-archive.js';
 import { assertLedgerRolloverSchema } from './config/host-ledger-rollover-schema.js';
 import { isRecord as isObjectRecord } from './contracts/forward-controller-values.js';
 import { qualifiedRuntimeCodeHistoryJson } from './orchestration/qualified-runtime-code-continuation.js';
@@ -10381,6 +10386,13 @@ export class HostStateStore {
 
     return this.#database
       .transaction(() => readWorkspaceLedgerArchive(this.#database, this.#workspaceId, locator))
+      .deferred();
+  }
+
+  /** Undefined when rollover stored no archive locator for this exact pause. */
+  readPausedReleaseArchive(point: PausedReleasePoint) {
+    return this.#database
+      .transaction(() => readWorkspacePausedReleaseArchive(this.#database, this.#workspaceId, point))
       .deferred();
   }
   /** Inspect closed ownership against an exact captured fence; no working capability escapes this read. */

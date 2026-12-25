@@ -35,7 +35,7 @@ function assertNoTemporaryShadow(database: Database, names: string[], markers: s
   if (shadow) throw new Error('Ledger rollover schema is shadowed by a temporary object');
 }
 
-function hasLedgerRolloverSchema(database: Database): boolean {
+export function hasLedgerRolloverSchema(database: Database): boolean {
   const names = tables.map(({ name }) => name);
   const markers = names.map(() => '?').join(',');
 

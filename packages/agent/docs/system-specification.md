@@ -3393,6 +3393,21 @@ use; this open P1 need does not authorize unsafe current-v1 compaction or an
 invented work-count limit. Optional answer/save research surfaces and partial-init
 recovery remain requirements with current implementation/qualification gaps.
 
+Paused-work resume reads an archived release only through the Host-owned
+`agent_host_ledger_archive_locator` row of kind `paused_release` for the exact
+work, attempt, run and paused Work revision. Its canonical
+`PausedReleaseArchiveLocator/v1` payload binds `identity`, `attempt`, `run_id`,
+`work_version`, `journal_version`, the released `ticket_id`, `claim_id` and
+`release_operation_id`, the rollover `operation_id` and the `archive` key. A
+present locator that differs in any field, digest or archived record refuses
+before effects; no other release is substituted. Without a locator the release
+must be proven in the active Ledger. The newest archive, a release revision and
+the current head are never used to find one. Contender checks, generation, FIFO
+sequence and Host/Journal CAS stay on the active state. No Source writer
+publishes locators: rollover publication and activation remain open. A version
+change between pause and resume, including read-only replacement activation,
+refuses until the publishing transition owns its transfer.
+
 Risk filtering preserves each action's original configured assignment index.
 The configured DAG's declared terminal stages identify terminal synthesis
 outputs independently of stage declaration order. Only the persisted Mastra

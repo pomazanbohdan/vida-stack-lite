@@ -155,6 +155,37 @@ export function selectPausedLocalOwner(
   return owner;
 }
 
+/** Archived rows prove only the release; rights and contenders stay with the active Ledger. */
+function selectArchivedPausedLocalOwner(
+  work: WorkState,
+  activeLedger: CoordinationLedger,
+  input: { readonly identity: WorkIdentity; readonly nativeSessionHandle: string; readonly sourceDigest: string },
+  archived: NonNullable<ReturnType<HostStateStore['readPausedReleaseArchive']>>,
+) {
+  const owner = validatePausedLocalReleaseProvenance(
+    work.binding.allowed_resources,
+    archived.ledger,
+    input.identity,
+    input.nativeSessionHandle,
+    input.sourceDigest,
+    archived.locator.ticket_id,
+  );
+
+  requireResume(
+    owner.oldClaim.claim_id === archived.locator.claim_id &&
+      archived.ledger.operations.some(
+        (operation) =>
+          operation.operation_id === archived.locator.release_operation_id &&
+          operation.kind === 'release' &&
+          operation.ticket_id === owner.prior.ticket_id,
+      ),
+    'paused release locator differs from its archived release',
+  );
+  assertNoPausedLocalContenders(activeLedger, owner.prior);
+
+  return owner;
+}
+
 /** Reacquire exact source rights after a cooperative pause; never infer release from expiry. */
 export function resumePausedLocalWork(input: {
   readonly store: HostStateStore;
@@ -203,13 +234,17 @@ export function resumePausedLocalWork(input: {
     'paused work authority or scoped source changed',
   );
 
-  const { prior, oldClaim } = selectPausedLocalOwner(
-    work,
-    host.ledger,
-    input.identity,
-    input.nativeSessionHandle,
-    input.sourceDigest,
-  );
+  const archived = input.store.readPausedReleaseArchive({
+    identity: { ...input.identity, project_ids: [...input.identity.project_ids] },
+    attempt: input.attempt,
+    run_id: work.execution.run_id,
+    work_version: host.workVersion,
+    journal_version: journal.version,
+  });
+
+  const { prior, oldClaim } = archived
+    ? selectArchivedPausedLocalOwner(work, host.ledger, input, archived)
+    : selectPausedLocalOwner(work, host.ledger, input.identity, input.nativeSessionHandle, input.sourceDigest);
 
   const now = input.now ?? new Date().toISOString();
   requireResume(Number.isFinite(Date.parse(now)), 'resume timestamp invalid');

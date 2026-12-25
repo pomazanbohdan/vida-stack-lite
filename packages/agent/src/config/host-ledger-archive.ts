@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { canonicalJson, canonicalJsonDigest, MAX_CANONICAL_BYTES } from '../contracts/public-ingress.js';
 import { validateCoordinationLedgerV1 } from '../contracts/envelopes.js';
 import { decodeWorkspaceSqlPayload, decodeWorkspaceSqlRow } from './host-persisted-row.js';
+import { hasLedgerRolloverSchema } from './host-ledger-rollover-schema.js';
 import { queryWorkspaceRowsUnknown } from './workspace-database-raw.js';
 import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
@@ -35,7 +36,87 @@ const archiveProjection = z.strictObject({
   receipt_digest: digestSchema,
 });
 
+const textSchema = z.string().min(1).max(2048);
+const versionSchema = z.strictObject({ revision: revisionSchema, digest: digestSchema });
+
+const pausedReleaseLocatorSchema = z.strictObject({
+  schema: z.literal('PausedReleaseArchiveLocator/v1'),
+  identity: z.strictObject({
+    repository_id: textSchema,
+    project_ids: z.array(textSchema),
+    integrations_digest: digestSchema,
+    work_id: textSchema,
+  }),
+  attempt: revisionSchema,
+  run_id: textSchema,
+  work_version: versionSchema,
+  journal_version: versionSchema,
+  ticket_id: textSchema,
+  claim_id: textSchema,
+  release_operation_id: textSchema,
+  operation_id: textSchema,
+  archive: archiveKeySchema,
+});
+
+const locatorProjection = z.strictObject({
+  operation_id: textSchema,
+  archived_revision: revisionSchema,
+  archived_digest: digestSchema,
+  payload: z.string(),
+  payload_bytes: z.instanceof(Uint8Array),
+  digest: digestSchema,
+});
+
+/** One exact pause of one Work run; no lookup by newest archive or release revision exists. */
+export type PausedReleasePoint = Readonly<
+  Pick<
+    z.infer<typeof pausedReleaseLocatorSchema>,
+    'identity' | 'attempt' | 'run_id' | 'work_version' | 'journal_version'
+  >
+>;
+
+export function readWorkspacePausedReleaseArchive(database: Database, workspaceId: string, point: PausedReleasePoint) {
+  if (!hasLedgerRolloverSchema(database)) return undefined;
+
+  const rows = queryWorkspaceRowsUnknown(
+    database,
+    'SELECT operation_id,archived_revision,archived_digest,digest,' +
+      `CASE WHEN length(CAST(payload AS BLOB))<=${MAX_CANONICAL_BYTES} THEN payload END AS payload,` +
+      `CASE WHEN length(CAST(payload AS BLOB))<=${MAX_CANONICAL_BYTES} THEN CAST(payload AS BLOB) END AS payload_bytes ` +
+      "FROM agent_host_ledger_archive_locator WHERE workspace_id=? AND kind='paused_release' " +
+      'AND work_id=? AND attempt=? AND run_id=? AND work_revision=?',
+    [workspaceId, point.identity.work_id, point.attempt, point.run_id, point.work_version.revision],
+  );
+
+  if (rows.length === 0) return undefined;
+  const row = locatorProjection.parse(rows[0]);
+  const decoded = decodeWorkspaceSqlPayload(row.payload, row.payload_bytes, 'paused release locator', database);
+  const locator = pausedReleaseLocatorSchema.parse(decoded.value);
+  const { identity, attempt, run_id, work_version, journal_version } = locator;
+
+  if (
+    canonicalJson(locator) !== decoded.payload ||
+    canonicalJsonDigest(locator) !== row.digest ||
+    canonicalJsonDigest({ identity, attempt, run_id, work_version, journal_version }) !== canonicalJsonDigest(point) ||
+    locator.operation_id !== row.operation_id ||
+    locator.archive.revision !== row.archived_revision ||
+    locator.archive.digest !== row.archived_digest
+  )
+    throw new Error('paused release locator differs from this exact pause');
+
+  const archived = readArchive(database, workspaceId, locator.archive);
+
+  if (archived.operationId !== locator.operation_id)
+    throw new Error('paused release locator differs from its archive rollover');
+
+  return { ledger: archived.ledger, locator };
+}
+
 export function readWorkspaceLedgerArchive(database: Database, workspaceId: string, locator: LedgerArchiveKey) {
+  return readArchive(database, workspaceId, locator).ledger;
+}
+
+function readArchive(database: Database, workspaceId: string, locator: LedgerArchiveKey) {
   const key = archiveKeySchema.parse(locator);
 
   if (key.workspace_id !== workspaceId) throw new Error('historical Ledger key belongs to another workspace');
@@ -110,5 +191,5 @@ export function readWorkspaceLedgerArchive(database: Database, workspaceId: stri
   )
     throw new Error('historical Ledger still contains live coordination rights');
 
-  return result.ledger;
+  return { ledger: result.ledger, operationId: receipt.operation_id };
 }
