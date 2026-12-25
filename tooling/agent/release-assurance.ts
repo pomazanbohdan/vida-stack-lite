@@ -30,6 +30,7 @@ import {
   type PublicationQualification,
   type InstallBasis,
 } from '../../packages/agent/bin/local-release-artifacts.ts';
+import { releaseStatIdentity } from '../../packages/agent/src/config/local-release-artifacts-boundary.ts';
 import {
   readReleaseBytes,
   releaseDirectory,
@@ -416,8 +417,8 @@ function recheckLocalReleaseTests(capture: ReturnType<typeof captureLocalRelease
     if (!readFileSync(localFile(root, evidence.path)).equals(evidence.bytes))
       throw Error('Local test evidence changed during CI observation.');
   for (const input of inputObservations) {
-    const stat = lstatSync(releasePath(sourceTree, input.path));
-    if (JSON.stringify([stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]) !== JSON.stringify(input.identity))
+    const stat = lstatSync(releasePath(sourceTree, input.path), { bigint: true });
+    if (JSON.stringify(releaseStatIdentity(stat)) !== JSON.stringify(input.identity))
       throw Error('Local test input changed during CI observation.');
   }
 }

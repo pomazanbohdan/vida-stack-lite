@@ -11,7 +11,7 @@ import {
   reconcileAllowedOptions,
   reconcileCliContracts,
 } from './reconcile-cli-contracts.ts';
-import { mkdirSync, lstatSync, readdirSync, realpathSync, type Stats } from 'node:fs';
+import { mkdirSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { root as safeRoot } from '@openclaw/fs-safe/root';
 import { ensureFsSafeAttestation } from '../src/config/safe-repository-access.js';
@@ -38,6 +38,7 @@ import {
   releaseJSON as json,
   releasePath,
   releaseRelative,
+  releaseStatIdentity as identityOf,
   readReleaseBytes as read,
   parseReleasePackMetadata as packMetadata,
   parseReleaseVersion,
@@ -156,14 +157,12 @@ const archivePath = (operation: string, name: string): string => '.tmp/releases/
 
 const sealed = <T extends object>(body: T): T & { digest: string } => ({ ...body, digest: sha(json(body)) });
 
-const identityOf = (stat: Stats): FileIdentity => [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs];
-
 function identityAtPath(file: string, directory: boolean): FileIdentity | null {
-  const stat = lstatSync(file, { throwIfNoEntry: false });
+  const stat = lstatSync(file, { bigint: true, throwIfNoEntry: false });
 
   if (!stat) return null;
   require(!stat.isSymbolicLink() &&
-    (stat.isDirectory() || (stat.isFile() && stat.nlink === 1)), 'linked or non-regular path');
+    (stat.isDirectory() || (stat.isFile() && stat.nlink === 1n)), 'linked or non-regular path');
   require(directory ? stat.isDirectory() : stat.isFile(), 'repair input must be regular');
 
   return identityOf(stat);
@@ -342,11 +341,11 @@ function inventory(
       const prior = validated.get(file);
       require(prior &&
         stat.isFile() &&
-        stat.nlink === 1 &&
+        stat.nlink === 1n &&
         json(prior.identity) === json(identityOf(stat)), 'candidate staged inventory changed');
       result.push(prior);
     } else {
-      require(stat.isFile() && stat.nlink === 1, 'repair input must be regular');
+      require(stat.isFile() && stat.nlink === 1n, 'repair input must be regular');
       const retained = capture?.has(file) ? capture : undefined;
       const bytes = entry.read(retained ? textLimit : binaryLimit);
       const sha256 = sha(bytes);
@@ -925,7 +924,9 @@ function retainedFiles(root: string, operation: string, original: EligibleReleas
 
   const retainDirectory = (relative: string) =>
     visitReleaseFiles(root, relative, (file, { stat }) => {
-      require(stat.isFile() && stat.nlink === 1 && stat.size <= binaryLimit, 'release file unsafe or oversized');
+      require(stat.isFile() &&
+        stat.nlink === 1n &&
+        stat.size <= BigInt(binaryLimit), 'release file unsafe or oversized');
       files.add(file);
       require(files.size <= 4096, 'receipt closure oversized');
     });

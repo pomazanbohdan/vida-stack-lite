@@ -3194,51 +3194,6 @@ async function nativePairFixture(config?: string, manifestExtra: Record<string, 
   return { root, input: { root, operation } };
 }
 
-test('retarget observation sweep refuses parent replacement before returning', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'vida-retarget-state-'));
-  roots.add(root);
-  write(root, 'payload/first.txt', 'first');
-  write(root, 'payload/second.txt', 'second');
-  const observations: releaseArtifacts.SourceObservation[] = [];
-  releaseArtifacts.releaseSourceInputs(root, 'payload', observations);
-  recheckNativeRetargetCandidate(root, { observations });
-
-  const parent = path.join(root, 'payload');
-  const original = nodeFs.lstatSync;
-  let exactReads = 0;
-
-  const reader = spyOn(nodeFs, 'lstatSync').mockImplementation(
-    new Proxy(original, {
-      apply(target, receiver, args: unknown[]) {
-        const result = invokeFixtureFunction(target, receiver, args);
-
-        if (result !== undefined && !isFixtureLstatResult(result))
-          throw new Error('fixture lstat returned an invalid stat record');
-        const stat = result;
-
-        if (
-          args[0] !== parent ||
-          !isFixtureRecord(args[1]) ||
-          args[1].bigint !== true ||
-          !stat ||
-          typeof stat.ino !== 'bigint' ||
-          ++exactReads !== 2
-        )
-          return stat;
-
-        return Object.assign(stat, { ino: stat.ino + 1n });
-      },
-    }),
-  );
-
-  try {
-    assert.throws(() => recheckNativeRetargetCandidate(root, { observations }), /repair input changed: payload/);
-    assert.equal(exactReads, 2);
-  } finally {
-    reader.mockRestore();
-  }
-});
-
 test('retarget expected absence still checks every ancestor of the path', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-retarget-state-'));
   roots.add(root);

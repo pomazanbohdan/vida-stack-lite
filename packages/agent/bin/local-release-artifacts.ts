@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import type { BigIntStats, Stats } from 'node:fs';
+import type { BigIntStats } from 'node:fs';
 import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { ownedTempWorkspace, type OwnedTempWorkspace } from '../tooling/owned-staging.ts';
 import {
@@ -31,6 +31,9 @@ import {
 import {
   excluded,
   finiteReleaseIdentityNumber,
+  parseReleaseFileId,
+  releaseStatIdentity as sourceIdentity,
+  type ReleaseFileIdentity as SourceIdentity,
   isUnknownArray,
   observeReleasePath,
   parseReleasePackMetadata,
@@ -86,8 +89,6 @@ export type ReleaseState = Record<string, unknown> & {
   status: ReleaseStatus;
   install_basis?: InstallBasis;
 };
-
-type SourceIdentity = readonly [number, number, number, number, number];
 
 type ReleaseSourceInput = { path: string; sha256: string };
 
@@ -153,8 +154,8 @@ const releaseFileIdentity = z.transform((value): SourceIdentity => {
   requireRelease(isUnknownArray(value) && value.length === 5, 'release file identity invalid');
 
   return [
-    finiteReleaseIdentityNumber(value[0]),
-    finiteReleaseIdentityNumber(value[1]),
+    parseReleaseFileId(value[0]),
+    parseReleaseFileId(value[1]),
     finiteReleaseIdentityNumber(value[2]),
     finiteReleaseIdentityNumber(value[3]),
     finiteReleaseIdentityNumber(value[4]),
@@ -284,7 +285,7 @@ export function decodeReleaseStateBytes(bytes: Uint8Array): ReleaseState {
 }
 
 export function releaseState(file: string): ReleaseState {
-  return decodeReleaseStateBytes(readReleaseFileBytes(file, 8 * 1024 * 1024, () => lstatSync(file)));
+  return decodeReleaseStateBytes(readReleaseFileBytes(file, 8 * 1024 * 1024, () => lstatSync(file, { bigint: true })));
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- blocked by retained ReleaseState index cascade; read-only producers pass ReleaseState-shaped records (tooling/agent/release-local.ts, release-ci-evidence.ts).
@@ -532,18 +533,17 @@ export function selectedTarball(metadata: unknown, folder: string, version: stri
 
 const repairSourcePasses = new WeakMap<RepairSourcePass, RepairSourceState>();
 const repairSourceNodeLimit = 8192;
-const sourceIdentity = (info: Stats): SourceIdentity => [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs];
 
-function registerRepairSourceNode(state: RepairSourceState, relative: string, file: string, stat: Stats): void {
+function registerRepairSourceNode(state: RepairSourceState, relative: string, file: string, stat: BigIntStats): void {
   releaseRelative(relative);
   requireRelease(!stat.isSymbolicLink(), 'linked source');
-  requireRelease(stat.isFile() ? stat.nlink === 1 : stat.isDirectory(), 'source is not regular');
+  requireRelease(stat.isFile() ? stat.nlink === 1n : stat.isDirectory(), 'source is not regular');
 
   const physicalKey =
     process.platform === 'win32'
       ? path.resolve(file).toLowerCase()
-      : Number.isFinite(stat.ino) && stat.ino !== 0
-        ? JSON.stringify([stat.dev, stat.ino])
+      : stat.ino !== 0n
+        ? JSON.stringify([String(stat.dev), String(stat.ino)])
         : path.resolve(file);
 
   const previous = state.nodePaths.get(relative);
@@ -572,7 +572,7 @@ function registerRepairSourceNode(state: RepairSourceState, relative: string, fi
 
 function verifySourceDirectories(directories: readonly SourceDirectoryIdentity[]): void {
   for (const expected of directories) {
-    const current = lstatSync(expected.path);
+    const current = lstatSync(expected.path, { bigint: true });
     requireRelease(!current.isSymbolicLink() && current.isDirectory(), 'linked source');
     requireRelease(
       releaseJSON(sourceIdentity(current)) === releaseJSON(expected.identity),
@@ -633,7 +633,7 @@ function releaseSourceInputsForRepair(
   relative: string,
   observations: SourceObservation[] | undefined,
   pass: RepairSourcePass,
-  suppliedStat?: Stats,
+  suppliedStat?: BigIntStats,
   suppliedAncestors?: readonly SourceDirectoryIdentity[],
 ): ReleaseSourceInput[] {
   const state = repairSourcePasses.get(pass);
@@ -644,7 +644,7 @@ function releaseSourceInputsForRepair(
 
   if (!state.root) {
     const physicalRoot = realpathSync(root);
-    const rootStat = lstatSync(physicalRoot);
+    const rootStat = lstatSync(physicalRoot, { bigint: true });
     requireRelease(!rootStat.isSymbolicLink() && rootStat.isDirectory(), 'linked source');
     state.root = physicalRoot;
     state.rootInput = inputRoot;
@@ -666,7 +666,7 @@ function releaseSourceInputsForRepair(
   }
 
   const file = suppliedStat ? path.join(physicalRoot, ...key.split('/')) : releasePath(root, key),
-    stat = suppliedStat ?? lstatSync(file),
+    stat = suppliedStat ?? lstatSync(file, { bigint: true }),
     identity = sourceIdentity;
 
   const ancestors =
@@ -677,7 +677,7 @@ function releaseSourceInputsForRepair(
 
       for (const part of key.split('/').slice(0, -1)) {
         current = path.join(current, part);
-        const info = lstatSync(current);
+        const info = lstatSync(current, { bigint: true });
         requireRelease(!info.isSymbolicLink() && info.isDirectory(), 'linked source');
         result.push({ path: current, identity: identity(info) });
       }
@@ -695,12 +695,15 @@ function releaseSourceInputsForRepair(
 
   if (stat.isFile()) {
     verifySourceDirectories(ancestors);
-    requireRelease(stat.nlink === 1, 'linked or non-regular path');
+    requireRelease(stat.nlink === 1n, 'linked or non-regular path');
 
     const before = identity(stat),
       sha256 = releaseDigest(readFileSync(file));
 
-    requireRelease(releaseJSON(before) === releaseJSON(identity(lstatSync(file))), 'Source changed during read');
+    requireRelease(
+      releaseJSON(before) === releaseJSON(identity(lstatSync(file, { bigint: true }))),
+      'Source changed during read',
+    );
     verifySourceDirectories(ancestors);
 
     const entry = { path: relative, sha256 },
@@ -717,7 +720,7 @@ function releaseSourceInputsForRepair(
   const directoryChain = [...ancestors, { path: file, identity: identity(stat) }];
   verifySourceDirectories(directoryChain);
   const directory = opendirSync(file);
-  const children: { name: string; child: string; info: Stats }[] = [];
+  const children: { name: string; child: string; info: BigIntStats }[] = [];
 
   try {
     while (true) {
@@ -729,7 +732,7 @@ function releaseSourceInputsForRepair(
         child = key + '/' + name;
 
       const childFile = path.join(physicalRoot, ...child.split('/')),
-        info = lstatSync(childFile);
+        info = lstatSync(childFile, { bigint: true });
 
       requireRelease(!info.isSymbolicLink(), 'linked source');
 
@@ -753,7 +756,7 @@ function releaseSourceInputsForRepair(
   const observed: SourceObservation = { path: relative, kind: 'directory', identity: before };
   verifySourceDirectories(directoryChain);
   requireRelease(
-    releaseJSON(before) === releaseJSON(identity(lstatSync(file))),
+    releaseJSON(before) === releaseJSON(identity(lstatSync(file, { bigint: true }))),
     'Source directory changed during scan',
   );
   localObservations.push(observed);
@@ -796,12 +799,12 @@ export function releaseSourceInputs(
     assertRoot();
 
     for (const parent of parentPaths) {
-      const info = lstatSync(parent, { throwIfNoEntry: false });
+      const info = lstatSync(parent, { bigint: true, throwIfNoEntry: false });
       requireRelease(info, 'path missing');
       requireRelease(!info.isSymbolicLink() && info.isDirectory(), 'linked or non-regular path');
     }
 
-    const stat = lstatSync(file, { throwIfNoEntry: false });
+    const stat = lstatSync(file, { bigint: true, throwIfNoEntry: false });
     requireRelease(stat, 'path missing');
     requireRelease(!stat.isSymbolicLink(), 'linked source');
 
@@ -809,10 +812,10 @@ export function releaseSourceInputs(
     releaseRelative(name);
 
     if (stat.isFile()) {
-      requireRelease(stat.nlink === 1, 'linked or non-regular path');
+      requireRelease(stat.nlink === 1n, 'linked or non-regular path');
       const before = sourceIdentity(stat);
       const sha256 = releaseDigest(readFileSync(file));
-      requireRelease(sameReleaseFileImage(stat, lstatSync(file)), 'Source changed during read');
+      requireRelease(sameReleaseFileImage(stat, lstatSync(file, { bigint: true })), 'Source changed during read');
       observations?.push({ path: name, sha256, identity: before });
 
       return [{ path: name, sha256 }];

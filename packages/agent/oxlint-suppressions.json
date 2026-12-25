@@ -2005,7 +2005,7 @@
   },
   "tests/release-retarget-state.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 11
+      "count": 10
     },
     "anti-slop/no-unknown-parameters": {
       "count": 16

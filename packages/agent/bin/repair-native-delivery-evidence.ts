@@ -28,6 +28,8 @@ import {
   releasePath,
   releaseRelative,
   readReleaseBytes as read,
+  releaseStatIdentity,
+  type ReleaseFileIdentity,
 } from '../src/config/local-release-artifacts-boundary.ts';
 import { verifyForwardReviewSet } from './forward-review-proof.ts';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
@@ -69,7 +71,7 @@ type ReleaseState = import('./local-release-artifacts.ts').ReleaseState;
 
 type RepairSourcePass = ReturnType<typeof createRepairSourcePass>;
 
-type FileIdentity = readonly [number, number, number, number, number];
+type FileIdentity = ReleaseFileIdentity;
 
 type FileObservation =
   | { path: string; kind: 'file'; exists: true; identity: FileIdentity; sha256: string; copy?: string | null }
@@ -163,11 +165,11 @@ const pathFields = new Set([
 const sourceExcluded = new Set(['node_modules', 'dist', 'coverage', '.pack-inspect']);
 const sourceScratch = new Set(['.tmp', '.agent', 'packages/agent/.tmp', 'packages/agent/.agent']);
 
-function identity(stat: import('node:fs').Stats): FileIdentity;
+function identity(stat: import('node:fs').BigIntStats): FileIdentity;
 function identity(stat: null | undefined): null;
-function identity(stat: import('node:fs').Stats | null | undefined): FileIdentity | null;
-function identity(stat: import('node:fs').Stats | null | undefined): FileIdentity | null {
-  return stat ? [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs] : null;
+function identity(stat: import('node:fs').BigIntStats | null | undefined): FileIdentity | null;
+function identity(stat: import('node:fs').BigIntStats | null | undefined): FileIdentity | null {
+  return stat ? releaseStatIdentity(stat) : null;
 }
 
 const sealed = <T extends object>(body: T): T & { digest: string } => ({ ...body, digest: sha(json(body)) });
@@ -188,13 +190,13 @@ function retainJsonImage(images: Map<string, Buffer> | undefined, relative: stri
 
 function fileObservation(root: string, relative: string, jsonImages?: Map<string, Buffer>): FileObservation {
   const file = releasePath(root, relative, true),
-    stat = lstatSync(file, { throwIfNoEntry: false });
+    stat = lstatSync(file, { bigint: true, throwIfNoEntry: false });
 
   if (!stat) return { path: relative, kind: 'file', exists: false, identity: null, sha256: null };
-  require(stat.isFile() && stat.nlink === 1, 'native evidence dependency is not a regular file');
+  require(stat.isFile() && stat.nlink === 1n, 'native evidence dependency is not a regular file');
   const bytes = read(root, relative, 512 * 1024 * 1024);
   require(json(identity(stat)) ===
-    json(identity(lstatSync(file))), 'native evidence dependency changed during observation');
+    json(identity(lstatSync(file, { bigint: true }))), 'native evidence dependency changed during observation');
   retainJsonImage(jsonImages, relative, bytes);
 
   return { path: relative, kind: 'file', exists: true, identity: identity(stat), sha256: sha(bytes) };
@@ -388,7 +390,7 @@ function recordOperationDirectory(
   directories: Map<string, DirectoryObservation>,
 ) {
   const relative = base(operation);
-  const stat = lstatSync(releasePath(root, relative));
+  const stat = lstatSync(releasePath(root, relative), { bigint: true });
   const observedIdentity = identity(stat);
   require(observedIdentity, 'operation directory identity missing');
   const members = closureDirectoryMembers(root, relative, nodes, sourcePass);
@@ -493,7 +495,7 @@ function closure(
       registerClosureNode(nodes, relative, sourcePass);
 
       const absolute = releasePath(root, relative),
-        stat = lstatSync(absolute);
+        stat = lstatSync(absolute, { bigint: true });
 
       require(!stat.isSymbolicLink(), 'native evidence dependency linked');
 
@@ -559,11 +561,11 @@ function closure(
     }
 
     const file = releasePath(root, relative, true),
-      stat = lstatSync(file, { throwIfNoEntry: false });
+      stat = lstatSync(file, { bigint: true, throwIfNoEntry: false });
 
     const parent = path.posix.dirname(relative),
       parentPath = parent === '.' ? null : releasePath(root, parent, true),
-      parentStat = parentPath ? lstatSync(parentPath, { throwIfNoEntry: false }) : null;
+      parentStat = parentPath ? lstatSync(parentPath, { bigint: true, throwIfNoEntry: false }) : null;
 
     if (parentStat?.isDirectory() && !directories.has(parent)) {
       const members = closureDirectoryMembers(root, parent, nodes, sourcePass).filter(
@@ -611,7 +613,7 @@ function sameClosure(root: string, expected: DependencyClosure, operation: strin
     }
 
   for (const item of expected.directories) {
-    const stat = lstatSync(releasePath(root, item.path), { throwIfNoEntry: false });
+    const stat = lstatSync(releasePath(root, item.path), { bigint: true, throwIfNoEntry: false });
     require(stat && stat.isDirectory() && !stat.isSymbolicLink(), 'protected dependency directory missing: ' +
       item.path);
 
@@ -635,8 +637,8 @@ function sameClosure(root: string, expected: DependencyClosure, operation: strin
 
     const members = closureDirectoryMembers(root, item.path, nodes, sourcePass).filter((name) => !ignored.has(name));
     const expectedMembers = item.members.filter((name) => !ignored.has(name)).sort();
-    require(stat.dev === item.identity[0] && stat.ino === item.identity[1], 'protected directory identity changed: ' +
-      item.path);
+    const [dev, ino] = releaseStatIdentity(stat);
+    require(dev === item.identity[0] && ino === item.identity[1], 'protected directory identity changed: ' + item.path);
     require(json(members) === json(expectedMembers), 'protected directory membership changed: ' + item.path);
   }
 
@@ -1033,7 +1035,8 @@ function custodyRows(root: string, operation: string, plan: RepairPlan): void {
   assertNativeDeliveryEvidenceRepairCustodyIdentity(custody);
   require(custody.operation_id === operation &&
     custody.plan_digest === plan.digest &&
-    json(custody.beforeimages) === json(plan.beforeimages), 'native evidence custody differs');
+    json(custody.beforeimages.map(parseFileObservation)) ===
+      json(plan.beforeimages), 'native evidence custody differs');
 
   for (const value of custody.beforeimages) {
     const before = parseFileObservation(value);

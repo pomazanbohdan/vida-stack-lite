@@ -41,6 +41,7 @@ import {
   releaseDigest as sha,
   releaseJSON as json,
   readReleaseBytes as read,
+  type ReleaseFileIdentity,
 } from './local-release-artifacts-boundary.js';
 import { isRecord } from '../contracts/forward-controller-values.js';
 import {
@@ -212,7 +213,7 @@ export function nativeManifest(value: unknown, version: string, pin: string): St
   return manifest;
 }
 
-export type FileIdentity = readonly [number, number, number, number, number];
+export type FileIdentity = ReleaseFileIdentity;
 
 export type ReadObservation = {
   path: string;

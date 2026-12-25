@@ -420,6 +420,13 @@ prepare 8,2 с, inspect 0,7 с, verify 15,2 с (кваліфікація 14,0 с
 | `StateVersion` | Правила полів: `hasPositive…` (з digest), `hasSafe…` (будь-яка safe revision), `hasUnhashed…`, `hasUnchecked…`, `hasCoercedPositive…` (типізовані значення). Перевірка запису й ключів лишається у викликача                                                                       | Одиничні варіанти: невід’ємна (capture-completed), додатна без digest-перевірки (ledger). Парсери з окремими повідомленнями (expired issued, task-source binding), zod-схеми                                                                                                                                                              |
 | Рівні ризику   | `SECURITY_RISK_FLAGS`                                                                                                                                                                                                                                                              | Копій переліку немає                                                                                                                                                                                                                                                                                                                      |
 
+#### Точні ID файлів у release-доказах
+
+**P2 · S · збережені ідентичності переведені на точні рядки 2026-12-25 на Source, без поставки.** [Формат і старі записи](system-specification.md#saved-file-identity). У `.agent/work` цього репозиторію обидва retarget у фазі `complete`, записів native-delivery-evidence немає.
+
+1. **Rollback.** Повернути коміт. Плани retarget старий код читає. План native-delivery-evidence з рядковими ID він відхилить без змін у файлах: завершити таку операцію новим кодом до відкату.
+2. **Лишилось.** Живі before/after порівняння з числовими `dev`/`ino` у [release-local.ts](../../../tooling/agent/release-local.ts), [release-ci-evidence.ts](../../../tooling/agent/release-ci-evidence.ts) і [sdk-coverage-readiness.ts](../../../tooling/agent/sdk-coverage-readiness.ts) перевести на bigint stats; додати тест із ID понад 2^53.
+
 #### Repair-інструменти — власник і умова вилучення
 
 **P2 · M · інвентар складено 2026-12-25; власник і умови чекають рішення.** Вхід Execution Catalog Task 9. Жоден інструмент не має записаного власника, дати чи умови вилучення, яких вимагає правило final-state. Разом 8,2 тис. рядків. Нічого не видалено.

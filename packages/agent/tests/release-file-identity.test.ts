@@ -1,6 +1,21 @@
-import { expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import * as fc from 'fast-check';
-import { parseReleaseFileIdentity } from '../bin/local-release-artifacts.ts';
+import * as fs from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import {
+  parseReleaseFileIdentity,
+  releaseSourceInputs,
+  type SourceObservation,
+} from '../bin/local-release-artifacts.ts';
+import { recheckNativeRetargetCandidate } from '../bin/repair-release-retarget.ts';
+import {
+  captureReleaseEntry,
+  releaseStatIdentity,
+  sameReleaseFileImage,
+} from '../src/config/local-release-artifacts-boundary.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
 import { assertProperty } from './helpers/assert-property.js';
 
 test('release identity copies exactly five finite numbers and rejects malformed entries in order', () => {
@@ -9,7 +24,8 @@ test('release identity copies exactly five finite numbers and rejects malformed 
       fc.array(fc.double({ noNaN: true, noDefaultInfinity: true }), { minLength: 5, maxLength: 5 }),
       (values) => {
         const identity = parseReleaseFileIdentity(values);
-        expect([...identity]).toEqual(values);
+        const fileId = (value: number) => (Number.isSafeInteger(value) && value >= 0 ? String(value) : value);
+        expect([...identity]).toEqual([...values.slice(0, 2).map(fileId), ...values.slice(2)]);
         expect(Object.is(identity, values)).toBe(false);
       },
     ),
@@ -33,4 +49,108 @@ test('release identity copies exactly five finite numbers and rejects malformed 
       'Local release: release file identity number invalid',
     );
   }
+});
+
+// Adjacent ids that collapse to one double.
+const LOW = 2n ** 53n;
+const HIGH = LOW + 1n;
+
+const restores: (() => void)[] = [];
+const roots: string[] = [];
+
+afterEach(() => {
+  for (const restore of restores.splice(0)) restore();
+
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function fixture() {
+  const root = mkdtempSync(path.join(tmpdir(), 'vida-file-id-'));
+  roots.push(root);
+  mkdirSync(path.join(root, 'source'));
+  const file = path.join(root, 'source', 'member.txt');
+  writeFileSync(file, 'member');
+
+  return { root, file };
+}
+
+const withId = (file: string, ino: bigint) => Object.assign(fs.lstatSync(file, { bigint: true }), { ino });
+
+/** Every bigint lstat of `target` reports the next id; the last one repeats. */
+function reportIds(target: string, ids: readonly bigint[]): void {
+  const real = fs.realpathSync(target);
+  const lstat = fs.lstatSync;
+  let call = 0;
+
+  const spy = spyOn(fs, 'lstatSync').mockImplementation(
+    new Proxy(lstat, {
+      apply(original, _receiver, args: [fs.PathLike, fs.StatSyncOptions?]) {
+        const stat: unknown = original(...args);
+        const [file, options] = args;
+
+        if (file === real && isRecord(stat) && options?.bigint === true)
+          Object.assign(stat, { ino: ids[Math.min(call++, ids.length - 1)] });
+
+        return stat;
+      },
+    }),
+  );
+
+  restores.push(() => spy.mockRestore());
+}
+
+test('adjacent file ids above 2^53 stay distinct in saved and compared identities', () => {
+  expect(Number(LOW)).toBe(Number(HIGH));
+  const { file } = fixture();
+
+  const low = releaseStatIdentity(withId(file, LOW)),
+    high = releaseStatIdentity(withId(file, HIGH));
+
+  expect(low[1]).toBe('9007199254740992');
+  expect(high[1]).toBe('9007199254740993');
+  expect(parseReleaseFileIdentity(JSON.parse(JSON.stringify(high)))).toEqual(high);
+  expect(sameReleaseFileImage(withId(file, HIGH), withId(file, HIGH))).toBe(true);
+  expect(sameReleaseFileImage(withId(file, LOW), withId(file, HIGH))).toBe(false);
+});
+
+test('a saved rounded id stays readable and never matches an observed file', () => {
+  const { file } = fixture();
+  const observed = releaseStatIdentity(withId(file, HIGH));
+  const rounded = parseReleaseFileIdentity([1, Number(HIGH), 6, 1.5, 2.5]);
+  const exact = parseReleaseFileIdentity([1, Number.MAX_SAFE_INTEGER, 6, 1.5, 2.5]);
+
+  expect(rounded[1]).toBe(Number(LOW));
+  expect(rounded[1]).not.toBe(observed[1]);
+  expect(rounded[1]).not.toBe(releaseStatIdentity(withId(file, LOW))[1]);
+  expect(exact.slice(0, 2)).toEqual(['1', '9007199254740991']);
+
+  for (const value of ['', '01', '-1', '1.0', '1e3', ' 1']) {
+    expect(() => parseReleaseFileIdentity([value, '1', 1, 1, 1])).toThrow('release file identity number invalid');
+  }
+});
+
+test('a replacement whose id differs only above 2^53 is refused while the Source is read', () => {
+  const { root, file } = fixture();
+  reportIds(file, [LOW, HIGH]);
+
+  expect(() => releaseSourceInputs(root, 'source')).toThrow('Source changed during read');
+});
+
+test('a captured entry replaced by an adjacent id above 2^53 is refused', () => {
+  const { root, file } = fixture();
+  reportIds(file, [LOW, HIGH]);
+
+  expect(() => captureReleaseEntry(root, 'source/member.txt').read(64)).toThrow(/changed/);
+});
+
+test('retarget observation sweep refuses parent replacement before returning', () => {
+  const { root } = fixture();
+  const observations: SourceObservation[] = [];
+  releaseSourceInputs(root, 'source', observations);
+  recheckNativeRetargetCandidate(root, { observations });
+
+  // Path walks and the directory's own observation read the parent five times before the closing check.
+  reportIds(path.join(root, 'source'), [LOW, LOW, LOW, LOW, LOW, HIGH]);
+
+  expect(() => recheckNativeRetargetCandidate(root, { observations })).toThrow('repair input changed: source');
 });

@@ -33,7 +33,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Stats } from 'node:fs';
+import type { BigIntStats } from 'node:fs';
 import { isRecord } from '../contracts/forward-controller-values.js';
 import { withWorkspaceDatabaseClose } from './workspace-database-raw.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
@@ -66,6 +66,44 @@ export function finiteReleaseIdentityNumber(value: unknown): number {
   return value;
 }
 
+/**
+ * A device or file id. Exact ids are decimal strings. A number remains only for a saved record
+ * whose id was already rounded: it can be read, but it never equals an observed file.
+ */
+export type ReleaseFileId = string | number;
+
+export type ReleaseFileIdentity = readonly [ReleaseFileId, ReleaseFileId, number, number, number];
+
+const DECIMAL_FILE_ID = /^(0|[1-9][0-9]{0,38})$/;
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- I/O boundary parser for one saved file id.
+export function parseReleaseFileId(value: unknown): ReleaseFileId {
+  if (isStringValue(value)) {
+    requireRelease(DECIMAL_FILE_ID.test(value), 'release file identity number invalid');
+
+    return value;
+  }
+
+  const saved = finiteReleaseIdentityNumber(value);
+
+  // A saved safe integer was never rounded; anything at or above 2^53 may have been.
+  return Number.isSafeInteger(saved) && saved >= 0 ? String(saved) : saved;
+}
+
+// Same arithmetic as the runtime's number-valued mtimeMs and ctimeMs, so saved times stay comparable.
+const statMilliseconds = (value: bigint): number =>
+  Number(value / 1_000_000_000n) * 1e3 + Number(value % 1_000_000_000n) / 1e6;
+
+export function releaseStatIdentity(stat: BigIntStats): ReleaseFileIdentity {
+  return [
+    String(stat.dev),
+    String(stat.ino),
+    Number(stat.size),
+    statMilliseconds(stat.mtimeNs),
+    statMilliseconds(stat.ctimeNs),
+  ];
+}
+
 export function releaseRelative(value: unknown): string {
   requireRelease(
     isStringValue(value) &&
@@ -95,15 +133,15 @@ export const releaseJSON = (value: unknown): string => JSON.stringify(value, nul
 export const releaseDigest = (bytes: Parameters<ReturnType<typeof createHash>['update']>[0]): string =>
   createHash('sha256').update(bytes).digest('hex');
 
-export function sameReleaseFileImage(left: Stats, right: Stats | undefined): boolean {
+export function sameReleaseFileImage(left: BigIntStats, right: BigIntStats | undefined): boolean {
   return (
     right !== undefined &&
     left.dev === right.dev &&
     left.ino === right.ino &&
     left.size === right.size &&
-    left.mtimeMs === right.mtimeMs &&
-    left.ctimeMs === right.ctimeMs &&
-    right.nlink === 1 &&
+    left.mtimeNs === right.mtimeNs &&
+    left.ctimeNs === right.ctimeNs &&
+    right.nlink === 1n &&
     right.isFile()
   );
 }
@@ -135,8 +173,8 @@ export function readReleaseBytes(root: string, relative: string, limit = 8 * 102
 export function readReleaseFileBytes(
   file: string,
   limit: number,
-  currentStat: () => Stats | undefined,
-  observed?: Stats,
+  currentStat: () => BigIntStats | undefined,
+  observed?: BigIntStats,
 ): Buffer {
   requireRelease(
     Number.isSafeInteger(limit) && limit > 0 && limit <= 512 * 1024 * 1024,
@@ -147,15 +185,19 @@ export function readReleaseFileBytes(
   return withWorkspaceDatabaseClose(
     descriptor,
     () => {
-      const before = fstatSync(descriptor);
-      requireRelease(before.isFile() && before.nlink === 1 && before.size <= limit, 'release file unsafe or oversized');
+      const before = fstatSync(descriptor, { bigint: true });
+      requireRelease(
+        before.isFile() && before.nlink === 1n && before.size <= BigInt(limit),
+        'release file unsafe or oversized',
+      );
       requireRelease(
         observed === undefined || sameReleaseFileImage(observed, before),
         'release file changed before read',
       );
-      const bytes = readBoundedReleaseDescriptor(descriptor, before.size);
+      const bytes = readBoundedReleaseDescriptor(descriptor, Number(before.size));
       requireRelease(
-        sameReleaseFileImage(before, fstatSync(descriptor)) && sameReleaseFileImage(before, currentStat()),
+        sameReleaseFileImage(before, fstatSync(descriptor, { bigint: true })) &&
+          sameReleaseFileImage(before, currentStat()),
         'release file changed during read',
       );
 
@@ -178,11 +220,11 @@ export function observeReleasePath(root: string, relative: string, allowMissing 
   const base = realpathSync(root);
   requireRelease(!lstatSync(root).isSymbolicLink(), 'linked root');
   let current = base;
-  let stat: Stats | undefined;
+  let stat: BigIntStats | undefined;
 
   for (const part of releaseRelative(relative).split('/')) {
     current = path.join(current, part);
-    stat = lstatSync(current, { throwIfNoEntry: false });
+    stat = lstatSync(current, { bigint: true, throwIfNoEntry: false });
 
     if (!stat) {
       requireRelease(allowMissing, 'path missing');
@@ -190,7 +232,7 @@ export function observeReleasePath(root: string, relative: string, allowMissing 
     }
 
     requireRelease(
-      !stat.isSymbolicLink() && (stat.isDirectory() || (stat.isFile() && stat.nlink === 1)),
+      !stat.isSymbolicLink() && (stat.isDirectory() || (stat.isFile() && stat.nlink === 1n)),
       'linked or non-regular path',
     );
   }
@@ -210,8 +252,7 @@ export function captureReleaseEntry(root: string, relative: string) {
   return {
     stat,
     read(limit: number): Buffer {
-      const exactIdentity =
-        Number.isSafeInteger(stat.dev) && stat.dev !== 0 && Number.isSafeInteger(stat.ino) && stat.ino !== 0;
+      const exactIdentity = stat.dev !== 0n && stat.ino !== 0n;
 
       const bytes = readReleaseFileBytes(exactIdentity ? file : current().file, limit, () => current().stat, stat);
       requireRelease(sameReleaseFileImage(stat, current().stat), 'repair input changed during read');

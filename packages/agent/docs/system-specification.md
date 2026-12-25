@@ -1570,6 +1570,19 @@ rechecks their bytes after CI observation and rechecks physical input identities
 Identical input sets share one read; a changed operational input cannot reuse
 earlier local proof even when it is outside the declared Source binding.
 
+### Saved file identity
+
+A physical file identity is `[device, file, size, mtimeMs, ctimeMs]`. Device and
+file ids are exact decimal strings read from bigint stats, because NTFS ids can
+exceed 2^53. Live before/after checks compare the same exact values.
+
+Records saved earlier hold numeric ids and stay readable without rewriting. A
+saved safe integer is exact and compares as its decimal string. A larger number
+may be rounded, so it never equals an observed file: an unfinished
+native-delivery-evidence repair that depends on one is refused with its records
+and custody retained. Release retarget continuation compares saved pointers by
+SHA-256, so its frozen plans continue unchanged.
+
 ### Stale native qualification reset
 
 The packaged `reconcile-artifacts --kind native-delivery-evidence` command has
