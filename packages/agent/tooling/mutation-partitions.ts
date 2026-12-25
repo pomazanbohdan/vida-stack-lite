@@ -682,6 +682,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
       ],
       tests: [
         'tests/observed-research-result.test.ts',
+        'tests/research-decision-record-validation.test.ts',
         'tests/research-source-catalog.test.ts',
         'tests/paused-replacement-entrypoint.test.ts',
         'tests/repair-cli-behavior.test.ts',
