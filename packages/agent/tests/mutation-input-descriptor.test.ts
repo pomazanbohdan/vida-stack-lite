@@ -55,7 +55,7 @@ function fixture(executedTests = ['tests/a.test.ts']) {
   };
 
   const descriptor = {
-    schema: 'MutationInputDescriptor/v3',
+    schema: 'MutationInputDescriptor/v3' as const,
     partition: 'one',
     partition_sources: binding.sources,
     partition_source_inputs: binding.sourceInputs,
@@ -128,11 +128,12 @@ test('mutation runner accepts a partition subset bound to the full captured test
   );
   const result = await input.verify();
   expect(result.rejection).toBeNull();
+  expect(result.descriptor).toEqual(descriptor);
   expect(result.descriptor?.tests).toEqual(['tests/a.test.ts']);
   expect(result.descriptor?.test_selection.tests).toEqual(['tests/a.test.ts', 'tests/b.test.ts']);
   // The original source digest remains valid while Stryker changes the active subject.
   input.write('src/a.ts', 'mutated source');
-  expect((await input.verify()).rejection).toBeNull();
+  expect(await input.verify()).toEqual(result);
 });
 
 test('v4 binds the complete partition selection without a global SDK prerequisite', async () => {
@@ -153,8 +154,12 @@ test('v4 binds the complete partition selection without a global SDK prerequisit
   let passed = false;
 
   try {
-    expect((await input.verify(descriptor)).rejection).toBeNull();
-    expect(descriptor.tests).toEqual(['tests/b.test.ts', 'tests/a.test.ts']);
+    const accepted = await input.verify(descriptor);
+    expect(accepted.rejection).toBeNull();
+    expect(accepted.descriptor?.tests).toEqual(['tests/b.test.ts', 'tests/a.test.ts']);
+    expect(accepted.descriptor?.test_selection).toEqual(selection);
+    const invalid = { descriptor: null, rejection: 'descriptor-shape' } as const;
+    expect(await input.verify({ ...descriptor, schema: 'MutationInputDescriptor/v3' })).toEqual(invalid);
 
     for (const replacement of [
       { ...selection, contour: 'foreign' },
@@ -171,10 +176,9 @@ test('v4 binds the complete partition selection without a global SDK prerequisit
       altered.input_fingerprint = qualityFingerprint(altered);
       process.env.AGENT_RUNTIME_TEST_FINGERPRINT = altered.test_fingerprint;
       process.env.AGENT_RUNTIME_INPUT_FINGERPRINT = altered.input_fingerprint;
-      expect((await input.verify(altered)).rejection).not.toBeNull();
+      expect(await input.verify(altered)).toEqual(invalid);
     }
 
-    expect((await input.verify({ ...descriptor, schema: 'MutationInputDescriptor/v3' })).rejection).not.toBeNull();
     passed = true;
   } finally {
     if (!passed) {
@@ -198,7 +202,7 @@ test('mutation input verification rejects drift beyond the first read batch and 
   input.bindTools();
   expect((await input.verify()).rejection).toBeNull();
   input.write('tests/helpers/batch-11.ts', '// drifted last input\n');
-  expect((await input.verify()).rejection).toBe('test-inputs');
+  expect(await input.verify()).toEqual({ descriptor: null, rejection: 'test-inputs' });
   input.write('tests/helpers/batch-11.ts', '// fixture 11\n');
   expect((await input.verify()).rejection).toBeNull();
 });
@@ -250,19 +254,11 @@ test('per-test capture pilot is explicit and retains the complete declared parti
 
 test('per-test capture descriptor requires the explicit parent mode and mode-bound fingerprint', async () => {
   const input = fixture();
-  input.bindTools();
 
   const descriptor = {
     ...input.descriptor,
     per_test_capture: 'diagnostic-v2',
-    input_fingerprint: qualityFingerprint(
-      {
-        source_fingerprint: input.descriptor.source_fingerprint,
-        test_fingerprint: input.descriptor.test_fingerprint,
-        tool_fingerprint: input.descriptor.tool_fingerprint,
-      },
-      'diagnostic-v2',
-    ),
+    input_fingerprint: qualityFingerprint(input.descriptor, 'diagnostic-v2'),
   };
 
   const parentMode = 'AGENT_MUTATION_PARENT_PER_TEST_CAPTURE';
@@ -335,8 +331,10 @@ test('mutation context copies verified bytes into exclusive per-invocation roots
   process.env[variable] = repository;
   const verified = await input.verify();
   expect(verified.rejection).toBeNull();
-  expect(verified.contextInputs?.size).toBe(4);
-  const contextInputs = verified.contextInputs ?? new Map<string, Buffer>();
+  const { contextInputs } = verified;
+
+  if (!contextInputs) throw new Error('Missing verified context');
+  expect(contextInputs).toEqual(new Map(Object.entries(captured)));
   writeFileSync(path.join(repository, 'AGENTS.md'), 'changed after verification\n');
 
   const bindings = ['first', 'second'].map((name) =>
@@ -344,19 +342,19 @@ test('mutation context copies verified bytes into exclusive per-invocation roots
   );
 
   for (const binding of bindings) {
-    expect(binding).not.toBeNull();
-
     if (!binding) throw new Error('Missing test context binding');
     mkdirSync(path.dirname(binding.root));
     await materializeMutationTestContext(binding, contextInputs);
     await assertMutationTestContext(binding, captured);
-    expect(readFileSync(path.join(binding.root, 'AGENTS.md'), 'utf8')).toBe('captured AGENTS.md\n');
+
+    for (const file of contextFiles)
+      expect(readFileSync(path.join(binding.root, file), 'utf8')).toBe(`captured ${file}\n`);
     await expectRejection(materializeMutationTestContext(binding, contextInputs), /EEXIST/);
   }
 
   expect(bindings[0]?.root).not.toBe(bindings[1]?.root);
   expect(await input.verify()).toEqual({ descriptor: null, rejection: 'tool-inputs' });
-  const first = bindings[0]!;
+  const first = bindings[0];
 
   if (!first) throw new Error('Missing test context binding');
   writeFileSync(path.join(first.root, 'AGENTS.md'), 'drift\n');

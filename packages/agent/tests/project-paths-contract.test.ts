@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -27,23 +27,14 @@ import { loadRuntimeConfig, validateRuntimeConfig } from '../src/config/runtime-
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repositoryRoot = path.resolve(packageRoot, '../../');
 const publicIndex = readFileSync(path.join(packageRoot, 'src/index.ts'), 'utf8');
-const temporaryRoots: string[] = [];
-
-afterAll(() => {
-  for (const root of temporaryRoots) {
-    if (!path.resolve(root).startsWith(path.resolve(tmpdir()))) throw Error('fixture cleanup escaped the temp root');
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-function newTemporaryRoot(): string {
-  const root = mkdtempSync(path.join(tmpdir(), 'vida-project-paths-'));
-  temporaryRoots.push(root);
-
-  return root;
-}
-
 const validatedConfig = validateRuntimeConfig(loadRuntimeConfig(repositoryRoot));
+
+function projectConfiguration() {
+  const config = validateRuntimeConfig(validatedConfig);
+  bindLoadedConfigurationSource(config, PROJECT_CONFIGURATION_PATHS.project);
+
+  return config;
+}
 
 describe('project path constants and public contracts', () => {
   test('keeps exported path maps immutable after publication', () => {
@@ -91,22 +82,12 @@ describe('project path constants and public contracts', () => {
 
 describe('operation-derived project paths', () => {
   test('maps supported operation identities to canonical history and rebind locations', () => {
-    expect(projectUpgradeHistoryPath('a')).toBe('.vida/work/upgrade-history/a.v1.json');
-    expect(projectUpgradeHistoryPath('operation-1.v2_test')).toBe(
-      '.vida/work/upgrade-history/operation-1.v2_test.v1.json',
-    );
-    expect(projectUpgradeHistoryPath(`a${'b'.repeat(79)}`)).toBe(
-      `.vida/work/upgrade-history/a${'b'.repeat(79)}.v1.json`,
-    );
-    expect(projectConfigurationRebindPath('a')).toBe(
-      '.vida/work/configuration-rebind/a/runtime-config-rebind-operation.v1.json',
-    );
-    expect(projectConfigurationRebindPath('operation-1.v2_test')).toBe(
-      '.vida/work/configuration-rebind/operation-1.v2_test/runtime-config-rebind-operation.v1.json',
-    );
-    expect(projectConfigurationRebindPath(`a${'b'.repeat(79)}`)).toBe(
-      `.vida/work/configuration-rebind/a${'b'.repeat(79)}/runtime-config-rebind-operation.v1.json`,
-    );
+    for (const id of ['a', 'operation-1.v2_test', 'a' + 'b'.repeat(79)]) {
+      expect(projectUpgradeHistoryPath(id)).toBe('.vida/work/upgrade-history/' + id + '.v1.json');
+      expect(projectConfigurationRebindPath(id)).toBe(
+        '.vida/work/configuration-rebind/' + id + '/runtime-config-rebind-operation.v1.json',
+      );
+    }
   });
 
   test.each(['', 'Upper', '../outside', 'has/slash', 'has space', `a${'b'.repeat(80)}`])(
@@ -129,36 +110,35 @@ describe('session database path mapping', () => {
     const config = { ...validatedConfig, control: { ...validatedConfig.control, work_root: '.' } };
     expect(sessionHandoffDatabaseRelativePath(config)).toBe('session-handoff.v1.sqlite');
     expect(sessionBridgeDatabaseRelativePath(config)).toBe('mastra-workflows.v1.sqlite');
-    expect(sessionHandoffDatabaseRelativePath(config)).not.toMatch(/^\.\//u);
-    expect(sessionBridgeDatabaseRelativePath(config)).not.toMatch(/^\.\//u);
   });
 
   test('routes project configuration sources to the unified workspace database', () => {
-    const config = validateRuntimeConfig(validatedConfig);
-    bindLoadedConfigurationSource(config, PROJECT_CONFIGURATION_PATHS.project);
+    const config = projectConfiguration();
     expect(sessionHandoffDatabaseRelativePath(config)).toBe(PROJECT_WORKSPACE_DATABASE_PATH);
     expect(sessionBridgeDatabaseRelativePath(config)).toBe(PROJECT_WORKSPACE_DATABASE_PATH);
   });
 
   test('joins native absolute roots while mapping remains free of filesystem effects', () => {
-    const root = newTemporaryRoot();
-    const absentRoot = path.join(root, 'not-created');
-    expect(existsSync(absentRoot)).toBe(false);
+    const root = mkdtempSync(path.join(tmpdir(), 'vida-project-paths-'));
 
-    const handoff = sessionHandoffDatabasePath(absentRoot, validatedConfig);
-    const bridge = sessionBridgeDatabasePath(absentRoot, validatedConfig);
-    expect(path.isAbsolute(handoff)).toBe(true);
-    expect(path.isAbsolute(bridge)).toBe(true);
-    expect(handoff).toBe(path.join(absentRoot, '.agent/work/session-handoff.v1.sqlite'));
-    expect(bridge).toBe(path.join(absentRoot, '.agent/work/mastra-workflows.v1.sqlite'));
-    expect(handoff).toBe(sessionHandoffDatabasePath(absentRoot, validatedConfig));
-    expect(existsSync(absentRoot)).toBe(false);
+    try {
+      const absentRoot = path.join(root, 'not-created');
+      expect(existsSync(absentRoot)).toBe(false);
+      const handoff = sessionHandoffDatabasePath(absentRoot, validatedConfig);
+      expect(handoff).toBe(path.join(absentRoot, '.agent/work/session-handoff.v1.sqlite'));
+      expect(sessionHandoffDatabasePath(absentRoot, validatedConfig)).toBe(handoff);
+      expect(sessionBridgeDatabasePath(absentRoot, validatedConfig)).toBe(
+        path.join(absentRoot, '.agent/work/mastra-workflows.v1.sqlite'),
+      );
+      expect(existsSync(absentRoot)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test('joins the project database pointer beneath a native absolute repository root', () => {
-    const root = newTemporaryRoot();
-    const config = validateRuntimeConfig(validatedConfig);
-    bindLoadedConfigurationSource(config, PROJECT_CONFIGURATION_PATHS.project);
+    const root = path.join(tmpdir(), 'vida-project-database');
+    const config = projectConfiguration();
     expect(sessionHandoffDatabasePath(root, config)).toBe(path.join(root, PROJECT_WORKSPACE_DATABASE_PATH));
     expect(sessionBridgeDatabasePath(root, config)).toBe(path.join(root, PROJECT_WORKSPACE_DATABASE_PATH));
   });

@@ -1,4 +1,3 @@
-/* oxlint-disable anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
 // validateInstructionEntry is unexported, so every pin drives through the public validateInstructionRegistry
 // path; the registry envelope is valid unless the test targets a registry-level gate explicitly.
 // Entry corruptions are applied AFTER the fixture digest is computed: digest() canonicalizes its input, so
@@ -7,6 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
 import { digest, sha256, validateInstructionRegistry, type JsonRecord } from '../src/research-journal-contract.ts';
+import { captureResearchDecisionError as capture } from './helpers/research-decision-error.ts';
 
 const SCHEMA = 'GAP-RESEARCH-DECISION-SCHEMA-001';
 const DEFAULT_CODE = 'GAP-RESEARCH-DECISION-001';
@@ -80,13 +80,6 @@ function soleEntry(registry: JsonRecord): JsonRecord {
   return entry;
 }
 
-// Corrupt-value factory: a deliberately non-canonical member value pinning the structuredJsonValue rejection gate.
-function corruptUndefinedMember(): CanonicalJsonValue {
-  // SAFETY: undefined is the non-canonical member this suite pins; the validator rejects it via structuredJsonValue.
-  // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- deliberate non-canonical member (see SAFETY above); double assertion is the only TS-legal route past the CanonicalJsonValue union.
-  return undefined as unknown as CanonicalJsonValue;
-}
-
 // recomputes the registry digest over the mutated row so success-path entries reach their own gates
 function reDigest(row: JsonRecord): JsonRecord {
   const base = { ...row };
@@ -95,19 +88,6 @@ function reDigest(row: JsonRecord): JsonRecord {
   row.digest = digest(base);
 
   return row;
-}
-
-function capture<T>(fn: () => T): { message: string; code: string } {
-  try {
-    fn();
-  } catch (e) {
-    // SAFETY: caught values are Error-shaped by construction (fail() throws ResearchDecisionError); code narrows to string because only ResearchDecisionError carries one.
-    const err = e as { message?: unknown; code?: string };
-
-    return { message: String(err?.message ?? e), code: err?.code ?? '' };
-  }
-
-  throw new Error('expected function to throw');
 }
 
 // corrupts the single entry after the fixture digest is computed, then drives the registry public path
@@ -129,17 +109,9 @@ function entrySuccess(mutate: (row: JsonRecord) => void): ReturnType<typeof vali
 
 describe('validateInstructionEntry entry own-field gates (via the registry public path)', () => {
   test('valid registry passes through normalized entry fields', () => {
-    const out = validateInstructionRegistry(makeRegistry());
-
-    expect(out.instructions).toHaveLength(1);
-    expect(out.instructions[0]?.instruction_id).toBe('lane-instruction-0');
-    expect(out.instructions[0]?.revision).toBe(1);
-    expect(out.instructions[0]?.max_bytes).toBe(4096);
-    expect(Number.isInteger(out.instructions[0]?.revision)).toBe(true);
-    expect(Number.isInteger(out.instructions[0]?.max_bytes)).toBe(true);
-    expect(out.instructions[0]?.source_path).toBe(
-      'agent-runtime.config.v1.yaml#research_decision.registry.instructions.0',
-    );
+    const registry = makeRegistry();
+    const expected = structuredClone(registry);
+    expect<object>(validateInstructionRegistry(registry)).toStrictEqual(expected);
   });
 
   test('shape gates come first: non-record entry and unsupported fields', () => {
@@ -171,12 +143,19 @@ describe('validateInstructionEntry entry own-field gates (via the registry publi
   test('non-canonical entry value fails the canonical gate before entry validation', () => {
     const registry = makeRegistry();
 
-    soleEntry(registry).content = corruptUndefinedMember();
+    expect(Reflect.set(soleEntry(registry), 'content', undefined)).toBe(true);
 
-    expect(capture(() => validateInstructionRegistry(registry))).toEqual({
-      message: 'non-JSON value cannot be structured as a JSON value',
-      code: '',
-    });
+    try {
+      validateInstructionRegistry(registry);
+    } catch (error) {
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toHaveProperty('code');
+      expect(error).toHaveProperty('message', 'non-JSON value cannot be structured as a JSON value');
+
+      return;
+    }
+
+    throw new Error('expected canonical JSON rejection');
   });
 
   test('revision integer floor rejects 0, -0, fractions, non-numbers and missing keys identically', () => {
@@ -217,20 +196,11 @@ describe('validateInstructionEntry entry own-field gates (via the registry publi
   });
 
   test('triggers element pattern, bounds and duplicates keep their distinct messages', () => {
-    expect(entryFailure((row) => (row.triggers = ['TRIGGER']))).toEqual({
-      message: 'instruction trigger invalid',
-      code: DEFAULT_CODE,
-    });
-
-    expect(entryFailure((row) => (row.triggers = ['trigger ok']))).toEqual({
-      message: 'instruction trigger invalid',
-      code: DEFAULT_CODE,
-    });
-
-    expect(entryFailure((row) => (row.triggers = ['ok', 'TRIGGER']))).toEqual({
-      message: 'instruction trigger invalid',
-      code: DEFAULT_CODE,
-    });
+    for (const triggers of [['TRIGGER'], ['trigger ok'], ['ok', 'TRIGGER']])
+      expect(entryFailure((row) => (row.triggers = triggers))).toEqual({
+        message: 'instruction trigger invalid',
+        code: DEFAULT_CODE,
+      });
 
     expect(entryFailure((row) => (row.triggers = Array.from({ length: 33 }, (_, i) => `t${i}`)))).toEqual({
       message: 'instruction triggers invalid',
@@ -314,14 +284,17 @@ describe('validateInstructionEntry entry own-field gates (via the registry publi
     ).toEqual({ message: 'instruction content exceeds max_bytes', code: SOURCE_BOUND });
 
     // the boundary itself passes: byteLength exactly max_bytes
+    const content = 'x'.repeat(1024);
+
     const out = entrySuccess((row) => {
-      row.content = 'x'.repeat(1024);
+      row.content = content;
       row.max_bytes = 1024;
-      row.source_sha256 = sha256('x'.repeat(1024));
-      row.summary_sha256 = sha256('x'.repeat(1024).slice(0, 512));
+      row.source_sha256 = sha256(content);
+      row.summary_sha256 = sha256(content.slice(0, 512));
     });
 
     expect(out.instructions[0]?.max_bytes).toBe(1024);
+    expect(out.instructions[0]?.content).toBe(content);
   });
 
   test('forbidden command alias fires ahead of the digest gates', () => {
@@ -357,6 +330,7 @@ describe('validateInstructionEntry entry own-field gates (via the registry publi
     });
 
     expect(out.instructions[0]?.content).toBe(LONG_CONTENT);
+    expect(out.instructions[0]?.summary_sha256).toBe(sha256(LONG_CONTENT.slice(0, 512)));
   });
 
   test('short content summary digest is the whole content (slice quirk)', () => {

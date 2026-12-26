@@ -1,8 +1,7 @@
-/* oxlint-disable anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
 import { describe, expect, test } from 'bun:test';
 import { canonicalJsonDigest } from '../src/contracts/canonical-json-core.ts';
-import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 import { validateObservedResearchRecordPlan, type JsonRecord } from '../src/research-journal-contract.ts';
+import { captureResearchDecisionError as capture } from './helpers/research-decision-error.ts';
 
 const HASH64 = 'a'.repeat(64);
 const OTHER_HASH64 = 'b'.repeat(64);
@@ -53,50 +52,24 @@ function makePlan(mutate?: (row: JsonRecord) => void): JsonRecord {
 
   mutate?.(row);
 
-  if (!('digest' in row)) {
-    const body = Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'digest'));
-
-    row.digest = canonicalJsonDigest(body);
-  }
+  if (!('digest' in row)) row.digest = canonicalJsonDigest(row);
 
   return row;
 }
 
-function capture<T>(fn: () => T): { message: string; code: string } {
-  try {
-    fn();
-  } catch (e) {
-    // SAFETY: caught values are Error-shaped by construction (fail() throws ResearchDecisionError); narrowing below guards non-Error throws.
-    const err = e as { message?: unknown; code?: unknown };
-    const code = err?.code;
-
-    return { message: String(err?.message ?? e), code: isStringValue(code) ? code : '' };
-  }
-
-  throw new Error('expected function to throw');
-}
-
 function captureMutation(mutate: (row: JsonRecord) => void): { message: string; code: string } {
-  return capture(() => validateObservedResearchRecordPlan(makePlan(mutate)));
+  const row = makePlan(mutate);
+
+  return capture(() => validateObservedResearchRecordPlan(row));
 }
 
 describe('validateObservedResearchRecordPlan legacy golden behaviors', () => {
   test('valid research plan passes through fields', () => {
-    const out = validateObservedResearchRecordPlan(makePlan());
-
-    expect(out.schema).toBe('ObservedResearchRecordPlan/v1');
-    expect(out.binding.work_id).toBe('w1');
-    expect(out.binding.lease_generation).toBe(1);
-    expect(out.observation_digest).toBe(HASH64);
-    expect(out.result_digest).toBe(OTHER_HASH64);
-    expect(out.record_path).toBe('.agent/work/plan.research.json');
-    expect(out.record_pre_sha256).toBe(null);
-    expect(out.record_sha256).toBe(THIRD_HASH64);
-    expect(out.changelog_path).toBe('.agent/work/plan.research.jsonl');
-    expect(out.changelog_pre_sha256).toBe(null);
-    expect(out.changelog_sha256).toBe(FOURTH_HASH64);
-    expect(out.before_digest).toBe(null);
-    expect(out.digest).toMatch(/^[a-f0-9]{64}$/);
+    const row = makePlan();
+    const expected = structuredClone(row);
+    const out = validateObservedResearchRecordPlan(row);
+    expect<object>(out).toStrictEqual(expected);
+    expect(out.digest).toMatch(/^[a-f0-9]{64}$/u);
   });
 
   test('valid synthesis plan passes through fields', () => {
@@ -175,35 +148,19 @@ describe('validateObservedResearchRecordPlan legacy golden behaviors', () => {
   });
 
   test('extra keys, missing keys and bad schema literals are shape errors', () => {
-    expect(captureMutation((r) => (r.extra = 1))).toEqual({
+    const invalidPlan = {
       message: 'observed research plan shape is invalid',
       code: 'GAP-RESEARCH-DECISION-SCHEMA-001',
-    });
+    };
 
-    expect(captureMutation((r) => delete r.observation_digest)).toEqual({
-      message: 'observed research plan shape is invalid',
-      code: 'GAP-RESEARCH-DECISION-SCHEMA-001',
-    });
-
+    expect(captureMutation((r) => (r.extra = 1))).toEqual(invalidPlan);
+    expect(captureMutation((r) => delete r.observation_digest)).toEqual(invalidPlan);
     const missingDigest = makePlan();
-
     delete missingDigest.digest;
-    expect(capture(() => validateObservedResearchRecordPlan(missingDigest))).toEqual({
-      message: 'observed research plan shape is invalid',
-      code: 'GAP-RESEARCH-DECISION-SCHEMA-001',
-    });
+    expect(capture(() => validateObservedResearchRecordPlan(missingDigest))).toEqual(invalidPlan);
 
-    expect(captureMutation((r) => (r.schema = 'ObservedResearchRecordPlan/v2'))).toEqual({
-      message: 'observed research plan shape is invalid',
-      code: 'GAP-RESEARCH-DECISION-SCHEMA-001',
-    });
-
-    for (const bad of [5, null, true, {}]) {
-      expect(captureMutation((r) => (r.schema = bad))).toEqual({
-        message: 'observed research plan shape is invalid',
-        code: 'GAP-RESEARCH-DECISION-SCHEMA-001',
-      });
-    }
+    for (const bad of ['ObservedResearchRecordPlan/v2', 5, null, true, {}])
+      expect(captureMutation((r) => (r.schema = bad))).toEqual(invalidPlan);
 
     // order: binding errors beat shape errors, shape errors beat field errors
     expect(

@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { readFileSync } from 'node:fs';
 import { parse } from '@babel/parser';
-import type { Node } from '@babel/types';
+import { traverse, type Node } from '@babel/types';
 import { expect, test } from 'bun:test';
 import { canonicalJsonWithDigest } from '../src/contracts/canonical-json-core.js';
 import { canonicalJson, canonicalJsonDigest } from '../src/contracts/public-ingress.js';
@@ -69,18 +69,9 @@ function casSites(source: string): [string, string][] {
   const ast = parse(source, { sourceType: 'module', plugins: ['typescript'] });
   const nodes: Node[] = [];
 
-  const visit = <Value>(value: Value): void => {
-    if (!(value instanceof Object)) return;
-
-    if ('type' in value) {
-      // SAFETY: every object with a `type` member in a Babel tree is a node.
-      nodes.push(value as Value & Node);
-    }
-
-    Object.values(value).forEach(visit);
-  };
-
-  visit(ast.program);
+  traverse(ast.program, (node) => {
+    if (node.type === 'VariableDeclarator' || node.type === 'CallExpression') nodes.push(node);
+  });
 
   const text = (node: Node) => source.slice(node.start!, node.end!);
   const declarations = nodes.filter((node) => node.type === 'VariableDeclarator');
@@ -133,6 +124,18 @@ test('every Host compare-and-swap site keeps its SQL and refusal text', () => {
 const principal = 'fixture:principal';
 const verify = () => true;
 
+function constructWithVerifier<Verifier>(position: number, verifier: Verifier) {
+  const database = new Database(':memory:');
+  const args: unknown[] = [database, 'a'.repeat(64)];
+  args[position] = verifier;
+
+  try {
+    Reflect.construct(HostStateStore, args);
+  } finally {
+    database.close();
+  }
+}
+
 test.each<[number, string]>([
   [2, 'trusted reconciliation verifier invalid'],
   [3, 'trusted migration rebind verifier invalid'],
@@ -147,19 +150,8 @@ test.each<[number, string]>([
 
   if (position === 8) invalidVerifiers.push({ verify: true });
 
-  for (const invalid of invalidVerifiers) {
-    const database = new Database(':memory:');
-    const args: unknown[] = [database, 'a'.repeat(64)];
-    args[position] = invalid;
-
-    try {
-      expect(() => {
-        Reflect.construct(HostStateStore, args);
-      }).toThrow(message);
-    } finally {
-      database.close();
-    }
-  }
+  for (const invalid of invalidVerifiers)
+    expect(() => constructWithVerifier(position, invalid)).toThrow(new Error(message));
 });
 
 test.each<[number, boolean]>([
@@ -170,22 +162,16 @@ test.each<[number, boolean]>([
   [9, false],
   [11, false],
 ])('constructor argument %i keeps its control-character rule', (position, admitted) => {
-  const database = new Database(':memory:');
-  const args: unknown[] = [database, 'a'.repeat(64)];
-  args[position] = { principal: 'fixture:\u0001principal', verify };
-
-  try {
-    // An admitted verifier reaches the next refusal: an in-memory database is not file-backed.
-    expect(() => {
-      Reflect.construct(HostStateStore, args);
-    }).toThrow(admitted ? 'file-backed' : 'verifier invalid');
-  } finally {
-    database.close();
-  }
+  const verifier = { principal: 'fixture:\u0001principal', verify };
+  expect(() => constructWithVerifier(position, verifier)).toThrow(
+    admitted ? /host state requires a file-backed database$/u : /verifier invalid$/u,
+  );
 });
 
 test('canonical JSON with digest equals the two separate encodings', () => {
   const value = { b: [1, 'é'], a: null };
 
-  expect(canonicalJsonWithDigest(value)).toEqual({ json: canonicalJson(value), digest: canonicalJsonDigest(value) });
+  const encoded = canonicalJsonWithDigest(value);
+  expect(encoded).toEqual({ json: canonicalJson(value), digest: canonicalJsonDigest(value) });
+  expect(encoded.json).toBe('{"a":null,"b":[1,"é"]}');
 });

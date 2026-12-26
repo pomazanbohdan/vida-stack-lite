@@ -67,7 +67,9 @@ describe('DecisionRecord input boundary', () => {
   test('a well-formed record is returned unchanged', () => {
     const record = decisionRecord({ revisit: { trigger: 'change', condition: 'the path changes' } });
 
+    const expected = structuredClone(record);
     expect<object>(validateDecisionRecord(record)).toBe(record);
+    expect(record).toStrictEqual(expected);
   });
 
   test.each([[null], [undefined], ['record'], [7], [[]]])(
@@ -78,7 +80,9 @@ describe('DecisionRecord input boundary', () => {
   );
 
   test('refuses a record holding a value outside JSON', () => {
-    expect(() => validateDecisionRecord({ ...decisionRecord(), revisit: () => null })).toThrow();
+    expect(() => validateDecisionRecord({ ...decisionRecord(), revisit: () => null })).toThrow(
+      'non-JSON value cannot be structured as a JSON value',
+    );
   });
 
   test.each<[CanonicalJsonValue, string]>([

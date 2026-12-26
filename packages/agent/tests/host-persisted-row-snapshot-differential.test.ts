@@ -21,6 +21,10 @@ function makeInput(override?: (row: Record<string, unknown>) => void) {
   return row;
 }
 
+function alternateRow() {
+  return { workspace_id: 'w', revision: 1, payload: 'p', digest: 'd', raw_payload_bytes: new Uint8Array() };
+}
+
 function throwsMessage<T>(fn: () => T): string {
   try {
     fn();
@@ -56,8 +60,8 @@ describe('snapshotWorkspaceSqlProjection legacy golden behaviors', () => {
 
     const row = snapshotWorkspaceSqlProjection(shuffled, PROJECTION, TABLE);
 
-    expect(row.workspace_id).toBe('w');
-    expect(row.revision).toBe(2);
+    expect(row).toEqual(shuffled);
+    expect(Object.keys(row)).toEqual([...PROJECTION]);
   });
 
   test('non-record inputs are rejected before projection errors', () => {
@@ -77,32 +81,21 @@ describe('snapshotWorkspaceSqlProjection legacy golden behaviors', () => {
       delete row.digest;
     });
 
-    expect(throwsMessage(() => snapshotWorkspaceSqlProjection(missing, PROJECTION, TABLE))).toBe(
-      `workspace SQL ${TABLE} projection differs`,
-    );
-
     const extra = makeInput((row) => {
       row.extra = 1;
     });
 
-    expect(throwsMessage(() => snapshotWorkspaceSqlProjection(extra, PROJECTION, TABLE))).toBe(
-      `workspace SQL ${TABLE} projection differs`,
-    );
-
     const withSymbol = Object.assign(makeInput(), { [Symbol.for('sym')]: 1 });
-
-    expect(throwsMessage(() => snapshotWorkspaceSqlProjection(withSymbol, PROJECTION, TABLE))).toBe(
-      `workspace SQL ${TABLE} projection differs`,
-    );
 
     const both = makeInput((row) => {
       delete row.digest;
       row.extra = 1;
     });
 
-    expect(throwsMessage(() => snapshotWorkspaceSqlProjection(both, PROJECTION, TABLE))).toBe(
-      `workspace SQL ${TABLE} projection differs`,
-    );
+    for (const input of [missing, extra, withSymbol, both])
+      expect(throwsMessage(() => snapshotWorkspaceSqlProjection(input, PROJECTION, TABLE))).toBe(
+        `workspace SQL ${TABLE} projection differs`,
+      );
   });
 
   test('projection errors precede accessor errors (legacy order)', () => {
@@ -137,10 +130,14 @@ describe('snapshotWorkspaceSqlProjection legacy golden behaviors', () => {
 
     const row = snapshotWorkspaceSqlProjection(corrupted, PROJECTION, TABLE);
 
-    expect(row.revision).toBe('not-a-number');
-    expect(row.payload).toBe(null);
-    expect(row.digest).toEqual({ nested: true });
-    expect(row.workspace_id).toBe(undefined);
+    expect(row).toStrictEqual({
+      ...makeInput(),
+      revision: 'not-a-number',
+      payload: null,
+      digest: { nested: true },
+      workspace_id: undefined,
+    });
+    expect(row.digest).toBe(corrupted.digest);
   });
 
   test('empty expected projection', () => {
@@ -151,17 +148,12 @@ describe('snapshotWorkspaceSqlProjection legacy golden behaviors', () => {
   });
 
   test('null-prototype plain records are accepted', () => {
-    const input: unknown = Object.assign(Object.create(null), {
-      workspace_id: 'w',
-      revision: 1,
-      payload: 'p',
-      digest: 'd',
-      raw_payload_bytes: new Uint8Array(),
-    });
+    const input: unknown = Object.assign(Object.create(null), alternateRow());
 
     const row = snapshotWorkspaceSqlProjection(input, PROJECTION, TABLE);
 
-    expect(row.workspace_id).toBe('w');
+    expect(row).toStrictEqual(alternateRow());
+    expect(Object.keys(row)).toEqual([...PROJECTION]);
   });
 
   test('frozen inputs are readable without mutation', () => {
@@ -169,6 +161,7 @@ describe('snapshotWorkspaceSqlProjection legacy golden behaviors', () => {
     const row = snapshotWorkspaceSqlProjection(input, PROJECTION, TABLE);
 
     expect(row).toEqual(input);
+    expect(row).not.toBe(input);
   });
 
   test('table label interpolates into every legacy message', () => {
@@ -181,13 +174,7 @@ describe('snapshotWorkspaceSqlProjection legacy golden behaviors', () => {
       `workspace SQL ${label} projection differs`,
     );
 
-    const withAccessor = {
-      workspace_id: 'w',
-      revision: 1,
-      payload: 'p',
-      digest: 'd',
-      raw_payload_bytes: new Uint8Array(),
-    };
+    const withAccessor = alternateRow();
 
     Object.defineProperty(withAccessor, 'revision', { get: () => 1, enumerable: true });
 

@@ -5,7 +5,12 @@ import { expect, test } from 'bun:test';
 import { readPin } from '../bin/bun.ts';
 import strykerConfig from '../stryker.config.ts';
 import { mutationLimits } from '../tooling/mutation-limits.ts';
-import { buildMutationTestCommand, recordedMutationCommand } from '../tooling/mutation-evidence.js';
+import {
+  buildMutationTestCommand,
+  recordedMutationCommand,
+  junitOutcome,
+  type MutationJUnitCase,
+} from '../tooling/mutation-evidence.js';
 import {
   runStrykerPartitions,
   selectMutationPartitions,
@@ -13,7 +18,6 @@ import {
   type MutationPartition,
   type MutationRunnerResult,
 } from '../tooling/mutation-gate.ts';
-import { junitOutcome, type MutationJUnitCase } from '../tooling/mutation-evidence.js';
 import {
   mutationPartitionSourceBinding,
   mutationPartitionSourceBindingMatches,
@@ -35,18 +39,18 @@ test('Survived census preserves baseline skips and rejects newly changed skip ou
     const cases: MutationJUnitCase[] = [];
     const outcome = junitOutcome(rows(second), [file], [], [], (row) => cases.push(row));
     expect(outcome.outcome).toBe('passed');
+    expect(cases).toEqual([
+      { test_file: file, name: 'first', outcome: 'passed' },
+      { test_file: file, name: 'second', outcome: second },
+    ]);
 
     return cases;
   };
 
   const skippedBaseline = observe('skipped');
-  const unchanged = observe('skipped');
   const passingBaseline = observe('passed');
-  const newlySkippedMutant = observe('skipped');
 
-  expect(skippedBaseline).toHaveLength(2);
-  expect(mutationJUnitCaseCensusMatches(skippedBaseline, unchanged)).toBe(true);
-  expect(mutationJUnitCaseCensusMatches(passingBaseline, newlySkippedMutant)).toBe(false);
+  expect(mutationJUnitCaseCensusMatches(skippedBaseline, structuredClone(skippedBaseline))).toBe(true);
   expect(mutationJUnitCaseCensusMatches(skippedBaseline, [...skippedBaseline].reverse())).toBe(true);
   expect(mutationJUnitCaseCensusMatches(passingBaseline, skippedBaseline)).toBe(false);
   expect(mutationJUnitCaseCensusMatches(passingBaseline, passingBaseline.slice(1))).toBe(false);
@@ -59,10 +63,7 @@ test('Survived census preserves baseline skips and rejects newly changed skip ou
   expect(mutationJUnitCaseCensusMatches([composed], [decomposed])).toBe(false);
   const sameHumanTitle = { ...first, name: '[mutation-body:81] [mutation-file:abc] [mutation-body:human] case' };
 
-  const renumberedHumanTitle = {
-    ...first,
-    name: '[mutation-body:7] [mutation-file:abc] [mutation-body:human] case',
-  };
+  const renumberedHumanTitle = { ...first, name: sameHumanTitle.name.replace(':81]', ':7]') };
 
   expect(mutationJUnitCaseCensusMatches([sameHumanTitle], [sameHumanTitle])).toBe(true);
   expect(mutationJUnitCaseCensusMatches([sameHumanTitle], [renumberedHumanTitle])).toBe(false);
@@ -157,6 +158,7 @@ test('mutation timeout envelopes preserve per-test limits and leave room for com
 test('mutation selection preserves the complete default and exact declared pilot owner', () => {
   const runnable = runnablePartition();
 
+  const { sources, tests } = runnable;
   const partitions = [runnable, { ...runnable, name: 'two' }];
 
   for (const args of [[], ['--inventory']]) {
@@ -172,8 +174,9 @@ test('mutation selection preserves the complete default and exact declared pilot
   expect(pilot.partitions).toHaveLength(1);
   expect(pilot.partitions[0]).toBe(runnable);
   expect(partitions).toHaveLength(2);
-  expect(pilot.partitions[0]?.sources).toBe(runnable.sources);
-  expect(pilot.partitions[0]?.tests).toBe(runnable.tests);
+  expect(runnable).toEqual(runnablePartition());
+  expect(pilot.partitions[0]?.sources).toBe(sources);
+  expect(pilot.partitions[0]?.tests).toBe(tests);
 });
 
 test('mutation selection denies ambiguous, malformed and non-runnable pilot scopes', () => {
@@ -181,9 +184,6 @@ test('mutation selection denies ambiguous, malformed and non-runnable pilot scop
 
   for (const args of [
     ['--pilot-partition'],
-    ['--pilot-partition', ''],
-    ['--pilot-partition', 'unknown'],
-    ['--pilot-partition', 'ONE'],
     ['--pilot-partition', 'one', 'extra'],
     ['--pilot-partition', 'one', '--pilot-partition', 'one'],
     ['--inventory', '--inventory'],
@@ -191,7 +191,10 @@ test('mutation selection denies ambiguous, malformed and non-runnable pilot scop
     ['--unknown'],
     ['one'],
   ])
-    expect(() => selectMutationPartitions(args, [runnable])).toThrow();
+    expect(() => selectMutationPartitions(args, [runnable])).toThrow(/Expected no arguments/);
+
+  for (const name of ['', 'unknown', 'ONE'])
+    expect(() => selectMutationPartitions(['--pilot-partition', name], [runnable])).toThrow(/runnable partition/);
   const noReport = { ...runnable };
   delete noReport.report;
 
@@ -328,7 +331,7 @@ test('mutation partition scheduling preserves reports after a known nonzero runn
   const { launches, runs } = await schedule('known-failure', knownFailure);
 
   expect(launches).toEqual(['known-failure', 'successor']);
-  expect(runs.map(({ name }) => name)).toEqual(['known-failure', 'successor']);
+  expect(runs).toEqual(withSuccessor('known-failure').map((partition) => ({ ...partition, result: knownFailure })));
   expect(runs[0]?.result.exitCode).toBe(1);
 });
 
@@ -383,9 +386,10 @@ test('mutation partition descriptor binds the owned source list to its captured 
   ];
 
   const binding = mutationPartitionSourceBinding('owned-partition', ['src/b.ts', 'src/a.ts'], allSourceInputs);
-  expect(binding).not.toBeNull();
 
   if (!binding) throw new Error('Expected a complete partition source binding.');
+  expect(binding.sources).toEqual(['src/a.ts', 'src/b.ts']);
+  expect(binding.sourceInputs).toEqual(allSourceInputs.slice(0, 2));
 
   const descriptor = {
     schema: 'MutationInputDescriptor/v3',
@@ -449,15 +453,9 @@ test('mutation inventory assigns maintained sources to runnable partitions', () 
   // Inventory success describes assignment and runner selection, not mutation results.
   expect(result.status).toBe(0);
 
-  const parsed = inventorySchema.safeParse(JSON.parse(result.stdout));
-
-  if (!parsed.success) throw new Error('Mutation inventory report shape is invalid.');
-  const inventory = parsed.data;
-
+  const inventory = inventorySchema.parse(JSON.parse(result.stdout));
   const maintained = maintainedSourceInventory(root);
-  expect(inventory.schema).toBe('CandidateMutationInventory/v1');
   expect(inventory.test_repository_root).toBe(path.resolve(root, '../..'));
-  expect(inventory.test_repository_root).not.toBe(path.resolve(root, '..'));
   expect(inventory.pending_partition_sources).toEqual([]);
   expect(inventory.partitions.filter(({ status }) => status === 'pending')).toEqual([]);
   expect(inventory.expected_sources).toEqual([...maintained.mutationSources]);

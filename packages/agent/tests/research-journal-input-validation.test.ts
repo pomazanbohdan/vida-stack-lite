@@ -13,7 +13,7 @@ test('asRecord refuses values that are not plain canonical JSON objects', () => 
     expect(() => asRecord(value, 'row')).toThrow('row must be a plain object');
 
   expect(() => asRecord({ a: undefined }, 'row')).toThrow('non-JSON value');
-  expect(() => digest({ a: () => 1 })).toThrow();
+  expect(() => digest({ a: () => 1 })).toThrow('non-canonical JSON value at $.a');
 });
 
 test('activation context refuses non-text fields and unsafe source bindings', () => {
@@ -31,6 +31,9 @@ test('activation context drops source bindings that are not a record of text', (
   for (const source_bindings of [null, 'br', ['br'], { br_id: 7 }, { other: 'kept-out' }])
     expect(contextValue({ source_bindings }).source_bindings).toEqual({});
 
+  expect(contextValue({ source_bindings: { br_id: ['BR-1'], other: 'kept-out' } }).source_bindings).toStrictEqual({
+    br_id: ['BR-1'],
+  });
   expect(scalarText({ phase: 'plan' })).toBeNull();
   expect(scalarText(3)).toBe('3');
 });

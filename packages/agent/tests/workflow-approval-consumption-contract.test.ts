@@ -27,16 +27,25 @@ function reservedRecord() {
   };
 }
 
+type Approval = ReturnType<typeof reservedRecord>;
+
+function rejectAlteredKeys(alter: (target: Approval | Approval['binding'], key: string) => void) {
+  for (const section of ['record', 'binding']) {
+    const select = (record: Approval) => (section === 'record' ? record : record.binding);
+
+    for (const key of Object.keys(select(reservedRecord()))) {
+      const input = reservedRecord();
+      alter(select(input), key);
+      rejectRecord(input);
+    }
+  }
+}
+
 function rejectRecord(value: unknown): void {
   assert.equal(workflowApprovalConsumptionRecordSchema.safeParse(value).success, false);
-  assert.throws(() => parseWorkflowApprovalConsumptionRecord(value), {
-    name: 'Error',
-    message: 'host workflow approval record is invalid',
-  });
-  assert.throws(() => validateHostWorkflowApprovalRecord(value), {
-    name: 'Error',
-    message: 'host workflow approval record is invalid',
-  });
+
+  for (const parse of [parseWorkflowApprovalConsumptionRecord, validateHostWorkflowApprovalRecord])
+    assert.throws(() => parse(value), { name: 'Error', message: 'host workflow approval record is invalid' });
 }
 
 test('reserved approval has its exact shape and parsing remains normalization without authority', () => {
@@ -48,6 +57,7 @@ test('reserved approval has its exact shape and parsing remains normalization wi
   assert.equal(Object.hasOwn(parsed, 'terminal_at'), false);
   const hostValidated = expectReturned(() => validateHostWorkflowApprovalRecord(input));
   assert.deepEqual(hostValidated, parsed);
+  assert.notEqual(hostValidated.binding, input.binding);
   assert.deepEqual(input, reservedRecord());
 });
 
@@ -69,26 +79,24 @@ for (const status of ['commit_unknown', 'applied', 'aborted']) {
 }
 
 test('approval rejects unknown status, extra fields and missing required keys at both record levels', () => {
-  rejectRecord({ ...reservedRecord(), status: 'unknown' });
-  rejectRecord({ ...reservedRecord(), extra: undefined });
-  const { approval_expires_at: omitted, ...missing } = reservedRecord();
-  assert.equal(omitted, null);
-  rejectRecord(missing);
-  rejectRecord({ ...reservedRecord(), binding: { ...reservedRecord().binding, extra: undefined } });
-  const { tenant: omittedTenant, ...missingTenant } = reservedRecord().binding;
-  assert.equal(omittedTenant, 'tenant-1');
-  rejectRecord({ ...reservedRecord(), binding: missingTenant });
+  const record = reservedRecord();
+  rejectRecord({ ...record, status: 'unknown' });
+  rejectRecord({ ...record, extra: undefined });
+  rejectRecord({ ...record, binding: { ...record.binding, extra: undefined } });
+  rejectAlteredKeys((target, key) => assert.ok(Reflect.deleteProperty(target, key)));
 });
 
 for (const key of ['stage_id', 'approval_id', 'tenant', 'project'] as const) {
   test(`${key} preserves Edictum ASCII identity syntax and 128-character boundary`, () => {
+    const record = reservedRecord();
+
     for (const value of ['a'.repeat(128), 'identity:sub-id_1.2']) {
-      const input = { ...reservedRecord(), binding: { ...reservedRecord().binding, [key]: value } };
+      const input = { ...record, binding: { ...record.binding, [key]: value } };
       assert.deepEqual(parseWorkflowApprovalConsumptionRecord(input), input);
     }
 
     for (const value of ['', 'a'.repeat(129), 'space id', 'path/id', 'ідентифікатор', '.id', 1])
-      rejectRecord({ ...reservedRecord(), binding: { ...reservedRecord().binding, [key]: value } });
+      rejectRecord({ ...record, binding: { ...record.binding, [key]: value } });
   });
 }
 
@@ -135,17 +143,7 @@ test('approval accepts null-prototype data and rejects nonplain records and bind
 });
 
 test('approval requires its record and binding fields to be own enumerable keys', () => {
-  for (const key of Object.keys(reservedRecord())) {
-    const input = reservedRecord();
-    Object.defineProperty(input, key, { enumerable: false });
-    rejectRecord(input);
-  }
-
-  for (const key of Object.keys(reservedRecord().binding)) {
-    const input = reservedRecord();
-    Object.defineProperty(input.binding, key, { enumerable: false });
-    rejectRecord(input);
-  }
+  rejectAlteredKeys((target, key) => Object.defineProperty(target, key, { enumerable: false }));
 
   const terminal = { ...reservedRecord(), status: 'applied', terminal_at: '2026-10-15T00:00:01Z' };
   Object.defineProperty(terminal, 'terminal_at', { enumerable: false });
@@ -164,17 +162,11 @@ for (const [label, failure] of [
         throw failure;
       },
     });
-    let didThrow = false;
-    let thrown: unknown;
 
-    try {
-      parseWorkflowApprovalConsumptionRecord(input);
-    } catch (error: unknown) {
-      didThrow = true;
-      thrown = error;
-    }
-
-    assert.ok(didThrow);
-    assert.equal(thrown, failure);
+    for (const parse of [parseWorkflowApprovalConsumptionRecord, validateHostWorkflowApprovalRecord])
+      assert.throws(
+        () => parse(input),
+        (reason) => Object.is(reason, failure),
+      );
   });
 }

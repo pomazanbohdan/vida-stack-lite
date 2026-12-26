@@ -1,9 +1,8 @@
 import { afterEach, expect, test } from 'bun:test';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse, stringify } from 'yaml';
 import { loadRuntimeConfig } from '../src/config/runtime-config.ts';
 import {
   compileDevelopmentWorkflow,
@@ -14,49 +13,25 @@ import { sessionActionsForWave } from '../src/orchestration/session-handoff.ts';
 
 import type { WorkItemSelection, WorkflowStage } from '../src/config/runtime-config.ts';
 import type { CompiledDevelopmentWorkflow as CompiledPlan } from '../src/orchestration/workflow-plan.ts';
-import { isPlainRecord } from '../src/contracts/canonical-json-core.ts';
-import assert from 'node:assert/strict';
-import { isStringValue } from '../src/contracts/predicate-primitives.ts';
-
-type MutableStageFixture = { id: string; risk_flags?: string[] };
-
-type MutableWorkflowFixture = {
-  workflows: {
-    information_research_light: { stages: MutableStageFixture[] };
-    bug_fix: { stages: MutableStageFixture[] };
-  };
-};
-
-function requireMutableWorkflowFixture(value: unknown): asserts value is MutableWorkflowFixture {
-  assert.ok(isPlainRecord(value) && isPlainRecord(value.workflows), 'fixture workflows must be records');
-
-  for (const name of ['information_research_light', 'bug_fix']) {
-    const workflow: unknown = value.workflows[name];
-    assert.ok(isPlainRecord(workflow) && Array.isArray(workflow.stages), 'fixture stages must be arrays');
-    const stages: unknown[] = workflow.stages;
-
-    for (const stage of stages) {
-      assert.ok(isPlainRecord(stage) && isStringValue(stage.id), 'fixture stage must have a string ID');
-      assert.ok(
-        stage.risk_flags === undefined ||
-          (Array.isArray(stage.risk_flags) && stage.risk_flags.every((flag) => isStringValue(flag))),
-        'fixture risk flags must be strings',
-      );
-    }
-  }
-}
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const sourceConfigPath = path.join(repositoryRoot, 'agent-runtime.config.v1.yaml');
+const config = loadRuntimeConfig(repositoryRoot);
 const scratchRoots = new Set<string>();
 
-function loadedConfig(change?: (config: MutableWorkflowFixture) => void) {
+function filteredConfig(name: string, select: (stage: WorkflowStage, index: number) => boolean) {
+  const workflow = config.workflows[name];
+
+  if (!workflow) throw new Error('missing workflow ' + name);
+
+  const stages = workflow.stages.map((stage, index) =>
+    select(stage, index) ? { ...stage, risk_flags: ['security'] } : stage,
+  );
+
+  expect(stages.some((stage, index) => stage !== workflow.stages[index])).toBe(true);
+  const workflows = { ...config.workflows, [name]: { ...workflow, stages } };
   const root = mkdtempSync(path.join(tmpdir(), 'vida-workflow-plan-'));
   scratchRoots.add(root);
-  const config: unknown = parse(readFileSync(sourceConfigPath, 'utf8'));
-  requireMutableWorkflowFixture(config);
-  change?.(config);
-  writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), stringify(config));
+  writeFileSync(path.join(root, 'agent-runtime.config.v1.yaml'), JSON.stringify({ ...config, workflows }));
   // Preserve the real repository references that loadRuntimeConfig requires.
   copyFileSync(path.join(repositoryRoot, 'AGENTS.md'), path.join(root, 'AGENTS.md'));
   copyFileSync(path.join(repositoryRoot, 'AGENT.sidecar.md'), path.join(root, 'AGENT.sidecar.md'));
@@ -119,7 +94,6 @@ test('executable wave mapping preserves sparse original indexes, action order, a
 });
 
 test('compiler retains configured topology and exact assignment associations while risk filtering', () => {
-  const config = loadRuntimeConfig(repositoryRoot);
   const ordinary = compileDevelopmentWorkflow(config, 'default-development', 'bug_fix');
   const elevated = compileDevelopmentWorkflow(config, 'default-development', 'bug_fix', ['security']);
   expect(ordinary).toMatchObject({
@@ -128,6 +102,12 @@ test('compiler retains configured topology and exact assignment associations whi
     workflow_id: 'bug_fix',
     terminal_stages: ['prepare_delivery'],
   });
+  expect(
+    ordinary.waves
+      .flat()
+      .map((stage) => stage.id)
+      .sort(),
+  ).toEqual(config.workflows.bug_fix!.stages.map((stage) => stage.id).sort());
   expect(ordinary.waves.map((wave) => wave.map((stage) => stage.id))).toEqual(
     elevated.waves.map((wave) => wave.map((stage) => stage.id)),
   );
@@ -148,7 +128,6 @@ test('compiler retains configured topology and exact assignment associations whi
 });
 
 test('high lifecycle risk enables the configured read-only security prewriter without changing input flags', () => {
-  const config = loadRuntimeConfig(repositoryRoot);
   const flags: string[] = [];
   const low = compileDevelopmentWorkflow(config, 'default-development', 'implementation_new', flags, 'low');
   const high = compileDevelopmentWorkflow(config, 'default-development', 'implementation_new', flags, 'high');
@@ -171,6 +150,7 @@ test('high lifecycle risk enables the configured read-only security prewriter wi
       .find((stage) => stage.id === 'review_source_prewrite')
       ?.assignments.map((assignment) => assignment.role);
 
+  expect(prewriterWave).toBeGreaterThanOrEqual(0);
   expect(roles(low)).toEqual(['source-planner']);
   expect(roles(high)).toEqual(['source-planner', 'security-prewriter']);
   expect(flags).toEqual([]);
@@ -196,7 +176,6 @@ test('high lifecycle risk enables the configured read-only security prewriter wi
 });
 
 test('compiler rejects unavailable, foreign, empty-effective, and unsupported configuration authority', () => {
-  const config = loadRuntimeConfig(repositoryRoot);
   expect(() => compileDevelopmentWorkflow(config, 'missing-team', 'bug_fix')).toThrow(
     'development team is unavailable: missing-team',
   );
@@ -207,9 +186,7 @@ test('compiler rejects unavailable, foreign, empty-effective, and unsupported co
     'runtime config must come from loadRuntimeConfig',
   );
 
-  const filtered = loadedConfig((candidate) => {
-    for (const stage of candidate.workflows.information_research_light.stages) stage.risk_flags = ['security'];
-  });
+  const filtered = filteredConfig('information_research_light', () => true);
 
   expect(() => compileDevelopmentWorkflow(filtered, 'default-development', 'information_research_light')).toThrow(
     'workflow information_research_light has no effective assignments after risk filters',
@@ -217,25 +194,13 @@ test('compiler rejects unavailable, foreign, empty-effective, and unsupported co
 });
 
 test('risk filtering cannot erase a dependency producer or a terminal stage', () => {
-  const missingProducer = loadedConfig((candidate) => {
-    const first = candidate.workflows.information_research_light.stages[0];
-    expect(first).toBeDefined();
-
-    if (!first) throw new Error('configured research workflow has no first stage');
-    first.risk_flags = ['security'];
-  });
+  const missingProducer = filteredConfig('information_research_light', (_, index) => index === 0);
 
   expect(() =>
     compileDevelopmentWorkflow(missingProducer, 'default-development', 'information_research_light'),
   ).toThrow(/missing a required stage after risk filters|without an effective producer after risk filters/);
 
-  const missingTerminal = loadedConfig((candidate) => {
-    const terminal = candidate.workflows.bug_fix.stages.find((stage) => stage.id === 'prepare_delivery');
-    expect(terminal).toBeDefined();
-
-    if (!terminal) throw new Error('configured bug workflow has no delivery stage');
-    terminal.risk_flags = ['security'];
-  });
+  const missingTerminal = filteredConfig('bug_fix', (stage) => stage.id === 'prepare_delivery');
 
   expect(() => compileDevelopmentWorkflow(missingTerminal, 'default-development', 'bug_fix', [])).toThrow(
     'requires effective terminal stage prepare_delivery; check risk filters',

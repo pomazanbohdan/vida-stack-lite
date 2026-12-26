@@ -1,8 +1,7 @@
-/* oxlint-disable anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
 import { describe, expect, test } from 'bun:test';
 import { canonicalJsonDigest } from '../src/contracts/canonical-json-core.ts';
-import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 import { validateActivationUse, type JsonRecord } from '../src/research-journal-contract.ts';
+import { captureResearchDecisionError as capture } from './helpers/research-decision-error.ts';
 
 const HASH64 = 'a'.repeat(64);
 const OTHER_HASH64 = 'b'.repeat(64);
@@ -32,57 +31,31 @@ function useBody(): JsonRecord {
   };
 }
 
-function makeUse(mutate?: (row: JsonRecord) => void): JsonRecord {
-  const row = useBody();
+function makeUse(fields: JsonRecord = {}): JsonRecord {
+  const row: JsonRecord = { ...useBody(), ...fields };
 
-  mutate?.(row);
-
-  if (!('digest' in row)) {
-    const body = Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'digest'));
-
-    row.digest = canonicalJsonDigest(body);
-  }
+  if (!('digest' in row)) row.digest = canonicalJsonDigest(row);
 
   return row;
 }
 
-function capture<T>(fn: () => T): { message: string; code: string } {
-  try {
-    fn();
-  } catch (e) {
-    // SAFETY: caught values are Error-shaped by construction (fail() throws ResearchDecisionError); String() coercion below guards non-Error throws.
-    const err = e as { message?: unknown; code?: unknown };
+function failure(fields: JsonRecord) {
+  const row = makeUse(fields);
 
-    return {
-      message: isStringValue(err?.message) ? err.message : String(e),
-      code: isStringValue(err?.code) ? err.code : '',
-    };
-  }
-
-  throw new Error('expected function to throw');
-}
-
-function captureMutation(mutate: (row: JsonRecord) => void): { message: string; code: string } {
-  return capture(() => validateActivationUse(makeUse(mutate)));
+  return capture(() => validateActivationUse(row));
 }
 
 describe('validateActivationUse legacy golden behaviors', () => {
   test('valid minimal activation use passes through fields', () => {
-    const out = validateActivationUse(makeUse());
-
-    expect(out.schema).toBe('InstructionActivationUse/v1');
-    expect(out.use_id).toBe('research-recovery-use');
-    expect(out.work_item_id).toBe('work-item-1');
-    expect(out.instruction_ids).toEqual(['fixture-instruction']);
-    expect(out.required_instruction_ids).toEqual([]);
-    expect(out.source_digests).toEqual([{ instruction_id: 'fixture-instruction', source_sha256: OTHER_HASH64 }]);
-    expect(out.cache_status).toBe('hit');
-    expect(out.$schema).toBeUndefined();
-    expect(out.digest).toMatch(/^[a-f0-9]{64}$/);
+    const row = makeUse();
+    const expected = structuredClone(row);
+    const out = validateActivationUse(row);
+    expect<object>(out).toStrictEqual(expected);
+    expect(out.digest).toMatch(/^[a-f0-9]{64}$/u);
   });
 
   test('$schema metadata is accepted when it is the JSON Schema URI', () => {
-    const out = validateActivationUse(makeUse((r) => (r.$schema = JSON_SCHEMA_URI)));
+    const out = validateActivationUse(makeUse({ $schema: JSON_SCHEMA_URI }));
 
     expect(out.$schema).toBe(JSON_SCHEMA_URI);
   });
@@ -97,391 +70,389 @@ describe('validateActivationUse legacy golden behaviors', () => {
   });
 
   test('schema literal, extra keys and metadata errors in legacy order', () => {
-    expect(captureMutation((r) => (r.schema = 'InstructionActivationUse/v2'))).toEqual({
+    expect(failure({ schema: 'InstructionActivationUse/v2' })).toEqual({
       message: 'InstructionActivationUse schema invalid',
       code: 'GAP-RESEARCH-DECISION-001',
     });
-    expect(captureMutation((r) => (r.extra = 1))).toEqual({
+    expect(failure({ extra: 1 })).toEqual({
       message: 'InstructionActivationUse contains unsupported fields',
       code: 'GAP-RESEARCH-DECISION-SCHEMA-001',
     });
-    expect(captureMutation((r) => (r.$schema = 'http://example.com'))).toEqual({
+    expect(failure({ $schema: 'http://example.com' })).toEqual({
       message: 'InstructionActivationUse metadata is invalid',
       code: 'GAP-RESEARCH-DECISION-SCHEMA-001',
     });
 
     // order: schema literal beats extra keys, extra keys beats bad metadata, metadata beats field errors
-    const corruptAll = (r: JsonRecord) => {
-      r.schema = 'x';
-      r.extra = 1;
-      r.$schema = 'http://example.com';
-      r.use_id = 'BAD ID!';
-    };
+    expect(
+      failure({
+        schema: 'x',
+        extra: 1,
+        $schema: 'http://example.com',
+        use_id: 'BAD ID!',
+      }).message,
+    ).toBe('InstructionActivationUse schema invalid');
 
-    expect(captureMutation(corruptAll).message).toBe('InstructionActivationUse schema invalid');
+    expect(
+      failure({
+        extra: 1,
+        $schema: 'http://example.com',
+        use_id: 'BAD ID!',
+      }).message,
+    ).toBe('InstructionActivationUse contains unsupported fields');
 
-    const corruptKeysAndField = (r: JsonRecord) => {
-      r.extra = 1;
-      r.$schema = 'http://example.com';
-      r.use_id = 'BAD ID!';
-    };
-
-    expect(captureMutation(corruptKeysAndField).message).toBe('InstructionActivationUse contains unsupported fields');
-
-    const corruptMetadataAndField = (r: JsonRecord) => {
-      r.$schema = 'http://example.com';
-      r.use_id = 'BAD ID!';
-    };
-
-    expect(captureMutation(corruptMetadataAndField).message).toBe('InstructionActivationUse metadata is invalid');
+    expect(
+      failure({
+        $schema: 'http://example.com',
+        use_id: 'BAD ID!',
+      }).message,
+    ).toBe('InstructionActivationUse metadata is invalid');
   });
 
   test('use_id errors', () => {
-    expect(captureMutation((r) => (r.use_id = 'BAD ID!'))).toEqual({
+    expect(failure({ use_id: 'BAD ID!' })).toEqual({
       message: 'use_id invalid',
       code: 'GAP-RESEARCH-DECISION-001',
     });
-    expect(captureMutation((r) => (r.use_id = '')).message).toBe('use_id invalid');
-    expect(captureMutation((r) => (r.use_id = 5)).message).toBe('use_id invalid');
-    expect(captureMutation((r) => (r.use_id = 'a'.repeat(257))).message).toBe('use_id invalid');
+    expect(failure({ use_id: '' }).message).toBe('use_id invalid');
+    expect(failure({ use_id: 5 }).message).toBe('use_id invalid');
+    expect(failure({ use_id: 'a'.repeat(257) }).message).toBe('use_id invalid');
   });
 
   test('text field errors in legacy order with distinct privacy errors', () => {
-    expect(captureMutation((r) => (r.work_item_id = 5)).message).toBe('use work_item_id invalid');
-    expect(captureMutation((r) => (r.work_item_id = '')).message).toBe('use work_item_id invalid');
-    expect(captureMutation((r) => (r.work_item_id = '   ')).message).toBe('use work_item_id invalid');
-    expect(captureMutation((r) => (r.work_item_id = 'a\nb')).message).toBe('use work_item_id invalid');
-    expect(captureMutation((r) => (r.work_item_id = 'a'.repeat(257))).message).toBe('use work_item_id invalid');
-    expect(captureMutation((r) => (r.source_revision = 'a'.repeat(2049))).message).toBe('use source_revision invalid');
-    expect(captureMutation((r) => (r.scope_id = 'a'.repeat(513))).message).toBe('use scope_id invalid');
-    expect(captureMutation((r) => (r.lane = 'a'.repeat(129))).message).toBe('use lane invalid');
+    expect(failure({ work_item_id: 5 }).message).toBe('use work_item_id invalid');
+    expect(failure({ work_item_id: '' }).message).toBe('use work_item_id invalid');
+    expect(failure({ work_item_id: '   ' }).message).toBe('use work_item_id invalid');
+    expect(failure({ work_item_id: 'a\nb' }).message).toBe('use work_item_id invalid');
+    expect(failure({ work_item_id: 'a'.repeat(257) }).message).toBe('use work_item_id invalid');
+    expect(failure({ source_revision: 'a'.repeat(2049) }).message).toBe('use source_revision invalid');
+    expect(failure({ scope_id: 'a'.repeat(513) }).message).toBe('use scope_id invalid');
+    expect(failure({ lane: 'a'.repeat(129) }).message).toBe('use lane invalid');
 
     // sensitive material is a distinct privacy error per field
-    expect(captureMutation((r) => (r.work_item_id = SECRET))).toEqual({
+    expect(failure({ work_item_id: SECRET })).toEqual({
       message: 'use work_item_id contains sensitive material',
       code: 'GAP-RESEARCH-DECISION-PRIVACY-001',
     });
-    expect(captureMutation((r) => (r.source_revision = SECRET))).toEqual({
+    expect(failure({ source_revision: SECRET })).toEqual({
       message: 'use source_revision contains sensitive material',
       code: 'GAP-RESEARCH-DECISION-PRIVACY-001',
     });
-    expect(captureMutation((r) => (r.scope_id = SECRET))).toEqual({
+    expect(failure({ scope_id: SECRET })).toEqual({
       message: 'use scope_id contains sensitive material',
       code: 'GAP-RESEARCH-DECISION-PRIVACY-001',
     });
-    expect(captureMutation((r) => (r.lane = SECRET))).toEqual({
+    expect(failure({ lane: SECRET })).toEqual({
       message: 'use lane contains sensitive material',
       code: 'GAP-RESEARCH-DECISION-PRIVACY-001',
     });
 
     // order: earlier field wins even when later field is invalid
-    const corruptIdAndSensitive = (r: JsonRecord) => {
-      r.use_id = 'BAD ID!';
-      r.work_item_id = SECRET;
-    };
+    expect(
+      failure({
+        use_id: 'BAD ID!',
+        work_item_id: SECRET,
+      }).message,
+    ).toBe('use_id invalid');
 
-    expect(captureMutation(corruptIdAndSensitive).message).toBe('use_id invalid');
-
-    const corruptSensitiveAndLong = (r: JsonRecord) => {
-      r.work_item_id = SECRET;
-      r.scope_id = 'a'.repeat(513);
-    };
-
-    expect(captureMutation(corruptSensitiveAndLong).message).toBe('use work_item_id contains sensitive material');
+    expect(
+      failure({
+        work_item_id: SECRET,
+        scope_id: 'a'.repeat(513),
+      }).message,
+    ).toBe('use work_item_id contains sensitive material');
   });
 
   test('enum errors carry their legacy codes', () => {
-    expect(captureMutation((r) => (r.risk = 'urgent'))).toEqual({
+    expect(failure({ risk: 'urgent' })).toEqual({
       message: 'use risk invalid',
       code: 'GAP-RESEARCH-DECISION-001',
     });
-    expect(captureMutation((r) => (r.risk = 5)).message).toBe('use risk invalid');
-    expect(captureMutation((r) => (r.phase = 'bogus'))).toEqual({
+    expect(failure({ risk: 5 }).message).toBe('use risk invalid');
+    expect(failure({ phase: 'bogus' })).toEqual({
       message: 'use phase invalid',
       code: 'GAP-INSTRUCTION-USE-001',
     });
-    expect(captureMutation((r) => (r.trigger = 'bogus'))).toEqual({
+    expect(failure({ trigger: 'bogus' })).toEqual({
       message: 'use trigger invalid',
       code: 'GAP-RESEARCH-DECISION-001',
     });
-    expect(captureMutation((r) => (r.cache_status = 'warm'))).toEqual({
+    expect(failure({ cache_status: 'warm' })).toEqual({
       message: 'use cache_status invalid',
       code: 'GAP-RESEARCH-DECISION-001',
     });
 
     // order: phase beats trigger, trigger beats required_instruction_ids
-    const corruptPhaseAndTrigger = (r: JsonRecord) => {
-      r.phase = 'bogus';
-      r.trigger = 'bogus';
-    };
+    expect(
+      failure({
+        phase: 'bogus',
+        trigger: 'bogus',
+      }).message,
+    ).toBe('use phase invalid');
 
-    expect(captureMutation(corruptPhaseAndTrigger).message).toBe('use phase invalid');
-
-    const corruptTriggerAndList = (r: JsonRecord) => {
-      r.trigger = 'bogus';
-      r.required_instruction_ids = 'x';
-    };
-
-    expect(captureMutation(corruptTriggerAndList).message).toBe('use trigger invalid');
+    expect(
+      failure({
+        trigger: 'bogus',
+        required_instruction_ids: 'x',
+      }).message,
+    ).toBe('use trigger invalid');
   });
 
   test('required_instruction_ids errors keep strings() semantics', () => {
-    expect(captureMutation((r) => (r.required_instruction_ids = 'x'))).toEqual({
+    expect(failure({ required_instruction_ids: 'x' })).toEqual({
       message: 'use required_instruction_ids invalid',
       code: 'GAP-RESEARCH-DECISION-001',
     });
-    expect(captureMutation((r) => (r.required_instruction_ids = ['a'.repeat(129)]))).toEqual({
+    expect(failure({ required_instruction_ids: ['a'.repeat(129)] })).toEqual({
       message: 'use required_instruction_ids invalid',
       code: 'GAP-RESEARCH-DECISION-001',
     });
-    expect(
-      captureMutation((r) => (r.required_instruction_ids = Array.from({ length: 65 }, (_, i) => `id${i}`))).message,
-    ).toBe('use required_instruction_ids invalid');
-    expect(captureMutation((r) => (r.required_instruction_ids = ['a', 'a']))).toEqual({
+    expect(failure({ required_instruction_ids: Array.from({ length: 65 }, (_, i) => `id${i}`) }).message).toBe(
+      'use required_instruction_ids invalid',
+    );
+    expect(failure({ required_instruction_ids: ['a', 'a'] })).toEqual({
       message: 'use required_instruction_ids contains duplicates',
       code: 'GAP-RESEARCH-DECISION-001',
     });
 
     // sensitive material inside the list is folded into the generic invalid error, not privacy
-    expect(captureMutation((r) => (r.required_instruction_ids = [SECRET]))).toEqual({
+    expect(failure({ required_instruction_ids: [SECRET] })).toEqual({
       message: 'use required_instruction_ids invalid',
       code: 'GAP-RESEARCH-DECISION-001',
     });
 
     // per-item RESULT_ID check runs after strings() passes
-    expect(captureMutation((r) => (r.required_instruction_ids = ['BAD ID!']))).toEqual({
+    expect(failure({ required_instruction_ids: ['BAD ID!'] })).toEqual({
       message: 'use required instruction_id invalid',
       code: 'GAP-RESEARCH-DECISION-001',
     });
 
     // order: duplicates beat per-item id errors, required field beats instruction_ids
-    const corruptDupAndBadId = (r: JsonRecord) => {
-      r.required_instruction_ids = ['BAD ID!', 'BAD ID!'];
-    };
+    expect(
+      failure({
+        required_instruction_ids: ['BAD ID!', 'BAD ID!'],
+      }).message,
+    ).toBe('use required_instruction_ids contains duplicates');
 
-    expect(captureMutation(corruptDupAndBadId).message).toBe('use required_instruction_ids contains duplicates');
-
-    const corruptRequiredAndInstruction = (r: JsonRecord) => {
-      r.required_instruction_ids = ['BAD ID!'];
-      r.instruction_ids = ['a', 'a'];
-    };
-
-    expect(captureMutation(corruptRequiredAndInstruction).message).toBe('use required instruction_id invalid');
+    expect(
+      failure({
+        required_instruction_ids: ['BAD ID!'],
+        instruction_ids: ['a', 'a'],
+      }).message,
+    ).toBe('use required instruction_id invalid');
   });
 
   test('instruction_ids errors keep strings() semantics without item regex', () => {
-    expect(captureMutation((r) => (r.instruction_ids = []))).toEqual({
+    expect(failure({ instruction_ids: [] })).toEqual({
       message: 'use instruction_ids invalid',
       code: 'GAP-RESEARCH-DECISION-001',
     });
-    expect(captureMutation((r) => (r.instruction_ids = 'x')).message).toBe('use instruction_ids invalid');
-    expect(captureMutation((r) => (r.instruction_ids = ['a', 'a']))).toEqual({
+    expect(failure({ instruction_ids: 'x' }).message).toBe('use instruction_ids invalid');
+    expect(failure({ instruction_ids: ['a', 'a'] })).toEqual({
       message: 'use instruction_ids contains duplicates',
       code: 'GAP-RESEARCH-DECISION-001',
     });
 
     // items are NOT RESULT_ID-validated by strings(): a non-matching item reaches the later source_digests gate
-    const corruptInstructionAndSources = (r: JsonRecord) => {
-      r.instruction_ids = ['BAD ID!'];
-      r.source_digests = [];
-    };
-
-    expect(captureMutation(corruptInstructionAndSources).message).toBe('use source_digests invalid');
+    expect(
+      failure({
+        instruction_ids: ['BAD ID!'],
+        source_digests: [],
+      }).message,
+    ).toBe('use source_digests invalid');
   });
 
   test('registry_digest errors', () => {
-    expect(captureMutation((r) => (r.registry_digest = 'zz'))).toEqual({
+    expect(failure({ registry_digest: 'zz' })).toEqual({
       message: 'use registry_digest invalid',
       code: 'GAP-RESEARCH-DECISION-001',
     });
-    expect(captureMutation((r) => (r.registry_digest = 7)).message).toBe('use registry_digest invalid');
+    expect(failure({ registry_digest: 7 }).message).toBe('use registry_digest invalid');
 
     // order: registry_digest beats source_digests
-    const corruptRegistryAndSources = (r: JsonRecord) => {
-      r.registry_digest = 'zz';
-      r.source_digests = [];
-    };
-
-    expect(captureMutation(corruptRegistryAndSources).message).toBe('use registry_digest invalid');
+    expect(
+      failure({
+        registry_digest: 'zz',
+        source_digests: [],
+      }).message,
+    ).toBe('use registry_digest invalid');
   });
 
   test('source_digests errors in legacy order', () => {
-    expect(captureMutation((r) => (r.source_digests = 'x'))).toEqual({
+    expect(failure({ source_digests: 'x' })).toEqual({
       message: 'use source_digests invalid',
       code: 'GAP-RESEARCH-DECISION-001',
     });
-    expect(captureMutation((r) => (r.source_digests = [])).message).toBe('use source_digests invalid');
+    expect(failure({ source_digests: [] }).message).toBe('use source_digests invalid');
 
-    const corruptTooMany = (r: JsonRecord) => {
-      r.source_digests = Array.from({ length: 65 }, (_, i) => ({
-        instruction_id: `id${i}`,
-        source_sha256: OTHER_HASH64,
-      }));
-    };
+    expect(
+      failure({
+        source_digests: Array.from({ length: 65 }, (_, i) => ({
+          instruction_id: `id${i}`,
+          source_sha256: OTHER_HASH64,
+        })),
+      }).message,
+    ).toBe('use source_digests invalid');
 
-    expect(captureMutation(corruptTooMany).message).toBe('use source_digests invalid');
-
-    expect(captureMutation((r) => (r.source_digests = [5]))).toEqual({
+    expect(failure({ source_digests: [5] })).toEqual({
       message: 'use source digest must be a plain object',
       code: 'GAP-RESEARCH-DECISION-SCHEMA-001',
     });
 
-    const corruptExtraKey = (r: JsonRecord) => {
-      r.source_digests = [{ instruction_id: 'fixture-instruction', source_sha256: OTHER_HASH64, extra: 1 }];
-    };
-
-    expect(captureMutation(corruptExtraKey)).toEqual({
+    expect(
+      failure({
+        source_digests: [{ instruction_id: 'fixture-instruction', source_sha256: OTHER_HASH64, extra: 1 }],
+      }),
+    ).toEqual({
       message: 'use source digest contains unsupported fields',
       code: 'GAP-RESEARCH-DECISION-SCHEMA-001',
     });
 
-    const corruptBadInstructionId = (r: JsonRecord) => {
-      r.source_digests = [{ instruction_id: 'BAD ID!', source_sha256: OTHER_HASH64 }];
-    };
-
-    expect(captureMutation(corruptBadInstructionId)).toEqual({
+    expect(
+      failure({
+        source_digests: [{ instruction_id: 'BAD ID!', source_sha256: OTHER_HASH64 }],
+      }),
+    ).toEqual({
       message: 'use source instruction_id invalid',
       code: 'GAP-RESEARCH-DECISION-001',
     });
 
-    const corruptBadSha = (r: JsonRecord) => {
-      r.source_digests = [{ instruction_id: 'fixture-instruction', source_sha256: 'zz' }];
-    };
-
-    expect(captureMutation(corruptBadSha)).toEqual({
+    expect(
+      failure({
+        source_digests: [{ instruction_id: 'fixture-instruction', source_sha256: 'zz' }],
+      }),
+    ).toEqual({
       message: 'use source_sha256 invalid',
       code: 'GAP-RESEARCH-DECISION-001',
     });
 
-    const corruptUnselected = (r: JsonRecord) => {
-      r.source_digests = [{ instruction_id: 'other-instruction', source_sha256: OTHER_HASH64 }];
-    };
-
-    expect(captureMutation(corruptUnselected)).toEqual({
+    expect(
+      failure({
+        source_digests: [{ instruction_id: 'other-instruction', source_sha256: OTHER_HASH64 }],
+      }),
+    ).toEqual({
       message: 'use source_digests contains an unselected instruction',
       code: 'GAP-INSTRUCTION-USE-BINDING-001',
     });
 
     // duplicates fire before the sha check of the same item
-    const corruptDupSha = (r: JsonRecord) => {
-      r.source_digests = [
-        { instruction_id: 'fixture-instruction', source_sha256: OTHER_HASH64 },
-        { instruction_id: 'fixture-instruction', source_sha256: 'c'.repeat(64) },
-      ];
-    };
-
-    expect(captureMutation(corruptDupSha)).toEqual({
+    expect(
+      failure({
+        source_digests: [
+          { instruction_id: 'fixture-instruction', source_sha256: OTHER_HASH64 },
+          { instruction_id: 'fixture-instruction', source_sha256: 'c'.repeat(64) },
+        ],
+      }),
+    ).toEqual({
       message: 'use source_digests contains duplicates',
       code: 'GAP-RESEARCH-DECISION-001',
     });
 
     // incomplete coverage after the item loop
-    const corruptIncomplete = (r: JsonRecord) => {
-      r.instruction_ids = ['fixture-instruction', 'second-instruction'];
-    };
-
-    expect(captureMutation(corruptIncomplete)).toEqual({
+    expect(
+      failure({
+        instruction_ids: ['fixture-instruction', 'second-instruction'],
+      }),
+    ).toEqual({
       message: 'use source_digests are incomplete',
       code: 'GAP-INSTRUCTION-USE-BINDING-001',
     });
 
     // order: unselected instruction beats duplicates; incomplete beats cache_status
-    const corruptUnselectedTwice = (r: JsonRecord) => {
-      r.source_digests = [
-        { instruction_id: 'other-instruction', source_sha256: OTHER_HASH64 },
-        { instruction_id: 'other-instruction', source_sha256: OTHER_HASH64 },
-      ];
-    };
+    expect(
+      failure({
+        source_digests: [
+          { instruction_id: 'other-instruction', source_sha256: OTHER_HASH64 },
+          { instruction_id: 'other-instruction', source_sha256: OTHER_HASH64 },
+        ],
+      }).message,
+    ).toBe('use source_digests contains an unselected instruction');
 
-    expect(captureMutation(corruptUnselectedTwice).message).toBe(
-      'use source_digests contains an unselected instruction',
-    );
-
-    const corruptIncompleteAndCache = (r: JsonRecord) => {
-      r.instruction_ids = ['fixture-instruction', 'second-instruction'];
-      r.cache_status = 'warm';
-    };
-
-    expect(captureMutation(corruptIncompleteAndCache).message).toBe('use source_digests are incomplete');
+    expect(
+      failure({
+        instruction_ids: ['fixture-instruction', 'second-instruction'],
+        cache_status: 'warm',
+      }).message,
+    ).toBe('use source_digests are incomplete');
   });
 
   test('actor errors keep the privacy distinction', () => {
-    expect(captureMutation((r) => (r.actor = 5))).toEqual({
+    expect(failure({ actor: 5 })).toEqual({
       message: 'use actor invalid',
       code: 'GAP-RESEARCH-DECISION-001',
     });
-    expect(captureMutation((r) => (r.actor = 'a'.repeat(257))).message).toBe('use actor invalid');
-    expect(captureMutation((r) => (r.actor = SECRET))).toEqual({
+    expect(failure({ actor: 'a'.repeat(257) }).message).toBe('use actor invalid');
+    expect(failure({ actor: SECRET })).toEqual({
       message: 'use actor contains sensitive material',
       code: 'GAP-RESEARCH-DECISION-PRIVACY-001',
     });
 
     // order: cache_status beats actor, actor beats pointer
-    const corruptCacheAndActor = (r: JsonRecord) => {
-      r.cache_status = 'warm';
-      r.actor = 5;
-    };
+    expect(
+      failure({
+        cache_status: 'warm',
+        actor: 5,
+      }).message,
+    ).toBe('use cache_status invalid');
 
-    expect(captureMutation(corruptCacheAndActor).message).toBe('use cache_status invalid');
-
-    const corruptActorAndPointer = (r: JsonRecord) => {
-      r.actor = 5;
-      r.pointer = '/abs/path';
-    };
-
-    expect(captureMutation(corruptActorAndPointer).message).toBe('use actor invalid');
+    expect(
+      failure({
+        actor: 5,
+        pointer: '/abs/path',
+      }).message,
+    ).toBe('use actor invalid');
   });
 
   test('pointer errors distinguish unsafe paths from privacy', () => {
-    expect(captureMutation((r) => (r.pointer = 5))).toEqual({
+    expect(failure({ pointer: 5 })).toEqual({
       message: 'use pointer invalid',
       code: 'GAP-RESEARCH-DECISION-001',
     });
-    expect(captureMutation((r) => (r.pointer = '/abs/path'))).toEqual({
+    expect(failure({ pointer: '/abs/path' })).toEqual({
       message: 'use pointer unsafe',
       code: 'GAP-RESEARCH-DECISION-SECURITY-001',
     });
-    expect(captureMutation((r) => (r.pointer = 'a/../b')).message).toBe('use pointer unsafe');
-    expect(captureMutation((r) => (r.pointer = 'a\\b')).message).toBe('use pointer unsafe');
-    expect(captureMutation((r) => (r.pointer = 'a:b')).message).toBe('use pointer unsafe');
+    expect(failure({ pointer: 'a/../b' }).message).toBe('use pointer unsafe');
+    expect(failure({ pointer: 'a\\b' }).message).toBe('use pointer unsafe');
+    expect(failure({ pointer: 'a:b' }).message).toBe('use pointer unsafe');
 
     // text() privacy check runs before the unsafe-path check
-    expect(captureMutation((r) => (r.pointer = SECRET))).toEqual({
+    expect(failure({ pointer: SECRET })).toEqual({
       message: 'use pointer contains sensitive material',
       code: 'GAP-RESEARCH-DECISION-PRIVACY-001',
     });
   });
 
   test('timestamp errors distinguish invalid formats from future stamps', () => {
-    expect(captureMutation((r) => (r.timestamp = 'not-a-timestamp'))).toEqual({
+    expect(failure({ timestamp: 'not-a-timestamp' })).toEqual({
       message: 'use timestamp invalid',
       code: 'GAP-RESEARCH-DECISION-001',
     });
-    expect(captureMutation((r) => (r.timestamp = 'a'.repeat(65))).message).toBe('use timestamp invalid');
-    expect(captureMutation((r) => (r.timestamp = 5)).message).toBe('use timestamp invalid');
+    expect(failure({ timestamp: 'a'.repeat(65) }).message).toBe('use timestamp invalid');
+    expect(failure({ timestamp: 5 }).message).toBe('use timestamp invalid');
 
     const future = new Date(Date.now() + 900_000).toISOString();
 
-    expect(captureMutation((r) => (r.timestamp = future))).toEqual({
+    expect(failure({ timestamp: future })).toEqual({
       message: 'use timestamp is in the future',
       code: 'GAP-RESEARCH-DECISION-TIMESTAMP-001',
     });
 
     // order: timestamp beats digest errors
-    const corruptTimestampAndDigest = (r: JsonRecord) => {
-      r.timestamp = 'not-a-timestamp';
-      r.digest = 'zz';
-    };
-
-    expect(captureMutation(corruptTimestampAndDigest).message).toBe('use timestamp invalid');
+    expect(
+      failure({
+        timestamp: 'not-a-timestamp',
+        digest: 'zz',
+      }).message,
+    ).toBe('use timestamp invalid');
   });
 
   test('digest errors distinguish format from mismatch', () => {
-    expect(captureMutation((r) => (r.digest = 'zz'))).toEqual({
+    expect(failure({ digest: 'zz' })).toEqual({
       message: 'InstructionActivationUse digest invalid',
       code: 'GAP-RESEARCH-DECISION-001',
     });
-    expect(captureMutation((r) => (r.digest = 'c'.repeat(64)))).toEqual({
+    expect(failure({ digest: 'c'.repeat(64) })).toEqual({
       message: 'InstructionActivationUse digest mismatch',
       code: 'GAP-RESEARCH-DECISION-DIGEST-001',
     });

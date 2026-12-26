@@ -19,27 +19,16 @@ function throwsMessage<T>(fn: () => T): string {
 
 describe('decodeWorkspaceSqlPayload legacy golden behaviors', () => {
   test('valid payloads decode across JSON shapes', () => {
-    const object = '{"a":1}';
-    const decodedObject = decodeWorkspaceSqlPayload(object, encoder.encode(object), TABLE);
-
-    expect(decodedObject.payload).toBe(object);
-    expect(decodedObject.value).toEqual({ a: 1 });
-
-    const array = '[1,2]';
-
-    expect(decodeWorkspaceSqlPayload(array, encoder.encode(array), TABLE).value).toEqual([1, 2]);
-
-    const text = '"text"';
-
-    expect(decodeWorkspaceSqlPayload(text, encoder.encode(text), TABLE).value).toBe('text');
-
-    const numeric = '123';
-
-    expect(decodeWorkspaceSqlPayload(numeric, encoder.encode(numeric), TABLE).value).toBe(123);
-
-    const nothing = 'null';
-
-    expect(decodeWorkspaceSqlPayload(nothing, encoder.encode(nothing), TABLE).value).toBe(null);
+    for (const [payload, value] of [
+      ['{"a":1}', { a: 1 }],
+      ['[1,2]', [1, 2]],
+      ['"text"', 'text'],
+      ['123', 123],
+      ['null', null],
+    ] as const) {
+      const bytes = encoder.encode(payload);
+      expect(decodeWorkspaceSqlPayload(payload, bytes, TABLE)).toStrictEqual({ payload, value, payloadBytes: bytes });
+    }
   });
 
   test('unicode payloads decode through canonical UTF-8 bytes', () => {
@@ -68,10 +57,13 @@ describe('decodeWorkspaceSqlPayload legacy golden behaviors', () => {
     expect(decoded.payloadBytes).toEqual(bytes);
     // value is freshly parsed per call (legacy JSON.parse semantics)
     expect(second.value).not.toBe(decoded.value);
+    expect(second.payloadBytes).not.toBe(decoded.payloadBytes);
 
     // legacy copies before decoding: later input mutations must not leak through
     bytes[0] = 0x20;
     expect(decoded.payloadBytes[0]).toBe(0x7b);
+    decoded.payloadBytes[1] = 0;
+    expect(second.payloadBytes).toEqual(encoder.encode(payload));
     expect(decoded.payload).toBe(payload);
   });
 
@@ -89,14 +81,10 @@ describe('decodeWorkspaceSqlPayload legacy golden behaviors', () => {
   test('oversized payload text is rejected before bytes are inspected', () => {
     const oversized = 'x'.repeat(MAX_CANONICAL_BYTES + 1);
 
-    expect(throwsMessage(() => decodeWorkspaceSqlPayload(oversized, new Uint8Array(), TABLE))).toBe(
-      `workspace SQL ${TABLE} payload text is oversized`,
-    );
-
-    // stage order: the text budget wins over a wrong-typed bytes value
-    expect(throwsMessage(() => decodeWorkspaceSqlPayload(oversized, 'not-bytes', TABLE))).toBe(
-      `workspace SQL ${TABLE} payload text is oversized`,
-    );
+    for (const bytes of [new Uint8Array(), 'not-bytes'])
+      expect(throwsMessage(() => decodeWorkspaceSqlPayload(oversized, bytes, TABLE))).toBe(
+        `workspace SQL ${TABLE} payload text is oversized`,
+      );
   });
 
   test('payload text at the exact code-unit budget decodes', () => {
@@ -156,47 +144,20 @@ describe('decodeWorkspaceSqlPayload legacy golden behaviors', () => {
   });
 
   test('bytes differing from the payload text are rejected', () => {
-    expect(throwsMessage(() => decodeWorkspaceSqlPayload('{"a":1}', encoder.encode('{"a":2}'), TABLE))).toBe(
-      `workspace SQL ${TABLE} payload bytes differ from text`,
-    );
-
-    // equal length, different bytes: the per-byte comparison must fire
-    expect(throwsMessage(() => decodeWorkspaceSqlPayload('ab', new Uint8Array([0x61, 0x63]), TABLE))).toBe(
-      `workspace SQL ${TABLE} payload bytes differ from text`,
-    );
-
-    // extra trailing byte
-    expect(throwsMessage(() => decodeWorkspaceSqlPayload('{}', encoder.encode('{} '), TABLE))).toBe(
-      `workspace SQL ${TABLE} payload bytes differ from text`,
-    );
-
-    // empty bytes decode to empty text
-    expect(throwsMessage(() => decodeWorkspaceSqlPayload('{}', new Uint8Array(), TABLE))).toBe(
-      `workspace SQL ${TABLE} payload bytes differ from text`,
-    );
+    for (const [payload, bytes] of [
+      ['{"a":1}', encoder.encode('{"a":2}')],
+      ['ab', new Uint8Array([0x61, 0x63])],
+      ['{}', encoder.encode('{} ')],
+      ['{}', new Uint8Array()],
+    ] as const)
+      expect(throwsMessage(() => decodeWorkspaceSqlPayload(payload, bytes, TABLE))).toBe(
+        `workspace SQL ${TABLE} payload bytes differ from text`,
+      );
   });
 
   test('malformed JSON propagates the raw SyntaxError unwrapped', () => {
-    let caught: unknown;
-
-    try {
-      decodeWorkspaceSqlPayload('{bad', encoder.encode('{bad'), TABLE);
-    } catch (e) {
-      caught = e;
-    }
-
-    expect(caught).toBeInstanceOf(SyntaxError);
-
-    // empty text passes every earlier stage and fails JSON.parse('')
-    let emptyCaught: unknown;
-
-    try {
-      decodeWorkspaceSqlPayload('', new Uint8Array(), TABLE);
-    } catch (e) {
-      emptyCaught = e;
-    }
-
-    expect(emptyCaught).toBeInstanceOf(SyntaxError);
+    for (const payload of ['{bad', ''])
+      expect(() => decodeWorkspaceSqlPayload(payload, encoder.encode(payload), TABLE)).toThrow(SyntaxError);
   });
 
   test('database preflight runs after the byte pipeline and before JSON.parse', () => {
@@ -215,22 +176,15 @@ describe('decodeWorkspaceSqlPayload legacy golden behaviors', () => {
       ).toBe(`workspace SQL ${TABLE} JSON structural budget exceeded`);
 
       // depth budget: deeper than MAX_CANONICAL_DEPTH
-      let deepJson = '1';
-
-      for (let level = 0; level < MAX_CANONICAL_DEPTH + 1; level++) deepJson = `[${deepJson}]`;
-
+      const edgeJson = '['.repeat(MAX_CANONICAL_DEPTH) + '1' + ']'.repeat(MAX_CANONICAL_DEPTH);
+      const deepJson = '[' + edgeJson + ']';
       expect(throwsMessage(() => decodeWorkspaceSqlPayload(deepJson, encoder.encode(deepJson), TABLE, database))).toBe(
         `workspace SQL ${TABLE} JSON structural budget exceeded`,
       );
 
       // depth boundary: exactly MAX_CANONICAL_DEPTH nesting passes
-      let edgeJson = '1';
-
-      for (let level = 0; level < MAX_CANONICAL_DEPTH; level++) edgeJson = `[${edgeJson}]`;
-
-      expect(Array.isArray(decodeWorkspaceSqlPayload(edgeJson, encoder.encode(edgeJson), TABLE, database).value)).toBe(
-        true,
-      );
+      const edge = decodeWorkspaceSqlPayload(edgeJson, encoder.encode(edgeJson), TABLE, database);
+      expect(JSON.stringify(edge.value)).toBe(edgeJson);
 
       // ordering: invalid UTF-8 precedes the preflight
       expect(throwsMessage(() => decodeWorkspaceSqlPayload('{}', new Uint8Array([0xff]), TABLE, database))).toBe(
@@ -281,14 +235,6 @@ describe('decodeWorkspaceSqlPayload legacy golden behaviors', () => {
     ).toBe(`workspace SQL ${TABLE} payload text is oversized`);
 
     // all earlier stages pass: malformed JSON is the final failure
-    let caught: unknown;
-
-    try {
-      decodeWorkspaceSqlPayload('{oops', encoder.encode('{oops'), TABLE);
-    } catch (e) {
-      caught = e;
-    }
-
-    expect(caught).toBeInstanceOf(SyntaxError);
+    expect(() => decodeWorkspaceSqlPayload('{oops', encoder.encode('{oops'), TABLE)).toThrow(SyntaxError);
   });
 });

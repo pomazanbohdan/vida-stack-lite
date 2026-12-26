@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { projectMappings } from '../bin/project-mapping-contract.js';
 import { initializeProjectFromBundle } from '../bin/init-core.ts';
+import { expectRejection } from './helpers/expect-rejection.ts';
 import { createInitializationBundle } from './helpers/init-bundle.js';
 
 // Pure parser contracts reach private guards through the public API. Filesystem
@@ -51,7 +52,7 @@ describe('explicit project mapping contract', () => {
 
   test('rejects a hole even when an inherited numeric property supplies a string', () => {
     const sparse = new Array<unknown>(1);
-    const inheritedIndex: Record<string, unknown> = {};
+    const inheritedIndex = {};
     Object.setPrototypeOf(inheritedIndex, Array.prototype);
     Object.defineProperty(inheritedIndex, '0', { value: 'alpha' });
     Object.setPrototypeOf(sparse, inheritedIndex);
@@ -61,7 +62,7 @@ describe('explicit project mapping contract', () => {
   test('captures actual entries instead of dispatching an inherited mapping method', () => {
     let invoked = 0;
     const input = ['alpha'];
-    const prototype: Record<string, unknown> = {};
+    const prototype = {};
     Object.setPrototypeOf(prototype, Array.prototype);
     Object.defineProperty(prototype, 'map', {
       value: () => {
@@ -127,17 +128,14 @@ describe('explicit project mapping contract', () => {
       const bundleRoot = createInitializationBundle(packageRoot, root);
       const mappedRoot = path.join(root, 'dir=segment');
       writeFileSync(mappedRoot, 'existing user file');
-      await Promise.resolve(
-        expect(
-          initializeProjectFromBundle(
-            { projectRoot: root, repository: 'mapping-repository', projectMappings: ['alpha=dir=segment'] },
-            bundleRoot,
-          ),
-        ).rejects.toThrow(/configured project root alpha|ENOTDIR: .*dir=segment/),
+      await expectRejection(
+        initializeProjectFromBundle(
+          { projectRoot: root, repository: 'mapping-repository', projectMappings: ['alpha=dir=segment'] },
+          bundleRoot,
+        ),
+        /configured project root alpha|ENOTDIR: .*dir=segment/,
       );
-
-      for (const entry of ['AGENTS.md', 'AGENT.sidecar.md', 'agent-runtime.config.v1.yaml', '.agent'])
-        expect(existsSync(path.join(root, entry))).toBe(false);
+      expect(readdirSync(root).sort()).toEqual(['dir=segment', path.basename(bundleRoot)].sort());
       expect(readFileSync(mappedRoot, 'utf8')).toBe('existing user file');
       completed = true;
     } finally {

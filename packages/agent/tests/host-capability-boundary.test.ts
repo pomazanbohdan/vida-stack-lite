@@ -45,17 +45,32 @@ function loadHostCapability(): typeof import('../src/config/host-capability.ts')
   return loaded;
 }
 
-type CapabilityCallObservation = { value?: NativeNoFollowCapability | null };
+const linuxCapability: NativeNoFollowCapability = {
+  schema: 'NativeNoFollowCapability/v1',
+  platform: 'linux',
+  node_version: process.versions.node,
+  primitive: 'O_NOFOLLOW',
+  provider: 'linux-proc-fd',
+  ancestor_binding: 'directory-handle',
+  atomic_replace: 'fsync-temp-rename',
+  containment: 'kernel-atomic',
+  assurance_profile: 'linux-kernel-atomic-v1',
+  filesystem: 'linux-native',
+  attested: true,
+};
 
-function expectCapabilityCall(
-  call: () => NativeNoFollowCapability | null,
-): NativeNoFollowCapability | null | undefined {
-  const observed: CapabilityCallObservation = {};
-  expect(() => {
-    observed.value = call();
-  }).not.toThrow();
+function mockFlag(flag: number | undefined) {
+  return mock.module('node:fs', () => ({
+    ...realFsExports,
+    constants: { ...realFsExports.constants, O_NOFOLLOW: flag },
+  }));
+}
 
-  return observed.value;
+function expectUnavailable(host: ReturnType<typeof loadHostCapability>) {
+  expect(host.detectNativeNoFollowCapability(process.cwd())).toBeNull();
+  expect(() => host.requireNativeNoFollowCapability(process.cwd())).toThrow(
+    'native no-follow host capability is unavailable; persistent path operations fail closed',
+  );
 }
 
 describe('host capability native boundary', () => {
@@ -75,22 +90,9 @@ describe('host capability native boundary', () => {
     if (!isLinuxHost()) return;
     const host = loadHostCapability();
     expect(host.nativeNoFollowAvailable).toBe(true);
-    const capability = expectCapabilityCall(() => host.detectNativeNoFollowCapability(process.cwd()));
-    expect(capability).toStrictEqual({
-      schema: 'NativeNoFollowCapability/v1',
-      platform: 'linux',
-      node_version: process.versions.node,
-      primitive: 'O_NOFOLLOW',
-      provider: 'linux-proc-fd',
-      ancestor_binding: 'directory-handle',
-      atomic_replace: 'fsync-temp-rename',
-      containment: 'kernel-atomic',
-      assurance_profile: 'linux-kernel-atomic-v1',
-      filesystem: 'linux-native',
-      attested: true,
-    });
-    expect(capability?.attested).toBe(true);
-    expect(capability).toStrictEqual(expectCapabilityCall(() => host.requireNativeNoFollowCapability(process.cwd())));
+    const capability = host.detectNativeNoFollowCapability(process.cwd());
+    expect(capability).toStrictEqual(linuxCapability);
+    expect(capability).toStrictEqual(host.requireNativeNoFollowCapability(process.cwd()));
   });
 });
 
@@ -125,20 +127,12 @@ describe('host capability provider boundary', () => {
       detectSafeRepositoryAccess: () => ({ provider: parsedProvider }),
     }));
     const host = loadHostCapability();
-    const repositoryRoot = process.cwd();
-
-    expect(expectCapabilityCall(() => host.detectNativeNoFollowCapability(repositoryRoot))).toBeNull();
-    expect(() => host.requireNativeNoFollowCapability(repositoryRoot)).toThrow(
-      'native no-follow host capability is unavailable; persistent path operations fail closed',
-    );
+    expectUnavailable(host);
   });
 
   test('reports the Linux descriptor capability when the native flags and provider are present', async () => {
     const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
-    await mock.module('node:fs', () => ({
-      ...realFsExports,
-      constants: { ...realFsExports.constants, O_NOFOLLOW: 1 },
-    }));
+    await mockFlag(1);
     await mock.module('../src/config/safe-repository-access.ts', () => ({
       ...realSafeAccessExports,
       safeRepositoryProviderAvailable: true,
@@ -149,36 +143,19 @@ describe('host capability provider boundary', () => {
     try {
       const host = loadHostCapability();
       const repositoryRoot = process.cwd();
-      const capability = expectCapabilityCall(() => host.detectNativeNoFollowCapability(repositoryRoot));
+      const capability = host.detectNativeNoFollowCapability(repositoryRoot);
 
       expect(host.noFollowFlag).toBe(1);
       expect(host.nativeNoFollowAvailable).toBe(true);
-      expect(capability).toStrictEqual({
-        schema: 'NativeNoFollowCapability/v1',
-        platform: 'linux',
-        node_version: process.versions.node,
-        primitive: 'O_NOFOLLOW',
-        provider: 'linux-proc-fd',
-        ancestor_binding: 'directory-handle',
-        atomic_replace: 'fsync-temp-rename',
-        containment: 'kernel-atomic',
-        assurance_profile: 'linux-kernel-atomic-v1',
-        filesystem: 'linux-native',
-        attested: true,
-      });
-      expect(expectCapabilityCall(() => host.requireNativeNoFollowCapability(repositoryRoot))).toStrictEqual(
-        capability,
-      );
+      expect(capability).toStrictEqual(linuxCapability);
+      expect(host.requireNativeNoFollowCapability(repositoryRoot)).toStrictEqual(linuxCapability);
     } finally {
       if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
     }
   });
 
   test('does not attest unknown Windows filesystems for durable operations', async () => {
-    await mock.module('node:fs', () => ({
-      ...realFsExports,
-      constants: { ...realFsExports.constants, O_NOFOLLOW: 0 },
-    }));
+    await mockFlag(0);
     const malformedResidualRisks: unknown = JSON.parse('"not-an-array"');
 
     if (!isStringValue(malformedResidualRisks)) throw new Error('malformed fixture must remain a string');
@@ -193,7 +170,7 @@ describe('host capability provider boundary', () => {
       }),
     }));
     const host = loadHostCapability();
-    const capability = expectCapabilityCall(() => host.detectNativeNoFollowCapability(process.cwd()));
+    const capability = host.detectNativeNoFollowCapability(process.cwd());
 
     expect(capability).toStrictEqual({
       schema: 'NativeNoFollowCapability/v1',
@@ -224,14 +201,12 @@ describe('host capability provider boundary', () => {
     const host = loadHostCapability();
 
     expect(host.nativeNoFollowAvailable).toBe(false);
+    expectUnavailable(host);
   });
 
   test('requires a nonzero native flag when the Linux provider is available', async () => {
     const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
-    await mock.module('node:fs', () => ({
-      ...realFsExports,
-      constants: { ...realFsExports.constants, O_NOFOLLOW: 0 },
-    }));
+    await mockFlag(0);
     await mock.module('../src/config/safe-repository-access.ts', () => ({
       ...realSafeAccessExports,
       safeRepositoryProviderAvailable: true,
@@ -249,10 +224,7 @@ describe('host capability provider boundary', () => {
   });
 
   test('defaults a missing O_NOFOLLOW flag to zero', async () => {
-    await mock.module('node:fs', () => ({
-      ...realFsExports,
-      constants: { ...realFsExports.constants, O_NOFOLLOW: undefined },
-    }));
+    await mockFlag(undefined);
     await mock.module('../src/config/safe-repository-access.ts', () => ({
       ...realSafeAccessExports,
       safeRepositoryProviderAvailable: true,
@@ -265,10 +237,7 @@ describe('host capability provider boundary', () => {
   });
 
   test('does not advertise Windows durability without a positive filesystem proof', async () => {
-    await mock.module('node:fs', () => ({
-      ...realFsExports,
-      constants: { ...realFsExports.constants, O_NOFOLLOW: 0 },
-    }));
+    await mockFlag(0);
     await mock.module('../src/config/safe-repository-access.ts', () => ({
       ...realSafeAccessExports,
       safeRepositoryProviderAvailable: true,
@@ -277,6 +246,7 @@ describe('host capability provider boundary', () => {
     const host = loadHostCapability();
 
     expect(host.nativeNoFollowAvailable).toBe(false);
+    expectUnavailable(host);
   });
 
   test('attests the exact NTFS descriptor metadata and required capability', async () => {
@@ -302,10 +272,7 @@ async function assertWindowsFilesystemCapability(
   expectedAttested = true,
 ): Promise<void> {
   const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
-  await mock.module('node:fs', () => ({
-    ...realFsExports,
-    constants: { ...realFsExports.constants, O_NOFOLLOW: 0 },
-  }));
+  await mockFlag(0);
   await mock.module('../src/config/safe-repository-access.ts', () => ({
     ...realSafeAccessExports,
     safeRepositoryProviderAvailable: true,
@@ -321,8 +288,9 @@ async function assertWindowsFilesystemCapability(
 
   try {
     const host = loadHostCapability();
+    expect(host.nativeNoFollowAvailable).toBe(false);
     const repositoryRoot = process.cwd();
-    const capability = expectCapabilityCall(() => host.detectNativeNoFollowCapability(repositoryRoot));
+    const capability = host.detectNativeNoFollowCapability(repositoryRoot);
 
     const expected: NativeNoFollowCapability = {
       schema: 'NativeNoFollowCapability/v1',
@@ -343,7 +311,7 @@ async function assertWindowsFilesystemCapability(
     expect(capability).toStrictEqual(expected);
 
     if (expectedAttested) {
-      expect(expectCapabilityCall(() => host.requireNativeNoFollowCapability(repositoryRoot))).toStrictEqual(expected);
+      expect(host.requireNativeNoFollowCapability(repositoryRoot)).toStrictEqual(expected);
     } else {
       expect(() => host.requireNativeNoFollowCapability(repositoryRoot)).toThrow(
         'native no-follow host capability is unavailable; persistent path operations fail closed',

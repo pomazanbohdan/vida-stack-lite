@@ -35,10 +35,20 @@ test('reads regular single-link bytes at the exact bound and permits an explicit
 
 test('rejects overflow before reading and retains the default evidence limit', async () =>
   withArtifactFixture(async (root) => {
-    await fs.writeFile(path.join(root, 'overflow.bin'), Buffer.alloc(mutationEvidenceByteLimit + 1));
-    await expectRejection(readBoundedMutationArtifact(root, 'overflow.bin'), 'outside its size bound');
+    expect(mutationEvidenceByteLimit).toBe(4 * 1024 * 1024);
+    const overflow = path.join(root, 'overflow.bin');
+    await fs.writeFile(overflow, '');
+    await fs.truncate(overflow, mutationEvidenceByteLimit + 1);
     await fs.writeFile(path.join(root, 'small.bin'), 'abc');
-    await expectRejection(readBoundedMutationArtifact(root, 'small.bin', 2), 'outside its size bound');
+    const openSpy = spyOn(fs, 'open');
+
+    try {
+      await expectRejection(readBoundedMutationArtifact(root, 'overflow.bin'), 'outside its size bound');
+      await expectRejection(readBoundedMutationArtifact(root, 'small.bin', 2), 'outside its size bound');
+      expect(openSpy).not.toHaveBeenCalled();
+    } finally {
+      openSpy.mockRestore();
+    }
   }));
 
 test.each([
@@ -103,7 +113,6 @@ test.each([
     const file = path.join(root, 'artifact.bin');
     await fs.writeFile(file, 'observed real artifact');
     const handle = await fs.open(file, 'r');
-    expect((await handle.stat()).isFile()).toBe(true);
     const openSpy = spyOn(fs, 'open').mockResolvedValue(handle);
     const readSpy = primary ? spyOn(handle, 'read').mockRejectedValue(primary.error) : undefined;
     const closeSpy = cleanup ? spyOn(handle, 'close').mockRejectedValue(cleanup) : undefined;
@@ -121,7 +130,9 @@ test.each([
         expect(failure).toBeInstanceOf(AggregateError);
 
         if (!(failure instanceof AggregateError)) throw new Error('Expected both controlled failures.');
-        expect(failure.errors).toEqual([primary.error, cleanup]);
+        expect(failure.errors).toHaveLength(2);
+        expect(failure.errors[0]).toBe(primary.error);
+        expect(failure.errors[1]).toBe(cleanup);
       } else expect(failure).toBe(primary ? primary.error : cleanup);
     } catch (error) {
       failures.push(error);
