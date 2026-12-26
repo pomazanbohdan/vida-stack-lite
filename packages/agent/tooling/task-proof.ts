@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { parse, parseExpression } from '@babel/parser';
-import { isReferenced, isTSType, traverse, type Node } from '@babel/types';
+import { getBindingIdentifiers, isReferenced, isTSType, traverse, type Node } from '@babel/types';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { typescriptSyntaxPlugins } from './babel-syntax.js';
@@ -105,11 +105,9 @@ function requireSize(file: string, text: string, previous: string) {
   const prior = new Map(baseline ? Object.entries(baseline.size) : []);
   const current = new Map(Object.entries(result));
 
-  const changes = result.over.map((entry) => {
-    const key = entry.slice(0, entry.indexOf(' '));
-
-    return Number(current.get(key)) - Number(prior.get(key) ?? 0);
-  });
+  const changes = Object.entries(testLimits).map(
+    ([key, limit]) => Math.max(limit, Number(current.get(key))) - Math.max(limit, Number(prior.get(key) ?? 0)),
+  );
 
   const shrunk = changes.every((change) => change <= 0) && changes.some((change) => change < 0);
 
@@ -139,6 +137,7 @@ type Registration = {
   column: number;
   title: string;
   literal?: string;
+  platform?: string | undefined;
   matrix: string[] | undefined;
   conditional: boolean;
   identity: string;
@@ -198,7 +197,7 @@ function registrationFactories(call: Node, ancestors: readonly Node[]) {
 
 // A leading capability guard silently passes on unsupported hosts. Bind its
 // registration to the same predicate and matrix as an explicit Bun skipIf.
-function guardedCallee(node: Extract<Node, { type: 'CallExpression' }>) {
+function leadingGuard(node: Extract<Node, { type: 'CallExpression' }>) {
   const body = node.arguments[1];
 
   if (
@@ -222,6 +221,14 @@ function guardedCallee(node: Extract<Node, { type: 'CallExpression' }>) {
 
   if (predicate.type !== 'CallExpression' || predicate.arguments.length || predicate.callee.type !== 'Identifier')
     return;
+
+  return predicate.callee.name;
+}
+
+function guardedCallee(node: Extract<Node, { type: 'CallExpression' }>) {
+  const predicate = leadingGuard(node);
+
+  if (!predicate) return;
   const factory = node.callee;
 
   const each =
@@ -234,7 +241,7 @@ function guardedCallee(node: Extract<Node, { type: 'CallExpression' }>) {
   const target = each?.object ?? factory;
 
   if (target.type !== 'Identifier' || !['test', 'it'].includes(target.name)) return;
-  const guarded = parseExpression(target.name + '.skipIf(!' + predicate.callee.name + '())');
+  const guarded = parseExpression(target.name + '.skipIf(!' + predicate + '())');
 
   if (each && factory.type === 'CallExpression') return { ...factory, callee: { ...each, object: guarded } };
 
@@ -278,8 +285,57 @@ function conditionalRows(factory: Node, title: Node | undefined) {
   return names;
 }
 
+// Only a top-level Bun test with an explicit process.platform comparison can be regrouped.
+function platformGuard(factory: Node | undefined) {
+  if (factory?.type !== 'CallExpression' || factory.arguments.length !== 1) return;
+
+  const {
+    callee,
+    arguments: [condition],
+  } = factory;
+
+  if (
+    callee.type !== 'MemberExpression' ||
+    callee.computed ||
+    staticMemberName(callee) !== 'skipIf' ||
+    callee.object.type !== 'Identifier' ||
+    callee.object.name !== 'test' ||
+    condition?.type !== 'BinaryExpression' ||
+    !['===', '!=='].includes(condition.operator) ||
+    condition.right.type !== 'StringLiteral'
+  )
+    return;
+  const target = condition.left;
+
+  if (
+    target.type === 'MemberExpression' &&
+    !target.computed &&
+    staticMemberName(target) === 'platform' &&
+    target.object.type === 'Identifier' &&
+    target.object.name === 'process'
+  )
+    return fingerprint(factory);
+}
+
 function inspectSuite(file: string, text: string, registrationsInSource = testRegistrationSites(text, file)) {
   const ast = parse(text, { sourceType: 'unambiguous', plugins: typescriptSyntaxPlugins(file) });
+
+  const directBun =
+    ast.program.body.some(
+      (statement) =>
+        statement.type === 'ImportDeclaration' &&
+        statement.source.value === 'bun:test' &&
+        statement.importKind !== 'type' &&
+        statement.specifiers.some(
+          (spec) =>
+            spec.type === 'ImportSpecifier' &&
+            spec.importKind !== 'type' &&
+            spec.local.name === 'test' &&
+            spec.imported.type === 'Identifier' &&
+            spec.imported.name === 'test',
+        ),
+    ) && !ast.program.body.some((statement) => Object.hasOwn(getBindingIdentifiers(statement), 'process'));
+
   const sites = new Map(registrationsInSource.map((site) => [site.start, site]));
   const registrations: Registration[] = [];
   const bodies = new Map<string, number>();
@@ -317,8 +373,24 @@ function inspectSuite(file: string, text: string, registrationsInSource = testRe
       registrationInput(title, ancestors),
     ]);
 
+    const matrix = conditionalRows(node.callee, title);
+
+    const direct =
+      directBun &&
+      !leadingGuard(node) &&
+      ancestors[0]?.type === 'ExpressionStatement' &&
+      ancestors[1]?.type === 'Program' &&
+      node.arguments.length === 2 &&
+      (node.arguments[1]?.type === 'ArrowFunctionExpression' || node.arguments[1]?.type === 'FunctionExpression');
+
+    const factory =
+      matrix && callee.type === 'CallExpression' && callee.callee.type === 'MemberExpression'
+        ? callee.callee.object
+        : (alias ?? callee);
+
     registrations.push({
-      matrix: conditionalRows(node.callee, title),
+      matrix,
+      platform: direct ? platformGuard(factory) : undefined,
       line: site.line,
       column: site.column,
       title: text.slice(site.title_start, site.title_end),
@@ -383,6 +455,56 @@ function removedRegistrations(prior: Registration[], current: Registration[]): R
 
     return false;
   });
+}
+
+function equivalentPlatformRows(
+  file: string,
+  prior: ReturnType<typeof inspectSuite>,
+  current: ReturnType<typeof inspectSuite>,
+  declarations: z.infer<typeof proofDeclaration>,
+) {
+  const before = prior.registrations;
+  const after = current.registrations;
+  const removed = removedRegistrations(before, after);
+  const added = removedRegistrations(after, before);
+
+  if (!added.length || added.length >= removed.length) return false;
+  const grouped = registrationCounts(added.map((entry) => entry.identity));
+
+  for (const [identity, count] of current.disabled)
+    if (count > (prior.disabled.get(identity) ?? 0) + (grouped.get(identity) ?? 0)) return false;
+
+  const names = new Map<string, string>();
+
+  for (const entry of removed) {
+    const { literal, platform } = entry;
+
+    if (!literal || !platform || names.has(literal)) return false;
+    const key = registrationLocation(file, entry);
+
+    if (
+      !declarations.some(
+        (d) =>
+          'replaces' in d &&
+          d.test === file &&
+          d.case === literal &&
+          registrationLocation(d.replaces.test, d.replaces) === key,
+      )
+    )
+      return false;
+    names.set(literal, platform);
+  }
+
+  for (const { matrix, platform } of added) {
+    if (!platform || !matrix || matrix.length < 2) return false;
+
+    for (const name of matrix) {
+      if (names.get(name) !== platform) return false;
+      names.delete(name);
+    }
+  }
+
+  return names.size === 0;
 }
 
 function sourceLinks(sources: Set<string>, links: (file: string) => string[]) {
@@ -563,7 +685,10 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
 
     if ([...current.hidden].some((key) => !prior.hidden.has(key))) throw new Error('New silent test guards: ' + file);
 
-    if ([...current.disabled].some(([identity, count]) => count > (prior.disabled.get(identity) ?? 0)))
+    if (
+      [...current.disabled].some(([identity, count]) => count > (prior.disabled.get(identity) ?? 0)) &&
+      !equivalentPlatformRows(file, prior, current, declarations)
+    )
       throw new Error('New disabled tests: ' + file);
 
     for (const [body, count] of current.bodies) {
