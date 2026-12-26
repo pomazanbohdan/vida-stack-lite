@@ -1,7 +1,7 @@
-/* oxlint-disable anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
 import { describe, expect, test } from 'bun:test';
 import type { CanonicalJsonValue } from '../src/contracts/canonical-json-core.ts';
-import { digest, sha256, validateInstructionRegistry, type JsonRecord } from '../src/research-journal-contract.ts';
+import { validateInstructionRegistry, type JsonRecord } from '../src/research-journal-contract.ts';
+import { capture, fixtureSha256, withJournalDigest } from './helpers/research-journal-records.ts';
 
 const SCHEMA = 'GAP-RESEARCH-DECISION-SCHEMA-001';
 const DEFAULT_CODE = 'GAP-RESEARCH-DECISION-001';
@@ -16,15 +16,18 @@ const SOURCE_STALE = 'GAP-INSTRUCTION-SOURCE-STALE-001';
 
 const CONTENT = 'Lane guidance for the verified repository workflow route.';
 
-// Producer: canonical instruction-entry row; mutations below corrupt it while staying JSON-typed.
-function makeInstruction(index = 0, mutate?: (row: JsonRecord) => void): JsonRecord {
-  const row: JsonRecord = {
-    instruction_id: `lane-instruction-${index}`,
+function contentFields(content: string) {
+  return { content, source_sha256: fixtureSha256(content), summary_sha256: fixtureSha256(content.slice(0, 512)) };
+}
+
+const defaultContent = contentFields(CONTENT);
+
+function makeInstruction(index = 0, fields: JsonRecord = {}): JsonRecord {
+  return {
+    instruction_id: 'lane-instruction-' + index,
     owner: 'coordinator',
     revision: 1,
-    source_path: `agent-runtime.config.v1.yaml#research_decision.registry.instructions.${index}`,
-    source_sha256: sha256(CONTENT),
-    summary_sha256: sha256(CONTENT.slice(0, 512)),
+    source_path: 'agent-runtime.config.v1.yaml#research_decision.registry.instructions.' + index,
     activation_class: 'always_on',
     triggers: [],
     phases: [],
@@ -33,60 +36,44 @@ function makeInstruction(index = 0, mutate?: (row: JsonRecord) => void): JsonRec
     max_bytes: 4096,
     privacy: 'internal',
     status: 'active',
-    content: CONTENT,
+    ...defaultContent,
+    ...fields,
   };
-
-  mutate?.(row);
-
-  return row;
 }
 
-function makeRegistry(mutate?: (row: JsonRecord) => void): JsonRecord {
-  return makeRegistryWithInstructions([makeInstruction()], mutate);
-}
-
-// Producer: canonical registry envelope; mutations below corrupt it while staying JSON-typed.
-function makeRegistryWithInstructions(
-  instructions: readonly JsonRecord[],
-  mutate?: (row: JsonRecord) => void,
-): JsonRecord {
-  const base: JsonRecord = {
+function makeRegistry(fields: JsonRecord = {}): JsonRecord {
+  const base = {
     schema: 'InstructionRegistry/v1',
     registry_id: 'research-registry-1',
     revision: 1,
     source_revision: 'rev-1',
-    instructions: [...instructions],
+    instructions: [makeInstruction()],
     updated_at: new Date(Date.now() + 60_000).toISOString(),
+    ...fields,
   };
 
-  const row: JsonRecord = { ...base, digest: digest(base) };
-
-  mutate?.(row);
-
-  return row;
+  return withJournalDigest(base);
 }
 
-// recomputes the registry digest over the mutated row so success-path boundary tests reach the field under test
-function reDigest(row: JsonRecord): JsonRecord {
-  const base = { ...row };
-
-  delete base.digest;
-  row.digest = digest(base);
-
-  return row;
+// Corrupt the row after signing so earlier diagnostics compete with a stale digest.
+function expectFailure(row: JsonRecord, message: string, code = DEFAULT_CODE) {
+  expect(capture(() => validateInstructionRegistry(row))).toEqual({ message, code });
 }
 
-function capture<T>(fn: () => T): { message: string; code: string } {
-  try {
-    fn();
-  } catch (e) {
-    // SAFETY: caught values are Error-shaped by construction (fail() throws ResearchDecisionError); code narrows to string because only ResearchDecisionError carries one.
-    const err = e as { message?: unknown; code?: string };
+function rejectRegistry(fields: JsonRecord, message: string, code = DEFAULT_CODE) {
+  expectFailure({ ...makeRegistry(), ...fields }, message, code);
+}
 
-    return { message: String(err?.message ?? e), code: err?.code ?? '' };
-  }
+function rejectEntry(fields: JsonRecord, message: string, code = DEFAULT_CODE) {
+  rejectRegistry({ instructions: [makeInstruction(0, fields)] }, message, code);
+}
 
-  throw new Error('expected function to throw');
+function validEntry(fields: JsonRecord) {
+  return validateInstructionRegistry(makeRegistry({ instructions: [makeInstruction(0, fields)] })).instructions[0];
+}
+
+function duplicateInstructions() {
+  return [makeInstruction(), makeInstruction(1, { instruction_id: 'lane-instruction-0' })];
 }
 
 describe('validateInstructionRegistry legacy golden behaviors', () => {
@@ -116,508 +103,121 @@ describe('validateInstructionRegistry legacy golden behaviors', () => {
   });
 
   test('schema identity gate precedes everything else', () => {
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.schema = 'InstructionRegistry/v2';
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction registry schema invalid', code: REGISTRY_SCHEMA });
+    rejectRegistry({ schema: 'InstructionRegistry/v2' }, 'instruction registry schema invalid', REGISTRY_SCHEMA);
   });
 
   test('strict key set on the registry', () => {
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.extra = 1;
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction registry contains unsupported fields', code: SCHEMA });
-
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            delete r.registry_id;
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry_id invalid', code: DEFAULT_CODE });
+    rejectRegistry({ extra: 1 }, 'instruction registry contains unsupported fields', SCHEMA);
+    const row = makeRegistry();
+    delete row.registry_id;
+    expectFailure(row, 'registry_id invalid');
   });
 
   test('optional $schema must be the canonical JSON Schema URI and participates in the digest', () => {
-    const withSchema = makeRegistry((r) => {
-      r.$schema = 'https://json-schema.org/draft/2020-12/schema';
-    });
-
-    expect(capture(() => validateInstructionRegistry(withSchema))).toEqual({
-      message: 'instruction registry digest mismatch',
-      code: REGISTRY_DIGEST,
-    });
-
-    const base: JsonRecord = {
-      $schema: 'https://json-schema.org/draft/2020-12/schema',
-      schema: 'InstructionRegistry/v1',
-      registry_id: 'research-registry-1',
-      revision: 1,
-      source_revision: 'rev-1',
-      instructions: [makeInstruction()],
-      updated_at: new Date(Date.now() + 60_000).toISOString(),
-    };
-
-    const out = validateInstructionRegistry({ ...base, digest: digest(base) });
-
-    expect(out.$schema).toBe('https://json-schema.org/draft/2020-12/schema');
-
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.$schema = 'https://example.com/schema';
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'InstructionRegistry metadata is invalid', code: SCHEMA });
+    const uri = 'https://json-schema.org/draft/2020-12/schema';
+    rejectRegistry({ $schema: uri }, 'instruction registry digest mismatch', REGISTRY_DIGEST);
+    expect(validateInstructionRegistry(makeRegistry({ $schema: uri })).$schema).toBe(uri);
+    rejectRegistry({ $schema: 'https://example.com/schema' }, 'InstructionRegistry metadata is invalid', SCHEMA);
   });
 
-  test('registry_id corruptions in legacy order', () => {
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.registry_id = 'BAD ID!';
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry_id invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.registry_id = '_leading';
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry_id invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.registry_id = ' '.repeat(3);
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry_id invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.registry_id = 'a\nb';
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry_id invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.registry_id = 'x'.repeat(257);
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry_id invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.registry_id = 5;
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry_id invalid', code: DEFAULT_CODE });
-    // sensitive material is checked before the pattern gate
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.registry_id = 'token=abc12345';
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry_id contains sensitive material', code: PRIVACY });
+  test.each([
+    [
+      'registry_id corruptions in legacy order',
+      'registry_id',
+      'registry_id',
+      ['BAD ID!', '_leading', ' '.repeat(3), 'a\nb', 'x'.repeat(257), 5],
+      'a'.repeat(256),
+    ],
+    [
+      'source_revision corruptions',
+      'source_revision',
+      'registry source_revision',
+      ['', '\t', 'a\r\nb', 'x'.repeat(2049)],
+      'x'.repeat(2048),
+    ],
+  ] as const)('%s', (_title, key, label, invalid, boundary) => {
+    for (const value of invalid) rejectRegistry({ [key]: value }, label + ' invalid');
 
-    // boundary: 256 characters passes
-    const boundary = reDigest(
-      makeRegistry((r) => {
-        r.registry_id = 'a'.repeat(256);
-      }),
-    );
-
-    expect(validateInstructionRegistry(boundary).registry_id).toBe('a'.repeat(256));
+    rejectRegistry({ [key]: 'token=abc12345' }, label + ' contains sensitive material', PRIVACY);
+    expect(validateInstructionRegistry(makeRegistry({ [key]: boundary }))[key]).toBe(boundary);
   });
 
   test('registry revision gate rejects every non-integer-and-below-one coercion quirk', () => {
-    for (const bad of ['1', 0, -0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, true, null]) {
-      expect(
-        capture(() =>
-          validateInstructionRegistry(
-            makeRegistry((r) => {
-              r.revision = bad;
-            }),
-          ),
-        ),
-      ).toEqual({ message: 'registry revision invalid', code: DEFAULT_CODE });
+    for (const revision of ['1', 0, -0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, true, null]) {
+      rejectRegistry({ revision }, 'registry revision invalid');
     }
 
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            delete r.revision;
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry revision invalid', code: DEFAULT_CODE });
-  });
-
-  test('source_revision corruptions', () => {
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.source_revision = '';
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry source_revision invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.source_revision = '\t';
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry source_revision invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.source_revision = 'a\r\nb';
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry source_revision invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.source_revision = 'x'.repeat(2049);
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry source_revision invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.source_revision = 'token=abc12345';
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry source_revision contains sensitive material', code: PRIVACY });
-
-    const boundary = reDigest(
-      makeRegistry((r) => {
-        r.source_revision = 'x'.repeat(2048);
-      }),
-    );
-
-    expect(validateInstructionRegistry(boundary).source_revision).toBe('x'.repeat(2048));
+    const row = makeRegistry();
+    delete row.revision;
+    expectFailure(row, 'registry revision invalid');
   });
 
   test('updated_at date gate and future guard', () => {
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.updated_at = 'not-a-date';
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry updated_at invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.updated_at = '2020-01-01T00:00:00Z\n';
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry updated_at invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.updated_at = '2020-13-01T00:00:00Z';
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry updated_at invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.updated_at = new Date(Date.now() + 400_000).toISOString();
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry updated_at is in the future', code: TIMESTAMP });
+    for (const value of ['not-a-date', '2020-01-01T00:00:00Z\n', '2020-13-01T00:00:00Z']) {
+      rejectRegistry({ updated_at: value }, 'registry updated_at invalid');
+    }
+
+    rejectRegistry(
+      { updated_at: new Date(Date.now() + 400_000).toISOString() },
+      'registry updated_at is in the future',
+      TIMESTAMP,
+    );
   });
 
   test('instructions array semantics: non-array, bounds, sparse holes', () => {
-    for (const bad of [null, {}, 'instructions', 5]) {
-      expect(
-        capture(() =>
-          validateInstructionRegistry(
-            makeRegistry((r) => {
-              r.instructions = bad;
-            }),
-          ),
-        ),
-      ).toEqual({ message: 'registry instructions invalid', code: DEFAULT_CODE });
+    const entries = (length: number) => Array.from({ length }, (_, index) => makeInstruction(index));
+
+    for (const instructions of [null, {}, 'instructions', 5, [], entries(65)]) {
+      rejectRegistry({ instructions }, 'registry instructions invalid');
     }
 
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry instructions invalid', code: DEFAULT_CODE });
-
-    const overflow = makeRegistry((r) => {
-      r.instructions = Array.from({ length: 65 }, (_, index) => makeInstruction(index));
-    });
-
-    expect(capture(() => validateInstructionRegistry(overflow))).toEqual({
-      message: 'registry instructions invalid',
-      code: DEFAULT_CODE,
-    });
-
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            // sparse shape without the delete operator: index 0 stays a hole
-            const sparse: CanonicalJsonValue[] = [];
-
-            sparse[1] = makeInstruction(1);
-            r.instructions = sparse;
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry instructions contains sparse holes', code: ARRAY });
-
-    const boundary = reDigest(
-      makeRegistry((r) => {
-        r.instructions = Array.from({ length: 64 }, (_, index) => makeInstruction(index));
-      }),
-    );
-
-    expect(validateInstructionRegistry(boundary).instructions).toHaveLength(64);
+    const sparse: CanonicalJsonValue[] = [];
+    sparse[1] = makeInstruction(1);
+    rejectRegistry({ instructions: sparse }, 'registry instructions contains sparse holes', ARRAY);
+    expect(validateInstructionRegistry(makeRegistry({ instructions: entries(64) })).instructions).toHaveLength(64);
   });
 
   test('duplicate instruction ids are rejected after entry validation', () => {
-    const duplicate = makeRegistry((r) => {
-      const second = makeInstruction(1);
-
-      second.instruction_id = 'lane-instruction-0';
-      r.instructions = [makeInstruction(0), second];
-    });
-
-    expect(capture(() => validateInstructionRegistry(duplicate))).toEqual({
-      message: 'registry contains duplicate instruction',
-      code: DEFAULT_CODE,
-    });
+    rejectRegistry({ instructions: duplicateInstructions() }, 'registry contains duplicate instruction');
   });
 
   test('registry digest format and digest match gates', () => {
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.digest = 'a'.repeat(63);
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry digest invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.digest = 'A'.repeat(64);
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry digest invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.digest = 'b'.repeat(64);
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction registry digest mismatch', code: REGISTRY_DIGEST });
+    for (const value of ['a'.repeat(63), 'A'.repeat(64)]) rejectRegistry({ digest: value }, 'registry digest invalid');
 
-    // tampering with an instruction after digest computation is caught by the match gate
-    const instructions: [JsonRecord] = [makeInstruction()];
-    const tampered = makeRegistryWithInstructions(instructions);
+    rejectRegistry({ digest: 'b'.repeat(64) }, 'instruction registry digest mismatch', REGISTRY_DIGEST);
+    const entry = makeInstruction();
+    const tampered = makeRegistry({ instructions: [entry] });
+    entry.owner = 'someone-else';
+    expectFailure(tampered, 'instruction registry digest mismatch', REGISTRY_DIGEST);
 
-    instructions[0].owner = 'someone-else';
-
-    expect(capture(() => validateInstructionRegistry(tampered))).toEqual({
-      message: 'instruction registry digest mismatch',
-      code: REGISTRY_DIGEST,
-    });
-
-    // recomputing the digest over the tampered row restores validity
-    const tamperedDigestFix = reDigest(tampered);
-
-    expect(validateInstructionRegistry(tamperedDigestFix).instructions[0]?.owner).toBe('someone-else');
+    const base = { ...tampered };
+    delete base.digest;
+    expect(validateInstructionRegistry(withJournalDigest(base)).instructions[0]?.owner).toBe('someone-else');
   });
 
   test('entry non-record and strict key gates', () => {
-    for (const bad of [null, 42, []]) {
-      expect(
-        capture(() =>
-          validateInstructionRegistry(
-            makeRegistry((r) => {
-              r.instructions = [bad];
-            }),
-          ),
-        ),
-      ).toEqual({ message: 'instruction must be a plain object', code: SCHEMA });
-    }
+    for (const bad of [null, 42, []])
+      rejectRegistry({ instructions: [bad] }, 'instruction must be a plain object', SCHEMA);
 
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.extra = 1))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction contains unsupported fields', code: SCHEMA });
+    rejectEntry({ extra: 1 }, 'instruction contains unsupported fields', SCHEMA);
   });
 
   test('entry id/owner/revision corruptions in legacy order', () => {
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.instruction_id = 'BAD ID!'))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction_id invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.instruction_id = '_lane'))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction_id invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.instruction_id = 'x'.repeat(129)))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction_id invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.owner = '   '))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction owner invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.owner = 'x'.repeat(257)))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction owner invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.owner = 'token=abc12345'))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction owner contains sensitive material', code: PRIVACY });
+    for (const value of ['BAD ID!', '_lane', 'x'.repeat(129)])
+      rejectEntry({ instruction_id: value }, 'instruction_id invalid');
 
-    for (const bad of ['1', 0, -1, 1.5, true]) {
-      expect(
-        capture(() =>
-          validateInstructionRegistry(
-            makeRegistry((r) => {
-              r.instructions = [makeInstruction(0, (entry) => (entry.revision = bad))];
-            }),
-          ),
-        ),
-      ).toEqual({ message: 'instruction revision invalid', code: DEFAULT_CODE });
-    }
+    for (const owner of ['   ', 'x'.repeat(257)]) rejectEntry({ owner }, 'instruction owner invalid');
+
+    rejectEntry({ owner: 'token=abc12345' }, 'instruction owner contains sensitive material', PRIVACY);
+
+    for (const revision of ['1', 0, -1, 1.5, true]) rejectEntry({ revision }, 'instruction revision invalid');
   });
 
   test('entry source_path binding quirks', () => {
-    // safePointer basic failures precede the binding pattern
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.source_path = '../escape'))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction source_path unsafe', code: 'GAP-RESEARCH-DECISION-SECURITY-001' });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.source_path = 'route/token=1'))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction source_path contains sensitive material', code: PRIVACY });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.source_path = ''))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction source_path invalid', code: DEFAULT_CODE });
+    rejectEntry({ source_path: '../escape' }, 'instruction source_path unsafe', 'GAP-RESEARCH-DECISION-SECURITY-001');
+    rejectEntry({ source_path: 'route/token=1' }, 'instruction source_path contains sensitive material', PRIVACY);
+    rejectEntry({ source_path: '' }, 'instruction source_path invalid');
 
-    // exact-prefix and trailing-index quirks
     for (const bad of [
       'agent-runtime.config.v1.yml#research_decision.registry.instructions.0',
       'agent-runtime.config.v1.yaml#research_decision.registry.instructions.x',
@@ -625,423 +225,97 @@ describe('validateInstructionRegistry legacy golden behaviors', () => {
       'agent-runtime.config.v1.yaml#research_decision.registry.instructions.0 ',
       'AGENT-runtime.config.v1.yaml#research_decision.registry.instructions.0',
     ]) {
-      expect(
-        capture(() =>
-          validateInstructionRegistry(
-            makeRegistry((r) => {
-              r.instructions = [makeInstruction(0, (entry) => (entry.source_path = bad))];
-            }),
-          ),
-        ),
-      ).toEqual({ message: 'instruction source binding escapes candidate authority', code: REGISTRY_SECURITY });
+      rejectEntry({ source_path: bad }, 'instruction source binding escapes candidate authority', REGISTRY_SECURITY);
     }
   });
 
   test('entry digest corruptions and stale-binding codes', () => {
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.source_sha256 = 'a'.repeat(63)))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction source_sha256 invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.source_sha256 = 'b'.repeat(64)))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction source digest mismatch', code: SOURCE_STALE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.summary_sha256 = 'c'.repeat(64)))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction summary digest mismatch', code: SOURCE_STALE });
-
-    // quirk: content shorter than 512 bytes makes the summary digest equal to the full-content digest
-    const short = reDigest(
-      makeRegistry((r) => {
-        r.instructions = [
-          makeInstruction(0, (entry) => {
-            entry.content = 'short content';
-            entry.source_sha256 = sha256('short content');
-            entry.summary_sha256 = sha256('short content'.slice(0, 512));
-          }),
-        ];
-      }),
-    );
-
-    expect(validateInstructionRegistry(short).instructions[0]?.content).toBe('short content');
+    rejectEntry({ source_sha256: 'a'.repeat(63) }, 'instruction source_sha256 invalid');
+    rejectEntry({ source_sha256: 'b'.repeat(64) }, 'instruction source digest mismatch', SOURCE_STALE);
+    rejectEntry({ summary_sha256: 'c'.repeat(64) }, 'instruction summary digest mismatch', SOURCE_STALE);
+    expect(validEntry(contentFields('short content'))?.content).toBe('short content');
   });
 
   test('entry enum corruptions', () => {
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.activation_class = 'Always_On'))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'activation_class invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.privacy = 'confidential'))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction privacy invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.status = 'retired'))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction status invalid', code: DEFAULT_CODE });
+    rejectEntry({ activation_class: 'Always_On' }, 'activation_class invalid');
+    rejectEntry({ privacy: 'confidential' }, 'instruction privacy invalid');
+    rejectEntry({ status: 'retired' }, 'instruction status invalid');
 
-    for (const activationClass of ['always_on', 'lane_entry', 'triggered_domain', 'closure_reflection'] as const) {
-      const row = reDigest(
-        makeRegistry((r) => {
-          r.instructions = [makeInstruction(0, (entry) => (entry.activation_class = activationClass))];
-        }),
-      );
-
-      expect(validateInstructionRegistry(row).instructions[0]?.activation_class).toBe(activationClass);
+    for (const value of ['always_on', 'lane_entry', 'triggered_domain', 'closure_reflection'] as const) {
+      expect(validEntry({ activation_class: value })?.activation_class).toBe(value);
     }
   });
 
   test('entry triggers/phases/lanes array semantics', () => {
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.triggers = 'nope'))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction triggers invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.triggers = ['Bad Trigger']))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction trigger invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.triggers = ['t1', 't1']))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction triggers contains duplicates', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [
-              makeInstruction(0, (entry) => (entry.triggers = Array.from({ length: 33 }, (_, i) => `t${i}`))),
-            ];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction triggers invalid', code: DEFAULT_CODE });
-
-    // boundary: exactly 32 entries is valid
-    const triggerBoundary = reDigest(
-      makeRegistry((r) => {
-        r.instructions = [
-          makeInstruction(0, (entry) => (entry.triggers = Array.from({ length: 32 }, (_, i) => `t${i}`))),
-        ];
-      }),
-    );
-
-    expect(validateInstructionRegistry(triggerBoundary).instructions[0]?.triggers).toHaveLength(32);
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.phases = ['Phase']))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction phase invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [
-              makeInstruction(0, (entry) => (entry.lanes = Array.from({ length: 17 }, (_, i) => `l${i}`))),
-            ];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction lanes invalid', code: DEFAULT_CODE });
-
-    const valid = reDigest(
-      makeRegistry((r) => {
-        r.instructions = [
-          makeInstruction(0, (entry) => {
-            entry.triggers = Array.from({ length: 32 }, (_, i) => `t${i}`);
-            entry.phases = Array.from({ length: 16 }, (_, i) => `p${i}`);
-            entry.lanes = Array.from({ length: 16 }, (_, i) => `l${i}`);
-          }),
-        ];
-      }),
-    );
-
-    const out = validateInstructionRegistry(valid);
-
-    expect(out.instructions[0]?.triggers).toHaveLength(32);
-    expect(out.instructions[0]?.phases).toHaveLength(16);
-    expect(out.instructions[0]?.lanes).toHaveLength(16);
+    const labels = (prefix: string, length: number) => Array.from({ length }, (_, index) => prefix + index);
+    rejectEntry({ triggers: 'nope' }, 'instruction triggers invalid');
+    rejectEntry({ triggers: ['Bad Trigger'] }, 'instruction trigger invalid');
+    rejectEntry({ triggers: ['t1', 't1'] }, 'instruction triggers contains duplicates');
+    rejectEntry({ triggers: labels('t', 33) }, 'instruction triggers invalid');
+    expect(validEntry({ triggers: labels('t', 32) })?.triggers).toHaveLength(32);
+    rejectEntry({ phases: ['Phase'] }, 'instruction phase invalid');
+    rejectEntry({ lanes: labels('l', 17) }, 'instruction lanes invalid');
+    const entry = validEntry({ triggers: labels('t', 32), phases: labels('p', 16), lanes: labels('l', 16) });
+    expect(entry?.triggers).toHaveLength(32);
+    expect(entry?.phases).toHaveLength(16);
+    expect(entry?.lanes).toHaveLength(16);
   });
 
-  test('entry output_schema pattern', () => {
-    // quirk: the leading character class is [A-Za-z], so lowercase first letters are accepted
-    const valid = reDigest(
-      makeRegistry((r) => {
-        r.instructions = [makeInstruction(0, (entry) => (entry.output_schema = 'laneoutput/v1'))];
-      }),
-    );
+  test.each([
+    [
+      'entry output_schema pattern',
+      'output_schema',
+      ['LaneOutput/v2', 'Lane Output/v1', '1Lane/v1', 'LaneOutput/v1 '],
+      ['laneoutput/v1'],
+    ],
+    [
+      'entry max_bytes bounds and String-coercion quirks',
+      'max_bytes',
+      [1023, 4 * 1024 * 1024 + 1, '1024', 0, -1, 1.5, true],
+      [1024, 4 * 1024 * 1024],
+    ],
+  ] as const)('%s', (_title, key, invalid, valid) => {
+    for (const value of invalid) rejectEntry({ [key]: value }, 'instruction ' + key + ' invalid');
 
-    expect(validateInstructionRegistry(valid).instructions[0]?.output_schema).toBe('laneoutput/v1');
-
-    for (const bad of ['LaneOutput/v2', 'Lane Output/v1', '1Lane/v1', 'LaneOutput/v1 ']) {
-      expect(
-        capture(() =>
-          validateInstructionRegistry(
-            makeRegistry((r) => {
-              r.instructions = [makeInstruction(0, (entry) => (entry.output_schema = bad))];
-            }),
-          ),
-        ),
-      ).toEqual({ message: 'instruction output_schema invalid', code: DEFAULT_CODE });
-    }
-  });
-
-  test('entry max_bytes bounds and String-coercion quirks', () => {
-    for (const bad of [1023, 4 * 1024 * 1024 + 1, '1024', 0, -1, 1.5, true]) {
-      expect(
-        capture(() =>
-          validateInstructionRegistry(
-            makeRegistry((r) => {
-              r.instructions = [makeInstruction(0, (entry) => (entry.max_bytes = bad))];
-            }),
-          ),
-        ),
-      ).toEqual({ message: 'instruction max_bytes invalid', code: DEFAULT_CODE });
-    }
-
-    for (const good of [1024, 4 * 1024 * 1024]) {
-      const row = reDigest(
-        makeRegistry((r) => {
-          r.instructions = [makeInstruction(0, (entry) => (entry.max_bytes = good))];
-        }),
-      );
-
-      expect(validateInstructionRegistry(row).instructions[0]?.max_bytes).toBe(good);
-    }
+    for (const value of valid) expect(validEntry({ [key]: value })?.[key]).toBe(value);
   });
 
   test('entry content bounds, forbidden alias and digest ordering', () => {
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.content = ''))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction content invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.content = '   '))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction content invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.content = 'a\nb'))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction content invalid', code: DEFAULT_CODE });
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [makeInstruction(0, (entry) => (entry.content = 'x'.repeat(65_537)))];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction content invalid', code: DEFAULT_CODE });
+    for (const content of ['', '   ', 'a\nb', 'x'.repeat(65_537)])
+      rejectEntry({ content }, 'instruction content invalid');
 
-    // forbidden alias fires before the source digest check
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [
-              makeInstruction(0, (entry) => (entry.content = 'Run the /vida-agent workflow with care.')),
-            ];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction content contains forbidden command alias', code: REGISTRY_SECURITY });
-
-    // byte-length quirk: multi-byte content exceeding max_bytes in bytes while shorter in characters
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [
-              makeInstruction(0, (entry) => {
-                entry.content = 'a'.repeat(1000) + 'é'.repeat(200);
-                entry.max_bytes = 1024;
-              }),
-            ];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction content exceeds max_bytes', code: SOURCE_BOUND });
-
-    // exact byte budget passes
-    const exact = reDigest(
-      makeRegistry((r) => {
-        r.instructions = [
-          makeInstruction(0, (entry) => {
-            entry.content = 'a'.repeat(1024);
-            entry.source_sha256 = sha256('a'.repeat(1024));
-            entry.summary_sha256 = sha256('a'.repeat(1024).slice(0, 512));
-            entry.max_bytes = 1024;
-          }),
-        ];
-      }),
+    rejectEntry(
+      { content: 'Run the /vida-agent workflow with care.' },
+      'instruction content contains forbidden command alias',
+      REGISTRY_SECURITY,
     );
-
-    expect(validateInstructionRegistry(exact).instructions[0]?.content).toBe('a'.repeat(1024));
+    rejectEntry(
+      { content: 'a'.repeat(1000) + 'é'.repeat(200), max_bytes: 1024 },
+      'instruction content exceeds max_bytes',
+      SOURCE_BOUND,
+    );
+    const exact = 'a'.repeat(1024);
+    expect(validEntry({ ...contentFields(exact), max_bytes: 1024 })?.content).toBe(exact);
   });
 
   test('cross-field precedence follows legacy evaluation order', () => {
-    // registry_id beats revision
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.registry_id = 'BAD ID!';
-            r.revision = 0;
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry_id invalid', code: DEFAULT_CODE });
-
-    // updated_at beats the instructions array gate
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.updated_at = 'not-a-date';
-            r.instructions = [];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry updated_at invalid', code: DEFAULT_CODE });
-
-    // the instructions array gate beats the digest format gate
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [];
-            r.digest = 'xyz';
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry instructions invalid', code: DEFAULT_CODE });
-
-    // entry duplicates beat the registry digest match gate
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            const second = makeInstruction(1);
-
-            second.instruction_id = 'lane-instruction-0';
-            r.instructions = [makeInstruction(0), second];
-            r.digest = 'b'.repeat(64);
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'registry contains duplicate instruction', code: DEFAULT_CODE });
-
-    // entry source digest mismatch beats the registry digest match gate
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [
-              makeInstruction(0, (entry) => {
-                entry.source_sha256 = 'b'.repeat(64);
-              }),
-            ];
-            r.digest = 'c'.repeat(64);
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction source digest mismatch', code: SOURCE_STALE });
-
-    // within an entry: content bound beats the source digest check
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [
-              makeInstruction(0, (entry) => {
-                entry.content = 'a'.repeat(2000);
-                entry.max_bytes = 1024;
-                entry.source_sha256 = 'b'.repeat(64);
-              }),
-            ];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction content exceeds max_bytes', code: SOURCE_BOUND });
-
-    // within an entry: instruction_id beats owner
-    expect(
-      capture(() =>
-        validateInstructionRegistry(
-          makeRegistry((r) => {
-            r.instructions = [
-              makeInstruction(0, (entry) => {
-                entry.instruction_id = 'BAD ID!';
-                entry.owner = '';
-              }),
-            ];
-          }),
-        ),
-      ),
-    ).toEqual({ message: 'instruction_id invalid', code: DEFAULT_CODE });
+    rejectRegistry({ registry_id: 'BAD ID!', revision: 0 }, 'registry_id invalid');
+    rejectRegistry({ updated_at: 'not-a-date', instructions: [] }, 'registry updated_at invalid');
+    rejectRegistry({ instructions: [], digest: 'xyz' }, 'registry instructions invalid');
+    rejectRegistry(
+      { instructions: duplicateInstructions(), digest: 'b'.repeat(64) },
+      'registry contains duplicate instruction',
+    );
+    rejectRegistry(
+      { instructions: [makeInstruction(0, { source_sha256: 'b'.repeat(64) })], digest: 'c'.repeat(64) },
+      'instruction source digest mismatch',
+      SOURCE_STALE,
+    );
+    rejectEntry(
+      { content: 'a'.repeat(2000), max_bytes: 1024, source_sha256: 'b'.repeat(64) },
+      'instruction content exceeds max_bytes',
+      SOURCE_BOUND,
+    );
+    rejectEntry({ instruction_id: 'BAD ID!', owner: '' }, 'instruction_id invalid');
   });
 });

@@ -280,7 +280,7 @@ function withoutDigest(value: JsonRecord): JsonRecord {
   return Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'digest'));
 }
 
-export function recordDigest(value: JsonRecord): string {
+function recordDigest(value: JsonRecord): string {
   return canonicalJsonDigest(withoutDigest(value));
 }
 

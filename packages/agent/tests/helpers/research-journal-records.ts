@@ -96,6 +96,39 @@ export function makeFinding(overrides: JsonRecord = {}): JsonRecord {
   return { ...finding(), source_ids: ['source-1'], ...overrides };
 }
 
+export function makeResultRef(overrides: JsonRecord = {}): JsonRecord {
+  return {
+    result_id: 'fixture-research-result',
+    digest: 'a'.repeat(64),
+    ...overrides,
+  };
+}
+
+export function makeUncertainty(overrides: JsonRecord = {}): JsonRecord {
+  return {
+    uncertainty_id: 'uncertainty-1',
+    statement: 'The legacy export path is unproven.',
+    material: false,
+    ...overrides,
+  };
+}
+
+export function makeSynthesisFinding(overrides: JsonRecord = {}): JsonRecord {
+  return { ...finding(), source_refs: ['source-1'], ...overrides };
+}
+
+export function fixtureSha256(value: string) {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+export function withJournalDigest(body: JsonRecord): JsonRecord {
+  const serialized = canonicalize(body);
+
+  if (serialized === undefined) throw new Error('journal fixture cannot be serialized');
+
+  return { ...body, digest: fixtureSha256(serialized) };
+}
+
 export function journalRecords(useId: string, readiness: 'blocked' | 'ready' = 'ready') {
   function makeActivation(overrides: JsonRecord = {}): JsonRecord {
     return {
@@ -140,14 +173,6 @@ export function journalRecords(useId: string, readiness: 'blocked' | 'ready' = '
     return body;
   }
 
-  function signed(body: JsonRecord): JsonRecord {
-    const serialized = canonicalize(body);
-
-    if (serialized === undefined) throw new Error('journal fixture cannot be serialized');
-
-    return { ...body, digest: createHash('sha256').update(serialized).digest('hex') };
-  }
-
   function makeResultBody(mutate?: (row: JsonRecord) => void) {
     return journalBody(
       {
@@ -166,23 +191,33 @@ export function journalRecords(useId: string, readiness: 'blocked' | 'ready' = '
   }
 
   function makeResult(mutate?: (row: JsonRecord) => void) {
-    return signed(makeResultBody(mutate));
+    return withJournalDigest(makeResultBody(mutate));
   }
 
-  function makeSynthesis(mutate?: (row: JsonRecord) => void) {
-    return signed(
-      journalBody(
-        {
-          schema: 'ResearchSynthesis/v1',
-          bundle_id: 'fixture-research-synthesis',
-          scope_id: 'synthesis-scope',
-          result_refs: [{ result_id: 'fixture-research-result', digest: 'a'.repeat(64) }],
-          findings: [{ ...finding(), source_refs: ['source-1'] }],
-        },
-        mutate,
-      ),
+  function makeSynthesisBody(mutate?: (row: JsonRecord) => void) {
+    return journalBody(
+      {
+        schema: 'ResearchSynthesis/v1',
+        bundle_id: 'fixture-research-synthesis',
+        scope_id: 'synthesis-scope',
+        result_refs: [makeResultRef()],
+        findings: [makeSynthesisFinding()],
+      },
+      mutate,
     );
   }
 
-  return { makeResultBody, makeResult, makeSynthesis, makeActivation };
+  function makeSynthesis(mutate?: (row: JsonRecord) => void) {
+    return withJournalDigest(makeSynthesisBody(mutate));
+  }
+
+  return { makeSynthesisBody, makeResultBody, makeResult, makeSynthesis, makeActivation };
+}
+
+export function sparse(index: number, value: JsonRecord) {
+  const rows: JsonRecord[] = [];
+
+  rows[index] = value;
+
+  return rows;
 }
