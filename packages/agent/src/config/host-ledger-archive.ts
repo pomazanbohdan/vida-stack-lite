@@ -48,6 +48,14 @@ export function rolloverSuccessor(ledger: CoordinationLedger): CoordinationLedge
   };
 }
 
+const archiveSelect =
+  'SELECT workspace_id,archived_revision,archived_digest,operation_id,receipt_digest,' +
+  `CASE WHEN typeof(ledger_bytes)='blob' AND length(ledger_bytes)<=${MAX_CANONICAL_BYTES} THEN ledger_bytes END AS ledger_bytes,` +
+  `CASE WHEN typeof(ledger_bytes)='blob' AND length(ledger_bytes)<=${MAX_CANONICAL_BYTES} THEN CAST(ledger_bytes AS TEXT) END AS ledger_text,` +
+  `CASE WHEN length(CAST(receipt_payload AS BLOB))<=${MAX_CANONICAL_BYTES} THEN receipt_payload END AS receipt_payload,` +
+  `CASE WHEN length(CAST(receipt_payload AS BLOB))<=${MAX_CANONICAL_BYTES} THEN CAST(receipt_payload AS BLOB) END AS receipt_bytes ` +
+  'FROM main.agent_host_ledger_archive WHERE workspace_id=? ';
+
 const archiveProjection = z.strictObject({
   workspace_id: digestSchema,
   archived_revision: revisionSchema,
@@ -358,18 +366,23 @@ export function assertStoppedReleaseContinuity(
     prior = next;
   }
 
-  const rows = database.query<{ archived_revision: number; archived_digest: string }, [string, number]>(
-    'SELECT archived_revision,archived_digest FROM main.agent_host_ledger_archive WHERE workspace_id=? AND archived_revision>? ORDER BY archived_revision',
+  // Only final readback has verified the closing segment. Exclude its exact key before loading the blobs.
+  const rows = database.query<unknown, [string, number, number | null, string | null]>(
+    archiveSelect +
+      'AND archived_revision>? AND NOT (archived_revision IS ? AND archived_digest IS ?) ORDER BY archived_revision',
   );
 
-  for (const row of rows.iterate(workspaceId, first.revision)) {
-    // Only final readback has already verified the closing segment at this exact revision.
-    if (row.archived_revision === publishedHead?.revision && row.archived_digest === publishedHead.digest) continue;
+  for (const value of rows.iterate(
+    workspaceId,
+    first.revision,
+    publishedHead?.revision ?? null,
+    publishedHead?.digest ?? null,
+  )) {
+    const row = archiveProjection.parse(value);
 
     if (row.archived_revision >= live.revision) throw new Error('stopped release archive continuity differs');
 
-    const archived = readVerifiedLedgerArchive(database, workspaceId, {
-      workspace_id: workspaceId,
+    const archived = verifyArchiveRow(database, workspaceId, row, {
       revision: row.archived_revision,
       digest: row.archived_digest,
     });
@@ -639,18 +652,21 @@ function readVerifiedLedgerArchive(database: Database, workspaceId: string, loca
 
   const rows = queryWorkspaceRowsUnknown(
     database,
-    'SELECT workspace_id,archived_revision,archived_digest,operation_id,receipt_digest,' +
-      `CASE WHEN typeof(ledger_bytes)='blob' AND length(ledger_bytes)<=${MAX_CANONICAL_BYTES} THEN ledger_bytes END AS ledger_bytes,` +
-      `CASE WHEN typeof(ledger_bytes)='blob' AND length(ledger_bytes)<=${MAX_CANONICAL_BYTES} THEN CAST(ledger_bytes AS TEXT) END AS ledger_text,` +
-      `CASE WHEN length(CAST(receipt_payload AS BLOB))<=${MAX_CANONICAL_BYTES} THEN receipt_payload END AS receipt_payload,` +
-      `CASE WHEN length(CAST(receipt_payload AS BLOB))<=${MAX_CANONICAL_BYTES} THEN CAST(receipt_payload AS BLOB) END AS receipt_bytes ` +
-      'FROM agent_host_ledger_archive WHERE workspace_id=? AND archived_revision=? AND archived_digest=? LIMIT 2',
+    archiveSelect + 'AND archived_revision=? AND archived_digest=? LIMIT 2',
     [workspaceId, key.revision, key.digest],
   );
 
   if (rows.length !== 1) throw new Error('historical Ledger key does not identify exactly one archive row');
-  const row = archiveProjection.parse(rows[0]);
 
+  return verifyArchiveRow(database, workspaceId, archiveProjection.parse(rows[0]), key);
+}
+
+function verifyArchiveRow(
+  database: Database,
+  workspaceId: string,
+  row: z.infer<typeof archiveProjection>,
+  key: LedgerRolloverReceipt['archived_head'],
+) {
   if (
     row.workspace_id !== workspaceId ||
     row.archived_revision !== key.revision ||

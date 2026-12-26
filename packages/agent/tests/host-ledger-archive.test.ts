@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -264,6 +264,43 @@ test('capture retry inspects released claims even when a later archive reuses ID
     expect(() =>
       assertStoppedReleaseContinuity(database, workspace_id, historical, { ...live, next_sequence: 4 }),
     ).toThrow(/continuity/u);
+
+    const closing = { revision: live.revision, digest: digest(coordinationLedgerJson(live)) };
+    const next = rolloverSuccessor(live);
+
+    insertWorkspaceLedgerArchive(database, Buffer.from(coordinationLedgerJson(live)), {
+      ...receipt,
+      schema: 'LedgerRolloverReceipt/v2',
+      operation_id: 'closing-rollover',
+      maintenance_generation: 3,
+      start_head: closing,
+      archived_head: closing,
+      new_head: { revision: next.revision, digest: digest(coordinationLedgerJson(next)) },
+    });
+    const seen: number[] = [];
+    const query = spyOn(database, 'query');
+
+    try {
+      assertStoppedReleaseContinuity(database, workspace_id, historical, next, undefined, ({ ledger }) => {
+        seen.push(ledger.revision);
+      });
+      expect(seen).toEqual([later.revision, live.revision]);
+      expect(query.mock.calls.filter(([sql]) => String(sql).includes('agent_host_ledger_archive'))).toHaveLength(1);
+    } finally {
+      query.mockRestore();
+    }
+
+    expect(() =>
+      assertStoppedReleaseContinuity(database, workspace_id, historical, live, undefined, undefined, {
+        ...closing,
+        digest: head.digest,
+      }),
+    ).toThrow(/continuity/u);
+    assertStoppedReleaseContinuity(database, workspace_id, historical, live, undefined, undefined, closing);
+    database
+      .query('UPDATE agent_host_ledger_archive SET ledger_bytes=? WHERE archived_revision=?')
+      .run(Buffer.from('invalid'), later.revision);
+    expect(() => assertStoppedReleaseContinuity(database, workspace_id, historical, next)).toThrow(/byte digest/u);
   }));
 
 test('archive release provenance validates independently from active contender eligibility', () =>
