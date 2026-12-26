@@ -31,6 +31,24 @@ function errorCauses(value: unknown, output: unknown[] = []): unknown[] {
   return output;
 }
 
+type FaultOutcome = { readonly threw: false } | { readonly threw: true; readonly error: unknown };
+
+async function observeFsFailure<T extends object>(overrides: T, run: () => void): Promise<FaultOutcome> {
+  try {
+    await mock.module('node:fs', () => ({ ...originalFs, ...overrides }));
+
+    try {
+      run();
+
+      return { threw: false };
+    } catch (error) {
+      return { threw: true, error };
+    }
+  } finally {
+    await mock.module('node:fs', () => originalFs);
+  }
+}
+
 const faults: readonly FaultCase[] = [
   {
     name: 'preserves undefined write, close, and unlink failures while retaining its pending file',
@@ -61,11 +79,9 @@ for (const fault of faults) {
     const events: string[] = [];
     let pendingPath: string | undefined;
     let ownedFd: number | undefined;
-    let outcome: { readonly threw: false } | { readonly threw: true; readonly error: unknown } = { threw: false };
 
-    try {
-      await mock.module('node:fs', () => ({
-        ...originalFs,
+    const outcome = await observeFsFailure(
+      {
         openSync(...args: Parameters<typeof originalFs.openSync>): number {
           const file = args[0];
           const fd = originalFs.openSync(...args);
@@ -116,16 +132,11 @@ for (const fault of faults) {
 
           return originalFs.unlinkSync(file);
         },
-      }));
-
-      try {
+      },
+      () => {
         writeDurable(target, { schema: 'FixtureController/v1' });
-      } catch (error) {
-        outcome = { threw: true, error };
-      }
-    } finally {
-      await mock.module('node:fs', () => originalFs);
-    }
+      },
+    );
 
     // Observe and clean only after Bun's live module aliases have been restored.
     expect(events).toEqual(
@@ -181,11 +192,9 @@ test('release state save preserves undefined write and close causes and retains 
   const events: string[] = [];
   let temporaryPath: string | undefined;
   let ownedFd: number | undefined;
-  let outcome: { readonly threw: false } | { readonly threw: true; readonly error: unknown } = { threw: false };
 
-  try {
-    await mock.module('node:fs', () => ({
-      ...originalFs,
+  const outcome = await observeFsFailure(
+    {
       openSync(...args: Parameters<typeof originalFs.openSync>): number {
         const file = args[0];
         const fd = originalFs.openSync(...args);
@@ -225,16 +234,11 @@ test('release state save preserves undefined write and close causes and retains 
 
         return originalFs.renameSync(...args);
       },
-    }));
-
-    try {
+    },
+    () => {
       saveReleaseState(target, { schema: 'fixture' });
-    } catch (error) {
-      outcome = { threw: true, error };
-    }
-  } finally {
-    await mock.module('node:fs', () => originalFs);
-  }
+    },
+  );
 
   expect(events).toEqual(['open', 'write', 'close']);
   expect(outcome.threw).toBe(true);
@@ -264,11 +268,9 @@ test('release byte read preserves read and close causes without changing its reg
 
   const events: string[] = [];
   let ownedFd: number | undefined;
-  let outcome: { readonly threw: false } | { readonly threw: true; readonly error: unknown } = { threw: false };
 
-  try {
-    await mock.module('node:fs', () => ({
-      ...originalFs,
+  const outcome = await observeFsFailure(
+    {
       openSync(...args: Parameters<typeof originalFs.openSync>): number {
         const fd = originalFs.openSync(...args);
 
@@ -296,16 +298,11 @@ test('release byte read preserves read and close causes without changing its reg
 
         return originalFs.closeSync(fd);
       },
-    }));
-
-    try {
+    },
+    () => {
       readReleaseBytes(root, 'payload.bin');
-    } catch (error) {
-      outcome = { threw: true, error };
-    }
-  } finally {
-    await mock.module('node:fs', () => originalFs);
-  }
+    },
+  );
 
   expect(events).toEqual(['open', 'read', 'close']);
   expect(outcome.threw).toBe(true);
@@ -341,9 +338,11 @@ test('restored filesystem aliases support release state save and bounded byte re
   try {
     const target = path.join(root, 'release.json');
     const value = { schema: 'VidaLocalReleaseState/v1', operation_id: 'fixture', version: '1.2.3', status: 'running' };
+    const expected = JSON.stringify(value, null, 2) + '\n';
+    expect(releaseJSON(value)).toBe(expected);
     saveReleaseState(target, value);
-    expect(originalFs.readFileSync(target, 'utf8')).toBe(releaseJSON(value));
-    expect(readReleaseBytes(root, 'release.json')).toEqual(Buffer.from(releaseJSON(value)));
+    expect(originalFs.readFileSync(target, 'utf8')).toBe(expected);
+    expect(readReleaseBytes(root, 'release.json')).toEqual(Buffer.from(expected));
     expect(originalFs.readdirSync(root)).toEqual(['release.json']);
     assertionsPassed = true;
   } finally {

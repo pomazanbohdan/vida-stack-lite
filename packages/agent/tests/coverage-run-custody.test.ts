@@ -1,4 +1,5 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
+import * as childProcess from 'node:child_process';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
@@ -24,6 +25,7 @@ import { lockFailureChildProgram } from './helpers/coverage-runner-fixture.ts';
 import {
   assertCoverageShardOutcomesKnown,
   superviseCoverageProducers,
+  type CoverageProducerGroup,
   type PreparedCoverageProducer,
 } from '../tooling/run-bun-coverage.ts';
 import {
@@ -72,11 +74,21 @@ function readMarker(root: string, name: string): string {
   return readFileSync(path.join(root, name), 'utf8');
 }
 
-test('supervisor accounts for every prepared native producer', async () => {
+async function withProducerRoot(run: (root: string) => Promise<void>) {
   const root = fixture();
-  let passed = false;
 
   try {
+    await run(root);
+  } catch (error) {
+    console.warn(`Retained failed coverage custody fixture: ${root}`);
+    throw error;
+  }
+
+  rmSync(root, { recursive: true, force: true });
+}
+
+test('supervisor accounts for every prepared native producer', async () => {
+  await withProducerRoot(async (root) => {
     // This count assertion is intentionally first: the public stub returns no outcomes.
     const group = await superviseCoverageProducers(
       [producer('one', root, 'process.exit(0);'), producer('two', root, 'process.exit(0);')],
@@ -85,18 +97,11 @@ test('supervisor accounts for every prepared native producer', async () => {
 
     expect(group.outcomes).toHaveLength(2);
     expect(() => assertCoverageShardOutcomesKnown(group)).not.toThrow();
-    passed = true;
-  } finally {
-    if (passed) rmSync(root, { recursive: true, force: true });
-    else console.warn(`Retained failed coverage custody fixture: ${root}`);
-  }
+  });
 });
 
 test('supervisor rejects invalid group descriptors before any native launch', async () => {
-  const root = fixture();
-  let passed = false;
-
-  try {
+  await withProducerRoot(async (root) => {
     const launch = producer('one', root, "require('node:fs').writeFileSync('unexpected.marker', 'launched')");
     let logFdReads = 0;
 
@@ -124,19 +129,11 @@ test('supervisor rejects invalid group descriptors before any native launch', as
       );
       expect(existsSync(path.join(root, 'unexpected.marker'))).toBe(false);
     }
-
-    passed = true;
-  } finally {
-    if (passed) rmSync(root, { recursive: true, force: true });
-    else console.warn(`Retained failed coverage custody fixture: ${root}`);
-  }
+  });
 });
 
 test('native producers overlap after a parent handshake and report exact terminal outcomes', async () => {
-  const root = fixture();
-  let passed = false;
-
-  try {
+  await withProducerRoot(async (root) => {
     const gate = path.join(root, 'release');
 
     const source = (id: string, status: number) => `
@@ -188,39 +185,75 @@ process.exit(${status});
     ]);
     expect(group.reservationSafeToRelease).toBe(true);
     expect(group.resourceSafeToAdvance).toBe(false);
-    passed = true;
-  } finally {
-    if (passed) rmSync(root, { recursive: true, force: true });
-    else console.warn(`Retained failed coverage custody fixture: ${root}`);
-  }
+  });
 });
+
+async function withHeldSibling(
+  first: PreparedCoverageProducer,
+  root: string,
+  sibling: string,
+  verify: (group: CoverageProducerGroup) => void,
+) {
+  const gate = path.join(root, 'release-sibling');
+  const held = `import { existsSync, writeFileSync } from 'node:fs'; import path from 'node:path'; const root=${JSON.stringify(root)}; writeFileSync(path.join(root,'sibling.ready'),String(process.pid)); while(!existsSync(path.join(root,'release-sibling'))) await Bun.sleep(5); writeFileSync(path.join(root,'sibling.done'),'done');`;
+  const launches = [first, producer(sibling, root, held)];
+  let closed = false;
+  let settled = false;
+
+  const launch = () => {
+    using spawn = spyOn(childProcess, 'spawn');
+
+    const pending = superviseCoverageProducers(launches, executionBudget(4_500, 300)).finally(() => {
+      settled = true;
+    });
+
+    return { pending, child: spawn.mock.results[0] };
+  };
+
+  try {
+    const { pending, child } = launch();
+    let group: CoverageProducerGroup;
+
+    try {
+      // Observe the real close before yielding, including asynchronous ENOENT.
+      if (child?.type !== 'return') throw new Error('Expected a native producer handle');
+      child.value.once('close', () => {
+        closed = true;
+      });
+
+      await waitFor(() => closed && existsSync(path.join(root, 'sibling.ready')));
+      expect(settled).toBe(false);
+      expect(existsSync(path.join(root, 'sibling.done'))).toBe(false);
+    } finally {
+      writeFileSync(gate, 'go');
+
+      if (settled) await waitFor(() => existsSync(path.join(root, 'sibling.done')));
+      group = await pending;
+    }
+
+    expect(group.outcomes).toHaveLength(2);
+    verify(group);
+    expect(group.outcomes.find(({ shard_id }) => shard_id === sibling)).toMatchObject({
+      status: 0,
+      unknown: false,
+      producerTerminalKnown: true,
+      directProducerAccounted: true,
+    });
+    expect(existsSync(path.join(root, 'sibling.done'))).toBe(true);
+    expect(group.resourceSafeToAdvance).toBe(false);
+  } catch (error) {
+    console.warn(`Retained failed coverage custody fixture: ${root}`);
+    throw error;
+  }
+
+  rmSync(root, { recursive: true, force: true });
+}
 
 test('a timed out producer stays accounted alongside a held sibling', async () => {
   const root = fixture();
-  let passed = false;
+  const timeout = `import { writeFileSync } from 'node:fs'; import path from 'node:path'; writeFileSync(path.join(${JSON.stringify(root)},'timeout.ready'),String(process.pid)); await Bun.sleep(1000);`;
 
-  try {
-    const gate = path.join(root, 'release-sibling');
-    const held = `import { existsSync, writeFileSync } from 'node:fs'; import path from 'node:path'; const root=${JSON.stringify(root)}; writeFileSync(path.join(root,'held.ready'),String(process.pid)); while(!existsSync(path.join(root,'release-sibling'))) await Bun.sleep(5); writeFileSync(path.join(root,'held.done'),'done');`;
-    const timeout = `import { writeFileSync } from 'node:fs'; import path from 'node:path'; writeFileSync(path.join(${JSON.stringify(root)},'timeout.ready'),String(process.pid)); await Bun.sleep(1000);`;
-
-    const pending = superviseCoverageProducers(
-      [producer('timeout', root, timeout, 100), producer('held', root, held)],
-      executionBudget(4_500, 300),
-    );
-
-    await waitFor(() => existsSync(path.join(root, 'timeout.ready')) && existsSync(path.join(root, 'held.ready')));
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    let settled = false;
-    void pending.then(() => {
-      settled = true;
-    });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(settled).toBe(false);
-    expect(existsSync(path.join(root, 'held.done'))).toBe(false);
-    writeFileSync(gate, 'go');
-    const group = await pending;
-    expect(group.outcomes).toHaveLength(2);
+  await withHeldSibling(producer('timeout', root, timeout, 100), root, 'held', (group) => {
     expect(group.outcomes.find(({ shard_id }) => shard_id === 'timeout')).toMatchObject({
       shard_id: 'timeout',
       status: null,
@@ -232,20 +265,9 @@ test('a timed out producer stays accounted alongside a held sibling', async () =
       directProducerAccounted: true,
       resourceSafeToAdvance: false,
     });
-    expect(group.outcomes.find(({ shard_id }) => shard_id === 'held')).toMatchObject({
-      status: 0,
-      unknown: false,
-      producerTerminalKnown: true,
-      directProducerAccounted: true,
-    });
     expect(() => assertCoverageShardOutcomesKnown(group)).toThrow('coverage shard outcome is UNKNOWN');
-    expect(existsSync(path.join(root, 'held.done'))).toBe(true);
     expect(group.reservationSafeToRelease).toBe(true);
-    expect(group.resourceSafeToAdvance).toBe(false);
-    passed = true;
-  } finally {
-    if (!passed) console.warn(`Retained failed coverage custody fixture: ${root}`);
-  }
+  });
 });
 
 test('a real signal termination is terminal but never proves resource safety', async () => {
@@ -354,24 +376,8 @@ test('an exhausted shared budget records unattempted launches without creating m
 
 test('an async missing cwd remains UNKNOWN and a held sibling must terminate before disposition', async () => {
   const root = fixture();
-  let passed = false;
-
-  try {
-    const gate = path.join(root, 'release-sibling');
-    const held = `import { existsSync, writeFileSync } from 'node:fs'; import path from 'node:path'; const root=${JSON.stringify(root)}; writeFileSync(path.join(root,'sibling.ready'),String(process.pid)); while(!existsSync(path.join(root,'release-sibling'))) await Bun.sleep(5); writeFileSync(path.join(root,'sibling.done'),'done');`;
-    const missing = { ...producer('missing', root, 'process.exit(0);'), cwd: path.join(root, 'absent-cwd') };
-    const pending = superviseCoverageProducers([missing, producer('sibling', root, held)], executionBudget(4_500, 300));
-    let settled = false;
-    void pending.then(() => {
-      settled = true;
-    });
-    await waitFor(() => existsSync(path.join(root, 'sibling.ready')));
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(settled).toBe(false);
-    expect(existsSync(path.join(root, 'sibling.done'))).toBe(false);
-    writeFileSync(gate, 'go');
-    const group = await pending;
-    expect(group.outcomes).toHaveLength(2);
+  const missing = { ...producer('missing', root, 'process.exit(0);'), cwd: path.join(root, 'absent-cwd') };
+  await withHeldSibling(missing, root, 'sibling', (group) => {
     expect(group.outcomes.find(({ shard_id }) => shard_id === 'missing')).toMatchObject({
       status: process.platform === 'win32' ? -4058 : -2,
       signal: null,
@@ -383,19 +389,8 @@ test('an async missing cwd remains UNKNOWN and a held sibling must terminate bef
       resourceSafeToAdvance: false,
     });
     expect(group.outcomes.find(({ shard_id }) => shard_id === 'missing')?.error).toContain('ENOENT');
-    expect(group.outcomes.find(({ shard_id }) => shard_id === 'sibling')).toMatchObject({
-      status: 0,
-      unknown: false,
-      producerTerminalKnown: true,
-      directProducerAccounted: true,
-    });
-    expect(existsSync(path.join(root, 'sibling.done'))).toBe(true);
     expect(group.reservationSafeToRelease).toBe(false);
-    expect(group.resourceSafeToAdvance).toBe(false);
-    passed = true;
-  } finally {
-    if (!passed) console.warn(`Retained failed coverage custody fixture: ${root}`);
-  }
+  });
 });
 
 test('coverage producer termination stays separate from result success and unobserved children', () => {

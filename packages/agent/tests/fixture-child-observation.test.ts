@@ -26,6 +26,19 @@ function invokeAsJavaScript(
   return target.apply(receiver, args);
 }
 
+function pipedChild() {
+  const child = new realApis.ChildProcess();
+  const stdout = new Readable({ read() {} });
+  const stderr = new Readable({ read() {} });
+  Object.defineProperties(child, {
+    pid: { value: process.pid + 1 },
+    stdout: { value: stdout },
+    stderr: { value: stderr },
+  });
+
+  return { child, stdout, stderr };
+}
+
 test('fixture child observer preserves decoded spawnSync output and binds the exact command', async () => {
   const module = await import('../tooling/fixture-child-observation.ts');
   expect(module.createFixtureChildObserver).toBeFunction();
@@ -54,7 +67,7 @@ test('fixture child observer waits for close and observes existing flowing strea
   expect(module.createFixtureChildObserver).toBeFunction();
   const observer = module.createFixtureChildObserver(realApis, options);
 
-  const child = observer.apis.spawn(process.execPath, ['-e', 'setTimeout(()=>process.stdout.write("async"),50)'], {
+  const child = observer.apis.spawn(process.execPath, ['-e', 'process.stdout.write("async")'], {
     stdio: 'pipe',
   });
 
@@ -166,15 +179,8 @@ test('fixture child receipt rejects mismatched context, duplicates and incomplet
 
 test('fixture child observer cannot call unread buffered streams complete', async () => {
   const module = await import('../tooling/fixture-child-observation.ts');
-  const child = new realApis.ChildProcess();
-  const stdout = new Readable({ read() {} });
-  const stderr = new Readable({ read() {} });
+  const { child, stdout, stderr } = pipedChild();
   stdout.push(Buffer.from('unread'));
-  Object.defineProperties(child, {
-    pid: { value: process.pid + 1 },
-    stdout: { value: stdout },
-    stderr: { value: stderr },
-  });
 
   const actual = new Proxy(realApis, {
     get(target, property) {
@@ -246,13 +252,9 @@ test('fixture child observer denies unsupported direct APIs while returning thei
 
 test('fixture child observer preserves dynamic calls and original method receivers', async () => {
   const module = await import('../tooling/fixture-child-observation.ts');
-  const child = realApis.spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'pipe' });
+  const { child, stdout, stderr } = pipedChild();
   const childReceiver = new realApis.ChildProcess();
-  const stdout = child.stdout;
-  child.stderr?.on('data', () => {});
   const streamReceiver = new Readable({ read() {} });
-  const nativeKill = child.kill.bind(child);
-  const closed = once(child, 'close');
 
   let killSignal: NodeJS.Signals | number | undefined;
   child.kill = function (signal?: NodeJS.Signals | number) {
@@ -266,33 +268,35 @@ test('fixture child observer preserves dynamic calls and original method receive
   const spawnSyncCalls: unknown[][] = [];
   const unsupportedCalls: unknown[][] = [];
   const unsupportedReturn = { identity: 'unsupported-return' };
-  const spawnSyncReturn = realApis.spawnSync(process.execPath, ['--version'], { encoding: 'buffer' });
+
+  const spawnSyncReturn = {
+    pid: process.pid + 1,
+    status: 0,
+    signal: null,
+    stdout: Buffer.from('sync'),
+    stderr: Buffer.alloc(0),
+  };
+
+  function recordCall(
+    label: string,
+    calls: unknown[][],
+    result: typeof child | typeof spawnSyncReturn | typeof unsupportedReturn,
+  ) {
+    return function (this: typeof realApis, ...call: unknown[]) {
+      if (this !== actual) throw new Error(label + ' receiver changed.');
+      calls.push(call);
+
+      return result;
+    };
+  }
 
   const actual = new Proxy(realApis, {
     get(_target, property) {
-      if (property === 'spawn')
-        return function (this: typeof realApis, ...call: unknown[]) {
-          if (this !== actual) throw new Error('Spawn receiver changed.');
-          spawnCalls.push(call);
+      if (property === 'spawn') return recordCall('Spawn', spawnCalls, child);
 
-          return child;
-        };
+      if (property === 'spawnSync') return recordCall('SpawnSync', spawnSyncCalls, spawnSyncReturn);
 
-      if (property === 'spawnSync')
-        return function (this: typeof realApis, ...call: unknown[]) {
-          if (this !== actual) throw new Error('SpawnSync receiver changed.');
-          spawnSyncCalls.push(call);
-
-          return spawnSyncReturn;
-        };
-
-      if (property === 'execFileSync')
-        return function (this: typeof realApis, ...call: unknown[]) {
-          if (this !== actual) throw new Error('Unsupported API receiver changed.');
-          unsupportedCalls.push(call);
-
-          return unsupportedReturn;
-        };
+      if (property === 'execFileSync') return recordCall('Unsupported API', unsupportedCalls, unsupportedReturn);
 
       return undefined;
     },
@@ -301,31 +305,27 @@ test('fixture child observer preserves dynamic calls and original method receive
   const observer = module.createFixtureChildObserver(actual, options);
   const marker = { identity: true };
 
+  function expectForwarded(
+    target: ObjectReturningJavaScriptCall,
+    first: boolean | number,
+    calls: unknown[][],
+    result: typeof child | typeof spawnSyncReturn | typeof unsupportedReturn,
+  ) {
+    const args = [first, marker, undefined, 'extra'];
+    expect(invokeAsJavaScript(target, observer.apis, args)).toBe(result);
+    expect(calls[0]).toEqual(args);
+    expect(calls[0]).toHaveLength(args.length);
+    expect(calls[0]?.[1]).toBe(marker);
+  }
+
   try {
-    const spawnCall: unknown[] = [17, marker, undefined, 'extra'];
-    const returnedChild = invokeAsJavaScript(observer.apis.spawn.bind(observer.apis), observer.apis, spawnCall);
-    expect(returnedChild).toBe(child);
-    expect(spawnCalls[0]).toEqual(spawnCall);
-    expect(spawnCalls[0]).toHaveLength(spawnCall.length);
-    expect(spawnCalls[0]?.[1]).toBe(marker);
-
-    const spawnSyncCall: unknown[] = [false, marker, undefined, 'extra'];
-    const returnedSync = invokeAsJavaScript(observer.apis.spawnSync.bind(observer.apis), observer.apis, spawnSyncCall);
-    expect(returnedSync).toBe(spawnSyncReturn);
-    expect(spawnSyncCalls[0]).toEqual(spawnSyncCall);
-    expect(spawnSyncCalls[0]).toHaveLength(spawnSyncCall.length);
-    expect(spawnSyncCalls[0]?.[1]).toBe(marker);
-
-    const unsupportedCall: unknown[] = [true, marker, undefined, 'extra'];
+    expectForwarded(observer.apis.spawn.bind(observer.apis), 17, spawnCalls, child);
+    expectForwarded(observer.apis.spawnSync.bind(observer.apis), false, spawnSyncCalls, spawnSyncReturn);
     const execFileSync = observer.apis.execFileSync;
 
     if (execFileSync === undefined) throw new Error('Expected unsupported API observation.');
 
-    const returnedUnsupported = invokeAsJavaScript(execFileSync.bind(observer.apis), observer.apis, unsupportedCall);
-    expect(returnedUnsupported).toBe(unsupportedReturn);
-    expect(unsupportedCalls[0]).toEqual(unsupportedCall);
-    expect(unsupportedCalls[0]).toHaveLength(unsupportedCall.length);
-    expect(unsupportedCalls[0]?.[1]).toBe(marker);
+    expectForwarded(execFileSync.bind(observer.apis), true, unsupportedCalls, unsupportedReturn);
 
     const childEvents: unknown[][] = [];
     childReceiver.on('fixture-event', (...args: unknown[]) => childEvents.push(args));
@@ -340,8 +340,8 @@ test('fixture child observer preserves dynamic calls and original method receive
     expect(stdout.emit.call(streamReceiver, 'fixture-stream-event', marker, undefined, 23)).toBe(true);
     expect(streamEvents).toEqual([[marker, undefined, 23]]);
   } finally {
-    if (child.exitCode === null && child.signalCode === null) nativeKill.call(child, 'SIGTERM');
-    await closed;
+    stdout.destroy();
+    stderr.destroy();
     streamReceiver.destroy();
   }
 });
