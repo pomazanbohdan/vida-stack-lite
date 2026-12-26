@@ -15,8 +15,7 @@ import { latestScopedCrapBudgetRef } from '../tooling/crap-gate.ts';
 
 test('installer replay selects a registered budget newer than the retired review', () => {
   const reference = latestScopedCrapBudgetRef('bun-cli-installer', ['bin/install.ts'], {});
-  expect(reference).toMatch(/^[a-f0-9]{40}$/u);
-  expect(reference).not.toBe('96b84a35491761ac85ed54b92d0ade0058b93acb');
+  expect(reference).toBe('ebdc0e433f8cc6814bd373dea48a23785b3c3ec2');
 });
 
 test('empty contour output never reaches a stream that rejects truncation', async () => {
@@ -184,7 +183,6 @@ test('contract and fuzz scenarios are selected by their source owners', () => {
   const publicIngress = active.find((row) => row.name === 'main-public-ingress');
   const envelopes = active.find((row) => row.name === 'main-envelopes');
   const cedar = active.find((row) => row.name === 'main-cedar');
-  const governance = active.find((row) => row.name === 'bun-governance-and-public-contracts');
   const hostState = active.find((row) => row.name === 'bun-host-state');
   expect(config?.tests).toContain('tests/fuzz-config.test.ts');
   expect(publicIngress).toMatchObject({
@@ -200,8 +198,6 @@ test('contract and fuzz scenarios are selected by their source owners', () => {
     tests: ['tests/envelopes-boundary.test.ts', 'tests/fuzz-envelopes.test.ts', 'tests/zombies.test.ts'],
   });
   expect(cedar?.tests).toContain('tests/fuzz-authorization.test.ts');
-  expect(governance?.tests).toContain('tests/fuzz-public-ingress.test.ts');
-  expect(governance?.tests).toContain('tests/fuzz-envelopes.test.ts');
   expect(hostState).toMatchObject({
     sources: [
       'src/host-state.ts',

@@ -93,13 +93,18 @@ describe('CandidateFingerprint/v1 filesystem capture', () => {
         '{"absence":[]}';
 
       expect(output.fingerprint).toBe(createHash('sha256').update(preimage).digest('hex'));
-      chmodSync(path.join(candidate, 'a.ts'), process.platform === 'win32' ? 0o444 : 0o644);
-      const changedMode = await captureFingerprint(candidate);
-      expect(changedMode.fingerprint).not.toBe(output.fingerprint);
-      chmodSync(path.join(candidate, 'a.ts'), 0o644);
-      writeFileSync(path.join(candidate, 'a.ts'), 'abd');
+      const file = path.join(candidate, 'a.ts');
+      writeFileSync(file, 'abd');
       const changedContent = await captureFingerprint(candidate);
-      expect(changedContent.fingerprint).not.toBe(changedMode.fingerprint);
+      expect(changedContent.fingerprint).not.toBe(output.fingerprint);
+      chmodSync(file, process.platform === 'win32' ? 0o444 : 0o644);
+
+      try {
+        const changedMode = await captureFingerprint(candidate);
+        expect(changedMode.fingerprint).not.toBe(changedContent.fingerprint);
+      } finally {
+        chmodSync(file, 0o644);
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

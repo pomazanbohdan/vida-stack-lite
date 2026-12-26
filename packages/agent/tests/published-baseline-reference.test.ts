@@ -52,8 +52,10 @@ function xmlFixture(nested = false): string {
   return `<testsuites name="bun test" tests="288" assertions="0" failures="1" skipped="1">${suites}</testsuites>`;
 }
 
+const flatXml = xmlFixture();
+
 test('historical JUnit decoder keeps the exact checkpoint failure separate from measurement', () => {
-  expect(historicalReferenceJUnit(Buffer.from(xmlFixture()), fixtureRoot, selected)).toEqual({
+  expect(historicalReferenceJUnit(Buffer.from(flatXml), fixtureRoot, selected)).toEqual({
     tests: 288,
     passed: 286,
     failed: 1,
@@ -62,7 +64,7 @@ test('historical JUnit decoder keeps the exact checkpoint failure separate from 
 });
 
 test('historical JUnit decoder rejects missing, duplicate and foreign selected suites', () => {
-  const xml = xmlFixture();
+  const xml = flatXml;
 
   for (const changed of [
     xml.replaceAll(path.join(fixtureRoot, selected[0]!), path.join(fixtureRoot, selected[1]!)),
@@ -74,7 +76,7 @@ test('historical JUnit decoder rejects missing, duplicate and foreign selected s
 });
 
 test('historical JUnit decoder reconciles every case and counter and rejects other failure causes', () => {
-  const xml = xmlFixture();
+  const xml = flatXml;
 
   for (const changed of [
     xml.replace('tests="288"', 'tests="287"'),
@@ -218,13 +220,17 @@ test('historical JUnit walks nested Bun describe suites and denies malformed or 
     skipped: 1,
   });
 
+  const nestedMismatch = xml.replace(
+    /(<testsuite name="owned describe" file="[^"]+" tests=")72"/u,
+    (_match, prefix: string) => prefix + '71"',
+  );
+
+  expect(nestedMismatch).not.toBe(xml);
+  expect(() => historicalReferenceJUnit(Buffer.from(nestedMismatch), fixtureRoot, selected)).toThrow(
+    /tests counter differs/u,
+  );
+
   for (const changed of [
-    xml
-      .replace('name="owned describe"', 'name="owned describe" extra="inert"')
-      .replace(
-        'tests="72" assertions="0" failures="0" skipped="0">',
-        'tests="71" assertions="0" failures="0" skipped="0">',
-      ),
     xml.replace('name="owned describe"', 'name=""'),
     xml.replace(
       'name="owned describe" file="' + path.join(fixtureRoot, selected[0]!) + '"',

@@ -42,6 +42,20 @@ const unrelated: BaselineCoverageFunction = {
   complexity: 1,
 };
 
+const unexpectedFunction = {
+  fnMap: {
+    0: {
+      decl: { start: { line: 1, column: 2 } },
+      loc: { start: { line: 1, column: 16 }, end: { line: 1, column: 29 } },
+    },
+    1: {
+      decl: { start: { line: 2, column: 0 } },
+      loc: { start: { line: 2, column: 0 }, end: { line: 2, column: 1 } },
+    },
+  },
+  f: { 0: 1, 1: 1 },
+};
+
 test('actual Babel inventory and Istanbul instrumentation map named, arrow, and nested functions one to one', () => {
   const source = [
     'function named() { return 1; }',
@@ -158,20 +172,6 @@ test('baseline source inventory must match the function map cardinality exactly'
     /Published baseline function inventory is incomplete: src\/nested\.ts/u,
   );
 
-  const unexpectedFunction = {
-    fnMap: {
-      0: {
-        decl: { start: { line: 1, column: 2 } },
-        loc: { start: { line: 1, column: 16 }, end: { line: 1, column: 29 } },
-      },
-      1: {
-        decl: { start: { line: 2, column: 0 } },
-        loc: { start: { line: 2, column: 0 }, end: { line: 2, column: 1 } },
-      },
-    },
-    f: { 0: 1, 1: 1 },
-  };
-
   assert.throws(
     () => baselineFunctionEvidenceForSource('src/nested.ts', [outer], unexpectedFunction),
     /Published baseline function inventory is incomplete: src\/nested\.ts/u,
@@ -202,17 +202,8 @@ test('baseline mapping rejects missing files, maps, and ambiguous declarations',
   );
 
   const ambiguous = {
-    fnMap: {
-      0: {
-        decl: { start: { line: 1, column: 2 } },
-        loc: { start: { line: 1, column: 16 }, end: { line: 1, column: 29 } },
-      },
-      1: {
-        decl: { start: { line: 1, column: 2 } },
-        loc: { start: { line: 1, column: 16 }, end: { line: 1, column: 29 } },
-      },
-    },
-    f: { 0: 1, 1: 1 },
+    ...unexpectedFunction,
+    fnMap: { 0: unexpectedFunction.fnMap[0], 1: structuredClone(unexpectedFunction.fnMap[0]) },
   };
 
   assert.throws(
@@ -221,17 +212,8 @@ test('baseline mapping rejects missing files, maps, and ambiguous declarations',
   );
   const duplicateInventory = [outer, { ...outer, identity: 'src/nested.ts#duplicate' }];
   assert.throws(
-    () =>
-      baselineFunctionEvidenceForSource('src/nested.ts', duplicateInventory, {
-        fnMap: {
-          0: {
-            decl: { start: { line: 1, column: 2 } },
-            loc: { start: { line: 1, column: 16 }, end: { line: 1, column: 29 } },
-          },
-        },
-        f: { 0: 1 },
-      }),
-    /Published baseline function inventory is incomplete: src\/nested\.ts/u,
+    () => baselineFunctionEvidenceForSource('src/nested.ts', duplicateInventory, unexpectedFunction),
+    /mapping is ambiguous: src\/nested\.ts#duplicate/u,
   );
 });
 

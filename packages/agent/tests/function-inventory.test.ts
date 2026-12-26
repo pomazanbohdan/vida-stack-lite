@@ -37,13 +37,13 @@ test('function inventory preserves stable identities, source coordinates, and de
 
 test('function inventory names bindings, methods, private methods, and anonymous closures distinctly', () => {
   const rows = functionInventory(
-    'const item = { run() { return 1; } }; class Box { #secret() { return 2; } expose() { return this.#secret(); } } const fn = () => 3;',
+    'const item = { run() { return 1; } }; class Box { #secret() { return 2; } expose() { return this.#secret(); } } const fn = () => 3; [1].map(x=>x);',
     'src/names.ts',
   );
 
   assert.deepEqual(
     rows.map((row) => row.name),
-    ['method:run', 'method:#secret', 'method:expose', 'binding:fn'],
+    ['method:run', 'method:#secret', 'method:expose', 'binding:fn', 'closure:CallExpression:arguments[0]'],
   );
   assert.ok(rows[1]?.identity.includes('method:#secret'));
 });
@@ -72,27 +72,17 @@ test('function inventory rejects parsed ASTs without function or body locations'
 
   assert.throws(() => functionInventory('', 'src/broken.ts', noFunctionLocation), /AST function location is missing/u);
 
-  const noBodyLocation = {
-    type: 'File',
-    program: {
-      type: 'Program',
-      body: [
-        {
-          type: 'FunctionDeclaration',
-          id: { type: 'Identifier', name: 'broken' },
-          start: 0,
-          end: 10,
-          loc: { start: { line: 1, column: 0 }, end: { line: 1, column: 10 } },
-          body: { type: 'BlockStatement', body: [] },
-        },
-      ],
-    },
-  };
+  const noBodyLocation = structuredClone(noFunctionLocation);
+  Object.assign(noBodyLocation.program.body[0]!, {
+    start: 0,
+    end: 10,
+    loc: { start: { line: 1, column: 0 }, end: { line: 1, column: 10 } },
+  });
 
   assert.throws(() => functionInventory('', 'src/broken.ts', noBodyLocation), /AST function location is missing/u);
 });
 
 test('function inventory falls back for null parsed ASTs and rejects values without a string node type', () => {
-  assert.deepEqual(functionInventory('', 'src/empty.ts', null), []);
+  assert.equal(functionInventory('function fallback() {}', 'src/fallback.ts', null)[0]?.name, 'fn:fallback');
   assert.throws(() => functionInventory('', 'src/invalid.ts', { type: 1 }), /Parser did not return a module/u);
 });
