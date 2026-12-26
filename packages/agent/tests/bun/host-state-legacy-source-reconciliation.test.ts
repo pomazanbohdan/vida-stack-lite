@@ -13,7 +13,6 @@ import {
   firstOf,
   presentSnapshot,
   readFixtureHostRows,
-  registerHostStateFixtureHooks,
   requiredLease,
   requiredValue,
   withFixtureCleanup,
@@ -31,25 +30,6 @@ import {
   withInitialSourceCleanup,
   type InitialWorkFixture,
 } from '../helpers/initial-source-work-fixture.ts';
-
-let database!: Database;
-let store!: HostStateStore;
-let preserveHostFixtureRoot: boolean | 'expected UNKNOWN' | 'case failed or timed out' = false;
-
-registerHostStateFixtureHooks({
-  getStore: () => store,
-  setStore: (value) => {
-    store = value;
-  },
-  getDatabase: () => database,
-  setDatabase: (value) => {
-    database = value;
-  },
-  getPreserveHostFixtureRoot: () => preserveHostFixtureRoot,
-  setPreserveHostFixtureRoot: (value) => {
-    preserveHostFixtureRoot = value;
-  },
-});
 
 type LegacySourceStage = {
   f: InitialWorkFixture;
@@ -258,71 +238,27 @@ async function withLegacySourceStage(run: (stage: LegacySourceStage) => Promise<
   );
 }
 
-test(
-  'synthetic legacy Source reconciliation fences a stale-lease report without mutating completed Host or Journal state',
-  async () => {
-    await withLegacySourceStage(
-      async ({ f, db, ledger, issued, observation, source, before, nativeRows, liveReportTime }) => {
-        try {
-          expect(() => ledger.report(f.identity.work_id, 1, issued.journal.version, observation, source)).toThrow(
-            'completed writer lease is stale or an effect remains uncertain',
-          );
-          expect(readFixtureHostRows(db)).toEqual(nativeRows);
-          expect(initialSourceState(f)).toEqual(before);
-          expect(db.inTransaction).toBe(false);
-        } finally {
-          setSystemTime(new Date(liveReportTime));
-        }
-      },
+function rejectStaleReport(stage: LegacySourceStage) {
+  const { f, db, ledger, issued, observation, source, before, nativeRows, liveReportTime } = stage;
+
+  try {
+    expect(() => ledger.report(f.identity.work_id, 1, issued.journal.version, observation, source)).toThrow(
+      'completed writer lease is stale or an effect remains uncertain',
     );
-  },
-  failedFinalHostCaseTimeoutMs,
-);
-
-test(
-  'synthetic legacy Source reconciliation rolls back an atomic report and fences legacy split custody drift',
-  async () => {
-    await withLegacySourceStage(async (stage) => {
-      const { db, host, changedFile, liveReportTime } = stage;
-      // The stale-lease denial (S1) restores the live clock in its finally; later fragments resume there.
-      setSystemTime(new Date(liveReportTime));
-      const candidate = await rollbackAtomicReportAndInjectLegacySplit(stage);
-      const reconcile = legacySourceReconcileInput(stage, candidate);
-
-      const splitRows = readFixtureHostRows(db);
-      expect(() =>
-        host.reconcileCompletedSourceOwnership({
-          ...reconcile,
-          nativeSessionHandle: reconcile.nativeSessionHandle + '-foreign',
-        }),
-      ).toThrow('terminal ownership reconciliation owner differs');
-      expect(readFixtureHostRows(db)).toEqual(splitRows);
-      const acceptedSourceBytes = readFileSync(changedFile);
-      await withFixtureCleanup(async () => {
-        writeFileSync(changedFile, Buffer.concat([acceptedSourceBytes, Buffer.from('unreported fixture drift\n')]));
-        expect(() => host.reconcileCompletedSourceOwnership(reconcile)).toThrow(
-          'new source report snapshot changed before atomic acceptance',
-        );
-        expect(db.inTransaction).toBe(false);
-        expect(readFixtureHostRows(db)).toEqual(splitRows);
-      }, [
-        () => {
-          writeFileSync(changedFile, acceptedSourceBytes);
-          expect(readFileSync(changedFile)).toEqual(acceptedSourceBytes);
-        },
-      ]);
-    });
-  },
-  failedFinalHostCaseTimeoutMs,
-);
+    expect(readFixtureHostRows(db)).toEqual(nativeRows);
+    expect(initialSourceState(f)).toEqual(before);
+    expect(db.inTransaction).toBe(false);
+  } finally {
+    setSystemTime(new Date(liveReportTime));
+  }
+}
 
 test(
   'synthetic legacy Source report reconciliation preserves the completed Host result and releases only file ownership',
   async () => {
     await withLegacySourceStage(async (stage) => {
-      const { db, host, changedFile, source, f, before, liveReportTime } = stage;
-      // The stale-lease denial (S1) restores the live clock in its finally; later fragments resume there.
-      setSystemTime(new Date(liveReportTime));
+      const { db, host, changedFile, source, f, before } = stage;
+      rejectStaleReport(stage);
       const candidate = await rollbackAtomicReportAndInjectLegacySplit(stage);
       const reconcile = legacySourceReconcileInput(stage, candidate);
 
@@ -357,17 +293,23 @@ test(
         lifecycle: { ...before.work.lifecycle, revision: after.work.lifecycle.revision },
         lease: after.work.lease,
       });
-      expect(after.work.lease?.ticket_id).not.toBe(before.work.lease?.ticket_id);
-      expect(after.ledger.tickets.find((ticket) => ticket.ticket_id === before.work.lease?.ticket_id)).toMatchObject({
+      const previousTicket = requiredLease(before.work).ticket_id;
+      const nextTicket = requiredLease(after.work).ticket_id;
+      expect(nextTicket).not.toBe(previousTicket);
+      expect(after.ledger.tickets.find((ticket) => ticket.ticket_id === previousTicket)).toMatchObject({
         status: 'released',
         active_resources: [],
         blocked_resources: [],
         expires_at: null,
       });
 
-      for (const claim of before.ledger.claims.filter(
-        (claim) => claim.ticket_id === before.work.lease?.ticket_id && claim.status === 'active',
-      )) {
+      const activeClaims = before.ledger.claims.filter(
+        (claim) => claim.ticket_id === previousTicket && claim.status === 'active',
+      );
+
+      expect(activeClaims.length).toBeGreaterThan(0);
+
+      for (const claim of activeClaims) {
         const releasedClaim = requiredValue(
           after.ledger.claims.find((item) => item.claim_id === claim.claim_id),
           'released original Source claim',
@@ -382,7 +324,7 @@ test(
       }
 
       const handoff = requiredValue(
-        after.ledger.tickets.find((ticket) => ticket.ticket_id === after.work.lease?.ticket_id),
+        after.ledger.tickets.find((ticket) => ticket.ticket_id === nextTicket),
         'execution-only handoff ticket',
       );
 

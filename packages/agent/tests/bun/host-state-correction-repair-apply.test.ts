@@ -1,4 +1,4 @@
-import { test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import {
   corruptToLegacyBaseline,
   expectFifoIntentVariantsDenied,
@@ -11,47 +11,22 @@ import {
 import { failedFinalHostCaseTimeoutMs } from '../helpers/host-state-test-shared.ts';
 
 test(
-  'correction-generation repair inspect denies seven malformed journal custody variants without writes',
-  async () => {
-    await withIssuedRepairStage((stage) => {
-      const baseline = corruptToLegacyBaseline(stage);
-
-      expectJournalCustodyVariantsDenied(stage, baseline);
-    });
-  },
-  failedFinalHostCaseTimeoutMs,
-);
-
-test(
-  'correction-generation repair inspect fences queued FIFO intent and history drift before repairing',
-  async () => {
-    await withIssuedRepairStage((stage) => {
-      const baseline = corruptToLegacyBaseline(stage);
-
-      expectFifoIntentVariantsDenied(stage, baseline);
-      expectHistoryDriftVariantsDenied(stage, baseline);
-    });
-  },
-  failedFinalHostCaseTimeoutMs,
-);
-
-test(
-  'correction-generation repair plans and applies only after its journal write survives a controlled failure',
-  async () => {
-    await withIssuedRepairStage((stage) => {
-      const baseline = corruptToLegacyBaseline(stage);
-
-      planAndApplyUnknownRepair(stage, baseline);
-    });
-  },
-  failedFinalHostCaseTimeoutMs,
-);
-
-test(
   'correction-generation repair preserves a genuinely issued unknown writer and its approval custody',
   async () => {
     await withIssuedRepairStage(async (stage) => {
+      expect(stage.renewalProofs).toBe(1);
+      expect(stage.db.inTransaction).toBe(false);
+      expect(stage.peerEngine.status).toBe('suspended');
+      expect(stage.peerEngine.requests.length).toBeGreaterThan(0);
+
       const baseline = corruptToLegacyBaseline(stage);
+      const { disjoint, owner, peerOwner } = baseline;
+      expect(peerOwner.status).toBe('active');
+      expect(peerOwner.exclusive_resources.length).toBeGreaterThan(0);
+      expect(peerOwner.exclusive_resources.some((resource) => owner.exclusive_resources.includes(resource))).toBe(
+        false,
+      );
+      expect(owner.exclusive_resources).not.toContain(disjoint);
 
       expectJournalCustodyVariantsDenied(stage, baseline);
       expectFifoIntentVariantsDenied(stage, baseline);

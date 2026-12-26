@@ -192,7 +192,7 @@ function normalizeCorrectionStage(f: PreparedCorrectionFixture, deadline: number
   };
 }
 
-type NormalizedCorrectionStage = ReturnType<typeof normalizeCorrectionStage>;
+export type NormalizedCorrectionStage = ReturnType<typeof normalizeCorrectionStage>;
 
 export async function withNormalizedCorrectionStage(run: (stage: NormalizedCorrectionStage) => Promise<void> | void) {
   const deadline = performance.now() + failedFinalHostCaseTimeoutMs;

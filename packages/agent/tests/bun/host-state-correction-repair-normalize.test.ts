@@ -1,12 +1,17 @@
 import { expect, test } from 'bun:test';
 import type { Database } from 'bun:sqlite';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { completeOwnedCleanup } from '../../tooling/owned-cleanup-completion.ts';
 import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { inspectHostWorkspaceDatabase } from '../../src/host-state.ts';
 import type { HostStateStore } from '../../src/host-state.ts';
 import { reserveRequiredOperation } from '../helpers/continuation-fixture.ts';
-import { withNormalizedCorrectionStage } from '../helpers/correction-repair-normalize-stages.ts';
+import {
+  withNormalizedCorrectionStage,
+  type NormalizedCorrectionStage,
+} from '../helpers/correction-repair-normalize-stages.ts';
 import { journalModeRow, sqliteCatalogRows } from '../helpers/host-state-sql-readers.ts';
 import {
   commitHostState,
@@ -65,116 +70,101 @@ const ownerRecoveryContext: OwnerRecoveryContext = {
   },
 };
 
-test(
-  'correction-generation repair inspection reports exact changed work and journal counts without mutating retained rows',
-  async () => {
-    await withNormalizedCorrectionStage((stage) => {
-      const { inspection, journals, retainedJournals, retainedRows, rows } = stage;
+function rejectInvalidCandidates(stage: NormalizedCorrectionStage) {
+  const { f, governanceRows, inspection, journals, replaceJournal } = stage;
+  const { request, retainedGovernance, retainedJournal, retainedJournals } = stage;
+  const { retainedRows, rows, schema, terminalAuthorizationJournal, unboundJournal } = stage;
 
-      expect(inspection.changed_work).toHaveLength(1);
-      expect(inspection.changed_journals).toBe(1);
-      expect(rows()).toEqual(retainedRows);
-      expect(journals()).toEqual(retainedJournals);
-    });
-  },
-  failedFinalHostCaseTimeoutMs,
-);
+  for (const candidate of [
+    unboundJournal,
+    { ...unboundJournal, corrective_execution: { schema: 'InvalidFixtureExecution/v1' } },
+    terminalAuthorizationJournal,
+  ]) {
+    const unboundPayload = canonicalJson(candidate),
+      unboundDigest = canonicalJsonDigest(candidate);
 
-test(
-  'correction-generation repair rolls back unbound, malformed and foreign terminal journal candidates without mutation',
-  async () => {
-    await withNormalizedCorrectionStage((stage) => {
-      const { f, governanceRows, inspection, journals, replaceJournal } = stage;
-      const { request, retainedGovernance, retainedJournal, retainedJournals } = stage;
-      const { retainedRows, rows, schema, terminalAuthorizationJournal, unboundJournal } = stage;
+    let unboundInstalled = false;
+    let inspectionFailure: { error: unknown } | undefined;
 
-      for (const candidate of [
-        unboundJournal,
-        { ...unboundJournal, corrective_execution: { schema: 'InvalidFixtureExecution/v1' } },
-        terminalAuthorizationJournal,
-      ]) {
-        const unboundPayload = canonicalJson(candidate),
-          unboundDigest = canonicalJsonDigest(candidate);
+    try {
+      const installed = replaceJournal.run(
+        unboundPayload,
+        unboundDigest,
+        retainedJournal.workspace_id,
+        retainedJournal.work_id,
+        retainedJournal.attempt,
+        retainedJournal.revision,
+        retainedJournal.payload,
+        retainedJournal.digest,
+      );
 
-        let unboundInstalled = false;
-        let inspectionFailure: { error: unknown } | undefined;
+      unboundInstalled = installed.changes === 1;
+      expect(installed.changes).toBe(1);
 
-        try {
-          const installed = replaceJournal.run(
-            unboundPayload,
-            unboundDigest,
-            retainedJournal.workspace_id,
-            retainedJournal.work_id,
-            retainedJournal.attempt,
-            retainedJournal.revision,
-            retainedJournal.payload,
-            retainedJournal.digest,
-          );
-
-          unboundInstalled = installed.changes === 1;
-          expect(installed.changes).toBe(1);
-
-          if (candidate === unboundJournal) {
-            const unboundInspection = f.store.repairCorrectionGeneration({ ...request, mode: 'inspect' });
-            expect(unboundInspection.status).toBe('repairable_current_v1');
-            expect(unboundInspection.changed_work).toEqual(inspection.changed_work);
-            expect(unboundInspection.changed_journals).toBe(1);
-          } else if (candidate === terminalAuthorizationJournal) {
-            expect(() => f.store.repairCorrectionGeneration({ ...request, mode: 'inspect' })).toThrow(
-              'repair reservation is not an exact terminal or retained unknown Host attempt',
-            );
-          } else {
-            expect(() => f.store.repairCorrectionGeneration({ ...request, mode: 'inspect' })).toThrow(
-              'CorrectiveExecution/v1',
-            );
-          }
-
-          expect(rows()).toEqual(retainedRows);
-          expect(journals()).toEqual(
-            retainedJournals.map((row) =>
-              row === retainedJournal ? { ...row, payload: unboundPayload, digest: unboundDigest } : row,
-            ),
-          );
-          expect(governanceRows()).toEqual(retainedGovernance);
-          expect(sqliteCatalogRows(f.database)).toEqual(schema);
-          expect(f.database.inTransaction).toBe(false);
-        } catch (error) {
-          inspectionFailure = { error };
-          throw error;
-        } finally {
-          completeOwnedCleanup(
-            [
-              () => {
-                if (unboundInstalled)
-                  expect(
-                    replaceJournal.run(
-                      retainedJournal.payload,
-                      retainedJournal.digest,
-                      retainedJournal.workspace_id,
-                      retainedJournal.work_id,
-                      retainedJournal.attempt,
-                      retainedJournal.revision,
-                      unboundPayload,
-                      unboundDigest,
-                    ).changes,
-                  ).toBe(1);
-                expect(journals()).toEqual(retainedJournals);
-              },
-            ],
-            inspectionFailure,
-          );
-        }
+      if (candidate === unboundJournal) {
+        const unboundInspection = f.store.repairCorrectionGeneration({ ...request, mode: 'inspect' });
+        expect(unboundInspection.status).toBe('repairable_current_v1');
+        expect(unboundInspection.changed_work).toEqual(inspection.changed_work);
+        expect(unboundInspection.changed_journals).toBe(1);
+      } else if (candidate === terminalAuthorizationJournal) {
+        expect(() => f.store.repairCorrectionGeneration({ ...request, mode: 'inspect' })).toThrow(
+          'repair reservation is not an exact terminal or retained unknown Host attempt',
+        );
+      } else {
+        expect(() => f.store.repairCorrectionGeneration({ ...request, mode: 'inspect' })).toThrow(
+          'CorrectiveExecution/v1',
+        );
       }
-    });
-  },
-  failedFinalHostCaseTimeoutMs,
-);
+
+      expect(rows()).toEqual(retainedRows);
+      expect(journals()).toEqual(
+        retainedJournals.map((row) =>
+          row === retainedJournal ? { ...row, payload: unboundPayload, digest: unboundDigest } : row,
+        ),
+      );
+      expect(governanceRows()).toEqual(retainedGovernance);
+      expect(sqliteCatalogRows(f.database)).toEqual(schema);
+      expect(f.database.inTransaction).toBe(false);
+    } catch (error) {
+      inspectionFailure = { error };
+      throw error;
+    } finally {
+      completeOwnedCleanup(
+        [
+          () => {
+            if (unboundInstalled)
+              expect(
+                replaceJournal.run(
+                  retainedJournal.payload,
+                  retainedJournal.digest,
+                  retainedJournal.workspace_id,
+                  retainedJournal.work_id,
+                  retainedJournal.attempt,
+                  retainedJournal.revision,
+                  unboundPayload,
+                  unboundDigest,
+                ).changes,
+              ).toBe(1);
+            expect(journals()).toEqual(retainedJournals);
+          },
+        ],
+        inspectionFailure,
+      );
+    }
+  }
+}
 
 test(
   'correction-generation repair plans the normalization and rolls back a controlled journal write denial',
   async () => {
     await withNormalizedCorrectionStage((stage) => {
-      const { f, journals, request, retainedJournals, retainedRows, rows } = stage;
+      const { f, inspection, journals, request, retainedJournals, retainedRows, rows } = stage;
+
+      expect(inspection.changed_work).toHaveLength(1);
+      expect(inspection.changed_journals).toBe(1);
+      expect(rows()).toEqual(retainedRows);
+      expect(journals()).toEqual(retainedJournals);
+      rejectInvalidCandidates(stage);
 
       const planned = f.store.repairCorrectionGeneration({
         ...request,
@@ -196,6 +186,9 @@ test(
       } finally {
         f.database.exec('DROP TRIGGER deny_generation_journal');
       }
+
+      expect(f.database.inTransaction).toBe(false);
+      expect(f.store.repairCorrectionGeneration({ ...request, mode: 'apply' }).status).toBe('applied');
     });
   },
   failedFinalHostCaseTimeoutMs,
@@ -221,14 +214,16 @@ test(
       expect(after.work.execution.status).toBe('suspended');
       expect(after.work.lease).toBeNull();
       expect(after.ledger).toEqual(releasedLedger);
-      expect(f.store.readWorkSessionJournal(f.identity)?.state).toEqual(journal.state);
-      expect(f.store.readWorkSessionJournal(f.identity)?.version.revision).toBe(journal.version.revision + 1);
+      const appliedJournal = requiredValue(f.store.readWorkSessionJournal(f.identity), 'terminal journal');
+      expect(appliedJournal.state).toEqual(journal.state);
+      expect(appliedJournal.version.revision).toBe(journal.version.revision + 1);
       expect(f.store.repairCorrectionGeneration({ ...request, mode: 'resume' })).toEqual(applied);
       const restored = f.store.repairCorrectionGeneration({ ...request, mode: 'restore' });
       expect(restored.status).toBe('restored');
       expect(readPresentSnapshot(f.store, f.identity).work.execution).toEqual(after.work.execution);
-      expect(f.store.readWorkSessionJournal(f.identity)?.state).toEqual(journal.state);
-      expect(f.store.readWorkSessionJournal(f.identity)?.version.revision).toBe(journal.version.revision + 2);
+      const restoredJournal = requiredValue(f.store.readWorkSessionJournal(f.identity), 'terminal journal');
+      expect(restoredJournal.state).toEqual(journal.state);
+      expect(restoredJournal.version.revision).toBe(journal.version.revision + 2);
       expect(f.store.repairCorrectionGeneration({ ...request, mode: 'restore' })).toEqual(restored);
     });
   },
@@ -348,7 +343,10 @@ test('readonly canonical workspace inspection preserves populated governance and
   }
 
   expect(store.readHostStateSnapshot(identity)).toEqual(original);
+  const missing = path.join(root, 'missing.sqlite');
+  expect(existsSync(missing)).toBe(false);
   expect(() => inspectHostWorkspaceDatabase(root, 'missing.sqlite', workspace)).toThrow();
+  expect(existsSync(missing)).toBe(false);
 
   if (performance.now() >= deadline)
     throw new Error('Readonly workspace inspection fixture exceeded its case deadline');

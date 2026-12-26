@@ -3,10 +3,8 @@ import type { Database, SQLQueryBindings } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { isPlainRecord } from '../../src/contracts/public-ingress.ts';
 import type { HostStateStore } from '../../src/host-state.ts';
-import { corruptToLegacyBaseline, withIssuedRepairStage } from '../helpers/correction-repair-issued-stages.ts';
 import {
   commitHostState,
-  failedFinalHostCaseTimeoutMs,
   fixture,
   identity,
   parseJsonRecord,
@@ -35,36 +33,6 @@ registerHostStateFixtureHooks({
     preserveHostFixtureRoot = value;
   },
 });
-
-test(
-  'correction-generation repair fixture admits a genuinely issued unknown writer, renews its live lease and keeps a disjoint peer suspended without repair writes',
-  async () => {
-    await withIssuedRepairStage((stage) => {
-      expect(stage.renewalProofs).toBe(1);
-      expect(stage.db.inTransaction).toBe(false);
-      expect(stage.peerEngine.status).toBe('suspended');
-      expect(stage.peerEngine.requests.length).toBeGreaterThan(0);
-    });
-  },
-  failedFinalHostCaseTimeoutMs,
-);
-
-test(
-  'correction-generation repair baseline strips assignment authority into legacy Work and Journal rows without writes',
-  async () => {
-    await withIssuedRepairStage((stage) => {
-      const { disjoint, owner, peerOwner } = corruptToLegacyBaseline(stage);
-
-      expect(peerOwner.status).toBe('active');
-      expect(peerOwner.exclusive_resources.length).toBeGreaterThan(0);
-      expect(peerOwner.exclusive_resources.some((resource) => owner.exclusive_resources.includes(resource))).toBe(
-        false,
-      );
-      expect(owner.exclusive_resources).not.toContain(disjoint);
-    });
-  },
-  failedFinalHostCaseTimeoutMs,
-);
 
 test('stored repair decoder rejects malformed changes, foreign identity and extra fields without Host mutation', () => {
   const original = commitHostState(fixture());
