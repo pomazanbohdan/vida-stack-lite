@@ -9,11 +9,11 @@ import { sha256 } from '../tooling/bun-coverage-evidence.ts';
 import type { MutationProcessResult } from '../tooling/mutation-evidence.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
 
-function closedResult(exitCode = 1): MutationProcessResult {
+function closedResult(): MutationProcessResult {
   const stream = { bytes: 0, retained_bytes: 0, sha256: sha256(''), truncated: false };
 
   return {
-    exitCode,
+    exitCode: 1,
     signal: null,
     spawnError: null,
     timedOut: false,
@@ -79,6 +79,9 @@ test.each([0, 1])(
       input.processResult.exitCode = exitCode;
       await publishNativeMutationOutput(input);
 
+      const expectedEntries = new Set([...originals.keys()].map((relative) => relative.split(path.sep)[0]!));
+      expect((await readdir(input.directory)).sort()).toEqual([...expectedEntries, 'workers'].sort());
+
       for (const [relative, bytes] of originals) {
         expect(await readFile(path.join(input.directory, relative))).toEqual(bytes);
         expect(await readFile(path.join(input.outputRoot, relative))).toEqual(bytes);
@@ -87,52 +90,46 @@ test.each([0, 1])(
   },
 );
 
-for (const [name, result] of [
-  ['timeout', { ...closedResult(), timedOut: true }],
-  ['signal', { ...closedResult(), signal: 'SIGTERM' }],
-  ['spawn error', { ...closedResult(), spawnError: 'ENOENT' }],
-  ['missing PID custody', { ...closedResult(), processCustody: null }],
-  [
-    'live process group',
-    {
-      ...closedResult(),
-      processCustody: { ...closedResult().processCustody!, processGroupTerminationObserved: false },
-    },
-  ],
-  [
-    'unobserved termination',
-    { ...closedResult(), processCustody: { ...closedResult().processCustody!, terminationObserved: false } },
-  ],
-  ['incomplete capture', { ...closedResult(), output_capture: { complete: false } }],
-  ['unexpected exit', closedResult(143)],
-] satisfies Array<[string, MutationProcessResult]>) {
+type Publication = Parameters<typeof publishNativeMutationOutput>[0];
+
+async function expectNoPublication(input: Publication, reason: string) {
+  await expectRejection(publishNativeMutationOutput(input), reason);
+  expect(await readdir(input.directory)).toEqual(['workers']);
+}
+
+const custody = closedResult().processCustody!;
+
+for (const [name, changes] of [
+  ['timeout', { timedOut: true }],
+  ['signal', { signal: 'SIGTERM' }],
+  ['spawn error', { spawnError: 'ENOENT' }],
+  ['missing PID custody', { processCustody: null }],
+  ['live process group', { processCustody: { ...custody, processGroupTerminationObserved: false } }],
+  ['unobserved termination', { processCustody: { ...custody, terminationObserved: false } }],
+  ['incomplete capture', { output_capture: { complete: false } }],
+  ['unexpected exit', { exitCode: 143 }],
+] satisfies Array<[string, Partial<MutationProcessResult>]>) {
   test('publication denies ' + name + ' before canonical writes', async () => {
     await withFixture(async ({ input }) => {
-      await expectRejection(
-        publishNativeMutationOutput({ ...input, processResult: result }),
-        'closed expected worker custody',
-      );
-      expect(await readdir(input.directory)).toEqual(['workers']);
+      const processResult = { ...input.processResult, ...changes };
+      await expectNoPublication({ ...input, processResult }, 'closed expected worker custody');
     });
   });
 }
 
 test('failed baseline is not eligible for publication even with closed native custody', async () => {
   await withFixture(async ({ input }) => {
-    await expectRejection(publishNativeMutationOutput({ ...input, mutantId: null }), 'closed expected worker custody');
-    expect(await readdir(input.directory)).toEqual(['workers']);
+    await expectNoPublication({ ...input, mutantId: null }, 'closed expected worker custody');
   });
 });
 
 test('missing raw evidence or linked adapter output denies the whole capture before publication', async () => {
   await withFixture(async ({ input, paths }) => {
     await unlink(paths.bodyEvents);
-    await expectRejection(publishNativeMutationOutput(input), 'ENOENT');
-    expect(await readdir(input.directory)).toEqual(['workers']);
+    await expectNoPublication(input, 'ENOENT');
     await writeFile(paths.bodyEvents, '');
     linkFixtureFile(path.join(paths.adapterDirectory, 'linked.ts'), paths.receipt);
-    await expectRejection(publishNativeMutationOutput(input), 'not a regular file');
-    expect(await readdir(input.directory)).toEqual(['workers']);
+    await expectNoPublication(input, 'not a regular file');
   });
 });
 
@@ -140,12 +137,11 @@ test('hard-linked raw files and aliased adapter directories cannot become canoni
   await withFixture(async ({ input, paths }) => {
     const alias = path.join(input.outputRoot, 'receipt-alias');
     await link(paths.receipt, alias);
-    await expectRejection(publishNativeMutationOutput(input), 'linked');
+    await expectNoPublication(input, 'linked');
     await unlink(alias);
     await rm(paths.adapterDirectory, { recursive: true });
     linkFixturePath(paths.adapterDirectory, input.directory);
-    await expectRejection(publishNativeMutationOutput(input), 'linked');
-    expect(await readdir(input.directory)).toEqual(['workers']);
+    await expectNoPublication(input, 'linked');
   });
 });
 
@@ -163,13 +159,12 @@ test('deep adapter trees and aggregate excess are rejected before canonical writ
   await withFixture(async ({ input, paths }) => {
     const deep = path.join(paths.adapterDirectory, ...Array.from({ length: 10 }, () => 'nested'));
     await mkdir(deep, { recursive: true });
-    await expectRejection(publishNativeMutationOutput(input), 'outside its bound');
+    await expectNoPublication(input, 'outside its bound');
     await rm(path.join(paths.adapterDirectory, 'nested'), { recursive: true });
     const bytes = Buffer.alloc(4 * 1024 * 1024, 'x');
 
     for (let index = 0; index < 9; index++)
       await writeFile(path.join(paths.adapterDirectory, `large-${index}.ts`), bytes);
-    await expectRejection(publishNativeMutationOutput(input), 'aggregate bound');
-    expect(await readdir(input.directory)).toEqual(['workers']);
+    await expectNoPublication(input, 'aggregate bound');
   });
 });
