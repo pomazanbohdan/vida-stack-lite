@@ -96,6 +96,7 @@ const validateJsonSchema = new Ajv2020({ allErrors: true }).compile(modelJsonSch
 describe('product model contract', () => {
   test('validates a three-project model with independent wiki roots and shared documents', () => {
     const parsed = productModelSchema.parse(model);
+    expect(parsed.projects[0]?.project_root).toBe('.');
     expect(parsed.projects.map((project: ProductDefinition) => project.project_id)).toEqual([
       'codex',
       'agent',
@@ -118,8 +119,6 @@ describe('product model contract', () => {
     for (const invalid of [duplicateId, duplicatePrefix, invalidPrefix, unsafePath]) {
       expect(productModelSchema.safeParse(invalid).success).toBe(false);
     }
-
-    expect(productModelSchema.parse(model).projects[0]?.project_root).toBe('.');
   });
 
   test('uses the current lowercase runtime ID syntax and supports third-party products', () => {
@@ -201,7 +200,10 @@ describe('product model contract', () => {
       disabledReference.projects[0]!.work_items.hierarchy.allowed_children.TASK!.push('STORY');
     }
 
-    for (const invalid of [missingHierarchy, duplicateEnabled, duplicateChild, unknownEnabled, disabledReference]) {
+    expect(productModelSchema.safeParse(disabledReference).success).toBe(false);
+
+    for (const invalid of [missingHierarchy, duplicateEnabled, duplicateChild, unknownEnabled]) {
+      expect(validateJsonSchema(invalid)).toBe(false);
       expect(productModelSchema.safeParse(invalid).success).toBe(false);
     }
   });
@@ -241,6 +243,7 @@ describe('product model contract', () => {
       }
 
     expect(isChildTypeAllowed({ mode: 'any' }, enabled, 'CUSTOM', 'TASK')).toBe(false);
+    expect(isChildTypeAllowed({ mode: 'any' }, enabled, 'TASK', 'CUSTOM')).toBe(false);
     expect(isChildTypeAllowed({ mode: 'any' }, enabled, 'task', 'TASK')).toBe(false);
     expect(isChildTypeAllowed({ mode: 'any', allowed_children: {} }, enabled, 'TASK', 'BUG')).toBe(false);
     expect(isChildTypeAllowed({ mode: 'other' }, enabled, 'TASK', 'BUG')).toBe(false);
@@ -281,72 +284,23 @@ describe('product model contract', () => {
 
   test('keeps the JSON Schema envelope and declarative type checks aligned with Zod', () => {
     expect(validateJsonSchema(model)).toBe(true);
-    expect(productModelSchema.safeParse(model).success).toBe(true);
+    const first = model.projects[0]!;
+    const hierarchy = first.work_items.hierarchy;
+
+    if (hierarchy.mode !== 'custom') throw Error('Expected custom hierarchy');
+    const children = hierarchy.allowed_children;
 
     const invalids = [
-      (() => {
-        const value = structuredClone(model);
-        Reflect.deleteProperty(value.projects[0]!.work_items, 'hierarchy');
-
-        return value;
-      })(),
-      (() => {
-        const value = structuredClone(model);
-        Reflect.set(value.projects[0]!.work_items, 'hierarchy', { mode: 'custom' });
-
-        return value;
-      })(),
-      (() => {
-        const value = structuredClone(model);
-        Reflect.set(value.projects[0]!.work_items.enabled_types, 0, 'CUSTOM');
-
-        return value;
-      })(),
-      (() => {
-        const value = structuredClone(model);
-        Reflect.set(
-          value.projects[0]!.work_items.hierarchy.mode === 'custom'
-            ? value.projects[0]!.work_items.hierarchy.allowed_children
-            : {},
-          'CUSTOM',
-          ['TASK'],
-        );
-
-        return value;
-      })(),
-      (() => {
-        const value = structuredClone(model);
-        Reflect.set(
-          value.projects[0]!.work_items.hierarchy.mode === 'custom'
-            ? value.projects[0]!.work_items.hierarchy.allowed_children.TASK!
-            : [],
-          0,
-          'CUSTOM',
-        );
-
-        return value;
-      })(),
-      (() => {
-        const value = structuredClone(model);
-        Reflect.set(value, 'schema', 'ProductModel/v0');
-
-        return value;
-      })(),
-      (() => ({ ...structuredClone(model), extra: true }))(),
-      (() => {
-        const value = structuredClone(model);
-        value.projects[0]!.work_items.enabled_types.push('TASK');
-
-        return value;
-      })(),
-      (() => {
-        const value = structuredClone(model);
-        const policy = value.projects[0]!.work_items.hierarchy;
-
-        if (policy.mode === 'custom') policy.allowed_children.TASK!.push('PBI');
-
-        return value;
-      })(),
+      { ...model, schema: 'ProductModel/v0' },
+      { ...model, extra: true },
+      ...[
+        { mode: 'custom' },
+        { mode: 'custom', allowed_children: { ...children, CUSTOM: ['TASK'] } },
+        { mode: 'custom', allowed_children: { ...children, TASK: ['CUSTOM'] } },
+      ].map((policy) => ({
+        ...model,
+        projects: [{ ...first, work_items: { ...first.work_items, hierarchy: policy } }, ...model.projects.slice(1)],
+      })),
     ];
 
     for (const invalid of invalids) {

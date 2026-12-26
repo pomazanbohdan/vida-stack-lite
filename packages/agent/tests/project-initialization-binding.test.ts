@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { bindProjectInitialization } from '../src/config/project-initialization-binding.js';
+import { rejectionReason } from './helpers/expect-rejection.ts';
 import { HostStateStore } from '../src/host-state.js';
 
 test('project initialization binding rejects an untrusted Host before reading or creating repository state', async () => {
@@ -14,13 +15,12 @@ test('project initialization binding rejects an untrusted Host before reading or
     if (!(untrustedHolder instanceof HostStateStore))
       throw new Error('untrusted fixture must carry the Host prototype');
 
-    const failure = await bindProjectInitialization(repositoryRoot, untrustedHolder).then(
-      () => undefined,
-      (error: unknown) => error,
-    );
+    for (const root of [repositoryRoot, path.join(repositoryRoot, 'absent')]) {
+      const failure = await rejectionReason(bindProjectInitialization(root, untrustedHolder));
+      expect(failure).toBeInstanceOf(Error);
+      expect(failure).toHaveProperty('message', 'Project initialization requires a trusted Host.');
+    }
 
-    expect(failure).toBeInstanceOf(Error);
-    expect(failure).toHaveProperty('message', 'Project initialization requires a trusted Host.');
     expect(readdirSync(repositoryRoot)).toEqual([]);
   } finally {
     rmSync(repositoryRoot, { recursive: true, force: true });

@@ -100,8 +100,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/portable-instructions.test.ts`
 - [ ] `tests/private-method-coverage.test.ts`
 - [ ] `tests/product-runtime-config.test.ts`
-- [ ] `tests/project-initialization-binding.test.ts`
-- [ ] `tests/project-initialization-record.test.ts`
 - [ ] `tests/project-mapping-contract.test.ts`
 - [ ] `tests/project-paths-contract.test.ts`
 - [ ] `tests/recover-issued-source-report-cli.test.ts`
@@ -149,9 +147,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/host-persisted-row-payload-differential.test.ts`
 - [ ] `tests/host-persisted-row-snapshot-differential.test.ts`
 - [ ] `tests/host-state-cas-contract.test.ts`
-- [ ] `tests/init-product-model-input.test.ts`
-- [ ] `tests/init-product-model-prompt.test.ts`
-- [ ] `tests/init-product-model-terminal.test.ts`
 - [ ] `tests/initial-source-phase-timing.test.ts`
 - [ ] `tests/linux-release-install.test.ts`
 - [ ] `tests/local-work-item-fixture-custody.test.ts`
@@ -170,7 +165,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/payload-source-provenance.test.ts`
 - [ ] `tests/predicate-primitives-differential.test.ts`
 - [ ] `tests/product-config-context-v2.test.ts`
-- [ ] `tests/product-model.test.ts`
 - [ ] `tests/public-cli-fixture-timing.test.ts`
 - [ ] `tests/published-baseline-reference.test.ts`
 - [ ] `tests/published-coverage-inputs.test.ts`

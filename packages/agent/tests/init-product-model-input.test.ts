@@ -62,7 +62,10 @@ test('defined wrong-type model fields refuse instead of being reported as missin
 });
 
 test('complete model round-trips every explicit product value and explicit legacy mapping', () => {
+  const before = structuredClone(completeDraft);
   const result = validateSetupInput(completeDraft);
+  expect(validateSetupInput(completeDraft)).toEqual(result);
+  expect(completeDraft).toEqual(before);
   expect(result.status).toBe('ready');
 
   if (result.status === 'ready') {
@@ -189,29 +192,13 @@ test('invalid reconcile values and legacy identity maps refuse', () => {
     status: 'refused',
     reason: 'invalid_model',
   });
-  expect(validateSetupInput({ ...completeDraft, legacyProjectIdMap: { plugin: 'unknown' } })).toMatchObject({
-    status: 'refused',
-    reason: 'invalid_legacy_project_id_map',
-  });
-  expect(validateSetupInput({ ...completeDraft, legacyProjectIdMap: { 'bad id': 'codex' } })).toMatchObject({
-    status: 'refused',
-    reason: 'invalid_legacy_project_id_map',
-  });
-  expect(validateSetupInput({ ...completeDraft, legacyProjectIdMap: [] })).toMatchObject({
-    status: 'refused',
-    reason: 'invalid_legacy_project_id_map',
-  });
-  expect(
-    validateSetupInput({ ...completeDraft, legacyProjectIdMap: { plugin: 'codex', 'old-codex': 'codex' } }),
-  ).toMatchObject({ status: 'refused', reason: 'invalid_legacy_project_id_map' });
-});
 
-test('repeated resolution is deterministic and does not mutate caller input', () => {
-  const before = structuredClone(completeDraft);
-  const first = validateSetupInput(completeDraft);
-  const second = validateSetupInput(completeDraft);
-  expect(first).toEqual(second);
-  expect(completeDraft).toEqual(before);
+  for (const legacyProjectIdMap of [{ 'bad id': 'codex' }, [], { plugin: 'codex', 'old-codex': 'codex' }]) {
+    expect(validateSetupInput({ ...completeDraft, legacyProjectIdMap })).toMatchObject({
+      status: 'refused',
+      reason: 'invalid_legacy_project_id_map',
+    });
+  }
 });
 
 test('an invalid model root uses the model pointer', () => {

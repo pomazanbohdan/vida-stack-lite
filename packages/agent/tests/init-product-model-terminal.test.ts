@@ -9,7 +9,7 @@ import { createTerminalSetupPort } from '../bin/init-terminal.ts';
 import { resolveCliSetup } from '../bin/init-cli-input.ts';
 import { resolveSetupInput } from '../bin/init-prompt.ts';
 
-function model() {
+function loadModel() {
   const value: unknown = parse(
     readFileSync(new URL('../docs/decisions/configuration/project-config.proposed.yaml', import.meta.url), 'utf8'),
   );
@@ -18,6 +18,9 @@ function model() {
 
   return productModelSchema.parse({ schema: 'ProductModel/v1', version: 1, ...value });
 }
+
+const approved = loadModel();
+const model = () => structuredClone(approved);
 
 test('terminal builds three full products without guessed paths or business defaults', async () => {
   const expected = model();
@@ -78,23 +81,12 @@ test('terminal completes one missing nested path while preserving explicit value
     product.documents.research = 'shared/research';
     product.work_items.hierarchy = { mode: 'any' };
   });
-  const draft: Record<string, unknown> = structuredClone(expected);
-  const projects = draft.projects;
+  const draft = structuredClone(expected);
+  const entry = Object.values(draft.projects[0]!.documents.requirements.areas)[0];
 
-  if (!Array.isArray(projects) || !isPlainRecord(projects[0])) throw Error('Fixture shape');
-  const documents = projects[0].documents;
-
-  if (
-    !isPlainRecord(documents) ||
-    !isPlainRecord(documents.requirements) ||
-    !isPlainRecord(documents.requirements.areas)
-  )
-    throw Error('Fixture area');
-  const entry = Object.values(documents.requirements.areas)[0];
-
-  if (!isPlainRecord(entry)) throw Error('Fixture requirement');
+  if (!entry) throw Error('Fixture must contain a requirements area');
   const business = entry.business;
-  delete entry.business;
+  Reflect.deleteProperty(entry, 'business');
   const labels: string[] = [];
 
   const port = createTerminalSetupPort(async (label) => {
@@ -119,7 +111,11 @@ test('terminal completes one missing nested path while preserving explicit value
 test.each(['EOF', 'throw', 'invalid JSON', 'invalid catalog'])(
   'terminal %s refuses or cancels without effects',
   async (kind) => {
-    const port = createTerminalSetupPort(async () => {
+    const questions: string[] = [];
+
+    const port = createTerminalSetupPort(async (label) => {
+      questions.push(label);
+
       if (kind === 'throw') throw Error('Question transport closed');
 
       if (kind === 'EOF') return undefined;
@@ -131,32 +127,57 @@ test.each(['EOF', 'throw', 'invalid JSON', 'invalid catalog'])(
       let draft;
 
       if (kind === 'invalid catalog') {
-        const current = model();
+        const first = model().projects[0]!;
         draft = {
-          ...current,
-          projects: current.projects.map((p) => ({
-            ...p,
-            work_items: { storage_root: p.work_items.storage_root, hierarchy: p.work_items.hierarchy },
-          })),
+          ...approved,
+          projects: [
+            {
+              ...first,
+              work_items: { storage_root: first.work_items.storage_root, hierarchy: first.work_items.hierarchy },
+            },
+          ],
         };
       } else if (kind === 'invalid JSON') {
         draft = { ...model(), projects: [] };
       }
 
-      const setupInput = {};
-
-      if (draft !== undefined) Object.assign(setupInput, { model: draft });
-
-      Object.assign(setupInput, { projectRoot: path.resolve('.'), reconcile: false });
-
+      const setupInput = { projectRoot: path.resolve('.'), reconcile: false, model: draft };
       const result = await resolveCliSetup(setupInput, port);
 
-      expect(result.status).toBe(kind === 'EOF' ? 'cancelled' : 'refused');
+      expect(questions).toHaveLength(1);
+
+      if (kind === 'invalid catalog') {
+        expect(questions[0]).toMatch(/^Enabled types/);
+        expect(result).toMatchObject({ status: 'refused', reason: 'invalid_model' });
+      } else {
+        expect(questions[0]).toBe(kind === 'invalid JSON' ? 'Selected product IDs (JSON array): ' : 'Repository ID: ');
+
+        if (kind === 'EOF') expect(result).toEqual({ status: 'cancelled' });
+        else
+          expect(result).toMatchObject({ status: 'refused', reason: 'prompt_failed', issues: [{ pointer: '/model' }] });
+      }
     } finally {
       port.close();
     }
   },
 );
+
+async function nativeAnswer(draft: Parameters<typeof resolveCliSetup>[0], keys: string) {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const port = createTerminalSetupPort({ input, output });
+
+  try {
+    const result = resolveCliSetup(draft, port);
+    input.write(keys);
+
+    return await result;
+  } finally {
+    port.close();
+    input.destroy();
+    output.destroy();
+  }
+}
 
 test.each([
   ['EOF while waiting', '\x04'],
@@ -164,38 +185,17 @@ test.each([
   ['EOF after an answer', 'vida-case\r\x04'],
   ['Ctrl+C after an answer', 'vida-case\r\x03'],
 ])('native terminal cancels on %s', async (_action, keys) => {
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const port = createTerminalSetupPort({ input, output });
-
-  try {
-    const result = resolveCliSetup({ projectRoot: path.resolve('.'), reconcile: false }, port);
-    input.write(keys);
-    expect(await result).toEqual({ status: 'cancelled' });
-  } finally {
-    port.close();
-    input.destroy();
-    output.destroy();
-  }
+  expect(await nativeAnswer({ projectRoot: path.resolve('.'), reconcile: false }, keys)).toEqual({
+    status: 'cancelled',
+  });
 });
 
 test('native terminal completes a valid final answer', async () => {
   const expected = model();
   const draft = { ...expected, repository: { repository_id: expected.repository.repository_id } };
   const projectRoot = path.resolve('.');
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const port = createTerminalSetupPort({ input, output });
-
-  try {
-    const result = resolveCliSetup({ projectRoot, model: draft, reconcile: false }, port);
-    input.write(expected.repository.prefix + '\r');
-    expect(await result).toEqual({ status: 'ready', input: { projectRoot, model: expected, reconcile: false } });
-  } finally {
-    port.close();
-    input.destroy();
-    output.destroy();
-  }
+  const result = await nativeAnswer({ projectRoot, model: draft, reconcile: false }, expected.repository.prefix + '\r');
+  expect(result).toEqual({ status: 'ready', input: { projectRoot, model: expected, reconcile: false } });
 });
 
 test('complete model bypasses terminal questions and explicit invalid values refuse first', async () => {
@@ -222,7 +222,10 @@ test('complete model bypasses terminal questions and explicit invalid values ref
   }
 });
 
-function withFirstHierarchy(current: ReturnType<typeof model>, hierarchy: unknown) {
+function withFirstHierarchy(
+  current: ReturnType<typeof model>,
+  hierarchy: { mode?: string; allowed_children?: object },
+) {
   const [first, ...remaining] = current.projects;
 
   if (!first) throw Error('Fixture must contain a first product');

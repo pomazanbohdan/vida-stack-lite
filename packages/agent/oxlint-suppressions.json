@@ -1655,14 +1655,6 @@
       "count": 1
     }
   },
-  "tests/init-product-model-terminal.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
-    }
-  },
   "tests/initial-source-phase-timing.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 1
@@ -1817,11 +1809,6 @@
       "count": 4
     },
     "anti-slop/no-unknown-returns": {
-      "count": 1
-    }
-  },
-  "tests/project-initialization-binding.test.ts": {
-    "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },

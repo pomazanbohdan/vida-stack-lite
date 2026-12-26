@@ -27,6 +27,11 @@ const model = {
   ],
 } as const;
 
+const invalidModel = {
+  ...model,
+  projects: [{ ...model.projects[0], work_items: { ...model.projects[0].work_items, enabled_types: ['NOPE'] } }],
+};
+
 class ScriptedPromptPort implements SetupPromptPort {
   readonly requests: SetupPromptRequest[] = [];
 
@@ -205,12 +210,7 @@ test('cancellation, changed explicit values, invalid prompted data and prompt ex
     reason: 'explicit_value_changed',
   });
 
-  const invalid = {
-    ...model,
-    projects: [{ ...model.projects[0], work_items: { ...model.projects[0].work_items, enabled_types: ['NOPE'] } }],
-  };
-
-  const invalidPort = new ScriptedPromptPort(true, [{ kind: 'value', value: invalid }]);
+  const invalidPort = new ScriptedPromptPort(true, [{ kind: 'value', value: invalidModel }]);
   expect(
     await resolveSetupInput({ projectRoot: path.resolve('fixture-work-repo'), reconcile: true }, invalidPort),
   ).toMatchObject({
@@ -231,11 +231,6 @@ test('invalid input and malformed prompt responses stop before further prompt ca
   expect(noCall.requests).toEqual([]);
 
   const invalidModelPort = new ScriptedPromptPort(true, []);
-
-  const invalidModel = {
-    ...model,
-    projects: [{ ...model.projects[0], work_items: { ...model.projects[0].work_items, enabled_types: ['NOPE'] } }],
-  };
 
   expect(
     await resolveSetupInput(
@@ -259,24 +254,19 @@ test('invalid input and malformed prompt responses stop before further prompt ca
   ).toMatchObject({ status: 'refused', reason: 'invalid_legacy_project_id_map' });
   expect(invalidMapPort.requests).toEqual([]);
 
-  const malformed = new ScriptedPromptPort(true, [{ kind: 'unexpected' }]);
-  expect(await resolveSetupInput({}, malformed)).toMatchObject({
-    status: 'refused',
-    reason: 'invalid_prompt_response',
-  });
-  expect(malformed.requests).toHaveLength(1);
-
-  const primitive = new ScriptedPromptPort(true, [null]);
-  expect(await resolveSetupInput({}, primitive)).toMatchObject({
-    status: 'refused',
-    reason: 'invalid_prompt_response',
-  });
-
-  const valueless = new ScriptedPromptPort(true, [{ kind: 'value' }]);
-  expect(await resolveSetupInput({}, valueless)).toMatchObject({
-    status: 'refused',
-    reason: 'invalid_prompt_response',
-  });
+  for (const [reply, message] of [
+    [{ kind: 'unexpected' }, 'prompt returned an invalid response'],
+    [null, 'prompt returned an invalid response'],
+    [{ kind: 'value' }, 'prompt value response must include a value'],
+  ] as const) {
+    const port = new ScriptedPromptPort(true, [reply]);
+    expect(await resolveSetupInput({}, port)).toEqual({
+      status: 'refused',
+      reason: 'invalid_prompt_response',
+      issues: [{ pointer: '/projectRoot', message }],
+    });
+    expect(port.requests.map((request) => request.pointer)).toEqual(['/projectRoot']);
+  }
 });
 
 test('repeated scripted resolution produces the same result and prompt sequence', async () => {
@@ -290,5 +280,8 @@ test('repeated scripted resolution produces the same result and prompt sequence'
     return { result: await resolveSetupInput({}, port), requests: port.requests };
   };
 
-  expect(await resolve()).toEqual(await resolve());
+  const first = await resolve();
+  expect(first.result).toMatchObject({ status: 'ready', input: { reconcile: true, model } });
+  expect(first.requests.map((request) => request.pointer)).toEqual(['/projectRoot', '/model', '/reconcile']);
+  expect(await resolve()).toEqual(first);
 });
