@@ -25,6 +25,8 @@ for an existing installation, without a Source override. Reuse
 current checks and independent review, the installer's structured version/hash
 postchecks, and observe effective PATH once. Resolve the required installed
 instructions with the public `instructions --path NAME` command.
+Windows allows 15 minutes for the latest release executable, five minutes per
+metadata file and 60 seconds per network read.
 Formation and installation do not establish user Runtime acceptance. Historical
 pending operations retain their own journals and recovery requirements; this
 guide does not declare a particular old operation active.
@@ -585,9 +587,12 @@ For an existing terminal local SDK pack, qualified intake requires the observed 
 SDK archive to match its retained bytes and terminal custody. Different local and
 CI SDK archives are not joined by source identity alone and remain UNKNOWN.
 
-The build job restores the Bun package cache before installing dependencies.
-Its key binds the runner OS/architecture, Bun version, package manifest and
-lockfile. The release4 namespace isolates earlier cache entries while allowing
+The build and assurance jobs restore the Bun package cache before installing dependencies.
+The key binds runner OS and architecture, the Bun pin, the package lockfile and
+`bunfig.toml`. Changing only the release version keeps the key stable.
+The Windows publisher restores only the exact producer key before its frozen
+workspace install. It never saves workspace packages into the producer cache.
+The release4 namespace isolates earlier cache entries while allowing
 compatible later runs to reuse downloaded packages. The workflow checks any
 restored key against the selected platform and Bun pin before installation.
 Installation still uses `--frozen-lockfile --ignore-scripts --backend=copyfile`. Each run gets

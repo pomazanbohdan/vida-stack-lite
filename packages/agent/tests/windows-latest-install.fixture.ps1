@@ -99,7 +99,16 @@ try {
     Queue-Response 'https://release-assets.githubusercontent.com/sums' 200 $sums
     Queue-Response ($release + '/vida-agent-bun-windows-x64.manifest.json') 200 $manifest
     Queue-Response ($release + '/vida-agent-bun-windows-x64.exe') 200 $native
-    $result = Get-LatestNativeRelease $root
+    $copy = ${function:Copy-Limited}
+    $deadlines = [Collections.Generic.List[long]]::new()
+    try {
+        function Copy-Limited {
+            if ($args.Count -eq 5 -and $args[3]) { $deadlines.Add($args[4]) }
+            & $copy @args
+        }
+        $result = Get-LatestNativeRelease $root
+    } finally { ${function:Copy-Limited} = $copy }
+    if (($deadlines -join ',') -ne '300000,300000,300000,900000') { throw 'Release download deadlines differ.' }
     if ($result.Version -cne '1.2.3' -or $result.InputPath -cne (Join-Path $root 'download')) { throw 'Selected release differs.' }
     if ($result.InputHash -cne (Hash $native)) { throw 'Selected release did not keep the verified executable digest.' }
     if ($result.Manifest.version -cne '1.2.3' -or $result.ManifestHash -cne (Hash $manifest)) { throw 'Selected manifest capture differs.' }

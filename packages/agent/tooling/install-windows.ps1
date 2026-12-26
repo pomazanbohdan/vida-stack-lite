@@ -134,10 +134,10 @@ function Read-InstallReceipt([string] $Path, [string] $ExpectedCommand) {
 function New-HttpsRequest([Uri] $Uri) {
     return [Net.HttpWebRequest]::Create($Uri)
 }
-function Save-HttpsFile([Uri] $Uri, [string] $Destination, [long] $MaximumBytes, [int] $MaximumRedirects, [string] $LatestOrigin = '') {
+function Save-HttpsFile([Uri] $Uri, [string] $Destination, [long] $MaximumBytes, [int] $MaximumRedirects, [string] $LatestOrigin = '', [switch] $NativeExecutable) {
     if ($LatestOrigin -and $LatestOrigin -cnotin @('api.github.com', 'github.com')) { throw 'Invalid latest origin.' }
     $clock = if ($LatestOrigin) { [Diagnostics.Stopwatch]::StartNew() } else { $null }
-    $maximumMilliseconds = 300000
+    $maximumMilliseconds = if ($NativeExecutable) { 900000 } else { 300000 }
     for ($redirects = 0; ; $redirects++) {
         if ($clock -and $clock.ElapsedMilliseconds -ge $maximumMilliseconds) { throw 'Download time limit exceeded.' }
         if ($Uri.Scheme -cne 'https' -or $Uri.UserInfo) { throw 'Use HTTPS without credentials.' }
@@ -212,7 +212,7 @@ function Get-LatestNativeRelease([string] $Stage) {
     if (-not (Test-NativeManifest $manifestValue $nativeHash) -or $manifestValue.version -cne $version) {
         throw 'Manifest differs from the selected release.'
     }
-    Save-HttpsFile ([Uri]($base + '/vida-agent-bun-windows-x64.exe')) $inputPath 268435456 5 'github.com'
+    Save-HttpsFile ([Uri]($base + '/vida-agent-bun-windows-x64.exe')) $inputPath 268435456 5 'github.com' -NativeExecutable
     if ((Get-FileDigest $inputPath) -ine $nativeHash) { throw 'Release bytes differ from their checksums.' }
     if ($manifestValue.asset.bytes -ne (Get-Item -LiteralPath $inputPath).Length) {
         throw 'Manifest differs from the selected release.'

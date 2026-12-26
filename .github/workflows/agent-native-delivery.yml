@@ -101,11 +101,11 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/vida-bun-install-cache
-          key: vida-bun-install-v1-${{ runner.os }}-${{ runner.arch }}-release4-bun-${{ steps.bun.outputs.bun-version }}-${{ hashFiles('packages/agent/.bun-version', 'packages/agent/bun.lock', 'packages/agent/package.json') }}
+          key: &dependency-key vida-bun-install-v1-${{ runner.os }}-${{ runner.arch }}-release4-bun-${{ steps.bun.outputs.bun-version }}-${{ hashFiles('packages/agent/.bun-version', 'packages/agent/bun.lock', 'packages/agent/bunfig.toml') }}
           restore-keys: |
             vida-bun-install-v1-${{ runner.os }}-${{ runner.arch }}-release4-bun-${{ steps.bun.outputs.bun-version }}-
-      - &shared-isolated-source
-        name: isolated-source
+      - &shared-validate-cache
+        name: validate-dependency-cache
         env:
           CACHE_PRIMARY_KEY: ${{ steps.bun-dependency-cache.outputs.cache-primary-key }}
           CACHE_MATCHED_KEY: ${{ steps.bun-dependency-cache.outputs.cache-matched-key }}
@@ -120,8 +120,13 @@ jobs:
           if ($env:CACHE_PRIMARY_KEY -cnotmatch $cacheKeyPattern -or
               ($env:CACHE_MATCHED_KEY -and $env:CACHE_MATCHED_KEY -cnotmatch $cacheKeyPattern) -or
               $cacheHit -cnotin @('', 'false', 'true') -or
+              ($env:GITHUB_JOB -ceq 'publish' -and $env:CACHE_MATCHED_KEY -and $env:CACHE_MATCHED_KEY -cne $env:CACHE_PRIMARY_KEY) -or
               ($cacheHit -ceq 'true' -and $env:CACHE_MATCHED_KEY -cne $env:CACHE_PRIMARY_KEY) -or
               ($cacheHit -cne 'true' -and $env:CACHE_MATCHED_KEY -and $env:CACHE_MATCHED_KEY -ceq $env:CACHE_PRIMARY_KEY)) { throw 'Restored dependency cache key is invalid' }
+      - &shared-isolated-source
+        name: isolated-source
+        run: |
+          $ErrorActionPreference = 'Stop'
           if ($env:GITHUB_RUN_ID -notmatch '^\d+$' -or $env:GITHUB_RUN_ATTEMPT -notmatch '^[1-9]\d*$') { throw 'Actual run identity unavailable' }
           $mirror = Join-Path $env:RUNNER_TEMP ('vida-ci-source-' + $env:GITHUB_RUN_ID + '-' + $env:GITHUB_RUN_ATTEMPT)
           if (Test-Path -LiteralPath $mirror) { throw 'Retained Source preparation; inspect UNKNOWN before replay' }
@@ -283,6 +288,7 @@ jobs:
       - *shared-checkout
       - *shared-bun
       - *shared-bun-dependency-cache
+      - *shared-validate-cache
       - *shared-isolated-source
       - *shared-save-bun-dependency-cache
       - *shared-require-bun-dependency-cache-evidence
@@ -319,6 +325,7 @@ jobs:
       - *shared-checkout
       - *shared-bun
       - *shared-bun-dependency-cache
+      - *shared-validate-cache
       - *shared-isolated-source
       - *shared-save-bun-dependency-cache
       - *shared-require-bun-dependency-cache-evidence
@@ -358,6 +365,7 @@ jobs:
       - *shared-checkout
       - *shared-bun
       - *shared-bun-dependency-cache
+      - *shared-validate-cache
       - *shared-isolated-source
       - *shared-save-bun-dependency-cache
       - *shared-require-bun-dependency-cache-evidence
@@ -416,6 +424,13 @@ jobs:
       - *shared-selected-source
       - *shared-checkout
       - *shared-bun
+      - name: bun-dependency-cache
+        id: bun-dependency-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/vida-bun-install-cache
+          key: *dependency-key
+      - *shared-validate-cache
       - name: publisher-dependencies
         run: bun install --frozen-lockfile --ignore-scripts
         working-directory: packages/agent

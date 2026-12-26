@@ -1,3 +1,4 @@
+import { assertCacheReceipts } from './helpers/cache-receipts.ts';
 import assert from 'node:assert/strict';
 import {
   existsSync,
@@ -33,7 +34,6 @@ import {
   recordCIDeliveryRequest,
   validateCIProducerFormationMembers,
   validateCIDeliveryFormationMembers,
-  validateDependencyCache,
 } from '../../../tooling/agent/release-ci-evidence.ts';
 import { readPin } from '../bin/bun.ts';
 import { resumeReleasePreparation } from '../bin/release-preparation.ts';
@@ -50,6 +50,7 @@ const selectedBunPin = readPin();
 const historicalBunPin = '1.4.2';
 
 interface WorkflowStep {
+  uses?: string;
   id?: string;
   name?: string;
   run?: string;
@@ -106,11 +107,14 @@ function yamlOptionalStringRecord(record: Record<string, unknown>, key: string):
 function parseWorkflowStep(value: unknown): WorkflowStep {
   const record = yamlRecord(value);
   const step: WorkflowStep = {};
+  const uses = yamlOptionalString(record, 'uses');
   const id = yamlOptionalString(record, 'id');
   const name = yamlOptionalString(record, 'name');
   const run = yamlOptionalString(record, 'run');
   const env = yamlOptionalStringRecord(record, 'env');
   const withRecord = yamlOptionalStringRecord(record, 'with');
+
+  if (uses !== undefined) step.uses = uses;
 
   if (id !== undefined) step.id = id;
 
@@ -195,30 +199,59 @@ test('native delivery isolates tracked Source and binds reuse to the exact packa
     assert.ok(approval >= 0 && approval < selection.indexOf('Out-File'));
   }
 
-  for (const job of ['native-windows-x64', 'native-linux-x64']) {
+  const publisher = workflow.jobs.publish!.steps;
+  const restored = publisher.find((step) => step.id === 'bun-dependency-cache')!;
+  const deps = publisher.find((step) => step.name === 'publisher-dependencies')!;
+  const checked = publisher.find((step) => step.name === 'validate-dependency-cache')!;
+  assert.ok(
+    publisher.indexOf(restored) >= 0 &&
+      publisher.indexOf(restored) < publisher.indexOf(checked) &&
+      publisher.indexOf(checked) < publisher.indexOf(deps),
+  );
+  assert.match(deps.run!, /bun install --frozen-lockfile --ignore-scripts/);
+  assert.ok(!publisher.some((step) => step.id === 'save-bun-dependency-cache'));
+  assert.equal(restored.with!['restore-keys'], undefined);
+  assert.equal(restored.uses, 'actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
+  assert.ok(
+    checked.run!.includes(
+      "$env:GITHUB_JOB -ceq 'publish' -and $env:CACHE_MATCHED_KEY -and $env:CACHE_MATCHED_KEY -cne $env:CACHE_PRIMARY_KEY",
+    ),
+  );
+
+  for (const job of ['native-windows-x64', 'native-linux-x64', 'release-assurance', 'diagnose-public-cli-runtime']) {
     const steps = workflow.jobs[job]!.steps;
     const cache = steps.find((step) => step.id === 'bun-dependency-cache')!;
     const install = steps.find((step) => step.name === 'isolated-source')!;
     const save = steps.find((step) => step.id === 'save-bun-dependency-cache')!;
     const evidence = steps.find((step) => step.name === 'require-bun-dependency-cache-evidence')!;
+    const check = steps.find((step) => step.name === 'validate-dependency-cache')!;
+    assert.deepEqual(check, checked);
+    assert.equal(cache.uses, restored.uses);
+    assert.ok(
+      steps.indexOf(cache) < steps.indexOf(check) &&
+        steps.indexOf(check) < steps.indexOf(install) &&
+        steps.indexOf(install) < steps.indexOf(save),
+    );
+    assert.equal(restored.with!.key, cache.with!.key);
+    assert.equal(restored.with!.path, cache.with!.path);
     const keyTemplate = cache.with!.key!;
     const restoreTemplate = cache.with!['restore-keys']!.trim();
 
     const hashExpression =
-      "${{ hashFiles('packages/agent/.bun-version', 'packages/agent/bun.lock', 'packages/agent/package.json') }}";
+      "${{ hashFiles('packages/agent/.bun-version', 'packages/agent/bun.lock', 'packages/agent/bunfig.toml') }}";
 
     assert.equal(keyTemplate, `${restoreTemplate}${hashExpression}`);
     assert.equal(cache.with!.path, '${{ runner.temp }}/vida-bun-install-cache');
     assert.equal(save.with!.path, cache.with!.path);
     assert.equal(save.with!.key, '${{ steps.bun-dependency-cache.outputs.cache-primary-key }}');
-    assert.ok(install.env, 'install must receive cache restore outputs');
-    assert.equal(install.env!.CACHE_PRIMARY_KEY, '${{ steps.bun-dependency-cache.outputs.cache-primary-key }}');
-    assert.equal(install.env!.CACHE_MATCHED_KEY, '${{ steps.bun-dependency-cache.outputs.cache-matched-key }}');
-    assert.equal(install.env!.CACHE_HIT, '${{ steps.bun-dependency-cache.outputs.cache-hit }}');
-    const guard = install.run!.indexOf("throw 'Restored dependency cache key is invalid'");
+    assert.ok(check.env, 'guard must receive cache restore outputs');
+    assert.equal(check.env!.CACHE_PRIMARY_KEY, '${{ steps.bun-dependency-cache.outputs.cache-primary-key }}');
+    assert.equal(check.env!.CACHE_MATCHED_KEY, '${{ steps.bun-dependency-cache.outputs.cache-matched-key }}');
+    assert.equal(check.env!.CACHE_HIT, '${{ steps.bun-dependency-cache.outputs.cache-hit }}');
+    const guard = check.run!.indexOf("throw 'Restored dependency cache key is invalid'");
     const lockInstall = install.run!.indexOf('bun install --frozen-lockfile');
     const trackedSource = install.run!.indexOf('git -C $env:GITHUB_WORKSPACE ls-files -z');
-    assert.ok(guard >= 0 && guard < lockInstall && lockInstall < trackedSource);
+    assert.ok(guard >= 0 && lockInstall >= 0 && lockInstall < trackedSource);
     const copy = install.run!.slice(trackedSource);
     assert.match(copy, /foreach \(\$file in \$tracked\.Split\(\[char\[\]\]@\(\[char\]0\)/u);
     const copyFile = copy.indexOf('[IO.File]::Copy($source, $target, $false)');
@@ -233,79 +266,18 @@ test('native delivery isolates tracked Source and binds reuse to the exact packa
     }
 
     assert.doesNotMatch(install.run!, /(?:release-assurance|forward-review-proof)\.mjs/u);
-    assert.match(install.run!, /\$env:CACHE_PRIMARY_KEY -cnotmatch \$cacheKeyPattern/);
-    assert.match(install.run!, /\$env:CACHE_MATCHED_KEY -cnotmatch \$cacheKeyPattern/);
+    assert.match(check.run!, /\$env:CACHE_PRIMARY_KEY -cnotmatch \$cacheKeyPattern/);
+    assert.match(check.run!, /\$env:CACHE_MATCHED_KEY -cnotmatch \$cacheKeyPattern/);
     assert.ok(
-      install.run!.includes(
+      check.run!.includes(
         "$cacheNamespace = 'vida-bun-install-v1-' + $env:RUNNER_OS + '-' + $env:RUNNER_ARCH + '-release4-bun-' + $pin + '-'",
       ),
     );
-    assert.ok(install.run!.includes("$cacheKeyPattern = '^' + [regex]::Escape($cacheNamespace) + '[a-f0-9]{64}$'"));
-    assert.ok(install.run!.includes("$cacheHit -ceq 'true' -and $env:CACHE_MATCHED_KEY -cne $env:CACHE_PRIMARY_KEY"));
+    assert.ok(check.run!.includes("$cacheKeyPattern = '^' + [regex]::Escape($cacheNamespace) + '[a-f0-9]{64}$'"));
+    assert.ok(check.run!.includes("$cacheHit -ceq 'true' -and $env:CACHE_MATCHED_KEY -cne $env:CACHE_PRIMARY_KEY"));
     assert.match(evidence.run!, /\$keyPattern = '\^vida-bun-install-v1-\[A-Za-z0-9_-\]\+-release4-bun-'/);
 
-    for (const [os, arch] of [
-      ['Windows', 'X64'],
-      ['Linux', 'X64'],
-    ]) {
-      const expand = (value: string, digest: string) =>
-        value
-          .replace('${{ runner.os }}', os!)
-          .replace('${{ runner.arch }}', arch!)
-          .replace('${{ steps.bun.outputs.bun-version }}', selectedBunPin)
-          .replace(hashExpression, digest);
-
-      const key = expand(keyTemplate, 'a'.repeat(64));
-      const prefix = expand(restoreTemplate, '');
-      const later = expand(keyTemplate, 'b'.repeat(64));
-      const old = `vida-bun-install-v1-${os}-${arch}-bun-${selectedBunPin}-${'a'.repeat(64)}`;
-      const oldPrefix = old.slice(0, -64);
-      const fenced = `vida-bun-install-v1-${os}-${arch}-release3-bun-${selectedBunPin}-${'a'.repeat(64)}`;
-      const earlier = `vida-bun-install-v1-${os}-${arch}-release2-bun-${selectedBunPin}-${'a'.repeat(64)}`;
-      assert.equal(prefix, `vida-bun-install-v1-${os}-${arch}-release4-bun-${selectedBunPin}-`);
-      assert.ok(key.startsWith(prefix) && later.startsWith(prefix));
-      assert.ok(!old.startsWith(key) && !old.startsWith(prefix));
-      assert.ok(!key.startsWith(old) && !key.startsWith(oldPrefix));
-      assert.ok(!fenced.startsWith(prefix) && !earlier.startsWith(prefix));
-
-      const receipt = {
-        id: 1,
-        key,
-        ref: 'refs/heads/main',
-        version: 'v1',
-        size_in_bytes: 1,
-        restore: 'hit',
-        matched_key: key,
-        save: 'confirmed',
-        save_action: 'skipped',
-      };
-
-      assert.deepEqual(validateDependencyCache(receipt), receipt);
-      const oldReceipt = { ...receipt, key: old, matched_key: old };
-      assert.deepEqual(validateDependencyCache(oldReceipt), oldReceipt);
-      const fencedReceipt = { ...receipt, key: fenced, matched_key: fenced };
-      assert.deepEqual(validateDependencyCache(fencedReceipt), fencedReceipt);
-      const earlierReceipt = { ...receipt, key: earlier, matched_key: earlier };
-      assert.deepEqual(validateDependencyCache(earlierReceipt), earlierReceipt);
-      const fallbackReceipt = { ...receipt, restore: 'miss', matched_key: later, save_action: 'success' };
-      assert.deepEqual(validateDependencyCache(fallbackReceipt), fallbackReceipt);
-      const keyPattern = new RegExp('^' + prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[a-f0-9]{64}$');
-      assert.ok(keyPattern.test(key) && keyPattern.test(later));
-
-      for (const invalid of [
-        old,
-        fenced,
-        earlier,
-        prefix + 'a'.repeat(63),
-        prefix + 'a'.repeat(65),
-        prefix + 'z'.repeat(64),
-      ]) {
-        assert.ok(!keyPattern.test(invalid));
-        assert.throws(() =>
-          validateDependencyCache({ ...receipt, restore: 'miss', matched_key: invalid, save_action: 'success' }),
-        );
-      }
-    }
+    assertCacheReceipts(keyTemplate, restoreTemplate, hashExpression, selectedBunPin);
   }
 });
 
