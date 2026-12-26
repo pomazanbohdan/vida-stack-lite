@@ -212,12 +212,12 @@ function inspectSuite(file: string, text: string, registrationsInSource = testRe
       column: site.column,
       title: text.slice(site.title_start, site.title_end),
       ...(title?.type === 'StringLiteral' && registrationModifier(node) !== 'each' && { literal: title.value }),
-      conditional: conditionalRegistration(node) || ancestors.some(conditionalRegistration),
+      conditional: site.conditionalAlias || conditionalRegistration(node) || ancestors.some(conditionalRegistration),
       identity,
       fingerprint: fingerprint(node),
     });
 
-    if (disabledCall(node) || parents.some((parent) => disabledCall(parent.node)))
+    if (site.conditionalAlias || disabledCall(node) || parents.some((parent) => disabledCall(parent.node)))
       disabled.set(identity, (disabled.get(identity) ?? 0) + 1);
 
     const callback = node.arguments

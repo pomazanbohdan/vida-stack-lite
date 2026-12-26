@@ -1323,6 +1323,7 @@ type CaseArguments = { name: string; callback: BabelNode };
 type SourceRange = { start: number; end: number };
 
 export type TestRegistrationSite = SourceRange & {
+  conditionalAlias?: boolean;
   line: number;
   column: number;
   title_start: number;
@@ -1448,7 +1449,43 @@ function unchangedTestTitleCalls(
   return unchanged ? forwarded : [];
 }
 
-function testRegistrationCalls(binding: ReturnType<typeof importedBindings>): ReadonlySet<CallExpression> {
+function conditionalTestAlias(node: BabelNode, scope: ReturnType<typeof importedBindings>) {
+  if (
+    node.type !== 'VariableDeclarator' ||
+    node.id.type !== 'Identifier' ||
+    node.init?.type !== 'ConditionalExpression'
+  )
+    return;
+  const statement = scope.parents.get(node);
+
+  if (
+    statement?.type !== 'VariableDeclaration' ||
+    statement.kind !== 'const' ||
+    scope.parents.get(statement)?.type !== 'Program'
+  )
+    return;
+  const { consequent, alternate } = node.init;
+  const [plain, skipped] = consequent.type === 'Identifier' ? [consequent, alternate] : [alternate, consequent];
+
+  if (
+    plain.type !== 'Identifier' ||
+    skipped.type !== 'MemberExpression' ||
+    staticMemberName(skipped) !== 'skip' ||
+    skipped.object.type !== 'Identifier' ||
+    skipped.object.name !== plain.name
+  )
+    return;
+  const imported = importedIdentifierBinding(plain, node, scope);
+
+  if (
+    imported?.modulePath === 'bun:test' &&
+    !imported.typeOnly &&
+    (imported.exported === 'test' || imported.exported === 'it')
+  )
+    return node.id.name;
+}
+
+function testRegistrationCalls(binding: ReturnType<typeof importedBindings>) {
   const nativeCalls = new Set(
     binding.nodes.filter(
       (node): node is CallExpression => node.type === 'CallExpression' && bunTestTarget(node.callee, node, binding),
@@ -1474,7 +1511,18 @@ function testRegistrationCalls(binding: ReturnType<typeof importedBindings>): Re
     for (const inner of forwarded) nativeCalls.delete(inner);
   }
 
-  if (!wrappers.size) return nativeCalls;
+  const aliases = new Set<string>();
+
+  for (const node of binding.nodes) {
+    const alias = conditionalTestAlias(node, binding);
+
+    if (alias) {
+      wrappers.set(alias, node);
+      aliases.add(alias);
+    }
+  }
+
+  if (!wrappers.size) return { nativeCalls, aliases };
 
   const wrapperScope = {
     parents: binding.parents,
@@ -1517,14 +1565,14 @@ function testRegistrationCalls(binding: ReturnType<typeof importedBindings>): Re
       nativeCalls.add(node);
   }
 
-  return nativeCalls;
+  return { nativeCalls, aliases };
 }
 
 /** Coordinates in the exact TypeScript text, including dynamic and parameterized titles. */
 export function testRegistrationSites(source: string, file: string): TestRegistrationSite[] {
   const ast = parse(source, { sourceType: 'unambiguous', plugins: typescriptSyntaxPlugins(file) });
   const binding = importedBindings(ast);
-  const registrations = testRegistrationCalls(binding);
+  const { nativeCalls: registrations, aliases } = testRegistrationCalls(binding);
 
   return binding.nodes.flatMap((node) => {
     if (node.type !== 'CallExpression' || !registrations.has(node)) return [];
@@ -1539,6 +1587,7 @@ export function testRegistrationSites(source: string, file: string): TestRegistr
     return [
       {
         ...callRange,
+        ...(node.callee.type === 'Identifier' && aliases.has(node.callee.name) && { conditionalAlias: true }),
         line: node.loc.start.line,
         column: node.loc.start.column + 1,
         title_start: titleRange.start,

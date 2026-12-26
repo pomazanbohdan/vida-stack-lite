@@ -230,14 +230,17 @@ test('body edits to an existing disabled suite keep its disabled registration id
   const edited = before.replace('toBe(1)', 'toBe(2)');
   const withNewDisabled = before + "\ntest.skipIf(flag)('new',()=>expect(value).toBe(1));";
 
-  const active =
-    "import {expect,test} from 'bun:test';import {value} from '../src/value.js';test('active',()=>expect(value).toBe(1));";
+  const alias = header + 'const run = flag ? test.skip : test;';
+  const conditional = example.replace(header + 'test(', alias + 'run(');
 
   expect(stagedTaskProof(reduceSuite(before, edited))).toBeUndefined();
   expect(() => stagedTaskProof(reduceSuite(before, withNewDisabled))).toThrow(/New disabled tests/u);
-  expect(() =>
-    stagedTaskProof(reduceSuite(active, active.replace("test('active'", "test.skipIf(flag)('active'"))),
-  ).toThrow(/disabled/u);
+
+  for (const text of [conditional, example.replace('test(', 'test.skipIf(flag)(')])
+    expect(() => stagedTaskProof(reduceSuite(example, text))).toThrow(/New disabled tests/u);
+  expect(stagedTaskProof(reduceSuite(conditional, conditional.replace('toBe(1)', 'toBe(2)')))).toBeUndefined();
+  const shadow = alias + "function local(run){run('hidden',()=>{});}";
+  expect(() => stagedTaskProof(reduceSuite(example, shadow))).toThrow(/Missing Bun test registration/u);
 });
 
 test('type-only tasks retain gate controls once without requesting mutation', () => {
