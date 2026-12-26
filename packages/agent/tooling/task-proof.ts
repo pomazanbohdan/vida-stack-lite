@@ -119,15 +119,25 @@ function requireSize(file: string, text: string, previous: string) {
   return { size: result, sites, priorSites: baseline?.sites ?? [] };
 }
 
-/** New disabled registrations are refused statically; edits to an existing disabled registration keep its identity. */
-function declaresDisabledCases(cwd: string, file: string) {
-  return inspectSuite(file, readFileSync(path.join(cwd, file), 'utf8')).disabled.size > 0;
+function registrationModifier(node: Node) {
+  if (node.type !== 'CallExpression' || node.callee.type !== 'CallExpression') return;
+  const factory = node.callee.callee;
+
+  if (factory.type === 'MemberExpression' && factory.property.type === 'Identifier') return factory.property.name;
+}
+
+function conditionalRegistration(node: Node) {
+  const modifier = registrationModifier(node);
+
+  return (modifier === 'skipIf' || modifier === 'if') && disabledCall(node);
 }
 
 type Registration = {
   line: number;
   column: number;
   title: string;
+  literal?: string;
+  conditional: boolean;
   identity: string;
   fingerprint: string;
 };
@@ -201,6 +211,8 @@ function inspectSuite(file: string, text: string, registrationsInSource = testRe
       line: site.line,
       column: site.column,
       title: text.slice(site.title_start, site.title_end),
+      ...(title?.type === 'StringLiteral' && registrationModifier(node) !== 'each' && { literal: title.value }),
+      conditional: conditionalRegistration(node) || ancestors.some(conditionalRegistration),
       identity,
       fingerprint: fingerprint(node),
     });
@@ -632,6 +644,43 @@ export function requireFocusedCases(xml: string, files: string[], cases: string[
   if (remaining.size) throw new Error('Incomplete focused task cases: ' + [...remaining].join(', '));
 }
 
+/** Count each conditional skip once. Expanded rows cannot stand in for a missing literal case. */
+function matchedSkips(xml: string, files: string[], registrations: Registration[]) {
+  const names = registrations.flatMap(({ literal }) => (literal === undefined ? [] : [literal]));
+  const remaining = registrationCounts(names);
+
+  const eligible = new Set<string>();
+
+  for (const { literal, conditional } of registrations)
+    if (conditional && literal !== undefined && remaining.get(literal) === 1) eligible.add(literal);
+
+  let skipped = 0;
+
+  observeJUnitCases(
+    xml,
+    files,
+    (row) => {
+      const name = junitTitle(row.name);
+
+      if (row.outcome === 'skipped') {
+        if (!eligible.delete(name)) throw new Error('Unexpected skipped test in staged JUnit: ' + name);
+        skipped++;
+      }
+
+      const count = remaining.get(name);
+
+      if (count === 1) remaining.delete(name);
+      else if (count) remaining.set(name, count - 1);
+    },
+    true,
+  );
+
+  if (remaining.size)
+    throw new Error('Missing executed test registrations in staged JUnit: ' + [...remaining.keys()].join(', '));
+
+  return skipped;
+}
+
 function requireReusedCases(xml: string, files: string[], cases: ReadonlySet<string>) {
   const remaining = new Set(cases);
   observeJUnitCases(
@@ -699,8 +748,6 @@ export function runTaskProof(
     const result = validateReleaseSourceJUnit(xml, files);
 
     if (cases) requireFocusedCases(xml, files, cases);
-    else if (result.totals.skipped && !files.every((item) => declaresDisabledCases(cwd, item)))
-      throw new Error('Skipped cases in staged JUnit: ' + files.join(', '));
     const reusedCases = proof.reused.get(file);
 
     if (reusedCases) requireReusedCases(xml, files, reusedCases);
@@ -709,14 +756,15 @@ export function runTaskProof(
       if (prefix !== 'packages/agent/' || !taskProofControls.includes(row.file)) continue;
       const registered = inspectSuite(row.file, readFileSync(path.join(cwd, row.file), 'utf8')).count;
 
-      if (!registered || row.counts.passed !== registered) throw new Error('Incomplete gate control: ' + row.file);
+      if (!registered || row.counts.skipped || row.counts.passed !== registered)
+        throw new Error('Incomplete gate control: ' + row.file);
       gateControls.push({ file: row.file, registered, passed: row.counts.passed });
     }
 
     const plannedCount = cases?.length ?? proof.registrations.find((entry) => entry.file === file)?.after;
 
     const suite =
-      file && (plannedCount === undefined || reusedCases)
+      file && (plannedCount === undefined || reusedCases || (!cases && result.totals.skipped))
         ? inspectSuite(file.slice(prefix.length), readFileSync(path.join(root, file), 'utf8'))
         : undefined;
 
@@ -726,8 +774,10 @@ export function runTaskProof(
 
     if (reusedCases && suite?.empty) throw new Error('Empty test in reused suite: ' + file);
 
+    const skipped = !cases && suite && result.totals.skipped ? matchedSkips(xml, files, suite.registrations) : 0;
+
     const properties = requireExecutedProof(
-      registered,
+      registered - skipped,
       result.totals.passed,
       generated ? readFileSync(observation, 'utf8').trim().split(/\r?\n/u) : [],
     );

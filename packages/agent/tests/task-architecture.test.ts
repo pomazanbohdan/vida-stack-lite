@@ -53,12 +53,25 @@ test('a child preload is selected only when passed to the Bun process', () => {
   expect(() => plan('other')).toThrow(/matching test architecture/u);
 });
 
-test('Bun filtering can skip only cases outside the selected scope', () => {
-  const counts = 'tests="2" assertions="1" failures="0" skipped="1" errors="0"';
+function report(files: readonly string[], passed: readonly string[], skipped: readonly string[] = []) {
+  const counts = (n: number) =>
+    `tests="${n * (passed.length + skipped.length)}" assertions="${n * passed.length}" failures="0" skipped="${n * skipped.length}" errors="0"`;
 
-  const xml = `<testsuites name="bun test" ${counts}><testsuite name="a.ts" file="a.ts" ${counts}>
-    <testcase file="a.ts" name="chosen" assertions="1"/>
-    <testcase file="a.ts" name="other" assertions="0"><skipped/></testcase></testsuite></testsuites>`;
+  const suites = files.map((file) => {
+    const successes = passed.map((name) => `<testcase file="${file}" name="${name}" assertions="1"/>`);
+
+    const omissions = skipped.map(
+      (name) => `<testcase file="${file}" name="${name}" assertions="0"><skipped/></testcase>`,
+    );
+
+    return `<testsuite name="${file}" file="${file}" ${counts(1)}>${successes.join('')}${omissions.join('')}</testsuite>`;
+  });
+
+  return `<testsuites name="bun test" ${counts(files.length)}>${suites.join('')}</testsuites>`;
+}
+
+test('Bun filtering can skip only cases outside the selected scope', () => {
+  const xml = report(['a.ts'], ['chosen'], ['other']);
 
   const verify = (names: string[]) => requireFocusedCases(xml, ['a.ts'], names);
 
@@ -258,17 +271,12 @@ test('type-only tasks retain gate controls once without requesting mutation', ()
           const files = args.slice(3).map((arg) => arg.slice(2));
           seen.push(...files);
 
-          const suites = files.map((file) => {
+          for (const file of files) {
             const extra = incomplete && file === 'tests/campaign-evidence.test.ts';
             writeFileSync(path.join(cwd, file), example + (extra ? "test('two',()=>expect(value).toBe(2));" : ''));
+          }
 
-            return `<testsuite name="${file}" file="${file}" tests="1" assertions="1" failures="0" skipped="0" errors="0"><testcase file="${file}" name="one" assertions="1"/></testsuite>`;
-          });
-
-          writeFileSync(
-            args[2]!.slice('--reporter-outfile='.length),
-            `<testsuites name="bun test" tests="${files.length}" assertions="${files.length}" failures="0" skipped="0" errors="0">${suites.join('')}</testsuites>`,
-          );
+          writeFileSync(args[2]!.slice('--reporter-outfile='.length), report(files, ['one']));
         },
         true,
       );
@@ -322,7 +330,7 @@ test('existing proof suites execute their registrations and named reused cases',
   expect(reused.registrations).toEqual([]);
   const relative = suite.slice('packages/agent/'.length);
 
-  const run = (plan: typeof automatic, suiteText: string, names: readonly string[]) => {
+  const run = (plan: typeof automatic, suiteText: string, names: readonly string[], skipped: string[] = []) => {
     const dir = mkdtempSync(path.join(tmpdir(), 'task-automatic-'));
     const root = path.join(dir, 'snapshot');
 
@@ -334,24 +342,12 @@ test('existing proof suites execute their registrations and named reused cases',
 
         expect(args[0]).toBe('test');
         const files = args.slice(3).map((arg) => arg.slice(2));
-        let total = 0;
+        const selectedSuite = files.includes(relative);
 
-        const suites = files.map((file) => {
-          const caseNames = file === relative ? names : ['control'];
-          const current = caseNames.length;
-          total += current;
-          writeFileSync(path.join(cwd, file), file === relative ? suiteText : example);
-
-          const cases = caseNames.map((name) => `<testcase file="${file}" name="${name}" assertions="1"/>`).join('');
-
-          const counts = `tests="${current}" assertions="${current}" failures="0" skipped="0" errors="0"`;
-
-          return `<testsuite name="${file}" file="${file}" ${counts}>${cases}</testsuite>`;
-        });
-
+        for (const file of files) writeFileSync(path.join(cwd, file), file === relative ? suiteText : example);
         writeFileSync(
           args[2]!.slice('--reporter-outfile='.length),
-          `<testsuites name="bun test" tests="${total}" assertions="${total}" failures="0" skipped="0" errors="0">${suites.join('')}</testsuites>`,
+          selectedSuite ? report(files, names, skipped) : report(files, ['one']),
         );
       });
     } finally {
@@ -362,6 +358,12 @@ test('existing proof suites execute their registrations and named reused cases',
   expect(() => run(automatic, multi, ['reject one'])).toThrow(/Missing executed test registrations/u);
   expect(() => run(selected, header, ['one'])).toThrow(/Missing Bun test registration/u);
   expect(() => run(automatic, multi, ['reject one', 'reject two'])).not.toThrow();
+  const conditional = example + "test.skipIf(flag)('native',()=>expect(value).toBe(2));";
+
+  expect(() => run(automatic, conditional, ['one'], ['native'])).not.toThrow();
+  expect(() => run(automatic, conditional, ['native', 'extra'], ['one'])).toThrow(/Unexpected skipped/u);
+  expect(() => run(automatic, conditional, ['extra'], ['native'])).toThrow(/Missing executed/u);
+  expect(() => run(automatic, conditional, ['one'], ['native', 'native'])).toThrow(/Unexpected skipped/u);
   expect(() => run(reused, example, ['one'])).not.toThrow();
   expect(() => run(reused, example, ['one extra'])).toThrow(/Reused test case is missing/u);
   expect(() => run(reused, example, [' one '])).toThrow(/Reused test case is missing/u);
