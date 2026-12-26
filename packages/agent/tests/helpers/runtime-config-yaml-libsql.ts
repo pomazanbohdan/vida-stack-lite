@@ -28,35 +28,29 @@ export const libSqlCases = {
     const deadline = performance.now() + 5_000;
     const failure = new Error('injected LibSQL constructor failure');
     const originalConstructor = libsql.LibSQLStore;
-    const rootObservation = observeLibSqlSmokeRoot();
+    using rootObservation = observeLibSqlSmokeRoot();
     let observedRoot: string | undefined;
 
     try {
-      const constructor = spyOn(libsql, 'LibSQLStore');
+      using constructor = spyOn(libsql, 'LibSQLStore');
 
-      try {
-        // Bun types constructor spies as non-callable.
-        const install = constructor.mockImplementation.bind(constructor);
+      // Bun types constructor spies as non-callable.
+      const install = constructor.mockImplementation.bind(constructor);
 
-        if (!isConstructorHook(install)) throw new Error('Expected a constructor spy');
+      if (!isConstructorHook(install)) throw new Error('Expected a constructor spy');
 
-        install(function failConstruction() {
-          throw failure;
-        });
-        const rejected = await rejectionReason(rootObservation.run(() => runLibSqlSmoke()));
-        rootObservation.assertOneRoot();
-        observedRoot = rootObservation.root();
-        expect(rejected).toBe(failure);
-        expect(constructor).toHaveBeenCalledTimes(1);
-        expect(await libSqlSmokeRootExists(observedRoot)).toBe(false);
-      } finally {
-        constructor.mockRestore();
-      }
+      install(function failConstruction() {
+        throw failure;
+      });
+      const rejected = await rejectionReason(rootObservation.run(() => runLibSqlSmoke()));
+      rootObservation.assertOneRoot();
+      observedRoot = rootObservation.root();
+      expect(rejected).toBe(failure);
+      expect(constructor).toHaveBeenCalledTimes(1);
+      expect(await libSqlSmokeRootExists(observedRoot)).toBe(false);
     } catch (error) {
       if (observedRoot !== undefined) console.error(`Failed LibSQL constructor fixture root: ${observedRoot}`);
       throw error;
-    } finally {
-      rootObservation.restore();
     }
 
     expect(libsql.LibSQLStore).toBe(originalConstructor);
@@ -67,29 +61,26 @@ export const libSqlCases = {
   async 'LibSQL cleanup retries the first store after its initial close fails'() {
     const deadline = performance.now() + 5_000;
     const { originalClose } = storeMethods();
-    const rootObservation = observeLibSqlSmokeRoot();
+    using rootObservation = observeLibSqlSmokeRoot();
     let closeCalls = 0;
 
-    const close = spyOn(LibSQLStore.prototype, 'close').mockImplementation(async function (this: LibSQLStore) {
+    using close = spyOn(LibSQLStore.prototype, 'close');
+
+    close.mockImplementation(async function (this: LibSQLStore) {
       closeCalls += 1;
 
       if (closeCalls === 1) throw new Error('injected initial LibSQL close failure');
       await originalClose.call(this);
     });
 
-    try {
-      const failure = await rejectionReason(rootObservation.run(() => runLibSqlSmoke()));
-      rootObservation.assertOneRoot();
-      assertLibSqlSmokeDeadline(deadline, 'initial-close retry');
-      expect(failure).toBeInstanceOf(Error);
+    const failure = await rejectionReason(rootObservation.run(() => runLibSqlSmoke()));
+    rootObservation.assertOneRoot();
+    assertLibSqlSmokeDeadline(deadline, 'initial-close retry');
+    expect(failure).toBeInstanceOf(Error);
 
-      if (!(failure instanceof Error)) throw new Error('Expected LibSQL smoke to reject with an Error.');
-      expect(failure.message).toBe('injected initial LibSQL close failure');
-      expect(closeCalls).toBe(2);
-    } finally {
-      close.mockRestore();
-      rootObservation.restore();
-    }
+    if (!(failure instanceof Error)) throw new Error('Expected LibSQL smoke to reject with an Error.');
+    expect(failure.message).toBe('injected initial LibSQL close failure');
+    expect(closeCalls).toBe(2);
 
     expect(await libSqlSmokeRootExists(rootObservation.root())).toBe(false);
     assertLibSqlSmokeDeadline(deadline, 'initial-close retry cleanup');
@@ -98,47 +89,45 @@ export const libSqlCases = {
   async 'LibSQL smoke preserves body and close failures and retains the root'() {
     const deadline = performance.now() + 5_000;
     const { originalInit, originalClose } = storeMethods();
-    const rootObservation = observeLibSqlSmokeRoot();
+    using rootObservation = observeLibSqlSmokeRoot();
     const bodyFailure = new Error('injected LibSQL smoke body failure');
     const closeFailure = new Error('injected LibSQL cleanup close failure');
     let closeCalls = 0;
 
-    const init = spyOn(LibSQLStore.prototype, 'init').mockImplementation(async function (this: LibSQLStore) {
+    using init = spyOn(LibSQLStore.prototype, 'init');
+
+    init.mockImplementation(async function (this: LibSQLStore) {
       await originalInit.call(this);
       throw bodyFailure;
     });
 
-    const close = spyOn(LibSQLStore.prototype, 'close').mockImplementation(async function (this: LibSQLStore) {
+    using close = spyOn(LibSQLStore.prototype, 'close');
+
+    close.mockImplementation(async function (this: LibSQLStore) {
       closeCalls += 1;
       await originalClose.call(this);
       throw closeFailure;
     });
 
-    try {
-      const failure = await rejectionReason(rootObservation.run(() => runLibSqlSmoke()));
-      rootObservation.assertOneRoot();
-      expect(failure).toBeInstanceOf(AggregateError);
+    const failure = await rejectionReason(rootObservation.run(() => runLibSqlSmoke()));
+    rootObservation.assertOneRoot();
+    expect(failure).toBeInstanceOf(AggregateError);
 
-      if (!(failure instanceof AggregateError)) throw new Error('Expected LibSQL smoke to reject with AggregateError.');
-      const errors: unknown[] = failure.errors;
-      expect(errors[0]).toBe(bodyFailure);
-      expect(errors[1]).toBeInstanceOf(AggregateError);
-      const cleanupFailure = errors[1];
+    if (!(failure instanceof AggregateError)) throw new Error('Expected LibSQL smoke to reject with AggregateError.');
+    const errors: unknown[] = failure.errors;
+    expect(errors[0]).toBe(bodyFailure);
+    expect(errors[1]).toBeInstanceOf(AggregateError);
+    const cleanupFailure = errors[1];
 
-      if (!(cleanupFailure instanceof AggregateError))
-        throw new Error('Expected LibSQL cleanup failure to be AggregateError.');
-      expect(cleanupFailure.errors).toEqual([closeFailure]);
+    if (!(cleanupFailure instanceof AggregateError))
+      throw new Error('Expected LibSQL cleanup failure to be AggregateError.');
+    expect(cleanupFailure.errors).toEqual([closeFailure]);
 
-      const retainedRoot = retainedLibSqlSmokeRoot(failure);
-      expect(retainedRoot).toBe(rootObservation.root());
-      expect(await libSqlSmokeRootExists(retainedRoot)).toBe(true);
-      expect(closeCalls).toBe(1);
-      assertLibSqlSmokeDeadline(deadline, 'body and close failure assertions');
-    } finally {
-      close.mockRestore();
-      init.mockRestore();
-      rootObservation.restore();
-    }
+    const retainedRoot = retainedLibSqlSmokeRoot(failure);
+    expect(retainedRoot).toBe(rootObservation.root());
+    expect(await libSqlSmokeRootExists(retainedRoot)).toBe(true);
+    expect(closeCalls).toBe(1);
+    assertLibSqlSmokeDeadline(deadline, 'body and close failure assertions');
 
     await removeRetainedLibSqlSmokeRoot(rootObservation.root(), deadline);
   },
@@ -146,34 +135,31 @@ export const libSqlCases = {
   async 'LibSQL smoke reports cleanup-only failure and retains the root'() {
     const deadline = performance.now() + 5_000;
     const { originalClose } = storeMethods();
-    const rootObservation = observeLibSqlSmokeRoot();
+    using rootObservation = observeLibSqlSmokeRoot();
     const closeFailure = new Error('injected final LibSQL close failure');
     let closeCalls = 0;
 
-    const close = spyOn(LibSQLStore.prototype, 'close').mockImplementation(async function (this: LibSQLStore) {
+    using close = spyOn(LibSQLStore.prototype, 'close');
+
+    close.mockImplementation(async function (this: LibSQLStore) {
       closeCalls += 1;
       await originalClose.call(this);
 
       if (closeCalls === 2) throw closeFailure;
     });
 
-    try {
-      const failure = await rejectionReason(rootObservation.run(() => runLibSqlSmoke()));
-      rootObservation.assertOneRoot();
-      expect(failure).toBeInstanceOf(AggregateError);
+    const failure = await rejectionReason(rootObservation.run(() => runLibSqlSmoke()));
+    rootObservation.assertOneRoot();
+    expect(failure).toBeInstanceOf(AggregateError);
 
-      if (!(failure instanceof AggregateError)) throw new Error('Expected LibSQL smoke to reject with AggregateError.');
-      expect(failure.errors).toEqual([closeFailure]);
+    if (!(failure instanceof AggregateError)) throw new Error('Expected LibSQL smoke to reject with AggregateError.');
+    expect(failure.errors).toEqual([closeFailure]);
 
-      const retainedRoot = retainedLibSqlSmokeRoot(failure);
-      expect(retainedRoot).toBe(rootObservation.root());
-      expect(await libSqlSmokeRootExists(retainedRoot)).toBe(true);
-      expect(closeCalls).toBe(2);
-      assertLibSqlSmokeDeadline(deadline, 'cleanup-only failure assertions');
-    } finally {
-      close.mockRestore();
-      rootObservation.restore();
-    }
+    const retainedRoot = retainedLibSqlSmokeRoot(failure);
+    expect(retainedRoot).toBe(rootObservation.root());
+    expect(await libSqlSmokeRootExists(retainedRoot)).toBe(true);
+    expect(closeCalls).toBe(2);
+    assertLibSqlSmokeDeadline(deadline, 'cleanup-only failure assertions');
 
     await removeRetainedLibSqlSmokeRoot(rootObservation.root(), deadline);
   },
@@ -181,73 +167,69 @@ export const libSqlCases = {
   async 'LibSQL smoke preserves a thrown undefined body failure after successful cleanup'() {
     const deadline = performance.now() + 5_000;
     const { originalInit, originalClose } = storeMethods();
-    const rootObservation = observeLibSqlSmokeRoot();
+    using rootObservation = observeLibSqlSmokeRoot();
     let closeCalls = 0;
 
-    const init = spyOn(LibSQLStore.prototype, 'init').mockImplementation(async function (this: LibSQLStore) {
+    using init = spyOn(LibSQLStore.prototype, 'init');
+
+    init.mockImplementation(async function (this: LibSQLStore) {
       await originalInit.call(this);
       throw undefined;
     });
 
-    const close = spyOn(LibSQLStore.prototype, 'close').mockImplementation(async function (this: LibSQLStore) {
+    using close = spyOn(LibSQLStore.prototype, 'close');
+
+    close.mockImplementation(async function (this: LibSQLStore) {
       closeCalls += 1;
       await originalClose.call(this);
     });
 
-    try {
-      expect(await rejectionReason(rootObservation.run(() => runLibSqlSmoke()))).toBeUndefined();
-      rootObservation.assertOneRoot();
-      expect(closeCalls).toBe(1);
-      expect(await libSqlSmokeRootExists(rootObservation.root())).toBe(false);
-      assertLibSqlSmokeDeadline(deadline, 'thrown-undefined cleanup assertions');
-    } finally {
-      close.mockRestore();
-      init.mockRestore();
-      rootObservation.restore();
-    }
+    expect(await rejectionReason(rootObservation.run(() => runLibSqlSmoke()))).toBeUndefined();
+    rootObservation.assertOneRoot();
+    expect(closeCalls).toBe(1);
+    expect(await libSqlSmokeRootExists(rootObservation.root())).toBe(false);
+    assertLibSqlSmokeDeadline(deadline, 'thrown-undefined cleanup assertions');
   },
 
   async 'LibSQL smoke preserves a thrown undefined body failure and cleanup cause'() {
     const deadline = performance.now() + 5_000;
     const { originalInit, originalClose } = storeMethods();
-    const rootObservation = observeLibSqlSmokeRoot();
+    using rootObservation = observeLibSqlSmokeRoot();
     const closeFailure = new Error('injected LibSQL close failure after undefined body failure');
 
-    const init = spyOn(LibSQLStore.prototype, 'init').mockImplementation(async function (this: LibSQLStore) {
+    using init = spyOn(LibSQLStore.prototype, 'init');
+
+    init.mockImplementation(async function (this: LibSQLStore) {
       await originalInit.call(this);
       throw undefined;
     });
 
-    const close = spyOn(LibSQLStore.prototype, 'close').mockImplementation(async function (this: LibSQLStore) {
+    using close = spyOn(LibSQLStore.prototype, 'close');
+
+    close.mockImplementation(async function (this: LibSQLStore) {
       await originalClose.call(this);
       throw closeFailure;
     });
 
-    try {
-      const failure = await rejectionReason(rootObservation.run(() => runLibSqlSmoke()));
-      rootObservation.assertOneRoot();
-      expect(failure).toBeInstanceOf(AggregateError);
+    const failure = await rejectionReason(rootObservation.run(() => runLibSqlSmoke()));
+    rootObservation.assertOneRoot();
+    expect(failure).toBeInstanceOf(AggregateError);
 
-      if (!(failure instanceof AggregateError)) throw new Error('Expected LibSQL smoke to reject with AggregateError.');
-      const errors: unknown[] = failure.errors;
-      expect(errors).toHaveLength(2);
-      expect(errors[0]).toBeUndefined();
-      expect(errors[1]).toBeInstanceOf(AggregateError);
-      const cleanupFailure = errors[1];
+    if (!(failure instanceof AggregateError)) throw new Error('Expected LibSQL smoke to reject with AggregateError.');
+    const errors: unknown[] = failure.errors;
+    expect(errors).toHaveLength(2);
+    expect(errors[0]).toBeUndefined();
+    expect(errors[1]).toBeInstanceOf(AggregateError);
+    const cleanupFailure = errors[1];
 
-      if (!(cleanupFailure instanceof AggregateError))
-        throw new Error('Expected LibSQL cleanup failure to be AggregateError.');
-      expect(cleanupFailure.errors).toEqual([closeFailure]);
+    if (!(cleanupFailure instanceof AggregateError))
+      throw new Error('Expected LibSQL cleanup failure to be AggregateError.');
+    expect(cleanupFailure.errors).toEqual([closeFailure]);
 
-      const retainedRoot = retainedLibSqlSmokeRoot(failure);
-      expect(retainedRoot).toBe(rootObservation.root());
-      expect(await libSqlSmokeRootExists(retainedRoot)).toBe(true);
-      assertLibSqlSmokeDeadline(deadline, 'undefined body and cleanup failure assertions');
-    } finally {
-      close.mockRestore();
-      init.mockRestore();
-      rootObservation.restore();
-    }
+    const retainedRoot = retainedLibSqlSmokeRoot(failure);
+    expect(retainedRoot).toBe(rootObservation.root());
+    expect(await libSqlSmokeRootExists(retainedRoot)).toBe(true);
+    assertLibSqlSmokeDeadline(deadline, 'undefined body and cleanup failure assertions');
 
     await removeRetainedLibSqlSmokeRoot(rootObservation.root(), deadline);
   },
@@ -255,28 +237,25 @@ export const libSqlCases = {
   async 'LibSQL smoke returns the public success shape after closing and removing its root'() {
     const deadline = performance.now() + 5_000;
     const { originalClose } = storeMethods();
-    const rootObservation = observeLibSqlSmokeRoot();
+    using rootObservation = observeLibSqlSmokeRoot();
     let closeCalls = 0;
 
-    const close = spyOn(LibSQLStore.prototype, 'close').mockImplementation(async function (this: LibSQLStore) {
+    using close = spyOn(LibSQLStore.prototype, 'close');
+
+    close.mockImplementation(async function (this: LibSQLStore) {
       closeCalls += 1;
       await originalClose.call(this);
     });
 
-    try {
-      expect(await rootObservation.run(() => runLibSqlSmoke())).toEqual({
-        reopened: true,
-        persisted: true,
-        cleanupDeferred: false,
-      });
-      rootObservation.assertOneRoot();
-      expect(closeCalls).toBe(2);
-      expect(await libSqlSmokeRootExists(rootObservation.root())).toBe(false);
-      assertLibSqlSmokeDeadline(deadline, 'successful smoke cleanup assertions');
-    } finally {
-      close.mockRestore();
-      rootObservation.restore();
-    }
+    expect(await rootObservation.run(() => runLibSqlSmoke())).toEqual({
+      reopened: true,
+      persisted: true,
+      cleanupDeferred: false,
+    });
+    rootObservation.assertOneRoot();
+    expect(closeCalls).toBe(2);
+    expect(await libSqlSmokeRootExists(rootObservation.root())).toBe(false);
+    assertLibSqlSmokeDeadline(deadline, 'successful smoke cleanup assertions');
   },
 };
 
@@ -303,7 +282,7 @@ function observeLibSqlSmokeRoot() {
     assertOneRoot(): void {
       expect(observedRoots).toHaveLength(1);
     },
-    restore(): void {
+    [Symbol.dispose](): void {
       observer.mockRestore();
     },
     root(): string {
