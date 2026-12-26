@@ -153,7 +153,8 @@ describe('project context path boundary', () => {
     expect(projectBindingFor(project, 'missing-project')).toBeNull();
     const ids = [projectId, secondProjectId];
     const first = set([secondProjectId, projectId]);
-    const reordered = set(ids);
+    const reordered = set([...ids]);
+    expect(reordered.project_ids).toEqual(ids);
     expect(first.project_ids).toEqual(ids);
     expect(set([projectId, projectId]).project_ids).toEqual([projectId]);
 
