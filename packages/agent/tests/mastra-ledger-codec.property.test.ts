@@ -20,7 +20,13 @@ const requiredKeys = [
   'completed',
 ] as const;
 
-const optionalKeys = ['corrective_execution', 'source_scope', 'research_wave_exposure'] as const;
+const optionalKeys = [
+  'corrective_execution',
+  'source_scope',
+  'research_wave_exposure',
+  'pre_engine_preparation',
+] as const;
+
 const text = fc.oneof(fc.string({ maxLength: 40 }), fc.constantFrom('', 'ї🚀', '\n"\\', '__proto__'));
 
 const model = fc.record({
@@ -59,7 +65,7 @@ function inputFor(value: Model) {
 }
 
 function expectedFor(value: Model): MastraSessionLedgerState {
-  const result: MastraSessionLedgerState = {
+  return {
     schema: 'MastraSessionLedger/v1',
     workspace_id: value.workspace,
     work_id: value.work,
@@ -68,15 +74,10 @@ function expectedFor(value: Model): MastraSessionLedgerState {
     step_id: value.step,
     items: [],
     completed: value.waves.map((step_id) => ({ step_id, items: [] })),
+    ...(value.correctivePresent && { corrective_execution: null }),
+    ...(value.sourcePresent && { source_scope: null }),
+    ...(value.exposure !== undefined && { research_wave_exposure: value.exposure }),
   };
-
-  if (value.correctivePresent) Object.assign(result, { corrective_execution: null });
-
-  if (value.sourcePresent) Object.assign(result, { source_scope: null });
-
-  if (value.exposure !== undefined) Object.assign(result, { research_wave_exposure: value.exposure });
-
-  return result;
 }
 
 function parameters(scenario: string, seed: number) {
@@ -103,6 +104,7 @@ test('ledger codec property: roundtrip preserves independent projection, presenc
       const input = inputFor(value);
       const expected = expectedFor(value);
       const parsed = parseMastraSessionLedgerState(input);
+      expect(Object.keys(parsed).sort()).toEqual(Object.keys(expected).sort());
       expect(parsed).toEqual(expected);
       const wire: unknown = JSON.parse(JSON.stringify(input));
       expect(parseMastraSessionLedgerState(wire)).toEqual(expected);
@@ -157,7 +159,10 @@ test('ledger codec property: invalid attempt values fail at the canonical or pos
 
   assertProperty(
     fc.property(model, invalidAttempt, (value, attempt) => {
-      expect(() => parseMastraSessionLedgerState({ ...inputFor(value), attempt })).toThrow();
+      const noncanonical = !Number.isFinite(attempt) || attempt > Number.MAX_SAFE_INTEGER || Object.is(attempt, -0);
+      expect(() => parseMastraSessionLedgerState({ ...inputFor(value), attempt })).toThrow(
+        noncanonical ? /non-canonical JSON number/ : /Mastra session attempt is invalid/,
+      );
     }),
     parameters('attempt', 20261012),
   );

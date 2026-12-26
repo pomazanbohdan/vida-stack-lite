@@ -69,6 +69,16 @@ function fixture() {
   return { root, access, observe, identity };
 }
 
+async function expectMetadataDenied(
+  { observe, identity }: ReturnType<typeof fixture>,
+  label: string,
+  reason = 'requires the live qualified Windows native provider',
+) {
+  const message = label + ' ' + reason;
+  expect(() => identity('value', label)).toThrow(message);
+  await Promise.resolve(expect(observe('value', label)).rejects.toThrow(message));
+}
+
 type Binding = {
   openBeneath: (fd: number, relative: string, flags: number) => { fd: number; containment: string };
   renameNoReplace: (...args: [number, string, number, string]) => void;
@@ -141,8 +151,11 @@ windowsTest(
     renameSync(path.join(root, 'value'), path.join(root, 'retained'));
     writeFileSync(path.join(root, 'value'), 'other');
     const replacement = await observe('value', 'replacement');
-    expect(replacement.sha256).toBe(hash('other'));
-    expect(replacement.identity).toBe(identity('value', 'replacement identity'));
+    expect(replacement).toEqual({
+      identity: identity('value', 'replacement identity'),
+      size: 5,
+      sha256: hash('other'),
+    });
     expect(replacement.identity).not.toBe(changed.identity);
   },
   5000,
@@ -154,7 +167,9 @@ windowsTest(
     const { root, observe, identity } = fixture();
     linkSync(path.join(root, 'value'), path.join(root, 'alias'));
     expect(identity('value', 'hardlink')).toBe(identity('alias', 'same object'));
-    await Promise.resolve(expect(observe('value', 'hardlink')).rejects.toThrow());
+    await Promise.resolve(
+      expect(observe('value', 'hardlink')).rejects.toThrow('hardlink must be a regular single-link file'),
+    );
     expect(readFileSync(path.join(root, 'alias'), 'utf8')).toBe('first');
   },
   5000,
@@ -163,13 +178,12 @@ windowsTest(
 windowsTest(
   'disabled configuration denies both observers',
   async () => {
-    const { observe, identity } = fixture();
+    const view = fixture();
     const prior = process.env.FS_SAFE_NATIVE_MODE;
 
     try {
       process.env.FS_SAFE_NATIVE_MODE = 'off';
-      expect(() => identity('value', 'disabled')).toThrow();
-      await Promise.resolve(expect(observe('value', 'disabled')).rejects.toThrow());
+      await expectMetadataDenied(view, 'disabled', 'requires the pinned fs-safe native provider to remain enabled');
     } finally {
       if (prior === undefined) delete process.env.FS_SAFE_NATIVE_MODE;
       else process.env.FS_SAFE_NATIVE_MODE = prior;
@@ -182,7 +196,7 @@ windowsTest(
   'configuration disabled while native hashing is pending denies its result',
   async () => {
     const { observe, identity } = fixture();
-    await observe('value', 'baseline');
+    const baseline = await observe('value', 'baseline');
     const prior = process.env.FS_SAFE_NATIVE_MODE;
     const pending = observe('value', 'pending hash');
 
@@ -194,7 +208,8 @@ windowsTest(
       else process.env.FS_SAFE_NATIVE_MODE = prior;
     }
 
-    expect((await observe('value', 'restored')).identity).toBe(identity('value', 'restored identity'));
+    expect(await observe('value', 'restored')).toEqual(baseline);
+    expect(identity('value', 'restored identity')).toBe(baseline.identity);
   },
   5000,
 );
@@ -202,7 +217,7 @@ windowsTest(
 windowsTest(
   'replaced getter and foreign binding are denied before invocation',
   async () => {
-    const { observe, identity } = fixture();
+    const view = fixture();
     const { native, binding } = nativeModule();
     let calls = 0;
 
@@ -218,8 +233,7 @@ windowsTest(
     const getter = spyOn(native, 'getNativeBinding').mockReturnValue(foreign);
 
     try {
-      expect(() => identity('value', 'foreign')).toThrow();
-      await Promise.resolve(expect(observe('value', 'foreign')).rejects.toThrow());
+      await expectMetadataDenied(view, 'foreign');
       expect(getter).not.toHaveBeenCalled();
       expect(calls).toBe(0);
     } finally {
@@ -232,7 +246,7 @@ windowsTest(
 windowsTest(
   'changed native method is denied before invocation',
   async () => {
-    const { observe, identity } = fixture();
+    const view = fixture();
     const { binding } = nativeModule();
     const original = binding.openBeneath;
     let calls = 0;
@@ -243,8 +257,7 @@ windowsTest(
     };
 
     try {
-      expect(() => identity('value', 'method')).toThrow();
-      await Promise.resolve(expect(observe('value', 'method')).rejects.toThrow());
+      await expectMetadataDenied(view, 'method');
       expect(calls).toBe(0);
     } finally {
       binding.openBeneath = original;
@@ -256,7 +269,7 @@ windowsTest(
 windowsTest.each(['js', 'native'] as const)(
   'missing or changed %s cache denies metadata',
   async (which) => {
-    const { observe, identity } = fixture();
+    const view = fixture();
     const { require, key } = nativeModule();
     const nativeRequire = createRequire(key);
     const selected = which === 'js' ? key : realpathSync(nativeRequire.resolve('@openclaw/fs-safe-win32-x64-msvc'));
@@ -267,12 +280,10 @@ windowsTest.each(['js', 'native'] as const)(
 
     try {
       delete require.cache[selected];
-      expect(() => identity('value', 'missing cache')).toThrow();
-      await Promise.resolve(expect(observe('value', 'missing cache')).rejects.toThrow());
+      await expectMetadataDenied(view, 'missing cache');
       expect(require.cache[selected]).toBeUndefined();
       require.cache[selected] = replacement;
-      expect(() => identity('value', 'changed cache')).toThrow();
-      await Promise.resolve(expect(observe('value', 'changed cache')).rejects.toThrow());
+      await expectMetadataDenied(view, 'changed cache');
       expect(require.cache[selected]).toBe(replacement);
     } finally {
       require.cache[selected] = original;

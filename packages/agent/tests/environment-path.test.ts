@@ -5,9 +5,11 @@ describe('environment PATH lookup', () => {
   test('uses Windows case-insensitive PATH lookup and preserves delimiter text', () => {
     const value = 'first;second';
 
-    expect(environmentPath({ PATH: value }, 'win32')).toBe(value);
-    expect(environmentPath({ Path: value }, 'win32')).toBe(value);
-    expect(environmentPath({ path: value }, 'win32')).toBe(value);
+    for (const key of ['PATH', 'Path', 'path', 'paTh']) {
+      const source = { [key]: value };
+      expect(environmentPath(source, 'win32')).toBe(value);
+      expect(prependEnvironmentPath(source, 'tools', 'win32')).toEqual({ PATH: 'tools;' + value });
+    }
   });
 
   test('uses the lexically first Windows spelling when PATH keys conflict', () => {
@@ -44,5 +46,6 @@ describe('environment PATH lookup', () => {
 
     expect(environmentPath(environment, 'win32')).toBe('');
     expect(environmentPath(environment, 'linux')).toBe('');
+    expect(prependEnvironmentPath(environment, 'tools', 'win32')).toEqual({ ...environment, PATH: 'tools;' });
   });
 });

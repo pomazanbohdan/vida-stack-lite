@@ -26,9 +26,13 @@ test('bounds the runtime union and compares only validated endpoint entries', ()
   const body = { schema: present.schema, entries: [{ ...present.entries[0]!, bytes: 2 }] };
   const changed = compare(present, { ...body, digest: canonicalJsonDigest(body) });
 
-  expect(changed.map((item) => item.kind)).toEqual(['changed']);
+  expect(changed).toEqual([{ path: 'a', kind: 'changed', before: present.entries[0]!, after: body.entries[0]! }]);
+  const absent = { path: 'a', exists: false, bytes: null, sha256: null };
+  expect(compare(before, present)).toEqual([
+    { path: 'a', kind: 'appeared', before: absent, after: present.entries[0]! },
+  ]);
   const removed = compare(present, before);
-  expect(removed).toHaveLength(1);
+  expect(removed).toEqual([{ path: 'a', kind: 'disappeared', before: present.entries[0]!, after: absent }]);
   expect(Object.isFrozen(removed)).toBe(true);
   expect(Object.isFrozen(removed[0])).toBe(true);
   expect(Object.isFrozen(removed[0]!.after)).toBe(true);

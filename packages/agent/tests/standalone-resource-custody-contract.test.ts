@@ -214,18 +214,15 @@ test('unknown stage identity and cleanup custody retains stages and locks', asyn
       identityFailureRoot = undefined;
       const cleanupFailure = fixture();
       cleanupFailureRoot = cleanupFailure.cache;
-      let materializationError: unknown;
 
-      try {
-        await isolated.materializeResources({
+      const materializationError = await rejectionReason(
+        isolated.materializeResources({
           ...cleanupFailure,
           loadFiles: async () => {
             throw undefined;
           },
-        });
-      } catch (error) {
-        materializationError = error;
-      }
+        }),
+      );
 
       assert.ok(materializationError instanceof AggregateError);
       assert.deepEqual(materializationError.errors, [undefined, null]);
@@ -249,6 +246,7 @@ test('unknown stage identity and cleanup custody retains stages and locks', asyn
     originalFsExports.writeFileSync(probe, 'original filesystem export');
     assert.equal(restoredFs.readFileSync(probe, 'utf8'), 'original filesystem export');
   } finally {
+    if (cleanupFailureRoot) originalFsExports.rmSync(cleanupFailureRoot, { recursive: true, force: true });
     originalFsExports.rmSync(identityFailure.cache, { recursive: true, force: true });
   }
 });
@@ -260,78 +258,70 @@ test('readResource preserves primary and close failures after the native descrip
   writeFileSync(path.join(directory, 'owned.md'), 'resource bytes');
   const closeError = new Error('injected close wrapper failure');
 
-  async function readWithCloseFault(primaryFailure?: { readonly error: unknown }, injectCloseFailure = true) {
-    let descriptor: number | undefined;
-    let closeAttempts = 0;
+  const primary = new Error('injected resource read failure');
+  let fault: { error: Error | undefined } | undefined;
+  let failClose = false;
+  let descriptor: number | undefined;
+  let closeAttempts = 0;
+
+  try {
     await mock.module('node:fs', () => ({
       ...originalFsExports,
       openSync(...args: Parameters<typeof fs.openSync>) {
-        const opened = originalFsExports.openSync(...args);
-        descriptor = opened;
+        descriptor = originalFsExports.openSync(...args);
 
-        return opened;
+        return descriptor;
       },
       readFileSync(...args: Parameters<typeof fs.readFileSync>) {
-        if (isNumberValue(args[0]) && primaryFailure !== undefined) throw primaryFailure.error;
+        if (isNumberValue(args[0]) && fault) throw fault.error;
 
         return originalFsExports.readFileSync(...args);
       },
       closeSync(fd: number) {
-        closeAttempts += 1;
+        closeAttempts++;
         originalFsExports.closeSync(fd);
 
-        if (injectCloseFailure) throw closeError;
+        if (failClose) throw closeError;
       },
     }));
+    const isolated = await isolatedResourceModule();
 
-    try {
-      const isolated = await isolatedResourceModule();
+    for (fault of [{ error: primary }, { error: undefined }, undefined]) {
+      for (failClose of [true, false]) {
+        descriptor = undefined;
+        closeAttempts = 0;
+        const read = () => isolated.readResource(value.cache, 'instructions/owned.md');
 
-      let outcome: unknown;
-      let rejected = false;
+        if (fault || failClose) {
+          assert.throws(read, (error) => {
+            if (!fault) return error === closeError;
 
-      try {
-        outcome = isolated.readResource(value.cache, 'instructions/owned.md');
-      } catch (error) {
-        rejected = true;
-        outcome = error;
+            if (!failClose) return error === fault.error;
+            assert.ok(error instanceof AggregateError);
+            assert.equal(error.errors.length, 2);
+            assert.strictEqual(error.errors[0], fault.error);
+            assert.strictEqual(error.errors[1], closeError);
+
+            return true;
+          });
+        } else assert.deepEqual(read(), Buffer.from('resource bytes'));
+        assert.equal(closeAttempts, 1);
+        const fd = descriptor;
+        assert.ok(isNumberValue(fd));
+        assert.throws(() => originalFsExports.fstatSync(fd));
       }
-
-      assert.equal(rejected, primaryFailure !== undefined || injectCloseFailure);
-      assert.equal(closeAttempts, 1);
-
-      const capturedDescriptor = descriptor;
-
-      if (capturedDescriptor === undefined) throw new Error('Expected readResource to capture its native descriptor');
-      assert.throws(() => originalFsExports.fstatSync(capturedDescriptor));
-
-      return outcome;
-    } finally {
-      await mock.module('node:fs', () => originalFsExports);
-      mock.restore();
-      const restoredFs = await import('node:fs');
-      assert.strictEqual(restoredFs.closeSync, originalFsExports.closeSync);
-      assert.strictEqual(restoredFs.readFileSync, originalFsExports.readFileSync);
     }
-  }
-
-  try {
-    const primary = new Error('injected resource read failure');
-    const bodyAndClose = await readWithCloseFault({ error: primary });
-    assert.ok(bodyAndClose instanceof AggregateError);
-    assert.deepEqual(bodyAndClose.errors, [primary, closeError]);
-
-    const undefinedAndClose = await readWithCloseFault({ error: undefined });
-    assert.ok(undefinedAndClose instanceof AggregateError);
-    assert.deepEqual(undefinedAndClose.errors, [undefined, closeError]);
-
-    const closeOnly = await readWithCloseFault();
-    assert.strictEqual(closeOnly, closeError);
-    assert.strictEqual(await readWithCloseFault({ error: primary }, false), primary);
-    assert.strictEqual(await readWithCloseFault({ error: undefined }, false), undefined);
-    assert.deepEqual(await readWithCloseFault(undefined, false), Buffer.from('resource bytes'));
   } finally {
-    originalFsExports.rmSync(value.cache, { recursive: true, force: true });
+    try {
+      await mock.module('node:fs', () => originalFsExports);
+    } finally {
+      mock.restore();
+      originalFsExports.rmSync(value.cache, { recursive: true, force: true });
+    }
+
+    const restoredFs = await import('node:fs');
+    assert.strictEqual(restoredFs.closeSync, originalFsExports.closeSync);
+    assert.strictEqual(restoredFs.readFileSync, originalFsExports.readFileSync);
   }
 });
 
@@ -453,13 +443,14 @@ test('nested cache revalidates warm resources and rejects altered inventories', 
     const original = readFileSync(file);
     writeFileSync(file, 'tampered');
     await assert.rejects(materializeResources(options), /Resource payload differs/);
-    writeFileSync(file, original);
+    assert.equal(readFileSync(file, 'utf8'), 'tampered');
     rmSync(file);
     await assert.rejects(materializeResources(options), /Resource tree is partial/);
     writeFileSync(file, original);
     const foreign = path.join(destination, 'unmanaged.txt');
     writeFileSync(foreign, 'foreign');
     await assert.rejects(materializeResources(options), /Resource tree contains an unknown file/);
+    assert.equal(readFileSync(foreign, 'utf8'), 'foreign');
     rmSync(foreign);
     assert.equal(await materializeResources(options), destination);
   } finally {

@@ -13,12 +13,14 @@ import {
 } from '../src/contracts/check-primitives.ts';
 
 test('digest and version rules keep their separate strictness', () => {
-  expect(sha256Hex('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
-  expect(sha256Hex(new Uint8Array([97, 98, 99]))).toBe(sha256Hex('abc'));
+  const expected = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+  expect(sha256Hex('abc')).toBe(expected);
+  expect(sha256Hex(new Uint8Array([97, 98, 99]))).toBe(expected);
   expect(SHA256_HEX.test('a'.repeat(64))).toBe(true);
 
   for (const digest of ['A'.repeat(64), 'a'.repeat(63), 'a'.repeat(65), 'g'.repeat(64), `${'a'.repeat(64)}\n`])
     expect(SHA256_HEX.test(digest)).toBe(false);
+  expect(stableVersionParts('0.1.' + Number.MAX_SAFE_INTEGER)).toEqual([0, 1, Number.MAX_SAFE_INTEGER]);
   expect(stableVersionParts('0.1.20')).toEqual([0, 1, 20]);
 
   for (const version of ['01.2.3', '1.2', '1.2.3-rc', '-1.2.3', `${Number.MAX_SAFE_INTEGER + 1}.0.0`])
@@ -56,6 +58,7 @@ test('StateVersion field rules keep their separate strictness', () => {
     [{ revision: -1, digest }, [false, true, true, true]],
     [{ revision: 1, digest: 'x' }, [false, false, true, true]],
     [{ revision: 1.5, digest }, [false, false, false, true]],
+    [{ revision: Number.MAX_SAFE_INTEGER + 1, digest }, [false, false, false, true]],
     [{ revision: NaN, digest }, [false, false, false, true]],
     [{ revision: '1', digest }, [false, false, false, false]],
     [{ revision: 1, digest: [digest] }, [false, false, false, false]],

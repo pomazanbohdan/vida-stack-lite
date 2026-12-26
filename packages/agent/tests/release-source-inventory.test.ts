@@ -17,11 +17,12 @@ test('the release source inventory has the expected ordered roots', () => {
 });
 
 test('a caller cannot change the release source inventory', () => {
-  const original = getReleaseSourceRoots();
+  const original = structuredClone(getReleaseSourceRoots());
   const changed = getReleaseSourceRoots();
   const first = changed[0];
   assert.ok(first);
-  Reflect.set(first, 'path', 'foreign');
-  changed.pop();
+  assert.equal(Reflect.set(first, 'path', 'foreign'), true);
+  assert.equal(first.path, 'foreign');
+  assert.deepEqual(changed.pop(), original.at(-1));
   assert.deepEqual(getReleaseSourceRoots(), original);
 });

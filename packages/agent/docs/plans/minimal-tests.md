@@ -30,7 +30,6 @@ title: Ревізія тестів Agent у межах лімітів
 підготовкою варто перевіряти разом. Тривалість сама по собі не виправдовує вилучення тесту.
 
 - [ ] `tests/host-unprepared-journal.test.ts`
-- [ ] `tests/maintained-source-inventory.test.ts`
 - [ ] `tests/no-comments-plugin.test.ts`
 - [ ] `tests/observed-testing.test.ts`
 - [ ] `tests/portable-instructions.test.ts`
@@ -48,17 +47,12 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/bun/task-source-binding.test.ts`
 - [ ] `tests/campaign-evidence.test.ts`
 - [ ] `tests/candidate-preflight.test.ts`
-- [ ] `tests/captured-json-module.test.ts`
-- [ ] `tests/captured-module-contents.test.ts`
-- [ ] `tests/check-primitives.unit.test.ts`
 - [ ] `tests/ci-runtime-diagnostic.test.ts`
 - [ ] `tests/cli-error-properties.test.ts`
 - [ ] `tests/completed-source-journal.test.ts`
 - [ ] `tests/contour-measurements.test.ts`
 - [ ] `tests/cross-file-interference-canary.test.ts`
 - [ ] `tests/deferred-attestation.test.ts`
-- [ ] `tests/environment-path.test.ts`
-- [ ] `tests/execution-catalog-compiler-gates.test.ts`
 - [ ] `tests/final-crap-evidence.test.ts`
 - [ ] `tests/focused-test-guard.test.ts`
 - [ ] `tests/forward-controller-values.test.ts`
@@ -71,7 +65,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/initial-source-phase-timing.test.ts`
 - [ ] `tests/linux-release-install.test.ts`
 - [ ] `tests/local-work-item-fixture-custody.test.ts`
-- [ ] `tests/mastra-ledger-codec.property.test.ts`
 - [ ] `tests/measured-quality-maxima.test.ts`
 - [ ] `tests/mutation-output-slow-sync.test.ts`
 - [ ] `tests/native-mutation-mechanics.test.ts`
@@ -86,23 +79,13 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/quality-final-prerequisite.test.ts`
 - [ ] `tests/quality-image-mounts.test.ts`
 - [ ] `tests/reclaim-guard-native.test.ts`
-- [ ] `tests/release-file-identity.test.ts`
-- [ ] `tests/release-source-inventory.test.ts`
-- [ ] `tests/release-tag-readback.test.ts`
 - [ ] `tests/research-source-catalog.test.ts`
 - [ ] `tests/run-cli-main.test.ts`
-- [ ] `tests/runtime-endpoint-comparison.test.ts`
-- [ ] `tests/runtime-timing-output.test.ts`
 - [ ] `tests/safe-repository-decision-core.test.ts`
 - [ ] `tests/safe-repository-linux-simulation.test.ts`
 - [ ] `tests/schema-registry.test.ts`
 - [ ] `tests/sdk-artifact-capture.test.ts`
 - [ ] `tests/sdk-test-input-mode.test.ts`
-- [ ] `tests/standalone-compile-options.test.ts`
-- [ ] `tests/standalone-identity-target.test.ts`
-- [ ] `tests/standalone-resource-custody-contract.test.ts`
 - [ ] `tests/target-critical-section.test.ts`
 - [ ] `tests/ts-only-source-gate.test.ts`
-- [ ] `tests/windows-push-profile.test.ts`
-- [ ] `tests/windows-readonly-metadata.test.ts`
 - [ ] `tests/work-item-catalog.test.ts`

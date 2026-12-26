@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -110,7 +110,7 @@ describe.skipIf(!windowsOnly)('Windows push profile execution', () => {
             "test('checks its input', () => {",
             "  writeFileSync('tests-ran', '');",
             phase === 'tests' ? "  writeFileSync('tracked.txt', 'after');" : '',
-            '  expect(1).toBe(1);',
+            "  expect(process.env.VIDA_TEST_PROFILE_ENV).toBe('retained');",
             '});',
           ].join('\n'),
         ),
@@ -128,6 +128,9 @@ describe.skipIf(!windowsOnly)('Windows push profile execution', () => {
       /maintained input drift/,
     );
     assert.equal(environment.GIT_DIR, path.join(fixture, 'foreign.git'));
+    assert.equal(environment.GIT_WORK_TREE, path.join(fixture, 'foreign-checkout'));
+    assert.equal(environment.GIT_INDEX_FILE, path.join(fixture, 'foreign-index'));
+    assert.equal(readFileSync(tracked, 'utf8'), 'after');
     assert.ok(existsSync(path.join(fixture, 'static-ran')));
     assert.equal(existsSync(path.join(fixture, 'tests-ran')), phase === 'tests');
   });
@@ -204,6 +207,7 @@ describe.skipIf(!windowsOnly)('Windows push profile execution', () => {
     expect(result.processCustody?.native_job?.assigned_before_resume).toBe(true);
     expect(result.processCustody?.native_job?.active_processes).toBe(0);
     expect(result.output_capture?.complete).toBe(true);
+    expect(lstatSync(path.join(fixtureRoot, 'never-created'), { throwIfNoEntry: false })).toBeUndefined();
     const observations: unknown = JSON.parse(await readFile(path.join(fixtureRoot, 'observations.json'), 'utf8'));
     assert.deepEqual(observations, [
       ['named-sync', 'ERR_VIDA_TEST_SYMLINK_DISABLED'],

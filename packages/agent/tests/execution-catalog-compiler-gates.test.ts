@@ -13,15 +13,20 @@ function expectHighRiskGateRefused(contract: WorkflowObligationGate): void {
   const graph = obligationGraph('high');
   expect(() => validateObligations(graph)).not.toThrow();
 
-  for (const stage of graph.stages)
-    stage.assignments = stage.assignments.filter((assignment) => assignment.contract !== contract);
+  const owners = graph.stages.filter((stage) =>
+    stage.assignments.some((assignment) => assignment.contract === contract),
+  );
 
-  for (const emptied of graph.stages.filter((stage) => stage.assignments.length === 0)) {
-    graph.stages = graph.stages.filter((stage) => stage !== emptied);
+  expect(owners).toHaveLength(1);
+  const owner = owners[0]!;
+  owner.assignments = owner.assignments.filter((assignment) => assignment.contract !== contract);
+
+  if (!owner.assignments.length) {
+    graph.stages = graph.stages.filter((stage) => stage !== owner);
 
     for (const stage of graph.stages) {
-      stage.consumes = stage.consumes.filter((artifact) => !emptied.produces.includes(artifact));
-      stage.required_after = stage.required_after.flatMap((id) => (id === emptied.id ? emptied.required_after : [id]));
+      stage.consumes = stage.consumes.filter((artifact) => !owner.produces.includes(artifact));
+      stage.required_after = stage.required_after.flatMap((id) => (id === owner.id ? owner.required_after : [id]));
     }
   }
 
@@ -39,6 +44,7 @@ test('catalog-t01-refuse-high-risk-graph-without-focused-review', () => {
 
 test('catalog-t01-refuse-sequential-second-develop', () => {
   const graph = obligationGraph('low');
+  expect(() => validateObligations(graph)).not.toThrow();
   graph.stages.push(
     obligationStage(
       'follow_up_develop',
@@ -49,5 +55,5 @@ test('catalog-t01-refuse-sequential-second-develop', () => {
       ['implement'],
     ),
   );
-  expect(() => validateObligations(graph)).toThrow(/develop/);
+  expect(() => validateObligations(graph)).toThrow('Workflow requires exactly one develop stage.');
 });

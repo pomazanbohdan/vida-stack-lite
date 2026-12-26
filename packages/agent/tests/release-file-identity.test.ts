@@ -104,14 +104,16 @@ test('adjacent file ids above 2^53 stay distinct in saved and compared identitie
   expect(Number(LOW)).toBe(Number(HIGH));
   const { file } = fixture();
 
-  const low = releaseStatIdentity(withId(file, LOW)),
-    high = releaseStatIdentity(withId(file, HIGH));
+  const lowStat = withId(file, LOW);
+  const highStat = withId(file, HIGH);
+  const low = releaseStatIdentity(lowStat);
+  const high = releaseStatIdentity(highStat);
 
   expect(low[1]).toBe('9007199254740992');
   expect(high[1]).toBe('9007199254740993');
   expect(parseReleaseFileIdentity(JSON.parse(JSON.stringify(high)))).toEqual(high);
-  expect(sameReleaseFileImage(withId(file, HIGH), withId(file, HIGH))).toBe(true);
-  expect(sameReleaseFileImage(withId(file, LOW), withId(file, HIGH))).toBe(false);
+  expect(sameReleaseFileImage(highStat, withId(file, HIGH))).toBe(true);
+  expect(sameReleaseFileImage(lowStat, highStat)).toBe(false);
 });
 
 test('disposition rejects a byte-identical replacement with an adjacent file id above 2^53', () => {
@@ -144,14 +146,18 @@ test('a replacement whose id differs only above 2^53 is refused while the Source
   const { root, file } = fixture();
   reportIds(file, [LOW, HIGH]);
 
-  expect(() => releaseSourceInputs(root, 'source')).toThrow('Source changed during read');
+  const observations: SourceObservation[] = [];
+  expect(() => releaseSourceInputs(root, 'source', observations)).toThrow('Source changed during read');
+  expect(observations).toEqual([]);
 });
 
 test('a captured entry replaced by an adjacent id above 2^53 is refused', () => {
   const { root, file } = fixture();
   reportIds(file, [LOW, HIGH]);
 
-  expect(() => captureReleaseEntry(root, 'source/member.txt').read(64)).toThrow(/changed/);
+  const entry = captureReleaseEntry(root, 'source/member.txt');
+  expect(entry.stat.ino).toBe(LOW);
+  expect(() => entry.read(64)).toThrow(/release file changed|repair input changed/);
 });
 
 test('retarget observation sweep refuses parent replacement before returning', () => {

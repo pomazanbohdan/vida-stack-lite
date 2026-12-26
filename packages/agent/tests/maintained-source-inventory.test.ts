@@ -76,20 +76,18 @@ test('initialization resource copying preserves sources and excludes exact custo
         `schemas/.vida-resource-lock-${'a'.repeat(64)}.lock.reclaim/owner.json`,
       ];
 
-    for (const file of [...retained, ...excluded]) {
-      mkdirSync(path.dirname(path.join(source, file)), { recursive: true });
-      writeFileSync(path.join(source, file), `${file}\n`);
-    }
+    const write = fixtureWriter(source);
+    const inputs = [...retained, ...excluded];
+
+    for (const file of inputs) write(file, `${file}\n`);
 
     const bundle = createInitializationBundle(source, destination, ['schemas']);
 
-    for (const file of retained)
-      expect(readFileSync(path.join(bundle, file))).toEqual(readFileSync(path.join(source, file)));
+    for (const file of inputs) expect(readFileSync(path.join(source, file), 'utf8')).toBe(`${file}\n`);
 
-    for (const file of excluded) {
-      expect(() => lstatSync(path.join(bundle, file))).toThrow(/ENOENT/);
-      expect(readFileSync(path.join(source, file), 'utf8')).toBe(`${file}\n`);
-    }
+    for (const file of retained) expect(readFileSync(path.join(bundle, file), 'utf8')).toBe(`${file}\n`);
+
+    for (const file of excluded) expect(() => lstatSync(path.join(bundle, file))).toThrow(/ENOENT/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -153,19 +151,12 @@ test('runtime executable inventory excludes lock reclaim metadata while retainin
 
     for (const file of metadata) write(file, ownerBytes.toString());
 
-    const ownerSnapshots = metadata.map((file) => {
+    const snapshot = (file: string) => {
       const target = path.join(root, file);
-      const stat = lstatSync(target);
+      const { dev, ino, size, mtimeNs } = lstatSync(target, { bigint: true });
 
-      return {
-        file,
-        bytes: readFileSync(target),
-        dev: stat.dev,
-        ino: stat.ino,
-        size: stat.size,
-        mtimeMs: stat.mtimeMs,
-      };
-    });
+      return { file, bytes: readFileSync(target), dev, ino, size, mtimeNs };
+    };
 
     const retainedSources = [
       'schemas/.x.schema.json',
@@ -175,46 +166,25 @@ test('runtime executable inventory excludes lock reclaim metadata while retainin
       'schemas/foo.schema.json.lock.reclaim.extra/owner.json',
     ];
 
-    const schemaSnapshots = retainedSources.map((file) => ({ file, bytes: readFileSync(path.join(root, file)) }));
+    const inputs = [...metadata, ...retainedSources];
+    const before = inputs.map(snapshot);
     const inventory = runtimeExecutableInventory(root, 'source');
-    expect(inventory).toContain('src/host.ts');
-    expect(inventory).toContain('schemas/.x.schema.json');
-    expect(inventory).toContain('schemas/.ordinary-hidden/kept.schema.json');
-    expect(inventory).toContain('schemas/.x.schema.json.cas.lock.reclaim.extra/owner.json');
-    expect(inventory).toContain('schemas/foo.schema.json');
-    expect(inventory).toContain('schemas/foo.schema.json.lock.reclaim.extra/owner.json');
-
-    for (const file of metadata) expect(inventory).not.toContain(file);
     const standaloneInputs = standaloneBuildInputInventory(root);
+    const expectedSchemas = [...retainedSources].sort();
+
+    for (const files of [inventory, standaloneInputs]) {
+      expect(files).toContain('src/host.ts');
+      expect(files.filter((file) => file.startsWith('schemas/'))).toEqual(expectedSchemas);
+    }
+
     // bin/bun.ts imports this leaf directly; it must reach the native payload.
     expect(standaloneInputs).toContain('tooling/owned-cleanup-completion.ts');
-    expect(standaloneInputs).toContain('src/host.ts');
-    expect(standaloneInputs).toContain('schemas/.x.schema.json');
-    expect(standaloneInputs).toContain('schemas/.ordinary-hidden/kept.schema.json');
-    expect(standaloneInputs).toContain('schemas/.x.schema.json.cas.lock.reclaim.extra/owner.json');
-    expect(standaloneInputs).toContain('schemas/foo.schema.json');
-    expect(standaloneInputs).toContain('schemas/foo.schema.json.lock.reclaim.extra/owner.json');
     expect(standaloneInputs).toContain('instructions/runtime.md');
     expect(standaloneInputs).toContain('templates/agent.md');
     expect(standaloneInputs).toContain('dist/src/index.js');
     expect(standaloneInputs).toContain('dist/schemas/runtime.schema.json');
 
-    for (const file of metadata) expect(standaloneInputs).not.toContain(file);
-
-    for (const snapshot of ownerSnapshots) {
-      const target = path.join(root, snapshot.file);
-      const after = lstatSync(target);
-      expect(readFileSync(target)).toEqual(snapshot.bytes);
-      expect({ dev: after.dev, ino: after.ino, size: after.size, mtimeMs: after.mtimeMs }).toEqual({
-        dev: snapshot.dev,
-        ino: snapshot.ino,
-        size: snapshot.size,
-        mtimeMs: snapshot.mtimeMs,
-      });
-    }
-
-    for (const snapshot of schemaSnapshots)
-      expect(readFileSync(path.join(root, snapshot.file))).toEqual(snapshot.bytes);
+    expect(inputs.map(snapshot)).toEqual(before);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

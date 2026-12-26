@@ -50,20 +50,19 @@ test('standalone checks the captured dependency manifest against its pin and its
   try {
     mkdirSync(path.dirname(manifestPath), { recursive: true });
     writeFileSync(manifestPath, pinned);
-    verifyDependencyManifests(stage, dependencies, payload);
+    const verify = () => verifyDependencyManifests(stage, dependencies, payload);
+    verify();
     payload.set(relative, wrong);
-    assert.throws(() => verifyDependencyManifests(stage, dependencies, payload), /differs from payload/);
+    assert.throws(verify, /differs from payload/);
     writeFileSync(manifestPath, wrong);
-    assert.throws(
-      () => verifyDependencyManifests(stage, dependencies, payload),
-      /Frozen production dependency differs/,
-    );
+    assert.throws(verify, /Frozen production dependency differs/);
     payload.set(relative, pinned);
-    assert.throws(() => verifyDependencyManifests(stage, dependencies, payload), /differs from payload/);
+    assert.throws(verify, /differs from payload/);
     writeFileSync(manifestPath, Buffer.concat([pinned, Buffer.from('\n')]));
-    assert.throws(() => verifyDependencyManifests(stage, dependencies, payload), /differs from payload/);
+    assert.throws(verify, /differs from payload/);
+    writeFileSync(manifestPath, pinned);
     payload.clear();
-    assert.throws(() => verifyDependencyManifests(stage, dependencies, payload), /differs from payload/);
+    assert.throws(verify, /differs from payload/);
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }
@@ -211,6 +210,7 @@ async function verifyManifestFields() {
 
     for (const [field, substituted] of Object.entries({
       schema: { ...manifest, schema: 'VidaStandaloneBuild/v2' },
+      pin: { ...manifest, pin: '0.0.0' },
       version: { ...manifest, version: '1.2.4' },
       target: { ...manifest, target: 'bun-foreign-x64' },
       file: { ...manifest, asset: { ...asset, file: 'vida-agent-bun-foreign-x64' } },
@@ -300,6 +300,7 @@ test('embedded routes dispatch their packaged WorkItem and Source report command
       });
 
       assert.equal(child.error, undefined);
+      assert.equal(child.signal, null);
       assert.equal(child.status, 0, child.stderr);
       assert.deepEqual(JSON.parse(child.stdout), { filename, args });
     }

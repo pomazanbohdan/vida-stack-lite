@@ -1089,11 +1089,6 @@
       "count": 2
     }
   },
-  "tests/captured-json-module.test.ts": {
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 3
-    }
-  },
   "tests/cedar-validation.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 1
@@ -1239,11 +1234,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 4
-    }
-  },
-  "tests/execution-catalog-contract.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 3
     }
   },
   "tests/final-assurance-public.test.ts": {
