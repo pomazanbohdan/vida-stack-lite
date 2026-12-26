@@ -1475,14 +1475,33 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
         'prior terminal owner release differs from this exact attributed request',
       );
     } else {
+      const replay =
+        operationId.startsWith('session-release-') &&
+        journal.state.source_scope &&
+        journal.state.source_scope.digest !== work.binding.work_source_revision
+          ? store.matchesWriterSuspension(
+              {
+                identity: { ...identity, project_ids: [...identity.project_ids] },
+                attempt: journal.state.attempt,
+                run_id: journal.state.run_id,
+                work_version: host.workVersion,
+                journal_version: journal.version,
+              },
+              host.ledgerVersion,
+              host.maintenanceGeneration,
+              { operationId, nativeSessionHandle, userRequestPointer },
+            )
+          : undefined;
+
       requireSuspension(
         work.execution.status === 'suspended' &&
-          (options.bookkeepingHistory ?? host.ledger).operations.some(
-            (operation) =>
-              operation.kind === 'release' &&
-              operation.operation_id === operationId &&
-              operation.decision_pointer === userRequestPointer,
-          ),
+          (replay ??
+            (options.bookkeepingHistory ?? host.ledger).operations.some(
+              (operation) =>
+                operation.kind === 'release' &&
+                operation.operation_id === operationId &&
+                operation.decision_pointer === userRequestPointer,
+            )),
         'prior suspension is not the same attributed request',
       );
     }

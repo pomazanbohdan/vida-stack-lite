@@ -25,6 +25,7 @@ import {
   readWorkspacePausedReleaseArchive,
   readBookkeepingArchive,
   readTerminalOwnerArchive,
+  readWriterPostimageArchive,
   assertBookkeepingRelease,
   rolloverSuccessor,
   type RolloverPause,
@@ -10563,6 +10564,86 @@ export class HostStateStore {
 
     return this.#database
       .transaction(() => readWorkspaceLedgerArchive(this.#database, this.#workspaceId, locator))
+      .deferred();
+  }
+
+  /** Read-only attribution for an already suspended writer. Never return archived rights. */
+  matchesWriterSuspension(
+    point: PausedReleasePoint,
+    ledgerVersion: StateVersion,
+    generation: number,
+    request: { operationId: string; nativeSessionHandle: string; userRequestPointer: string },
+  ) {
+    requireState(!this.#database.inTransaction, 'nested writer suspension inspection forbidden');
+
+    return this.#database
+      .transaction(() => {
+        const host = this.#read(point.identity);
+        const work = host.work;
+
+        requireState(
+          work !== null &&
+            work.lease === null &&
+            work.execution.status === 'suspended' &&
+            sameJson(host.workVersion, point.work_version) &&
+            sameJson(host.ledgerVersion, ledgerVersion) &&
+            host.maintenanceGeneration === generation,
+          'writer suspension state changed',
+        );
+
+        const journal = this.#readWorkSessionJournal(point.identity, work);
+        requireState(
+          journal !== null &&
+            journal.attempt === point.attempt &&
+            journal.state.run_id === point.run_id &&
+            sameJson(journal.version, point.journal_version),
+          'writer suspension journal changed',
+        );
+
+        const archive = readWriterPostimageArchive(this.#database, this.#workspaceId, point);
+
+        if (!archive) return undefined;
+        const { locator, ledger } = archive;
+        const root = this.#repositoryRoot;
+
+        if (!root) throw new HostStateError('writer postimage requires a bound repository');
+
+        const before = this.#readAdmissionSource(
+          work,
+          loadRuntimeConfig(root).control.work_root,
+          journal.attempt,
+          requireSafeRepositoryAccess(root),
+        );
+
+        const writer = writerPostimageEvidence(work, journal.state, before);
+        requireState(sameJson(writer, locator.writer), 'writer postimage locator differs');
+
+        const release = rolloverReleaseSelector(ledger)(
+          work.binding.allowed_resources,
+          point.identity,
+          work.binding.work_source_revision,
+          { journalDigest: journal.version.digest, writer, work },
+        );
+
+        requireState(
+          release.ticket_id === locator.ticket_id &&
+            release.claim_id === locator.claim_id &&
+            release.release_operation_id === locator.release_operation_id,
+          'writer postimage release differs',
+        );
+
+        return (
+          request.operationId === release.release_operation_id &&
+          ledger.operations.some(
+            (op) =>
+              op.kind === 'release' &&
+              op.ticket_id === release.ticket_id &&
+              op.operation_id === request.operationId &&
+              op.thread_id === request.nativeSessionHandle &&
+              op.decision_pointer === request.userRequestPointer,
+          )
+        );
+      })
       .deferred();
   }
 

@@ -243,16 +243,36 @@ export function readBookkeepingArchive(database: Database, workspaceId: string, 
   return { ledger, locator };
 }
 
-export function readTerminalOwnerArchive(database: Database, workspaceId: string, point: PausedReleasePoint) {
+function readAttributedArchive(database: Database, workspaceId: string, point: PausedReleasePoint, label: string) {
   if (!hasLedgerRolloverSchema(database)) return undefined;
   const locator = readPausedLocator(database, workspaceId, point);
 
   if (!locator) return undefined;
-
-  if (locator.schema !== 'TerminalOwnerArchiveLocator/v1') throw Error('terminal release locator differs');
   const { receipt, ledger } = readVerifiedLedgerArchive(database, workspaceId, locator.archive);
 
-  if (receipt.operation_id !== locator.operation_id) throw Error('terminal release rollover differs');
+  if (receipt.operation_id !== locator.operation_id) throw Error(label + ' rollover differs');
+
+  return { locator, ledger };
+}
+
+export function readWriterPostimageArchive(database: Database, workspaceId: string, point: PausedReleasePoint) {
+  const archive = readAttributedArchive(database, workspaceId, point, 'writer postimage');
+
+  if (!archive) return undefined;
+  const { locator, ledger } = archive;
+
+  if (locator.schema !== 'WriterPostimageArchiveLocator/v1') throw Error('writer postimage locator differs');
+
+  return { locator, ledger };
+}
+
+export function readTerminalOwnerArchive(database: Database, workspaceId: string, point: PausedReleasePoint) {
+  const archive = readAttributedArchive(database, workspaceId, point, 'terminal release');
+
+  if (!archive) return undefined;
+  const { locator, ledger } = archive;
+
+  if (locator.schema !== 'TerminalOwnerArchiveLocator/v1') throw Error('terminal release locator differs');
 
   return { locator, ledger };
 }

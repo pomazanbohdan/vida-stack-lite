@@ -18,6 +18,19 @@ import { suspendLocalWork } from '../src/orchestration/suspend-local-work.ts';
 import { createFailedFinalCorrectionFixture } from './helpers/failed-final-correction-fixture.ts';
 import { acquireRolloverFence, rolloverStore } from './helpers/ledger-rollover-fixture.ts';
 
+function verifyReplayRefusals(input: Parameters<typeof suspendLocalWork>[0], before: HostStateSnapshot) {
+  const { journal } = input;
+  const stale = { ...journal, version: { ...journal.version, revision: journal.version.revision + 1 } };
+  expect(() => suspendLocalWork({ ...input, journal: stale })).toThrow(/writer suspension journal changed/);
+  expect(() => suspendLocalWork({ ...input, requestIntent: 'linked_correction' })).toThrow(/same attributed request/);
+  expect(() => suspendLocalWork({ ...input, userRequestPointer: 'fixture:foreign' })).toThrow(
+    /same attributed request/,
+  );
+  expect(() => suspendLocalWork({ ...input, expectedMaintenanceGeneration: before.maintenanceGeneration })).toThrow(
+    /maintenance generation/,
+  );
+}
+
 function verifyWriterProof(
   paused: HostStateSnapshot,
   identity: WorkIdentity,
@@ -116,6 +129,7 @@ test('writer postimage rollover verifies the admitted snapshot and keeps the rel
     };
 
     const paused = suspendLocalWork(input);
+    expect(suspendLocalWork(input)).toEqual(paused);
     verifyWriterProof(paused, identity, journal, bytes);
     installLedgerRolloverSchemaOnCopy(database, sha256Hex(database.serialize()));
     const maintenance = rolloverStore(database, identity.project_ids, root);
@@ -139,6 +153,7 @@ test('writer postimage rollover verifies the admitted snapshot and keeps the rel
 
     expect(() => store.readPausedReleaseArchive(point)).toThrow(/writer postimage/);
     const after = store.readWorkSessionSnapshot(identity, 1);
+    expect(suspendLocalWork(input)).toEqual(after.host);
     expect(after.host.work).toEqual(paused.work);
     expect(after.host.ledger?.tickets).toEqual([]);
     expect(after.journal?.version).toEqual(journal.version);
@@ -154,12 +169,24 @@ test('writer postimage rollover verifies the admitted snapshot and keeps the rel
     update.run(changed, sha256Hex(changed));
     const corrupt = database.serialize();
     expect(() => maintenance.commitLedgerRollover(second, current)).toThrow(/writer postimage locator differs/);
+    expect(() => suspendLocalWork(input)).toThrow(/maintenance fence/);
     expect(database.serialize()).toEqual(corrupt);
     const restored = canonicalJson(locator);
     update.run(restored, sha256Hex(restored));
     maintenance.commitLedgerRollover(second, current);
     await maintenance.releaseMaintenanceFence(second);
     expect(readPausedLocator(database, maintenance.workspaceId, point)).toEqual(locator);
+    const final = store.readHostStateSnapshot(identity);
+    update.run(changed, sha256Hex(changed));
+    expect(() => suspendLocalWork(input)).toThrow(/writer postimage locator differs/);
+    update.run(restored, sha256Hex(restored));
+    const stable = database.serialize();
+    expect(suspendLocalWork(input)).toEqual(final);
+    verifyReplayRefusals(input, before);
+    writeFileSync(file, Buffer.concat([bytes, Buffer.from(' ')]));
+    expect(() => suspendLocalWork(input)).toThrow(/admission source changed/);
+    writeFileSync(file, bytes);
+    expect(database.serialize()).toEqual(stable);
     completed = true;
   } finally {
     f.close(completed);

@@ -3496,7 +3496,13 @@ admission artifact, exact reported file changes within implementation scope,
 the writer lease and the handoff to an execution-only ticket released by
 `session-release` or `settled-writer-release`. Historical expired reports may
 retain the same recovery marker in both records for archival comparison only.
-This locator grants no resume or replacement rights.
+An exact ordinary `session-release` replay still requires the normal Host
+result check. In one read transaction, verify the current Work, Ledger,
+maintenance generation and Journal against the observed pause, then recheck
+the archived receipt, writer evidence, ticket, claim and attributed release.
+Return the current Host snapshot without a write. A changed pointer, intent
+or explicitly stale maintenance generation fails. This locator grants no
+resume or replacement rights.
 
 Missing or ambiguous releases and terminal synthesis captures refuse rollover.
 A single pending research activation on a suspended Work without a lease or
