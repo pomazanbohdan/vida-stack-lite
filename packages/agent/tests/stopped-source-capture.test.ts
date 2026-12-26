@@ -45,7 +45,11 @@ import {
   runSourcePrewriterPublicActions,
 } from './helpers/public-prewriter-fixture.ts';
 import { createPublicCliFixturePhaseMarker } from './helpers/public-cli-fixture-runner.ts';
-import { containedControllerFixture, type ContainedControllerFixture } from './contained-controller-fixture.ts';
+import {
+  containedControllerFixture,
+  containedSetupTimeoutMs,
+  type ContainedControllerFixture,
+} from './contained-controller-fixture.ts';
 import * as bunCommands from '../bin/bun.ts';
 import { snapshotRuntimePackageSources } from '../src/orchestration/scoped-source-snapshot.ts';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
@@ -350,9 +354,7 @@ async function publicRun(args: string[], runner: typeof run = run): Promise<Json
 const bundle = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let runtimeConfigTemplate: string | undefined;
 let containedPackage: ContainedControllerFixture | undefined;
-let containedPreparationFailed = false;
-let containedPreparationFailure: unknown;
-let candidateBinding: string | undefined;
+let containedPreparationFailure: { error: unknown } | undefined;
 const cleanupHookOptions = { timeout: 15000 };
 let caseBudget: ExecutionBudget | undefined;
 let containedCasesInFlight = 0;
@@ -364,21 +366,19 @@ const phaseReceipt = process.env.VIDA_STOPPED_SOURCE_PHASE_LOG;
 const markPhase = phaseReceipt === undefined ? undefined : createPublicCliFixturePhaseMarker(phaseReceipt);
 
 function candidateBindingValue(): string {
-  if (!candidateBinding) throw new Error('Contained controller binding is unavailable.');
+  if (!containedPackage?.binding) throw new Error('Contained controller binding is unavailable.');
 
-  return candidateBinding;
+  return containedPackage.binding;
 }
 
 function ensureContainedPackage(prepare = containedControllerFixture): ContainedControllerFixture {
-  if (containedPreparationFailed) throw containedPreparationFailure;
+  if (containedPreparationFailure) throw containedPreparationFailure.error;
 
   if (!containedPackage) {
     try {
       containedPackage = prepare(bundle);
-      candidateBinding = containedPackage.binding;
     } catch (error) {
-      containedPreparationFailed = true;
-      containedPreparationFailure = error;
+      containedPreparationFailure = { error };
       throw error;
     }
   }
@@ -393,7 +393,7 @@ const test = (
   { sourceOnly = false }: { sourceOnly?: boolean } = {},
 ): void => {
   const ownedBody = async () => {
-    if (!sourceOnly && containedPreparationFailed) throw containedPreparationFailure;
+    if (!sourceOnly && containedPreparationFailure) throw containedPreparationFailure.error;
     containedCasesInFlight += 1;
 
     const priorDeferCleanup = deferFixtureCleanup,
@@ -460,7 +460,7 @@ const test = (
       caseBudget = fixturePackage.caseBudget();
       fixturePackage.assertUnchanged();
       caseBudgetValue().remaining();
-    }, 60000);
+    }, containedSetupTimeoutMs);
     bunTest(name, ownedBody, timeout);
   });
 };
@@ -1842,16 +1842,12 @@ test(
   'contained controller setup fences every later attempt after failure including thrown undefined',
   async () => {
     const previousPackage = containedPackage;
-    const previousBinding = candidateBinding;
-    const previousPreparationFailed = containedPreparationFailed;
     const previousPreparationFailure = containedPreparationFailure;
     const deadlineAt = performance.now() + 5000;
 
     try {
       for (const failure of [new Error('controlled controller setup failure'), undefined]) {
         containedPackage = undefined;
-        candidateBinding = undefined;
-        containedPreparationFailed = false;
         containedPreparationFailure = undefined;
         let attempts = 0;
 
@@ -1881,8 +1877,6 @@ test(
       expect(performance.now()).toBeLessThan(deadlineAt);
     } finally {
       containedPackage = previousPackage;
-      candidateBinding = previousBinding;
-      containedPreparationFailed = previousPreparationFailed;
       containedPreparationFailure = previousPreparationFailure;
     }
   },
@@ -1938,10 +1932,11 @@ test(
     let ownedRoot: string | undefined;
     const uncertainResult = process.platform === 'win32' ? { ...result, status: null, signal: null } : result;
 
-    const command = spyOn(bunCommands, 'boundedSpawnSync').mockImplementation((_spawn, _executable, args) => {
+    const command = spyOn(bunCommands, 'boundedSpawnSync').mockImplementation((_spawn, _executable, args, options) => {
       const driver = args.at(-1);
 
       if (!driver?.endsWith('prepare.mjs')) throw new Error('Unexpected inert fixture command.');
+      expect(options.budget?.remaining()).toBeLessThan(containedSetupTimeoutMs);
       ownedRoot = path.dirname(driver);
 
       return uncertainResult;

@@ -72,8 +72,12 @@ function isPreparedController(value: unknown): value is PreparedController {
 }
 
 // Actual controller qualification is package preparation, never consumer authority.
+// Installation and verification share one setup window across the contained cases.
+export const containedSetupTimeoutMs = 120_000;
+
 export function containedControllerFixture(bundle: string): ContainedControllerFixture {
   const budget = executionBudget(undefined, 30000);
+  const preparation = budget.child(containedSetupTimeoutMs, 15_000);
   const root = mkdtempSync(path.join(tmpdir(), 'vida-contained-tests-'));
   const target = path.join(root, 'source');
   const controllerRoot = path.join(root, 'controller');
@@ -167,7 +171,14 @@ console.log(JSON.stringify(await verifyDevelopmentController(${JSON.stringify({ 
   let prepared: PreparedController;
 
   try {
-    const result = execute(process.execPath, bundle, [driver], Infinity, budget, 'contained package prepare+verify');
+    const result = execute(
+      process.execPath,
+      bundle,
+      [driver],
+      Infinity,
+      preparation,
+      'contained package prepare+verify',
+    );
 
     if (result.stderr) process.stderr.write(result.stderr);
     assert.equal(result.status, 0, result.stderr);
