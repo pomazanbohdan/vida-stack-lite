@@ -1434,11 +1434,6 @@
       "count": 1
     }
   },
-  "tests/helpers/fs-safe-native-binding.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    }
-  },
   "tests/helpers/host-state-test-shared.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 1
@@ -1790,21 +1785,8 @@
       "count": 2
     }
   },
-  "tests/native-mutation-proof-reader.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 2
-    }
-  },
   "tests/observed-research-result.test.ts": {
     "anti-slop/no-runtime-typeof": {
-      "count": 1
-    }
-  },
-  "tests/observed-validation.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },
@@ -2071,14 +2053,6 @@
       "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
-    }
-  },
-  "tests/safe-repository-completeness.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
-    "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },

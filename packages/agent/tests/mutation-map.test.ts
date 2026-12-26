@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { TestStatus } from '@stryker-mutator/api/test-runner';
 import { expect, test } from 'bun:test';
 import { linkFixturePath } from '../tooling/admission-gate-fixture.js';
-import { plan, result } from './helpers/mutation-map-fixture.ts';
+import { plan, result, closedLauncher, nativeReceipt, completedBatch } from './helpers/mutation-map-fixture.ts';
 import {
   assertGlobalMutationMap,
   canonicalMutationLocation,
@@ -86,60 +86,23 @@ function nativeProofFixture() {
     sha256: sha256(digest),
   });
 
-  const launcher = (file: string, digest: string, exitCode: number) => ({
-    artifact: artifact(file, digest),
-    result: {
-      exitCode,
-      signal: null,
-      spawnError: null,
-      timedOut: false,
-      processCustody: {
-        pid: 101,
-        scope: 'owned-process-group' as const,
-        terminationObserved: true,
-        processGroupTerminationObserved: true,
-        unrefCalled: false,
-        attempts: [],
-      },
-      output_capture: {
-        complete: true as const,
-        stdout: { bytes: 0, sha256: sha256(''), retained_bytes: 0, truncated: false },
-        stderr: { bytes: 0, sha256: sha256(''), retained_bytes: 0, truncated: false },
-      },
-    },
-  });
+  const receipt = (id: string | null, digest: string) => {
+    const prefix = id === null ? 'baseline' : 'mutant-' + id;
 
-  const receipt = (id: string | null, digest: string) => ({
-    artifact: artifact(id === null ? 'baseline-receipt.json' : `mutant-${id}-receipt.json`, digest),
-    launcher: launcher(
-      id === null ? 'baseline-launcher.json' : `mutant-${id}-launcher.json`,
-      digest,
-      id === null ? 0 : 1,
-    ),
-    binding,
-    tests,
-    active_mutant_id: id,
-    activation_hit_count: id === null ? 0 : 1,
-  });
+    return nativeReceipt(binding, tests, id, artifact(prefix + '-receipt.json', digest), {
+      artifact: artifact(prefix + '-launcher.json', digest),
+      result: closedLauncher(101, id === null ? 0 : 1),
+    });
+  };
 
   const batches: NativeMutationProofEvidence['batches'][number][] = planned.batches.map((batch, index) => ({
     artifact: artifact(`batch-${index}.json`, String.fromCharCode(98 + index)),
-    value: {
-      schema: 'MutationBatchPilotResult/v2',
+    value: completedBatch(
       binding,
-      universe_sha256: planned.universe_sha256,
+      planned.universe_sha256,
       index,
-      elapsed_ms: 1,
-      complete: true,
-      interrupted: false,
-      budget_exhausted: false,
-      resource_blocked: null,
-      results: batch.local_ids.map((local_id, offset) => ({
-        identity: batch.identities[offset]!,
-        local_id,
-        status: 'killed' as const,
-      })),
-    },
+      batch.local_ids.map((local_id, offset) => ({ identity: batch.identities[offset]!, local_id, status: 'killed' })),
+    ),
   }));
 
   const receipts = new Map<string, NativeMutationReceiptReference>(

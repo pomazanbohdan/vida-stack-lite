@@ -1,3 +1,4 @@
+import { assertionBody } from './helpers/mutation-map-fixture.ts';
 import { describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import strykerConfig from '../stryker.config.ts';
@@ -273,17 +274,6 @@ describe('mutation JUnit attribution', () => {
       expect(() => junitOutcome(xml(file, foreign), ['tests/one.test.ts'])).toThrow(/source binding/);
     }
   });
-
-  function assertionBody(file = 'tests/one.test.mjs', id = 1, source: 'bun-expect' | 'node-assert' = 'bun-expect') {
-    return {
-      schema: 'MutationBodyEvent/v1',
-      test_file: file,
-      kind: 'body',
-      body_id: id,
-      assertion_cause: true,
-      assertion_source: source,
-    } satisfies MutationBodyEvent;
-  }
 
   function hookError(hook: string, file = 'tests/one.test.mjs'): MutationBodyEvent {
     return { schema: 'MutationBodyEvent/v1', test_file: file, kind: 'hook', hook, error_observed: true };
