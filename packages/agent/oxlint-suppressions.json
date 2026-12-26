@@ -1146,17 +1146,6 @@
       "count": 1
     }
   },
-  "tests/envelopes-boundary.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 4
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 4
-    }
-  },
   "tests/forward-candidate-authority.test.ts": {
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
