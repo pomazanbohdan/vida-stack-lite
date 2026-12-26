@@ -529,6 +529,8 @@
     ]
   },
   "exclusive": [
+    "tests/bounded-subprocess.test.ts",
+    "tests/mutation-evidence.test.ts",
     "tests/repair-cli-behavior.test.ts",
     "tests/consumer-configuration-archive-recovery.test.ts",
     "tests/bun/terminal-assurance-atomic.test.ts",
