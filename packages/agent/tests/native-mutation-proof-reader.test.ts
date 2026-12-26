@@ -27,9 +27,7 @@ import {
 } from '../tooling/mutation-map.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
-function digest(bytes: Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex');
-}
+const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 const reportFields = {
   schema: 'CandidateNativeMutationReport/v1',
@@ -67,15 +65,14 @@ async function withRoot(run: (root: string) => Promise<void>): Promise<void> {
 }
 
 async function writeRecord(root: string, file: string, value: unknown, flag: 'wx' | 'w' = 'wx') {
-  const bytes = Buffer.from(JSON.stringify(value) + '\n');
-  await writeFile(path.join(root, file), bytes, { flag });
+  const bytes = await writeRaw(root, file, JSON.stringify(value) + '\n', flag);
 
   return { file, bytes: bytes.length, sha256: digest(bytes) };
 }
 
-async function writeRaw(root: string, file: string, value: string) {
+async function writeRaw(root: string, file: string, value: string, flag: 'wx' | 'w' = 'wx') {
   const bytes = Buffer.from(value);
-  await writeFile(path.join(root, file), bytes, { flag: 'wx' });
+  await writeFile(path.join(root, file), bytes, { flag });
 
   return bytes;
 }
@@ -104,31 +101,20 @@ async function prepareInputs(root: string, invocationExecutable: string, scope: 
     tool_fingerprint: sha256(canonicalJson(toolInputs)!),
   };
 
-  const inputFingerprint = qualityFingerprint(fingerprints);
   const partitionSource = mutationPartitionSourceBinding(partition.name, partition.sources, sourceInputs)!;
-
-  const binding = {
-    run_id: 'synthetic-run',
-    partition: partition.name,
-    input_fingerprint: inputFingerprint,
-    ...fingerprints,
-    partition_sources: partitionSource.sourceInputs,
-  };
+  const selection = { partition: partition.name, input_fingerprint: qualityFingerprint(fingerprints), ...fingerprints };
+  const binding = { run_id: 'synthetic-run', ...selection, partition_sources: partitionSource.sourceInputs };
 
   const descriptor = {
     schema: scope === 'partition' ? 'MutationInputDescriptor/v4' : 'MutationInputDescriptor/v3',
-    partition: partition.name,
+    ...selection,
     partition_sources: partitionSource.sources,
     partition_source_inputs: partitionSource.sourceInputs,
     partition_source_fingerprint: partitionSource.fingerprint,
-    source_fingerprint: fingerprints.source_fingerprint,
     tests,
     test_selection: testSelection,
     test_inputs: testInputs,
     tool_inputs: toolInputs,
-    input_fingerprint: inputFingerprint,
-    test_fingerprint: fingerprints.test_fingerprint,
-    tool_fingerprint: fingerprints.tool_fingerprint,
   };
 
   const image = {
@@ -169,10 +155,12 @@ async function prepareInputs(root: string, invocationExecutable: string, scope: 
     ...fingerprints,
   };
 
-  return { root, invocationExecutable, binding, sourceInputs, artifacts, image, plan, parentIdentity, toolInputs };
+  const runner = { root, invocationExecutable, binding, parentIdentity, toolInputs, selection };
+
+  return { runner, sourceInputs, artifacts, image, plan };
 }
 
-type Inputs = Awaited<ReturnType<typeof prepareInputs>>;
+type Runner = Awaited<ReturnType<typeof prepareInputs>>['runner'];
 
 const capture = (bytes: Buffer) => ({
   bytes: bytes.length,
@@ -181,11 +169,10 @@ const capture = (bytes: Buffer) => ({
   truncated: false,
 });
 
-async function rawRun(inputs: Inputs, id: string | null) {
+async function rawRun(inputs: Runner, id: string | null) {
   const { root, invocationExecutable, binding, parentIdentity, toolInputs } = inputs;
   const { test_files: tests, sandbox_root: sandboxRoot } = parentIdentity;
-  const { source_fingerprint, test_fingerprint, tool_fingerprint } = binding;
-
+  const failures = id === null ? 0 : 1;
   const suffix = id === null ? 'dry-run' : sha256(id);
   const base = `${partition.name}-${suffix}`;
   const junitFile = `${base}.xml`;
@@ -196,10 +183,10 @@ async function rawRun(inputs: Inputs, id: string | null) {
   const event =
     id === null ? '' : JSON.stringify({ ...assertionEvent, activation: { mutant_id: id, hit_count: 1 } }) + '\n';
 
-  const junit =
-    id === null
-      ? `<testsuites tests="1" assertions="1" failures="0" errors="0" skipped="0"><testsuite name="selected" file="${tests[0]}" tests="1" assertions="1" failures="0" errors="0" skipped="0"><testcase name="baseline" classname="selected" file="${tests[0]}" assertions="1"/></testsuite></testsuites>`
-      : `<testsuites tests="1" assertions="1" failures="1" errors="0" skipped="0"><testsuite name="selected" file="${tests[0]}" tests="1" assertions="1" failures="1" errors="0" skipped="0"><testcase name="[mutation-body:1] assertion" classname="selected" file="${tests[0]}" assertions="1"><failure type="AssertionError">assertion failed</failure></testcase></testsuite></testsuites>`;
+  const counts = `tests="1" assertions="1" failures="${failures}" errors="0" skipped="0"`;
+  const label = id === null ? 'baseline' : '[mutation-body:1] assertion';
+  const ending = id === null ? '/>' : '><failure type="AssertionError">assertion failed</failure></testcase>';
+  const junit = `<testsuites ${counts}><testsuite name="selected" file="${tests[0]}" ${counts}><testcase name="${label}" classname="selected" file="${tests[0]}" assertions="1"${ending}</testsuite></testsuites>`;
 
   const junitBytes = await writeRaw(root, junitFile, junit);
   const stdout = await writeRaw(root, stdoutFile, 'synthetic runtime stdout\n');
@@ -221,13 +208,9 @@ async function rawRun(inputs: Inputs, id: string | null) {
   const receipt = {
     schema: 'MutationRunnerReceipt/v3',
     run_id: binding.run_id,
-    partition: binding.partition,
+    ...inputs.selection,
     active_mutant_id: id,
     test_files: tests,
-    input_fingerprint: binding.input_fingerprint,
-    source_fingerprint,
-    test_fingerprint,
-    tool_fingerprint,
     command: recordedMutationCommand(command),
     execution_identity: childIdentity,
     execution_identity_digest: identityDigest,
@@ -236,7 +219,7 @@ async function rawRun(inputs: Inputs, id: string | null) {
     spawn_error: null,
     timed_out: false,
     signal: null,
-    exit_code: id === null ? 0 : 1,
+    exit_code: failures,
     process_custody: processCustody,
     junit_file: junitFile,
     junit_sha256: digest(junitBytes),
@@ -251,7 +234,7 @@ async function rawRun(inputs: Inputs, id: string | null) {
   };
 
   const launcher = {
-    exitCode: id === null ? 0 : 1,
+    exitCode: failures,
     signal: null,
     spawnError: null,
     timedOut: false,
@@ -286,11 +269,11 @@ async function syntheticClosure(
   invocationExecutable = process.execPath,
   scope: 'global' | 'partition' = 'global',
 ) {
-  const inputs = await prepareInputs(root, invocationExecutable, scope);
-  const { binding, sourceInputs, artifacts, image, plan, parentIdentity } = inputs;
+  const { runner, sourceInputs, artifacts, image, plan } = await prepareInputs(root, invocationExecutable, scope);
+  const { binding, parentIdentity } = runner;
   const tests = parentIdentity.test_files;
-  const baseline = await rawRun(inputs, null);
-  const mutant = await rawRun(inputs, 'mutant-1');
+  const baseline = await rawRun(runner, null);
+  const mutant = await rawRun(runner, 'mutant-1');
   const cases = [{ test_file: tests[0]!, name: 'baseline', outcome: 'passed' as const }];
   const baselineRecord = { status: 'passed' as const, cases, native_receipt: baseline };
   const baselineArtifact = await writeRecord(root, 'baseline.json', baselineRecord);
@@ -342,21 +325,32 @@ async function syntheticClosure(
     await expectRejection(readProof(root, { ...candidate, native_partition_proof: ref }), diagnostic);
   }
 
-  async function rejectContext(changes: Awaited<ReturnType<typeof readRecord>>, diagnostic: string) {
-    const validation_context = await writeRecord(root, contextRef.file, changes, 'w');
+  const row = proof.mutants[0]!;
+
+  type EditedRecord = Awaited<ReturnType<typeof readRecord>>;
+
+  async function rejectContext(record: EditedRecord, diagnostic: string) {
+    const validation_context = await writeRecord(root, contextRef.file, record, 'w');
     await rejectProof({ validation_context }, diagnostic);
   }
 
-  return {
-    candidate,
-    contextRef,
-    proof,
-    read,
-    rejectProof,
-    rejectContext,
-    baselineStdout: `${partition.name}-dry-run.stdout.log`,
-    mutantBody: `${partition.name}-${sha256('mutant-1')}.body.jsonl`,
-  };
+  async function receipt(kind: 'runner' | 'launcher') {
+    const key = `${kind}_receipt` as const;
+    const file = row[key].file;
+    const record = await readRecord(root, file, `Synthetic ${kind} receipt is not an object.`);
+
+    async function reject(diagnostic: string) {
+      const ref = await writeRecord(root, file, record, 'w');
+      await rejectProof({ mutants: [{ ...row, [key]: ref }] }, diagnostic);
+    }
+
+    return { record, reject };
+  }
+
+  const readContext = (message = 'Synthetic validation context is not an object.') =>
+    readRecord(root, contextRef.file, message);
+
+  return { root, candidate, proof, read, rejectProof, rejectContext, readContext, receipt, row };
 }
 
 const partition = {
@@ -383,12 +377,17 @@ function readProof(root: string, report: unknown) {
   });
 }
 
-async function acceptedClosure(root: string, executable = process.execPath) {
-  const closure = await syntheticClosure(root, executable);
-  const accepted = await expectAsyncReturned(closure.read);
-  expect(accepted.proof.full_qualification).toBe(false);
-
-  return closure;
+function withAccepted(
+  run: (closure: Awaited<ReturnType<typeof syntheticClosure>>) => Promise<void>,
+  invocation: 'direct' | 'alias' = 'direct',
+) {
+  return withRoot(async (root) => {
+    const executable = invocation === 'alias' ? path.join(root, 'captured-alias', 'bun') : process.execPath;
+    const closure = await syntheticClosure(root, executable);
+    const accepted = await expectAsyncReturned(closure.read);
+    expect(accepted.proof.full_qualification).toBe(false);
+    await run(closure);
+  });
 }
 
 async function readRecord(root: string, file: string, message: string) {
@@ -400,6 +399,8 @@ async function readRecord(root: string, file: string, message: string) {
 }
 
 describe('offline native mutation proof reader', () => {
+  const invocationMismatch = 'runner receipt does not match the descriptor-derived invocation';
+
   test('v4 admits an exact declared partition closure and rejects a foreign selection contour', async () => {
     await withRoot(async (root) => {
       const closure = await syntheticClosure(root, process.execPath, 'partition');
@@ -429,7 +430,7 @@ describe('offline native mutation proof reader', () => {
     async (kind) => {
       await withRoot(async (root) => {
         const closure = await syntheticClosure(root);
-        const context = await readRecord(root, closure.contextRef.file, 'Synthetic context is malformed.');
+        const context = await closure.readContext('Synthetic context is malformed.');
 
         if (!Array.isArray(context.source_inputs)) throw new Error('Synthetic context is malformed.');
         const rows: unknown[] = context.source_inputs;
@@ -456,7 +457,7 @@ describe('offline native mutation proof reader', () => {
       expect(accepted.proof.mutants).toHaveLength(1);
       expect(accepted.proof.mutants[0]).toMatchObject({ local_id: 'mutant-1', outcome: 'assertion-confirmed-killed' });
 
-      const stdoutFile = path.join(root, closure.baselineStdout);
+      const stdoutFile = path.join(root, `${partition.name}-dry-run.stdout.log`);
       const originalStdout = await readFile(stdoutFile);
       await writeFile(stdoutFile, Buffer.concat([originalStdout, Buffer.from('changed size')]));
       await expectRejection(closure.read(), 'differs from its captured byte count');
@@ -473,57 +474,35 @@ describe('offline native mutation proof reader', () => {
   });
 
   test('rejects missing mutant activation after the complete synthetic closure first succeeds', async () => {
-    await withRoot(async (root) => {
-      const closure = await acceptedClosure(root);
-
-      const bodyBytes = Buffer.from(JSON.stringify(assertionEvent) + '\n');
-      await writeFile(path.join(root, closure.mutantBody), bodyBytes);
-      const mutantRow = closure.proof.mutants[0]!;
-      const receiptPath = mutantRow.runner_receipt.file;
-      const receipt = await readRecord(root, receiptPath, 'Synthetic runner receipt is not an object.');
-      receipt.body_events_bytes = bodyBytes.length;
-      receipt.body_events_sha256 = digest(bodyBytes);
-      const runnerRef = await writeRecord(root, receiptPath, receipt, 'w');
-      await closure.rejectProof(
-        { mutants: [{ ...mutantRow, runner_receipt: runnerRef }] },
-        'runner body and JUnit evidence do not prove the claimed outcome',
-      );
+    await withAccepted(async ({ root, receipt }) => {
+      const file = `${partition.name}-${sha256('mutant-1')}.body.jsonl`;
+      const body = await writeRecord(root, file, assertionEvent, 'w');
+      const { record, reject } = await receipt('runner');
+      record.body_events_bytes = body.bytes;
+      record.body_events_sha256 = body.sha256;
+      await reject('runner body and JUnit evidence do not prove the claimed outcome');
     });
   });
 
   test('rejects a canonical proof mismatch after the complete synthetic closure first succeeds', async () => {
-    await withRoot(async (root) => {
-      const closure = await acceptedClosure(root);
-
-      const mutant = closure.proof.mutants[0]!;
-      await closure.rejectProof({ mutants: [] }, 'receipt set is incomplete');
-      await closure.rejectProof({ mutants: [mutant, mutant] }, 'artifact reference is duplicated');
-      await closure.rejectProof(
-        { universe_sha256: 'f'.repeat(64) },
-        'differs from the canonical exhaustive semantic join',
-      );
+    await withAccepted(async ({ rejectProof, row }) => {
+      await rejectProof({ mutants: [] }, 'receipt set is incomplete');
+      await rejectProof({ mutants: [row, row] }, 'artifact reference is duplicated');
+      await rejectProof({ universe_sha256: 'f'.repeat(64) }, 'differs from the canonical exhaustive semantic join');
     });
   });
 
   test('rejects a persisted infrastructure error after the complete synthetic closure first succeeds', async () => {
-    await withRoot(async (root) => {
-      const closure = await acceptedClosure(root);
-      const mutant = closure.proof.mutants[0]!;
-      const launcherPath = mutant.launcher_receipt.file;
-      const launcher = await readRecord(root, launcherPath, 'Synthetic launcher receipt is not an object.');
-      launcher.spawnError = 'EIO';
-      const launcherRef = await writeRecord(root, launcherPath, launcher, 'w');
-      await closure.rejectProof(
-        { mutants: [{ ...mutant, launcher_receipt: launcherRef }] },
-        'launcher receipt does not prove a closed expected process outcome',
-      );
+    await withAccepted(async ({ receipt }) => {
+      const { record, reject } = await receipt('launcher');
+      record.spawnError = 'EIO';
+      await reject('launcher receipt does not prove a closed expected process outcome');
     });
   });
 
   test('rejects a structurally valid but mismatched captured runtime identity after positive closure', async () => {
-    await withRoot(async (root) => {
-      const closure = await acceptedClosure(root);
-      const context = await readRecord(root, closure.contextRef.file, 'Synthetic validation context is not an object.');
+    await withAccepted(async ({ readContext, rejectContext }) => {
+      const context = await readContext();
 
       for (const key of ['parent_identity_before', 'parent_identity_after']) {
         const identity = context[key];
@@ -532,86 +511,69 @@ describe('offline native mutation proof reader', () => {
         context[key] = { ...identity, arch: 'synthetic-other-arch' };
       }
 
-      await closure.rejectContext(context, 'runner receipt does not match the descriptor-derived invocation');
+      await rejectContext(context, invocationMismatch);
     });
   });
 
   test('accepts a captured invocation alias whose physical executable identity differs, then rejects a mismatched command', async () => {
-    await withRoot(async (root) => {
-      const alias = path.join(root, 'captured-alias', 'bun');
-      const closure = await acceptedClosure(root, alias);
+    await withAccepted(async ({ receipt }) => {
+      const { record, reject } = await receipt('runner');
 
-      const mutant = closure.proof.mutants[0]!;
-      const receiptPath = mutant.runner_receipt.file;
-      const receipt = await readRecord(root, receiptPath, 'Synthetic runner receipt is not an object.');
-
-      if (!Array.isArray(receipt.command) || !isStringValue(receipt.command[0]))
+      if (!Array.isArray(record.command) || !isStringValue(record.command[0]))
         throw new Error('Synthetic runner command is malformed.');
-      const capturedCommand: unknown[] = receipt.command;
-      receipt.command = ['different-captured-command', ...capturedCommand.slice(1)];
-      const runnerRef = await writeRecord(root, receiptPath, receipt, 'w');
-
-      await closure.rejectProof(
-        { mutants: [{ ...mutant, runner_receipt: runnerRef }] },
-        'runner receipt does not match the descriptor-derived invocation',
-      );
-    });
+      const capturedCommand: unknown[] = record.command;
+      record.command = ['different-captured-command', ...capturedCommand.slice(1)];
+      await reject(invocationMismatch);
+    }, 'alias');
   });
 
   test('rejects a relative captured invocation path after the complete synthetic closure first succeeds', async () => {
-    await withRoot(async (root) => {
-      const closure = await acceptedClosure(root, path.join(root, 'captured-alias', 'bun'));
-      const context = await readRecord(root, closure.contextRef.file, 'Synthetic validation context is not an object.');
+    await withAccepted(async ({ readContext, rejectContext }) => {
+      const context = await readContext();
       context.invocation_executable = '../bun';
-      await closure.rejectContext(context, 'captured invocation path is invalid');
-    });
+      await rejectContext(context, 'captured invocation path is invalid');
+    }, 'alias');
   });
 
-  function withFixture(bytes: Buffer, run: (root: string) => Promise<void>) {
+  function rejectStored(json: string, diagnostic: string, proofDigest?: string, overrides: object[] = [{}]) {
     return withRoot(async (root) => {
-      await writeFile(path.join(root, 'proof.json'), bytes, { flag: 'wx' });
-      await run(root);
-    });
-  }
+      const bytes = await writeRaw(root, 'proof.json', json);
 
-  function report(proofBytes: Buffer, proofDigest = digest(proofBytes)) {
-    return {
-      ...reportFields,
-      binding: {
-        run_id: 'run-1',
-        partition: 'main-runtime-core',
-        input_fingerprint: 'a'.repeat(64),
-        source_fingerprint: 'b'.repeat(64),
-        test_fingerprint: 'c'.repeat(64),
-        tool_fingerprint: 'd'.repeat(64),
-        partition_sources: [{ path: 'src/runtime-kernel.ts', sha256: 'e'.repeat(64) }],
-      },
-      tests: ['tests/runtime-kernel-boundary.test.ts'],
-      native_partition_proof: { file: 'proof.json', bytes: proofBytes.length, sha256: proofDigest },
-    };
+      const report = {
+        ...reportFields,
+        binding: {
+          run_id: 'run-1',
+          partition: 'main-runtime-core',
+          input_fingerprint: 'a'.repeat(64),
+          source_fingerprint: 'b'.repeat(64),
+          test_fingerprint: 'c'.repeat(64),
+          tool_fingerprint: 'd'.repeat(64),
+          partition_sources: [{ path: 'src/runtime-kernel.ts', sha256: 'e'.repeat(64) }],
+        },
+        tests: ['tests/runtime-kernel-boundary.test.ts'],
+        native_partition_proof: { file: 'proof.json', bytes: bytes.length, sha256: proofDigest ?? digest(bytes) },
+      };
+
+      for (const changes of overrides) await expectRejection(readProof(root, { ...report, ...changes }), diagnostic);
+    });
   }
 
   test('rejects a persisted v1 proof without upgrading it', async () => {
-    const bytes = Buffer.from('{"schema":"NativeMutationPartitionProof/v1"}');
-    await withFixture(bytes, async (root) => {
-      await expectRejection(readProof(root, report(bytes)), 'Historical NativeMutationPartitionProof/v1');
-    });
+    await rejectStored('{"schema":"NativeMutationPartitionProof/v1"}', 'Historical NativeMutationPartitionProof/v1');
   });
 
   test('rejects a proof reference whose persisted bytes do not match the report', async () => {
-    const bytes = Buffer.from('{"schema":"NativeMutationPartitionProof/v2"}');
-    await withFixture(bytes, async (root) => {
-      await expectRejection(readProof(root, report(bytes, 'f'.repeat(64))), 'differs from its recorded size or digest');
-    });
+    await rejectStored(
+      '{"schema":"NativeMutationPartitionProof/v2"}',
+      'differs from its recorded size or digest',
+      'f'.repeat(64),
+    );
   });
 
   test('rejects Stryker or widened report shapes before opening proof artifacts', async () => {
-    const bytes = Buffer.from('{}');
-    await withFixture(bytes, async (root) => {
-      const candidate = { ...report(bytes), producer_kind: 'stryker' };
-      await expectRejection(readProof(root, candidate), 'exact native partition pilot report');
-      const widened = { ...report(bytes), accepted: true };
-      await expectRejection(readProof(root, widened), 'exact native partition pilot report');
-    });
+    await rejectStored('{}', 'exact native partition pilot report', undefined, [
+      { producer_kind: 'stryker' },
+      { accepted: true },
+    ]);
   });
 });

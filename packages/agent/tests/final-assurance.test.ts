@@ -41,15 +41,17 @@ function inertItem(actionId: string): MastraLedgerItem {
   return { request: settledRequest(actionId), issue_id: null, observation: null };
 }
 
-function terminalItem(actionId: string, status: SessionBridgeObservation['status']): MastraLedgerItem {
-  const issueId = '123e4567-e89b-42d3-a456-426614174000';
-
+function terminalItem(
+  request: SessionBridgeRequest,
+  status: SessionBridgeObservation['status'],
+  issueId = '123e4567-e89b-42d3-a456-426614174000',
+): MastraLedgerItem {
   return {
-    request: settledRequest(actionId),
+    request,
     issue_id: issueId,
     observation: {
       schema: 'VidaSessionObservation/v1',
-      action_id: actionId,
+      action_id: request.action_id,
       issue_id: issueId,
       agent_id: 'settled-session-fixture',
       tool_call_ref: 'local:settled-session-fixture',
@@ -83,7 +85,7 @@ test('settled session items preserve terminal history and require current items 
   const onlyInert = settledJournal([firstInert, secondInert]);
   expect(settledSessionItems(onlyInert)).toEqual({ observed: [], inert: [firstInert, secondInert] });
 
-  const completedFailure = terminalItem('3'.repeat(64), 'reported_failed');
+  const completedFailure = terminalItem(settledRequest('3'.repeat(64)), 'reported_failed');
   const currentInert = inertItem('4'.repeat(64));
   const withHistory = settledJournal([currentInert], [{ step_id: 'completed-wave', items: [completedFailure] }]);
   expect(settledSessionItems(withHistory)).toEqual({
@@ -91,7 +93,7 @@ test('settled session items preserve terminal history and require current items 
     inert: [currentInert],
   });
 
-  const matchingAction = terminalItem('5'.repeat(64), 'reported_complete');
+  const matchingAction = terminalItem(settledRequest('5'.repeat(64)), 'reported_complete');
 
   const mismatchedAction: MastraLedgerItem = {
     ...matchingAction,
@@ -104,7 +106,7 @@ test('settled session items preserve terminal history and require current items 
     observation: null,
   };
 
-  const matchingIssue = terminalItem('8'.repeat(64), 'reported_complete');
+  const matchingIssue = terminalItem(settledRequest('8'.repeat(64)), 'reported_complete');
 
   const mismatchedIssue: MastraLedgerItem = {
     ...matchingIssue,
@@ -154,6 +156,47 @@ test('settled session items preserve terminal history and require current items 
   }
 });
 
+const forbiddenTools = ['test.execute', 'runtime.write', 'source.write', 'delivery.write', 'unknown'];
+
+function inspectionDenials(
+  config: AgentRuntimeConfig,
+  request: SessionBridgeRequest,
+  mode: 'settled-validation' | 'completed-readonly',
+  profileName: string,
+) {
+  const stageOf = (candidate: AgentRuntimeConfig) =>
+    candidate.workflows[request.workflow_id]!.stages.find((stage) => stage.id === request.stage_id)!;
+
+  const profile = config.agents.profiles[profileName]!;
+
+  const refuses = (change: (candidate: AgentRuntimeConfig) => void, fields: Partial<SessionBridgeRequest> = {}) => {
+    const candidate = structuredClone(config);
+    change(candidate);
+    expect(configuredReadonlyAssignment(candidate, { ...request, ...fields }, mode)).toBe(false);
+  };
+
+  refuses((c) => Object.assign(stageOf(c), { kind: 'test' }));
+  refuses((c) => {
+    const workflow = c.workflows[request.workflow_id]!;
+    Object.assign(workflow, { stages: [...workflow.stages, structuredClone(stageOf(c))] });
+  });
+  refuses((c) => Object.assign(c.agents.profiles[profileName]!, { mutation_scope: 'repository_source' }));
+  refuses((c) => Object.assign(c.agents.tool_policies[profile.tools_policy]!, { source_write: true }));
+
+  for (const tool of forbiddenTools) {
+    refuses((c) => {
+      const policy = c.agents.tool_policies[profile.tools_policy]!;
+      Object.assign(policy, { allowed_tools: [...policy.allowed_tools, tool] });
+    });
+  }
+
+  return { refuses, stageOf };
+}
+
+function configure<T extends object>(target: T, fields: Partial<NoInfer<T>>) {
+  Object.assign(target, fields);
+}
+
 test('settled validator inspection permits test.read without granting unknown or executable capabilities', () => {
   const request = {
     schema: 'VidaSessionRequest/v1',
@@ -169,58 +212,33 @@ test('settled validator inspection permits test.read without granting unknown or
     bindings_manifest_ref: 'd'.repeat(64),
   } satisfies SessionBridgeRequest;
 
-  const baseConfig = configuredTestContext().config;
-  const baseWorkflow = baseConfig.workflows.task_execution!;
-
-  const config: AgentRuntimeConfig = {
-    ...baseConfig,
-    workflows: {
-      ...baseConfig.workflows,
-      task: {
-        ...baseWorkflow,
-        stages: baseWorkflow.stages.map((stage) =>
-          stage.id === request.stage_id
-            ? { ...stage, assignments: [{ role: request.role, profile: 'validator' }] }
-            : stage,
-        ),
-      },
+  const config = structuredClone(configuredTestContext().config);
+  const { profiles, tool_policies, egress_policies } = config.agents;
+  const workflow = structuredClone(config.workflows.task_execution!);
+  configure(config.workflows, { task: workflow });
+  const stage = workflow.stages.find((s) => s.id === request.stage_id)!;
+  configure(stage, { assignments: [{ role: request.role, profile: 'validator' }] });
+  configure(profiles, {
+    validator: {
+      ...profiles['reviewer-correctness']!,
+      mutation_scope: 'none',
+      tools_policy: 'inspect',
+      egress_policy: 'none',
     },
-    agents: {
-      ...baseConfig.agents,
-      profiles: {
-        ...baseConfig.agents.profiles,
-        validator: {
-          ...baseConfig.agents.profiles['reviewer-correctness']!,
-          mutation_scope: 'none',
-          tools_policy: 'inspect',
-          egress_policy: 'none',
-        },
-      },
-      tool_policies: {
-        ...baseConfig.agents.tool_policies,
-        inspect: { source_write: false, allowed_tools: ['runtime.read', 'source.read', 'test.read'] },
-      },
-      egress_policies: { ...baseConfig.agents.egress_policies, none: { allowed_hosts: [] } },
-    },
-  };
+  });
+  configure(tool_policies, {
+    inspect: { source_write: false, allowed_tools: ['runtime.read', 'source.read', 'test.read'] },
+  });
+  configure(egress_policies, { none: { allowed_hosts: [] } });
 
   expect(expectReturned(() => configuredReadonlyAssignment(config, request, 'settled-validation'))).toBe(true);
   expect(configuredReadonlyAssignment(config, request)).toBe(false);
   expect(eligibleReadonlyRelinquishment(config, { request, issue_id: 'unknown', observation: null })).toBe(false);
 
-  const readonlyConfig: AgentRuntimeConfig = {
-    ...config,
-    agents: {
-      ...config.agents,
-      tool_policies: {
-        ...config.agents.tool_policies,
-        inspect: {
-          ...config.agents.tool_policies.inspect!,
-          allowed_tools: ['runtime.read', 'source.read', 'docs.read', 'web.search'],
-        },
-      },
-    },
-  };
+  const readonlyConfig = structuredClone(config);
+  configure(readonlyConfig.agents.tool_policies.inspect!, {
+    allowed_tools: ['runtime.read', 'source.read', 'docs.read', 'web.search'],
+  });
 
   expect(configuredReadonlyAssignment(readonlyConfig, request)).toBe(true);
   expect(
@@ -233,100 +251,24 @@ test('settled validator inspection permits test.read without granting unknown or
   const unobservedUnknown = { request, issue_id: 'unknown', observation: null };
   expect(eligibleReadonlyRelinquishment(readonlyConfig, unobservedUnknown)).toBe(true);
 
-  const configuredHost: AgentRuntimeConfig = {
-    ...readonlyConfig,
-    agents: {
-      ...readonlyConfig.agents,
-      egress_policies: {
-        ...readonlyConfig.agents.egress_policies,
-        none: { allowed_hosts: ['api.example.org'] },
-      },
-    },
+  const withHost = (host: string) => {
+    const copy = structuredClone(readonlyConfig);
+    configure(copy.agents.egress_policies, { none: { allowed_hosts: [host] } });
+
+    return copy;
   };
+
+  const configuredHost = withHost('api.example.org');
 
   expect(configuredReadonlyAssignment(configuredHost, request)).toBe(true);
   expect(eligibleReadonlyRelinquishment(configuredHost, unobservedUnknown)).toBe(false);
   expect(unobservedUnknown.observation).toBeNull();
 
   for (const host of ['', '-edge.example', 'edge-.example', 'edge.example.1a']) {
-    const invalidHost: AgentRuntimeConfig = {
-      ...readonlyConfig,
-      agents: {
-        ...readonlyConfig.agents,
-        egress_policies: {
-          ...readonlyConfig.agents.egress_policies,
-          none: { allowed_hosts: [host] },
-        },
-      },
-    };
-
-    expect(configuredReadonlyAssignment(invalidHost, request)).toBe(false);
+    expect(configuredReadonlyAssignment(withHost(host), request)).toBe(false);
   }
 
-  for (const tool of ['test.execute', 'runtime.write', 'source.write', 'delivery.write', 'unknown']) {
-    const candidate: AgentRuntimeConfig = {
-      ...config,
-      agents: {
-        ...config.agents,
-        tool_policies: {
-          ...config.agents.tool_policies,
-          inspect: {
-            ...config.agents.tool_policies.inspect!,
-            allowed_tools: [...config.agents.tool_policies.inspect!.allowed_tools, tool],
-          },
-        },
-      },
-    };
-
-    expect(configuredReadonlyAssignment(candidate, request, 'settled-validation')).toBe(false);
-  }
-
-  const changes: readonly ((c: AgentRuntimeConfig) => AgentRuntimeConfig)[] = [
-    (c) => {
-      const candidate = structuredClone(c);
-      Object.defineProperty(
-        candidate.workflows.task!.stages.find((stage) => stage.id === request.stage_id)!,
-        'kind',
-        { value: 'test' },
-      );
-
-      return candidate;
-    },
-    (c) => ({
-      ...c,
-      workflows: {
-        ...c.workflows,
-        task: {
-          ...c.workflows.task!,
-          stages: [
-            ...c.workflows.task!.stages,
-            structuredClone(c.workflows.task!.stages.find((stage) => stage.id === request.stage_id)!),
-          ],
-        },
-      },
-    }),
-    (c) => {
-      const candidate = structuredClone(c);
-      Object.defineProperty(candidate.agents.profiles.validator!, 'mutation_scope', { value: 'repository_source' });
-
-      return candidate;
-    },
-    (c) => ({
-      ...c,
-      agents: {
-        ...c.agents,
-        tool_policies: {
-          ...c.agents.tool_policies,
-          inspect: { ...c.agents.tool_policies.inspect!, source_write: true },
-        },
-      },
-    }),
-  ];
-
-  for (const change of changes) {
-    const candidate = change(config);
-    expect(configuredReadonlyAssignment(candidate, request, 'settled-validation')).toBe(false);
-  }
+  inspectionDenials(config, request, 'settled-validation', 'validator');
 
   expect(configuredReadonlyAssignment(config, { ...request, role: 'developer' }, 'settled-validation')).toBe(false);
   expect(configuredReadonlyAssignment(config, { ...request, assignment_index: -1 }, 'settled-validation')).toBe(false);
@@ -358,21 +300,7 @@ test('completed readonly inspection admits only the exact security prewriter', (
   expect(configuredReadonlyAssignment(config, request, 'settled-validation')).toBe(true);
   const observedIssue = '223e4567-e89b-42d3-a456-426614174001';
 
-  const observedItem = (status: SessionBridgeObservation['status']): MastraLedgerItem => ({
-    request,
-    issue_id: observedIssue,
-    observation: {
-      schema: 'VidaSessionObservation/v1',
-      action_id: request.action_id,
-      issue_id: observedIssue,
-      agent_id: 'settled-session-fixture',
-      tool_call_ref: 'local:settled-session-fixture',
-      status,
-      summary: 'Typed terminal ledger fixture.',
-      output_digest: 'd'.repeat(64),
-      evidence_refs: [],
-    },
-  });
+  const observedItem = (status: SessionBridgeObservation['status']) => terminalItem(request, status, observedIssue);
 
   expect(eligibleReadonlyRelinquishment(config, observedItem('reported_complete'))).toBe(true);
   expect(eligibleReadonlyRelinquishment(config, observedItem('reported_failed'))).toBe(true);
@@ -384,52 +312,21 @@ test('completed readonly inspection admits only the exact security prewriter', (
     }),
   ).toBe(false);
 
-  const prewriterStage = (candidate: AgentRuntimeConfig) => {
-    const current = candidate.workflows.task_execution?.stages.find((entry) => entry.id === request.stage_id);
-
-    if (!current) throw new Error('Prewriter denial fixture is missing');
-
-    return current;
-  };
-
-  const refuses = (change: (candidate: AgentRuntimeConfig) => void, fields: Partial<SessionBridgeRequest> = {}) => {
-    const candidate = structuredClone(config);
-    change(candidate);
-    expect(configuredReadonlyAssignment(candidate, { ...request, ...fields }, 'completed-readonly')).toBe(false);
-  };
+  const { refuses, stageOf } = inspectionDenials(config, request, 'completed-readonly', profileName);
 
   const otherStage = 'validate_prewrite_neighbor';
   expect(workflow.stages.some((entry) => entry.id === otherStage)).toBe(false);
-  refuses((candidate) => Object.defineProperty(prewriterStage(candidate), 'id', { value: otherStage }), {
+  refuses((candidate) => Object.defineProperty(stageOf(candidate), 'id', { value: otherStage }), {
     stage_id: otherStage,
   });
-  refuses((candidate) => Object.defineProperty(prewriterStage(candidate), 'kind', { value: 'test' }));
+
   refuses(
     (candidate) =>
-      Object.defineProperty(prewriterStage(candidate).assignments[index]!, 'role', {
+      Object.defineProperty(stageOf(candidate).assignments[index]!, 'role', {
         value: 'security-data-validator',
       }),
     { role: 'security-data-validator' },
   );
-  refuses((candidate) =>
-    Object.defineProperty(candidate.workflows.task_execution!, 'stages', {
-      value: [...candidate.workflows.task_execution!.stages, structuredClone(prewriterStage(candidate))],
-    }),
-  );
-  refuses((candidate) =>
-    Object.defineProperty(candidate.agents.profiles[profileName]!, 'mutation_scope', { value: 'repository_source' }),
-  );
-  refuses((candidate) =>
-    Object.defineProperty(candidate.agents.tool_policies[profile.tools_policy]!, 'source_write', { value: true }),
-  );
-
-  for (const tool of ['test.execute', 'runtime.write', 'source.write', 'delivery.write', 'unknown']) {
-    refuses((candidate) =>
-      Object.defineProperty(candidate.agents.tool_policies[profile.tools_policy]!, 'allowed_tools', {
-        value: [...candidate.agents.tool_policies[profile.tools_policy]!.allowed_tools, tool],
-      }),
-    );
-  }
 
   for (const host of ['', '*.example.org', '-edge.example', 'edge.example.1a']) {
     refuses((candidate) =>
