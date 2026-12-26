@@ -9,7 +9,7 @@
  */
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 
-import type { ScopedSourceChange, ScopedSourceSnapshot } from './scoped-source-snapshot.js';
+import type { ScopedSourceChange, ScopedSourceEntry, ScopedSourceSnapshot } from './scoped-source-snapshot.js';
 
 export function requireSnapshot(condition: {} | null | undefined, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -29,20 +29,25 @@ export function compareScopedSourceSnapshots(
     'scoped source snapshots have different scope or invalid digest',
   );
 
-  return Object.freeze(
-    before.entries.flatMap((entry, index) => {
-      const next = after.entries[index]!;
+  const changes: ScopedSourceChange[] = [];
 
-      if (entry.exists === next.exists && entry.sha256 === next.sha256 && entry.bytes === next.bytes) return [];
+  for (const [index, entry] of before.entries.entries()) {
+    const change = scopedSourceChange(entry, after.entries[index]!);
 
-      return [
-        Object.freeze({
-          path: entry.path,
-          kind: !entry.exists ? ('appeared' as const) : !next.exists ? ('disappeared' as const) : ('changed' as const),
-          before: entry,
-          after: next,
-        }),
-      ];
-    }),
-  );
+    if (change) changes.push(change);
+  }
+
+  return Object.freeze(changes);
+}
+
+/** Classify a single aligned pair after the caller validates both snapshots. */
+export function scopedSourceChange(before: ScopedSourceEntry, after: ScopedSourceEntry): ScopedSourceChange | null {
+  if (before.exists === after.exists && before.sha256 === after.sha256 && before.bytes === after.bytes) return null;
+
+  return Object.freeze({
+    path: before.path,
+    kind: !before.exists ? 'appeared' : !after.exists ? 'disappeared' : 'changed',
+    before,
+    after,
+  });
 }

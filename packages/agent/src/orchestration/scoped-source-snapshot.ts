@@ -6,7 +6,11 @@ import type { HostStateSnapshot, WorkIdentity } from '../host-state-types.js';
 import type { HostStateStore } from '../host-state.js';
 import { expectedJavascriptFiles } from '../../tooling/maintained-source-inventory.js';
 import { hasExactKeys, isBooleanValue, isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
-import { compareScopedSourceSnapshots, requireSnapshot } from './scoped-source-snapshot-comparison.js';
+import {
+  compareScopedSourceSnapshots,
+  requireSnapshot,
+  scopedSourceChange,
+} from './scoped-source-snapshot-comparison.js';
 import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
 type SourceReader = Pick<SafeRepositoryAccess, 'fileExists' | 'readBytes' | 'readStableBytes'>;
@@ -309,20 +313,18 @@ export function compareRuntimeEndpointSnapshots(
 
   const paths = canonicalPaths([...new Set([...before.entries, ...after.entries].map((entry) => entry.path))]);
 
-  const expand = (snapshot: ScopedSourceSnapshot): ScopedSourceSnapshot => {
-    const entriesByPath = new Map(snapshot.entries.map((entry) => [entry.path, entry]));
+  const left = new Map(before.entries.map((entry) => [entry.path, entry]));
+  const right = new Map(after.entries.map((entry) => [entry.path, entry]));
+  const changes: ScopedSourceChange[] = [];
+  const absent = (path: string) => Object.freeze({ path, exists: false, bytes: null, sha256: null });
 
-    const entries = paths.map(
-      (relative) =>
-        entriesByPath.get(relative) ?? Object.freeze({ path: relative, exists: false, bytes: null, sha256: null }),
-    );
+  for (const path of paths) {
+    const change = scopedSourceChange(left.get(path) ?? absent(path), right.get(path) ?? absent(path));
 
-    const body = { schema: snapshot.schema, entries };
+    if (change) changes.push(change);
+  }
 
-    return { ...body, digest: canonicalJsonDigest(body) };
-  };
-
-  return compareScopedSourceSnapshots(expand(before), expand(after));
+  return Object.freeze(changes);
 }
 
 /** Source-byte targets only; generated outputs stay in the verified complete runtime snapshots. */
