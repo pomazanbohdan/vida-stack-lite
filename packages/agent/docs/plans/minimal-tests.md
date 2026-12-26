@@ -30,14 +30,11 @@ title: Ревізія тестів Agent у межах лімітів
 підготовкою варто перевіряти разом. Тривалість сама по собі не виправдовує вилучення тесту.
 
 - [ ] `tests/bun/host-state-session-producer.test.ts`
-- [ ] `tests/consumer-relocation-effects.test.ts`
-- [ ] `tests/consumer-configuration-archive-recovery.test.ts`
 - [ ] `tests/audit-partial-init.test.ts`
 - [ ] `tests/runtime-config-rebind-source.test.ts`
 - [ ] `tests/completed-source-workflow-release.test.ts`
 - [ ] `tests/readonly-bookkeeping-archive.test.ts`
 - [ ] `tests/runtime-config-rebind-limits.test.ts`
-- [ ] `tests/consumer-project-relocation.test.ts`
 - [ ] `tests/crap-gate-cli.test.ts`
 - [ ] `tests/local-work-item-hardening.test.ts`
 - [ ] `tests/writer-postimage-rollover.test.ts`
@@ -52,7 +49,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/quality-execution-image.test.ts`
 - [ ] `tests/bun/paused-replacement-rollover.test.ts`
 - [ ] `tests/clean-initialization-fence.test.ts`
-- [ ] `tests/consumer-configuration-frozen-relocation.test.ts`
 - [ ] `tests/host-prepared-start.test.ts`
 - [ ] `tests/property.test.ts`
 - [ ] `tests/bun/ledger-schema-presence.test.ts`
@@ -85,7 +81,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/completed-source-report-recovery-cli.test.ts`
 - [ ] `tests/config-rebind-schema-contract.test.ts`
 - [ ] `tests/configure-cli.test.ts`
-- [ ] `tests/consumer-configuration-journal.test.ts`
 - [ ] `tests/coverage-counters.test.ts`
 - [ ] `tests/coverage-math.test.ts`
 - [ ] `tests/coverage-provenance.test.ts`
@@ -129,7 +124,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/ci-runtime-diagnostic.test.ts`
 - [ ] `tests/cli-error-properties.test.ts`
 - [ ] `tests/completed-source-journal.test.ts`
-- [ ] `tests/consumer-clean-journal-v2.test.ts`
 - [ ] `tests/contour-measurements.test.ts`
 - [ ] `tests/coverage-cli-foreign-spawn.test.ts`
 - [ ] `tests/coverage-image-context.test.ts`

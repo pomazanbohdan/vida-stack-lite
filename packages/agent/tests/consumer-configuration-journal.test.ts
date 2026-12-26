@@ -37,7 +37,7 @@ function record(): ReturnType<typeof validateConsumerConfigurationOperation> {
 describe('frozen configuration record validation', () => {
   test('accepts a closed record with matching byte digests', () => {
     const value = record();
-    expect(validateConsumerConfigurationOperation(value)).toEqual(value);
+    expect(validateConsumerConfigurationOperation(structuredClone(value))).toEqual(value);
   });
   test('rejects target mutation, unknown fields and foreign schemas', () => {
     const value = record();
@@ -46,7 +46,7 @@ describe('frozen configuration record validation', () => {
         ...value,
         target: { ...value.target, base64: encoded('changed').base64 },
       }),
-    ).toThrow();
+    ).toThrow('bytes differ from digest');
     expect(() => validateConsumerConfigurationOperation({ ...value, extra: true })).toThrow();
     expect(() => validateConsumerConfigurationOperation({ ...value, schema: 'RuntimeInitialization/v1' })).toThrow();
   });
@@ -57,7 +57,7 @@ describe('frozen configuration record validation', () => {
   });
   test('bounds the serialized journal, newline included, at 8 MiB', () => {
     const limit = 8 * 1024 * 1024;
-    const base = { ...record(), target: encoded('x'.repeat(6_000_000)) };
+    const base = record();
     const padding = limit - Buffer.byteLength(JSON.stringify(base) + '\n');
     const fits = { ...base, root_identity: base.root_identity + 'i'.repeat(padding) };
     expect(validateConsumerConfigurationOperation(fits).progress).toBe('intent');
@@ -69,8 +69,10 @@ describe('frozen configuration record validation', () => {
     const value = record();
     expect(() =>
       validateConsumerConfigurationOperation({ ...value, request: { ...value.request, repository: 'other' } }),
-    ).toThrow();
-    expect(() => validateConsumerConfigurationOperation({ ...value, root: value.root + '-other' })).toThrow();
+    ).toThrow('identity differs');
+    expect(() => validateConsumerConfigurationOperation({ ...value, root: value.root + '-other' })).toThrow(
+      'identity differs',
+    );
   });
 });
 

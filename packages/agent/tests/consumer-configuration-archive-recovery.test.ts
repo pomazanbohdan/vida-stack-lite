@@ -43,13 +43,23 @@ async function scenario(move: boolean): Promise<void> {
     const policy = await readFile(policyPath);
     const data = await readFile(dataPath);
 
-    const unchanged = async () => {
-      expect(await readFile(archivePath)).toEqual(archive);
-      expect(await readFile(configPath)).toEqual(config);
-      expect(await readFile(receiptPath)).toEqual(receipt);
-      expect(await readFile(policyPath)).toEqual(policy);
-      expect(await readFile(dataPath)).toEqual(data);
-      expect(await Bun.file(slot).exists()).toBe(false);
+    const files = new Map([
+      [archivePath, archive],
+      [configPath, config],
+      [receiptPath, receipt],
+      [policyPath, policy],
+      [dataPath, data],
+    ]);
+
+    const unchanged = async (change?: { file: string; bytes: typeof archive }, location = archivePath) => {
+      for (const [file, original] of files) {
+        expect(await readFile(file === archivePath ? location : file), file).toEqual(
+          file === change?.file ? change.bytes : original,
+        );
+      }
+
+      if (change?.file === slot) expect(await readFile(slot)).toEqual(change.bytes);
+      else expect(await Bun.file(slot).exists()).toBe(false);
     };
 
     const captureContext = initializationCore.initializationObservationContext;
@@ -92,11 +102,8 @@ async function scenario(move: boolean): Promise<void> {
     const heldArchive = path.join(root, 'held-archive');
     await rename(archivePath, heldArchive);
     await Promise.resolve(expect(resumeConsumerConfiguration(request, plan.operation_id)).rejects.toThrow());
-    expect(await readFile(heldArchive)).toEqual(archive);
-    expect(await readFile(configPath)).toEqual(config);
-    expect(await readFile(receiptPath)).toEqual(receipt);
-    expect(await readFile(dataPath)).toEqual(data);
-    expect(await Bun.file(slot).exists()).toBe(false);
+    await unchanged(undefined, heldArchive);
+    expect(await Bun.file(archivePath).exists()).toBe(false);
     await rename(heldArchive, archivePath);
     const parsed = validateConsumerConfigurationOperation(JSON.parse(archive.toString('utf8')));
 
@@ -119,61 +126,30 @@ async function scenario(move: boolean): Promise<void> {
       await Promise.resolve(
         expect(resumeConsumerConfiguration(request, plan.operation_id)).rejects.toThrow(/not complete/),
       );
-      expect(await readFile(archivePath)).toEqual(incompleteBytes);
-      expect(await readFile(configPath)).toEqual(config);
-      expect(await readFile(receiptPath)).toEqual(receipt);
-      expect(await readFile(dataPath)).toEqual(data);
-      expect(await Bun.file(slot).exists()).toBe(false);
+      await unchanged({ file: archivePath, bytes: incompleteBytes });
     }
 
-    await writeFile(archivePath, archive);
     const tampered = Buffer.from(JSON.stringify({ ...parsed, root_identity: 'foreign' }) + '\n');
-    await writeFile(archivePath, tampered);
-    await Promise.resolve(expect(resumeConsumerConfiguration(request, plan.operation_id)).rejects.toThrow());
-    expect(await readFile(archivePath)).toEqual(tampered);
-    expect(await readFile(configPath)).toEqual(config);
-    expect(await readFile(receiptPath)).toEqual(receipt);
-    expect(await readFile(dataPath)).toEqual(data);
-    await writeFile(archivePath, archive);
-    await writeFile(configPath, 'foreign');
-    await Promise.resolve(expect(resumeConsumerConfiguration(request, plan.operation_id)).rejects.toThrow());
-    expect(await readFile(configPath, 'utf8')).toBe('foreign');
-    expect(await readFile(archivePath)).toEqual(archive);
-    expect(await readFile(receiptPath)).toEqual(receipt);
-    expect(await readFile(dataPath)).toEqual(data);
-    await writeFile(configPath, config);
-    await writeFile(receiptPath, 'foreign');
-    await Promise.resolve(expect(resumeConsumerConfiguration(request, plan.operation_id)).rejects.toThrow());
-    expect(await readFile(receiptPath, 'utf8')).toBe('foreign');
-    expect(await readFile(archivePath)).toEqual(archive);
-    expect(await readFile(configPath)).toEqual(config);
-    expect(await readFile(policyPath)).toEqual(policy);
-    expect(await readFile(dataPath)).toEqual(data);
-    await writeFile(receiptPath, receipt);
-    await writeFile(policyPath, 'foreign');
-    await Promise.resolve(expect(resumeConsumerConfiguration(request, plan.operation_id)).rejects.toThrow());
-    expect(await readFile(policyPath, 'utf8')).toBe('foreign');
-    expect(await readFile(archivePath)).toEqual(archive);
-    expect(await readFile(configPath)).toEqual(config);
-    expect(await readFile(receiptPath)).toEqual(receipt);
-    expect(await readFile(dataPath)).toEqual(data);
-    await writeFile(policyPath, policy);
 
-    if (move) {
-      await writeFile(dataPath, 'changed');
+    const changes = new Map([
+      [archivePath, tampered],
+      [configPath, Buffer.from('foreign')],
+      [receiptPath, Buffer.from('foreign')],
+      [policyPath, Buffer.from('foreign')],
+    ]);
+
+    if (move) changes.set(dataPath, Buffer.from('changed'));
+
+    for (const [file, bytes] of changes) {
+      await writeFile(file, bytes);
       await Promise.resolve(expect(resumeConsumerConfiguration(request, plan.operation_id)).rejects.toThrow());
-      expect(await readFile(dataPath, 'utf8')).toBe('changed');
-      expect(await readFile(archivePath)).toEqual(archive);
-      await writeFile(dataPath, data);
+      await unchanged({ file, bytes });
+      await writeFile(file, files.get(file)!);
     }
 
     await writeFile(slot, archive);
     await Promise.resolve(expect(resumeConsumerConfiguration(request, plan.operation_id)).rejects.toThrow());
-    expect(await readFile(slot)).toEqual(archive);
-    expect(await readFile(archivePath)).toEqual(archive);
-    expect(await readFile(configPath)).toEqual(config);
-    expect(await readFile(receiptPath)).toEqual(receipt);
-    expect(await readFile(dataPath)).toEqual(data);
+    await unchanged({ file: slot, bytes: archive });
     await rm(slot);
     await unchanged();
     succeeded = true;

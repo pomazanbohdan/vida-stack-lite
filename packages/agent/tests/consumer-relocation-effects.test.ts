@@ -1,36 +1,47 @@
 import { expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
+import { relocationRecord } from './helpers/consumer-relocation-fixture.ts';
+import { writeLegacyConfigurationFixture } from './helpers/legacy-configuration-fixture.ts';
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { captureConsumerConfiguration } from '../bin/init-configuration.ts';
 import { initializeProjectFromBundle } from '../bin/init-core.ts';
-import {
-  applyConsumerConfiguration,
-  freezeConsumerRelocation,
-  resumeConsumerConfiguration,
-} from '../bin/consumer-configuration-operation.ts';
+import { applyConsumerConfiguration, resumeConsumerConfiguration } from '../bin/consumer-configuration-operation.ts';
 import type { ConsumerConfigurationOperation } from '../bin/consumer-configuration-validation.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
 import { fixtureCaseTimeout } from '../tooling/admission-gate-fixture.js';
-import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const scenarioTimeoutMs = fixtureCaseTimeout(30000, 120000);
 
-const encoded = (bytes: Uint8Array) => ({
-  base64: Buffer.from(bytes).toString('base64'),
-  sha256: createHash('sha256').update(bytes).digest('hex'),
-});
+async function issuedJournal(record: ReturnType<typeof relocationRecord>) {
+  const { root, relocation } = record;
+  const item = relocation.inventory[0]!;
+  const file = item.files[0]!;
+  const access = requireSafeRepositoryAccess(root);
+  await mkdir(path.join(root, 'new/nested'));
+  const targetDirectories = [{ path: 'new/nested', identity: access.directoryIdentity('new/nested', 'target') }];
+
+  const journal: ConsumerConfigurationOperation = {
+    ...record,
+    relocation: { ...relocation, inventory: [{ ...item, targetDirectories, files: [{ ...file, state: 'issued' }] }] },
+  };
+
+  const pending = Buffer.from(JSON.stringify(journal) + '\n');
+  const slot = path.join(root, '.agent/runtime-initialization.pending.v1.json');
+
+  return { file, pending, slot };
+}
 
 async function withFixture(
   body: (fixture: {
     root: string;
     request: { projectRoot: string; repository: string; projectMappings: string[]; projectMoves: string[] };
     capture: ReturnType<typeof captureConsumerConfiguration>;
-    record: ConsumerConfigurationOperation;
+    record: () => ReturnType<typeof relocationRecord>;
   }) => Promise<void>,
+  initialize = false,
 ): Promise<void> {
   const deadline = performance.now() + scenarioTimeoutMs;
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-relocation-effects-')));
@@ -41,31 +52,19 @@ async function withFixture(
     await mkdir(path.join(root, 'old/empty'));
     await mkdir(path.join(root, 'new'));
     const initial = { projectRoot: root, repository: 'example', projectMappings: ['alpha=old'] };
-    await initializeProjectFromBundle(initial, packageRoot);
-    await rm(path.join(root, '.agent/runtime-initialization.v1.json'));
+
+    if (initialize) {
+      await initializeProjectFromBundle(initial, packageRoot);
+      await rm(path.join(root, '.agent/runtime-initialization.v1.json'));
+    } else {
+      writeLegacyConfigurationFixture(initial);
+      await mkdir(path.join(root, '.agent'), { recursive: true });
+    }
+
     await writeFile(path.join(root, 'old/nested/a.txt'), 'sentinel');
     const request = { ...initial, projectMappings: ['alpha=new'], projectMoves: ['alpha=old:new'] };
     const capture = captureConsumerConfiguration(request);
-    const identity = requireSafeRepositoryAccess(root).directoryIdentity('.', 'configuration root');
-    const relocation = freezeConsumerRelocation(request, capture, identity);
-
-    const record: ConsumerConfigurationOperation = {
-      schema: 'ConsumerConfigurationOperation/v2',
-      version: 2,
-      operation_id: capture.plan.operation_id,
-      root,
-      root_identity: identity,
-      workspace_id: deriveWorkspaceId(request.repository, root),
-      request,
-      binding: capture.plan.binding,
-      before: capture.before.map(encoded),
-      target: encoded(Buffer.from(capture.targetConfig)),
-      receipt: null,
-      progress: 'intent',
-      relocation,
-    };
-
-    await body({ root, request, capture, record });
+    await body({ root, request, capture, record: () => relocationRecord(request, capture) });
     succeeded = true;
   } finally {
     console.info('Retained consumer fixture: ' + root);
@@ -90,7 +89,7 @@ test(
       if (process.platform === 'win32')
         expect(await readFile(path.join(root, 'new/nested/a.txt') + ':proof', 'utf8')).toBe('stream');
       expect(await Bun.file(source).exists()).toBe(false);
-    });
+    }, true);
   },
   scenarioTimeoutMs,
 );
@@ -98,24 +97,11 @@ test(
 test(
   'resume reconciles issued original at target',
   async () => {
-    await withFixture(async ({ root, request, record }) => {
-      const relocation = record.relocation!;
-      const item = relocation.inventory[0]!;
-      const file = item.files[0]!;
-      const access = requireSafeRepositoryAccess(root);
-      await mkdir(path.join(root, 'new/nested'));
-      const targetDirectories = [{ path: 'new/nested', identity: access.directoryIdentity('new/nested', 'target') }];
+    await withFixture(async ({ root, request, record: freeze }) => {
+      const record = freeze();
+      const { file, slot, pending } = await issuedJournal(record);
       await rename(path.join(root, file.source), path.join(root, file.destination));
-
-      const journal: ConsumerConfigurationOperation = {
-        ...record,
-        relocation: {
-          ...relocation,
-          inventory: [{ ...item, targetDirectories, files: [{ ...file, state: 'issued' }] }],
-        },
-      };
-
-      await writeFile(path.join(root, '.agent/runtime-initialization.pending.v1.json'), JSON.stringify(journal) + '\n');
+      await writeFile(slot, pending);
       const result = await resumeConsumerConfiguration(request, record.operation_id);
       expect(result.status).toBe('completed');
       expect(await readFile(path.join(root, file.destination), 'utf8')).toBe('sentinel');
@@ -127,20 +113,15 @@ test(
 test(
   'issued source remains unknown and unchanged',
   async () => {
-    await withFixture(async ({ root, request, record }) => {
-      const relocation = record.relocation!;
-      const item = relocation.inventory[0]!;
-      const file = item.files[0]!;
-
-      const journal: ConsumerConfigurationOperation = {
-        ...record,
-        relocation: { ...relocation, inventory: [{ ...item, files: [{ ...file, state: 'issued' }] }] },
-      };
-
-      const pending = Buffer.from(JSON.stringify(journal) + '\n');
-      const slot = path.join(root, '.agent/runtime-initialization.pending.v1.json');
+    await withFixture(async ({ root, request, record: freeze }) => {
+      const record = freeze();
+      const { file, slot, pending } = await issuedJournal(record);
       await writeFile(slot, pending);
-      await Promise.resolve(expect(resumeConsumerConfiguration(request, record.operation_id)).rejects.toThrow());
+      await Promise.resolve(
+        expect(resumeConsumerConfiguration(request, record.operation_id)).rejects.toThrow(
+          'Relocation source directory changed',
+        ),
+      );
       expect(await readFile(slot)).toEqual(pending);
       expect(await readFile(path.join(root, file.source), 'utf8')).toBe('sentinel');
       expect(await Bun.file(path.join(root, file.destination)).exists()).toBe(false);
@@ -152,8 +133,9 @@ test(
 test(
   'pending container requires a positive empty planned directory',
   async () => {
-    await withFixture(async ({ root, request, record }) => {
-      const relocation = record.relocation!;
+    await withFixture(async ({ root, request, record: freeze }) => {
+      const record = freeze();
+      const relocation = record.relocation;
       const item = relocation.inventory[0]!;
 
       const journal: ConsumerConfigurationOperation = {
@@ -180,29 +162,22 @@ test(
 test(
   'same-byte foreign target and source-target collision are denied',
   async () => {
-    await withFixture(async ({ root, request, record }) => {
-      const relocation = record.relocation!;
-      const item = relocation.inventory[0]!;
-      const file = item.files[0]!;
-      const access = requireSafeRepositoryAccess(root);
-      await mkdir(path.join(root, 'new/nested'));
-      const targetDirectories = [{ path: 'new/nested', identity: access.directoryIdentity('new/nested', 'target') }];
-
-      const journal: ConsumerConfigurationOperation = {
-        ...record,
-        relocation: {
-          ...relocation,
-          inventory: [{ ...item, targetDirectories, files: [{ ...file, state: 'issued' }] }],
-        },
-      };
-
-      const pending = Buffer.from(JSON.stringify(journal) + '\n');
-      const slot = path.join(root, '.agent/runtime-initialization.pending.v1.json');
+    await withFixture(async ({ root, request, record: freeze }) => {
+      const record = freeze();
+      const { file, slot, pending } = await issuedJournal(record);
       await writeFile(slot, pending);
       await writeFile(path.join(root, file.destination), 'sentinel');
-      await Promise.resolve(expect(resumeConsumerConfiguration(request, record.operation_id)).rejects.toThrow());
+      await Promise.resolve(
+        expect(resumeConsumerConfiguration(request, record.operation_id)).rejects.toThrow(
+          'Relocation source directory changed',
+        ),
+      );
       await rename(path.join(root, file.source), path.join(root, 'held-original'));
-      await Promise.resolve(expect(resumeConsumerConfiguration(request, record.operation_id)).rejects.toThrow());
+      await Promise.resolve(
+        expect(resumeConsumerConfiguration(request, record.operation_id)).rejects.toThrow(
+          'Relocation file identity changed',
+        ),
+      );
       expect(await readFile(slot)).toEqual(pending);
       expect(await readFile(path.join(root, file.destination), 'utf8')).toBe('sentinel');
     });

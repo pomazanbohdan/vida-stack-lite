@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { writeLegacyConfigurationFixture } from './helpers/legacy-configuration-fixture.ts';
 import { validateRuntimeInitializationReceipt } from '../src/config/runtime-initialization-receipt-validation.ts';
 import { validateDocumentationPolicy } from '../src/config/policy.ts';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
@@ -105,12 +106,14 @@ async function parseReceipt(text: string) {
   return validateRuntimeInitializationReceipt(value, schema);
 }
 
-async function relocationFixture() {
+async function relocationFixture(mode: 'legacy' | 'initialized') {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-relocation-plan-')));
   await mkdir(path.join(root, 'old', 'nested'), { recursive: true });
   await mkdir(path.join(root, 'new'));
   const initial = { projectRoot: root, repository: 'example', projectMappings: ['alpha=old'] };
-  await initializeProjectFromBundle(initial, packageRoot);
+
+  if (mode === 'initialized') await initializeProjectFromBundle(initial, packageRoot);
+  else writeLegacyConfigurationFixture(initial);
   await writeFile(path.join(root, 'old/nested/sentinel.txt'), 'private-sentinel');
   const desired = { ...initial, projectMappings: ['alpha=new'], projectMoves: ['alpha=old:new'] };
 
@@ -134,10 +137,9 @@ async function tree(root: string, part = ''): Promise<string[]> {
 }
 
 test('read-only plan rebases typed paths and policy while redacting inventory', async () => {
-  const { root, desired } = await relocationFixture();
+  const { root, desired } = await relocationFixture('legacy');
 
   try {
-    await rm(path.join(root, '.agent/runtime-initialization.v1.json'));
     const policyPath = path.join(root, 'docs/agent-instructions/documentation-policy.v1.json');
 
     const policy = {
@@ -155,11 +157,13 @@ test('read-only plan rebases typed paths and policy while redacting inventory', 
     expect(target.projects[0]?.project_id).toBe('alpha');
     expect(target.projects[0]?.project_root).toBe('new');
     expect(target.projects[0]?.documents.root).toBe('new/docs');
-    expect(parsePolicy(capture.targetPolicy).canonical_roots).toEqual(['new/nested']);
-    expect(parsePolicy(capture.targetPolicy).map_paths).toEqual(['new/nested/sentinel.txt']);
+    const projected = parsePolicy(capture.targetPolicy);
+    expect(projected.canonical_roots).toEqual(['new/nested']);
+    expect(projected.map_paths).toEqual(['new/nested/sentinel.txt']);
     expect(capture.plan.changes.relocation).toMatchObject({ files: 1, projection: 'plan_only' });
-    expect(JSON.stringify(capture.plan)).not.toContain('private-sentinel');
-    expect(JSON.stringify(capture.plan)).not.toContain('sentinel.txt');
+    const publicPlan = JSON.stringify(capture.plan);
+    expect(publicPlan).not.toContain('private-sentinel');
+    expect(publicPlan).not.toContain('sentinel.txt');
     expect(await tree(root)).toEqual(before);
     expect(captureConsumerConfiguration(desired).plan).toEqual(capture.plan);
     expect(await tree(root)).toEqual(before);
@@ -169,7 +173,7 @@ test('read-only plan rebases typed paths and policy while redacting inventory', 
 }, 30000);
 
 test('pending receipt planning preserves provenance and binds target config', async () => {
-  const { root, desired } = await relocationFixture();
+  const { root, desired } = await relocationFixture('initialized');
 
   try {
     const before = await readFile(path.join(root, '.agent/runtime-initialization.v1.json'));
@@ -191,7 +195,7 @@ test('pending receipt planning preserves provenance and binds target config', as
 }, 30000);
 
 test('derived pending receipt binds the projected policy bytes', async () => {
-  const { root, desired } = await relocationFixture();
+  const { root, desired } = await relocationFixture('initialized');
 
   try {
     const policyPath = path.join(root, 'docs/agent-instructions/documentation-policy.v1.json');
@@ -231,10 +235,9 @@ test('derived pending receipt binds the projected policy bytes', async () => {
 }, 30000);
 
 test('missing move, foreign destination and same-byte replacement change or deny plan', async () => {
-  const { root, desired } = await relocationFixture();
+  const { root, desired } = await relocationFixture('legacy');
 
   try {
-    await rm(path.join(root, '.agent/runtime-initialization.v1.json'));
     expect(() => captureConsumerConfiguration({ ...desired, projectMoves: [] })).toThrow(/explicit move/i);
     const first = captureConsumerConfiguration(desired).plan;
     const file = path.join(root, 'old/nested/sentinel.txt');

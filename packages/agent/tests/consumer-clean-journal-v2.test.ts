@@ -33,7 +33,7 @@ function containerRecords(targets: readonly string[]): { path: string; state: st
   });
 }
 
-function draft() {
+function draft(source = 'AGENTS.md') {
   const preserved: FileObservation[] = [];
 
   return {
@@ -46,20 +46,20 @@ function draft() {
     request: { projectRoot: root, repository: 'repo', projectMappings: ['agent=packages/agent'] },
     runtime: { version: '1.2.3', bundle_identity: 'bundle-id', resource_digest: digest },
     archive_root: archiveRoot,
-    inventory: [{ type: 'file', path: 'AGENTS.md', identity: 'agents-id', size: 7, sha256: digest }],
+    inventory: [{ type: 'file', path: source, identity: 'agents-id', size: 7, sha256: digest }],
     preserved,
     protected_paths: ['.agent/coordination', '.agent/work'],
     moves: [
       {
         kind: 'archive',
-        source: 'AGENTS.md',
-        target: `${archiveRoot}/AGENTS.md`,
+        source,
+        target: `${archiveRoot}/${source}`,
         source_identity: 'agents-id',
         type: 'file',
         state: 'not-started',
       },
     ],
-    containers: containerRecords([`${archiveRoot}/AGENTS.md`]),
+    containers: containerRecords([`${archiveRoot}/${source}`]),
     phase: 'intent',
     prepared: null,
     initialization: 'not-started',
@@ -128,14 +128,8 @@ describe('clean initialization v2 contract', () => {
       '.agent/runtime-initialization.v1.json',
     ];
 
-    for (const source of receiptSources) {
-      const value = draft();
-      value.inventory[0]!.path = source;
-      value.moves[0]!.source = source;
-      value.moves[0]!.target = `${archiveRoot}/${source}`;
-      value.containers = containerRecords(value.moves.map((move) => move.target));
-      expect(sealCleanInitializationOperationV2(value).moves[0]!.source).toBe(source);
-    }
+    for (const source of receiptSources)
+      expect(sealCleanInitializationOperationV2(draft(source)).moves[0]!.source).toBe(source);
 
     const maximum = draft();
     const sources = [...receiptSources].sort();
@@ -192,16 +186,9 @@ describe('clean initialization v2 contract', () => {
       target: archiveRoot + '/AGENTS.md/record',
     });
     expect(() => sealCleanInitializationOperationV2(overlapping)).toThrow('overlapping paths');
-    const disallowed = draft();
-    disallowed.inventory[0]!.path = '.agent/work/receipt.json';
-    disallowed.moves[0]!.source = '.agent/work/receipt.json';
-    disallowed.moves[0]!.target = `${archiveRoot}/.agent/work/receipt.json`;
-    expect(() => sealCleanInitializationOperationV2(disallowed)).toThrow();
-    const sidecar = draft();
-    sidecar.inventory[0]!.path = 'AGENT.sidecar.md';
-    sidecar.moves[0]!.source = 'AGENT.sidecar.md';
-    sidecar.moves[0]!.target = `${archiveRoot}/AGENT.sidecar.md`;
-    expect(() => sealCleanInitializationOperationV2(sidecar)).toThrow();
+
+    for (const source of ['.agent/work/receipt.json', 'AGENT.sidecar.md'])
+      expect(() => sealCleanInitializationOperationV2(draft(source))).toThrow('archive source');
 
     const directory = {
       ...draft(),
@@ -223,13 +210,9 @@ describe('clean initialization v2 contract', () => {
     preservedAgents.moves = [];
     preservedAgents.containers = [];
     expect(sealCleanInitializationOperationV2(preservedAgents).preserved[0]!.path).toBe('AGENTS.md');
-    const movedProtected = draft();
-    movedProtected.inventory[0]!.path = policy;
-    movedProtected.moves[0]!.source = policy;
-    movedProtected.moves[0]!.target = `${archiveRoot}/${policy}`;
-    movedProtected.containers = containerRecords(movedProtected.moves.map((move) => move.target));
+    const movedProtected = draft(policy);
     movedProtected.protected_paths.push('docs');
-    expect(() => sealCleanInitializationOperationV2(movedProtected)).toThrow();
+    expect(() => sealCleanInitializationOperationV2(movedProtected)).toThrow('protected archive source or target');
     const overlap = populatedDraft();
     overlap.protected_paths = ['.agent/coordination', '.agent/work'];
     overlap.inventory.push({
@@ -442,7 +425,7 @@ describe('clean initialization v2 contract', () => {
     );
     expect(() => validateCleanInitializationOperationV2(v1)).toThrow();
     expect(() => decodeCleanInitializationOperationV2(Uint8Array.of(0xc3, 0x28))).toThrow();
-    expect(() => decodeCleanInitializationOperationV2(new Uint8Array(8 * 1024 * 1024 + 1))).toThrow();
+    expect(() => decodeCleanInitializationOperationV2(new Uint8Array(8 * 1024 * 1024 + 1))).toThrow('serialized size');
     expect(() =>
       decodeCleanInitializationOperationV2(
         Buffer.from('{"schema":"ConsumerCleanInitializationOperation/v2","version":2}'),

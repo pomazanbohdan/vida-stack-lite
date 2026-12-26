@@ -1,18 +1,12 @@
 import { expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { encoded, relocationRecord } from './helpers/consumer-relocation-fixture.ts';
+import { writeLegacyConfigurationFixture } from './helpers/legacy-configuration-fixture.ts';
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { captureConsumerConfiguration } from '../bin/init-configuration.ts';
-import { initializeProjectFromBundle } from '../bin/init-core.ts';
 import { freezeConsumerRelocation } from '../bin/consumer-configuration-operation.ts';
-import {
-  validateConsumerConfigurationOperation,
-  type ConsumerConfigurationOperation,
-} from '../bin/consumer-configuration-validation.ts';
-import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
-import { deriveWorkspaceId } from '../src/workspace-identity.ts';
+import { validateConsumerConfigurationOperation } from '../bin/consumer-configuration-validation.ts';
 
 interface RelocationFileChange {
   readonly state?: string;
@@ -23,13 +17,6 @@ interface RelocationFileChange {
   readonly source?: string;
 }
 
-const encoded = (bytes: Uint8Array) => ({
-  base64: Buffer.from(bytes).toString('base64'),
-  sha256: createHash('sha256').update(bytes).digest('hex'),
-});
-
-const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-
 test('frozen relocation validates capture and rejects altered structure and associations', async () => {
   const deadline = performance.now() + 30000;
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'vida-frozen-relocation-')));
@@ -39,31 +26,13 @@ test('frozen relocation validates capture and rejects altered structure and asso
     await mkdir(path.join(root, 'old', 'nested'), { recursive: true });
     await mkdir(path.join(root, 'new'));
     const initial = { projectRoot: root, repository: 'example', projectMappings: ['alpha=old'] };
-    await initializeProjectFromBundle(initial, packageRoot);
-    await rm(path.join(root, '.agent/runtime-initialization.v1.json'));
+    writeLegacyConfigurationFixture(initial);
     await writeFile(path.join(root, 'old/nested/a.txt'), 'sentinel');
     const request = { ...initial, projectMappings: ['alpha=new'], projectMoves: ['alpha=old:new'] };
     const capture = captureConsumerConfiguration(request);
-    const identity = requireSafeRepositoryAccess(root).directoryIdentity('.', 'configuration root');
-    const relocation = freezeConsumerRelocation(request, capture, identity);
-
-    const record = (): ConsumerConfigurationOperation => ({
-      schema: 'ConsumerConfigurationOperation/v2',
-      version: 2,
-      operation_id: capture.plan.operation_id,
-      root,
-      root_identity: identity,
-      workspace_id: deriveWorkspaceId(request.repository, root),
-      request,
-      binding: capture.plan.binding,
-      before: capture.before.map(encoded),
-      target: encoded(Buffer.from(capture.targetConfig)),
-      receipt: null,
-      progress: 'intent',
-      relocation,
-    });
-
-    expect(validateConsumerConfigurationOperation(record())).toEqual(record());
+    const record = relocationRecord(request, capture);
+    const { relocation, root_identity: identity } = record;
+    expect(validateConsumerConfigurationOperation(structuredClone(record))).toEqual(record);
     const inventory = relocation.inventory[0]!;
     const file = inventory.files[0]!;
     const directory = inventory.directories[0]!;
@@ -72,12 +41,12 @@ test('frozen relocation validates capture and rejects altered structure and asso
     expect('bytes' in file).toBe(false);
 
     const changedFile = (change: RelocationFileChange) => ({
-      ...record(),
+      ...record,
       relocation: { ...relocation, inventory: [{ ...inventory, files: [{ ...file, ...change }] }] },
     });
 
     const invalid: unknown[] = [
-      { ...record(), relocation: { ...relocation, extra: true } },
+      { ...record, relocation: { ...relocation, extra: true } },
       changedFile({ state: 'unknown' }),
       changedFile({ sha256: 'bad' }),
       changedFile({ size: -1 }),
@@ -86,7 +55,7 @@ test('frozen relocation validates capture and rejects altered structure and asso
       changedFile({ identity: '{}' }),
       changedFile({ identity: '{"birthtime_ns":"1","dev":"01","ino":"2"}' }),
       {
-        ...record(),
+        ...record,
         relocation: {
           ...relocation,
           inventory: [
@@ -94,12 +63,12 @@ test('frozen relocation validates capture and rejects altered structure and asso
           ],
         },
       },
-      { ...record(), request: { ...request, projectMoves: ['alpha=old:other'] } },
+      { ...record, request: { ...request, projectMoves: ['alpha=old:other'] } },
       {
-        ...record(),
+        ...record,
         relocation: { ...relocation, policy: { ...relocation.policy, target: encoded(Buffer.from('foreign')) } },
       },
-      { ...record(), relocation: undefined },
+      { ...record, relocation: undefined },
     ];
 
     for (const candidate of invalid) expect(() => validateConsumerConfigurationOperation(candidate)).toThrow();
