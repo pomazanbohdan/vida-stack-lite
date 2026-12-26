@@ -3480,6 +3480,15 @@ head. Pending state grants no authority. While pending, the workspace refuses
 fence release, consumer migration, maintenance reconciliation changes and
 completed-operation replay. A pending row also bars general maintenance
 planning and acquisition, including acquisition with a recorded token.
+Ordinary Host transactions under the producer fence check for pending intent
+before their callback runs. Guarded artifact mutations apply the same check
+inside their immediate transaction before entering the action. A refusal
+at this point runs neither the action nor its rollback.
+This prevents reacquiring a lease through Work
+and Ledger CAS even without an open reconciliation gate. Read-only Host
+snapshots remain available for inspection when no maintenance fence is held.
+Each snapshot uses the generation from its own maintenance check. The CAS
+checks the caller's expected generation against that transaction's snapshot.
 Even if the fence is missing or released, the Host must refuse reconciliation
 gate changes, including implicit closure by a Work write. Only the original
 held rollover fence can be reacquired for recovery. Preflight and reacquisition

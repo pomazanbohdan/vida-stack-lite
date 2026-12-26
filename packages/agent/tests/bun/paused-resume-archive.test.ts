@@ -28,6 +28,7 @@ import {
 import {
   acquireRolloverFence,
   assertLocator,
+  assertPendingArtifactDenied,
   assertStaleIntentRefusals,
   readRolloverRows,
   rolloverStore,
@@ -335,8 +336,10 @@ test('rollover rolls every row back when a write inside the commit fails', async
     await recovery.releaseMaintenanceFence(resumed);
     expect(maintenance.commitLedgerRollover(receipt, head)).toEqual(result);
 
-    assertStaleIntentRefusals(database, maintenance, receipt, reconciliationBinding(paused.paused), head, row.payload);
-    expectRefusalWithoutEffects(paused, /rollover pending/i);
+    const gate = reconciliationBinding(paused.paused);
+    const denied = () => expectRefusalWithoutEffects(paused, /rollover pending/i);
+    assertStaleIntentRefusals(database, maintenance, receipt, gate, head, row.payload, denied);
+    await assertPendingArtifactDenied(database, root, identity);
   } finally {
     closeWorkspaceDatabaseWithAdmission(reopened);
   }

@@ -7115,7 +7115,6 @@ export class HostStateStore {
     };
 
     this.#transactionWithProducerFence(() => {
-      assertNoPendingRollover(this.#database, this.#workspaceId);
       const { works } = this.#assertMaintenanceReceipt(receipt);
       this.#database.exec(
         'CREATE TABLE IF NOT EXISTS agent_host_consumer_migration (workspace_id TEXT NOT NULL,operation_id TEXT NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,operation_id))',
@@ -7156,7 +7155,6 @@ export class HostStateStore {
 
     return this.#transactionWithProducerFence(() => {
       const { works } = this.#assertMaintenanceReceipt(receipt);
-      assertNoPendingRollover(this.#database, this.#workspaceId);
 
       const prior = this.#database
         .query<{ payload: string; digest: string }, [string, string]>(
@@ -7558,14 +7556,19 @@ export class HostStateStore {
     );
   }
 
-  #transactionWithProducerFence<T>(operation: () => T) {
+  #assertProducerTransactionAllowed(purpose: 'general' | 'rollover'): void {
+    this.assertSessionProducerWriteAllowed();
+
+    if (purpose === 'general') assertNoPendingRollover(this.#database, this.#workspaceId);
+  }
+  #transactionWithProducerFence<T>(operation: () => T, purpose: 'general' | 'rollover' = 'general') {
     requireState(
       !this.#historicalNormalizationMutationActive,
       'Host connection is reserved by a historical normalization mutation',
     );
 
     return this.#database.transaction(() => {
-      this.assertSessionProducerWriteAllowed();
+      this.#assertProducerTransactionAllowed(purpose);
 
       return operation();
     });
@@ -9272,8 +9275,11 @@ export class HostStateStore {
 
     return fence;
   }
-  #assertMaintenanceAvailable(): void {
-    requireState(this.#readMaintenanceFence()?.status !== 'held', 'working access blocked by maintenance fence');
+  #assertMaintenanceAvailable(): number {
+    const current = this.#readMaintenanceFence();
+    requireState(current?.status !== 'held', 'working access blocked by maintenance fence');
+
+    return current?.generation ?? 0;
   }
   #maintenanceGeneration(): number {
     return this.#readMaintenanceFence()?.generation ?? 0;
@@ -9361,7 +9367,6 @@ export class HostStateStore {
     requireState((current?.status === 'held') === hasReceipt, 'maintenance receipt required only for a held fence');
 
     if (hasReceipt) this.#assertMaintenanceReceipt(receipt, current);
-    assertNoPendingRollover(this.#database, this.#workspaceId);
 
     return current?.generation ?? 0;
   }
@@ -9394,14 +9399,7 @@ export class HostStateStore {
 
     requireState(result.changes === 1, 'maintenance fence compare-and-swap conflict');
   }
-  #assertMaintenanceAcquisition(
-    binding: MaintenanceFenceBinding,
-    prior: MaintenanceFence | null,
-    purpose: 'general' | 'rollover' = 'general',
-  ): void {
-    // Rollover checks pending in #ledgerRolloverPriorDigest and can recover its own held fence.
-    if (purpose === 'general') assertNoPendingRollover(this.#database, this.#workspaceId);
-
+  #assertMaintenanceAcquisition(binding: MaintenanceFenceBinding, prior: MaintenanceFence | null): void {
     if (this.#verifyMaintenanceAcquisition) {
       this.#withMaintenanceSnapshotReadScope(() =>
         requireSynchronousVerification(
@@ -9432,6 +9430,7 @@ export class HostStateStore {
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
     this.#database
       .transaction(() => {
+        assertNoPendingRollover(this.#database, this.#workspaceId);
         const works = this.#assertMaintenanceProjects(input);
         this.#assertMaintenanceQuiescent(works);
         this.#assertMaintenanceAcquisition(input, this.#readMaintenanceFence());
@@ -9586,6 +9585,8 @@ export class HostStateStore {
       throw new HostStateError('recorded maintenance token or release verifier invalid');
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
+    const purpose = expectedRolloverPriorDigest === undefined ? 'general' : 'rollover';
+
     return this.#transactionWithProducerFence(() => {
       const prior = this.#readMaintenanceFence();
 
@@ -9596,8 +9597,7 @@ export class HostStateStore {
         );
       }
 
-      const purpose = expectedRolloverPriorDigest === undefined ? 'general' : 'rollover';
-      this.#assertMaintenanceAcquisition(input, prior, purpose);
+      this.#assertMaintenanceAcquisition(input, prior);
 
       if (prior?.status === 'held') {
         const receipt = { fence: prior, token };
@@ -9628,7 +9628,7 @@ export class HostStateStore {
       this.#writeMaintenanceFence(fence, prior);
 
       return snapshot({ fence, token });
-    }).immediate();
+    }, purpose).immediate();
   }
   readMaintenanceFence(): MaintenanceFence | null {
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
@@ -9845,9 +9845,8 @@ export class HostStateStore {
     try {
       this.#database.exec('BEGIN IMMEDIATE');
       transactionOpen = true;
-      this.assertSessionProducerWriteAllowed();
-      this.#assertMaintenanceAvailable();
-      this.#assertMaintenanceGeneration(guard.expectedMaintenanceGeneration);
+      this.#assertProducerTransactionAllowed('general');
+      this.#assertMaintenanceGeneration(guard.expectedMaintenanceGeneration, this.#assertMaintenanceAvailable());
       const before = this.#read(guard.identity);
       matchesExpected(before.workVersion, guard.expectedWork);
       matchesExpected(before.ledgerVersion, guard.expectedLedger);
@@ -9962,7 +9961,6 @@ export class HostStateStore {
 
     return this.#transactionWithProducerFence(() => {
       const { fence: current, works } = this.#assertMaintenanceReceipt(input, undefined, 'release');
-      assertNoPendingRollover(this.#database, this.#workspaceId);
       this.#assertMaintenanceQuiescent(works);
       const next = checkedMaintenanceFence({ ...current, revision: current.revision + 1, status: 'released' });
       this.#writeMaintenanceFence(next, current);
@@ -10593,9 +10591,10 @@ export class HostStateStore {
       !allowHeldMaintenance || (this.#database.inTransaction && this.#maintenanceSnapshotReadScopeActive),
       'held maintenance read is limited to maintenance snapshot inspection',
     );
-    this.#assertDatabaseSupport();
 
-    if (!allowHeldMaintenance) this.#assertMaintenanceAvailable();
+    const maintenanceGeneration = allowHeldMaintenance
+      ? this.#maintenanceGeneration()
+      : this.#assertMaintenanceAvailable();
 
     const { work, workVersion, runtimeCodeContinuations, initialSourceBindingCheckpoints } = this.#readWorkState(
         identity,
@@ -10612,7 +10611,7 @@ export class HostStateStore {
       ledger,
       workVersion,
       ledgerVersion,
-      maintenanceGeneration: this.#maintenanceGeneration(),
+      maintenanceGeneration,
     };
 
     if (work)
@@ -10863,7 +10862,7 @@ export class HostStateStore {
       assertRolloverPublication(this.#database, rollover, points);
 
       return snapshot(rollover);
-    }).immediate();
+    }, 'rollover').immediate();
   }
 
   /** Every suspended Work keeps an exact archived release, or the rollover is refused. */
@@ -25230,7 +25229,7 @@ export class HostStateStore {
         ledger,
         taskSourceResourceAdditions,
       );
-      this.#assertMaintenanceGeneration(data.expectedMaintenanceGeneration);
+      this.#assertMaintenanceGeneration(data.expectedMaintenanceGeneration, before.maintenanceGeneration);
       matchesExpected(before.workVersion, data.expectedWork);
       matchesExpected(before.ledgerVersion, data.expectedLedger);
       const predecessorLease = before.work?.lease;

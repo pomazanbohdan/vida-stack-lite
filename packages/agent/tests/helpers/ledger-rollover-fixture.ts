@@ -23,6 +23,7 @@ export function assertStaleIntentRefusals(
   gate: Parameters<HostStateStore['openReconciliationGate']>[0],
   head: Version,
   payload: string,
+  assertResumeDenied: () => void,
 ) {
   const { binding, workspace_id: workspace } = receipt.fence;
   const general = { ...binding, operation_id: 'general-maintenance' };
@@ -34,6 +35,18 @@ export function assertStaleIntentRefusals(
 
   function assertOrphanedIntent() {
     const generation = maintenance.readMaintenanceFence()?.generation ?? 0;
+    const query = spyOn(database, 'query');
+
+    try {
+      const snapshot = maintenance.readHostStateSnapshot(gate.work[0]!.identity);
+      expect(snapshot.maintenanceGeneration).toBe(generation);
+      expect(
+        query.mock.calls.filter(([sql]) => String(sql).includes(' FROM agent_host_maintenance WHERE')),
+      ).toHaveLength(1);
+    } finally {
+      query.mockRestore();
+    }
+
     const before = sha256Hex(database.serialize());
 
     expect(() => maintenance.assertMaintenancePlanningAuthority(general)).toThrow(/rollover pending/i);
@@ -48,6 +61,7 @@ export function assertStaleIntentRefusals(
   restoreIntent();
   expect(() => maintenance.commitLedgerRollover(receipt, head)).toThrow(/rollover pending/i);
   assertOrphanedIntent();
+  assertResumeDenied();
   database.query('DELETE FROM agent_host_ledger_rollover_pending WHERE workspace_id=?').run(workspace);
   maintenance.openReconciliationGate(gate, undefined, receipt.fence.generation);
   const next = { ...binding, operation_id: 'later-rollover' };
@@ -61,6 +75,41 @@ export function assertStaleIntentRefusals(
   expect(sha256Hex(database.serialize())).toBe(frozen);
   database.query('DELETE FROM agent_host_maintenance WHERE workspace_id=?').run(workspace);
   assertOrphanedIntent();
+  assertResumeDenied();
+  database.query('DELETE FROM agent_host_reconciliation WHERE workspace_id=?').run(workspace);
+  assertResumeDenied();
+}
+
+export async function assertPendingArtifactDenied(
+  database: Database,
+  root: string,
+  identity: Parameters<HostStateStore['readHostStateSnapshot']>[0],
+) {
+  const store = rolloverStore(database, identity.project_ids, root);
+  const { host, journal } = store.readWorkSessionSnapshot(identity, 1);
+  const before = sha256Hex(database.serialize());
+  const calls: string[] = [];
+
+  await expect(
+    store.withHistoricalNormalizationMutation({
+      repositoryRoot: root,
+      identity,
+      attempt: 1,
+      expectedWork: host.workVersion!,
+      expectedLedger: host.ledgerVersion!,
+      expectedJournal: journal!.version,
+      expectedMaintenanceGeneration: host.maintenanceGeneration,
+      action: () => {
+        calls.push('action');
+      },
+      rollback: () => {
+        calls.push('rollback');
+      },
+    }),
+  ).rejects.toThrow(/rollover pending/i);
+  expect(calls).toEqual([]);
+  expect(database.inTransaction).toBe(false);
+  expect(sha256Hex(database.serialize())).toBe(before);
 }
 
 export function assertLocator(
