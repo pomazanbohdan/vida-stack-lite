@@ -63,6 +63,7 @@ localWorkItemTest(
     expect(a.root).not.toBe(b.root);
     const ids = new Set<string>();
     const owners = new Set<string>();
+    const created = [];
 
     for (const [binding, project_id, prefix, title, description, tracker] of [
       [a.binding, 'demo', 'DEMO', 'First product task', 'First **Markdown** body.\n', 'TASK-101'],
@@ -81,6 +82,10 @@ localWorkItemTest(
         await submit(binding, { ...request('c1-' + project_id), title, description, provider_refs }),
       );
 
+      created.push({ binding, project_id, prefix, title, description, tracker, item });
+    }
+
+    for (const { binding, project_id, prefix, title, description, tracker, item } of created) {
       const { internal_id } = item;
       expect(internal_id).toMatch(/^[0-9a-f-]{36}$/);
       ids.add(internal_id);
@@ -100,7 +105,7 @@ localWorkItemTest(
         parent_id: null,
         revision: 1,
         title,
-        provider_refs,
+        provider_refs: { tracker },
       };
 
       expect(item).toEqual({ ...expected, description });
@@ -166,6 +171,7 @@ localWorkItemTest(
         description: pbi.description,
         provider_refs: pbi.provider_refs,
       });
+      expect(result.aliases).toEqual([previous.key]);
       expect(await resolve(binding, { alias: previous.key })).toEqual(result);
       const updated = text(binding, file);
       expect(updated).not.toBe(bytes);
@@ -294,6 +300,8 @@ localWorkItemTest(
     const outcomes = await Promise.all(requests.map((input) => submit(binding, input)));
     const busy = outcomes.findIndex((result) => result.status === 'busy');
     expect(outcomes.filter((result) => result.status === 'busy').length).toBeLessThan(2);
+
+    process.stderr.write('[C6 initial outcomes] ' + JSON.stringify(outcomes.map((o) => o.status)) + '\n');
 
     if (busy >= 0) outcomes[busy] = await submit(binding, requests[busy]!);
     const items = outcomes.map(applied);
@@ -471,17 +479,15 @@ localWorkItemTest(
   async () => {
     const { binding } = await createLocalWorkItemFixture();
 
-    const input = {
-      ...request('c21-exact-retry'),
-      description: 'The original **body**.',
-      provider_refs: { tracker: 'TASK-401' },
-    };
+    const input = { ...request('c21-retry'), description: '**body**', provider_refs: { tracker: 'TASK-401' } };
 
     const item = applied(await submit(binding, input));
     expect(item.number).toBe(1);
     const before = snapshot(binding);
     const retry = await submit(binding, input);
-    expect(retry).toMatchObject({ status: 'already_applied', item });
+
+    if (retry.status !== 'already_applied') throw new Error('Unexpected retry: ' + retry.status);
+    expect(retry.item).toEqual(item);
     expect(snapshot(binding)).toEqual(before);
     const conflict = await submit(binding, { ...input, title: 'Changed input under the original operation ID' });
     expect(conflict).toEqual({ status: 'rejected', reason: 'operation_id was reused with different input' });
