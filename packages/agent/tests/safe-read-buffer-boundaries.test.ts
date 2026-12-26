@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { expect, spyOn, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -6,7 +5,13 @@ import path from 'node:path';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.js';
 
 import * as fixture from './helpers/safe-read-buffer-fixture.ts';
-import { withCapture, capture, expectRejectedWith, raceCapture } from './helpers/safe-read-buffer-capture.ts';
+import {
+  checkFence,
+  withCapture,
+  capture,
+  expectRejectedWith,
+  raceCapture,
+} from './helpers/safe-read-buffer-capture.ts';
 
 const { withRepository, observedProcStat, withObservedProcState } = fixture;
 
@@ -106,7 +111,13 @@ for (const scenario of ['appeared', 'disappeared', 'changed', 'read-error', 'rea
   );
 }
 
-function checkRemoval(stale: boolean) {
+test
+  .skipIf(process.platform !== 'linux')
+  .each([
+    'owned lock removal reuses its read descriptor and rereads the owner after rename',
+    'stale lock reclamation reuses its pinned read descriptor',
+  ] as const)('%s', (name) => {
+  const stale = name === 'stale lock reclamation reuses its pinned read descriptor';
   withRepository((root, track) => {
     const { ownerReads, quarantineOpens } = fixture.observeRemoval(root, track, stale);
     expect(quarantineOpens).toBe(0);
@@ -114,11 +125,7 @@ function checkRemoval(stale: boolean) {
     expect(ownerReads).toBe(4);
     expect(fs.readdirSync(root)).toEqual([]);
   });
-}
-
-linuxTest('owned lock removal reuses its read descriptor and rereads the owner after rename', () =>
-  checkRemoval(false),
-);
+});
 
 linuxTest('borrowed lock descriptor rereads changed ownership after quarantine rename', () =>
   withRepository((root, track) => {
@@ -134,8 +141,6 @@ linuxTest('borrowed lock descriptor rereads changed ownership after quarantine r
     expect(fs.readdirSync(root)).toEqual(['owned-resource.lock']);
   }),
 );
-
-linuxTest('stale lock reclamation reuses its pinned read descriptor', () => checkRemoval(true));
 
 for (const scenario of ['release', 'stale', 'guard'])
   linuxTest(`lock ${scenario} denies actual FIFO replacement without blocking`, () =>
@@ -211,7 +216,13 @@ linuxTest('readBytes reaches EOF through thousands of actual short syscalls', ()
   checkFragmented('short-syscalls.bin', maximumReadBytes, 1024),
 );
 
-function checkGrowth(over: boolean) {
+test
+  .skipIf(process.platform !== 'linux')
+  .each([
+    'readBytes includes growth after its initial size inspection',
+    'readBytes denies growth beyond the cap after its initial size inspection',
+  ] as const)('%s', (name) => {
+  const over = name === 'readBytes denies growth beyond the cap after its initial size inspection';
   withRepository((root, track) => {
     const file = over ? 'growing-over-cap.bin' : 'growing.bin';
     const target = path.join(root, file);
@@ -230,11 +241,7 @@ function checkGrowth(over: boolean) {
     } else expect(access.readBytes(file, 'growth fixture')).toEqual(Buffer.concat([initial, appended]));
     expect(observed().grew).toBe(true);
   });
-}
-
-linuxTest('readBytes includes growth after its initial size inspection', () => checkGrowth(false));
-
-linuxTest('readBytes denies growth beyond the cap after its initial size inspection', () => checkGrowth(true));
+});
 
 linuxTest('readBytes propagates an error after a real read and releases its custody', () =>
   withRepository((root, track) => {
@@ -288,18 +295,23 @@ function checkBytes(file: string, expected: Buffer) {
   });
 }
 
-linuxTest('readBytes returns an empty file as an empty Buffer', () => checkBytes('empty.bin', Buffer.alloc(0)));
-
-linuxTest('readBytes preserves short binary files byte for byte', () =>
-  checkBytes('short.bin', Buffer.from([0, 1, 0, 127, 128, 254, 255, 42])),
-);
-
-linuxTest('readBytes preserves binary content across multiple 65536-byte read boundaries', () =>
-  checkBytes('multichunk.bin', multiChunk()),
-);
-
-linuxTest('readBytes admits a file exactly at the 8 MiB bound', () =>
-  checkBytes('exact-limit.bin', Buffer.alloc(maximumReadBytes, 0xa5)),
+test
+  .skipIf(process.platform !== 'linux')
+  .each([
+    'readBytes returns an empty file as an empty Buffer',
+    'readBytes preserves short binary files byte for byte',
+    'readBytes preserves binary content across multiple 65536-byte read boundaries',
+    'readBytes admits a file exactly at the 8 MiB bound',
+  ] as const)('%s', (name) =>
+  ({
+    'readBytes returns an empty file as an empty Buffer': () => checkBytes('empty.bin', Buffer.alloc(0)),
+    'readBytes preserves short binary files byte for byte': () =>
+      checkBytes('short.bin', Buffer.from([0, 1, 0, 127, 128, 254, 255, 42])),
+    'readBytes preserves binary content across multiple 65536-byte read boundaries': () =>
+      checkBytes('multichunk.bin', multiChunk()),
+    'readBytes admits a file exactly at the 8 MiB bound': () =>
+      checkBytes('exact-limit.bin', Buffer.alloc(maximumReadBytes, 0xa5)),
+  })[name](),
 );
 
 linuxTest('readBytes denies a file one byte over 8 MiB with its bounded-read label', () =>
@@ -421,70 +433,24 @@ linuxTest('candidate rejects FIFO, symbolic link, hard link, missing ancestor, a
   }),
 );
 
-function identity(file: string) {
-  const { dev, ino, mode } = fs.lstatSync(file, { bigint: true });
-
-  return { dev, ino, mode };
-}
-
-function checkFence(kind: 'writer' | 'backup' | 'guard' | 'quarantine', reason: string) {
-  return withCapture((root) => {
-    const source = path.join(root, 'source.ts');
-    fs.writeFileSync(source, 'protected');
-    const lock = path.join(root, '.source.ts.cas.lock');
-
-    function check(owner: string) {
-      const bytes = fs.readFileSync(owner);
-      const before = identity(owner);
-      const entries = fs.readdirSync(root).sort();
-      expectRejectedWith(root, 'source.ts', reason);
-      expect(fs.readFileSync(owner)).toEqual(bytes);
-      expect(identity(owner)).toEqual(before);
-      expect(fs.readFileSync(source, 'utf8')).toBe('protected');
-      expect(fs.readdirSync(root).sort()).toEqual(entries);
-    }
-
-    if (kind === 'writer') {
-      requireSafeRepositoryAccess(root).withExclusiveLock('.source.ts.cas', 'candidate writer fence', () =>
-        check(lock),
-      );
-      expect(fs.existsSync(lock)).toBe(false);
-    } else if (kind === 'guard') {
-      const guard = lock + '.reclaim';
-      fs.mkdirSync(guard);
-      const owner = path.join(guard, 'owner.json');
-      fs.writeFileSync(owner, '{"schema":"retained candidate owner"}');
-      const before = identity(guard);
-      check(owner);
-      expect(identity(guard)).toEqual(before);
-      expect(fs.readdirSync(root).sort()).toEqual(['.source.ts.cas.lock.reclaim', 'source.ts']);
-    } else {
-      const file =
-        kind === 'backup'
-          ? path.join(root, '.source.ts.' + randomUUID() + '.cas-old')
-          : path.join(root, '..source.ts.cas.lock.' + randomUUID() + '.reclaimed');
-
-      fs.writeFileSync(file, kind === 'backup' ? 'unresolved private bytes' : 'retained lock quarantine bytes');
-      check(file);
-      expect(fs.readdirSync(root).sort()).toEqual([path.basename(file), 'source.ts'].sort());
-    }
-  });
-}
-
-linuxTest('candidate rejects an actual exclusive CAS writer without changing its lock', () =>
-  checkFence('writer', 'active CAS writer'),
-);
-
-linuxTest('candidate rejects orphan backup and leaves its bytes and identity unchanged', () =>
-  checkFence('backup', 'unresolved private backup'),
-);
-
-linuxTest('candidate rejects a reclaim directory and preserves its identity and owner bytes', () =>
-  checkFence('guard', 'CAS reclaim is active'),
-);
-
-linuxTest('candidate rejects a retained lock quarantine and preserves its bytes and identity', () =>
-  checkFence('quarantine', 'quarantine'),
+test
+  .skipIf(process.platform !== 'linux')
+  .each([
+    'candidate rejects an actual exclusive CAS writer without changing its lock',
+    'candidate rejects orphan backup and leaves its bytes and identity unchanged',
+    'candidate rejects a reclaim directory and preserves its identity and owner bytes',
+    'candidate rejects a retained lock quarantine and preserves its bytes and identity',
+  ] as const)('%s', (name) =>
+  ({
+    'candidate rejects an actual exclusive CAS writer without changing its lock': () =>
+      checkFence('writer', 'active CAS writer'),
+    'candidate rejects orphan backup and leaves its bytes and identity unchanged': () =>
+      checkFence('backup', 'unresolved private backup'),
+    'candidate rejects a reclaim directory and preserves its identity and owner bytes': () =>
+      checkFence('guard', 'CAS reclaim is active'),
+    'candidate rejects a retained lock quarantine and preserves its bytes and identity': () =>
+      checkFence('quarantine', 'quarantine'),
+  })[name](),
 );
 
 for (const race of ['rename', 'inplace', 'ancestor', 'root'] as const) {
