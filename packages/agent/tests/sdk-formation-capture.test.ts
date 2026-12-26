@@ -138,7 +138,7 @@ describe('SDK formation capture projection', () => {
     ['focused-controller', 'tests/development-controller.test.ts'],
     ['focused-final-assurance', 'tests/final-assurance-public.test.ts'],
     ['focused-absorption', 'tests/automatic-work-absorption.test.ts'],
-    ['focused-source-continuation', 'tests/initial-source-continuation.test.ts'],
+    ['focused-source-continuation', 'tests/initial-source-continuation-recovery-none.test.ts'],
     ['focused-initialization', 'tests/initialization.test.ts'],
     ['focused-task-binding', 'tests/task-source-binding-operations.test.ts'],
     ['focused-run', 'tests/run-entrypoint.test.ts'],

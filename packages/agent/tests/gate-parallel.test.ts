@@ -27,6 +27,11 @@ test('focused gates resolve SDK consumers before launch and keep broad selection
   expect(selectedTestsRequireSdkArtifacts(exact ?? [])).toBe(false);
   expect(selectedTestsRequireSdkArtifacts(['tests/runtime-package-access-reuse.test.ts'])).toBe(true);
 
+  const continuation = discovered.filter((file) => file.startsWith('tests/initial-source-continuation-'));
+  expect(continuation).toContain('tests/initial-source-continuation-recovery-none.test.ts');
+
+  for (const file of continuation) expect(selectedTestsRequireSdkArtifacts([file]), file).toBe(true);
+
   for (const name of ['audit-core-regressions', 'coordination-writer-entrypoint', 'run-entrypoint-recovery']) {
     const copiedBundle = selectedGateFiles([`./tests/${name}.test.ts`]);
     expect(selectedTestsRequireSdkArtifacts(copiedBundle ?? [])).toBe(true);
