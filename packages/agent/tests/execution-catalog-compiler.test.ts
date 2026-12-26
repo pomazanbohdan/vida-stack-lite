@@ -40,21 +40,16 @@ const validPlan = () => ({
 test('catalog-t01-bind-testplan-digest-and-packet-ref-without-cycle', () => {
   const plan = validateTestPlan(validPlan(), binding);
 
-  const packet = {
-    packet_id: binding.packet_id,
-    test_plan_ref: {
-      work_id: plan.work_id,
-      attempt: plan.attempt,
-      packet_id: plan.packet_id,
-      task_contract_digest: plan.task_contract_digest,
-    },
-  };
-
-  expect(packet.test_plan_ref).toEqual({
+  expect({
     work_id: plan.work_id,
     attempt: plan.attempt,
     packet_id: plan.packet_id,
     task_contract_digest: plan.task_contract_digest,
+  }).toEqual({
+    work_id: binding.work_id,
+    attempt: binding.attempt,
+    packet_id: binding.packet_id,
+    task_contract_digest: binding.task_contract_digest,
   });
   expect(plan.task_contract_digest).toBe('a'.repeat(64));
   expect(Object.isFrozen(plan)).toBe(true);
@@ -186,17 +181,18 @@ test('catalog-t01-refuse-missing-source-plan-and-develop-cardinality', () => {
   );
   expect(() => validateObligations(duplicateCorrectness)).toThrow(/focused_correctness/);
 
+  const secondWriter = () =>
+    plainAssignment(
+      obligationActor('writer-two', 'source_writer', ['source_write'], ['read', 'source_write']),
+      'writer-two',
+    );
+
   const twoDevelops = obligationGraph('low');
   twoDevelops.stages.push(
     obligationStage(
       'second_develop',
       'develop',
-      [
-        plainAssignment(
-          obligationActor('writer-two', 'source_writer', ['source_write'], ['read', 'source_write']),
-          'writer-two',
-        ),
-      ],
+      [secondWriter()],
       ['ImplementationResult/v1'],
       ['DevelopmentTaskPacket/v1'],
       ['prewrite'],
@@ -205,12 +201,7 @@ test('catalog-t01-refuse-missing-source-plan-and-develop-cardinality', () => {
   expect(() => validateObligations(twoDevelops)).toThrow(/develop/);
 
   const twoWriters = obligationGraph('low');
-  stageById(twoWriters, 'implement').assignments.push(
-    plainAssignment(
-      obligationActor('writer-two', 'source_writer', ['source_write'], ['read', 'source_write']),
-      'writer-two',
-    ),
-  );
+  stageById(twoWriters, 'implement').assignments.push(secondWriter());
   expect(() => validateObligations(twoWriters)).toThrow(/writer/);
 });
 
@@ -249,17 +240,16 @@ test('catalog-t01-refuse-author-writer-and-independent-gate-substitutions', () =
   ).actor.id;
   expect(() => validateObligations(writerIsAuthor)).toThrow(/author|writer/);
 
-  const plannerIsAuthor = obligationGraph('low');
-  assignmentByContract(plannerIsAuthor, 'source_plan').actor.id = 'plan-author';
-  expect(() => validateObligations(plannerIsAuthor)).toThrow(/source_plan|independent|author/);
-
-  const selfReview = obligationGraph('low');
-  assignmentByContract(selfReview, 'focused_correctness').actor.id = 'writer';
-  expect(() => validateObligations(selfReview)).toThrow(/independent|self|actor/);
-
-  const testerIsValidator = obligationGraph('low');
-  assignmentByContract(testerIsValidator, 'independent_test').actor.id = 'requirements';
-  expect(() => validateObligations(testerIsValidator)).toThrow(/independent|tester|actor/);
+  for (const [contract, actor, error] of [
+    ['source_plan', 'plan-author', /source_plan|independent|author/],
+    ['focused_correctness', 'writer', /independent|self|actor/],
+    ['independent_test', 'requirements', /independent|tester|actor/],
+    ['independent_test', 'plan-author', /packet and plan authors/],
+  ] as const) {
+    const graph = obligationGraph('low');
+    assignmentByContract(graph, contract).actor.id = actor;
+    expect(() => validateObligations(graph)).toThrow(error);
+  }
 
   const high = obligationGraph('high');
   assignmentByContract(high, 'security_prewrite').actor.id = 'source-planner';
@@ -277,33 +267,16 @@ test('catalog-t01-refuse-source-effect-flag-and-writer-mismatch', () => {
   });
   expect(() => validateObligations(unflaggedWriter)).toThrow(/source_effect|Source writer|source-writing/);
 
-  const missingWriter = obligationGraph('low');
-  firstAssignment(stageById(missingWriter, 'implement')).actor.allowed_effects = ['read'];
-  expect(() => validateObligations(missingWriter)).toThrow(/Source writer|source_write|compatible/);
-
-  const incompatibleWriter = obligationGraph('low');
-  firstAssignment(stageById(incompatibleWriter, 'implement')).actor.allowed_effects = [
-    'read',
-    'source_write',
-    'delivery_prepare',
-  ];
-  expect(() => validateObligations(incompatibleWriter)).toThrow(/Source writer|source_write|delivery/);
-});
-
-test('catalog-t01-refuse-test-execute-on-source-writer', () => {
-  const writerExecutesTests = obligationGraph('low');
-  firstAssignment(stageById(writerExecutesTests, 'implement')).actor.allowed_effects = [
-    'read',
-    'source_write',
-    'test_execute',
-  ];
-  expect(() => validateObligations(writerExecutesTests)).toThrow(/Source writer|source_write|test_execute|compatible/);
-});
-
-test('catalog-t01-refuse-source-write-on-incompatible-assignment', () => {
-  const strayWriter = obligationGraph('low');
-  firstAssignment(stageById(strayWriter, 'seal_packet')).actor.allowed_effects = ['read', 'source_write'];
-  expect(() => validateObligations(strayWriter)).toThrow(/source_write|writer|assignment/);
+  for (const [stage, effects, error] of [
+    ['implement', ['read'], /Source writer|source_write|compatible/],
+    ['implement', ['read', 'source_write', 'delivery_prepare'], /Source writer|source_write|delivery/],
+    ['implement', ['read', 'source_write', 'test_execute'], /Source writer|source_write|test_execute|compatible/],
+    ['seal_packet', ['read', 'source_write'], /source_write|writer|assignment/],
+  ] as const) {
+    const graph = obligationGraph('low');
+    firstAssignment(stageById(graph, stage)).actor.allowed_effects = [...effects];
+    expect(() => validateObligations(graph)).toThrow(error);
+  }
 });
 
 test('catalog-t01-accept-required-after-conjunctive-join', () => {
@@ -362,17 +335,15 @@ test('catalog-t01-refuse-missing-high-risk-security-gates', () => {
 });
 
 test('catalog-t01-refuse-unknown-obligation-inputs', () => {
-  const unknownRisk = validObligationInput();
-  withRuntimeField(unknownRisk, 'risk', 'critical');
-  expect(() => deriveWorkflowObligations(unknownRisk)).toThrow(/lifecycle risk|risk/);
-
-  const unknownEffect = validObligationInput();
-  withRuntimeField(unknownEffect, 'effects', ['bogus']);
-  expect(() => deriveWorkflowObligations(unknownEffect)).toThrow(/effect/);
-
-  const unknownCompletion = validObligationInput();
-  withRuntimeField(unknownCompletion, 'completion', 'bogus');
-  expect(() => deriveWorkflowObligations(unknownCompletion)).toThrow(/completion/);
+  for (const [field, value, error] of [
+    ['risk', 'critical', /lifecycle risk|risk/],
+    ['effects', ['bogus'], /effect/],
+    ['completion', 'bogus', /completion/],
+  ] as const) {
+    const input = validObligationInput();
+    withRuntimeField(input, field, value);
+    expect(() => deriveWorkflowObligations(input)).toThrow(error);
+  }
 });
 
 test('catalog-t01-derive-delivery-prepare-from-effects', () => {
@@ -406,16 +377,18 @@ test('catalog-t01-refuse-duplicate-cycle-unknown-dependency', () => {
   expect(() => validateObligations(dangling)).toThrow(/unknown stage/);
 });
 
-test('catalog-t01-refuse-missing-research-result-producer', () => {
+test('catalog-t01-refuse-missing-or-invalid-artifact-producers', () => {
   const missingResearch = obligationGraph('low');
   stageById(missingResearch, 'research').produces = [];
   expect(() => validateObligations(missingResearch)).toThrow(/without a producer/);
-});
 
-test('catalog-t01-refuse-missing-upstream-implementation', () => {
   const detachedFocused = obligationGraph('low');
   stageById(detachedFocused, 'focused').required_after = ['prewrite'];
   expect(() => validateObligations(detachedFocused)).toThrow(/upstream producer|ImplementationResult/);
+
+  const strayProducer = obligationGraph('low');
+  stageById(strayProducer, 'research').produces = ['ResearchResult/v1', 'ImplementationResult/v1'];
+  expect(() => validateObligations(strayProducer)).toThrow(/must be produced by a develop stage/);
 });
 
 test('catalog-t01-refuse-unknown-contract-and-wrong-stage-kind', () => {
@@ -437,12 +410,6 @@ test('catalog-t01-refuse-gate-forbidden-effect-and-missing-consumption', () => {
   const missingConsumption = obligationGraph('low');
   stageById(missingConsumption, 'focused').consumes = ['DevelopmentTaskPacket/v1'];
   expect(() => validateObligations(missingConsumption)).toThrow(/must consume/);
-});
-
-test('catalog-t01-refuse-non-develop-implementation-producer', () => {
-  const strayProducer = obligationGraph('low');
-  stageById(strayProducer, 'research').produces = ['ResearchResult/v1', 'ImplementationResult/v1'];
-  expect(() => validateObligations(strayProducer)).toThrow(/must be produced by a develop stage/);
 });
 
 function readOnlyPrefixGraph(): ObligationGraph {
@@ -526,10 +493,4 @@ test('catalog-t01-accept-disconnected-extra-plan-producer', () => {
     ),
   );
   expect(() => validateObligations(graph)).not.toThrow();
-});
-
-test('catalog-t01-refuse-independent-test-plan-author', () => {
-  const testerIsAuthor = obligationGraph('low');
-  assignmentByContract(testerIsAuthor, 'independent_test').actor.id = 'plan-author';
-  expect(() => validateObligations(testerIsAuthor)).toThrow(/packet and plan authors/);
 });
