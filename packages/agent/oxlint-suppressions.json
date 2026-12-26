@@ -1097,20 +1097,6 @@
       "count": 2
     }
   },
-  "tests/canonical-json-core.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 4
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
-    }
-  },
   "tests/captured-json-module.test.ts": {
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 3
@@ -1899,14 +1885,11 @@
     }
   },
   "tests/public-ingress-error-fallback.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 9
-    },
     "anti-slop/no-unknown-parameters": {
-      "count": 4
+      "count": 3
     },
     "anti-slop/no-unknown-returns": {
-      "count": 2
+      "count": 1
     }
   },
   "tests/read-only-dispatch-repair.test.ts": {

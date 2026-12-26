@@ -3,32 +3,15 @@ import assert from 'node:assert/strict';
 import { spyOn, test } from 'bun:test';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { randomUUID } from 'node:crypto';
-import { isBooleanValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
-
-function isAjvCompile(value: unknown): value is Ajv2020['compile'] {
-  return typeof value === 'function';
-}
+import {
+  isBooleanValue,
+  isFunctionValue,
+  isObjectValue,
+  isStringValue,
+} from '../src/contracts/predicate-primitives.ts';
 
 function isUnknownFunction(value: unknown): value is (this: unknown, ...args: unknown[]) => unknown {
-  return typeof value === 'function';
-}
-
-function readPropertyValue(target: unknown, key: string | symbol, receiver: unknown): unknown {
-  let current: unknown = target;
-
-  while (current !== null && (isObjectValue(current) || typeof current === 'function')) {
-    const descriptor = Object.getOwnPropertyDescriptor(current, key);
-
-    if (descriptor !== undefined) {
-      if ('value' in descriptor) return descriptor.value;
-
-      return descriptor.get?.call(receiver);
-    }
-
-    current = Object.getPrototypeOf(current);
-  }
-
-  return undefined;
+  return isFunctionValue(value);
 }
 
 type PublicIngressModule = typeof import('../src/contracts/public-ingress.ts');
@@ -38,11 +21,11 @@ function isPublicIngressModule(value: unknown): value is PublicIngressModule {
     isObjectValue(value) &&
     value !== null &&
     'validateAuthorizationRequest' in value &&
-    typeof value.validateAuthorizationRequest === 'function' &&
+    isFunctionValue(value.validateAuthorizationRequest) &&
     'validateGovernedWriteIntent' in value &&
-    typeof value.validateGovernedWriteIntent === 'function' &&
+    isFunctionValue(value.validateGovernedWriteIntent) &&
     'validateGovernedWriteRequest' in value &&
-    typeof value.validateGovernedWriteRequest === 'function'
+    isFunctionValue(value.validateGovernedWriteRequest)
   );
 }
 
@@ -61,10 +44,7 @@ const formatterSchemaIds = new Set([
 ]);
 
 test('public ingress retains diagnostic fallbacks after a real Ajv rejection', async () => {
-  const original: unknown = captureMethod(Ajv2020.prototype, 'compile');
-
-  if (!isAjvCompile(original)) throw new Error('Ajv compile method is unavailable');
-  const originalCompile = original;
+  const originalCompile = captureMethod(Ajv2020.prototype, 'compile');
   const compiledSchemaIds = new Set<string>();
   const rejectedSchemaIds = new Set<string>();
   const compileSpy = spyOn(Ajv2020.prototype, 'compile');
@@ -88,48 +68,36 @@ test('public ingress retains diagnostic fallbacks after a real Ajv rejection', a
         const schemaId = schema.$id;
         compiledSchemaIds.add(schemaId);
 
-        if (typeof compiled !== 'function') throw new Error('Ajv did not return a validator');
-        let rejected = false;
+        if (!isUnknownFunction(compiled)) throw new Error('Ajv did not return a validator');
+        const validator = compiled;
 
-        return new Proxy(compiled, {
-          apply(validator, validatorReceiver, validatorArgs: unknown[]) {
-            const rawValidator: unknown = validator;
+        function validate(this: unknown, ...values: unknown[]) {
+          const valid = validator.call(this, ...values);
 
-            if (!isUnknownFunction(rawValidator)) throw new Error('Ajv validator target is unavailable');
-            const valid: unknown = rawValidator.call(validatorReceiver, ...validatorArgs);
+          if (!isBooleanValue(valid)) throw new Error('Expected synchronous schema validation');
 
-            if (!isBooleanValue(valid)) throw new Error('Expected synchronous schema validation');
-            rejected = valid === false;
+          if (!valid) {
+            const errors = 'errors' in validator ? validator.errors : undefined;
 
-            if (rejected) {
-              const errors: unknown = readPropertyValue(validator, 'errors', validator);
+            if (!Array.isArray(errors) || errors.length === 0)
+              throw new Error('Real schema rejection had no diagnostics');
+            rejectedSchemaIds.add(schemaId);
+          }
 
-              if (!Array.isArray(errors) || errors.length === 0)
-                throw new Error('Real schema rejection had no diagnostics');
-              rejectedSchemaIds.add(schemaId);
-            }
+          // Omit diagnostic fields only on the wrapper. Real Ajv errors stay intact.
+          Object.assign(validate, { errors: valid ? null : [{ keyword: 'fault', schemaPath: '#', params: {} }] });
 
-            return valid;
-          },
-          get(validator, key, validatorReceiver) {
-            // Dependency-fault data, not a claimed valid ErrorObject: instancePath
-            // is required by Ajv; message is optional. Keep real errors untouched.
-            if (key === 'errors' && rejected) return [{ keyword: 'fault', schemaPath: '#', params: {} }];
-            const value: unknown = readPropertyValue(validator, key, validatorReceiver);
+          return valid;
+        }
 
-            return value;
-          },
-        });
+        return validate;
       },
     }),
   );
-  let faultIngress: typeof import('../src/contracts/public-ingress.ts') | undefined;
 
   try {
-    faultIngress = await loadPublicIngress(`../src/contracts/public-ingress.ts?diagnostic-fault=${randomUUID()}`);
+    const ingress = await loadPublicIngress(`../src/contracts/public-ingress.ts?diagnostic-fault=${randomUUID()}`);
     assert.deepEqual(compiledSchemaIds, new Set());
-    assert.ok(faultIngress);
-    const ingress = faultIngress;
     assert.throws(() => ingress.validateAuthorizationRequest({}), {
       message: 'authorization request rejected: / invalid',
     });
@@ -145,9 +113,8 @@ test('public ingress retains diagnostic fallbacks after a real Ajv rejection', a
     compileSpy.mockRestore();
   }
 
-  const restoredCompile: unknown = captureMethod(Ajv2020.prototype, 'compile');
+  const restoredCompile = captureMethod(Ajv2020.prototype, 'compile');
   assert.equal(restoredCompile, originalCompile);
-  assert.ok(faultIngress);
 
   const normalIngress = await loadPublicIngress(`../src/contracts/public-ingress.ts?normal-diagnostic=${randomUUID()}`);
 
@@ -160,6 +127,6 @@ test('public ingress retains diagnostic fallbacks after a real Ajv rejection', a
   );
   const ordinaryValidator = new Ajv2020({ allErrors: true }).compile({ type: 'object', required: ['probe'] });
   assert.equal(ordinaryValidator({}), false);
-  assert.equal(typeof ordinaryValidator.errors?.[0]?.instancePath, 'string');
-  assert.equal(typeof ordinaryValidator.errors?.[0]?.message, 'string');
+  assert.ok(isStringValue(ordinaryValidator.errors?.[0]?.instancePath));
+  assert.ok(isStringValue(ordinaryValidator.errors?.[0]?.message));
 });

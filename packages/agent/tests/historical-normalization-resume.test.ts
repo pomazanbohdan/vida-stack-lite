@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Database } from 'bun:sqlite';
+import { lifecycleFor } from './helpers/delivered-work-continuation-fixture.ts';
 import { test } from 'bun:test';
 import { canonicalJson, canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import {
   HostStateStore,
   openHostStateDatabase,
-  type HostStateSnapshot,
   type StateVersion,
+  type HostStateSnapshot,
   type WorkIdentity,
   type WorkState,
 } from '../src/host-state.ts';
@@ -20,7 +20,8 @@ import { buildObservedResearchResult } from '../src/orchestration/observed-resea
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../src/config/storage-read-admission.ts';
 import { createHistoricalResearchFixture } from './helpers/historical-research-fixture.ts';
-import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 type HistoricalFixture = ReturnType<typeof createHistoricalResearchFixture>;
 
@@ -28,14 +29,7 @@ type HistoricalInput = Parameters<typeof resumeHistoricalObservedResearchResult>
 
 type HistoricalOverrides = Partial<Pick<HistoricalInput, 'result' | 'observation' | 'binding' | 'plan'>>;
 
-interface HostMutationFixture {
-  readonly identity: WorkIdentity;
-  readonly store: HostStateStore;
-  readonly database: Database;
-  readonly state: HostStateSnapshot;
-  readonly journalVersion: StateVersion;
-  close(): void;
-}
+type HostMutationFixture = ReturnType<typeof createHostMutationFixture>;
 
 function input(f: HistoricalFixture, host: HostMutationFixture, overrides: HistoricalOverrides = {}): HistoricalInput {
   return {
@@ -49,11 +43,7 @@ function input(f: HistoricalFixture, host: HostMutationFixture, overrides: Histo
     plan: f.plan,
     host_state: host.store,
     identity: host.identity,
-    attempt: 1,
-    expectedWork: requireVersion(host.state.workVersion),
-    expectedLedger: requireVersion(host.state.ledgerVersion),
-    expectedJournal: host.journalVersion,
-    expectedMaintenanceGeneration: host.state.maintenanceGeneration,
+    ...host.expected,
     ...overrides,
   };
 }
@@ -64,7 +54,7 @@ function requireVersion(version: StateVersion | null): StateVersion {
   return version;
 }
 
-function createHostMutationFixture(f: HistoricalFixture): HostMutationFixture {
+function createHostMutationFixture(f: HistoricalFixture) {
   const identity: WorkIdentity = {
     repository_id: 'synthetic-repository',
     project_ids: ['synthetic-project'],
@@ -73,29 +63,20 @@ function createHostMutationFixture(f: HistoricalFixture): HostMutationFixture {
   };
 
   const workspaceId = deriveWorkspaceId(identity.repository_id, f.root);
-  const databaseRelativePath = 'host-state.sqlite';
-  const databasePath = path.join(f.root, ...databaseRelativePath.split('/'));
-  mkdirSync(path.dirname(databasePath), { recursive: true });
-  const database = openHostStateDatabase(f.root, databaseRelativePath, workspaceId);
+  const database = openHostStateDatabase(f.root, 'host-state.sqlite', workspaceId);
   const store = new HostStateStore(database, workspaceId, undefined, undefined, undefined, undefined, f.root);
 
   const binding = {
+    ...structuredClone(f.work.binding),
     repository_id: identity.repository_id,
     project_ids: [...identity.project_ids],
     integrations_digest: identity.integrations_digest,
     team_id: 'synthetic-team',
     workflow_id: 'bug_fix',
     provider_work_item_id: 'external-' + identity.work_id,
-    lifecycle_work_id: identity.work_id,
     work_item_digest: 'b'.repeat(64),
-    work_source_revision: f.binding.source_revision,
-    scope_id: f.binding.scope_id,
     scope_contract_digest: 'c'.repeat(64),
     acceptance_manifest_digest: 'd'.repeat(64),
-    ac_ids: ['AC-1'],
-    implementation_paths: ['docs/research.md'],
-    allowed_resources: ['file:docs/research.md'],
-    config_digest: f.binding.config_digest,
     runtime_source_revision: 'synthetic-runtime',
     schema_digest: 'f'.repeat(64),
     runtime_code_digest: '0'.repeat(64),
@@ -103,13 +84,14 @@ function createHostMutationFixture(f: HistoricalFixture): HostMutationFixture {
 
   const expiresAt = new Date(Date.now() + 60 * 60_000).toISOString();
 
+  const lease = structuredClone(f.work.lease);
+  assert.ok(lease);
+
   const claim: CoordinationClaim = {
     schema: 'WorkstreamClaim/v1',
     claim_id: 'claim-' + identity.work_id,
-    ticket_id: f.binding.lease_ticket_id,
+    ...lease,
     work_id: identity.work_id,
-    thread_id: f.binding.lease_thread_id,
-    generation: f.binding.lease_generation,
     resources: ['file:docs/research.md'],
     lease_expires_at: expiresAt,
     status: 'active',
@@ -119,14 +101,10 @@ function createHostMutationFixture(f: HistoricalFixture): HostMutationFixture {
 
   const ticket: CoordinationTicket = {
     schema: 'CoordinationTicket/v1',
-    ticket_id: f.binding.lease_ticket_id,
-    repository_id: identity.repository_id,
+    ...lease,
+    ...identity,
     project_ids: [...identity.project_ids],
-    integrations_digest: identity.integrations_digest,
-    work_id: identity.work_id,
-    thread_id: f.binding.lease_thread_id,
     source_revision: f.binding.source_revision,
-    generation: f.binding.lease_generation,
     sequence: 1,
     contour_keys: ['project:synthetic'],
     exclusive_resources: ['file:docs/research.md'],
@@ -152,7 +130,7 @@ function createHostMutationFixture(f: HistoricalFixture): HostMutationFixture {
       },
       decisions: [],
     },
-    lease: { ticket_id: ticket.ticket_id, thread_id: ticket.thread_id, generation: ticket.generation },
+    lease,
     execution: {
       run_id: 'run-' + identity.work_id,
       input_digest: '1'.repeat(64),
@@ -161,35 +139,11 @@ function createHostMutationFixture(f: HistoricalFixture): HostMutationFixture {
       assignment_attempts: [],
     },
     lifecycle: {
-      schema: 'LifecycleState/v1',
-      revision: 1,
-      phase: 'INTAKE',
-      source_revision: binding.work_source_revision,
+      ...lifecycleFor(binding),
       next_action: 'Trace the accepted work request.',
       route: 'R1',
       risk: 'medium',
-      change_kind: 'feature',
-      config_binding: {
-        config_digest: binding.config_digest,
-        schema_digest: binding.schema_digest,
-        runtime_code_digest: binding.runtime_code_digest,
-      },
-      scope: {
-        scope_id: binding.scope_id,
-        allowed_paths: ['docs/research.md'],
-        fingerprint_paths: ['docs/research.md'],
-        implementation_paths: ['docs/research.md'],
-        documentation_paths: [],
-      },
-      seal: null,
-      assurance: {
-        epoch: 'epoch-1',
-        review_generation: 0,
-        correction_count: 0,
-        review_failure_count: 0,
-        delivery_cycle_id: null,
-      },
-      references: [],
+      scope: structuredClone(f.work.lifecycle.scope),
     },
     artifacts: [],
   };
@@ -241,8 +195,13 @@ function createHostMutationFixture(f: HistoricalFixture): HostMutationFixture {
     identity,
     store,
     database,
-    state,
-    journalVersion: { revision: 1, digest: journalDigest },
+    expected: {
+      attempt: 1 as const,
+      expectedWork: requireVersion(state.workVersion),
+      expectedLedger: requireVersion(state.ledgerVersion),
+      expectedJournal: { revision: 1, digest: journalDigest },
+      expectedMaintenanceGeneration: state.maintenanceGeneration,
+    },
     close: () => closeWorkspaceDatabaseWithAdmission(database),
   };
 }
@@ -250,58 +209,100 @@ function createHostMutationFixture(f: HistoricalFixture): HostMutationFixture {
 test('same Host connection rejects a reentrant writer until the historical mutation releases', async () => {
   const f = createHistoricalResearchFixture();
   const host = createHostMutationFixture(f);
-  let enterAction: (() => void) | undefined;
-  const entered = new Promise<void>((resolve) => (enterAction = resolve));
-  let releaseAction: (() => void) | undefined;
-  const actionGate = new Promise<void>((resolve) => (releaseAction = resolve));
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+
+  const admissionCount = () =>
+    host.database.query<{ count: number }, []>('SELECT COUNT(*) AS count FROM agent_host_admission_attempt').get()
+      ?.count;
 
   try {
     const publication = host.store.withHistoricalNormalizationMutation({
       repositoryRoot: f.root,
       identity: host.identity,
-      attempt: 1,
-      expectedWork: requireVersion(host.state.workVersion),
-      expectedLedger: requireVersion(host.state.ledgerVersion),
-      expectedJournal: host.journalVersion,
-      expectedMaintenanceGeneration: host.state.maintenanceGeneration,
+      ...host.expected,
       action: async () => {
-        enterAction?.();
-        await actionGate;
+        entered.resolve();
+        await release.promise;
       },
       rollback: () => undefined,
     });
 
-    await entered;
+    await entered.promise;
     assert.throws(
       () => host.store.recordAdmissionAttempt('blocked-during-historical-publication', 1, { fixture: true }),
       /nested admission attempt transaction forbidden|reserved by a historical normalization mutation/,
     );
-    assert.equal(
-      host.database.query<{ count: number }, []>('SELECT COUNT(*) AS count FROM agent_host_admission_attempt').get()
-        ?.count,
-      0,
-    );
-    releaseAction?.();
+    assert.equal(admissionCount(), 0);
+    release.resolve();
     await publication;
     host.store.recordAdmissionAttempt('after-historical-publication', 1, { fixture: true });
-    assert.equal(
-      host.database.query<{ count: number }, []>('SELECT COUNT(*) AS count FROM agent_host_admission_attempt').get()
-        ?.count,
-      1,
-    );
+    assert.equal(admissionCount(), 1);
   } finally {
-    releaseAction?.();
+    release.resolve();
     host.close();
     f.dispose();
   }
 });
 
-function removePublication(f: HistoricalFixture): void {
-  for (const relative of [f.recordPath, f.changelogPath]) {
-    const target = path.join(f.root, ...relative.split('/'));
+function publicationFixture(start: 'empty' | 'published' = 'empty') {
+  const f = createHistoricalResearchFixture();
+  const host = createHostMutationFixture(f);
 
-    if (existsSync(target)) rmSync(target);
+  const dispose = () => {
+    host.close();
+    f.dispose();
+  };
+
+  try {
+    const record = pathFor(f, f.recordPath);
+    const changelog = pathFor(f, f.changelogPath);
+
+    if (start === 'empty') {
+      for (const target of [record, changelog]) if (existsSync(target)) rmSync(target);
+    }
+
+    return {
+      f,
+      host,
+      record,
+      changelog,
+      resume: (overrides?: HistoricalOverrides) => resumeHistoricalObservedResearchResult(input(f, host, overrides)),
+      [Symbol.dispose]: dispose,
+    };
+  } catch (error) {
+    dispose();
+    throw error;
   }
+}
+
+async function rejectAfterPublication(
+  host: HostMutationFixture,
+  candidate: HistoricalInput,
+  message: string,
+  expected: RegExp,
+) {
+  const original = host.store.withHistoricalNormalizationMutation.bind(host.store);
+
+  try {
+    host.store.withHistoricalNormalizationMutation = (mutation) =>
+      original({
+        ...mutation,
+        action: async () => {
+          await mutation.action();
+          throw new Error(message);
+        },
+      });
+    await assert.rejects(() => resumeHistoricalObservedResearchResult(candidate), expected);
+  } finally {
+    host.store.withHistoricalNormalizationMutation = original;
+  }
+}
+
+function assertVersionsUnchanged(host: HostMutationFixture, before: HostStateSnapshot) {
+  const after = host.store.readHostStateSnapshot(host.identity);
+  assert.deepEqual(after.workVersion, before.workVersion);
+  assert.deepEqual(after.ledgerVersion, before.ledgerVersion);
 }
 
 function pathFor(f: HistoricalFixture, relative: string): string {
@@ -312,280 +313,187 @@ function pathFor(f: HistoricalFixture, relative: string): string {
 }
 
 test('historical normalization publishes and exactly replays the reserved pair', async () => {
-  const f = createHistoricalResearchFixture();
-  const host = createHostMutationFixture(f);
+  using publication = publicationFixture();
+  const { f, record, changelog, resume } = publication;
 
-  try {
-    removePublication(f);
-    const published = await resumeHistoricalObservedResearchResult(input(f, host));
-    assert.equal(published.recordSha256, f.plan.record_sha256);
-    assert.equal(published.replay, false);
-    assert.equal(readFileSync(pathFor(f, f.recordPath), 'utf8'), f.recordBytes);
-    assert.equal(readFileSync(pathFor(f, f.changelogPath), 'utf8'), f.changelogBytes);
-    const replay = await resumeHistoricalObservedResearchResult(input(f, host));
-    assert.equal(replay.replay, true);
-    assert.equal(replay.changelogSha256, published.changelogSha256);
-  } finally {
-    host.close();
-    f.dispose();
-  }
+  const published = await resume();
+  assert.equal(published.recordSha256, f.plan.record_sha256);
+  assert.equal(published.replay, false);
+  assert.equal(readFileSync(record, 'utf8'), f.recordBytes);
+  assert.equal(readFileSync(changelog, 'utf8'), f.changelogBytes);
+  const replay = await resume();
+  assert.equal(replay.replay, true);
+  assert.equal(replay.changelogSha256, published.changelogSha256);
 });
 
 test('historical normalization resumes an exact record-first partial publication', async () => {
-  const f = createHistoricalResearchFixture();
-  const host = createHostMutationFixture(f);
+  using publication = publicationFixture();
+  const { f, record, changelog, resume } = publication;
 
-  try {
-    removePublication(f);
-    writeFileSync(pathFor(f, f.recordPath), f.recordBytes);
-    const resumed = await resumeHistoricalObservedResearchResult(input(f, host));
-    assert.equal(resumed.replay, false);
-    assert.equal(readFileSync(pathFor(f, f.changelogPath), 'utf8'), f.changelogBytes);
-    assert.equal(readFileSync(pathFor(f, f.recordPath), 'utf8'), f.recordBytes);
-  } finally {
-    host.close();
-    f.dispose();
-  }
+  writeFileSync(record, f.recordBytes);
+  const resumed = await resume();
+  assert.equal(resumed.replay, false);
+  assert.equal(readFileSync(changelog, 'utf8'), f.changelogBytes);
+  assert.equal(readFileSync(record, 'utf8'), f.recordBytes);
 });
 
 test('historical normalization restores the exact record and changelog pair after a publication fault', async () => {
-  const f = createHistoricalResearchFixture();
-  const host = createHostMutationFixture(f);
-  const originalMutation = host.store.withHistoricalNormalizationMutation.bind(host.store);
+  using publication = publicationFixture();
+  const { f, host, record, changelog, resume } = publication;
 
-  try {
-    removePublication(f);
-    host.store.withHistoricalNormalizationMutation = (mutation) =>
-      originalMutation({
-        ...mutation,
-        action: async () => {
-          await mutation.action();
-          throw new Error('injected failure after both files were published');
-        },
-      });
-    await assert.rejects(
-      () => resumeHistoricalObservedResearchResult(input(f, host)),
-      /injected failure after both files were published/,
-    );
-    assert.equal(readFileSync(pathFor(f, f.recordPath), 'utf8'), f.recordBytes);
-    assert.equal(readFileSync(pathFor(f, f.changelogPath), 'utf8'), f.changelogBytes);
-    host.store.withHistoricalNormalizationMutation = originalMutation;
-    const resumed = await resumeHistoricalObservedResearchResult(input(f, host));
-    assert.equal(resumed.replay, true);
-  } finally {
-    host.store.withHistoricalNormalizationMutation = originalMutation;
-    host.close();
-    f.dispose();
-  }
+  await rejectAfterPublication(
+    host,
+    input(f, host),
+    'injected failure after both files were published',
+    /injected failure after both files were published/,
+  );
+  assert.equal(readFileSync(record, 'utf8'), f.recordBytes);
+  assert.equal(readFileSync(changelog, 'utf8'), f.changelogBytes);
+
+  const resumed = await resume();
+  assert.equal(resumed.replay, true);
 });
 
 test('historical normalization restores an existing changelog beforeimage after publication failure', async () => {
-  const f = createHistoricalResearchFixture();
-  const host = createHostMutationFixture(f);
-  const originalMutation = host.store.withHistoricalNormalizationMutation.bind(host.store);
+  using publication = publicationFixture();
+  const { f, host, record, changelog } = publication;
 
-  try {
-    removePublication(f);
-    writeFileSync(pathFor(f, f.changelogPath), '');
+  writeFileSync(changelog, '');
 
-    const { digest: _previousDigest, ...unsignedPlan } = {
-      ...f.plan,
-      changelog_pre_sha256: createHash('sha256').update('').digest('hex'),
-    };
+  const { digest: _previousDigest, ...unsignedPlan } = {
+    ...f.plan,
+    changelog_pre_sha256: createHash('sha256').update('').digest('hex'),
+  };
 
-    const plan = { ...unsignedPlan, digest: canonicalJsonDigest(unsignedPlan) };
-    const before = host.store.readHostStateSnapshot(host.identity);
-    host.store.withHistoricalNormalizationMutation = (mutation) =>
-      originalMutation({
-        ...mutation,
-        action: async () => {
-          await mutation.action();
-          throw new Error('injected failure after existing changelog replacement');
-        },
-      });
-    await assert.rejects(
-      () => resumeHistoricalObservedResearchResult(input(f, host, { plan })),
-      /injected failure after existing changelog replacement/,
-    );
-    assert.equal(readFileSync(pathFor(f, f.changelogPath), 'utf8'), '');
-    assert.equal(readFileSync(pathFor(f, f.recordPath), 'utf8'), f.recordBytes);
-    const after = host.store.readHostStateSnapshot(host.identity);
-    assert.deepEqual(after.workVersion, before.workVersion);
-    assert.deepEqual(after.ledgerVersion, before.ledgerVersion);
-  } finally {
-    host.store.withHistoricalNormalizationMutation = originalMutation;
-    host.close();
-    f.dispose();
-  }
+  const plan = { ...unsignedPlan, digest: canonicalJsonDigest(unsignedPlan) };
+  const before = host.store.readHostStateSnapshot(host.identity);
+  await rejectAfterPublication(
+    host,
+    input(f, host, { plan }),
+    'injected failure after existing changelog replacement',
+    /injected failure after existing changelog replacement/,
+  );
+  assert.equal(readFileSync(changelog, 'utf8'), '');
+  assert.equal(readFileSync(record, 'utf8'), f.recordBytes);
+  assertVersionsUnchanged(host, before);
 });
 
 test('historical normalization restores both existing beforeimages after an observed update fails', async () => {
-  const f = createHistoricalResearchFixture();
-  const host = createHostMutationFixture(f);
-  const originalMutation = host.store.withHistoricalNormalizationMutation.bind(host.store);
+  using publication = publicationFixture('published');
+  const { f, host, record, changelog } = publication;
 
-  try {
-    const recordBefore = readFileSync(pathFor(f, f.recordPath));
-    const changelogBefore = readFileSync(pathFor(f, f.changelogPath));
-    const summaryValue: unknown = JSON.parse(f.observation.summary);
+  const recordBefore = readFileSync(record);
+  const changelogBefore = readFileSync(changelog);
+  const summaryValue: unknown = JSON.parse(f.observation.summary);
 
-    if (
-      summaryValue === null ||
-      !isObjectValue(summaryValue) ||
-      !('recommendation' in summaryValue) ||
-      summaryValue.recommendation === null ||
-      !isObjectValue(summaryValue.recommendation) ||
-      !('rationale' in summaryValue.recommendation) ||
-      !isStringValue(summaryValue.recommendation.rationale)
-    )
-      throw new Error('historical observation fixture recommendation is malformed');
-    summaryValue.recommendation.rationale = 'The second independently verified observation changes this rationale.';
-    const summary = JSON.stringify(summaryValue);
-    const observation = { ...f.observation, summary, output_digest: canonicalJsonDigest(summary) };
+  if (
+    !isRecord(summaryValue) ||
+    !isRecord(summaryValue.recommendation) ||
+    !isStringValue(summaryValue.recommendation.rationale)
+  )
+    throw new Error('historical observation fixture recommendation is malformed');
+  summaryValue.recommendation.rationale = 'The second independently verified observation changes this rationale.';
+  const summary = JSON.stringify(summaryValue);
+  const observation = { ...f.observation, summary, output_digest: canonicalJsonDigest(summary) };
 
-    const result = buildObservedResearchResult({
-      config: f.config,
-      observation,
-      request: f.request,
-      issueId: observation.issue_id,
-      activationUse: f.activationUse,
-      work: f.work,
-      scopeBytes: f.scopeBytes,
-      acceptanceBytes: f.acceptanceBytes,
-      workItem: f.workItem,
-    });
+  const result = buildObservedResearchResult({
+    config: f.config,
+    observation,
+    request: f.request,
+    issueId: observation.issue_id,
+    activationUse: f.activationUse,
+    work: f.work,
+    scopeBytes: f.scopeBytes,
+    acceptanceBytes: f.acceptanceBytes,
+    workItem: f.workItem,
+  });
 
-    const candidate = { ...input(f, host, { result, observation }), readCurrent: () => f.binding };
-    const plan = await prepareObservedResearchRecord(candidate);
-    assert.notEqual(plan.record_pre_sha256, null);
-    assert.notEqual(plan.changelog_pre_sha256, null);
-    const before = host.store.readHostStateSnapshot(host.identity);
-    host.store.withHistoricalNormalizationMutation = (mutation) =>
-      originalMutation({
-        ...mutation,
-        action: async () => {
-          await mutation.action();
-          throw new Error('injected failure after both existing replacements');
-        },
-      });
-    await assert.rejects(
-      () => resumeHistoricalObservedResearchResult({ ...candidate, plan }),
-      /injected failure after both existing replacements/,
-    );
-    assert.deepEqual(readFileSync(pathFor(f, f.recordPath)), recordBefore);
-    assert.deepEqual(readFileSync(pathFor(f, f.changelogPath)), changelogBefore);
-    const after = host.store.readHostStateSnapshot(host.identity);
-    assert.deepEqual(after.workVersion, before.workVersion);
-    assert.deepEqual(after.ledgerVersion, before.ledgerVersion);
-  } finally {
-    host.store.withHistoricalNormalizationMutation = originalMutation;
-    host.close();
-    f.dispose();
-  }
+  const candidate = { ...input(f, host, { result, observation }), readCurrent: () => f.binding };
+  const plan = await prepareObservedResearchRecord(candidate);
+  assert.notEqual(plan.record_pre_sha256, null);
+  assert.notEqual(plan.changelog_pre_sha256, null);
+  const before = host.store.readHostStateSnapshot(host.identity);
+  await rejectAfterPublication(
+    host,
+    { ...candidate, plan },
+    'injected failure after both existing replacements',
+    /injected failure after both existing replacements/,
+  );
+  assert.deepEqual(readFileSync(record), recordBefore);
+  assert.deepEqual(readFileSync(changelog), changelogBefore);
+  assertVersionsUnchanged(host, before);
 });
 
 test('historical normalization rejects invalid UTF-8 changelog bytes without rewriting them', async () => {
-  const f = createHistoricalResearchFixture();
-  const host = createHostMutationFixture(f);
+  using publication = publicationFixture();
+  const { record, changelog, resume } = publication;
   const invalidBytes = Buffer.from([0xff, 0xfe, 0x7b]);
-
-  try {
-    removePublication(f);
-    writeFileSync(pathFor(f, f.changelogPath), invalidBytes);
-    await assert.rejects(() => resumeHistoricalObservedResearchResult(input(f, host)), /exact UTF-8/);
-    assert.deepEqual(readFileSync(pathFor(f, f.changelogPath)), invalidBytes);
-    assert.equal(existsSync(pathFor(f, f.recordPath)), false);
-  } finally {
-    host.close();
-    f.dispose();
-  }
+  writeFileSync(changelog, invalidBytes);
+  await assert.rejects(() => resume(), /exact UTF-8/);
+  assert.deepEqual(readFileSync(changelog), invalidBytes);
+  assert.equal(existsSync(record), false);
 });
 
 test('historical normalization denies an existing-record and absent-changelog preimage before effects', async () => {
-  const f = createHistoricalResearchFixture();
-  const host = createHostMutationFixture(f);
+  using publication = publicationFixture();
+  const { f, host, record, changelog, resume } = publication;
 
-  try {
-    removePublication(f);
-    const { digest: _previousDigest, ...unsignedPlan } = structuredClone(f.plan);
+  const { digest: _previousDigest, ...unsignedPlan } = structuredClone(f.plan);
 
-    const mixedPlanBody = {
-      ...unsignedPlan,
-      record_pre_sha256: '1'.repeat(64),
-      before_digest: '2'.repeat(64),
-    };
+  const mixedPlanBody = {
+    ...unsignedPlan,
+    record_pre_sha256: '1'.repeat(64),
+    before_digest: '2'.repeat(64),
+  };
 
-    const mixedPlan = { ...mixedPlanBody, digest: canonicalJsonDigest(mixedPlanBody) };
-    const before = host.store.readHostStateSnapshot(host.identity);
-    await assert.rejects(
-      () => resumeHistoricalObservedResearchResult(input(f, host, { plan: mixedPlan })),
-      /existing-record publication without a changelog beforeimage is unsupported/,
-    );
-    assert.equal(existsSync(pathFor(f, f.recordPath)), false);
-    assert.equal(existsSync(pathFor(f, f.changelogPath)), false);
-    const after = host.store.readHostStateSnapshot(host.identity);
-    assert.deepEqual(after.workVersion, before.workVersion);
-    assert.deepEqual(after.ledgerVersion, before.ledgerVersion);
-  } finally {
-    host.close();
-    f.dispose();
-  }
+  const mixedPlan = { ...mixedPlanBody, digest: canonicalJsonDigest(mixedPlanBody) };
+  const before = host.store.readHostStateSnapshot(host.identity);
+  await assert.rejects(
+    () => resume({ plan: mixedPlan }),
+    /existing-record publication without a changelog beforeimage is unsupported/,
+  );
+  assert.equal(existsSync(record), false);
+  assert.equal(existsSync(changelog), false);
+  assertVersionsUnchanged(host, before);
 });
 
 test('historical normalization keeps its original scope binding when current source code has changed', async () => {
-  const f = createHistoricalResearchFixture();
-  const host = createHostMutationFixture(f);
+  using publication = publicationFixture();
+  const { f, resume } = publication;
 
-  try {
-    removePublication(f);
-    const changedCurrentCode = pathFor(f, 'packages/agent/bin/scope.ts');
-    writeFileSync(changedCurrentCode, 'Current code changed after the original reservation.\n');
-    const result = await resumeHistoricalObservedResearchResult(input(f, host));
-    assert.equal(result.recordSha256, f.plan.record_sha256);
-    assert.equal(f.plan.binding.source_scope_digest, f.binding.source_scope_digest);
-    assert.equal(readFileSync(changedCurrentCode, 'utf8'), 'Current code changed after the original reservation.\n');
-  } finally {
-    host.close();
-    f.dispose();
-  }
+  const changedCurrentCode = pathFor(f, 'packages/agent/bin/scope.ts');
+  writeFileSync(changedCurrentCode, 'Current code changed after the original reservation.\n');
+  const result = await resume();
+  assert.equal(result.recordSha256, f.plan.record_sha256);
+  assert.equal(f.plan.binding.source_scope_digest, f.binding.source_scope_digest);
+  assert.equal(readFileSync(changedCurrentCode, 'utf8'), 'Current code changed after the original reservation.\n');
 });
 
 test('historical normalization preserves foreign bytes and denies stale, foreign and event-only state', async () => {
-  const f = createHistoricalResearchFixture();
-  const host = createHostMutationFixture(f);
+  using publication = publicationFixture();
+  const { f, record, changelog, resume } = publication;
 
-  try {
-    removePublication(f);
-    const record = pathFor(f, f.recordPath);
-    writeFileSync(record, '{"foreign":true}\n');
-    await assert.rejects(() => resumeHistoricalObservedResearchResult(input(f, host)));
-    assert.equal(readFileSync(record, 'utf8'), '{"foreign":true}\n');
+  writeFileSync(record, '{"foreign":true}\n');
+  await assert.rejects(() => resume());
+  assert.equal(readFileSync(record, 'utf8'), '{"foreign":true}\n');
 
-    rmSync(record);
-    await assert.rejects(() =>
-      resumeHistoricalObservedResearchResult(input(f, host, { binding: { ...f.binding, scope_id: 'foreign-scope' } })),
-    );
+  rmSync(record);
+  await assert.rejects(() => resume({ binding: { ...f.binding, scope_id: 'foreign-scope' } }));
 
-    writeFileSync(record, f.recordBytes);
-    const stalePlan = { ...f.plan, record_pre_sha256: '0'.repeat(64) };
-    await assert.rejects(() => resumeHistoricalObservedResearchResult(input(f, host, { plan: stalePlan })));
+  writeFileSync(record, f.recordBytes);
+  const stalePlan = { ...f.plan, record_pre_sha256: '0'.repeat(64) };
+  await assert.rejects(() => resume({ plan: stalePlan }));
 
-    const { digest: _previousDigest, ...unsignedPlan } = structuredClone(f.plan);
-    const changedScopeBinding = { ...unsignedPlan.binding, source_scope_digest: 'c'.repeat(64) };
-    const changedScopeBody = { ...unsignedPlan, binding: changedScopeBinding };
-    const changedScopePlan = { ...changedScopeBody, digest: canonicalJsonDigest(changedScopeBody) };
-    await assert.rejects(() => resumeHistoricalObservedResearchResult(input(f, host, { plan: changedScopePlan })));
-    await assert.rejects(() =>
-      resumeHistoricalObservedResearchResult(input(f, host, { result: { ...f.result, topic: 'tampered result' } })),
-    );
+  const { digest: _previousDigest, ...unsignedPlan } = structuredClone(f.plan);
+  const changedScopeBinding = { ...unsignedPlan.binding, source_scope_digest: 'c'.repeat(64) };
+  const changedScopeBody = { ...unsignedPlan, binding: changedScopeBinding };
+  const changedScopePlan = { ...changedScopeBody, digest: canonicalJsonDigest(changedScopeBody) };
+  await assert.rejects(() => resume({ plan: changedScopePlan }));
+  await assert.rejects(() => resume({ result: { ...f.result, topic: 'tampered result' } }));
 
-    rmSync(record);
-    writeFileSync(pathFor(f, f.changelogPath), f.changelogBytes);
-    const eventOnly = readFileSync(pathFor(f, f.changelogPath), 'utf8');
-    await assert.rejects(() => resumeHistoricalObservedResearchResult(input(f, host)));
-    assert.equal(readFileSync(pathFor(f, f.changelogPath), 'utf8'), eventOnly);
-  } finally {
-    host.close();
-    f.dispose();
-  }
+  rmSync(record);
+  writeFileSync(changelog, f.changelogBytes);
+  const eventOnly = readFileSync(changelog, 'utf8');
+  await assert.rejects(() => resume());
+  assert.equal(readFileSync(changelog, 'utf8'), eventOnly);
 });

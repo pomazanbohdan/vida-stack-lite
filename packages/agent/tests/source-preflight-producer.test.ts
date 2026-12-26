@@ -3,8 +3,6 @@ import { randomUUID, createHash } from 'node:crypto';
 import { test } from 'bun:test';
 import { configuredTestContext } from './configured-context.ts';
 import { runtimeConfigDigest } from '../src/config/runtime-config.ts';
-import type { AgentRuntimeConfig } from '../src/config/runtime-config.ts';
-import type { ProjectContext } from '../src/config/project-context.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import type { TrustedProjectIdentity } from '../src/contracts/public-ingress.ts';
 import { coordinationLedgerDigest, type CoordinationLedger } from '../src/contracts/envelopes.ts';
@@ -15,7 +13,6 @@ import {
 } from '../src/governance/edictum-boundary.ts';
 import {
   canonicalHostSourceWriteApproval,
-  type CanonicalHostSourceWriteApproval,
   type HostStateSnapshot,
   type WorkIdentity,
   type WorkflowAttemptApprovalRequest,
@@ -29,6 +26,7 @@ import { observedReceiptEvidenceReference } from '../src/orchestration/observed-
 import {
   produceSourceWritePreflightApproval,
   type SourceWritePreflightContext,
+  type SourceWritePreflightApprovalInput,
 } from '../src/orchestration/source-preflight-operations.ts';
 
 const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
@@ -39,21 +37,8 @@ function isUnknownCallable(value: unknown): value is UnknownCallable {
   return typeof value === 'function';
 }
 
-interface Fixture {
-  readonly repositoryRoot: string;
-  readonly config: AgentRuntimeConfig;
-  readonly context: SourceWritePreflightContext;
-  readonly request: WorkflowAttemptApprovalRequest;
-  readonly hostApproval: CanonicalHostSourceWriteApproval;
-  readonly hostApprovalPrincipal: string;
-  readonly runId: string;
-  readonly currentChecks: () => number;
-}
-
-function fixture(role = 'developer-orchestrator'): Fixture {
+function fixture(role = 'developer-orchestrator') {
   const { repositoryRoot, config, context: projectContext } = configuredTestContext();
-  const currentConfig: AgentRuntimeConfig = config;
-  const currentProjectContext: ProjectContext = projectContext;
   const projectId = projectContext.project_ids[0];
   assert.ok(projectId, 'configured project context has a project');
   const workspaceId = sha(Buffer.from('source-preflight-producer-workspace'));
@@ -61,41 +46,31 @@ function fixture(role = 'developer-orchestrator'): Fixture {
   const threadId = 'source-preflight-thread-' + randomUUID();
   const runId = 'source-preflight-run-' + randomUUID();
 
-  const workflowId = Object.keys(currentConfig.workflows).find((id) =>
-    currentConfig.workflows[id]?.stages.some((stage) =>
-      stage.assignments.some(
-        (assignment) => currentConfig.agents.profiles[assignment.profile]?.mutation_scope === 'repository_source',
-      ),
-    ),
+  const writesSource = ({ profile }: { profile: string }) =>
+    config.agents.profiles[profile]?.mutation_scope === 'repository_source';
+
+  const workflowId = Object.keys(config.workflows).find((id) =>
+    config.workflows[id]?.stages.some((stage) => stage.assignments.some(writesSource)),
   );
 
   assert.ok(workflowId, 'configured workflow has a Source-writing assignment');
-  const workflow = currentConfig.workflows[workflowId];
+  const workflow = config.workflows[workflowId];
   assert.ok(workflow, 'configured workflow remains present');
-  const workflowBinding = currentConfig.workflow_bindings.find((binding) => binding.workflow === workflowId);
+  const workflowBinding = config.workflow_bindings.find((binding) => binding.workflow === workflowId);
   assert.ok(workflowBinding, 'configured workflow has a project binding');
 
-  const sourceStage = workflow.stages.find((stage) =>
-    stage.assignments.some(
-      (assignment) => currentConfig.agents.profiles[assignment.profile]?.mutation_scope === 'repository_source',
-    ),
-  );
-
+  const sourceStage = workflow.stages.find((stage) => stage.assignments.some(writesSource));
   assert.ok(sourceStage, 'configured workflow has a Source-writing stage');
-
-  const assignmentIndex = sourceStage.assignments.findIndex(
-    (assignment) => currentConfig.agents.profiles[assignment.profile]?.mutation_scope === 'repository_source',
-  );
-
+  const assignmentIndex = sourceStage.assignments.findIndex(writesSource);
   const sourceAssignment = sourceStage.assignments[assignmentIndex];
   assert.ok(sourceAssignment, 'configured Source-writing assignment remains present');
-  const configDigest = runtimeConfigDigest(currentConfig);
+  const configDigest = runtimeConfigDigest(config);
   const lease = { ticket_id: 'producer-ticket', thread_id: threadId, generation: 1 };
 
   const identity: WorkIdentity = {
-    repository_id: currentProjectContext.repository_id,
-    project_ids: currentProjectContext.project_ids,
-    integrations_digest: currentProjectContext.integrations_digest,
+    repository_id: projectContext.repository_id,
+    project_ids: projectContext.project_ids,
+    integrations_digest: projectContext.integrations_digest,
     work_id: workId,
   };
 
@@ -106,7 +81,7 @@ function fixture(role = 'developer-orchestrator'): Fixture {
     role,
     tenant: identity.repository_id,
     project: projectId,
-    registry_hash: currentProjectContext.registry_hash,
+    registry_hash: projectContext.registry_hash,
   };
 
   const acIds = ['AC-1'];
@@ -340,7 +315,7 @@ function fixture(role = 'developer-orchestrator'): Fixture {
       kind,
       artifact_schema: 'LifecyclePreparationObservation/v1',
       record_id: record.record_id,
-      path: `${currentConfig.control.work_root}/${workId}/preparations/${kind}.v1.json`,
+      path: `${config.control.work_root}/${workId}/preparations/${kind}.v1.json`,
       sha256: sha(bytes),
       source_revision: sourceRevision,
       scope_id: scopeId,
@@ -398,16 +373,8 @@ function fixture(role = 'developer-orchestrator'): Fixture {
     revision: 1,
     binding,
     contracts: {
-      scope: {
-        schema: 'ContractReference/v1',
-        path: '.agent/scope.json',
-        sha256: sha(scopeBytes),
-      },
-      acceptance: {
-        schema: 'ContractReference/v1',
-        path: '.agent/acceptance.json',
-        sha256: sha(acceptanceBytes),
-      },
+      scope: { schema: 'ContractReference/v1', path: '.agent/scope.json', sha256: sha(scopeBytes) },
+      acceptance: { schema: 'ContractReference/v1', path: '.agent/acceptance.json', sha256: sha(acceptanceBytes) },
       decisions: [],
     },
     lease,
@@ -475,105 +442,55 @@ function fixture(role = 'developer-orchestrator'): Fixture {
     },
   };
 
-  return {
+  const input: SourceWritePreflightApprovalInput = {
     repositoryRoot,
-    config,
     context,
     request,
-    hostApproval,
     hostApprovalPrincipal,
-    runId,
-    currentChecks: () => currentChecks,
+    hostApproval,
   };
+
+  const checkEffects = (checks: number) => {
+    assert.equal(currentChecks, checks);
+    const currentWork = context.hostSnapshot.work;
+    assert.ok(currentWork, 'fixture contains its current Host work');
+    assert.deepEqual(currentWork.execution.assignment_attempts, []);
+  };
+
+  return { input, checkEffects };
 }
 
-interface MalformedProducerInput {
-  readonly repositoryRoot: string;
-  readonly context: SourceWritePreflightContext;
-  readonly request: WorkflowAttemptApprovalRequest;
-  readonly hostApprovalPrincipal: string;
-  readonly hostApproval: null;
-}
-
-async function callWithMalformedProducerInput(input: MalformedProducerInput): Promise<void> {
+async function withoutPermission(input: SourceWritePreflightApprovalInput): Promise<void> {
   const produce: unknown = produceSourceWritePreflightApproval;
 
   if (!isUnknownCallable(produce)) throw new Error('produceSourceWritePreflightApproval is unavailable');
-  await produce.call(undefined, input);
-}
-
-function workFrom(value: Fixture): WorkState {
-  const work = value.context.hostSnapshot.work;
-  assert.ok(work, 'fixture contains its current Host work');
-
-  return work;
+  await produce.call(undefined, { ...input, hostApproval: null });
 }
 
 test('configured Source producer passes the pending Edictum gate without reserving a Host attempt', async () => {
-  const value = fixture();
-  await produceSourceWritePreflightApproval({
-    repositoryRoot: value.repositoryRoot,
-    context: value.context,
-    request: value.request,
-    hostApprovalPrincipal: value.hostApprovalPrincipal,
-    hostApproval: value.hostApproval,
-  });
-
-  assert.equal(value.currentChecks(), 2);
-  assert.deepEqual(workFrom(value).execution.assignment_attempts, []);
+  const { input, checkEffects } = fixture();
+  await produceSourceWritePreflightApproval(input);
+  checkEffects(2);
 });
 
 test('configured Cedar denial stops the Source producer before any Host attempt marker', async () => {
-  const value = fixture('researcher');
-  await Promise.resolve(
-    assert.rejects(
-      produceSourceWritePreflightApproval({
-        repositoryRoot: value.repositoryRoot,
-        context: value.context,
-        request: value.request,
-        hostApprovalPrincipal: value.hostApprovalPrincipal,
-        hostApproval: value.hostApproval,
-      }),
-      /configured Cedar policy denied Source write/,
-    ),
-  );
-  assert.equal(value.currentChecks(), 1);
-  assert.deepEqual(workFrom(value).execution.assignment_attempts, []);
+  const { input, checkEffects } = fixture('researcher');
+  await assert.rejects(produceSourceWritePreflightApproval(input), /configured Cedar policy denied Source write/);
+  checkEffects(1);
 });
 
 test('missing Host-local permission blocks even when configured Cedar and Edictum policy pass', async () => {
-  const value = fixture();
-  await Promise.resolve(
-    assert.rejects(
-      callWithMalformedProducerInput({
-        repositoryRoot: value.repositoryRoot,
-        context: value.context,
-        request: value.request,
-        hostApprovalPrincipal: value.hostApprovalPrincipal,
-        hostApproval: null,
-      }),
-      /Host-local permission receipt is missing/,
-    ),
-  );
-  assert.equal(value.currentChecks(), 2);
-  assert.deepEqual(workFrom(value).execution.assignment_attempts, []);
+  const { input, checkEffects } = fixture();
+  await assert.rejects(withoutPermission(input), /Host-local permission receipt is missing/);
+  checkEffects(2);
 });
 
 test('a stale Host configuration digest stops the Source producer before Host attempt reservation', async () => {
-  const value = fixture();
-  assert.equal(Reflect.set(value.request, 'config_digest', '0'.repeat(64)), true);
-  await Promise.resolve(
-    assert.rejects(
-      produceSourceWritePreflightApproval({
-        repositoryRoot: value.repositoryRoot,
-        context: value.context,
-        request: value.request,
-        hostApprovalPrincipal: value.hostApprovalPrincipal,
-        hostApproval: value.hostApproval,
-      }),
-      /configuration differs from the current Host request/,
-    ),
+  const { input, checkEffects } = fixture();
+  assert.equal(Reflect.set(input.request, 'config_digest', '0'.repeat(64)), true);
+  await assert.rejects(
+    produceSourceWritePreflightApproval(input),
+    /configuration differs from the current Host request/,
   );
-  assert.equal(value.currentChecks(), 1);
-  assert.deepEqual(workFrom(value).execution.assignment_attempts, []);
+  checkEffects(1);
 });

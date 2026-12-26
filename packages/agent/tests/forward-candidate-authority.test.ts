@@ -28,8 +28,17 @@ const parseRecord = (text: string): Record<string, unknown> => {
   return value;
 };
 
-test('sealed public admin denies altered authority, root, closure and target before database effects', async () => {
-  const { f, baseline, targetPolicy, args } = await preparedFixture();
+type Prepared = Awaited<ReturnType<typeof preparedFixture>>;
+
+type Fixture = Prepared['f'];
+
+type PayloadFile = { path: string; size: number; sha256: string };
+
+const operation = 'fixture-admitted-forward';
+const base = '.agent/cutover/' + operation;
+const manifestName = 'vida-agent-payload.manifest.v1.json';
+
+function stagePayload({ f, targetPolicy }: Prepared) {
   const payload = path.join(f.root, 'admitted-source');
   const bundle = path.join(payload, 'vida-agent');
   mkdirSync(payload);
@@ -68,7 +77,7 @@ test('sealed public admin denies altered authority, root, closure and target bef
   writeFileSync(target, targetPolicy);
   const alternate = 'docs/agent-instructions/alternate-policy.json';
   writeFileSync(path.join(payload, alternate), targetPolicy);
-  const files: { path: string; size: number; sha256: string }[] = [];
+  const files: PayloadFile[] = [];
 
   const walk = (relative = ''): void => {
     for (const item of readdirSync(path.join(payload, relative), { withFileTypes: true })) {
@@ -83,24 +92,15 @@ test('sealed public admin denies altered authority, root, closure and target bef
   };
 
   walk();
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
-  const manifest = f.json({
-    schema: 'VidaAgentPreparedPayload/v1',
-    files: files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
-    unresolved_integration_paths: [],
-  });
+  return { bundle, payload, alternate, files };
+}
 
-  writeFileSync(path.join(payload, 'vida-agent-payload.manifest.v1.json'), manifest);
-  const operation = 'fixture-admitted-forward';
-  const selected = readFileSync(path.join(f.root, '.agent/active-runtime-selector.v1.json'));
-
-  const cutoff = f.json({
-    schema: 'VidaNewWorkCutoffWitness/v1',
-    generation: 'fixture-parent',
-    synthetic: 'TEST SETUP ONLY',
-  });
-
-  f.put('.agent/cutover/fixture-parent/cutoff-witness.json', cutoff);
+// Rebuild the complete review chain after changing an import, so only the closure itself can deny admission.
+function sealPayload(f: Fixture, payload: string, files: PayloadFile[], selected: Buffer, cutoff: string) {
+  const manifest = f.json({ schema: 'VidaAgentPreparedPayload/v1', files, unresolved_integration_paths: [] });
+  writeFileSync(path.join(payload, manifestName), manifest);
 
   const intent = {
     schema: 'VidaForwardUpdateMaintenance/v1',
@@ -115,10 +115,11 @@ test('sealed public admin denies altered authority, root, closure and target bef
     preserved_mutable_outputs: [],
   };
 
-  const base = '.agent/cutover/' + operation;
   const intentBytes = f.json(intent);
   f.put(base + '/forward-intent.v1.json', intentBytes);
   f.put('.agent/cutover/fixture-parent/maintenance-lock.v1.json', intentBytes);
+
+  const fingerprint = sha(intentBytes);
 
   const evidence = ['correctness', 'security', 'assurance'].map((kind) => {
     const actor = 'fixture-' + kind;
@@ -131,7 +132,7 @@ test('sealed public admin denies altered authority, root, closure and target bef
       actor,
       history_id: history,
       native_tool_ref: 'TEST SETUP ONLY ' + kind,
-      sealed_fingerprint: sha(intentBytes),
+      sealed_fingerprint: fingerprint,
       fresh_blind: true,
       verdict: 'pass',
       scope_reviewed: 'complete',
@@ -143,7 +144,7 @@ test('sealed public admin denies altered authority, root, closure and target bef
       kind,
       actor,
       history_id: history,
-      sealed_fingerprint: sha(intentBytes),
+      sealed_fingerprint: fingerprint,
       review_sha256: sha(review),
       result: 'pass',
     });
@@ -167,12 +168,31 @@ test('sealed public admin denies altered authority, root, closure and target bef
     operator: 'fixture-operator',
     outcome: 'approved',
     pointer: 'TEST SETUP ONLY',
-    plan_sha256: sha(intentBytes),
+    plan_sha256: fingerprint,
     evidence,
   });
 
   const authorizationPath = base + '/forward-authorization.v1.json';
   f.put(authorizationPath, authorization);
+
+  return { authorizationPath, authorization, evidence };
+}
+
+async function prepareAuthority() {
+  const prepared = await preparedFixture();
+  const { f, baseline, targetPolicy, args } = prepared;
+  const { bundle, payload, alternate, files } = stagePayload(prepared);
+  const selected = readFileSync(path.join(f.root, '.agent/active-runtime-selector.v1.json'));
+
+  const cutoff = f.json({
+    schema: 'VidaNewWorkCutoffWitness/v1',
+    generation: 'fixture-parent',
+    synthetic: 'TEST SETUP ONLY',
+  });
+
+  f.put('.agent/cutover/fixture-parent/cutoff-witness.json', cutoff);
+  const seal = (entries: PayloadFile[]) => sealPayload(f, payload, entries, selected, cutoff);
+  const authority = seal(files);
   const supplied = args('inspect');
   supplied[supplied.indexOf('--target-policy') + 1] = f.policyPath;
   const command = [...supplied, '--forward-operation', operation, '--payload-root', payload];
@@ -200,27 +220,6 @@ test('sealed public admin denies altered authority, root, closure and target bef
     expect(existsSync(operationPath)).toBe(false);
   };
 
-  const control = invoke(command);
-  expect(control.status, control.stderr).toBe(0);
-  expect(parseRecord(control.stdout).status).toBe('inspect_ready_unauthorized');
-  unchanged();
-
-  const admitted = expectReturned(() =>
-    verifyForwardCandidateAdmission({
-      root: f.root,
-      payloadRoot: payload,
-      operationId: operation,
-      moduleUrl: pathToFileURL(path.join(bundle, 'bin/documentation-policy-transition.ts')).href,
-      targetPath: f.policyPath,
-    }),
-  );
-
-  expect(admitted.operation_id).toBe(operation);
-  expect(admitted.payload_root).toBe(payload);
-  expect(admitted.target_path).toBe(f.policyPath);
-  expect(admitted.target_sha256).toBe(sha(targetPolicy));
-  expect(admitted.parent_selector_sha256).toBe(sha(selected));
-
   const admissionInput = {
     root: f.root,
     payloadRoot: payload,
@@ -228,6 +227,34 @@ test('sealed public admin denies altered authority, root, closure and target bef
     moduleUrl: pathToFileURL(path.join(bundle, 'bin/documentation-policy-transition.ts')).href,
     targetPath: f.policyPath,
   };
+
+  return {
+    f,
+    command,
+    supplied,
+    admissionInput,
+    invoke,
+    unchanged,
+    bundle,
+    payload,
+    alternate,
+    files,
+    selected,
+    targetPolicy,
+    seal,
+    ...authority,
+  };
+}
+
+type Authority = Awaited<ReturnType<typeof prepareAuthority>>;
+
+function expectDirectAdmission({ f, admissionInput, bundle, payload, targetPolicy, selected, unchanged }: Authority) {
+  const admitted = expectReturned(() => verifyForwardCandidateAdmission(admissionInput));
+  expect(admitted.operation_id).toBe(operation);
+  expect(admitted.payload_root).toBe(payload);
+  expect(admitted.target_path).toBe(f.policyPath);
+  expect(admitted.target_sha256).toBe(sha(targetPolicy));
+  expect(admitted.parent_selector_sha256).toBe(sha(selected));
 
   const captureEntry = path.join(bundle, 'bin/capture-completed-readonly.ts');
 
@@ -246,7 +273,9 @@ test('sealed public admin denies altered authority, root, closure and target bef
     'missing manifest entry absent-policy.json',
   );
   unchanged();
+}
 
+function expectRootDenials({ f, admissionInput, payload, unchanged }: Authority) {
   const denyWithChangedRootFile = (relative: string, replacement: Buffer, reason: string): void => {
     const file = path.join(f.root, relative);
     const before = readFileSync(file);
@@ -283,10 +312,21 @@ test('sealed public admin denies altered authority, root, closure and target bef
   } finally {
     unlinkSync(extra);
   }
+}
 
+function expectClosureDenials({
+  f,
+  admissionInput,
+  payload,
+  evidence,
+  authorizationPath,
+  files,
+  seal,
+  unchanged,
+}: Authority) {
   const closureEntry = 'vida-agent/bin/documentation-policy-transition.ts';
   const closurePath = path.join(payload, closureEntry);
-  const manifestPath = path.join(payload, 'vida-agent-payload.manifest.v1.json');
+  const manifestPath = path.join(payload, manifestName);
   const intentPath = path.join(f.root, base, 'forward-intent.v1.json');
   const overlayPath = path.join(f.root, '.agent/cutover/fixture-parent/maintenance-lock.v1.json');
 
@@ -318,42 +358,7 @@ test('sealed public admin denies altered authority, root, closure and target bef
         file.path === closureEntry ? { ...file, size: changed.length, sha256: sha(changed) } : file,
       );
 
-      const updatedManifest = f.json({
-        schema: 'VidaAgentPreparedPayload/v1',
-        files: updatedFiles,
-        unresolved_integration_paths: [],
-      });
-
-      writeFileSync(manifestPath, updatedManifest);
-      const updatedIntent = f.json({ ...intent, new_payload_manifest_sha256: sha(updatedManifest) });
-      writeFileSync(intentPath, updatedIntent);
-      writeFileSync(overlayPath, updatedIntent);
-
-      const updatedEvidence = evidence.map((item) => {
-        const reviewPath = path.join(f.root, item.path);
-        const reversePath = path.join(f.root, item.reverse_path);
-
-        const review = f.json({
-          ...parseRecord(originals.get(reviewPath)!.toString('utf8')),
-          sealed_fingerprint: sha(updatedIntent),
-        });
-
-        const reverse = f.json({
-          ...parseRecord(originals.get(reversePath)!.toString('utf8')),
-          sealed_fingerprint: sha(updatedIntent),
-          review_sha256: sha(review),
-        });
-
-        writeFileSync(reviewPath, review);
-        writeFileSync(reversePath, reverse);
-
-        return { ...item, sha256: sha(review), reverse_sha256: sha(reverse) };
-      });
-
-      writeFileSync(
-        path.join(f.root, authorizationPath),
-        f.json({ ...parseRecord(authorization), plan_sha256: sha(updatedIntent), evidence: updatedEvidence }),
-      );
+      seal(updatedFiles);
       const beforeAdmission = new Map(resealFiles.map((file) => [file, readFileSync(file)]));
       expect(() => verifyForwardCandidateAdmission(admissionInput)).toThrow(reason);
 
@@ -365,21 +370,20 @@ test('sealed public admin denies altered authority, root, closure and target bef
 
     for (const [file, bytes] of originals) expect(readFileSync(file)).toEqual(bytes);
   }
+}
 
-  const approvedBytes = readFileSync(path.join(f.root, authorizationPath));
-  f.put(authorizationPath, f.json({ ...parseRecord(approvedBytes.toString('utf8')), outcome: 'rejected' }));
-  expect(() =>
-    verifyForwardCandidateAdmission({
-      root: f.root,
-      payloadRoot: payload,
-      operationId: operation,
-      moduleUrl: pathToFileURL(path.join(bundle, 'bin/documentation-policy-transition.ts')).href,
-      targetPath: f.policyPath,
-    }),
-  ).toThrow('forward authorization differs');
-  f.put(authorizationPath, approvedBytes);
-  unchanged();
-
+function expectPublicDenials({
+  f,
+  invoke,
+  unchanged,
+  supplied,
+  command,
+  payload,
+  alternate,
+  authorizationPath,
+  authorization,
+  evidence,
+}: Authority) {
   const denies = (values: string[], pattern: RegExp): void => {
     const result = invoke(values);
     expect(result.status).toBe(1);
@@ -424,9 +428,30 @@ test('sealed public admin denies altered authority, root, closure and target bef
     denies(command, /sealed payload bytes differ/);
     writeFileSync(targetPath, before);
   }
+}
 
-  const restoredControl = invoke(command);
-  expect(restoredControl.status, restoredControl.stderr).toBe(0);
-  expect(parseRecord(restoredControl.stdout).status).toBe('inspect_ready_unauthorized');
+test('sealed public admin denies altered authority, root, closure and target before database effects', async () => {
+  const fixture = await prepareAuthority();
+  const { f, invoke, command, unchanged, authorizationPath, admissionInput } = fixture;
+
+  const expectControl = () => {
+    const control = invoke(command);
+    expect(control.status, control.stderr).toBe(0);
+    expect(parseRecord(control.stdout).status).toBe('inspect_ready_unauthorized');
+    unchanged();
+  };
+
+  expectControl();
+  expectDirectAdmission(fixture);
+  expectRootDenials(fixture);
+  expectClosureDenials(fixture);
+
+  const approvedBytes = readFileSync(path.join(f.root, authorizationPath));
+  f.put(authorizationPath, f.json({ ...parseRecord(approvedBytes.toString('utf8')), outcome: 'rejected' }));
+  expect(() => verifyForwardCandidateAdmission(admissionInput)).toThrow('forward authorization differs');
+  f.put(authorizationPath, approvedBytes);
   unchanged();
+
+  expectPublicDenials(fixture);
+  expectControl();
 }, 120000);
