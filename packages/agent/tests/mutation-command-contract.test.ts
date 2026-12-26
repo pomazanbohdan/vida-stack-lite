@@ -21,8 +21,7 @@ import {
   isMutationInputDescriptorSchema,
 } from '../tooling/mutation-command-runner.ts';
 import { maintainedSourceInventory } from '../tooling/maintained-source-inventory.ts';
-import { isRecord } from '../src/contracts/forward-controller-values.ts';
-import { isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { z } from 'zod';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -32,32 +31,27 @@ test('Survived census preserves baseline skips and rejects newly changed skip ou
   const rows = (second: string) =>
     `<testsuites name="bun test" tests="2" assertions="1" failures="0" skipped="${second === 'skipped' ? 1 : 0}"><testsuite file="${file}" tests="2" assertions="1" failures="0" skipped="${second === 'skipped' ? 1 : 0}"><testcase name="first" file="${file}" assertions="1"/><testcase name="second" file="${file}" assertions="0">${second === 'skipped' ? '<skipped/>' : ''}</testcase></testsuite></testsuites>`;
 
-  const observe = (xml: string) => {
+  const observe = (second: 'skipped' | 'passed') => {
     const cases: MutationJUnitCase[] = [];
-    const outcome = junitOutcome(xml, [file], [], [], (row) => cases.push(row));
+    const outcome = junitOutcome(rows(second), [file], [], [], (row) => cases.push(row));
+    expect(outcome.outcome).toBe('passed');
 
-    return { cases, outcome };
+    return cases;
   };
 
-  const baselineWithIntentionalSkip = observe(rows('skipped'));
-  const unchanged = observe(rows('skipped'));
-  const allPassingBaseline = observe(rows('passed'));
-  const newlySkippedMutant = observe(rows('skipped'));
+  const skippedBaseline = observe('skipped');
+  const unchanged = observe('skipped');
+  const passingBaseline = observe('passed');
+  const newlySkippedMutant = observe('skipped');
 
-  expect(baselineWithIntentionalSkip.outcome.outcome).toBe('passed');
-  expect(unchanged.outcome.outcome).toBe('passed');
-  expect(allPassingBaseline.outcome.outcome).toBe('passed');
-  expect(newlySkippedMutant.outcome.outcome).toBe('passed');
-  expect(baselineWithIntentionalSkip.cases).toHaveLength(2);
-  expect(mutationJUnitCaseCensusMatches(baselineWithIntentionalSkip.cases, unchanged.cases)).toBe(true);
-  expect(mutationJUnitCaseCensusMatches(allPassingBaseline.cases, newlySkippedMutant.cases)).toBe(false);
-  expect(
-    mutationJUnitCaseCensusMatches(baselineWithIntentionalSkip.cases, [...baselineWithIntentionalSkip.cases].reverse()),
-  ).toBe(true);
-  expect(mutationJUnitCaseCensusMatches(allPassingBaseline.cases, baselineWithIntentionalSkip.cases)).toBe(false);
-  expect(mutationJUnitCaseCensusMatches(allPassingBaseline.cases, allPassingBaseline.cases.slice(1))).toBe(false);
+  expect(skippedBaseline).toHaveLength(2);
+  expect(mutationJUnitCaseCensusMatches(skippedBaseline, unchanged)).toBe(true);
+  expect(mutationJUnitCaseCensusMatches(passingBaseline, newlySkippedMutant)).toBe(false);
+  expect(mutationJUnitCaseCensusMatches(skippedBaseline, [...skippedBaseline].reverse())).toBe(true);
+  expect(mutationJUnitCaseCensusMatches(passingBaseline, skippedBaseline)).toBe(false);
+  expect(mutationJUnitCaseCensusMatches(passingBaseline, passingBaseline.slice(1))).toBe(false);
 
-  const first = allPassingBaseline.cases[0]!;
+  const first = passingBaseline[0]!;
   expect(mutationJUnitCaseCensusMatches([first, first], [first])).toBe(false);
   const composed = { ...first, name: String.fromCodePoint(0xe9) };
   const decomposed = { ...first, name: 'e' + String.fromCodePoint(0x0301) };
@@ -80,6 +74,25 @@ test('Survived census preserves baseline skips and rejects newly changed skip ou
   ).toBe(false);
 });
 
+function runnablePartition(tests = ['tests/one.test.ts']): MutationPartition {
+  return { name: 'one', environment: 'bun', sources: ['src/one.ts'], tests, report: 'one.json' };
+}
+
+function expectedArgv(bun: string, report: string, ...tests: string[]) {
+  return [
+    bun,
+    'test',
+    ...tests,
+    '--max-concurrency=1',
+    '--bail=1',
+    '--timeout',
+    '5000',
+    '--preload=./tooling/mutation-test-preload.ts',
+    '--reporter=junit',
+    '--reporter-outfile=' + report,
+  ];
+}
+
 test('ambient per-test capture flags leave the complete selected test argv unchanged', () => {
   const rawBefore = process.env.AGENT_MUTATION_PER_TEST_CAPTURE;
   const parentBefore = process.env.AGENT_MUTATION_PARENT_PER_TEST_CAPTURE;
@@ -88,13 +101,7 @@ test('ambient per-test capture flags leave the complete selected test argv uncha
     process.env.AGENT_MUTATION_PER_TEST_CAPTURE = '1';
     process.env.AGENT_MUTATION_PARENT_PER_TEST_CAPTURE = 'diagnostic-v2';
 
-    const partition: MutationPartition = {
-      name: 'one',
-      environment: 'bun',
-      sources: ['src/one.ts'],
-      tests: ['tests/a.test.ts', 'tests/b.test.ts'],
-      report: 'one.json',
-    };
+    const partition = runnablePartition(['tests/a.test.ts', 'tests/b.test.ts']);
 
     const selection = selectMutationPartitions([], [partition]);
     expect(selection.scope).toBe('full');
@@ -116,19 +123,9 @@ test('ambient per-test capture flags leave the complete selected test argv uncha
     expect(Object.hasOwn(captureEnvironment, 'AGENT_MUTATION_PARENT_PER_TEST_CAPTURE')).toBe(false);
     expect(captureEnvironment.AGENT_MUTATION_ADAPTER_DIRECTORY).toBe(logs.adapterDirectory);
     expect(captureEnvironment.AGENT_MUTATION_BODY_RECEIPTS).toBe(logs.bodyEvents);
-    expect(buildMutationTestCommand('/pinned/bun', selection.partitions[0]?.tests ?? [], '/reports/run.xml')).toEqual([
-      '/pinned/bun',
-      'test',
-      'tests/a.test.ts',
-      'tests/b.test.ts',
-      '--max-concurrency=1',
-      '--bail=1',
-      '--timeout',
-      '5000',
-      '--preload=./tooling/mutation-test-preload.ts',
-      '--reporter=junit',
-      '--reporter-outfile=/reports/run.xml',
-    ]);
+    expect(buildMutationTestCommand('/pinned/bun', selection.partitions[0]?.tests ?? [], '/reports/run.xml')).toEqual(
+      expectedArgv('/pinned/bun', '/reports/run.xml', 'tests/a.test.ts', 'tests/b.test.ts'),
+    );
   } finally {
     if (rawBefore === undefined) delete process.env.AGENT_MUTATION_PER_TEST_CAPTURE;
     else process.env.AGENT_MUTATION_PER_TEST_CAPTURE = rawBefore;
@@ -158,13 +155,7 @@ test('mutation timeout envelopes preserve per-test limits and leave room for com
 });
 
 test('mutation selection preserves the complete default and exact declared pilot owner', () => {
-  const runnable: MutationPartition = {
-    name: 'one',
-    environment: 'bun',
-    sources: ['src/one.ts'],
-    tests: ['tests/one.test.ts'],
-    report: 'one.json',
-  };
+  const runnable = runnablePartition();
 
   const partitions = [runnable, { ...runnable, name: 'two' }];
 
@@ -186,13 +177,7 @@ test('mutation selection preserves the complete default and exact declared pilot
 });
 
 test('mutation selection denies ambiguous, malformed and non-runnable pilot scopes', () => {
-  const runnable: MutationPartition = {
-    name: 'one',
-    environment: 'bun',
-    sources: ['src/one.ts'],
-    tests: ['tests/one.test.ts'],
-    report: 'one.json',
-  };
+  const runnable = runnablePartition();
 
   for (const args of [
     ['--pilot-partition'],
@@ -249,82 +234,46 @@ function runnerResult(overrides: Partial<MutationRunnerResult> = {}): MutationRu
   };
 }
 
-interface MutationInventory {
-  schema: string;
-  test_repository_root: string | null;
-  expected_sources: string[];
-  unassigned_sources: string[];
-  unknown_partition_sources: string[];
-  invalid_overlaps: unknown[];
-  missing_package_sources: string[];
-  invalid_zero_mutant_sources: string[];
-  zero_mutant_sources: string[];
-  pending_partition_sources: string[];
-  partitions: { name: string; sources: string[]; status: string }[];
-}
+const paths = z.array(z.string());
 
-function isMutationInventory(value: unknown): value is MutationInventory {
-  if (!isRecord(value) || value.schema !== 'CandidateMutationInventory/v1') return false;
-
-  if (value.test_repository_root !== null && !isStringValue(value.test_repository_root)) return false;
-
-  for (const key of [
-    'expected_sources',
-    'unassigned_sources',
-    'unknown_partition_sources',
-    'missing_package_sources',
-    'invalid_zero_mutant_sources',
-    'zero_mutant_sources',
-    'pending_partition_sources',
-  ]) {
-    const items: unknown = value[key];
-
-    if (!Array.isArray(items) || !items.every((item) => isStringValue(item))) return false;
-  }
-
-  return (
-    Array.isArray(value.invalid_overlaps) &&
-    Array.isArray(value.partitions) &&
-    value.partitions.every(
-      (partition) =>
-        isRecord(partition) &&
-        isStringValue(partition.name) &&
-        isStringValue(partition.status) &&
-        Array.isArray(partition.sources) &&
-        partition.sources.every((source) => isStringValue(source)),
-    )
-  );
-}
+const inventorySchema = z.object({
+  schema: z.literal('CandidateMutationInventory/v1'),
+  test_repository_root: z.string().nullable(),
+  expected_sources: paths,
+  unassigned_sources: paths,
+  unknown_partition_sources: paths,
+  invalid_overlaps: z.array(z.unknown()),
+  missing_package_sources: paths,
+  invalid_zero_mutant_sources: paths,
+  zero_mutant_sources: paths,
+  pending_partition_sources: paths,
+  partitions: z.array(z.object({ name: z.string(), sources: paths, status: z.string() })),
+});
 
 test('mutation command builder constructs the exact pinned Bun test argv', () => {
   const command = buildMutationTestCommand('/pinned/bun', ['tests/a.test.mjs', 'tests/b.test.mjs'], '/reports/a.xml');
-  expect(command).toEqual([
-    '/pinned/bun',
-    'test',
-    'tests/a.test.mjs',
-    'tests/b.test.mjs',
-    '--max-concurrency=1',
-    '--bail=1',
-    '--timeout',
-    '5000',
-    '--preload=./tooling/mutation-test-preload.ts',
-    '--reporter=junit',
-    '--reporter-outfile=/reports/a.xml',
-  ]);
-  expect(recordedMutationCommand(command)).toEqual([
-    '/pinned/bun',
-    'test',
-    'tests/a.test.mjs',
-    'tests/b.test.mjs',
-    '--max-concurrency=1',
-    '--bail=1',
-    '--timeout',
-    '5000',
-    '--preload=./tooling/mutation-test-preload.ts',
-    '--reporter=junit',
-    '--reporter-outfile=<a.xml>',
-  ]);
+  expect(command).toEqual(expectedArgv('/pinned/bun', '/reports/a.xml', 'tests/a.test.mjs', 'tests/b.test.mjs'));
+  expect(recordedMutationCommand(command)).toEqual(
+    expectedArgv('/pinned/bun', '<a.xml>', 'tests/a.test.mjs', 'tests/b.test.mjs'),
+  );
 });
+
+function withSuccessor(name: string) {
+  return [name, 'successor'].map((partition) => ({ name: partition, report: partition + '.json' }));
+}
+
+async function schedule(name: string, result: MutationRunnerResult, proceed = true) {
+  const launches: string[] = [];
+
+  const runs = await runStrykerPartitions(withSuccessor(name), async (partition, recordRun) => {
+    launches.push(partition.name);
+    recordRun({ ...partition, report: partition.report ?? partition.name + '.json', result });
+
+    return proceed;
+  });
+
+  return { launches, runs };
+}
 
 test('mutation partition scheduling retains UNKNOWN results and fences every unknown successor path', async () => {
   const unobservedTimeout = runnerResult({
@@ -366,20 +315,7 @@ test('mutation partition scheduling retains UNKNOWN results and fences every unk
   ];
 
   for (const { label, result } of unknownResults) {
-    const launches: string[] = [];
-
-    const runs = await runStrykerPartitions(
-      [
-        { name: 'unknown', report: 'unknown.json' },
-        { name: 'successor', report: 'successor.json' },
-      ],
-      async (partition, recordRun) => {
-        launches.push(partition.name);
-        recordRun({ ...partition, report: partition.report ?? `${partition.name}.json`, result });
-
-        return true;
-      },
-    );
+    const { launches, runs } = await schedule('unknown', result);
 
     expect({ label, launches }).toEqual({ label, launches: ['unknown'] });
     expect(runs).toHaveLength(1);
@@ -388,33 +324,8 @@ test('mutation partition scheduling retains UNKNOWN results and fences every unk
 });
 
 test('mutation partition scheduling preserves reports after a known nonzero runner exit', async () => {
-  const launches: string[] = [];
-
-  const knownFailure = runnerResult({
-    exitCode: 1,
-    observed_exit_code: 1,
-    process_custody: {
-      pid: 4312,
-      scope: 'owned-process-group',
-      terminationObserved: true,
-      processGroupTerminationObserved: true,
-      unrefCalled: false,
-      attempts: [],
-    },
-  });
-
-  const runs = await runStrykerPartitions(
-    [
-      { name: 'known-failure', report: 'known-failure.json' },
-      { name: 'successor', report: 'successor.json' },
-    ],
-    async (partition, recordRun) => {
-      launches.push(partition.name);
-      recordRun({ ...partition, report: partition.report ?? `${partition.name}.json`, result: knownFailure });
-
-      return true;
-    },
-  );
+  const knownFailure = runnerResult({ exitCode: 1, observed_exit_code: 1 });
+  const { launches, runs } = await schedule('known-failure', knownFailure);
 
   expect(launches).toEqual(['known-failure', 'successor']);
   expect(runs.map(({ name }) => name)).toEqual(['known-failure', 'successor']);
@@ -423,20 +334,7 @@ test('mutation partition scheduling preserves reports after a known nonzero runn
 
 test('mutation partition scheduling preserves an explicitly stopped recorded run', async () => {
   const result = runnerResult({ exitCode: null, spawn_error: 'input-drift' });
-  const launches: string[] = [];
-
-  const runs = await runStrykerPartitions(
-    [
-      { name: 'stopped', report: 'stopped.json' },
-      { name: 'successor', report: 'successor.json' },
-    ],
-    async (partition, recordRun) => {
-      launches.push(partition.name);
-      recordRun({ ...partition, report: partition.report ?? `${partition.name}.json`, result });
-
-      return false;
-    },
-  );
+  const { launches, runs } = await schedule('stopped', result, false);
 
   expect(launches).toEqual(['stopped']);
   expect(runs).toHaveLength(1);
@@ -447,18 +345,12 @@ test('mutation partition scheduling propagates callback exceptions', async () =>
   const failure = new Error('partition observation failed');
   const launches: string[] = [];
 
-  const observed = await runStrykerPartitions(
-    [
-      { name: 'throws', report: 'throws.json' },
-      { name: 'successor', report: 'successor.json' },
-    ],
-    async (partition) => {
-      launches.push(partition.name);
-      throw failure;
-    },
-  ).catch((error: unknown) => error);
+  const observed = runStrykerPartitions(withSuccessor('throws'), async (partition) => {
+    launches.push(partition.name);
+    throw failure;
+  });
 
-  expect(observed).toBe(failure);
+  await Promise.resolve(expect(observed).rejects.toBe(failure));
   expect(launches).toEqual(['throws']);
 });
 
@@ -478,18 +370,9 @@ test('mutation partition scheduling launches nothing for an empty selection', as
 test('configured mutation adapter builds worker argv from the already selected pinned runtime', () => {
   expect(process.versions.bun).toBe(readPin(root));
   expect(strykerConfig.commandRunner.command).toBe('bun tooling/mutation-command-runner.ts');
-  expect(buildMutationTestCommand(process.execPath, ['tests/a.test.ts'], '/reports/worker.xml')).toEqual([
-    process.execPath,
-    'test',
-    'tests/a.test.ts',
-    '--max-concurrency=1',
-    '--bail=1',
-    '--timeout',
-    '5000',
-    '--preload=./tooling/mutation-test-preload.ts',
-    '--reporter=junit',
-    '--reporter-outfile=/reports/worker.xml',
-  ]);
+  expect(buildMutationTestCommand(process.execPath, ['tests/a.test.ts'], '/reports/worker.xml')).toEqual(
+    expectedArgv(process.execPath, '/reports/worker.xml', 'tests/a.test.ts'),
+  );
 });
 
 test('mutation partition descriptor binds the owned source list to its captured source subset', () => {
@@ -512,19 +395,13 @@ test('mutation partition descriptor binds the owned source list to its captured 
     partition_source_fingerprint: binding.fingerprint,
   };
 
-  const expected = {
-    partition: 'owned-partition',
-    sources: binding.sources,
-    sourceInputs: binding.sourceInputs,
-    fingerprint: binding.fingerprint,
-  };
+  const expected = { partition: 'owned-partition', ...binding };
 
-  expect(mutationPartitionSourceBindingMatches(descriptor, expected)).toBe(true);
-  expect(mutationPartitionSourceBindingMatches({ ...descriptor, schema: 'MutationInputDescriptor/v4' }, expected)).toBe(
-    true,
-  );
-  expect(isMutationInputDescriptorSchema('MutationInputDescriptor/v3')).toBe(true);
-  expect(isMutationInputDescriptorSchema('MutationInputDescriptor/v4')).toBe(true);
+  for (const schema of ['MutationInputDescriptor/v3', 'MutationInputDescriptor/v4']) {
+    expect(mutationPartitionSourceBindingMatches({ ...descriptor, schema }, expected)).toBe(true);
+    expect(isMutationInputDescriptorSchema(schema)).toBe(true);
+  }
+
   let coerced = 0;
   expect(
     isMutationInputDescriptorSchema({
@@ -546,30 +423,15 @@ test('mutation partition descriptor binds the owned source list to its captured 
   expect(
     mutationPartitionSourceBinding('owned-partition', ['src/a.ts'], [{ path: 'src/a.ts', sha256: 'not-a-digest' }]),
   ).toBeNull();
-  expect(mutationPartitionSourceBindingMatches({ ...descriptor, partition: 'foreign-partition' }, expected)).toBe(
-    false,
-  );
-  expect(mutationPartitionSourceBindingMatches({ ...descriptor, partition_sources: ['src/a.ts'] }, expected)).toBe(
-    false,
-  );
-  expect(
-    mutationPartitionSourceBindingMatches(
-      { ...descriptor, partition_sources: [...binding.sources, 'src/c.ts'], partition_source_inputs: allSourceInputs },
-      expected,
-    ),
-  ).toBe(false);
-  expect(
-    mutationPartitionSourceBindingMatches(
-      {
-        ...descriptor,
-        partition_source_inputs: [{ ...binding.sourceInputs[0], sha256: 'd'.repeat(64) }, binding.sourceInputs[1]],
-      },
-      expected,
-    ),
-  ).toBe(false);
-  expect(
-    mutationPartitionSourceBindingMatches({ ...descriptor, partition_source_fingerprint: 'e'.repeat(64) }, expected),
-  ).toBe(false);
+
+  for (const changes of [
+    { partition: 'foreign-partition' },
+    { partition_sources: ['src/a.ts'] },
+    { partition_sources: [...binding.sources, 'src/c.ts'], partition_source_inputs: allSourceInputs },
+    { partition_source_inputs: [{ ...binding.sourceInputs[0], sha256: 'd'.repeat(64) }, binding.sourceInputs[1]] },
+    { partition_source_fingerprint: 'e'.repeat(64) },
+  ])
+    expect(mutationPartitionSourceBindingMatches({ ...descriptor, ...changes }, expected)).toBe(false);
 });
 
 test('mutation inventory assigns maintained sources to runnable partitions', () => {
@@ -587,9 +449,11 @@ test('mutation inventory assigns maintained sources to runnable partitions', () 
   // Inventory success describes assignment and runner selection, not mutation results.
   expect(result.status).toBe(0);
 
-  const inventory: unknown = JSON.parse(result.stdout);
+  const parsed = inventorySchema.safeParse(JSON.parse(result.stdout));
 
-  if (!isMutationInventory(inventory)) throw new Error('Mutation inventory report shape is invalid.');
+  if (!parsed.success) throw new Error('Mutation inventory report shape is invalid.');
+  const inventory = parsed.data;
+
   const maintained = maintainedSourceInventory(root);
   expect(inventory.schema).toBe('CandidateMutationInventory/v1');
   expect(inventory.test_repository_root).toBe(path.resolve(root, '../..'));
@@ -617,6 +481,7 @@ test('mutation inventory assigns maintained sources to runnable partitions', () 
     'bun-project-upgrade-existing-storage-image',
   ]);
   expect(owners.get('src/config/project-upgrade.ts')).toEqual(['bun-project-upgrade-lifecycle']);
+  expect(owners.get('bin/recovery-request-fields.ts')).toEqual(['bun-orchestration-recovery-contracts']);
 
   expect([...owners.keys()].sort()).toEqual([...inventory.expected_sources].sort());
 

@@ -1776,11 +1776,6 @@
       "count": 1
     }
   },
-  "tests/mutation-command-contract.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
   "tests/mutation-evidence.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 8

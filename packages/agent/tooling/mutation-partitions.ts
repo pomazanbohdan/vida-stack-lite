@@ -947,6 +947,7 @@ export function mutationPartitions(options: { includeRetired?: boolean } = {}): 
         'bin/recover-completed-source-report.ts',
         'bin/recover-failed-prewriter-owner.ts',
         'bin/recover-issued-source-report.ts',
+        'bin/recovery-request-fields.ts',
         'bin/transition-failed-prewriter.ts',
         'src/orchestration/bun-sqlite-client.ts',
         'src/orchestration/completed-source-journal.ts',
