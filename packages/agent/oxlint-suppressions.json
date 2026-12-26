@@ -565,6 +565,21 @@
       "count": 3
     }
   },
+  "src/contracts/run-readonly-release-guards.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 4
+    }
+  },
+  "src/contracts/run-recovery-guards.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    }
+  },
+  "src/contracts/run-stage-predicates.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 6
+    }
+  },
   "src/documentation/clear.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 4
@@ -1386,6 +1401,14 @@
       "count": 1
     }
   },
+  "tests/helpers/initialization-fixture.ts": {
+    "anti-slop/no-unknown-parameters": {
+      "count": 1
+    },
+    "anti-slop/no-unsafe-dictionary-type": {
+      "count": 1
+    }
+  },
   "tests/helpers/interrupted-source-retirement-records.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 1
@@ -1550,27 +1573,8 @@
       "count": 1
     }
   },
-  "tests/init-entrypoint-v8.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 3
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
-    }
-  },
   "tests/init-product-model-prompt.test.ts": {
     "anti-slop/no-unknown-returns": {
-      "count": 1
-    }
-  },
-  "tests/helpers/initialization-fixture.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
     }
   },
@@ -1828,17 +1832,6 @@
   "tests/test-function-audit.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 4
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 3
-    }
-  },
-  "tests/version-policy.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 6
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 3
@@ -2282,21 +2275,6 @@
   "tooling/windows-owned-process.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 1
-    }
-  },
-  "src/contracts/run-recovery-guards.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
-  "src/contracts/run-stage-predicates.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 6
-    }
-  },
-  "src/contracts/run-readonly-release-guards.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 4
     }
   }
 }
