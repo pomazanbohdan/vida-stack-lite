@@ -1630,14 +1630,6 @@
       "count": 1
     }
   },
-  "tests/mutation-evidence.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 8
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
   "tests/mutation-input-descriptor.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -1716,14 +1708,6 @@
     },
     "anti-slop/no-unknown-returns": {
       "count": 1
-    }
-  },
-  "tests/read-only-dispatch-repair.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 4
     }
   },
   "tests/reclaim-guard-restoration.test.ts": {
@@ -1839,14 +1823,6 @@
       "count": 3
     },
     "anti-slop/no-unknown-returns": {
-      "count": 1
-    }
-  },
-  "tests/safe-read-buffer-boundaries.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
     }
   },
