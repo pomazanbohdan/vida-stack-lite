@@ -7,6 +7,62 @@ import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { HostStateStore, type StateVersion as Version } from '../../src/host-state.ts';
 import type { MaintenanceFenceReceipt } from '../../src/orchestration/maintenance-fence.ts';
 
+export function readRolloverRows(database: Database) {
+  return {
+    archive: database.query('SELECT * FROM agent_host_ledger_archive').all(),
+    locator: database.query('SELECT * FROM agent_host_ledger_archive_locator').all(),
+    state: database.query('SELECT * FROM agent_host_state ORDER BY kind,id').all(),
+  };
+}
+
+/** Replay an old intent against released, unrelated held and absent maintenance fences. */
+export function assertStaleIntentRefusals(
+  database: Database,
+  maintenance: HostStateStore,
+  receipt: MaintenanceFenceReceipt,
+  gate: Parameters<HostStateStore['openReconciliationGate']>[0],
+  head: Version,
+  payload: string,
+) {
+  const { binding, workspace_id: workspace } = receipt.fence;
+  const general = { ...binding, operation_id: 'general-maintenance' };
+
+  const restoreIntent = () =>
+    database
+      .query('INSERT INTO agent_host_ledger_rollover_pending VALUES (?,?,?,?)')
+      .run(workspace, head.revision, payload, sha256Hex(payload));
+
+  function assertOrphanedIntent() {
+    const generation = maintenance.readMaintenanceFence()?.generation ?? 0;
+    const before = sha256Hex(database.serialize());
+
+    expect(() => maintenance.assertMaintenancePlanningAuthority(general)).toThrow(/rollover pending/i);
+    expect(() => maintenance.acquireMaintenanceFence(general)).toThrow(/rollover pending/i);
+    expect(() => maintenance.acquireMaintenanceFenceWithRecordedToken(general, randomUUID())).toThrow(
+      /rollover pending/i,
+    );
+    expect(() => maintenance.openReconciliationGate(gate, undefined, generation)).toThrow(/rollover pending/i);
+    expect(sha256Hex(database.serialize())).toBe(before);
+  }
+
+  restoreIntent();
+  expect(() => maintenance.commitLedgerRollover(receipt, head)).toThrow(/rollover pending/i);
+  assertOrphanedIntent();
+  database.query('DELETE FROM agent_host_ledger_rollover_pending WHERE workspace_id=?').run(workspace);
+  maintenance.openReconciliationGate(gate, undefined, receipt.fence.generation);
+  const next = { ...binding, operation_id: 'later-rollover' };
+  const observed = maintenance.preflightLedgerRolloverFence(next, receipt);
+  const later = maintenance.acquireLedgerRolloverFence(next, randomUUID(), observed, receipt);
+  const held = maintenance.preflightLedgerRolloverFence(next);
+  restoreIntent();
+  const frozen = sha256Hex(database.serialize());
+  expect(() => maintenance.acquireLedgerRolloverFence(next, later.token, held)).toThrow(/rollover pending record/i);
+  expect(() => maintenance.preflightLedgerRolloverFence(next)).toThrow(/rollover pending record/i);
+  expect(sha256Hex(database.serialize())).toBe(frozen);
+  database.query('DELETE FROM agent_host_maintenance WHERE workspace_id=?').run(workspace);
+  assertOrphanedIntent();
+}
+
 export function assertLocator(
   value: unknown,
 ): asserts value is { readonly work_version: Version; readonly journal_version: Version } {

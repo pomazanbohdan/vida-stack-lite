@@ -16,6 +16,7 @@ import {
   assertStoppedReleaseContinuity,
   readStoppedReleaseLedger,
   bindPendingRollover,
+  hasPendingRollover,
   insertWorkspaceLedgerArchive,
   insertWorkspacePausedReleaseLocator,
   readPausedLocator,
@@ -1938,6 +1939,23 @@ function rolloverTokenDigest(fence: MaintenanceFence, token: string): string {
   const { workspace_id, revision, generation, binding } = fence;
 
   return canonicalJsonDigest({ purpose: 'ledger-rollover', workspace_id, revision, generation, binding, token });
+}
+
+function planLedgerRollover(fence: MaintenanceFence, ledger: CoordinationLedger, head: StateVersion) {
+  const successor = rolloverSuccessor(ledger);
+
+  const rollover: LedgerRolloverReceipt = {
+    schema: 'LedgerRolloverReceipt/v2',
+    held_fence_digest: canonicalJsonDigest(fence),
+    workspace_id: fence.workspace_id,
+    operation_id: fence.binding.operation_id,
+    start_head: head,
+    archived_head: head,
+    new_head: { revision: successor.revision, digest: coordinationLedgerDigest(successor) },
+    maintenance_generation: fence.generation,
+  };
+
+  return { successor, rollover };
 }
 
 function assertCommittedRollover(receipt: MaintenanceFenceReceipt, committed: LedgerRolloverReceipt): void {
@@ -9342,10 +9360,8 @@ export class HostStateStore {
     const hasReceipt = receipt !== undefined && receipt !== null;
     requireState((current?.status === 'held') === hasReceipt, 'maintenance receipt required only for a held fence');
 
-    if (hasReceipt) {
-      this.#assertMaintenanceReceipt(receipt, current);
-      assertNoPendingRollover(this.#database, this.#workspaceId);
-    }
+    if (hasReceipt) this.#assertMaintenanceReceipt(receipt, current);
+    assertNoPendingRollover(this.#database, this.#workspaceId);
 
     return current?.generation ?? 0;
   }
@@ -9378,7 +9394,14 @@ export class HostStateStore {
 
     requireState(result.changes === 1, 'maintenance fence compare-and-swap conflict');
   }
-  #assertMaintenanceAcquisition(binding: MaintenanceFenceBinding, prior: MaintenanceFence | null): void {
+  #assertMaintenanceAcquisition(
+    binding: MaintenanceFenceBinding,
+    prior: MaintenanceFence | null,
+    purpose: 'general' | 'rollover' = 'general',
+  ): void {
+    // Rollover checks pending in #ledgerRolloverPriorDigest and can recover its own held fence.
+    if (purpose === 'general') assertNoPendingRollover(this.#database, this.#workspaceId);
+
     if (this.#verifyMaintenanceAcquisition) {
       this.#withMaintenanceSnapshotReadScope(() =>
         requireSynchronousVerification(
@@ -9466,6 +9489,13 @@ export class HostStateStore {
         canonicalJsonDigest(prior.binding) === canonicalJsonDigest(binding),
         'held maintenance fence belongs to another operation',
       );
+
+      if (hasPendingRollover(this.#database, this.#workspaceId)) {
+        const { ledger, version } = this.#readLedgerState();
+        requireState(ledger !== null && version !== null, 'Ledger rollover requires a shared Ledger');
+        const { rollover } = planLedgerRollover(prior, ledger, version);
+        bindPendingRollover(this.#database, rollover, 'recover');
+      }
 
       return canonicalJsonDigest(prior);
     }
@@ -9566,7 +9596,8 @@ export class HostStateStore {
         );
       }
 
-      this.#assertMaintenanceAcquisition(input, prior);
+      const purpose = expectedRolloverPriorDigest === undefined ? 'general' : 'rollover';
+      this.#assertMaintenanceAcquisition(input, prior, purpose);
 
       if (prior?.status === 'held') {
         const receipt = { fence: prior, token };
@@ -9574,11 +9605,7 @@ export class HostStateStore {
           canonicalJsonDigest(prior.binding) === canonicalJsonDigest(input),
           'held maintenance fence belongs to another operation',
         );
-        this.#assertMaintenanceReceipt(
-          receipt,
-          prior,
-          expectedRolloverPriorDigest === undefined ? 'general' : 'rollover',
-        );
+        this.#assertMaintenanceReceipt(receipt, prior, purpose);
 
         return snapshot(receipt);
       }
@@ -9596,7 +9623,7 @@ export class HostStateStore {
         token_digest: '0'.repeat(64),
       };
 
-      const digest = expectedRolloverPriorDigest === undefined ? maintenanceTokenDigest : rolloverTokenDigest;
+      const digest = purpose === 'general' ? maintenanceTokenDigest : rolloverTokenDigest;
       const fence = checkedMaintenanceFence({ ...draft, token_digest: digest(draft, token) });
       this.#writeMaintenanceFence(fence, prior);
 
@@ -10326,6 +10353,7 @@ export class HostStateStore {
 
     if (!gate || gate.status === 'closed') return;
     requireState(gate.status === 'open', 'work write blocked during reconciliation restore');
+    assertNoPendingRollover(this.#database, this.#workspaceId);
     const item = gate.binding.work.find((entry) => identityKey(entry.identity) === identityKey(identity));
 
     if (!(item && before)) throw new HostStateError('work is outside the open reconciliation gate');
@@ -10794,21 +10822,9 @@ export class HostStateStore {
         'open coordination tickets block Ledger rollover',
       );
 
-      const successor = rolloverSuccessor(ledger);
-
-      const successorVersion = { revision: successor.revision, digest: coordinationLedgerDigest(successor) };
-      const archive = { workspace_id: this.#workspaceId, revision: version!.revision, digest: version!.digest };
-
-      const rollover: LedgerRolloverReceipt = {
-        schema: 'LedgerRolloverReceipt/v2',
-        held_fence_digest: canonicalJsonDigest(fence),
-        workspace_id: this.#workspaceId,
-        operation_id: operationId,
-        start_head: version!,
-        archived_head: version!,
-        new_head: successorVersion,
-        maintenance_generation: fence.generation,
-      };
+      const { successor, rollover } = planLedgerRollover(fence, ledger, version!);
+      const successorVersion = rollover.new_head;
+      const archive = { workspace_id: this.#workspaceId, ...rollover.archived_head };
 
       const points = this.#linkPausedWorksForRollover(
         versions,
@@ -10817,7 +10833,7 @@ export class HostStateStore {
         terminals,
       );
 
-      bindPendingRollover(this.#database, rollover, canonicalJsonDigest(fence), phase);
+      bindPendingRollover(this.#database, rollover, phase);
 
       if (phase === 'prepare') return null;
 

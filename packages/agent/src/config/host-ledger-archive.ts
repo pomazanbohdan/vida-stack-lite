@@ -475,7 +475,7 @@ export function assertRolloverPublication(
   }
 }
 
-function hasPending(database: Database, workspaceId: string): boolean {
+export function hasPendingRollover(database: Database, workspaceId: string): boolean {
   return (
     database.query('SELECT 1 FROM main.agent_host_ledger_rollover_pending WHERE workspace_id=?').get(workspaceId) !==
     null
@@ -483,7 +483,7 @@ function hasPending(database: Database, workspaceId: string): boolean {
 }
 
 export function assertNoPendingRollover(database: Database, workspaceId: string): void {
-  if (hasLedgerRolloverSchema(database) && hasPending(database, workspaceId))
+  if (hasLedgerRolloverSchema(database) && hasPendingRollover(database, workspaceId))
     throw new Error('Ledger rollover pending under maintenance fence');
 }
 
@@ -491,20 +491,19 @@ export function assertNoPendingRollover(database: Database, workspaceId: string)
 export function bindPendingRollover(
   database: Database,
   receipt: LedgerRolloverReceipt,
-  fenceDigest: string,
-  phase: 'prepare' | 'publish',
+  phase: 'recover' | 'prepare' | 'publish',
 ): void {
   const plan = receiptSchema.parse(receipt);
 
   const payload = canonicalJson({
     schema: 'LedgerRolloverPending/v1',
-    fence_digest: digestSchema.parse(fenceDigest),
+    fence_digest: plan.held_fence_digest,
     plan,
   });
 
   const values = [plan.workspace_id, plan.start_head.revision, payload, sha256Hex(payload)] as const;
 
-  if (phase === 'prepare' && !hasPending(database, plan.workspace_id))
+  if (phase === 'prepare' && !hasPendingRollover(database, plan.workspace_id))
     database.query('INSERT INTO main.agent_host_ledger_rollover_pending VALUES (?,?,?,?)').run(...values);
 
   const match = ' WHERE workspace_id=? AND revision=? AND payload=? AND digest=?';
@@ -515,7 +514,7 @@ export function bindPendingRollover(
   if (phase === 'publish') {
     const removed = database.query('DELETE FROM main.agent_host_ledger_rollover_pending' + match).run(...values);
 
-    if (removed.changes !== 1 || hasPending(database, plan.workspace_id))
+    if (removed.changes !== 1 || hasPendingRollover(database, plan.workspace_id))
       throw new Error('Ledger rollover pending compare-and-swap conflict');
   }
 }

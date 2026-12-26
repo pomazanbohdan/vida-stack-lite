@@ -13,6 +13,7 @@ import {
   identity,
   invokeUnknownFunction,
   readPresentSnapshot,
+  reconciliationBinding,
   registerHostStateFixtureHooks,
   root,
   sourceLeaseConfig,
@@ -27,6 +28,8 @@ import {
 import {
   acquireRolloverFence,
   assertLocator,
+  assertStaleIntentRefusals,
+  readRolloverRows,
   rolloverStore,
   withRolloverReadBudget,
   withWriterHandoffs,
@@ -235,13 +238,7 @@ test('paused resume keeps the contender check on the active Ledger', async () =>
   expectRefusalWithoutEffects(paused, /overlapping earlier owner must be queued or reconciled/u);
 });
 
-function rolloverRows() {
-  return {
-    archive: database.query('SELECT * FROM agent_host_ledger_archive').all(),
-    locator: database.query('SELECT * FROM agent_host_ledger_archive_locator').all(),
-    state: database.query('SELECT * FROM agent_host_state ORDER BY kind,id').all(),
-  };
-}
+const rolloverRows = () => readRolloverRows(database);
 
 test('rollover commits archive, locator and empty successor, and repeats without a second write', async () => {
   const paused = await pausedWork();
@@ -316,6 +313,7 @@ test('rollover rolls every row back when a write inside the commit fails', async
   const replace = database.query('UPDATE agent_host_ledger_rollover_pending SET payload=?, digest=?');
   replace.run(changed, sha256Hex(changed));
   const mismatched = pending();
+  expect(() => maintenance.preflightLedgerRolloverFence(receipt.fence.binding)).toThrow(/rollover pending record/i);
   expect(() => maintenance.commitLedgerRollover(receipt, head)).toThrow(/rollover pending record/i);
   expect(pending()).toEqual(mismatched);
   expect(rolloverRows()).toEqual(before);
@@ -336,10 +334,9 @@ test('rollover rolls every row back when a write inside the commit fails', async
     expect(rolloverRows().locator).toHaveLength(1);
     await recovery.releaseMaintenanceFence(resumed);
     expect(maintenance.commitLedgerRollover(receipt, head)).toEqual(result);
-    database
-      .query('INSERT INTO agent_host_ledger_rollover_pending VALUES (?,?,?,?)')
-      .run(workspace, head.revision, row.payload, sha256Hex(row.payload));
-    expect(() => maintenance.commitLedgerRollover(receipt, head)).toThrow(/rollover pending/i);
+
+    assertStaleIntentRefusals(database, maintenance, receipt, reconciliationBinding(paused.paused), head, row.payload);
+    expectRefusalWithoutEffects(paused, /rollover pending/i);
   } finally {
     closeWorkspaceDatabaseWithAdmission(reopened);
   }

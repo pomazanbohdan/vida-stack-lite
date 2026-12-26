@@ -3478,7 +3478,14 @@ A failed publication leaves the intent and none of those effects.
 Recovery requires the original recorded token, matching held fence and starting
 head. Pending state grants no authority. While pending, the workspace refuses
 fence release, consumer migration, maintenance reconciliation changes and
-completed-operation replay. After success a repeat by the same fence operation
+completed-operation replay. A pending row also bars general maintenance
+planning and acquisition, including acquisition with a recorded token.
+Even if the fence is missing or released, the Host must refuse reconciliation
+gate changes, including implicit closure by a Work write. Only the original
+held rollover fence can be reacquired for recovery. Preflight and reacquisition
+rebuild the pending plan from that fence and the current Ledger and compare
+the complete canonical row without writing it.
+After success a repeat by the same fence operation
 returns the stored receipt. Every suspended, unsuperseded, incomplete Work
 must retain an exact earlier locator or have a matching Journal and a proven
 release in the closing Ledger. Ordinary pauses need one final released owner.
