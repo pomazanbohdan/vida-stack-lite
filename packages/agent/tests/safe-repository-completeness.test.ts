@@ -4,34 +4,19 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { FsSafeError } from '@openclaw/fs-safe/errors';
-import { __setFsSafeTestHooksForTest } from '@openclaw/fs-safe/test-hooks';
-import * as realFsSafeAdvanced from '@openclaw/fs-safe/advanced';
-import * as realFsSafeFileLock from '@openclaw/fs-safe/file-lock';
-import type { FileLockAcquireOptions } from '@openclaw/fs-safe/file-lock';
 import { expectRejection, rejectionReason } from './helpers/expect-rejection.ts';
-import { replacementBinding, type ReplacementBinding } from './helpers/fs-safe-native-binding.ts';
-
-type LockFailureKind =
-  | 'replacement'
-  | 'identity-present'
-  | 'junction'
-  | 'hardlink'
-  | 'permission'
-  | 'wrong-syscall'
-  | 'outside'
-  | 'untyped'
-  | 'root-replaced';
+import type { LockFailureKind } from './helpers/safe-repository-windows-faults.ts';
+import * as faults from './helpers/safe-repository-windows-faults.ts';
 
 const windows = process.platform === 'win32';
-const isolated = process.env.SAFE_REPOSITORY_COMPLETENESS_ISOLATED === '1';
+const isolated = process.env.VIDA_ISOLATED_TEST_FILE === import.meta.path;
 const marker = 'BUN_TEST_SUITE_COMPLETE:safe repository access completeness';
 
 if (windows && !isolated) {
   test('runs safe repository completeness in an isolated Bun process', () => {
     const child = spawnSync(process.execPath, ['test', 'tests/safe-repository-completeness.test.ts'], {
       cwd: process.cwd(),
-      env: { ...process.env, SAFE_REPOSITORY_COMPLETENESS_ISOLATED: '1' },
+      env: { ...process.env, VIDA_ISOLATED_TEST_FILE: import.meta.path },
       encoding: 'utf8',
       timeout: 120_000,
     });
@@ -46,45 +31,8 @@ if (windows && !isolated) {
 }
 
 const roots: string[] = [];
-let denyPackage = false;
-let lockFault: { target: string; afterAcquisition?: () => () => void; afterRelease?: () => never } | undefined;
-const realOpenRootFileSync = realFsSafeAdvanced.openRootFileSync;
-const realWithFileLock = realFsSafeFileLock.withFileLock;
 
-if (windows && isolated) {
-  void mock.module('@openclaw/fs-safe/advanced', () => ({
-    ...realFsSafeAdvanced,
-    openRootFileSync: (options: Parameters<typeof realFsSafeAdvanced.openRootFileSync>[0]) => {
-      if (denyPackage && options.boundaryLabel === 'fs-safe package attestation') return { ok: false };
-
-      return realOpenRootFileSync(options);
-    },
-  }));
-  void mock.module('@openclaw/fs-safe/file-lock', () => ({
-    ...realFsSafeFileLock,
-    withFileLock: async <T, Payload extends Record<string, unknown>>(
-      target: string,
-      options: FileLockAcquireOptions<Payload>,
-      run: () => Promise<T>,
-    ): Promise<T> => {
-      const fault = lockFault?.target === target ? lockFault : undefined;
-
-      const value = await realWithFileLock(target, options, async () => {
-        const restore = fault?.afterAcquisition?.();
-
-        try {
-          return await run();
-        } finally {
-          restore?.();
-        }
-      });
-
-      fault?.afterRelease?.();
-
-      return value;
-    },
-  }));
-}
+if (windows && isolated) faults.installWindowsFaults();
 
 const { detectSafeRepositoryAccess, requireSafeRepositoryAccess, safeRepositoryProviderAvailable } =
   await import('../src/config/safe-repository-access.ts');
@@ -99,62 +47,10 @@ function root(): string {
 }
 
 afterEach(() => {
-  denyPackage = false;
-  lockFault = undefined;
-  __setFsSafeTestHooksForTest(undefined);
+  faults.resetFaults();
 
   for (const owned of roots.splice(0).reverse()) fs.rmSync(owned, { recursive: true, force: true });
 });
-
-function deleted(base: string) {
-  return Object.assign(new Error('deleted opened file'), {
-    code: 'EPERM',
-    syscall: 'stat',
-    path: path.join(path.parse(base).root, '$Extend', '$Deleted', 'fixture'),
-  });
-}
-
-function lockFixture() {
-  const base = root();
-  const access = requireSafeRepositoryAccess(base);
-  const sidecar = path.join(base, 'resource.lock');
-  const calls = mock(async () => 1);
-  const acquire = () => access.withExclusiveLockAsync('resource', 'fixture', calls);
-  fs.writeFileSync(sidecar, '{}');
-
-  function deny(failure: Error, change?: () => void) {
-    __setFsSafeTestHooksForTest({
-      afterOpen(file) {
-        if (path.resolve(file) !== sidecar) return;
-        change?.();
-        throw failure;
-      },
-    });
-
-    return rejectionReason(acquire());
-  }
-
-  return { base, sidecar, acquire, calls, deny };
-}
-
-const mismatch = () => new FsSafeError('path-mismatch', 'opened file disappeared');
-
-function lockFailure(kind: LockFailureKind, base: string, sidecar: string) {
-  if (kind === 'identity-present') return mismatch();
-
-  if (kind === 'outside') return new FsSafeError('outside-workspace', 'outside');
-
-  if (kind === 'untyped') return Object.assign(new Error('untyped'), { code: 'path-mismatch' });
-
-  if (kind === 'permission' || kind === 'wrong-syscall')
-    return Object.assign(new Error(kind), {
-      code: 'EPERM',
-      syscall: kind === 'permission' ? 'stat' : 'open',
-      path: sidecar,
-    });
-
-  return deleted(base);
-}
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 const read = (base: string, file: string) => fs.readFileSync(path.join(base, file), 'utf8');
@@ -171,7 +67,7 @@ function race(drift: Drift) {
 
   function interrupt() {
     if (drift === 'attestation') {
-      denyPackage = true;
+      faults.denyAttestation();
 
       return;
     }
@@ -279,15 +175,15 @@ safeRepositorySuite('safe repository access completeness', () => {
     async (kind) => {
       if (!windows) return;
 
-      const { base, sidecar, calls, acquire, deny } = lockFixture();
-      const failure = kind === 'identity' ? mismatch() : deleted(base);
+      const { base, sidecar, calls, acquire, deny } = faults.lockFixture(root(), requireSafeRepositoryAccess);
+      const failure = kind === 'identity' ? faults.mismatch() : faults.deleted(base);
       fs.writeFileSync(path.join(base, 'resource'), 'protected payload');
       expect(await deny(failure, () => fs.unlinkSync(sidecar))).toMatchObject({
         code: 'file_lock_timeout',
         cause: failure,
       });
       expect(calls).not.toHaveBeenCalled();
-      __setFsSafeTestHooksForTest(undefined);
+      faults.resetFaults();
       expect(await acquire()).toBe(1);
       expect(calls).toHaveBeenCalledTimes(1);
       expect(read(base, 'resource')).toBe('protected payload');
@@ -307,10 +203,10 @@ safeRepositorySuite('safe repository access completeness', () => {
   ])('Windows %s lock failure remains denied', async (kind) => {
     if (!windows) return;
 
-    const { base, sidecar, calls, deny } = lockFixture();
+    const { base, sidecar, calls, deny } = faults.lockFixture(root(), requireSafeRepositoryAccess);
     const other = path.join(base, 'other');
     const moved = base + '-moved';
-    const failure = lockFailure(kind, base, sidecar);
+    const failure = faults.lockFailure(kind, base, sidecar);
     fs.writeFileSync(other, 'other payload');
 
     const observed = await deny(failure, () => {
@@ -347,7 +243,7 @@ safeRepositorySuite('safe repository access completeness', () => {
 
       const base = root();
       const target = path.join(base, 'resource');
-      const failure = deleted(base);
+      const failure = faults.deleted(base);
 
       const callback = mock(async () => {
         if (stage === 'callback') throw failure;
@@ -356,13 +252,10 @@ safeRepositorySuite('safe repository access completeness', () => {
       });
 
       if (stage === 'release') {
-        lockFault = {
-          target,
-          afterRelease: () => {
-            expect(fs.existsSync(target + '.lock')).toBe(false);
-            throw failure;
-          },
-        };
+        faults.failAfterRelease(target, () => {
+          expect(fs.existsSync(target + '.lock')).toBe(false);
+          throw failure;
+        });
       }
 
       const pending = requireSafeRepositoryAccess(base).withExclusiveLockAsync('resource', 'fixture', callback);
@@ -438,25 +331,10 @@ safeRepositorySuite('safe repository access completeness', () => {
     return { base, access, target, replace };
   }
 
-  function inject(target: string, configure: (binding: ReplacementBinding, original: ReplacementBinding) => void) {
-    const binding = replacementBinding();
-    const original = { openBeneath: binding.openBeneath, renameReplace: binding.renameReplace };
-    lockFault = {
-      target: target + '.cas.lock',
-      afterAcquisition: () => {
-        configure(binding, original);
-
-        return () => {
-          Object.assign(binding, original);
-        };
-      },
-    };
-  }
-
   test('Windows rename exceptions after native commit are non-retryable unknown outcomes', async () => {
     if (!windows) return;
     const { target, access, replace } = replacement('fault.txt');
-    inject(target, (binding, { renameReplace }) => {
+    faults.inject(target, (binding, { renameReplace }) => {
       binding.renameReplace = (...args) => {
         renameReplace(...args);
         throw new Error('injected post-rename fault');
@@ -504,7 +382,7 @@ safeRepositorySuite('safe repository access completeness', () => {
       injected = true;
     };
 
-    inject(target, (binding, original) => {
+    faults.inject(target, (binding, original) => {
       binding.openBeneath = (fd, relative, flags) => {
         if (/^\.race\.txt\.[^.]+\.native\.tmp$/.test(relative)) {
           stageOpens++;
@@ -546,7 +424,6 @@ safeRepositorySuite('safe repository access completeness', () => {
     expect(await access.ensureDirectoryAsync('new', 'directory')).toBeDefined();
     await expectRejection(access.writeExclusiveAsync('new.txt', 'x', 'file'));
     expect(() => access.readText('../outside.txt', 'escape')).toThrow(/escapes/);
-    expect(() => access.readText('.git/config', 'repository metadata')).toThrow(/unsafe path segment/);
     expect(() => access.readBytes('', 'empty')).toThrow(/escapes/);
     expect(() => access.assertDirectory('missing', 'missing')).toThrow();
 

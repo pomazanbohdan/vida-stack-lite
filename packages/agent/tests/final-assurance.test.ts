@@ -18,66 +18,10 @@ import type {
   SessionBridgeObservation,
   SessionBridgeRequest,
 } from '../src/orchestration/mastra-session-bridge-contract.ts';
-import type { MastraLedgerItem, MastraSessionLedgerState } from '../src/orchestration/persistent-session-handoff.ts';
+import type { MastraLedgerItem } from '../src/orchestration/persistent-session-handoff.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
 
-function settledRequest(actionId: string): SessionBridgeRequest {
-  return {
-    schema: 'VidaSessionRequest/v1',
-    run_id: 'settled-session-run',
-    workflow_id: 'task_execution',
-    wave_index: 0,
-    action_id: actionId,
-    assignment_index: 0,
-    stage_id: 'develop_task',
-    role: 'developer',
-    config_digest: 'a'.repeat(64),
-    scope_digest: 'b'.repeat(64),
-    bindings_manifest_ref: 'c'.repeat(64),
-  };
-}
-
-function inertItem(actionId: string): MastraLedgerItem {
-  return { request: settledRequest(actionId), issue_id: null, observation: null };
-}
-
-function terminalItem(
-  request: SessionBridgeRequest,
-  status: SessionBridgeObservation['status'],
-  issueId = '123e4567-e89b-42d3-a456-426614174000',
-): MastraLedgerItem {
-  return {
-    request,
-    issue_id: issueId,
-    observation: {
-      schema: 'VidaSessionObservation/v1',
-      action_id: request.action_id,
-      issue_id: issueId,
-      agent_id: 'settled-session-fixture',
-      tool_call_ref: 'local:settled-session-fixture',
-      status,
-      summary: 'Typed terminal ledger fixture.',
-      output_digest: 'd'.repeat(64),
-      evidence_refs: [],
-    },
-  };
-}
-
-function settledJournal(
-  items: readonly MastraLedgerItem[],
-  completed: MastraSessionLedgerState['completed'] = [],
-): MastraSessionLedgerState {
-  return {
-    schema: 'MastraSessionLedger/v1',
-    workspace_id: 'settled-session-workspace',
-    work_id: 'settled-session-work',
-    attempt: 1,
-    run_id: 'settled-session-run',
-    step_id: null,
-    items,
-    completed,
-  };
-}
+import { settledRequest, inertItem, terminalItem, settledJournal } from './helpers/settled-session-fixture.ts';
 
 test('settled session items preserve terminal history and require current items to be terminal or inert', () => {
   const firstInert = inertItem('1'.repeat(64));
@@ -94,6 +38,8 @@ test('settled session items preserve terminal history and require current items 
   });
 
   const observed = terminalItem(settledRequest('5'.repeat(64)), 'reported_complete');
+
+  expect(settledSessionItems(settledJournal([observed]))).toEqual({ observed: [observed], inert: [] });
 
   const mismatch = (fields: Partial<SessionBridgeObservation>) => ({
     ...observed,
@@ -400,6 +346,14 @@ test('progress admits only a complete issued wave and one report per commit', ()
   expect(expectReturned(() => finalAssuranceStatus(initial))).toBe('ready');
   expectReturned(() => validateFinalAssuranceProgress(null, initial));
 
+  expect(() => validateFinalAssuranceProgress(initial, initial)).toThrow(
+    'GAP-FINAL-ASSURANCE-001: assurance CAS must make progress',
+  );
+
+  const replacement = expectReturned(() => createFinalAssuranceState({ ...packet, scope_id: 'replacement-scope' }));
+  expect(() => validateFinalAssuranceProgress(initial, replacement)).toThrow(
+    'GAP-FINAL-ASSURANCE-001: sealed packet cannot be replaced',
+  );
   const issued = issue(initial);
   expect(issued.actions.filter((action) => action.issue_id !== null)).toHaveLength(3);
   expect(issued.actions.filter((action) => action.kind === 'reverse' && action.issue_id !== null)).toHaveLength(0);
@@ -411,8 +365,19 @@ test('progress admits only a complete issued wave and one report per commit', ()
     'GAP-FINAL-ASSURANCE-001: issue must bind the complete ready wave',
   );
 
-  const oneReported = submit(issued, 0);
+  const first = review(issued, 0);
+  const oneReported = expectReturned(() => reportFinalAssurance(issued, first));
   expectReturned(() => validateFinalAssuranceProgress(issued, oneReported));
+  expect(expectReturned(() => reportFinalAssurance(oneReported, first))).toBe(oneReported);
+  expect(() => reportFinalAssurance(oneReported, { ...first, findings: ['changed'] })).toThrow();
+  const second = review(oneReported, 1);
+
+  for (const changed of [
+    { agent_id: first.agent_id },
+    { history_id: first.history_id },
+    { tool_call_ref: first.tool_call_ref },
+  ])
+    expect(() => reportFinalAssurance(oneReported, { ...second, ...changed })).toThrow();
   const twoReported = submit(oneReported, 1);
   expect(() => validateFinalAssuranceProgress(issued, twoReported)).toThrow(
     'GAP-FINAL-ASSURANCE-001: one report is committed at a time',
@@ -428,6 +393,17 @@ test('two reviewers cannot advance; three pairs satisfy only the reviewed gate',
   const issued = expectReturned(() => issueFinalAssuranceWave(state));
   expectReturned(() => validateFinalAssuranceProgress(state, issued));
   state = issued;
+
+  const observation = reverse(state, 0);
+
+  for (const changed of [
+    { agent_id: 'other' },
+    { history_id: 'other' },
+    { review_action_id: state.actions[1]!.action_id },
+    { review_issue_id: state.actions[1]!.issue_id },
+    { tool_call_ref: state.actions[0]!.observation!.tool_call_ref },
+  ])
+    expect(() => reportFinalAssurance(state, { ...observation, ...changed })).toThrow();
 
   for (let index = 0; index < 3; index += 1) {
     const next = expectReturned(() => reportFinalAssurance(state, reverse(state, index)));
@@ -454,36 +430,6 @@ test('unissued foreign stale and self-review observations are denied', () => {
     expect(() => reportFinalAssurance(state, { ...observation, ...changed })).toThrow();
 });
 
-test('actor history and tool call uniqueness are enforced; exact report retry preserves identity', () => {
-  let state = issue();
-  const first = review(state, 0);
-  state = expectReturned(() => reportFinalAssurance(state, first));
-  expect(expectReturned(() => reportFinalAssurance(state, first))).toBe(state);
-  expect(() => reportFinalAssurance(state, { ...first, findings: ['changed'] })).toThrow();
-  const second = review(state, 1);
-
-  for (const changed of [
-    { agent_id: first.agent_id },
-    { history_id: first.history_id },
-    { tool_call_ref: first.tool_call_ref },
-  ])
-    expect(() => reportFinalAssurance(state, { ...second, ...changed })).toThrow();
-});
-
-test('reverse must match its reviewer and review using a distinct tool call', () => {
-  const state = issue(reviewed());
-  const observation = reverse(state, 0);
-
-  for (const changed of [
-    { agent_id: 'other' },
-    { history_id: 'other' },
-    { review_action_id: state.actions[1]!.action_id },
-    { review_issue_id: state.actions[1]!.issue_id },
-    { tool_call_ref: state.actions[0]!.observation!.tool_call_ref },
-  ])
-    expect(() => reportFinalAssurance(state, { ...observation, ...changed })).toThrow();
-});
-
 test('failed explicit checks cannot pass; accepted FAIL remains blocked', () => {
   const state = issue();
   const observation = review(state, 0);
@@ -499,18 +445,16 @@ test('failed explicit checks cannot pass; accepted FAIL remains blocked', () => 
   expect(() => issueFinalAssuranceWave(failed)).toThrow();
 });
 
-test('persisted foreign proof and duplicate issue IDs are rejected on read', () => {
-  const bad = structuredClone(reviewed());
+test('persisted observations cannot replay a tool call or reviewer history', () => {
+  const valid = reviewed();
+
+  const bad = structuredClone(valid);
   bad.actions[0]!.observation!.work_id = 'foreign';
   expect(() => validateFinalAssuranceState(bad)).toThrow();
 
   const duplicated = structuredClone(issue());
   duplicated.actions[1]!.issue_id = duplicated.actions[0]!.issue_id;
   expect(() => validateFinalAssuranceState(duplicated)).toThrow();
-});
-
-test('persisted observations cannot replay a tool call or reviewer history', () => {
-  const valid = reviewed();
 
   for (const [field, reason] of [
     ['tool_call_ref', 'duplicate tool references'],
@@ -520,16 +464,4 @@ test('persisted observations cannot replay a tool call or reviewer history', () 
     replayed.actions[1]!.observation![field] = replayed.actions[0]!.observation![field];
     expect(() => validateFinalAssuranceState(replayed)).toThrow('GAP-FINAL-ASSURANCE-001: ' + reason);
   }
-});
-
-test('progress rejects a no-op and replacement of the sealed packet', () => {
-  const initial = initialState();
-  expect(() => validateFinalAssuranceProgress(initial, initial)).toThrow(
-    'GAP-FINAL-ASSURANCE-001: assurance CAS must make progress',
-  );
-
-  const replacement = expectReturned(() => createFinalAssuranceState({ ...packet, scope_id: 'replacement-scope' }));
-  expect(() => validateFinalAssuranceProgress(initial, replacement)).toThrow(
-    'GAP-FINAL-ASSURANCE-001: sealed packet cannot be replaced',
-  );
 });
