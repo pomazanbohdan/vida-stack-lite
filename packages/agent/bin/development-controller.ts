@@ -548,7 +548,8 @@ async function dependencyEntries(root: string, links: LinkEntry[]): Promise<File
   const files: FileEntry[] = [];
   let fileIndex = 0;
 
-  const readers = Array.from({ length: 128 }, async () => {
+  // Bound the Windows install snapshot to 32 dependency handles and 2 MiB of read buffers.
+  const readers = Array.from({ length: 32 }, async () => {
     const buffer = Buffer.allocUnsafe(64 * 1024);
 
     // Claim a position before reading. A failed read closes the shared iterator.
