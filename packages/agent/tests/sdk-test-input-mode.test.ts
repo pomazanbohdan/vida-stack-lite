@@ -143,17 +143,25 @@ test('public SDK delivery rejects a product-labeled receipt carrying test purpos
 });
 
 test('SDK readiness skips non-SDK selections before package access', async () => {
-  expect(
-    await ensureSdkCoverageInputsForTests({
-      root: path.join(os.tmpdir(), 'not-the-agent-package'),
-      tests: ['tests/configured-workflow.test.ts'],
-    }),
-  ).toBeUndefined();
-  await expectRejection(
-    ensureSdkCoverageInputsForTests({
-      root: path.join(os.tmpdir(), 'not-the-agent-package'),
-      tests: ['tests/sdk-package-compatibility.test.ts'],
-    }),
-    /bound to the VIDA agent package root/u,
-  );
+  const root = path.join(os.tmpdir(), 'not-the-agent-package');
+  expect(await ensureSdkCoverageInputsForTests({ root, tests: ['tests/configured-workflow.test.ts'] })).toBeUndefined();
+
+  for (const file of [
+    'tests/sdk-package-compatibility.test.ts',
+    'tests/bun/historical-corrective-rebind.test.ts',
+    'tests/bun/ordinary-terminal-code-adoption.test.ts',
+    'tests/bun/task-source-writer-report.test.ts',
+    'tests/bun/terminal-assurance-atomic.test.ts',
+    'tests/bun/terminal-assurance-authorized.test.ts',
+    'tests/bun/terminal-assurance-evidence.test.ts',
+    'tests/execution-catalog-contract.test.ts',
+    'tests/run-entrypoint-mutation.test.ts',
+    'tests/terminal-owner-release.test.ts',
+    'tests/writer-postimage-rollover.test.ts',
+  ]) {
+    await expectRejection(
+      ensureSdkCoverageInputsForTests({ root, tests: [file] }),
+      /bound to the VIDA agent package root/u,
+    );
+  }
 });

@@ -19,9 +19,11 @@ On Windows use a task-owned directory under `D:\temp` for TEMP, TMP and TMPDIR.
 Check [resource limits](../../../packages/agent/TESTING.md#fast-lane-for-delegated-worktrees)
 before heavy work.
 
-1. For suites that use built exports or a contained controller, run `bun run build`
-   first. Rebuild after relevant inputs change. Missing exports during setup
-   mean the case has yet to run.
+1. `test:targeted` skips SDK preparation. After `clean:dist` or relevant input
+   changes, run `bun run build` once before suites using built exports or a
+   contained controller. These include `execution-catalog-contract` and callers
+   of `createFailedFinalCorrectionFixture`. For focused coverage, keep dependent
+   suites in `sdkArtifactTestPaths` in `tooling/bun-coverage-evidence.ts`.
 2. Use an explicit relative path and an anchored, regex-escaped test name.
    Bare filters at repository root can also select retained coverage copies.
    Replace this example with the case under investigation.

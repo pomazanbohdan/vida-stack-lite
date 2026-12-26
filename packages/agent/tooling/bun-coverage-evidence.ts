@@ -1106,6 +1106,7 @@ function qualityToolInputPaths(
 }
 
 const sdkArtifactTestPaths = [
+  'tests/bun/historical-corrective-rebind.test.ts',
   'tests/bun/host-state.test.ts',
   'tests/bun/host-state-completed-source-report-recovery.test.ts',
   'tests/bun/host-state-completed-source-report-recovery-frontier.test.ts',
@@ -1113,6 +1114,11 @@ const sdkArtifactTestPaths = [
   'tests/bun/host-state-expired-issued-source-report-recovery.test.ts',
   'tests/bun/host-state-session-producer.test.ts',
   'tests/bun/persistent-session-handoff.test.ts',
+  'tests/bun/ordinary-terminal-code-adoption.test.ts',
+  'tests/bun/task-source-writer-report.test.ts',
+  'tests/bun/terminal-assurance-atomic.test.ts',
+  'tests/bun/terminal-assurance-authorized.test.ts',
+  'tests/bun/terminal-assurance-evidence.test.ts',
   'tests/sdk-package-compatibility.test.ts',
   'tests/paused-replacement-entrypoint.test.ts',
   'tests/automatic-work-absorption.test.ts',
@@ -1126,6 +1132,7 @@ const sdkArtifactTestPaths = [
   'tests/automatic-work-state-repair.test.ts',
   'tests/development-controller.test.ts',
   'tests/development-controller-observation.test.ts',
+  'tests/execution-catalog-contract.test.ts',
   'tests/final-assurance-public.test.ts',
   'tests/initial-source-continuation.test.ts',
   'tests/initialization.test.ts',
@@ -1134,12 +1141,15 @@ const sdkArtifactTestPaths = [
   'tests/initialization-projects.test.ts',
   'tests/interrupted-source-retirement.test.ts',
   'tests/run-entrypoint.test.ts',
+  'tests/run-entrypoint-mutation.test.ts',
   'tests/run-entrypoint-prepared-work.test.ts',
   'tests/runtime-config-rebind.test.ts',
   'tests/runtime-config-rebind-source.test.ts',
   'tests/scoped-source-snapshot.test.ts',
   'tests/stopped-source-capture.test.ts',
   'tests/task-source-binding-operations.test.ts',
+  'tests/terminal-owner-release.test.ts',
+  'tests/writer-postimage-rollover.test.ts',
 ];
 
 /** Source launcher tests also require the public SDK export completeness fence. */
