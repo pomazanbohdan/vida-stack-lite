@@ -59,10 +59,7 @@ function git(root: string, ...args: string[]): string {
   return result.stdout;
 }
 
-function fixture(profileInputs: ReadonlyMap<string, Buffer>): string {
-  const root = mkdtempSync(path.join(tmpdir(), 'vida hook Україна '));
-  const pkg = path.join(root, 'packages/agent');
-  mkdirSync(path.join(pkg, 'src'), { recursive: true });
+function installPushInputs(root: string, pkg: string, profileInputs: ReadonlyMap<string, Buffer>) {
   mkdirSync(path.join(pkg, 'tooling'));
   mkdirSync(path.join(root, '.githooks'));
 
@@ -117,6 +114,14 @@ function fixture(profileInputs: ReadonlyMap<string, Buffer>): string {
     path.join(pkg, 'tooling/static-fixture.ts'),
     "import { appendFileSync } from 'node:fs'; appendFileSync('.tmp/static-started', 'started\\n'); process.exit(1);\n",
   );
+}
+
+function fixture(profileInputs?: ReadonlyMap<string, Buffer>): string {
+  const root = mkdtempSync(path.join(tmpdir(), 'vida hook Україна '));
+  const pkg = path.join(root, 'packages/agent');
+  mkdirSync(path.join(pkg, 'src'), { recursive: true });
+
+  if (profileInputs) installPushInputs(root, pkg, profileInputs);
 
   for (const file of maintained)
     writeFileSync(
@@ -128,15 +133,13 @@ function fixture(profileInputs: ReadonlyMap<string, Buffer>): string {
           : 'Fixture root input\n',
     );
   git(root, 'init', '-q');
-  git(root, 'config', 'user.email', 'fixture@example.invalid');
-  git(root, 'config', 'user.name', 'Fixture');
   git(root, 'add', '.');
-  git(root, 'commit', '-qm', 'fixture baseline');
+  git(root, '-c', 'user.email=fixture@example.invalid', '-c', 'user.name=Fixture', 'commit', '-qm', 'fixture baseline');
 
   return root;
 }
 
-function withFixture(check: (root: string) => void, profileInputs: ReadonlyMap<string, Buffer> = new Map()): void {
+function withFixture(check: (root: string) => void, profileInputs?: ReadonlyMap<string, Buffer>): void {
   const root = fixture(profileInputs);
   // Cleanup only follows all observations; failed or uncertain fixtures are retained.
 
@@ -187,25 +190,28 @@ test('root instruction, sidecar, YAML and attribute drift invalidate checked inp
     for (const file of maintained.slice(0, 4)) {
       const original = readFileSync(path.join(root, file));
       writeFileSync(path.join(root, file), Buffer.concat([original, Buffer.from('Changed\n')]));
-      expect(() => stableInputs(root)).toThrow(/Checked inputs differ/u);
+      expect(() => stableInputs(root)).toThrow('Checked inputs differ from the index; resolve staging first:\n' + file);
       writeFileSync(path.join(root, file), original);
-      expect(stableInputs(root)).toBe(before);
     }
+
+    expect(stableInputs(root)).toBe(before);
   }));
 
 for (const flag of ['assume-unchanged', 'skip-worktree'])
   test(`checked inputs reject bytes hidden by ${flag}`, () =>
     withFixture((root) => {
+      git(root, 'update-index', `--${flag}`, '--', ...maintained);
+      const before = stableInputs(root);
+
       for (const file of maintained) {
         const original = readFileSync(path.join(root, file));
-        git(root, 'update-index', `--${flag}`, '--', file);
-        stableInputs(root);
         writeFileSync(path.join(root, file), Buffer.concat([original, Buffer.from('Hidden change\n')]));
         expect(git(root, 'diff', '--name-only', '--', file)).toBe('');
         expect(() => stableInputs(root)).toThrow(/Staged bytes or mode changed/u);
         writeFileSync(path.join(root, file), original);
-        git(root, 'update-index', `--no-${flag}`, '--', file);
       }
+
+      expect(stableInputs(root)).toBe(before);
     }));
 
 test('checked input proof preserves captured bytes through Git text and ident conversion', () =>
@@ -266,12 +272,16 @@ test('checked-in pre-push accepts deletion and rejects alternate OID before coll
     const index = readFileSync(path.join(root, '.git/index'));
     const deletion = push(root, `delete ${'0'.repeat(40)} remote ${head}\n`);
     expect(deletion.status).toBe(0);
-    const alternate = push(root, `local ${'a'.repeat(40)} remote ${head}\n`);
-    expect(alternate.status).toBe(1);
-    expect(alternate.stderr).toMatch(/current HEAD/u);
+
+    for (const remote of [head, '0'.repeat(40)]) {
+      const alternate = push(root, `local ${'a'.repeat(40)} remote ${remote}\n`);
+      expect(alternate.status).toBe(1);
+      expect(alternate.stderr).toMatch(/current HEAD/u);
+    }
+
     expect(existsSync(path.join(root, 'packages/agent/.tmp/static-started'))).toBe(false);
     expect(readFileSync(path.join(root, '.git/index'))).toEqual(index);
-  }));
+  }, new Map()));
 
 test('pre-push retains another run lock and does not collect', () =>
   withFixture((root) => {
@@ -283,7 +293,7 @@ test('pre-push retains another run lock and does not collect', () =>
     expect(result.stderr).toMatch(/EEXIST/u);
     expect(existsSync(lock)).toBe(true);
     expect(existsSync(path.join(root, 'packages/agent/.tmp/static-started'))).toBe(false);
-  }));
+  }, new Map()));
 
 test('a failed static profile denies push, releases its lock and preserves existing quality reports', async () => {
   const entrypoint = 'tooling/windows-push-profile.ts';

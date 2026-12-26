@@ -34,16 +34,18 @@ function command(root: string, args: readonly string[], input?: string, env: Nod
   return result.stdout;
 }
 
+function commitBaseline(root: string) {
+  command(root, ['-c', 'user.email=fixture@example.invalid', '-c', 'user.name=Fixture', 'commit', '-qm', 'baseline']);
+}
+
 function fixture(): Fixture {
   const root = mkdtempSync(path.join(tmpdir(), 'vida staged snapshot '));
   mkdirSync(path.join(root, 'src'));
   writeFileSync(path.join(root, 'src/value.ts'), 'export const value = "base";\n');
   writeFileSync(path.join(root, 'src/deleted.ts'), 'export const deleted = true;\n');
   command(root, ['init', '-q']);
-  command(root, ['config', 'user.email', 'fixture@example.invalid']);
-  command(root, ['config', 'user.name', 'Fixture']);
   command(root, ['add', '.']);
-  command(root, ['commit', '-qm', 'baseline']);
+  commitBaseline(root);
 
   return { root, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
@@ -124,7 +126,7 @@ describe('staged Git snapshot', () => {
       stage(file, suite + body + "test('negative',()=>expect(value).not.toBe(false));");
       await rejects(check(), /defect they catch/u);
       await check(why);
-      command(current.root, ['commit', '-qm', 'baseline']);
+      commitBaseline(current.root);
       stage('src/value.ts', 'export const value = false;');
       stage(
         file,
@@ -163,7 +165,8 @@ describe('staged Git snapshot', () => {
       writeFileSync(path.join(current.root, 'src/value.ts'), worktree);
       command(current.root, ['rm', '--cached', '--', 'src/deleted.ts']);
 
-      const before = readFileSync(indexFile(current.root));
+      const index = indexFile(current.root);
+      const before = readFileSync(index);
       const dependencyRoot = path.join(current.root, 'installed', 'node_modules');
       mkdirSync(dependencyRoot, { recursive: true });
       writeFileSync(path.join(dependencyRoot, 'marker'), 'installed dependency');
@@ -188,10 +191,10 @@ describe('staged Git snapshot', () => {
 
       expect(files).toContain('src/value.ts');
       expect(snapshotRoot).not.toBe('');
-      expect(() => readFileSync(path.join(snapshotRoot, 'src/value.ts'))).toThrow();
+      expect(existsSync(snapshotRoot)).toBe(false);
       expect(readFileSync(path.join(current.root, 'src/value.ts'), 'utf8')).toBe(worktree);
       expect(readFileSync(path.join(current.root, 'src/deleted.ts'), 'utf8')).toContain('deleted');
-      expect(readFileSync(indexFile(current.root))).toEqual(before);
+      expect(readFileSync(index)).toEqual(before);
       expect(command(current.root, ['diff', '--cached', '--name-only', '-z'])).toContain('src/value.ts');
       expect(command(current.root, ['diff', '--name-only', '-z'])).toContain('src/value.ts');
     } finally {
@@ -204,12 +207,13 @@ describe('staged Git snapshot', () => {
 
     try {
       const alternateIndex = path.join(current.root, 'alternate-index');
-      writeFileSync(alternateIndex, readFileSync(indexFile(current.root)));
+      const index = indexFile(current.root);
+      writeFileSync(alternateIndex, readFileSync(index));
       const gitEnv = { ...process.env, GIT_INDEX_FILE: 'alternate-index' };
       const staged = 'export const value = "alternate staged";\n';
       writeFileSync(path.join(current.root, 'src/value.ts'), staged);
       command(current.root, ['add', '--', 'src/value.ts'], undefined, gitEnv);
-      const defaultIndexBefore = readFileSync(indexFile(current.root));
+      const defaultIndexBefore = readFileSync(index);
       const activeIndexBefore = readFileSync(alternateIndex);
 
       await withStagedGitSnapshot({
@@ -221,7 +225,7 @@ describe('staged Git snapshot', () => {
       });
 
       expect(readFileSync(alternateIndex)).toEqual(activeIndexBefore);
-      expect(readFileSync(indexFile(current.root))).toEqual(defaultIndexBefore);
+      expect(readFileSync(index)).toEqual(defaultIndexBefore);
       expect(command(current.root, ['show', ':src/value.ts'])).toContain('base');
       expect(command(current.root, ['show', ':src/value.ts'], undefined, gitEnv)).toBe(staged);
     } finally {
@@ -267,7 +271,7 @@ describe('staged Git snapshot', () => {
       expect(custodyFailure.message).toMatch(/index (?:identity )?changed/u);
 
       expect(snapshotRoot).not.toBe('');
-      expect(() => readFileSync(path.join(snapshotRoot, 'src/value.ts'))).toThrow();
+      expect(existsSync(snapshotRoot)).toBe(false);
       expect(readFileSync(path.join(current.root, 'src/value.ts'), 'utf8')).toBe(worktree);
       expect(command(current.root, ['show', ':src/value.ts'])).toBe(worktree);
     } finally {
@@ -282,10 +286,10 @@ describe('staged Git snapshot', () => {
       command(current.root, ['config', 'filter.uppercase.clean', 'cat']);
       command(current.root, ['config', 'filter.uppercase.smudge', 'tr a-z A-Z']);
       writeFileSync(path.join(current.root, '.gitattributes'), 'src/*.ts filter=uppercase\n');
-      command(current.root, ['add', '--', '.gitattributes']);
       const staged = 'export const value = "staged lowercase";\n';
       writeFileSync(path.join(current.root, 'src/value.ts'), staged);
-      command(current.root, ['add', '--', 'src/value.ts']);
+      command(current.root, ['add', '--', '.gitattributes', 'src/value.ts']);
+      expect(command(current.root, ['cat-file', '--filters', ':src/value.ts'])).toBe(staged.toUpperCase());
       let snapshotRoot = '';
       await withStagedGitSnapshot({
         repositoryRoot: current.root,
@@ -295,7 +299,8 @@ describe('staged Git snapshot', () => {
           expect(lstatSync(path.join(capturedRoot, 'src/value.ts')).mode & 0o111).toBe(0);
         },
       });
-      expect(() => readFileSync(path.join(snapshotRoot, 'src/value.ts'))).toThrow();
+      expect(snapshotRoot).not.toBe('');
+      expect(existsSync(snapshotRoot)).toBe(false);
       expect(readFileSync(path.join(current.root, 'src/value.ts'), 'utf8')).toBe(staged);
     } finally {
       current.cleanup();
@@ -332,72 +337,38 @@ describe('staged Git snapshot', () => {
   });
 
   test('rejects conflict, symlink, and submodule index entries before invoking checks', async () => {
-    const conflict = fixture();
+    const { root, cleanup } = fixture();
 
-    try {
-      const oid = command(conflict.root, ['rev-parse', 'HEAD:src/value.ts']).trim();
-      command(conflict.root, ['update-index', '--force-remove', '--', 'src/value.ts']);
-      command(
-        conflict.root,
-        ['update-index', '--index-info'],
-        `100644 ${oid} 1\tsrc/value.ts\n100644 ${oid} 2\tsrc/value.ts\n`,
-      );
+    const expectRefusal = async (reason: RegExp) => {
       let invoked = false;
       await Promise.resolve(
         expect(
           withStagedGitSnapshot({
-            repositoryRoot: conflict.root,
+            repositoryRoot: root,
             run: () => {
               invoked = true;
             },
           }),
-        ).rejects.toThrow(/unresolved entry/u),
+        ).rejects.toThrow(reason),
       );
       expect(invoked).toBe(false);
-    } finally {
-      conflict.cleanup();
-    }
-
-    const links = fixture();
+    };
 
     try {
-      const linkBlob = command(links.root, ['hash-object', '-w', '--stdin'], 'value.ts').trim();
-      command(links.root, ['update-index', '--add', '--cacheinfo', `120000,${linkBlob},src/link.ts`]);
-      let invoked = false;
-      await Promise.resolve(
-        expect(
-          withStagedGitSnapshot({
-            repositoryRoot: links.root,
-            run: () => {
-              invoked = true;
-            },
-          }),
-        ).rejects.toThrow(/link or submodule/u),
-      );
-      expect(invoked).toBe(false);
+      const oid = command(root, ['rev-parse', 'HEAD:src/value.ts']).trim();
+      command(root, ['update-index', '--force-remove', '--', 'src/value.ts']);
+      command(root, ['update-index', '--index-info'], `100644 ${oid} 1\tsrc/value.ts\n100644 ${oid} 2\tsrc/value.ts\n`);
+      await expectRefusal(/unresolved entry/u);
+      command(root, ['read-tree', 'HEAD']);
+      const linkBlob = command(root, ['hash-object', '-w', '--stdin'], 'value.ts').trim();
+      command(root, ['update-index', '--add', '--cacheinfo', '120000,' + linkBlob + ',src/link.ts']);
+      await expectRefusal(/link or submodule/u);
+      command(root, ['read-tree', 'HEAD']);
+      const head = command(root, ['rev-parse', 'HEAD']).trim();
+      command(root, ['update-index', '--add', '--cacheinfo', '160000,' + head + ',src/nested']);
+      await expectRefusal(/link or submodule/u);
     } finally {
-      links.cleanup();
-    }
-
-    const submodules = fixture();
-
-    try {
-      const oid = command(submodules.root, ['rev-parse', 'HEAD']).trim();
-      command(submodules.root, ['update-index', '--add', '--cacheinfo', `160000,${oid},src/nested`]);
-      let invoked = false;
-      await Promise.resolve(
-        expect(
-          withStagedGitSnapshot({
-            repositoryRoot: submodules.root,
-            run: () => {
-              invoked = true;
-            },
-          }),
-        ).rejects.toThrow(/link or submodule/u),
-      );
-      expect(invoked).toBe(false);
-    } finally {
-      submodules.cleanup();
+      cleanup();
     }
   });
 });

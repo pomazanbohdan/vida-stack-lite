@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import {
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -22,20 +23,32 @@ test('the Git snapshot rejects an ignored artifact before materializing staged f
   try {
     git(['init', '-q']);
     writeFileSync(path.join(root, '.gitignore'), '.tmp/\n');
-    git(['add', '.gitignore']);
     mkdirSync(path.join(root, '.tmp'));
     const artifact = '.tmp/bundle.zip';
     writeFileSync(path.join(root, artifact), 'generated');
-    git(['add', '-f', '--', artifact]);
-    const check = () => withStagedGitSnapshot({ repositoryRoot: root, run: ({ trackedFiles }) => trackedFiles });
+    git(['add', '-f', '--', '.gitignore', artifact]);
+    let calls = 0;
+
+    const check = () =>
+      withStagedGitSnapshot({
+        repositoryRoot: root,
+        run: ({ trackedFiles }) => {
+          calls++;
+
+          return trackedFiles;
+        },
+      });
 
     const rejection = await check().then(() => 'accepted', String);
 
     expect(rejection).toContain('Generated artifact is staged: .tmp/bundle.zip');
     expect(readFileSync(path.join(root, artifact), 'utf8')).toBe('generated');
 
+    expect(calls).toBe(0);
     git(['rm', '--cached', '--', artifact]);
     expect(await check()).toEqual(['.gitignore']);
+    expect(calls).toBe(1);
+    expect(readFileSync(path.join(root, artifact), 'utf8')).toBe('generated');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -61,6 +74,7 @@ test('the artifact gate requires local package builds to be cleaned and preserve
     expect(() => assertTemporaryArtifactBudget(root)).not.toThrow();
     symlinkSync(shared, localDist, process.platform === 'win32' ? 'junction' : 'dir');
     expect(() => assertTemporaryArtifactBudget(root)).not.toThrow();
+    expect(lstatSync(localDist).isSymbolicLink()).toBe(true);
     expect(readFileSync(path.join(shared, 'index.js'), 'utf8')).toBe('shared build');
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -77,6 +91,8 @@ test('the artifact gate rejects staged output and obsolete Bun caches while keep
     const obsolete = path.join(cache, '1.4.4');
     mkdirSync(pkg, { recursive: true });
     mkdirSync(current, { recursive: true });
+    const pinned = path.join(current, 'entry');
+    writeFileSync(pinned, 'retained');
     writeFileSync(path.join(pkg, 'package.json'), '{}');
     writeFileSync(path.join(pkg, '.bun-version'), '1.4.5\n');
 
@@ -105,6 +121,7 @@ test('the artifact gate rejects staged output and obsolete Bun caches while keep
         ],
       }),
     ).not.toThrow();
+    expect(readFileSync(pinned, 'utf8')).toBe('retained');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

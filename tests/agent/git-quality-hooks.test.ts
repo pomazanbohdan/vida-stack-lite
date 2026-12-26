@@ -8,22 +8,13 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test, { type TestContext } from 'node:test';
-import {
-  measuredMaxima,
-  pushedHead,
-  rejectFocusedTests,
-  stableInputs,
-  verifyStagedObjects,
-} from '../../packages/agent/tooling/git-quality-hooks.ts';
-import { readPin } from '../../packages/agent/bin/bun.ts';
-import packageMetadata from '../../packages/agent/package.json' with { type: 'json' };
+import { measuredMaxima, pushedHead, rejectFocusedTests } from '../../packages/agent/tooling/git-quality-hooks.ts';
 import {
   checkPrecommitFixture,
   createPrecommitFixture,
@@ -32,9 +23,6 @@ import {
 
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const uncertainFixtureRoots = new Set<string>();
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 function execute(
   root: string,
   executable: string,
@@ -63,7 +51,15 @@ function temporary(t: TestContext): string {
   return root;
 }
 function fixture(t: TestContext): string {
-  const root = createPrecommitFixture();
+  const root = createPrecommitFixture(undefined, {}, undefined, (directory) => {
+    for (const file of ['AGENTS.md', 'AGENT.sidecar.md', 'agent-runtime.config.v1.yaml', '.gitattributes'])
+      writeFileSync(
+        path.join(directory, file),
+        file === '.gitattributes' ? '*.ts text eol=lf\n' : 'Fixture root input\n',
+      );
+    writeFileSync(path.join(directory, '.gitignore'), 'packages/agent/node_modules\n');
+    return [];
+  });
   t.after(() => {
     assert.ok(root.startsWith(path.join(tmpdir(), 'vida-knip-gate-')));
     if (uncertainFixtureRoots.has(root)) {
@@ -72,25 +68,10 @@ function fixture(t: TestContext): string {
     }
     rmSync(root, { recursive: true, force: true });
   });
-  for (const file of ['AGENTS.md', 'AGENT.sidecar.md', 'agent-runtime.config.v1.yaml', '.gitattributes'])
-    writeFileSync(path.join(root, file), file === '.gitattributes' ? '*.ts text eol=lf\n' : 'Fixture root input\n');
-  writeFileSync(path.join(root, '.gitignore'), 'packages/agent/node_modules\n');
-  fixtureGit(root, ['add', '.']);
-  fixtureGit(root, [
-    '-c',
-    'user.email=fixture@example.invalid',
-    '-c',
-    'user.name=Fixture',
-    'commit',
-    '-qm',
-    'fixture controls',
-  ]);
   return root;
 }
 
-// Complete format/type/lint/focus and partial-stage enforcement is owned by
-// packages/agent/tests/git-precommit-entrypoint.test.ts. This file verifies
-// indexed-input exclusions, Source drift and report orchestration contracts.
+// Installed commits and Git input custody run in the Agent package suites.
 void test('pre-commit checks the index snapshot and excludes an invalid maintained untracked file', async (t: TestContext) => {
   const root = fixture(t);
   const file = 'packages/agent/src/disconnected.ts';
@@ -100,75 +81,6 @@ void test('pre-commit checks the index snapshot and excludes an invalid maintain
   assert.equal(readFileSync(path.join(root, file), 'utf8'), bytes);
   assert.equal(fixtureGit(root, ['ls-files', '--', file]), '');
 });
-
-void test(
-  'root instruction, sidecar, YAML and attributes drift invalidate checked inputs',
-  { timeout: 30_000 },
-  (t: TestContext) => {
-    const root = fixture(t);
-    const before = stableInputs(root);
-    for (const file of ['AGENTS.md', 'AGENT.sidecar.md', 'agent-runtime.config.v1.yaml', '.gitattributes']) {
-      const original = readFileSync(path.join(root, file));
-      writeFileSync(path.join(root, file), Buffer.concat([original, Buffer.from('Changed\n')]));
-      assert.throws(() => stableInputs(root), /Checked inputs differ/);
-      writeFileSync(path.join(root, file), original);
-      assert.equal(stableInputs(root), before);
-    }
-  },
-);
-
-for (const flag of ['assume-unchanged', 'skip-worktree']) {
-  void test(`checked inputs reject drift hidden by ${flag}`, { timeout: 30_000 }, (t: TestContext) => {
-    const root = fixture(t);
-    for (const file of [
-      'AGENTS.md',
-      'AGENT.sidecar.md',
-      'agent-runtime.config.v1.yaml',
-      '.gitattributes',
-      'packages/agent/src/index.ts',
-    ]) {
-      const original = readFileSync(path.join(root, file));
-      git(root, 'update-index', '--' + flag, '--', file);
-      try {
-        assert.doesNotThrow(() => stableInputs(root));
-        writeFileSync(path.join(root, file), Buffer.concat([original, Buffer.from('Hidden change\n')]));
-        assert.equal(git(root, 'diff', '--name-only', '--', file), '');
-        assert.throws(() => stableInputs(root), /Staged bytes or mode changed/);
-      } finally {
-        writeFileSync(path.join(root, file), original);
-        git(root, 'update-index', '--no-' + flag, '--', file);
-      }
-    }
-  });
-}
-
-void test(
-  'staging validation uses Git path filters and rejects byte or mode changes',
-  { timeout: 30_000 },
-  (t: TestContext) => {
-    const root = fixture(t),
-      file = 'packages/agent/src/index.ts';
-    const index = git(root, 'ls-files', '--stage', '-z');
-    const bytes = Buffer.from('export const initial = 2;\r\n');
-    writeFileSync(path.join(root, file), bytes);
-    const expected = execute(root, 'git', ['hash-object', '--path=' + file, '--stdin'], { input: bytes });
-    assert.equal(expected.status, 0, expected.stderr);
-    const objects: Array<[string, string]> = [[file, expected.stdout.trim()]];
-    git(root, 'add', '--', file);
-    verifyStagedObjects(root, objects, index);
-    writeFileSync(path.join(root, 'unrelated.txt'), 'concurrent index change\n');
-    git(root, 'add', '--', 'unrelated.txt');
-    assert.throws(() => verifyStagedObjects(root, objects, index), /Staged bytes or mode changed/);
-    git(root, 'rm', '--cached', '--', 'unrelated.txt');
-    verifyStagedObjects(root, objects, index);
-    git(root, 'update-index', '--chmod=+x', '--', file);
-    assert.throws(() => verifyStagedObjects(root, objects, index), /Staged bytes or mode changed/);
-    git(root, 'update-index', '--chmod=-x', '--', file);
-    writeFileSync(path.join(root, file), 'export const initial = 3;\n');
-    git(root, 'add', '--', file);
-    assert.throws(() => verifyStagedObjects(root, objects, index), /Staged bytes or mode changed/);
-  },
-);
 
 void test('focused-test AST checks catch Bun aliases and namespaces and allow comments and strings', async (t: TestContext) => {
   const root = temporary(t),
@@ -263,59 +175,6 @@ void test('current CRAP report returns measured maxima and rejects malformed, in
   );
 });
 
-// Pre-push orchestration fixture: every case below ends before the release profile runs.
-function pipelineFixture(t: TestContext): string {
-  const root = fixture(t);
-  const pkg = path.join(root, 'packages/agent');
-  mkdirSync(path.join(root, '.githooks'), { recursive: true });
-  for (const file of [
-    '.bun-version',
-    'bunfig.toml',
-    'tooling/git-quality-hooks.ts',
-    'tooling/focused-test-guard.ts',
-    'tooling/function-inventory.ts',
-    'tooling/environment-path.ts',
-    'tooling/babel-syntax.ts',
-    'src/contracts/check-primitives.ts',
-    'src/contracts/forward-controller-values.ts',
-    'src/contracts/predicate-primitives.ts',
-  ]) {
-    const target = path.join(pkg, file);
-    mkdirSync(path.dirname(target), { recursive: true });
-    copyFileSync(path.join(source, 'packages/agent', file), target);
-  }
-  copyFileSync(path.join(source, '.githooks/pre-push'), path.join(root, '.githooks/pre-push'));
-  chmodSync(path.join(root, '.githooks/pre-push'), 0o755);
-  rmSync(path.join(pkg, 'node_modules'), { recursive: true });
-  symlinkSync(
-    path.join(source, 'packages/agent/node_modules'),
-    path.join(pkg, 'node_modules'),
-    process.platform === 'win32' ? 'junction' : 'dir',
-  );
-  const manifestValue: unknown = JSON.parse(readFileSync(path.join(pkg, 'package.json'), 'utf8'));
-  if (!isRecord(manifestValue)) throw new Error('Fixture package manifest must be an object.');
-  const devDependencies = manifestValue.devDependencies;
-  if (!isRecord(devDependencies)) throw new Error('Fixture development dependencies must be an object.');
-  manifestValue.devDependencies = {
-    ...devDependencies,
-    'istanbul-lib-coverage': packageMetadata.devDependencies['istanbul-lib-coverage'],
-    'istanbul-lib-instrument': packageMetadata.devDependencies['istanbul-lib-instrument'],
-  };
-  writeFileSync(path.join(pkg, 'package.json'), JSON.stringify(manifestValue));
-  writeFileSync(path.join(pkg, '.bun-version'), `${readPin()}\n`);
-  git(root, 'add', '.');
-  git(
-    root,
-    '-c',
-    'user.email=fixture@example.invalid',
-    '-c',
-    'user.name=Fixture',
-    'commit',
-    '-qm',
-    'pre-push hook fixture',
-  );
-  return root;
-}
 function runPrePush(
   root: string,
   options: Omit<SpawnSyncOptionsWithStringEncoding, 'encoding'> = {},
@@ -324,30 +183,15 @@ function runPrePush(
   return execute(root, shell, ['.githooks/pre-push', 'origin', 'unused'], options);
 }
 
-void test('isolated pre-push returns early for deletions and denies alternate local objects', (t: TestContext) => {
-  const root = pipelineFixture(t);
-  const head = git(root, 'rev-parse', 'HEAD').trim();
-  const zero = '0'.repeat(40);
-  const deletion = runPrePush(root, { input: `gone ${zero} remote ${head}\n` });
-  assert.equal(deletion.status, 0, deletion.stderr);
-  const alternate = runPrePush(root, { input: `local ${'a'.repeat(40)} remote ${zero}\n` });
-  assert.notEqual(alternate.status, 0);
-  assert.match(alternate.stderr, /current HEAD/);
-});
-
-void test('isolated pre-push preserves an existing collection lock and runs no profile', (t: TestContext) => {
-  const root = pipelineFixture(t);
-  const lock = path.join(root, '.git/vida-quality-run.lock');
-  mkdirSync(lock);
-  const head = git(root, 'rev-parse', 'HEAD').trim();
-  const result = runPrePush(root, { input: `local ${head} remote ${'0'.repeat(40)}\n` });
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /EEXIST/);
-  assert.ok(existsSync(lock));
-});
-
 void test('isolated pre-push does not resolve or download Bun when the hook runtime is absent', (t: TestContext) => {
-  const root = pipelineFixture(t);
+  const root = temporary(t);
+  git(root, 'init', '-q');
+  mkdirSync(path.join(root, '.githooks'));
+  copyFileSync(path.join(source, '.githooks/pre-push'), path.join(root, '.githooks/pre-push'));
+  chmodSync(path.join(root, '.githooks/pre-push'), 0o755);
+  git(root, 'add', '.githooks/pre-push');
+  git(root, '-c', 'user.email=fixture@example.invalid', '-c', 'user.name=Fixture', 'commit', '-qm', 'hook');
+
   const environment = { ...process.env };
   const pathKey = Object.keys(environment).find((key) => key.toUpperCase() === 'PATH');
   if (pathKey === undefined) throw new Error('PATH is required for this fixture.');

@@ -32,12 +32,9 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/automatic-work-correction.test.ts`
 - [ ] `tests/documentation-policy-transition.test.ts`
 - [ ] `tests/bun/host-state-session-producer.test.ts`
-- [ ] `tests/git-quality-custody.test.ts`
-- [ ] `tests/git-precommit-entrypoint.test.ts`
 - [ ] `tests/consumer-relocation-effects.test.ts`
 - [ ] `tests/consumer-configuration-archive-recovery.test.ts`
 - [ ] `tests/audit-partial-init.test.ts`
-- [ ] `../../tests/agent/git-quality-hooks.test.ts`
 - [ ] `tests/runtime-config-rebind-source.test.ts`
 - [ ] `tests/bun/host-state-correction-repair-apply.test.ts`
 - [ ] `tests/bun/host-state-governance-approval.test.ts`
@@ -58,7 +55,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/bun/host-state-legacy-frontier-continuation.test.ts`
 - [ ] `tests/knip-precommit.test.ts`
 - [ ] `tests/run-entrypoint-mutation-frontier.test.ts`
-- [ ] `tests/staged-git-snapshot.test.ts`
 - [ ] `tests/writer-postimage-rollover.test.ts`
 - [ ] `tests/bun/host-state-prewriter.test.ts`
 - [ ] `tests/bun/host-state-synthesis-correction.test.ts`
@@ -151,7 +147,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/fingerprint.test.ts`
 - [ ] `tests/fuzz-authorization.test.ts`
 - [ ] `tests/fuzz-config.test.ts`
-- [ ] `tests/git-quality-scratch-budget.test.ts`
 - [ ] `tests/historical-research-lineage.test.ts`
 - [ ] `tests/host-ledger-archive.test.ts`
 - [ ] `tests/host-ledger-rollover-rehearsal.test.ts`
@@ -240,7 +235,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/published-baseline-reference.test.ts`
 - [ ] `tests/published-coverage-inputs.test.ts`
 - [ ] `tests/quality-final-prerequisite.test.ts`
-- [ ] `tests/quality-git-snapshot.test.ts`
 - [ ] `tests/quality-image-mounts.test.ts`
 - [ ] `tests/rebind-fence-binding.test.ts`
 - [ ] `tests/reclaim-guard-native.test.ts`

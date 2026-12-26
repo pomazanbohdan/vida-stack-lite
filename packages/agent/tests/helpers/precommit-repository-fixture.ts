@@ -68,6 +68,7 @@ export function createPrecommitFixture(
   entries: readonly string[] = ['src/index.ts'],
   nativeCommandScripts: Partial<Record<'fmt' | 'check', string>> = {},
   tsukaVersion?: string,
+  prepare?: (root: string, pkg: string) => readonly string[],
 ): string {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-knip-gate-')));
 
@@ -170,17 +171,11 @@ ${tsukaIgnore}      entry: ${JSON.stringify(entries)},
 `,
   );
   fixtureGit(root, ['init', '-q']);
+  const extra = prepare?.(root, pkg) ?? [];
+  formatPrecommitFixture(root, ['knip.config.ts', 'src/index.ts', 'tests/value.test.ts', ...extra]);
   fixtureGit(root, ['add', '.']);
   // Installed tools are an external input; the staged tree contains only source/config.
   mkdirSync(path.join(pkg, 'node_modules'), { recursive: true });
-  formatPrecommitFixture(root, ['knip.config.ts', 'src/index.ts', 'tests/value.test.ts']);
-  fixtureGit(root, [
-    'add',
-    '--',
-    'packages/agent/knip.config.ts',
-    'packages/agent/src/index.ts',
-    'packages/agent/tests/value.test.ts',
-  ]);
   // Without a baseline every suite reads as newly added to the staged task gate.
   fixtureGit(root, ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'base']);
 

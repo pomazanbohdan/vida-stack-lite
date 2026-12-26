@@ -19,31 +19,42 @@ const packageRoot = path.resolve(import.meta.dirname, '..');
 const repositoryRoot = path.resolve(packageRoot, '../..');
 
 function installedHookFixture(entries?: readonly string[], taskControls: readonly string[] = []): string {
-  const root = createPrecommitFixture(entries);
-  const pkg = path.join(root, 'packages/agent');
-  const plugin = 'tooling/lint-plugins/no-comments.ts';
-  mkdirSync(path.dirname(path.join(pkg, plugin)), { recursive: true });
-  copyFileSync(path.join(packageRoot, plugin), path.join(pkg, plugin));
-  formatPrecommitFixture(root, [plugin]);
-  fixtureGit(root, ['add', '--', 'packages/agent/' + plugin]);
+  const root = createPrecommitFixture(entries, {}, undefined, (root, pkg) => {
+    const plugin = 'tooling/lint-plugins/no-comments.ts';
+    mkdirSync(path.dirname(path.join(pkg, plugin)), { recursive: true });
+    copyFileSync(path.join(packageRoot, plugin), path.join(pkg, plugin));
+    const extra = [plugin];
 
-  if (taskControls.length) {
-    for (const file of taskControls)
+    if (taskControls.length) {
+      for (const file of taskControls)
+        writeFileSync(
+          path.join(pkg, file),
+          "import { test, expect } from 'bun:test';\n\ntest('fixture gate control', () => expect(1).toBe(1));\n",
+        );
+
+      // Only the index keeps this stand-in: the junction below replaces the worktree tooling.
+      const builder = 'tooling/build-package.ts';
       writeFileSync(
-        path.join(pkg, file),
-        "import { test, expect } from 'bun:test';\n\ntest('fixture gate control', () => expect(1).toBe(1));\n",
+        path.join(pkg, builder),
+        "declare const Bun: { file(path: string): Blob; write(path: string, data: Blob): Promise<number> };\n\nawait Bun.write('dist/index.ts', Bun.file('src/index.ts'));\n\nexport {};\n",
       );
+      extra.push(...taskControls, builder);
+    }
 
-    // Only the index keeps this stand-in: the junction below replaces the worktree tooling.
-    const builder = 'tooling/build-package.ts';
-    writeFileSync(
-      path.join(pkg, builder),
-      "declare const Bun: { file(path: string): Blob; write(path: string, data: Blob): Promise<number> };\n\nawait Bun.write('dist/index.ts', Bun.file('src/index.ts'));\n\nexport {};\n",
+    mkdirSync(path.join(root, '.githooks'));
+    copyFileSync(path.join(repositoryRoot, '.githooks/pre-commit'), path.join(root, '.githooks/pre-commit'));
+    chmodSync(path.join(root, '.githooks/pre-commit'), 0o755);
+    writeFileSync(path.join(pkg, 'bunfig.toml'), '');
+    copyFileSync(path.join(packageRoot, 'oxlint.config.json'), path.join(pkg, 'oxlint.config.json'));
+    copyFileSync(
+      path.join(packageRoot, 'oxlint.anti-slop.config.json'),
+      path.join(pkg, 'oxlint.anti-slop.config.json'),
     );
-    const added = [...taskControls, builder];
-    formatPrecommitFixture(root, added);
-    fixtureGit(root, ['add', '--', ...added.map((file) => 'packages/agent/' + file)]);
-  }
+
+    return extra;
+  });
+
+  const pkg = path.join(root, 'packages/agent');
 
   for (const directory of ['node_modules', 'tooling']) {
     rmSync(path.join(pkg, directory), { recursive: true });
@@ -54,31 +65,45 @@ function installedHookFixture(entries?: readonly string[], taskControls: readonl
     );
   }
 
-  mkdirSync(path.join(root, '.githooks'));
-  copyFileSync(path.join(repositoryRoot, '.githooks/pre-commit'), path.join(root, '.githooks/pre-commit'));
-  chmodSync(path.join(root, '.githooks/pre-commit'), 0o755);
-  writeFileSync(path.join(pkg, 'bunfig.toml'), '');
-  copyFileSync(path.join(packageRoot, 'oxlint.config.json'), path.join(pkg, 'oxlint.config.json'));
-  copyFileSync(path.join(packageRoot, 'oxlint.anti-slop.config.json'), path.join(pkg, 'oxlint.anti-slop.config.json'));
-  fixtureGit(root, [
-    'add',
-    '--',
-    '.githooks/pre-commit',
-    'packages/agent/bunfig.toml',
-    'packages/agent/oxlint.config.json',
-    'packages/agent/oxlint.anti-slop.config.json',
-  ]);
-  fixtureGit(root, ['config', 'user.email', 'fixture@example.invalid']);
-  fixtureGit(root, ['config', 'user.name', 'Fixture']);
-  fixtureGit(root, ['commit', '-qm', 'fixture baseline before hooks']);
   fixtureGit(root, ['config', 'core.hooksPath', '.githooks']);
-  const bin = path.join(root, 'runtime-bin');
-  mkdirSync(bin);
-
-  if (process.platform === 'win32') copyFileSync(process.execPath, path.join(bin, 'bun.exe'));
-  else symlinkSync(process.execPath, path.join(bin, 'bun'), 'file');
 
   return root;
+}
+
+function runtimeBin(root: string): string {
+  const name = process.platform === 'win32' ? 'bun.exe' : 'bun';
+
+  if (path.basename(process.execPath) === name) return path.dirname(process.execPath);
+  const bin = path.join(root, 'runtime-bin');
+  const alias = path.join(bin, name);
+
+  if (!existsSync(alias)) {
+    mkdirSync(bin);
+
+    if (process.platform === 'win32') copyFileSync(process.execPath, alias);
+    else symlinkSync(process.execPath, alias, 'file');
+  }
+
+  return bin;
+}
+
+function commit(root: string) {
+  const result = spawnSync(
+    'git',
+    ['-c', 'user.email=fixture@example.invalid', '-c', 'user.name=Fixture', 'commit', '-qm', 'check staged snapshot'],
+    {
+      cwd: root,
+      env: prependEnvironmentPath({ ...process.env }, runtimeBin(root)),
+      encoding: 'utf8',
+      timeout: 30_000,
+      windowsHide: true,
+    },
+  );
+
+  if (result.error || result.signal || result.status === null)
+    throw new Error('Uncertain commit: ' + (result.error?.message ?? result.signal));
+
+  return result;
 }
 
 const cases: ReadonlyArray<readonly [string, string, string, RegExp]> = [
@@ -152,18 +177,16 @@ test('checked-in pre-commit accepts valid staged bytes while retaining broken un
     const relative = 'packages/agent/src/index.ts';
     const file = path.join(root, relative);
     writeFileSync(file, 'import { parse } from "@babel/parser";\n\nexport const value = parse("false");\n');
-    formatPrecommitFixture(root, ['src/index.ts']);
-    const staged = readFileSync(file, 'utf8');
     writeFileSync(
       path.join(root, 'packages/agent/tests/value.test.ts'),
       "import {test, expect} from 'bun:test';\nimport { readFileSync } from 'node:fs';\nimport { value } from '../src/index.js';\n\ntest('parsed file',()=>{expect(value.type).toBe('File');expect(value.program.body).toHaveLength(1);expect(readFileSync('dist/index.ts','utf8')).toContain('parse(\"false\")');});\n",
     );
-    formatPrecommitFixture(root, ['tests/value.test.ts']);
-    fixtureGit(root, ['add', '--', relative, 'packages/agent/tests/value.test.ts']);
+    formatPrecommitFixture(root, ['src/index.ts', 'tests/value.test.ts']);
+    const staged = readFileSync(file, 'utf8');
+    writeFileSync(path.join(root, 'unrelated.txt'), 'staged unrelated bytes\n');
+    fixtureGit(root, ['add', '--', relative, 'packages/agent/tests/value.test.ts', 'unrelated.txt']);
     const worktree = 'deliberately invalid unstaged TypeScript';
     writeFileSync(file, worktree);
-    writeFileSync(path.join(root, 'unrelated.txt'), 'staged unrelated bytes\n');
-    fixtureGit(root, ['add', '--', 'unrelated.txt']);
     writeFileSync(path.join(root, 'unrelated.txt'), 'unstaged unrelated bytes\n');
     writeFileSync(path.join(root, 'untracked.txt'), 'untracked bytes\n');
 
@@ -172,10 +195,7 @@ test('checked-in pre-commit accepts valid staged bytes while retaining broken un
     const runTask = () =>
       spawnSync(process.execPath, [path.join(packageRoot, 'tooling/git-quality-hooks.ts'), 'task'], {
         cwd: root,
-        env: prependEnvironmentPath(
-          { ...process.env, VIDA_TASK_PROOF_FILE: proofFile },
-          path.join(root, 'runtime-bin'),
-        ),
+        env: prependEnvironmentPath({ ...process.env, VIDA_TASK_PROOF_FILE: proofFile }, runtimeBin(root)),
         encoding: 'utf8',
         timeout: 30_000,
         windowsHide: true,
@@ -201,16 +221,7 @@ test('checked-in pre-commit accepts valid staged bytes while retaining broken un
     expect(task.stdout).toContain('"gateControls":[{"file":');
     expect(task.stdout.trimEnd().split(/\r?\n/u).at(-1)).toBe(readFileSync(proofFile, 'utf8').trimEnd());
 
-    const result = spawnSync('git', ['commit', '-qm', 'accept staged snapshot'], {
-      cwd: root,
-      env: prependEnvironmentPath({ ...process.env }, path.join(root, 'runtime-bin')),
-      encoding: 'utf8',
-      timeout: 30_000,
-      windowsHide: true,
-    });
-
-    if (result.error || result.signal || result.status === null)
-      throw new Error(`Uncertain commit: ${result.error?.message ?? result.signal}`);
+    const result = commit(root);
     expect(result.status).toBe(0);
     const empty = runTask();
     expect(empty.status).toBe(1);
@@ -247,16 +258,7 @@ for (const [name, relative, body, diagnostic] of cases)
 
       if (head.status !== 0 || head.error || head.signal) throw new Error('Cannot observe fixture HEAD');
 
-      const result = spawnSync('git', ['commit', '-qm', 'must reject'], {
-        cwd: root,
-        env: prependEnvironmentPath({ ...process.env }, path.join(root, 'runtime-bin')),
-        encoding: 'utf8',
-        timeout: 30_000,
-        windowsHide: true,
-      });
-
-      if (result.error || result.signal || result.status === null)
-        throw new Error(`Uncertain commit: ${result.error?.message ?? result.signal}`);
+      const result = commit(root);
       expect(result.status).not.toBe(0);
       expect(result.stdout + result.stderr).toMatch(diagnostic);
       expect(readFileSync(file, 'utf8')).toBe(stagedBody);

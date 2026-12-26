@@ -92,29 +92,26 @@ test('snapshot reader rejects malformed, extra, missing, or foreign refs and con
       blobs: baseline.blobs.filter((entry) => entry.path !== 'packages/agent/src/core.ts'),
     }),
   ).toThrow('baseline path inventory is incomplete or inconsistent');
-  const foreign = fixture();
-  const foreignBlob = blob('f'.repeat(40), 'src/foreign.ts', 'foreign');
-  expect(() => readQualityGitSnapshot({ ...foreign, blobs: [...foreign.blobs, foreignBlob] })).toThrow(
+  const first = baseline.blobs[0]!;
+  const rest = baseline.blobs.slice(1);
+  const foreignBlob = blob('f'.repeat(40), QUALITY_BUDGET_FILE, 'foreign');
+  expect(() => readQualityGitSnapshot({ ...baseline, blobs: [...baseline.blobs, foreignBlob] })).toThrow(
     'blob metadata is invalid or foreign',
   );
 
   for (const unsafePath of ['packages/agent\\src\\core.ts', 'packages/agent/src/\0core.ts', 'elsewhere/core.ts']) {
-    const unsafe = fixture();
-    const first = unsafe.blobs[0]!;
     expect(() =>
       readQualityGitSnapshot({
-        ...unsafe,
-        blobs: [{ ...first, path: unsafePath }, ...unsafe.blobs.slice(1)],
+        ...baseline,
+        blobs: [{ ...first, path: unsafePath }, ...rest],
       }),
     ).toThrow('blob metadata is invalid or foreign');
   }
 
-  const corrupt = fixture();
-  const first = corrupt.blobs[0]!;
   expect(() =>
     readQualityGitSnapshot({
-      ...corrupt,
-      blobs: [{ ...first, sha256: '0'.repeat(64) }, ...corrupt.blobs.slice(1)],
+      ...baseline,
+      blobs: [{ ...first, sha256: '0'.repeat(64) }, ...rest],
     }),
   ).toThrow('content digest is invalid');
 });
