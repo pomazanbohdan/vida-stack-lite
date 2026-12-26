@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { expect, test } from 'bun:test';
 
 import { recoverCompletedSourceReport } from '../bin/recover-completed-source-report.ts';
@@ -38,15 +39,11 @@ const cases: ReadonlyArray<{ name: string; args: string[]; cause: string }> = [
 
 test('completed Source report recovery rejects invalid CLI ingress before filesystem or recovery effects', () => {
   for (const { name, args, cause } of cases) {
-    let message: string | undefined;
-
-    try {
-      recoverCompletedSourceReport(args);
-    } catch (error) {
-      message = error instanceof Error ? error.message : String(error);
-    }
-
-    expect(message, name).toBe(`completed Source report recovery: ${cause}`);
+    assert.throws(
+      () => recoverCompletedSourceReport(args),
+      { name: 'Error', message: 'completed Source report recovery: ' + cause },
+      name,
+    );
   }
 });
 
@@ -56,16 +53,25 @@ test('completed Source report request envelope rejects symbol, hidden and access
 
   let reads = 0;
 
-  const envelope = () => Object.fromEntries(keys.split(' ').map((key) => [key, null]));
+  const fields = Object.fromEntries(keys.split(' ').map((key) => [key, null]));
 
-  const getter = Object.defineProperty(envelope(), 'attempt', { enumerable: true, get: () => (reads += 1) });
-  const hidden = Object.defineProperty(envelope(), 'attempt', { enumerable: false });
+  const getter = Object.defineProperty({ ...fields }, 'attempt', { enumerable: true, get: () => (reads += 1) });
+  const hidden = Object.defineProperty({ ...fields }, 'attempt', { enumerable: false });
 
   for (const [value, cause] of [
-    [{ ...envelope(), [Symbol('extra')]: 1 }, 'request fields differ'],
-    [Object.defineProperty(envelope(), 'extra', { value: 1 }), 'request fields differ'],
+    [{ ...fields, [Symbol('extra')]: 1 }, 'request fields differ'],
+    [Object.defineProperty({ ...fields }, 'extra', { value: 1 }), 'request fields differ'],
     [hidden, 'request fields must be data properties'],
     [getter, 'request fields must be data properties'],
+    [
+      Object.defineProperty({ ...fields }, 'attempt', {
+        enumerable: true,
+        set: () => {
+          reads++;
+        },
+      }),
+      'request fields must be data properties',
+    ],
   ] as const)
     expect(() => validateCompletedSourceReportRecoveryRequest(value)).toThrow(cause);
   expect(reads).toBe(0);

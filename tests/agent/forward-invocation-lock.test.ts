@@ -4,11 +4,7 @@ import { lstatSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  runBoundedSubprocess,
-  subprocessFailure,
-  type BoundedSubprocessResult,
-} from '../../packages/agent/tests/helpers/bounded-subprocess.ts';
+import { runBoundedSubprocess, subprocessFailure } from '../../packages/agent/tests/helpers/bounded-subprocess.ts';
 
 const workerFlag = 'VIDA_FORWARD_INVOCATION_LOCK_ISOLATED';
 const runningAsWorker = process.env[workerFlag] === '1';
@@ -35,8 +31,8 @@ if (runningAsWorker) {
     }
 
     prepare(statement: string): { get: () => undefined; run: () => undefined } {
-      if (statement.startsWith('SELECT ')) return { get: () => undefined, run: () => undefined };
-      if (statement.startsWith('INSERT ')) return { get: () => undefined, run: () => undefined };
+      if (statement.startsWith('SELECT ') || statement.startsWith('INSERT '))
+        return { get: () => undefined, run: () => undefined };
       throw new Error(`unexpected controlled SQLite statement: ${statement}`);
     }
 
@@ -69,6 +65,13 @@ if (runningAsWorker) {
       return;
     }
     console.error(`Retained failed forward-invocation-lock fixture: ${fixture.root}`);
+  }
+
+  function assertCauses(failure: unknown, expected: readonly [unknown, unknown, unknown]) {
+    assert.ok(failure instanceof AggregateError);
+    assert.equal(failure.cause, expected[0]);
+    assert.equal(failure.errors.length, expected.length);
+    expected.forEach((cause, i) => assert.equal(failure.errors[i], cause));
   }
 
   function captureOutcome<T>(
@@ -125,12 +128,7 @@ if (runningAsWorker) {
 
       assert.equal(outcome.succeeded, false);
       if (outcome.succeeded) assert.fail('callback failure was reported as success');
-      assert.ok(outcome.error instanceof AggregateError);
-      assert.equal(outcome.error.cause, callbackFailure);
-      assert.equal(outcome.error.errors.length, 3);
-      assert.equal(outcome.error.errors[0], callbackFailure);
-      assert.equal(outcome.error.errors[1], rollbackFailure);
-      assert.equal(outcome.error.errors[2], closeFailure);
+      assertCauses(outcome.error, [callbackFailure, rollbackFailure, closeFailure]);
       assert.ok(token);
       assertFixtureWasReleased(fixture, token);
       assert.ok(lstatSync(path.join(fixture.root, '.agent', 'cutover', fixture.operationId)).isDirectory());
@@ -244,12 +242,7 @@ if (runningAsWorker) {
               classifierCalls += 1;
               assert.ok(token);
               assertFixtureWasReleased(fixture, token);
-              assert.ok(cleanupFailure instanceof AggregateError);
-              assert.equal(cleanupFailure.cause, commitFailure);
-              assert.equal(cleanupFailure.errors.length, 3);
-              assert.equal(cleanupFailure.errors[0], commitFailure);
-              assert.equal(cleanupFailure.errors[1], rollbackFailure);
-              assert.equal(cleanupFailure.errors[2], closeFailure);
+              assertCauses(cleanupFailure, [commitFailure, rollbackFailure, closeFailure]);
               assert.equal(result, callbackResult);
               return callbackResult;
             },
@@ -305,12 +298,7 @@ if (runningAsWorker) {
 
       assert.equal(outcome.succeeded, false);
       if (outcome.succeeded) assert.fail('callback failure was reported as success');
-      assert.ok(outcome.error instanceof AggregateError);
-      assert.equal(outcome.error.cause, undefined);
-      assert.equal(outcome.error.errors.length, 3);
-      assert.equal(outcome.error.errors[0], undefined);
-      assert.equal(outcome.error.errors[1], rollbackFailure);
-      assert.equal(outcome.error.errors[2], closeFailure);
+      assertCauses(outcome.error, [undefined, rollbackFailure, closeFailure]);
       assert.equal(classifierWasInvoked, false);
       assert.ok(token);
       assertFixtureWasReleased(fixture, token);
@@ -359,25 +347,13 @@ if (runningAsWorker) {
       [workerFlag]: '1',
       FORCE_COLOR: '0',
     };
-    delete childEnvironment.VIDA_FORWARD_INVOCATION_LOCK_ISOLATED;
-    childEnvironment[workerFlag] = '1';
-
-    let childResult: BoundedSubprocessResult | undefined;
-    let spawnFailed = false;
-    let spawnError: unknown;
-    try {
-      childResult = await runBoundedSubprocess(process.execPath, ['test', fileURLToPath(import.meta.url)], {
-        cwd: repositoryRoot,
-        env: childEnvironment,
-        timeoutMs: 4_000,
-      });
-    } catch (error) {
-      spawnFailed = true;
-      spawnError = error;
-    }
-
-    assert.equal(spawnFailed, false, `isolated worker spawn failed: ${String(spawnError)}`);
-    assert.ok(childResult, 'isolated worker produced no terminal receipt');
+    const childResult = await runBoundedSubprocess(process.execPath, ['test', fileURLToPath(import.meta.url)], {
+      cwd: repositoryRoot,
+      env: childEnvironment,
+      timeoutMs: 4_000,
+    });
+    assert.equal(childResult.closeObserved, true, subprocessFailure('isolated worker close missing', childResult));
+    assert.equal(childResult.childError, null);
     assert.equal(childResult.timedOut, false, subprocessFailure('isolated worker timed out', childResult));
     assert.equal(childResult.signal, null, subprocessFailure('isolated worker was signaled', childResult));
     assert.equal(childResult.exitCode, 0, subprocessFailure('isolated worker failed', childResult));

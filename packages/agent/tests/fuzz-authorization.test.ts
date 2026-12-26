@@ -20,16 +20,18 @@ function configuredAuthorizer() {
   return authorizer;
 }
 
+function expectDenied(result: ReturnType<ReturnType<typeof configuredAuthorizer>>) {
+  expect(result.decision).toBe('deny');
+  expect(Array.isArray(result.diagnostics)).toBe(true);
+  expect(result.diagnostics.length).toBeGreaterThan(0);
+}
+
 describe('deterministic configured-authorization fuzz boundaries', () => {
   test('configured authorization denies requests without trusted identity', () => {
     const authorizer = configuredAuthorizer();
     assertProperty(
       fc.property(unknownValue, (value) => {
-        const result = expectReturned(() => authorizer(value, undefined, context));
-        expect(result).toBeDefined();
-        expect(result).toMatchObject({ decision: 'deny' });
-        expect(Array.isArray(result.diagnostics)).toBe(true);
-        expect(result.diagnostics.length).toBeGreaterThan(0);
+        expectDenied(expectReturned(() => authorizer(value, undefined, context)));
       }),
       parameters,
     );
@@ -61,19 +63,19 @@ describe('deterministic configured-authorization fuzz boundaries', () => {
     };
 
     const allowed = expectReturned(() => authorizer(request, identity, context));
-    expect(allowed).toBeDefined();
-    expect(allowed).toMatchObject({ decision: 'allow' });
+    expect(allowed.decision).toBe('allow');
+
+    for (const field of ['resourceTenant', 'resourceProject'] as const) {
+      expectDenied(expectReturned(() => authorizer({ ...request, [field]: null }, identity, context)));
+    }
+
     assertProperty(
       fc.property(
         fc.constantFrom('principal', 'role', 'action', 'tenant', 'project', 'registryHash', 'operationHash'),
         fc.constantFrom(null, undefined, 0, false, [], {}),
         (field, value) => {
           const malformed = { ...request, [field]: value };
-          const result = expectReturned(() => authorizer(malformed, identity, context));
-          expect(result).toBeDefined();
-          expect(result).toMatchObject({ decision: 'deny' });
-          expect(Array.isArray(result.diagnostics)).toBe(true);
-          expect(result.diagnostics.length).toBeGreaterThan(0);
+          expectDenied(expectReturned(() => authorizer(malformed, identity, context)));
         },
       ),
       parameters,

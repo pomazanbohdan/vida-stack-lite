@@ -20,6 +20,7 @@ const payloads = new Map(
   ]),
 );
 const roots: string[] = [];
+const priorBytes = Buffer.from('prior SDK output\n');
 
 function candidateFixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), 'sdk-candidate-'));
@@ -47,6 +48,7 @@ test('local SDK candidate joins all captured inputs and every output, returning 
     const original = fixture.files.get(file);
     assert.ok(original);
     const before = Buffer.from(original);
+    assert.deepEqual(bytes, before, file);
     bytes.fill(0);
     assert.notDeepEqual(bytes, original, file);
     assert.deepEqual(original, before, file);
@@ -102,9 +104,13 @@ test.each([
   if (mode === 'product') receiptValue.schema = 'CandidatePackageBuild/v1';
   if (mode === 'input-order') receiptValue.inputs.reverse();
   fixture.writeReceipt();
-  const before = [...fixture.files].map(([file, bytes]) => [file, Buffer.from(bytes)] as const);
+  const snapshot = (files: ReadonlyMap<string, Buffer>) =>
+    [...files].map(([file, bytes]) => [file, Buffer.from(bytes)] as const);
+  const before = snapshot(fixture.files);
+  const inputs = snapshot(fixture.inputs);
   assert.throws(() => captureSelectedSdkTestInputsFromCapturedBytes(fixture.root, fixture.inputs, fixture.files));
   assert.deepEqual([...fixture.files], before);
+  assert.deepEqual([...fixture.inputs], inputs);
 });
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -130,8 +136,18 @@ function publicationRoot(): string {
   const root = mkdtempSync(path.join(os.tmpdir(), 'sdk-test-input-publication-'));
   roots.push(root);
   mkdirSync(path.join(root, 'dist'), { recursive: true });
-  writeFileSync(path.join(root, 'dist/prior.js'), Buffer.from('prior SDK output\n'));
+  writeFileSync(path.join(root, 'dist/prior.js'), priorBytes);
   return root;
+}
+
+function publicationEntries(root: string) {
+  const temporaryRoot = path.join(root, 'coverage/sdk-test-inputs');
+  const entries = readdirSync(temporaryRoot);
+  const isBackup = (name: string) => name.startsWith('sdk-test-inputs-prior-dist-');
+  const backups = entries.filter(isBackup);
+  const stages = entries.filter((name) => !isBackup(name));
+  for (const name of stages) assert.match(name, /^sdk-test-inputs-/u);
+  return { temporaryRoot, backups, stages };
 }
 
 function receipt() {
@@ -170,7 +186,6 @@ function publicationFiles(): { files: Map<string, Buffer>; sdkReceiptBytes: Buff
 
 test('publishes validated files and receipt while retaining the previous dist and removing its stage', async () => {
   const root = publicationRoot();
-  const priorBytes = Buffer.from('prior SDK output\n');
   const { files, sdkReceiptBytes } = publicationFiles();
   const warnings = await capturedWarnings(async () => {
     await publishSdkTestInputs(root, files, () => 10_000);
@@ -179,12 +194,7 @@ test('publishes validated files and receipt while retaining the previous dist an
   assert.deepEqual(readFileSync(path.join(root, 'dist/sdk-formation.json')), sdkReceiptBytes);
   assert.equal(existsSync(path.join(root, 'dist/sdk-test-input-download.v1.json')), false);
   for (const [pathname, bytes] of payloads) assert.deepEqual(readFileSync(path.join(root, 'dist', pathname)), bytes);
-  const temporaryRoot = path.join(root, 'coverage/sdk-test-inputs');
-  const entries = readdirSync(temporaryRoot);
-  const backups = entries.filter((name) => name.startsWith('sdk-test-inputs-prior-dist-'));
-  const stages = entries.filter(
-    (name) => name.startsWith('sdk-test-inputs-') && !name.startsWith('sdk-test-inputs-prior-dist-'),
-  );
+  const { temporaryRoot, backups, stages } = publicationEntries(root);
   assert.equal(backups.length, 1);
   assert.match(backups[0]!, /^sdk-test-inputs-prior-dist-[0-9a-f-]+$/u);
   assert.deepEqual(readFileSync(path.join(temporaryRoot, backups[0]!, 'prior.js')), priorBytes);
@@ -215,9 +225,10 @@ test('publication refuses readiness when owned stage cleanup returns an unresolv
     assert.equal(warnings.length, 1);
     assert.match(warnings[0]!, /Retained SDK test-input stage after publication/u);
     assert.deepEqual(readFileSync(path.join(root, 'dist/sdk-formation.json')), sdkReceiptBytes);
-    const retained = readdirSync(path.join(root, 'coverage/sdk-test-inputs'));
-    assert.equal(retained.filter((file) => file.startsWith('sdk-test-inputs-prior-dist-')).length, 1);
-    assert.equal(retained.length, 2);
+    const { temporaryRoot, backups, stages } = publicationEntries(root);
+    assert.equal(backups.length, 1);
+    assert.equal(stages.length, 1);
+    assert.deepEqual(readFileSync(path.join(temporaryRoot, backups[0]!, 'prior.js')), priorBytes);
   } finally {
     cleanup.mockRestore();
   }
@@ -271,9 +282,7 @@ test.each(['restored', 'rollback-error', 'undefined-primary', 'undefined-rollbac
       assert.ok(caught.error instanceof AggregateError);
       assert.deepEqual(caught.error.errors, [primary, rollback]);
     } else assert.equal(caught.error, primary);
-    const entries = readdirSync(temporaryRoot);
-    const backups = entries.filter((name) => name.startsWith('sdk-test-inputs-prior-dist-'));
-    const stages = entries.filter((name) => !name.startsWith('sdk-test-inputs-prior-dist-'));
+    const { backups, stages } = publicationEntries(root);
     assert.equal(stages.length, 1);
     assert.deepEqual(readFileSync(path.join(temporaryRoot, stages[0]!, 'dist/sdk-formation.json')), sdkReceiptBytes);
     assert.equal(backups.length, mode === 'restored' ? 0 : 1);
@@ -289,7 +298,6 @@ test.each(['restored', 'rollback-error', 'undefined-primary', 'undefined-rollbac
 
 test('a spent pre-publication budget preserves the prior dist and retains its failed stage', async () => {
   const root = publicationRoot();
-  const priorBytes = Buffer.from('prior SDK output\n');
   const { files } = publicationFiles();
   let budgetChecks = 0;
   const warnings = await capturedWarnings(async () => {
@@ -299,13 +307,11 @@ test('a spent pre-publication budget preserves the prior dist and retains its fa
     );
   });
   assert.deepEqual(readFileSync(path.join(root, 'dist/prior.js')), priorBytes);
-  const entries = readdirSync(path.join(root, 'coverage/sdk-test-inputs'));
-  const stages = entries.filter(
-    (name) => name.startsWith('sdk-test-inputs-') && !name.startsWith('sdk-test-inputs-prior-dist-'),
-  );
+  const { temporaryRoot, backups, stages } = publicationEntries(root);
+  assert.deepEqual(backups, []);
   assert.equal(stages.length, 1);
   for (const [pathname, bytes] of payloads) {
-    assert.deepEqual(readFileSync(path.join(root, 'coverage/sdk-test-inputs', stages[0]!, 'dist', pathname)), bytes);
+    assert.deepEqual(readFileSync(path.join(temporaryRoot, stages[0]!, 'dist', pathname)), bytes);
     assert.equal(
       classifyMaintainedSourcePath(`packages/agent/coverage/sdk-test-inputs/${stages[0]!}/dist/${pathname}`),
       'generated',
@@ -322,5 +328,5 @@ test('rejects an unsafe publication path without writing outside the caller root
   });
   assert.match(warnings[0] ?? '', /Retained failed SDK test-input stage/u);
   assert.equal(existsSync(path.join(root, 'escape.js')), false);
-  assert.deepEqual(readFileSync(path.join(root, 'dist/prior.js')), Buffer.from('prior SDK output\n'));
+  assert.deepEqual(readFileSync(path.join(root, 'dist/prior.js')), priorBytes);
 });

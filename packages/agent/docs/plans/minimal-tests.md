@@ -29,19 +29,6 @@ title: Ревізія тестів Agent у межах лімітів
 [оцінки часу](../../tooling/gate-shards.json). Суміжні сценарії зі спільною
 підготовкою варто перевіряти разом. Тривалість сама по собі не виправдовує вилучення тесту.
 
-- [ ] `../../tests/agent/cloud-bootstrap.test.ts`
-- [ ] `tests/project-source-domain-contract.test.ts`
-- [ ] `tests/safe-repository-directory-custody.test.ts`
-- [ ] `tests/bun-1.5-cli-exit-hardening.test.ts`
-- [ ] `tests/bun-sqlite-client.test.ts`
-- [ ] `tests/clean-cli.test.ts`
-- [ ] `tests/completed-source-report-recovery-cli.test.ts`
-- [ ] `tests/configure-cli.test.ts`
-- [ ] `tests/fuzz-authorization.test.ts`
-- [ ] `tests/fuzz-config.test.ts`
-- [ ] `tests/historical-research-lineage.test.ts`
-- [ ] `tests/host-ledger-archive.test.ts`
-- [ ] `tests/host-ledger-rollover-rehearsal.test.ts`
 - [ ] `tests/host-unprepared-journal.test.ts`
 - [ ] `tests/maintained-source-inventory.test.ts`
 - [ ] `tests/mutation-command-contract.test.ts`
@@ -112,7 +99,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/quality-final-prerequisite.test.ts`
 - [ ] `tests/quality-image-mounts.test.ts`
 - [ ] `tests/reclaim-guard-native.test.ts`
-- [ ] `tests/reclaim-guard-restoration.test.ts`
 - [ ] `tests/release-file-identity.test.ts`
 - [ ] `tests/release-source-inventory.test.ts`
 - [ ] `tests/release-tag-readback.test.ts`
@@ -136,15 +122,8 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/standalone-identity-target.test.ts`
 - [ ] `tests/standalone-resource-custody-contract.test.ts`
 - [ ] `tests/target-critical-section.test.ts`
-- [ ] `tests/task-architecture.test.ts`
 - [ ] `tests/ts-only-source-gate.test.ts`
 - [ ] `tests/windows-push-profile.test.ts`
 - [ ] `tests/windows-readonly-metadata.test.ts`
 - [ ] `tests/work-item-catalog.test.ts`
 - [ ] `tests/workflow-approval-consumption-contract.test.ts`
-- [ ] `../../tests/agent/check-documentation.test.ts`
-- [ ] `../../tests/agent/cloud-tooling-contracts.test.ts`
-- [ ] `../../tests/agent/cloud-tooling-setup.test.ts`
-- [ ] `../../tests/agent/forward-invocation-lock.test.ts`
-- [ ] `../../tests/agent/forward-review-shared.test.ts`
-- [ ] `../../tests/agent/sdk-coverage-readiness.test.ts`

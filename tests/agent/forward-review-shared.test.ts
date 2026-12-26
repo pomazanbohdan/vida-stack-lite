@@ -23,7 +23,7 @@ const verifiers = [repositoryVerifier, packageVerifier];
 const encode = (value: unknown): Buffer => Buffer.from(JSON.stringify(value, null, 2) + '\n');
 const digest = (value: Uint8Array): string => createHash('sha256').update(value).digest('hex');
 
-function fixture(receiptRoot = '.agent/cutover'): { root: string; evidence: Evidence[] } {
+function fixture(receiptRoot = '.agent/cutover', fault?: string): { root: string; evidence: Evidence[] } {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-forward-review-shared-'));
   roots.push(root);
   mkdirSync(path.join(root, receiptRoot, operation), { recursive: true });
@@ -32,7 +32,7 @@ function fixture(receiptRoot = '.agent/cutover'): { root: string; evidence: Evid
       schema: 'VidaForwardReviewReceipt/v1',
       operation_id: operation,
       kind,
-      actor: `actor-${kind}`,
+      actor: kind === 'correctness' && fault === 'attribution' ? ' ' : `actor-${kind}`,
       history_id: `history-${kind}`,
       native_tool_ref: `call-${kind}`,
       sealed_fingerprint: fingerprint,
@@ -51,7 +51,7 @@ function fixture(receiptRoot = '.agent/cutover'): { root: string; evidence: Evid
     };
     const reverseBytes = encode({
       schema: 'VidaForwardReverseValidation/v1',
-      operation_id: operation,
+      operation_id: kind === 'correctness' && fault === 'reverse-binding' ? 'foreign' : operation,
       kind,
       actor: review.actor,
       history_id: review.history_id,
@@ -76,13 +76,12 @@ test.each(['.agent/cutover', '.agent/release-assurance'])(
   (receiptRoot) => {
     const { root, evidence } = fixture(receiptRoot);
     const files = evidence.flatMap((item) => [item.path, item.reverse_path]);
-    const before = files.map((file) => readFileSync(path.join(root, file)));
-    for (const verify of verifiers)
+    const snapshot = () => files.map((file) => readFileSync(path.join(root, file)));
+    const before = snapshot();
+    for (const verify of verifiers) {
       assert.equal(verify(root, operation, fingerprint, evidence, receiptRoot), undefined);
-    assert.deepEqual(
-      files.map((file) => readFileSync(path.join(root, file))),
-      before,
-    );
+      assert.deepEqual(snapshot(), before);
+    }
   },
 );
 
@@ -111,7 +110,7 @@ test('repository ingress reads preceding records before rejecting a later malfor
 test.each(['bytes', 'reverse-binding', 'symlink', 'attribution'])(
   'both verifiers reject changed %s evidence',
   (fault) => {
-    const { root, evidence } = fixture();
+    const { root, evidence } = fixture('.agent/cutover', fault);
     const first = evidence[0];
     const second = evidence[1];
     assert.ok(first && second);
@@ -125,29 +124,8 @@ test.each(['bytes', 'reverse-binding', 'symlink', 'attribution'])(
       else symlinkSync(path.join(root, second.path), path.join(root, first.path));
       expected = /forward review symlink invalid/;
     }
-    if (fault === 'reverse-binding') {
-      const bytes = encode({ schema: 'VidaForwardReverseValidation/v1', operation_id: 'foreign' });
-      writeFileSync(path.join(root, first.reverse_path), bytes);
-      first.reverse_sha256 = digest(bytes);
+    if (fault === 'reverse-binding' || fault === 'attribution')
       expected = /forward review provenance or reverse binding invalid/;
-    }
-    if (fault === 'attribution') {
-      const bytes = encode({
-        schema: 'VidaForwardReviewReceipt/v1',
-        operation_id: operation,
-        kind: first.kind,
-        actor: ' ',
-        history_id: 'history',
-        native_tool_ref: 'call',
-        sealed_fingerprint: fingerprint,
-        fresh_blind: true,
-        verdict: 'pass',
-        scope_reviewed: 'complete',
-      });
-      writeFileSync(path.join(root, first.path), bytes);
-      first.sha256 = digest(bytes);
-      expected = /forward review provenance or reverse binding invalid/;
-    }
     for (const verify of verifiers) assert.throws(() => verify(root, operation, fingerprint, evidence), expected);
   },
 );

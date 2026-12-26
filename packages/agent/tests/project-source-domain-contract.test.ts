@@ -32,30 +32,21 @@ type ProjectConfigurationInputs = {
   readonly flows: string;
 };
 
-/**
- * Contract matrix for this focused source-domain correction:
- * - Zero: current genuine legacy instructions and prepared .vida instructions both round-trip.
- * - One: one selected source is checked against the exact registry index.
- * - Many: every selected source in both domains remains exact across split/compose/parse.
- * - Boundary: source names are finite exact alternatives; foreign and traversal suffixes deny.
- * - Interface: validate, prepare, split, compose and parse share the same selected-source rule.
- * - Exception: mixed/stale/foreign/index/traversal bindings and bad content digests deny.
- * Replay/persistence are N/A: these are pure configuration transforms; no external state changes.
- */
+const prepared = prepareVidaProjectConfiguration(original);
+const legacy = splitRuntimeConfig(original, LEGACY_RUNTIME_CONFIGURATION_PATH);
+const legacyInputs = asInputs(legacy);
+
 describe('project instruction source domains', () => {
   test('round-trips genuine legacy and prepared .vida instructions through real split and composition', () => {
-    const legacy = splitRuntimeConfig(original, LEGACY_RUNTIME_CONFIGURATION_PATH);
     expect(legacy.project.research_decision.registry.instructions).toEqual(
       original.research_decision.registry.instructions,
     );
-    const legacyInputs = asInputs(legacy);
     const legacyParsed = parseProjectConfiguration(legacyInputs, undefined, LEGACY_RUNTIME_CONFIGURATION_PATH);
     expect(legacyParsed.config).toEqual(original);
     expect(
       composeProjectConfigurationInputs(legacyInputs, undefined, LEGACY_RUNTIME_CONFIGURATION_PATH).config,
     ).toEqual(original);
 
-    const prepared = prepareVidaProjectConfiguration(original);
     const preparedInstructions = prepared.documents.project.research_decision.registry.instructions;
     expect(preparedInstructions.length).toBeGreaterThan(0);
     preparedInstructions.forEach((instruction, index) => {
@@ -69,68 +60,46 @@ describe('project instruction source domains', () => {
   });
 
   test('accepts each domain only when it is the explicitly selected source', () => {
-    const prepared = prepareVidaProjectConfiguration(original);
-    const legacy = splitRuntimeConfig(original, LEGACY_RUNTIME_CONFIGURATION_PATH);
     const vidaInputs = prepared.inputs;
-    const legacyInputs = asInputs(legacy);
 
     expect(() => parseProjectConfiguration(legacyInputs, undefined, LEGACY_RUNTIME_CONFIGURATION_PATH)).not.toThrow();
     expect(() => parseProjectConfiguration(vidaInputs, undefined, PROJECT_CONFIGURATION_PATHS.project)).not.toThrow();
-    expect(() => parseProjectConfiguration(legacyInputs, undefined, PROJECT_CONFIGURATION_PATHS.project)).toThrow();
-    expect(() => parseProjectConfiguration(vidaInputs, undefined, LEGACY_RUNTIME_CONFIGURATION_PATH)).toThrow();
+    expect(() => parseProjectConfiguration(legacyInputs, undefined, PROJECT_CONFIGURATION_PATHS.project)).toThrow(
+      /source binding is invalid/,
+    );
+    expect(() => parseProjectConfiguration(vidaInputs, undefined, LEGACY_RUNTIME_CONFIGURATION_PATH)).toThrow(
+      /source binding is invalid/,
+    );
   });
 
   test('rejects mixed, stale, foreign, wrong-index and suffix-traversal source bindings', () => {
-    const prepared = prepareVidaProjectConfiguration(original);
     const inputs = prepared.documents;
     const first = inputs.project.research_decision.registry.instructions[0];
 
     if (first === undefined) throw new Error('Expected a configured instruction row.');
 
-    const invalid = [
-      withSource(inputs, 0, LEGACY_RUNTIME_CONFIGURATION_PATH + sourceTail + '0'),
-      withSource(inputs, 0, PROJECT_CONFIGURATION_PATHS.project + sourceTail + '64'),
-      withSource(inputs, 0, '.other/project.yaml' + sourceTail + '0'),
-      withSource(inputs, 0, '.vida/project.yaml/../project.yaml' + sourceTail + '0'),
-    ];
+    for (const source_path of [
+      LEGACY_RUNTIME_CONFIGURATION_PATH + sourceTail + '0',
+      PROJECT_CONFIGURATION_PATHS.project + sourceTail + '64',
+      '.other/project.yaml' + sourceTail + '0',
+      '.vida/project.yaml/../project.yaml' + sourceTail + '0',
+    ]) {
+      const candidate = withInstruction({ source_path });
+      expect(
+        () => parseProjectConfiguration(candidate, undefined, PROJECT_CONFIGURATION_PATHS.project),
+        source_path,
+      ).toThrow();
+    }
 
-    invalid.forEach((candidate) =>
-      expect(() => parseProjectConfiguration(candidate, undefined, PROJECT_CONFIGURATION_PATHS.project)).toThrow(),
+    const valid = withInstruction({ source_path: PROJECT_CONFIGURATION_PATHS.project + sourceTail + '0' });
+    expect(() => parseProjectConfiguration(valid, undefined, LEGACY_RUNTIME_CONFIGURATION_PATH)).toThrow(
+      /source binding is invalid/,
     );
-    expect(() =>
-      parseProjectConfiguration(
-        withSource(inputs, 0, PROJECT_CONFIGURATION_PATHS.project + sourceTail + '0'),
-        undefined,
-        LEGACY_RUNTIME_CONFIGURATION_PATH,
-      ),
-    ).toThrow();
     expect(first.source_path).toBe(PROJECT_CONFIGURATION_PATHS.project + sourceTail + '0');
   });
 
   test('rejects stale instruction content digests after otherwise valid source binding', () => {
-    const prepared = prepareVidaProjectConfiguration(original);
-    const project = prepared.documents.project;
-    const registry = project.research_decision.registry;
-
-    const instructions = registry.instructions.map((instruction, index) =>
-      index === 0 ? { ...instruction, source_sha256: '0'.repeat(64) } : instruction,
-    );
-
-    const registryBody = { ...registry, instructions };
-    const withoutDigest = Object.fromEntries(Object.entries(registryBody).filter(([key]) => key !== 'digest'));
-
-    const invalidProject: ProjectConfiguration['project'] = {
-      ...project,
-      research_decision: {
-        ...project.research_decision,
-        registry: { ...registryBody, digest: canonicalJsonDigest(withoutDigest) },
-      },
-    };
-
-    const invalid = {
-      ...prepared.inputs,
-      project: stringify(invalidProject, { lineWidth: 0 }),
-    };
+    const invalid = withInstruction({ source_sha256: '0'.repeat(64) });
 
     expect(() => parseProjectConfiguration(invalid, undefined, PROJECT_CONFIGURATION_PATHS.project)).toThrow(
       /instruction source digest is stale/,
@@ -155,29 +124,23 @@ function asInputs(documents: ProjectConfiguration): ProjectConfigurationInputs {
   };
 }
 
-function withSource(inputs: ProjectConfiguration, index: number, source: string): ProjectConfigurationInputs {
-  const instructions = inputs.project.research_decision.registry.instructions.map((instruction, row) =>
-    row === index ? { ...instruction, source_path: source } : instruction,
+function withInstruction(change: { source_path: string } | { source_sha256: string }): ProjectConfigurationInputs {
+  const project = prepared.documents.project;
+  const { digest: _digest, ...registry } = project.research_decision.registry;
+
+  const instructions = registry.instructions.map((instruction, index) =>
+    index === 0 ? { ...instruction, ...change } : instruction,
   );
 
-  const registryBody = { ...inputs.project.research_decision.registry, instructions };
-  const registryWithoutDigest = Object.fromEntries(Object.entries(registryBody).filter(([key]) => key !== 'digest'));
+  const body = { ...registry, instructions };
 
-  const research_decision = {
-    ...inputs.project.research_decision,
-    registry: { ...registryBody, digest: canonicalJsonDigest(registryWithoutDigest) },
+  const changed = {
+    ...project,
+    research_decision: {
+      ...project.research_decision,
+      registry: { ...body, digest: canonicalJsonDigest(body) },
+    },
   };
 
-  if (inputs.project.schema === 'VidaProjectConfig/v1')
-    return asInputs({
-      project: { ...inputs.project, research_decision },
-      agents: inputs.agents,
-      flows: inputs.flows,
-    });
-
-  return asInputs({
-    project: { ...inputs.project, research_decision },
-    agents: inputs.agents,
-    flows: inputs.flows,
-  });
+  return { ...prepared.inputs, project: stringify(changed, { lineWidth: 0 }) };
 }

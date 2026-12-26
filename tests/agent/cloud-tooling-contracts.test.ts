@@ -78,38 +78,43 @@ test('cloud tool lock requires the reviewed tool and semantic model fields', () 
   };
   assert.deepEqual(parseCloudToolLock(JSON.stringify(lock)), lock);
   assert.throws(() => parseCloudToolLock('{'), /lock/i);
-  assert.throws(
-    () => parseCloudToolLock(JSON.stringify({ ...lock, tools: [{ ...lock.tools[0], sha256: 9 }] })),
-    /lock/i,
-  );
-  assert.throws(() => parseCloudToolLock(JSON.stringify({ ...lock, tools: [] })), /lock/i);
-  assert.throws(
-    () => parseCloudToolLock(JSON.stringify({ ...lock, tools: [{ ...lock.tools[0], binaries: ['../lean-ctx'] }] })),
-    /lock/i,
-  );
+  for (const tools of [
+    [],
+    [{ ...lock.tools[0], sha256: 9 }],
+    [{ ...lock.tools[0], binaries: ['../lean-ctx'] }],
+    [{ ...lock.tools[0], binaries: ['lean-ctx', 'lean-ctx'] }],
+  ])
+    assert.throws(() => parseCloudToolLock(JSON.stringify({ ...lock, tools })), /lock tool entry/i);
+
+  for (const invalid of [
+    { revision: '' },
+    { repository: '' },
+    { files: {} },
+    { files: { 'config.json': 'invalid' } },
+  ]) {
+    const semanticModel = { ...lock.semanticModel, ...invalid };
+    assert.throws(() => parseCloudToolLock(JSON.stringify({ ...lock, semanticModel })), /lock semantic model/i);
+  }
 });
 
 test('cloud tool receipt rejects malformed or incomplete cached evidence', () => {
-  assert.deepEqual(
-    parseCloudToolReceipt(JSON.stringify({ archiveSha256: 'a'.repeat(64), binaries: { 'lean-ctx': 'b'.repeat(64) } })),
-    {
-      archiveSha256: 'a'.repeat(64),
-      binaries: { 'lean-ctx': 'b'.repeat(64) },
-    },
-  );
+  const receipt = { archiveSha256: 'a'.repeat(64), binaries: { 'lean-ctx': 'b'.repeat(64) } };
+  assert.deepEqual(parseCloudToolReceipt(JSON.stringify(receipt)), receipt);
   assert.equal(parseCloudToolReceipt('{'), null);
-  assert.equal(parseCloudToolReceipt(JSON.stringify({ archiveSha256: 'a'.repeat(64), binaries: [] })), null);
-  assert.equal(
-    parseCloudToolReceipt(JSON.stringify({ archiveSha256: 'a'.repeat(64), binaries: { 'lean-ctx': 7 } })),
-    null,
-  );
+  for (const invalid of [{ binaries: [] }, { binaries: { 'lean-ctx': 7 } }, { archiveSha256: 'bad' }])
+    assert.equal(parseCloudToolReceipt(JSON.stringify({ ...receipt, ...invalid })), null);
 });
 
 test('MCP replies preserve explicit failures and reject malformed shapes', () => {
   assert.equal(parseCloudMcpReply('{"jsonrpc":"2.0","id":2,"result":{"isError":true}}').result?.isError, true);
-  assert.equal(parseCloudMcpReply('{"jsonrpc":"2.0","id":2,"error":{"code":-1}}').id, 2);
+  const failure = parseCloudMcpReply('{"jsonrpc":"2.0","id":2,"error":{"code":-1}}');
+  assert.equal(failure.id, 2);
+  assert.deepEqual(failure.error, { code: -1 });
   assert.throws(() => parseCloudMcpReply('{'), /MCP/i);
   assert.throws(() => parseCloudMcpReply('{"jsonrpc":"2.0","id":"2","result":[]}'), /MCP/i);
+  assert.throws(() => parseCloudMcpReply('{"jsonrpc":"2.0","id":"2","result":{}}'), /MCP/i);
+  assert.throws(() => parseCloudMcpReply('{"jsonrpc":"2.0","id":2,"result":[]}'), /MCP/i);
+  assert.throws(() => parseCloudMcpReply('{"jsonrpc":"2.0","id":2,"result":{},"error":{}}'), /MCP/i);
   assert.throws(() => parseCloudMcpReply('{"jsonrpc":"2.0","id":2,"result":{"instructions":7}}'), /MCP/i);
   assert.throws(
     () => parseCloudMcpReply('{"jsonrpc":"2.0","id":2,"result":{"structuredContent":{"exitCode":1.5}}}'),
@@ -141,24 +146,22 @@ test('cloud MCP reply bound accepts coalesced valid lines and checks a split lin
 test('profile repair validates an intact block and repairs only a marker-only managed block', () => {
   const marker = '# vida-cloud-tooling environment';
   const sourceLine = "if [ -f '/cache/environment.sh' ]; then . '/cache/environment.sh'; fi";
-  const valid = Buffer.from(`before\n${marker}\n${sourceLine}\nafter\n`);
-  assert.deepEqual(repairCloudToolProfile(valid, marker, sourceLine), valid);
-  const validCrLf = Buffer.from(`before\r\n${marker}\r\n${sourceLine}\r\nafter\r\n`);
-  assert.deepEqual(repairCloudToolProfile(validCrLf, marker, sourceLine), validCrLf);
-  const markerOnly = Buffer.from(`before\n${marker}\n`);
-  assert.equal(repairCloudToolProfile(markerOnly, marker, sourceLine).toString(), `before\n${marker}\n${sourceLine}\n`);
-  const markerOnlyCrLf = Buffer.from(`before\r\n${marker}\r\n`);
-  assert.equal(
-    repairCloudToolProfile(markerOnlyCrLf, marker, sourceLine).toString(),
-    `before\r\n${marker}\r\n${sourceLine}\r\n`,
-  );
+  for (const eol of ['\n', '\r\n']) {
+    const bytes = (...lines: string[]) => Buffer.from([...lines, ''].join(eol));
+    const valid = bytes('before', marker, sourceLine, 'after');
+    assert.deepEqual(repairCloudToolProfile(Buffer.from(valid), marker, sourceLine), valid);
+    const repaired = repairCloudToolProfile(bytes('before', marker), marker, sourceLine);
+    assert.deepEqual(repaired, bytes('before', marker, sourceLine));
+    assert.deepEqual(repairCloudToolProfile(repaired, marker, sourceLine), bytes('before', marker, sourceLine));
+  }
 
   const damaged = Buffer.concat([
     Buffer.from([0xef, 0xbb, 0xbf, 0xff]),
     Buffer.from(`before\n${marker}\nuser-owned-next-line\n`),
   ]);
+  const before = Buffer.from(damaged);
   assert.throws(() => repairCloudToolProfile(damaged, marker, sourceLine), /unowned|refusing/i);
-  assert.equal(damaged.subarray(0, 4).toString('hex'), 'efbb bfff'.replace(' ', ''));
+  assert.deepEqual(damaged, before);
   assert.throws(
     () => repairCloudToolProfile(Buffer.from(`prefix ${marker}\n`), marker, sourceLine),
     /embedded|refusing/i,

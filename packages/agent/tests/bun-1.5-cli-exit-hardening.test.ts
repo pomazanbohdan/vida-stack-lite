@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import '../bin/documentation-clear.ts';
@@ -15,11 +15,16 @@ import '../../../tooling/agent/release-assurance.ts';
 const packageRoot = path.resolve(import.meta.dirname, '..');
 
 function runCli(args: string[]) {
-  return spawnSync(process.execPath, args, {
+  const result = spawnSync(process.execPath, args, {
     cwd: packageRoot,
     encoding: 'utf8',
     timeout: 30_000,
   });
+
+  expect(result.error).toBeUndefined();
+  expect(result.signal).toBeNull();
+
+  return result;
 }
 
 test('documentation-clear --help completes without exit truncation', () => {
@@ -35,21 +40,17 @@ test('documentation-clear --help completes without exit truncation', () => {
 });
 
 test('profile-workload flushes usage and timing errors before exiting nonzero', () => {
-  const missingFn = runCli(['tooling/profile-workload.ts', 'fn']);
-  expect(missingFn.status).toBe(2);
-  expect(missingFn.stderr).toBe('usage: profile-workload.ts fn <module-path> <export-name> [json-args...]\n');
-
-  const missingJunit = runCli(['tooling/profile-workload.ts', 'junit']);
-  expect(missingJunit.status).toBe(2);
-  expect(missingJunit.stderr).toBe('usage: profile-workload.ts junit <junit-xml-path>\n');
-
-  const missingTimings = runCli(['tooling/profile-workload.ts', 'timings', 'out.json']);
-  expect(missingTimings.status).toBe(2);
-  expect(missingTimings.stderr).toBe('usage: profile-workload.ts timings <junit-xml-path...> <out-json-path>\n');
-
-  const unknownMode = runCli(['tooling/profile-workload.ts', 'bogus']);
-  expect(unknownMode.status).toBe(2);
-  expect(unknownMode.stderr).toBe("unknown mode: bogus (expected 'fn', 'junit' or 'timings')\n");
+  for (const [args, message] of [
+    [['fn'], 'usage: profile-workload.ts fn <module-path> <export-name> [json-args...]'],
+    [['junit'], 'usage: profile-workload.ts junit <junit-xml-path>'],
+    [['timings', 'out.json'], 'usage: profile-workload.ts timings <junit-xml-path...> <out-json-path>'],
+    [['bogus'], "unknown mode: bogus (expected 'fn', 'junit' or 'timings')"],
+  ] as const) {
+    const result = runCli(['tooling/profile-workload.ts', ...args]);
+    expect(result.status, message).toBe(2);
+    expect(result.stderr).toBe(message + '\n');
+    expect(result.stdout).toBe('');
+  }
 
   const fixtureRoot = mkdtempSync(path.join(os.tmpdir(), 'profile-workload-empty-'));
 
@@ -57,14 +58,11 @@ test('profile-workload flushes usage and timing errors before exiting nonzero', 
     const xmlPath = path.join(fixtureRoot, 'empty.xml');
     writeFileSync(xmlPath, '<testsuites />');
 
-    const emptyTimings = runCli([
-      'tooling/profile-workload.ts',
-      'timings',
-      xmlPath,
-      path.join(fixtureRoot, 'out.json'),
-    ]);
+    const output = path.join(fixtureRoot, 'out.json');
+    const emptyTimings = runCli(['tooling/profile-workload.ts', 'timings', xmlPath, output]);
 
     expect(emptyTimings.status).toBe(1);
+    expect(existsSync(output)).toBe(false);
     expect(emptyTimings.stderr).toBe(`timings: no testcases found in: ${xmlPath}\n`);
   } finally {
     rmSync(fixtureRoot, { recursive: true, force: true });
@@ -84,7 +82,7 @@ test('test-shard forwards a --files-from list to the Bun test runner', () => {
     writeFileSync(listPath, `${probePath}\n`);
     const result = runCli(['tooling/test-shard.ts', '--jobs', '1', '--timeout', '5000', '--files-from', listPath]);
     expect(result.status).toBe(0);
-    expect(result.stdout + result.stderr).toContain('1 pass');
+    expect(result.stdout + result.stderr).toMatch(/\b1 pass\b/u);
 
     const missing = runCli(['tooling/test-shard.ts', '--files-from']);
     expect(missing.status).toBe(2);

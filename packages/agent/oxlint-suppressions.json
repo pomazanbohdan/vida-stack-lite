@@ -1099,11 +1099,6 @@
       "count": 1
     }
   },
-  "tests/clean-cli.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 3
-    }
-  },
   "tests/cli-error-properties.test.ts": {
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
@@ -1112,11 +1107,6 @@
   "tests/config-rebind-schema-contract.test.ts": {
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 5
-    }
-  },
-  "tests/configure-cli.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 2
     }
   },
   "tests/configured-workflow.test.ts": {
@@ -1291,11 +1281,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2
-    }
-  },
-  "tests/fuzz-config.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 3
     }
   },
   "tests/fuzz-envelopes.test.ts": {
@@ -2013,14 +1998,6 @@
       "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
-    }
-  },
-  "tests/safe-repository-directory-custody.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-parameters": {
       "count": 1
     }
   },

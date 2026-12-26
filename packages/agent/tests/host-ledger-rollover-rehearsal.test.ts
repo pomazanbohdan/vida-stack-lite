@@ -112,6 +112,13 @@ function openStore(database: Database): HostStateStore {
   return new HostStateStore(database, workspace, undefined, undefined, undefined, maintenanceVerifier);
 }
 
+function prepareFence(database: Database) {
+  installRolloverSchema(database);
+  seedSentinel(database);
+
+  return { store: openStore(database), binding: maintenanceBinding() };
+}
+
 test('rollover schema copy install refuses a wrong beforeimage digest and preserves bytes', async () => {
   await withHostDatabase((database) => {
     const before = database.serialize();
@@ -129,20 +136,17 @@ test('rollover schema copy install refuses a wrong beforeimage digest and preser
 
 test('rollover schema copy install creates the three tables with their exact columns', async () => {
   await withHostDatabase((database) => {
-    installLedgerRolloverSchemaOnCopy(database, databaseDigest(database));
+    installRolloverSchema(database);
     expect(rolloverTableNames(database)).toEqual(rolloverTables);
-    expect(
+
+    const columns = (table: string) =>
       database
-        .query<{ name: string }, []>('PRAGMA table_info(agent_host_ledger_rollover_pending)')
-        .all()
-        .map((column) => column.name),
-    ).toEqual(['workspace_id', 'revision', 'payload', 'digest']);
-    expect(
-      database
-        .query<{ name: string }, []>('PRAGMA table_info(agent_host_ledger_archive)')
-        .all()
-        .map((column) => column.name),
-    ).toEqual([
+        .query<{ name: string }, [string]>('SELECT name FROM pragma_table_info(?) ORDER BY cid')
+        .all(table)
+        .map((row) => row.name);
+
+    expect(columns('agent_host_ledger_rollover_pending')).toEqual(['workspace_id', 'revision', 'payload', 'digest']);
+    expect(columns('agent_host_ledger_archive')).toEqual([
       'workspace_id',
       'archived_revision',
       'archived_digest',
@@ -151,12 +155,7 @@ test('rollover schema copy install creates the three tables with their exact col
       'receipt_payload',
       'receipt_digest',
     ]);
-    expect(
-      database
-        .query<{ name: string }, []>('PRAGMA table_info(agent_host_ledger_archive_locator)')
-        .all()
-        .map((column) => column.name),
-    ).toEqual([
+    expect(columns('agent_host_ledger_archive_locator')).toEqual([
       'workspace_id',
       'kind',
       'work_id',
@@ -383,10 +382,7 @@ test('rollover guard refuses nested transactions, temporary shadows and a missin
 
 test('rollover fence preflight is null and acquisition creates the first fence when no prior exists', async () => {
   await withHostDatabase((database) => {
-    installRolloverSchema(database);
-    seedSentinel(database);
-    const store = openStore(database);
-    const binding = maintenanceBinding();
+    const { store, binding } = prepareFence(database);
     const token = randomUUID();
     const before = protectedRows(database);
     const query = spyOn(database, 'query');
@@ -398,6 +394,7 @@ test('rollover fence preflight is null and acquisition creates the first fence w
       query.mockRestore();
     }
 
+    expect(protectedRows(database)).toEqual(before);
     const receipt = store.acquireLedgerRolloverFence(binding, token, null);
     expect(receipt.token).toBe(token);
     expect(receipt.fence).toMatchObject({
@@ -416,10 +413,7 @@ test('rollover fence preflight is null and acquisition creates the first fence w
 
 test('rollover fence preflight digests a held same-binding fence and acquisition reacquires it', async () => {
   await withHostDatabase((database) => {
-    installRolloverSchema(database);
-    seedSentinel(database);
-    const store = openStore(database);
-    const binding = maintenanceBinding();
+    const { store, binding } = prepareFence(database);
     const token = randomUUID();
     const initial = store.acquireLedgerRolloverFence(binding, token, null);
     const before = protectedRows(database);
@@ -434,18 +428,16 @@ test('rollover fence preflight digests a held same-binding fence and acquisition
 
 test('rollover fence refuses a foreign held fence without changing maintenance or host state', async () => {
   await withHostDatabase((database) => {
-    installRolloverSchema(database);
-    seedSentinel(database);
-    const store = openStore(database);
+    const { store, binding } = prepareFence(database);
     const foreignBinding = maintenanceBinding('foreign-operation');
     const foreign = store.acquireMaintenanceFence(foreignBinding);
     const before = protectedRows(database);
-    expect(() => store.preflightLedgerRolloverFence(maintenanceBinding())).toThrow(
+    expect(() => store.preflightLedgerRolloverFence(binding)).toThrow(
       'held maintenance fence belongs to another operation',
     );
-    expect(() =>
-      store.acquireLedgerRolloverFence(maintenanceBinding(), randomUUID(), canonicalJsonDigest(foreign.fence)),
-    ).toThrow('held maintenance fence belongs to another operation');
+    expect(() => store.acquireLedgerRolloverFence(binding, randomUUID(), canonicalJsonDigest(foreign.fence))).toThrow(
+      'held maintenance fence belongs to another operation',
+    );
     expect(protectedRows(database)).toEqual(before);
     expect(database.inTransaction).toBe(false);
   });
@@ -453,10 +445,7 @@ test('rollover fence refuses a foreign held fence without changing maintenance o
 
 test('rollover fence refuses a released prior without changing maintenance or host state', async () => {
   await withHostDatabase(async (database) => {
-    installRolloverSchema(database);
-    seedSentinel(database);
-    const store = openStore(database);
-    const binding = maintenanceBinding();
+    const { store, binding } = prepareFence(database);
     const released = await store.releaseMaintenanceFence(store.acquireMaintenanceFence(binding));
     const before = protectedRows(database);
     expect(() => store.preflightLedgerRolloverFence(binding)).toThrow(/prior operation has no committed rollover/);
@@ -471,15 +460,14 @@ test('rollover fence refuses a released prior without changing maintenance or ho
 
 test('rollover fence refuses when the prior fence changes between preflight and acquisition', async () => {
   await withHostDatabase(async (database) => {
-    installRolloverSchema(database);
-    seedSentinel(database);
-    const store = openStore(database);
-    const binding = maintenanceBinding();
+    const { store, binding } = prepareFence(database);
     const initial = store.acquireMaintenanceFence(binding);
     const priorDigest = store.preflightLedgerRolloverFence(binding);
     expect(priorDigest).toBe(canonicalJsonDigest(initial.fence));
+    const held = protectedRows(database);
     expect(() => store.acquireLedgerRolloverFence(binding, initial.token, priorDigest)).toThrow(/forged/u);
     expect(() => store.commitLedgerRollover(initial, { revision: 1, digest: 'a'.repeat(64) })).toThrow(/forged/u);
+    expect(protectedRows(database)).toEqual(held);
     await store.releaseMaintenanceFence(initial);
     const replacement = store.acquireMaintenanceFence(binding);
     expect(canonicalJsonDigest(replacement.fence)).not.toBe(priorDigest);

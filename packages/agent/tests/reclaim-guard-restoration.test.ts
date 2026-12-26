@@ -32,6 +32,42 @@ function identity(filePath: string): Identity {
   return { dev: stats.dev, ino: stats.ino };
 }
 
+function guardSnapshot(guardPath: string) {
+  const ownerPath = path.join(guardPath, 'owner.json');
+
+  return {
+    entries: readdirSync(guardPath).sort(),
+    guard: identity(guardPath),
+    owner: identity(ownerPath),
+    bytes: readFileSync(ownerPath),
+  };
+}
+
+function refusedLock(
+  access: ReturnType<typeof requireSafeRepositoryAccess>,
+  target: string,
+  label: string,
+  result = 'must not be returned',
+): Error {
+  let calls = 0;
+
+  try {
+    access.withExclusiveLock(target, label, () => {
+      calls += 1;
+
+      return result;
+    });
+  } catch (error) {
+    expect(calls).toBe(0);
+
+    if (!(error instanceof Error)) throw error;
+
+    return error;
+  }
+
+  throw new Error('Expected lock refusal for ' + target);
+}
+
 function failRestoreFor(
   binding: NativeBinding,
   guardName: string,
@@ -150,9 +186,10 @@ function expectRetainedQuarantinedGuard(
   const quarantinePath = path.join(parent, quarantineName);
   expect(identity(quarantinePath)).toEqual(expectedIdentity);
   expect(readFileSync(path.join(quarantinePath, 'owner.json'), 'utf8')).toBe(expectedOwnerBytes);
-  expect(lstatSync(path.join(quarantinePath, 'afterimage'), { throwIfNoEntry: false }) !== undefined).toBe(
-    expectedAfterimage,
-  );
+  const afterimage = path.join(quarantinePath, 'afterimage');
+
+  if (expectedAfterimage) expect(readFileSync(afterimage, 'utf8')).toBe('arrived after quarantine');
+  else expect(lstatSync(afterimage, { throwIfNoEntry: false })).toBeUndefined();
 }
 
 function addAfterimage(parent: string, quarantineName: string): void {
@@ -170,30 +207,16 @@ linuxTest('does not admit a callback after foreign reclaim-guard restoration fai
   const guardIdentity = identity(path.join(parent, guardName));
   const restoreFailure = Object.assign(new Error('injected guard restore EIO'), { code: 'EIO' });
   const fault = failRestoreFor(nativeBinding(), guardName, restoreFailure, (name) => addAfterimage(parent, name));
-  let callbackCalls = 0;
-  let returned = false;
-  let operationError: unknown;
+  let operationError: Error;
 
   try {
-    try {
-      access.withExclusiveLock('data/admission', 'restore failure admission fixture', () => {
-        callbackCalls += 1;
-
-        return 'must not be returned';
-      });
-      returned = true;
-    } catch (error) {
-      operationError = error;
-    }
+    operationError = refusedLock(access, 'data/admission', 'restore failure admission fixture');
   } finally {
     fault.restore();
     console.error(`retained reclaim-guard restoration fixture root: ${root}`);
   }
 
   expect(fault.quarantineNames()).toHaveLength(1);
-  expect(callbackCalls).toBe(0);
-  expect(returned).toBe(false);
-  expect(operationError).toBeInstanceOf(Error);
   expect(operationError).not.toBeInstanceOf(SafeRepositoryLockContentionError);
   expect(errorChain(operationError).includes(restoreFailure)).toBe(true);
   const quarantineName = fault.quarantineNames()[0];
@@ -204,23 +227,7 @@ linuxTest('does not admit a callback after foreign reclaim-guard restoration fai
   expect(lstatSync(path.join(parent, 'admission.lock'), { throwIfNoEntry: false })).toBeUndefined();
 
   const contender = requireSafeRepositoryAccess(root);
-  let contenderCalls = 0;
-  let contenderReturned = false;
-  let contenderError: unknown;
-
-  try {
-    contender.withExclusiveLock('data/admission', 'quarantined guard contender', () => {
-      contenderCalls += 1;
-
-      return 'must remain blocked';
-    });
-    contenderReturned = true;
-  } catch (error) {
-    contenderError = error;
-  }
-
-  expect(contenderCalls).toBe(0);
-  expect(contenderReturned).toBe(false);
+  const contenderError = refusedLock(contender, 'data/admission', 'quarantined guard contender', 'must remain blocked');
   expect(contenderError).toBeInstanceOf(SafeRepositoryLockContentionError);
   expect(contenderError).toMatchObject({
     name: 'SafeRepositoryLockPendingQuarantineError',
@@ -314,27 +321,16 @@ linuxTest('preserves an unsafe foreign owner failure when restoring its guard al
     ownerLinkIdentity = identity(movedOwner);
   });
 
-  let callbackCalls = 0;
-  let operationError: unknown;
+  let operationError: Error;
 
   try {
-    try {
-      access.withExclusiveLock('data/unsafe-owner', 'unsafe owner restoration fixture', () => {
-        callbackCalls += 1;
-
-        return 'must not be returned';
-      });
-    } catch (error) {
-      operationError = error;
-    }
+    operationError = refusedLock(access, 'data/unsafe-owner', 'unsafe owner restoration fixture');
   } finally {
     fault.restore();
     console.error(`retained unsafe-owner restoration fixture root: ${root}`);
   }
 
   expect(fault.quarantineNames()).toHaveLength(1);
-  expect(callbackCalls).toBe(0);
-  expect(operationError).toBeInstanceOf(Error);
   expect(operationError).toMatchObject({ code: 'SAFE_REPOSITORY_LOCK_RESTORE_INCOMPLETE' });
   const errors = errorChain(operationError);
   expect(errors.includes(restoreFailure)).toBe(true);
@@ -377,10 +373,8 @@ linuxTest('retains stale-lock reclaim and guard-release failures together with n
   const original = binding.renameNoReplace;
   let lockFaults = 0;
   let guardFaults = 0;
-  let guardEntries: string[] | undefined;
-  let guardIdentity: Identity | undefined;
-  let ownerBytes: Buffer<ArrayBuffer> | undefined;
-  let ownerIdentity: Identity | undefined;
+  const guardPath = path.join(parent, guardName);
+  let retained: ReturnType<typeof guardSnapshot> | undefined;
 
   const replacement = (...args: NativePathArgs): void => {
     const [, sourceRelPath, , targetRelPath] = args;
@@ -402,12 +396,7 @@ linuxTest('retains stale-lock reclaim and guard-release failures together with n
       targetRelPath.endsWith('.released')
     ) {
       guardFaults += 1;
-      const guardPath = path.join(parent, guardName);
-      const ownerPath = path.join(guardPath, 'owner.json');
-      guardEntries = readdirSync(guardPath).sort();
-      guardIdentity = identity(guardPath);
-      ownerBytes = readFileSync(ownerPath);
-      ownerIdentity = identity(ownerPath);
+      retained = guardSnapshot(guardPath);
       throw cleanupFailure;
     }
 
@@ -417,22 +406,11 @@ linuxTest('retains stale-lock reclaim and guard-release failures together with n
   if (!Reflect.set(binding, 'renameNoReplace', replacement))
     throw new Error('attested fs-safe native binding does not permit scoped rename fault injection');
 
-  let callbackCalls = 0;
-  let returned = false;
-  let operationError: unknown;
+  let operationError: Error;
   let bindingRestored = false;
 
   try {
-    try {
-      access.withExclusiveLock('data/combined', 'combined reclaim failure fixture', () => {
-        callbackCalls += 1;
-
-        return 'must not be returned';
-      });
-      returned = true;
-    } catch (error) {
-      operationError = error;
-    }
+    operationError = refusedLock(access, 'data/combined', 'combined reclaim failure fixture');
   } finally {
     bindingRestored = Reflect.set(binding, 'renameNoReplace', original);
     console.error(`retained unresolved reclaim custody fixture root: ${root}`);
@@ -442,29 +420,17 @@ linuxTest('retains stale-lock reclaim and guard-release failures together with n
   expect(nativeBinding().renameNoReplace).toBe(original);
   expect(lockFaults).toBe(1);
   expect(guardFaults).toBe(1);
-  expect(callbackCalls).toBe(0);
-  expect(returned).toBe(false);
-  expect(operationError).toBeInstanceOf(Error);
   expect(operationError).not.toBeInstanceOf(SafeRepositoryLockContentionError);
   expect(operationError).toBeInstanceOf(AggregateError);
 
   if (!(operationError instanceof AggregateError)) throw new Error('combined reclaim failure was not aggregated');
-  expect(operationError.errors).toEqual([primaryFailure, cleanupFailure]);
+  expect(operationError.errors).toHaveLength(2);
+  expect(operationError.errors[0]).toBe(primaryFailure);
+  expect(operationError.errors[1]).toBe(cleanupFailure);
   expect(operationError.cause).toBe(primaryFailure);
-  expect(errorChain(operationError).includes(primaryFailure)).toBe(true);
-  expect(errorChain(operationError).includes(cleanupFailure)).toBe(true);
   expect(readFileSync(lockPath)).toEqual(lockBytes);
   expect(identity(lockPath)).toEqual(lockIdentity);
 
-  if (
-    guardEntries === undefined ||
-    guardIdentity === undefined ||
-    ownerBytes === undefined ||
-    ownerIdentity === undefined
-  )
-    throw new Error('reclaim guard custody snapshot is incomplete');
-  expect(readdirSync(path.join(parent, guardName)).sort()).toEqual(guardEntries);
-  expect(identity(path.join(parent, guardName))).toEqual(guardIdentity);
-  expect(readFileSync(path.join(parent, guardName, 'owner.json'))).toEqual(ownerBytes);
-  expect(identity(path.join(parent, guardName, 'owner.json'))).toEqual(ownerIdentity);
+  expect(retained).toBeDefined();
+  expect(retained).toEqual(guardSnapshot(guardPath));
 });

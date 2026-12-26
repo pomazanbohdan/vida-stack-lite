@@ -1,27 +1,39 @@
 import { expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { rejectionReason } from './helpers/expect-rejection.ts';
 import { isRecord as isRecordValue } from '../src/contracts/forward-controller-values.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 const generated = ['dist', 'coverage', '.pack-inspect'] as const;
 
+async function cleanerEntry() {
+  const manifest: unknown = JSON.parse(await readFile(path.join(packageRoot, 'package.json'), 'utf8'));
+
+  const scripts: unknown = isRecordValue(manifest) ? manifest.scripts : undefined;
+
+  const cleanScript: unknown = isRecordValue(scripts) ? scripts['clean:pinned'] : undefined;
+
+  const entry = /^bun (tooling\/clean\.(?:mjs|ts))$/u.exec(isStringValue(cleanScript) ? cleanScript : '')?.[1];
+
+  if (!entry) throw new Error('Cleaner has no package-owned entry');
+
+  return entry;
+}
+
+const entry = await cleanerEntry();
+
+async function expectRemoved(root: string, directory: string) {
+  expect(await rejectionReason(lstat(path.join(root, directory)))).toHaveProperty('code', 'ENOENT');
+}
+
 async function withCleanFixture(action: (root: string, script: string) => Promise<void>): Promise<void> {
   const root = await mkdtemp(path.join(tmpdir(), 'vida-clean-owned-'));
   let observed = false;
 
   try {
-    const manifest: unknown = JSON.parse(await readFile(path.join(packageRoot, 'package.json'), 'utf8'));
-
-    const scripts: unknown = isRecordValue(manifest) ? manifest.scripts : undefined;
-
-    const cleanScript: unknown = isRecordValue(scripts) ? scripts['clean:pinned'] : undefined;
-
-    const entry = /^bun (tooling\/clean\.(?:mjs|ts))$/u.exec(isStringValue(cleanScript) ? cleanScript : '')?.[1];
-
-    if (!entry) throw new Error('Cleaner has no package-owned entry');
     await mkdir(path.join(root, 'tooling'));
     const script = path.join(root, entry);
     await writeFile(script, await readFile(path.join(packageRoot, entry)));
@@ -38,6 +50,8 @@ async function withCleanFixture(action: (root: string, script: string) => Promis
     await writeFile(path.join(root, 'source.ts'), 'export const retained = true;\n');
     await writeFile(path.join(root, 'unrelated.note'), 'retained');
     await action(root, script);
+    expect(await readFile(path.join(root, 'source.ts'), 'utf8')).toBe('export const retained = true;\n');
+    expect(await readFile(path.join(root, 'unrelated.note'), 'utf8')).toBe('retained');
     observed = true;
   } finally {
     if (observed) await rm(root, { recursive: true, force: true });
@@ -74,8 +88,8 @@ async function runClean(root: string, script: string, args: string[] = [], fault
 test('clean retains the generated target and reports a real lstat I/O failure', async () => {
   await withCleanFixture(async (root, script) => {
     const result = await runClean(root, script, [], true);
-    const retained = await readFile(path.join(root, 'dist/sentinel'), 'utf8').catch((error: unknown) => error);
-    expect({ ...result, retained }).toMatchObject({ exitCode: 1, retained: 'dist' });
+    expect(result.exitCode).toBe(1);
+    expect(await readFile(path.join(root, 'dist/sentinel'), 'utf8')).toBe('dist');
     expect(result.stderr).toContain('fixture lstat I/O failure');
   });
 });
@@ -88,14 +102,9 @@ test.each(cleanArgCases)('clean removes only its selected generated directories 
 
     for (const directory of generated) {
       if (args.length === 0 || directory === 'dist') {
-        expect(await readFile(path.join(root, directory, 'sentinel')).catch((error: unknown) => error)).toMatchObject({
-          code: 'ENOENT',
-        });
+        await expectRemoved(root, directory);
       } else expect(await readFile(path.join(root, directory, 'sentinel'), 'utf8')).toBe(directory);
     }
-
-    expect(await readFile(path.join(root, 'source.ts'), 'utf8')).toBe('export const retained = true;\n');
-    expect(await readFile(path.join(root, 'unrelated.note'), 'utf8')).toBe('retained');
   });
 });
 
@@ -121,9 +130,8 @@ test('clean refuses a generated symlink and retains its outside target', async (
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toContain('dist is not a real directory');
     expect(await readFile(path.join(outside, 'sentinel'), 'utf8')).toBe('outside');
-    expect(await readFile(path.join(root, 'coverage/sentinel')).catch((error: unknown) => error)).toMatchObject({
-      code: 'ENOENT',
-    });
-    expect(await readFile(path.join(root, 'source.ts'), 'utf8')).toBe('export const retained = true;\n');
+    expect((await lstat(path.join(root, 'dist'))).isSymbolicLink()).toBe(true);
+    await expectRemoved(root, 'coverage');
+    await expectRemoved(root, '.pack-inspect');
   });
 });

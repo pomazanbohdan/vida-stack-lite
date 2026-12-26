@@ -18,25 +18,31 @@ test('historical research lineage reads an admitted prefix without a write gate 
 
   const read = () => readHistoricalObservedResearchLineage(input);
   const bytes = (relative: string) => readFileSync(path.join(f.root, ...relative.split('/')));
-  const original = { record: bytes(f.recordPath), history: bytes(f.historyPath), changelog: bytes(f.changelogPath) };
+
+  const snapshot = () => ({
+    record: bytes(f.recordPath),
+    history: bytes(f.historyPath),
+    changelog: bytes(f.changelogPath),
+  });
+
+  const original = snapshot();
 
   try {
     expect(read()).toEqual(f.result);
-    expect(bytes(f.recordPath)).toEqual(original.record);
-    expect(bytes(f.historyPath)).toEqual(original.history);
-    expect(bytes(f.changelogPath)).toEqual(original.changelog);
+    expect(snapshot()).toEqual(original);
 
-    f.write(f.recordPath, original.record.toString('utf8').replace('The sources agree.', 'Tampered finding.'));
-    expect(read).toThrow();
-    f.write(f.recordPath, original.record);
-
-    f.write(f.historyPath, original.history.toString('utf8').replace(f.activationUse.use_id, 'use-tampered'));
-    expect(read).toThrow();
-    f.write(f.historyPath, original.history);
-
-    f.write(f.changelogPath, original.changelog.toString('utf8').replace('fixture-agent', 'foreign-agent'));
-    expect(read).toThrow();
-    f.write(f.changelogPath, original.changelog);
+    for (const [key, file, from, to] of [
+      ['record', f.recordPath, 'The sources agree.', 'Tampered finding.'],
+      ['history', f.historyPath, f.activationUse.use_id, 'use-tampered'],
+      ['changelog', f.changelogPath, 'fixture-agent', 'foreign-agent'],
+    ] as const) {
+      const tampered = Buffer.from(original[key].toString('utf8').replace(from, to));
+      expect(tampered).not.toEqual(original[key]);
+      f.write(file, tampered);
+      expect(read).toThrow();
+      expect(snapshot()).toEqual({ ...original, [key]: tampered });
+      f.write(file, original[key]);
+    }
 
     const { digest: _digest, ...foreignBody } = {
       ...f.activationPlan,
@@ -45,9 +51,7 @@ test('historical research lineage reads an admitted prefix without a write gate 
 
     const foreignActivationPlan = { ...foreignBody, digest: canonicalJsonDigest(foreignBody) };
     expect(() => readHistoricalObservedResearchLineage({ ...input, activation_plan: foreignActivationPlan })).toThrow();
-    expect(bytes(f.recordPath)).toEqual(original.record);
-    expect(bytes(f.historyPath)).toEqual(original.history);
-    expect(bytes(f.changelogPath)).toEqual(original.changelog);
+    expect(snapshot()).toEqual(original);
   } finally {
     f.dispose();
   }

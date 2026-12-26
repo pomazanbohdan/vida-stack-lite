@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import { closeWorkspaceDatabaseWithAdmission } from '../src/config/storage-read-admission.ts';
 import { createInMemoryBunSqliteClient, openBunSqliteClient } from '../src/orchestration/bun-sqlite-client.ts';
 import { openCustodyFixture } from './helpers/service-custody-fixture.ts';
-import { expectRejection } from './helpers/expect-rejection.ts';
+import { expectRejection, rejectionReason } from './helpers/expect-rejection.ts';
 
 type MemoryClient = SqliteClient & { settle(): Promise<void> };
 
@@ -107,10 +107,37 @@ const largeFileIdentityA: SyntheticFileIdentity = {
   ino: 9_007_199_254_740_992n,
 };
 
-const largeFileIdentityB: SyntheticFileIdentity = {
-  dev: 9_007_199_254_740_993n,
-  ino: 9_007_199_254_740_993n,
-};
+const largeFileIdentityB = { ...largeFileIdentityA, ino: largeFileIdentityA.ino + 1n };
+
+async function withSyntheticInode(
+  phase: string,
+  run: (client: SqliteClient, identities: SyntheticFileIdentity[]) => Promise<void>,
+) {
+  const fixture = openCustodyFixture('bun-sqlite-client-large-inode-' + phase + '-');
+  closeWorkspaceDatabaseWithAdmission(fixture.database);
+  const identities: SyntheticFileIdentity[] = [];
+
+  const stats = syntheticFileStats(
+    path.join(fixture.root, fixture.relative),
+    () => identities.shift() ?? largeFileIdentityA,
+  );
+
+  let client: SqliteClient | undefined;
+  let passed = false;
+
+  try {
+    client = openBunSqliteClient(fixture.root, fixture.relative, fixture.workspaceId);
+    await run(client, identities);
+    expect(identities).toEqual([]);
+    passed = true;
+  } finally {
+    stats.mockRestore();
+    await client?.close();
+
+    if (passed) fs.rmSync(fixture.root, { recursive: true, force: true });
+    else console.error('Retained failed SQLite ' + phase + ' identity fixture: ' + fixture.root);
+  }
+}
 
 test('file-backed SQLite client keeps its actual database identity through client and transaction guards', async () => {
   const fixture = openCustodyFixture('bun-sqlite-client-file-identity-');
@@ -136,109 +163,65 @@ test('file-backed SQLite client keeps its actual database identity through clien
 });
 
 test('client identity rejects an adjacent synthetic large inode before an operation', async () => {
-  const fixture = openCustodyFixture('bun-sqlite-client-large-inode-pre-');
-  closeWorkspaceDatabaseWithAdmission(fixture.database);
-  const databasePath = path.join(fixture.root, fixture.relative);
-  let currentIdentity = largeFileIdentityA;
-  const stats = syntheticFileStats(databasePath, () => currentIdentity);
-  let client: SqliteClient | undefined;
-  let passed = false;
-
-  try {
-    client = openBunSqliteClient(fixture.root, fixture.relative, fixture.workspaceId);
-    currentIdentity = largeFileIdentityB;
+  await withSyntheticInode('pre', async (client, identities) => {
+    await client.execute('CREATE TABLE pre_guard (id INTEGER PRIMARY KEY)');
+    identities.push(largeFileIdentityB);
     await expectRejection(client.execute('SELECT 1 AS value'), /database was replaced/u);
-    passed = true;
-  } finally {
-    stats.mockRestore();
-    await client?.close();
-
-    if (passed) fs.rmSync(fixture.root, { recursive: true, force: true });
-    else console.error(`Retained failed SQLite client large-inode fixture: ${fixture.root}`);
-  }
+    identities.push(largeFileIdentityB);
+    await expectRejection(client.execute('INSERT INTO pre_guard VALUES (1)'), /database was replaced/u);
+    expect((await client.execute('SELECT id FROM pre_guard')).rows).toEqual([]);
+  });
 });
 
 test('client identity rechecks an adjacent synthetic large inode after an operation', async () => {
-  const fixture = openCustodyFixture('bun-sqlite-client-large-inode-post-');
-  closeWorkspaceDatabaseWithAdmission(fixture.database);
-  const databasePath = path.join(fixture.root, fixture.relative);
-  let currentIdentity = largeFileIdentityA;
-  let operationIdentities: SyntheticFileIdentity[] = [];
-  const stats = syntheticFileStats(databasePath, () => operationIdentities.shift() ?? currentIdentity);
-  let client: SqliteClient | undefined;
-  let passed = false;
-
-  try {
-    client = openBunSqliteClient(fixture.root, fixture.relative, fixture.workspaceId);
+  await withSyntheticInode('post', async (client, identities) => {
     await client.execute('CREATE TABLE large_inode_post_guard (id INTEGER PRIMARY KEY)');
-    operationIdentities = [largeFileIdentityA, largeFileIdentityB];
+    identities.push(largeFileIdentityA, largeFileIdentityB);
     await expectRejection(
       client.execute('INSERT INTO large_inode_post_guard (id) VALUES (1)'),
       /database was replaced/u,
     );
-    currentIdentity = largeFileIdentityA;
     expect((await client.execute('SELECT COUNT(*) AS count FROM large_inode_post_guard')).rows[0]?.count).toBe(1);
-    passed = true;
-  } finally {
-    stats.mockRestore();
-    await client?.close();
-
-    if (passed) fs.rmSync(fixture.root, { recursive: true, force: true });
-    else console.error(`Retained failed SQLite client post-operation identity fixture: ${fixture.root}`);
-  }
+  });
 });
 
 test('transaction identity guards detect adjacent synthetic large inodes before and after execution', async () => {
-  const fixture = openCustodyFixture('bun-sqlite-client-large-inode-transaction-');
-  closeWorkspaceDatabaseWithAdmission(fixture.database);
-  const databasePath = path.join(fixture.root, fixture.relative);
-  let currentIdentity = largeFileIdentityA;
-  let operationIdentities: SyntheticFileIdentity[] = [];
-  const stats = syntheticFileStats(databasePath, () => operationIdentities.shift() ?? currentIdentity);
-  let client: SqliteClient | undefined;
-  let passed = false;
-
-  try {
-    client = openBunSqliteClient(fixture.root, fixture.relative, fixture.workspaceId);
+  await withSyntheticInode('transaction', async (client, identities) => {
     await client.execute('CREATE TABLE large_inode_transaction_guard (id INTEGER PRIMARY KEY)');
     const transaction = await client.transaction('write');
-    currentIdentity = largeFileIdentityB;
+    identities.push(largeFileIdentityB);
     await expectRejection(transaction.execute('SELECT 1 AS value'), /database was replaced/u);
+    identities.push(largeFileIdentityB);
+    await expectRejection(
+      transaction.execute('INSERT INTO large_inode_transaction_guard VALUES (2)'),
+      /database was replaced/u,
+    );
 
-    currentIdentity = largeFileIdentityA;
-    operationIdentities = [largeFileIdentityA, largeFileIdentityB];
+    identities.push(largeFileIdentityA, largeFileIdentityB);
     await expectRejection(
       transaction.execute('INSERT INTO large_inode_transaction_guard (id) VALUES (1)'),
       /database was replaced/u,
     );
-    currentIdentity = largeFileIdentityA;
+    expect(
+      (await transaction.execute('SELECT id FROM large_inode_transaction_guard')).rows.map((row) => row.id),
+    ).toEqual([1]);
     await transaction.rollback();
-    passed = true;
-  } finally {
-    stats.mockRestore();
-    await client?.close();
-
-    if (passed) fs.rmSync(fixture.root, { recursive: true, force: true });
-    else console.error(`Retained failed SQLite transaction identity fixture: ${fixture.root}`);
-  }
+    expect((await client.execute('SELECT id FROM large_inode_transaction_guard')).rows).toEqual([]);
+  });
 });
 
 test('SQLite batch rolls back all earlier statements when a later statement fails', async () => {
   await withMemoryClient(async (_database, client) => {
-    let failure: unknown;
-
-    try {
-      await client.batch(
+    const failure = await rejectionReason(
+      client.batch(
         [
           'CREATE TABLE batch_atomic (id INTEGER PRIMARY KEY, value TEXT NOT NULL)',
           "INSERT INTO batch_atomic (id, value) VALUES (1, 'first')",
           "INSERT INTO batch_atomic (id, value) VALUES (1, 'duplicate')",
         ],
         'write',
-      );
-    } catch (error) {
-      failure = error;
-    }
+      ),
+    );
 
     expect(failure).toBeInstanceOf(Error);
 
@@ -369,9 +352,10 @@ test('DML RETURNING preserves rows and metadata from one execution', async () =>
     expect(updated.lastInsertRowid).toBeUndefined();
 
     const deleted = await client.execute('DELETE FROM returning_metadata WHERE id=1 RETURNING id');
-    expect(deleted.rows).toHaveLength(1);
+    expect(deleted.rows.map((row) => row.id)).toEqual([1]);
     expect(deleted.rowsAffected).toBe(1);
     expect(deleted.lastInsertRowid).toBeUndefined();
+    expect((await client.execute('SELECT id FROM returning_metadata')).rows).toEqual([]);
   });
 });
 

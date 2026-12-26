@@ -1,3 +1,4 @@
+import { expectRejection } from './helpers/expect-rejection.ts';
 import { expect, test } from 'bun:test';
 import { mkdtemp, realpath, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -153,34 +154,26 @@ test('relocation plan has a closed bounded projection and adapts moves', () => {
   };
 
   expect(requestFromPlan(moving, '/root').request.projectMoves).toEqual(['app=old/app:new/app']);
-  expect(
-    configureArguments([
-      'plan',
-      '--project-root',
-      path.resolve('.'),
-      '--repository',
-      'repo',
-      '--project',
-      'app=new/app',
-      '--move-project',
-      'app=old/app:new/app',
-    ]),
-  ).toMatchObject({ projectMoves: ['app=old/app:new/app'] });
-  expect(
-    configureArguments([
-      'resume',
-      '--project-root',
-      path.resolve('.'),
-      '--repository',
-      'repo',
-      '--project',
-      'app=new/app',
-      '--move-project',
-      'app=old/app:new/app',
-      '--operation',
-      `config-${binding}`,
-    ]),
-  ).toMatchObject({ projectMoves: ['app=old/app:new/app'] });
+
+  const moveArgs = [
+    '--project-root',
+    path.resolve('.'),
+    '--repository',
+    'repo',
+    '--project',
+    'app=new/app',
+    '--move-project',
+    'app=old/app:new/app',
+  ];
+
+  for (const mode of ['plan', 'resume'] as const) {
+    const operation = mode === 'resume' ? ['--operation', plan.operation_id] : [];
+    expect(configureArguments([mode, ...moveArgs, ...operation])).toMatchObject({
+      mode,
+      projectMoves: ['app=old/app:new/app'],
+    });
+  }
+
   const relocation = moving.changes.relocation;
 
   for (const bad of [
@@ -222,15 +215,17 @@ test('parse errors have no effects and inspect is read-only', async () => {
   let completed = false;
 
   try {
-    await Promise.resolve(
-      expect(configure(['apply', '--project-root', root, '--plan', 'ignored', '--bundle', 'x'])).rejects.toThrow(),
-    );
-    await Promise.resolve(
-      expect(
-        configure(['apply', '--project-root', root, '--plan', 'ignored', '--move-project', 'a=old:new']),
-      ).rejects.toThrow(),
-    );
-    expect(await readdir(root)).toEqual([]);
+    for (const [flag, value] of [
+      ['--bundle', 'x'],
+      ['--move-project', 'a=old:new'],
+    ] as const) {
+      await expectRejection(
+        configure(['apply', '--project-root', root, '--plan', 'ignored', flag, value]),
+        'Invalid configure option',
+      );
+      expect(await readdir(root)).toEqual([]);
+    }
+
     expect(await configure(['inspect', '--project-root', root])).toEqual({ status: 'no_pending' });
     expect(await readdir(root)).toEqual([]);
     completed = true;
@@ -240,43 +235,33 @@ test('parse errors have no effects and inspect is read-only', async () => {
 });
 
 test('CLI awaits asynchronous operation before writing output', async () => {
-  let resolve!: (value: {
-    status: string;
-    operation_id: string;
-    maintenance_held: boolean;
-    writes_yaml: boolean;
-    writes_receipt: boolean;
-  }) => void;
-
-  const pending = new Promise<{
-    status: string;
-    operation_id: string;
-    maintenance_held: boolean;
-    writes_yaml: boolean;
-    writes_receipt: boolean;
-  }>((done) => {
-    resolve = done;
-  });
-
-  const output: string[] = [];
-
-  const completion = main(
-    ['inspect'],
-    { log: (value: unknown) => output.push(String(value)), error: (value: unknown) => output.push(String(value)) },
-    { exitCode: undefined },
-    true,
-    () => pending,
-  );
-
-  expect(output).toEqual([]);
-  resolve({
+  const result = {
     status: 'completed',
     operation_id: 'fixture-operation',
     maintenance_held: false,
     writes_yaml: false,
     writes_receipt: false,
-  });
+  };
+
+  const pending = Promise.withResolvers<typeof result>();
+  const errors: string[] = [];
+  const exit = { exitCode: undefined };
+  const output: string[] = [];
+
+  const completion = main(
+    ['inspect'],
+    { log: (value: string) => output.push(value), error: (value: string) => errors.push(value) },
+    exit,
+    true,
+    () => pending.promise,
+  );
+
+  expect(output).toEqual([]);
+  expect(errors).toEqual([]);
+  pending.resolve(result);
   await completion;
+  expect(errors).toEqual([]);
+  expect(exit.exitCode).toBeUndefined();
   expect(output).toEqual([
     '{"status":"completed","operation_id":"fixture-operation","maintenance_held":false,"writes_yaml":false,"writes_receipt":false}',
   ]);

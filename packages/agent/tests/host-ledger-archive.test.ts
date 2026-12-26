@@ -240,18 +240,27 @@ test('capture retry inspects released claims even when a later archive reuses ID
       })),
     };
 
-    const live = rolloverSuccessor(later);
-    const head = { revision: later.revision, digest: digest(coordinationLedgerJson(later)) };
+    const append = (ledger: CoordinationLedger, operation_id: string, maintenance_generation: number) => {
+      const successor = rolloverSuccessor(ledger);
+      const bytes = coordinationLedgerJson(ledger);
+      const archivedHead = { revision: ledger.revision, digest: digest(bytes) };
 
-    insertWorkspaceLedgerArchive(database, Buffer.from(coordinationLedgerJson(later)), {
-      ...receipt,
-      schema: 'LedgerRolloverReceipt/v2',
-      operation_id: 'later-rollover',
-      maintenance_generation: 2,
-      start_head: head,
-      archived_head: head,
-      new_head: { revision: live.revision, digest: digest(coordinationLedgerJson(live)) },
-    });
+      insertWorkspaceLedgerArchive(database, Buffer.from(bytes), {
+        ...receipt,
+        schema: 'LedgerRolloverReceipt/v2',
+        operation_id,
+        maintenance_generation,
+        start_head: archivedHead,
+        archived_head: archivedHead,
+        new_head: { revision: successor.revision, digest: digest(coordinationLedgerJson(successor)) },
+      });
+
+      return { successor, archivedHead };
+    };
+
+    const { successor: live, archivedHead: head } = append(later, 'later-rollover', 2);
+    const firstSnapshot = database.serialize();
+
     expect(() =>
       assertStoppedReleaseContinuity(database, workspace_id, historical, live, ['file:disjoint']),
     ).not.toThrow();
@@ -265,18 +274,9 @@ test('capture retry inspects released claims even when a later archive reuses ID
       assertStoppedReleaseContinuity(database, workspace_id, historical, { ...live, next_sequence: 4 }),
     ).toThrow(/continuity/u);
 
-    const closing = { revision: live.revision, digest: digest(coordinationLedgerJson(live)) };
-    const next = rolloverSuccessor(live);
-
-    insertWorkspaceLedgerArchive(database, Buffer.from(coordinationLedgerJson(live)), {
-      ...receipt,
-      schema: 'LedgerRolloverReceipt/v2',
-      operation_id: 'closing-rollover',
-      maintenance_generation: 3,
-      start_head: closing,
-      archived_head: closing,
-      new_head: { revision: next.revision, digest: digest(coordinationLedgerJson(next)) },
-    });
+    expect(database.serialize()).toEqual(firstSnapshot);
+    const { successor: next, archivedHead: closing } = append(live, 'closing-rollover', 3);
+    const beforeRead = database.serialize();
     const seen: number[] = [];
     const query = spyOn(database, 'query');
 
@@ -297,9 +297,13 @@ test('capture retry inspects released claims even when a later archive reuses ID
       }),
     ).toThrow(/continuity/u);
     assertStoppedReleaseContinuity(database, workspace_id, historical, live, undefined, undefined, closing);
-    database
+    expect(database.serialize()).toEqual(beforeRead);
+
+    const tamper = database
       .query('UPDATE agent_host_ledger_archive SET ledger_bytes=? WHERE archived_revision=?')
       .run(Buffer.from('invalid'), later.revision);
+
+    expect(tamper.changes).toBe(1);
     expect(() => assertStoppedReleaseContinuity(database, workspace_id, historical, next)).toThrow(/byte digest/u);
   }));
 
@@ -313,30 +317,16 @@ test('archive release provenance validates independently from active contender e
 
     expect(release.to_ledger_revision).toBeLessThan(archived.revision);
 
-    const provenance = validatePausedLocalReleaseProvenance(
-      [resource],
-      archived,
-      identity,
-      owner.thread_id,
-      'source-1',
-      owner.ticket_id,
-    );
+    const validate = (ledger: CoordinationLedger, ticket = owner.ticket_id) =>
+      validatePausedLocalReleaseProvenance([resource], ledger, identity, owner.thread_id, 'source-1', ticket);
 
+    const provenance = validate(archived);
     expect(provenance).toEqual({ prior, oldClaim });
     const stopped = { ...archived, operations: [{ ...release, operation_id: 'stopped-source-release-failed' }] };
-    expect(() =>
-      validatePausedLocalReleaseProvenance([resource], stopped, identity, owner.thread_id, 'source-1', owner.ticket_id),
-    ).toThrow(/requires writer correction/u);
-    expect(() =>
-      validatePausedLocalReleaseProvenance(
-        [resource],
-        archived,
-        identity,
-        owner.thread_id,
-        'source-1',
-        'foreign-ticket',
-      ),
-    ).toThrow(/no exact owner-attributed released ticket is available/);
+    expect(() => validate(stopped)).toThrow(/requires writer correction/u);
+    expect(() => validate(archived, 'foreign-ticket')).toThrow(
+      /no exact owner-attributed released ticket is available/,
+    );
     expect(() => assertNoPausedLocalContenders(emptyLedger, provenance.prior)).not.toThrow();
 
     const contender = {
