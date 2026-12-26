@@ -111,7 +111,7 @@ const packageAccess = (options: PackageAccessOptions = {}) => {
 type CoverageReviewScopeInput = Parameters<typeof buildCoverageReviewScope>[0];
 
 const scopeInputs = (overrides: Partial<CoverageReviewScopeInput> = {}) => ({
-  packageAccess: packageAccess().access,
+  packageAccess: overrides.packageAccess ?? packageAccess().access,
   inputs: {
     source_fingerprint: 'a'.repeat(64),
     test_fingerprint: 'b'.repeat(64),
@@ -439,7 +439,7 @@ describe('buildCoverageReviewScope', () => {
 
   test('binds captured input digests, actual runtime metadata, environment and package identity', () => {
     const { access, identityCalls } = packageAccess();
-    const built = buildCoverageReviewScope({ ...scopeInputs(), packageAccess: access });
+    const built = buildCoverageReviewScope(scopeInputs({ packageAccess: access }));
 
     expect(built.configuration_fingerprint).toMatch(/^[a-f0-9]{64}$/u);
     expect(built).toMatchObject({
@@ -493,7 +493,7 @@ describe('buildCoverageReviewScope', () => {
 
     const changedConsumer = build(scopeInputs({ consumerConfiguration }));
     const changedProviderAccess = packageAccess({ provider: 'fs-safe-windows' }).access;
-    const changedProvider = build({ ...scopeInputs(), packageAccess: changedProviderAccess });
+    const changedProvider = build(scopeInputs({ packageAccess: changedProviderAccess }));
     const changedEnvironment = build(scopeInputs({ environment: { PATH: '/qualified/bun', TEST_SETTING: 'two' } }));
 
     expect(changedConfig.configuration_fingerprint).not.toBe(original.configuration_fingerprint);
@@ -519,7 +519,7 @@ describe('buildCoverageReviewScope', () => {
 
   test('rejects package identity drift and returns no fabricated review resources or eligibility', () => {
     const unstable = packageAccess({ identities: ['before', 'after'] });
-    expect(() => buildCoverageReviewScope({ ...scopeInputs(), packageAccess: unstable.access })).toThrow(/changed/i);
+    expect(() => buildCoverageReviewScope(scopeInputs({ packageAccess: unstable.access }))).toThrow(/changed/i);
 
     const built = buildCoverageReviewScope(scopeInputs());
     expect(built).not.toHaveProperty('reviews');
@@ -548,16 +548,28 @@ const envelope = (rows: readonly InputDigest[], options: { scope?: unknown; revi
   };
 };
 
+function currentEligibility(
+  selectedTests: readonly InputDigest[],
+  reviewed: ReturnType<typeof envelope>,
+  currentScope: typeof scope = scope,
+) {
+  return resolveCoverageShardEligibility({ mode: 'current', envelope: reviewed, selectedTests, scope: currentScope });
+}
+
+function expectSerialFallback(
+  result: ReturnType<typeof resolveCoverageShardEligibility>,
+  reason: 'historical-mode' | 'plan-requires-serial-wave',
+) {
+  expect(result.reason).toBe(reason);
+  expect(result.status).toBe('serial-fallback');
+  expect('plan' in result).toBe(false);
+}
+
 describe('resolveCoverageShardEligibility', () => {
   test('accepts a complete current review and allows files sharing one resource in one serial assignment', () => {
     const selected = [input('a'), input('b', '8')];
 
-    const result = resolveCoverageShardEligibility({
-      mode: 'current',
-      envelope: envelope(selected),
-      selectedTests: selected,
-      scope,
-    });
+    const result = currentEligibility(selected, envelope(selected));
 
     expect(result.status).toBe('eligible');
     expect(result.reviewScopeSha256).toBe(canonicalCoverageReviewScope(scope));
@@ -571,12 +583,7 @@ describe('resolveCoverageShardEligibility', () => {
     const selected = ['a', 'b', 'c', 'd'].map((name) => input(name));
     const reviewed = selected.map((row) => ({ ...review(row), shared_resources: [] }));
 
-    const result = resolveCoverageShardEligibility({
-      mode: 'current',
-      envelope: envelope(selected, { reviews: reviewed }),
-      selectedTests: selected,
-      scope,
-    });
+    const result = currentEligibility(selected, envelope(selected, { reviews: reviewed }));
 
     const assignments = result.status === 'eligible' ? result.plan.waves[0]?.assignments : undefined;
 
@@ -597,8 +604,7 @@ describe('resolveCoverageShardEligibility', () => {
       scope,
     });
 
-    expect(result.status).toBe('serial-fallback');
-    expect('plan' in result).toBe(false);
+    expectSerialFallback(result, 'historical-mode');
   });
 
   test.each([
@@ -613,16 +619,9 @@ describe('resolveCoverageShardEligibility', () => {
     ['different platform', { ...scope, platform: 'darwin' }],
     ['different architecture', { ...scope, architecture: 'arm64' }],
     ['different package owner', { ...scope, package_root_identity_sha256: '0'.repeat(64) }],
-  ])('falls back for %s', (_label, changedScope) => {
+  ] as const)('falls back for %s', (_label, changedScope) => {
     const selected = [input('a')];
-    expect(
-      resolveCoverageShardEligibility({
-        mode: 'current',
-        envelope: envelope(selected),
-        selectedTests: selected,
-        scope: changedScope,
-      }).status,
-    ).toBe('serial-fallback');
+    expect(currentEligibility(selected, envelope(selected), changedScope).status).toBe('serial-fallback');
   });
 
   test.each(['duplicate', 'foreign', 'malformed', 'missing'])('falls back for %s review rows', (kind) => {
@@ -637,29 +636,16 @@ describe('resolveCoverageShardEligibility', () => {
     if (kind === 'malformed') rows[0] = { ...review(firstSelected), shared_resources: ['../not-an-owner'] };
 
     if (kind === 'missing') rows.pop();
-    expect(
-      resolveCoverageShardEligibility({
-        mode: 'current',
-        envelope: envelope(selected, { reviews: rows }),
-        selectedTests: selected,
-        scope,
-      }).status,
-    ).toBe('serial-fallback');
+    expect(currentEligibility(selected, envelope(selected, { reviews: rows })).status).toBe('serial-fallback');
   });
 
   test('falls back when planner output requires an exclusive or later wave', () => {
     const selected = [input('a'), input('b', '8')];
     const rows = selected.map((row) => ({ ...review(row), exclusive_run: row.path.endsWith('/b.test.ts') }));
 
-    const result = resolveCoverageShardEligibility({
-      mode: 'current',
-      envelope: envelope(selected, { reviews: rows }),
-      selectedTests: selected,
-      scope,
-    });
+    const result = currentEligibility(selected, envelope(selected, { reviews: rows }));
 
-    expect(result.status).toBe('serial-fallback');
-    expect('plan' in result).toBe(false);
+    expectSerialFallback(result, 'plan-requires-serial-wave');
   });
 
   test('falls back when resource bridging requires a later wave', () => {
@@ -673,15 +659,9 @@ describe('resolveCoverageShardEligibility', () => {
       { ...review(selected[2]!), shared_resources: [firstResource, secondResource] },
     ];
 
-    const result = resolveCoverageShardEligibility({
-      mode: 'current',
-      envelope: envelope(selected, { reviews: rows }),
-      selectedTests: selected,
-      scope,
-    });
+    const result = currentEligibility(selected, envelope(selected, { reviews: rows }));
 
-    expect(result.status).toBe('serial-fallback');
-    expect('plan' in result).toBe(false);
+    expectSerialFallback(result, 'plan-requires-serial-wave');
   });
 
   test('falls back for unknown envelope keys and invalid full-selection bindings', () => {
@@ -689,24 +669,56 @@ describe('resolveCoverageShardEligibility', () => {
     const unknown = { ...envelope(selected), extra: true };
     const changedTests = [input('a', '0')];
 
-    const unknownResult = resolveCoverageShardEligibility({
-      mode: 'current',
-      envelope: unknown,
-      selectedTests: selected,
-      scope,
-    });
+    const unknownResult = currentEligibility(selected, unknown);
 
-    const changedResult = resolveCoverageShardEligibility({
-      mode: 'current',
-      envelope: envelope(selected),
-      selectedTests: changedTests,
-      scope,
-    });
+    const changedResult = currentEligibility(changedTests, envelope(selected));
 
     expect(unknownResult.status).toBe('serial-fallback');
     expect(changedResult.status).toBe('serial-fallback');
   });
 });
+
+type PolicyFixture = ReturnType<typeof currentShardPolicyFixture>;
+
+function withPolicyFixture(label: string, check: (fixture: PolicyFixture) => void) {
+  const fixture = currentShardPolicyFixture();
+
+  try {
+    check(fixture);
+  } catch (error) {
+    console.error('Preserved ' + label + ' fixture at ' + fixture.root);
+    throw error;
+  }
+
+  rmSync(fixture.root, { recursive: true, force: true });
+}
+
+function expectNoRunDirectory(fixture: PolicyFixture) {
+  expect(existsSync(path.join(fixture.root, 'coverage', 'bun-unified', 'runs', fixture.runId))).toBe(false);
+}
+
+function expectedCallbackScope(fixture: PolicyFixture) {
+  return buildCoverageReviewScope({
+    packageAccess: requireSafeRepositoryAccess(fixture.root),
+    inputs: fixture.inputs,
+    runtimeExecutableSha256: fixture.runtimeExecutableSha256,
+    bunVersion: fixture.bunVersion,
+    environment: {
+      ...fixture.environment,
+      TMPDIR: fixture.temporaryRoot,
+      AGENT_RUNTIME_TEST_REPOSITORY_ROOT: fixture.consumerConfiguration.repository_root,
+    },
+    wrappedInvocation: true,
+    consumerConfiguration: fixture.consumerConfiguration,
+  });
+}
+
+function staleReviewMetadata(metadata: FocusedCoverageReviewMetadata) {
+  return {
+    ...metadata,
+    test_inputs: metadata.test_inputs.map((row, index) => (index === 0 ? { ...row, sha256: 'f'.repeat(64) } : row)),
+  };
+}
 
 describe('prepareCurrentCoverageShardLaunches', () => {
   test('binds reviewed host-state inputs to distinct caller and package scratch namespaces', () => {
@@ -744,7 +756,8 @@ describe('prepareCurrentCoverageShardLaunches', () => {
       source_digest: 'agent-runtime.config.v1.yaml:' + '5'.repeat(64),
     };
 
-    const envelope = callback({ metadata, scope: hostScope, consumer_configuration: consumer });
+    const reviewInput = { metadata, scope: hostScope, consumer_configuration: consumer };
+    const envelope = callback(reviewInput);
 
     const eligibility = resolveCoverageShardEligibility({
       mode: 'current',
@@ -761,31 +774,19 @@ describe('prepareCurrentCoverageShardLaunches', () => {
     const host = assignments?.find(({ tests }) => tests.includes('tests/bun/host-state.test.ts'));
     const stopped = assignments?.find(({ tests }) => tests.includes('tests/stopped-source-capture.test.ts'));
 
-    const extracted = assignments?.find(({ tests }) =>
-      tests.includes('tests/bun/host-state-completed-source-report-recovery.test.ts'),
-    );
-
-    const frontier = assignments?.find(({ tests }) =>
-      tests.includes('tests/bun/host-state-completed-source-report-recovery-frontier.test.ts'),
-    );
-
-    const expiredIssued = assignments?.find(({ tests }) =>
-      tests.includes('tests/bun/host-state-expired-issued-source-report-recovery.test.ts'),
-    );
-
-    const sessionProducer = assignments?.find(({ tests }) =>
-      tests.includes('tests/bun/host-state-session-producer.test.ts'),
-    );
-
-    const currentV1 = assignments?.find(({ tests }) => tests.includes('tests/bun/host-state-current-v1.test.ts'));
-
     expect(host?.shard_id).toBeDefined();
     expect(stopped?.shard_id).toBeDefined();
-    expect(extracted?.shard_id).toBe(host?.shard_id);
-    expect(frontier?.shard_id).toBe(host?.shard_id);
-    expect(expiredIssued?.shard_id).toBe(host?.shard_id);
-    expect(sessionProducer?.shard_id).toBe(host?.shard_id);
-    expect(currentV1?.shard_id).toBe(host?.shard_id);
+
+    for (const file of [
+      'tests/bun/host-state-completed-source-report-recovery.test.ts',
+      'tests/bun/host-state-completed-source-report-recovery-frontier.test.ts',
+      'tests/bun/host-state-expired-issued-source-report-recovery.test.ts',
+      'tests/bun/host-state-session-producer.test.ts',
+      'tests/bun/host-state-current-v1.test.ts',
+    ]) {
+      expect(assignments?.find(({ tests }) => tests.includes(file))?.shard_id).toBe(host?.shard_id);
+    }
+
     expect(stopped?.shard_id).not.toBe(host?.shard_id);
 
     const callerNamespace = 'namespace:' + consumer.root_identity_sha256;
@@ -794,37 +795,13 @@ describe('prepareCurrentCoverageShardLaunches', () => {
     expect(host?.shared_resources).toEqual([callerNamespace]);
     expect(stopped?.shared_resources).toEqual([packageTmpNamespace]);
     expect(callback({ metadata, scope: hostScope })).toBeNull();
+    expect(callback({ ...reviewInput, scope: { ...hostScope, platform: 'win32' } })).toBeNull();
+    expect(callback({ ...reviewInput, scope: { ...hostScope, provider: 'cooperative-fallback' } })).toBeNull();
     expect(
-      callback({ metadata, scope: { ...hostScope, platform: 'win32' }, consumer_configuration: consumer }),
+      callback({ ...reviewInput, consumer_configuration: { ...consumer, root_identity_sha256: 'invalid' } }),
     ).toBeNull();
-    expect(
-      callback({
-        metadata,
-        scope: { ...hostScope, provider: 'cooperative-fallback' },
-        consumer_configuration: consumer,
-      }),
-    ).toBeNull();
-    expect(
-      callback({
-        metadata,
-        scope: hostScope,
-        consumer_configuration: { ...consumer, root_identity_sha256: 'invalid' },
-      }),
-    ).toBeNull();
-
-    const staleMetadata = {
-      ...metadata,
-      test_inputs: testInputs.map((row, index) => (index === 0 ? { ...row, sha256: 'f'.repeat(64) } : row)),
-    };
-
-    expect(callback({ metadata: staleMetadata, scope: hostScope, consumer_configuration: consumer })).toBeNull();
-    expect(
-      callback({
-        metadata: { ...metadata, sources: metadata.sources.slice(1) },
-        scope: hostScope,
-        consumer_configuration: consumer,
-      }),
-    ).toBeNull();
+    expect(callback({ ...reviewInput, metadata: staleReviewMetadata(metadata) })).toBeNull();
+    expect(callback({ ...reviewInput, metadata: { ...metadata, sources: metadata.sources.slice(1) } })).toBeNull();
     expect(focusedCoverageShardReview({ ...selection, sources: selection.sources.slice(1) })).toBeUndefined();
     expect(focusedCoverageShardReview({ ...selection, tests: selection.tests.slice(1) })).toBeUndefined();
   });
@@ -894,20 +871,14 @@ describe('prepareCurrentCoverageShardLaunches', () => {
       ['tests/interrupted-source-retirement.test.ts', 'tests/runtime-kernel-composition.test.ts'],
     ]);
 
-    const staleMetadata = {
-      ...metadata,
-      test_inputs: testInputs.map((entry, index) => (index === 0 ? { ...entry, sha256: 'f'.repeat(64) } : entry)),
-    };
+    const staleMetadata = staleReviewMetadata(metadata);
 
     expect(callback({ metadata: staleMetadata, scope: reviewedScope })).toBeNull();
     expect(focusedCoverageShardReview({ ...selection, contour: 'another-contour' })).toBeUndefined();
   });
 
   test('reads the fixed review artifact and prepares two fixture assignments without creating outputs', () => {
-    const fixture = currentShardPolicyFixture();
-    let passed = false;
-
-    try {
+    withPolicyFixture('failed current shard policy', (fixture) => {
       writeCurrentShardReview(fixture);
       const prepared = callCurrentShardBuilder(fixture);
 
@@ -923,7 +894,7 @@ describe('prepareCurrentCoverageShardLaunches', () => {
           .flatMap(({ output_paths }) => Object.values(output_paths))
           .every((file) => !existsSync(file)),
       ).toBe(true);
-      expect(existsSync(path.join(fixture.root, 'coverage', 'bun-unified', 'runs', fixture.runId))).toBe(false);
+      expectNoRunDirectory(fixture);
       expect(
         prepared.launches.flatMap((launch) => launch.args.filter((arg) => arg.startsWith('./tests/'))).sort(),
       ).toEqual(fixture.tests.map((file) => './' + file).sort());
@@ -938,31 +909,23 @@ describe('prepareCurrentCoverageShardLaunches', () => {
         expect(externalTempPath.length).toBeGreaterThan(0);
         expect(externalTempPath.startsWith('..')).toBe(false);
       }
-
-      passed = true;
-    } finally {
-      if (passed) rmSync(fixture.root, { recursive: true, force: true });
-      else console.error('Preserved failed current shard policy fixture at ' + fixture.root);
-    }
+    });
   });
 
   test('binds focused shard config, preload and manifest to the diagnostic snapshot root', () => {
-    const fixture = currentShardPolicyFixture();
-    const runOutputRoot = path.join(fixture.root, 'coverage', 'bun-unified', 'diagnostics');
+    withPolicyFixture('failed focused shard path', (fixture) => {
+      const runOutputRoot = path.join(fixture.root, 'coverage', 'bun-unified', 'diagnostics');
 
-    const inputs: CoverageInputs = {
-      ...fixture.inputs,
-      test_selection: {
-        mode: 'focused-diagnostic',
-        contour: 'focused-fixture',
-        sources: fixture.inputs.sources.map(({ path: file }) => file),
-        tests: [...fixture.inputs.tests],
-      },
-    };
+      const inputs: CoverageInputs = {
+        ...fixture.inputs,
+        test_selection: {
+          mode: 'focused-diagnostic',
+          contour: 'focused-fixture',
+          sources: fixture.inputs.sources.map(({ path: file }) => file),
+          tests: [...fixture.inputs.tests],
+        },
+      };
 
-    let passed = false;
-
-    try {
       writeCurrentShardReview(fixture, { inputs });
       const prepared = callCurrentShardBuilder(fixture, { inputs });
 
@@ -994,34 +957,14 @@ describe('prepareCurrentCoverageShardLaunches', () => {
         expect(launch.env.VIDA_BUN_COVERAGE_MANIFEST).toBe(path.join(runDirectory, 'manifest.json'));
         expect(launch.env.VIDA_BUN_COVERAGE_SNAPSHOT_DIRECTORY).toBe(snapshotDirectory);
       }
-
-      passed = true;
-    } finally {
-      if (passed) rmSync(fixture.root, { recursive: true, force: true });
-      else console.error('Preserved failed focused shard path fixture at ' + fixture.root);
-    }
+    });
   });
 
   test('offers copied captured metadata and the current owner scope to an optional review callback', () => {
-    const fixture = currentShardPolicyFixture();
-    const extraMetadata = { nested: { value: 'preserved' } };
-    Object.assign(fixture.inputs, { extraMetadata });
-    let passed = false;
-
-    try {
-      const expectedScope = buildCoverageReviewScope({
-        packageAccess: requireSafeRepositoryAccess(fixture.root),
-        inputs: fixture.inputs,
-        runtimeExecutableSha256: fixture.runtimeExecutableSha256,
-        bunVersion: fixture.bunVersion,
-        environment: {
-          ...fixture.environment,
-          TMPDIR: fixture.temporaryRoot,
-          AGENT_RUNTIME_TEST_REPOSITORY_ROOT: fixture.consumerConfiguration.repository_root,
-        },
-        wrappedInvocation: true,
-        consumerConfiguration: fixture.consumerConfiguration,
-      });
+    withPolicyFixture('review callback', (fixture) => {
+      const extraMetadata = { nested: { value: 'preserved' } };
+      Object.assign(fixture.inputs, { extraMetadata });
+      const expectedScope = expectedCallbackScope(fixture);
 
       const expectedScopeHash = canonicalCoverageReviewScope(expectedScope);
 
@@ -1039,16 +982,20 @@ describe('prepareCurrentCoverageShardLaunches', () => {
         reviewCurrentInputs: (review) => {
           callbackCount++;
           const { metadata, scope: actualScope } = review;
-          expect(Object.isFrozen(metadata)).toBe(true);
-          expect(Object.isFrozen(metadata.sources)).toBe(true);
-          expect(Object.isFrozen(metadata.sources[0])).toBe(true);
-          expect(Object.isFrozen(metadata.tests)).toBe(true);
-          expect(Object.isFrozen(metadata.test_selection)).toBe(true);
-          expect(Object.isFrozen(metadata.test_selection.tests)).toBe(true);
-          expect(Object.isFrozen(metadata.test_inputs)).toBe(true);
-          expect(Object.isFrozen(metadata.test_inputs[0])).toBe(true);
-          expect(Object.isFrozen(metadata.tool_inputs)).toBe(true);
-          expect(Object.isFrozen(metadata.tool_inputs[0])).toBe(true);
+
+          for (const value of [
+            metadata,
+            metadata.sources,
+            metadata.sources[0],
+            metadata.tests,
+            metadata.test_selection,
+            metadata.test_selection.tests,
+            metadata.test_inputs,
+            metadata.test_inputs[0],
+            metadata.tool_inputs,
+            metadata.tool_inputs[0],
+          ])
+            expect(Object.isFrozen(value)).toBe(true);
           expect(Object.hasOwn(metadata, 'input_bytes')).toBe(false);
           expect(metadata).not.toBe(fixture.inputs);
           expect(metadata.sources).not.toBe(fixture.inputs.sources);
@@ -1079,12 +1026,8 @@ describe('prepareCurrentCoverageShardLaunches', () => {
 
       expect(callbackCount).toBe(1);
       expect(prepared.status).toBe('prepared');
-      expect(existsSync(path.join(fixture.root, 'coverage', 'bun-unified', 'runs', fixture.runId))).toBe(false);
-      passed = true;
-    } finally {
-      if (passed) rmSync(fixture.root, { recursive: true, force: true });
-      else console.error('Preserved review callback fixture at ' + fixture.root);
-    }
+      expectNoRunDirectory(fixture);
+    });
   });
 
   test.each([
@@ -1102,10 +1045,7 @@ describe('prepareCurrentCoverageShardLaunches', () => {
   ] as const)(
     'keeps serial fallback when the optional review callback returns %s eligibility',
     (_label, eligibility, reason) => {
-      const fixture = currentShardPolicyFixture();
-      let passed = false;
-
-      try {
+      withPolicyFixture('invalid review callback', (fixture) => {
         let callbackCount = 0;
 
         const result = callCurrentShardBuilder(fixture, {
@@ -1122,33 +1062,14 @@ describe('prepareCurrentCoverageShardLaunches', () => {
 
         if (result.status !== 'serial-fallback') throw new Error('Invalid callback eligibility did not fall back.');
         expect(result.reason).toBe(reason);
-        expect(existsSync(path.join(fixture.root, 'coverage', 'bun-unified', 'runs', fixture.runId))).toBe(false);
-        passed = true;
-      } finally {
-        if (passed) rmSync(fixture.root, { recursive: true, force: true });
-        else console.error('Preserved invalid review callback fixture at ' + fixture.root);
-      }
+        expectNoRunDirectory(fixture);
+      });
     },
   );
 
   test('does not infer resource approval when the callback returns an incomplete current review', () => {
-    const fixture = currentShardPolicyFixture();
-    let passed = false;
-
-    try {
-      const currentScope = buildCoverageReviewScope({
-        packageAccess: requireSafeRepositoryAccess(fixture.root),
-        inputs: fixture.inputs,
-        runtimeExecutableSha256: fixture.runtimeExecutableSha256,
-        bunVersion: fixture.bunVersion,
-        environment: {
-          ...fixture.environment,
-          TMPDIR: fixture.temporaryRoot,
-          AGENT_RUNTIME_TEST_REPOSITORY_ROOT: fixture.consumerConfiguration.repository_root,
-        },
-        wrappedInvocation: true,
-        consumerConfiguration: fixture.consumerConfiguration,
-      });
+    withPolicyFixture('incomplete review callback', (fixture) => {
+      const currentScope = expectedCallbackScope(fixture);
 
       let callbackCount = 0;
 
@@ -1165,19 +1086,12 @@ describe('prepareCurrentCoverageShardLaunches', () => {
 
       if (result.status !== 'serial-fallback') throw new Error('Incomplete review did not fall back.');
       expect(result.reason).toBe('review-selection-incomplete');
-      expect(existsSync(path.join(fixture.root, 'coverage', 'bun-unified', 'runs', fixture.runId))).toBe(false);
-      passed = true;
-    } finally {
-      if (passed) rmSync(fixture.root, { recursive: true, force: true });
-      else console.error('Preserved incomplete review callback fixture at ' + fixture.root);
-    }
+      expectNoRunDirectory(fixture);
+    });
   });
 
   test('omits consumer configuration when the owner did not capture a binding', () => {
-    const fixture = currentShardPolicyFixture();
-    let passed = false;
-
-    try {
+    withPolicyFixture('missing consumer binding review', (fixture) => {
       let callbackCount = 0;
 
       const result = callCurrentShardBuilder(fixture, {
@@ -1195,18 +1109,11 @@ describe('prepareCurrentCoverageShardLaunches', () => {
 
       if (result.status !== 'serial-fallback') throw new Error('Malformed callback result did not fall back.');
       expect(result.reason).toBe('eligibility-envelope-malformed');
-      passed = true;
-    } finally {
-      if (passed) rmSync(fixture.root, { recursive: true, force: true });
-      else console.error('Preserved missing consumer binding review fixture at ' + fixture.root);
-    }
+    });
   });
 
   test('treats an asynchronous callback result as a malformed eligibility envelope', () => {
-    const fixture = currentShardPolicyFixture();
-    let passed = false;
-
-    try {
+    withPolicyFixture('asynchronous review callback', (fixture) => {
       let callbackCount = 0;
 
       const result = callCurrentShardBuilder(fixture, {
@@ -1222,21 +1129,14 @@ describe('prepareCurrentCoverageShardLaunches', () => {
 
       if (result.status !== 'serial-fallback') throw new Error('Asynchronous callback result did not fall back.');
       expect(result.reason).toBe('eligibility-envelope-malformed');
-      expect(existsSync(path.join(fixture.root, 'coverage', 'bun-unified', 'runs', fixture.runId))).toBe(false);
-      passed = true;
-    } finally {
-      if (passed) rmSync(fixture.root, { recursive: true, force: true });
-      else console.error('Preserved asynchronous review callback fixture at ' + fixture.root);
-    }
+      expectNoRunDirectory(fixture);
+    });
   });
 
   test.each(['missing', 'unreadable', 'malformed'] as const)(
     'keeps serial fallback before output allocation for a %s review artifact',
     (artifactState) => {
-      const fixture = currentShardPolicyFixture();
-      let passed = false;
-
-      try {
+      withPolicyFixture(`${artifactState} current shard policy`, (fixture) => {
         if (artifactState === 'unreadable') mkdirSync(fixture.artifactPath, { recursive: true });
 
         if (artifactState === 'malformed') {
@@ -1247,12 +1147,8 @@ describe('prepareCurrentCoverageShardLaunches', () => {
         const result = callCurrentShardBuilder(fixture);
         expect(result.status).toBe('serial-fallback');
         expect('launches' in result).toBe(false);
-        expect(existsSync(path.join(fixture.root, 'coverage', 'bun-unified', 'runs', fixture.runId))).toBe(false);
-        passed = true;
-      } finally {
-        if (passed) rmSync(fixture.root, { recursive: true, force: true });
-        else console.error(`Preserved ${artifactState} current shard policy fixture at ${fixture.root}`);
-      }
+        expectNoRunDirectory(fixture);
+      });
     },
   );
 
@@ -1284,7 +1180,7 @@ describe('prepareCurrentCoverageShardLaunches', () => {
       ).toBe('serial-fallback');
       writeCurrentShardReview(fixture, { packageRoot: foreignPackageRoot });
       expect(callCurrentShardBuilder(fixture).status).toBe('serial-fallback');
-      expect(existsSync(path.join(fixture.root, 'coverage', 'bun-unified', 'runs', fixture.runId))).toBe(false);
+      expectNoRunDirectory(fixture);
       passed = true;
     } finally {
       if (passed) {
@@ -1296,22 +1192,15 @@ describe('prepareCurrentCoverageShardLaunches', () => {
   });
 
   test('rejects ambient BUN_OPTIONS before allocating outputs', () => {
-    const fixture = currentShardPolicyFixture();
-    let passed = false;
-
-    try {
+    withPolicyFixture('ambient BUN_OPTIONS current shard policy', (fixture) => {
       writeCurrentShardReview(fixture);
       expect(() =>
         callCurrentShardBuilder(fixture, {
           environment: { ...fixture.environment, BUN_OPTIONS: '--bail=1' },
         }),
       ).toThrow('Ambient BUN_OPTIONS');
-      expect(existsSync(path.join(fixture.root, 'coverage', 'bun-unified', 'runs', fixture.runId))).toBe(false);
-      passed = true;
-    } finally {
-      if (passed) rmSync(fixture.root, { recursive: true, force: true });
-      else console.error('Preserved ambient BUN_OPTIONS current shard policy fixture at ' + fixture.root);
-    }
+      expectNoRunDirectory(fixture);
+    });
   });
 });
 
