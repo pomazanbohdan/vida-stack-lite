@@ -1014,11 +1014,6 @@
       "count": 4
     }
   },
-  "tests/bun/host-state-current-v1.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
   "tests/bun/host-state-database-inode-projection.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 4
