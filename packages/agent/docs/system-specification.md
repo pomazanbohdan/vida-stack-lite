@@ -3549,9 +3549,16 @@ current Work and Journal, CAS and an execution-only lease.
 
 A read-only replacement activation or report on the paused Work moves the
 locator's `journal_version` in the same transaction as the Journal write. Any
-other version change between pause and resume refuses. Draining active work,
-automatic triggering, the config-rebind archive reader, schema installation on
-a working store and activation remain open.
+other version change between pause and resume refuses.
+
+Profile rebind reads the original `readonly_bookkeeping` archive across later
+rollovers. A conflicting ticket in the active Ledger still blocks rebind even
+when its ID matches the archived ticket. Profile apply and replay preserve
+the original locator and archives. The released profile fence cannot authorize
+another rollover, including one preflighted before the profile change.
+
+Draining active work, automatic triggering, schema installation on a working
+store and activation remain open.
 
 Risk filtering preserves each action's original configured assignment index.
 The configured DAG's declared terminal stages identify terminal synthesis

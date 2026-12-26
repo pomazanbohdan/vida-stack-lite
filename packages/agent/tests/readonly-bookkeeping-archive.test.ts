@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
+import type { CoordinationLedger } from '../src/contracts/envelopes.ts';
 import { canonicalJson } from '../src/contracts/public-ingress.ts';
 import { selectLinkedPausedLocalOwner } from '../src/orchestration/resume-paused-local-work.ts';
 import { expectRejection } from './helpers/expect-rejection.ts';
@@ -7,12 +8,14 @@ import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { installLedgerRolloverSchemaOnCopy } from '../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../src/contracts/check-primitives.ts';
-import { acquireRolloverFence, rolloverStore } from './helpers/ledger-rollover-fixture.ts';
+import { acquireRolloverFence, rolloverStore, writeFixtureLedger } from './helpers/ledger-rollover-fixture.ts';
 import {
   approveProfilePlan,
   checkedCliObject,
   configureProfile,
   databaseState,
+  fence,
+  profileOperation,
   historicalFixture,
   json,
   profileEffectArgs,
@@ -20,11 +23,74 @@ import {
   registerRuntimeConfigFixtureCleanup,
   run,
   seedHistoricalResearchLineage,
+  withDatabase,
 } from './helpers/runtime-config-rebind-fixture.ts';
 
 registerRuntimeConfigFixtureCleanup();
 
-test('archived readonly bookkeeping keeps the pending issue UNKNOWN through profile rebind and replay', async () => {
+async function rejectReusedTicket(
+  db: Database,
+  f: Parameters<typeof databaseState>[0],
+  ledger: CoordinationLedger,
+  ticket: CoordinationLedger['tickets'][number],
+) {
+  writeFixtureLedger(db, {
+    ...ledger,
+    next_sequence: ledger.next_sequence + 1,
+    tickets: [
+      {
+        ...ticket,
+        work_id: 'competing-work',
+        thread_id: 'competing-thread',
+        sequence: ledger.next_sequence,
+        status: 'blocked',
+        claim_ids: [],
+        active_resources: [],
+        blocked_resources: [...ticket.exclusive_resources],
+        expires_at: null,
+      },
+    ],
+  });
+  const frozen = databaseState(f);
+  await expectRejection(
+    configureProfile(profilePlanArgs(f.root, 'proposed.yaml')),
+    /scope has a current overlapping owner/,
+  );
+  expect(databaseState(f)).toEqual(frozen);
+  writeFixtureLedger(db, ledger);
+}
+
+async function verifyProfileReplay(
+  f: Parameters<typeof databaseState>[0],
+  verifyStaleAcquisition: (connection: Database) => void,
+) {
+  const before = databaseState(f);
+  const engine = path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite');
+  const engineBefore = readFileSync(engine);
+  const approval = await approveProfilePlan(f.root);
+  expect(databaseState(f)).toEqual(before);
+
+  const applied = checkedCliObject(
+    await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
+    'archived rebind',
+  );
+
+  expect(applied.status).toBe('applied');
+  expect(await configureProfile(profileEffectArgs(f.root, 'resume', approval))).toEqual(applied);
+  expect(fence(f)).toMatchObject({ status: 'released', binding: { operation_id: profileOperation } });
+  const after = databaseState(f);
+  expect(after.agent_host_state).toEqual(before.agent_host_state);
+  expect(after.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
+  expect(after.agent_host_ledger_archive).toHaveLength(2);
+  expect(after.agent_host_ledger_archive).toEqual(before.agent_host_ledger_archive);
+  expect(after.agent_host_ledger_archive_locator).toEqual(before.agent_host_ledger_archive_locator);
+  withDatabase(f, verifyStaleAcquisition);
+
+  expect(databaseState(f)).toEqual(after);
+  expect(readFileSync(engine)).toEqual(engineBefore);
+}
+
+async function prepareBookkeeping() {
   const { f, request, args, state } = historicalFixture('readonly_bookkeeping');
   seedHistoricalResearchLineage(f, request, state, { pendingIndex: 1 });
   const inspected = await run(args('inspect'));
@@ -32,7 +98,14 @@ test('archived readonly bookkeeping keeps the pending issue UNKNOWN through prof
   await run(args('apply'));
   f.put('agent-runtime.config.v1.yaml', f.oldYaml);
   f.put('proposed.yaml', f.target);
+
+  return { f, request };
+}
+
+test('archived readonly bookkeeping keeps the pending issue UNKNOWN through profile rebind and replay', async () => {
+  const { f, request } = await prepareBookkeeping();
   const db = new Database(path.join(f.root, '.agent/work/session-handoff.v1.sqlite'), { strict: true });
+  let verifyStaleAcquisition: (connection: Database) => void;
 
   try {
     installLedgerRolloverSchemaOnCopy(db, sha256Hex(db.serialize()));
@@ -59,6 +132,29 @@ test('archived readonly bookkeeping keeps the pending issue UNKNOWN through prof
 
     if (!archive) throw Error('missing bookkeeping archive');
     const { locator } = archive;
+    const next = { ...receipt.fence.binding, operation_id: 'bookkeeping-second' };
+    const observed = store.preflightLedgerRolloverFence(next, receipt);
+    const second = store.acquireLedgerRolloverFence(next, crypto.randomUUID(), observed, receipt);
+    store.commitLedgerRollover(second, current.ledgerVersion!);
+    await store.releaseMaintenanceFence(second);
+    expect(store.readReadonlyBookkeepingArchive(point)).toEqual(archive);
+
+    const active = store.readHostStateSnapshot(request.identity).ledger!;
+    const originalTicket = archive.ledger.tickets.find((ticket) => ticket.ticket_id === locator.ticket_id)!;
+    await rejectReusedTicket(db, f, active, originalTicket);
+
+    const third = { ...next, operation_id: 'bookkeeping-third' };
+    const prior = store.preflightLedgerRolloverFence(third, second);
+
+    verifyStaleAcquisition = (connection) => {
+      const reopened = rolloverStore(connection, request.identity.project_ids);
+      expect(() => reopened.preflightLedgerRolloverFence(third, second)).toThrow(
+        /prior operation has no committed rollover/,
+      );
+      expect(() => reopened.acquireLedgerRolloverFence(third, crypto.randomUUID(), prior, second)).toThrow(
+        /prior operation has no committed rollover/,
+      );
+    };
 
     const relabelled = canonicalJson({
       ...point,
@@ -98,21 +194,5 @@ test('archived readonly bookkeeping keeps the pending issue UNKNOWN through prof
     db.close();
   }
 
-  const before = databaseState(f);
-  const engine = path.join(f.root, '.agent/work/mastra-workflows.v1.sqlite');
-  const engineBefore = readFileSync(engine);
-  const approval = await approveProfilePlan(f.root);
-  expect(databaseState(f)).toEqual(before);
-
-  const applied = checkedCliObject(
-    await configureProfile(profileEffectArgs(f.root, 'apply', approval)),
-    'archived rebind',
-  );
-
-  expect(applied.status).toBe('applied');
-  expect(await configureProfile(profileEffectArgs(f.root, 'resume', approval))).toEqual(applied);
-  const after = databaseState(f);
-  expect(after.agent_host_state).toEqual(before.agent_host_state);
-  expect(after.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
-  expect(readFileSync(engine)).toEqual(engineBefore);
+  await verifyProfileReplay(f, verifyStaleAcquisition);
 }, 60000);
