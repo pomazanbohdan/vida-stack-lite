@@ -10,34 +10,12 @@ import * as safeAccess from '../src/config/safe-repository-access.ts';
 import { withExclusiveInitConfigAdmission } from '../src/config/storage-read-admission.ts';
 import { CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH } from '../src/config/project-paths.ts';
 import { deriveWorkspaceId } from '../src/workspace-identity.ts';
-import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { readTargetProperty } from './helpers/linux-simulation-observation.ts';
+import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 import { cleanWitness } from './helpers/clean-witness.ts';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-
-function readTargetProperty(target: unknown, property: string | symbol, receiver: unknown): unknown {
-  if (target === null || (!isObjectValue(target) && typeof target !== 'function')) return undefined;
-
-  let current: object | null = target;
-
-  while (current !== null) {
-    const descriptor = Object.getOwnPropertyDescriptor(current, property);
-
-    if (descriptor !== undefined) {
-      if ('value' in descriptor) return descriptor.value;
-
-      return descriptor.get?.call(receiver);
-    }
-
-    const prototype: unknown = Object.getPrototypeOf(current);
-
-    if (prototype === null || (!isObjectValue(prototype) && typeof prototype !== 'function')) return undefined;
-    current = prototype;
-  }
-
-  return undefined;
-}
 
 function fixture() {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'vida-init-binding-')));
@@ -49,6 +27,15 @@ function fixture() {
   };
 
   return { root, request };
+}
+
+function preparedFixture() {
+  const { root, request } = fixture();
+
+  for (const directory of ['.agent', 'agent', 'codex', 'powers']) mkdirSync(path.join(root, directory));
+  const workspace = deriveWorkspaceId(request.repository, root);
+
+  return { root, request, workspace };
 }
 
 test('captures only package facts before consumer targets exist', () => {
@@ -64,12 +51,8 @@ test('captures only package facts before consumer targets exist', () => {
 });
 
 test('fresh gate preparation binds the same executing package facts', async () => {
-  const { root, request } = fixture();
   const binding = captureInitializationRuntimeBinding();
-
-  for (const directory of ['.agent', 'agent', 'codex', 'powers']) mkdirSync(path.join(root, directory));
-  const workspace = deriveWorkspaceId(request.repository, root);
-
+  const { root, request, workspace } = preparedFixture();
   const clean = cleanWitness(request, workspace);
 
   writeFileSync(path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH), clean);
@@ -83,10 +66,7 @@ test('fresh gate preparation binds the same executing package facts', async () =
 });
 
 test('refuses a retired v1 journal as a preparation witness and keeps its bytes', async () => {
-  const { root, request } = fixture();
-
-  for (const directory of ['.agent', 'agent', 'codex', 'powers']) mkdirSync(path.join(root, directory));
-  const workspace = deriveWorkspaceId(request.repository, root);
+  const { root, request, workspace } = preparedFixture();
   const stored = JSON.stringify({ schema: 'ConsumerCleanInitializationOperation/v1', version: 1 });
   const pending = path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH);
 
@@ -167,10 +147,7 @@ test.each(['templates/AGENTS.template.md', 'package.json'])(
 );
 
 test('prepared route rejects a package directory identity drift before publishing', async () => {
-  const { root, request } = fixture();
-
-  for (const directory of ['.agent', 'agent', 'codex', 'powers']) mkdirSync(path.join(root, directory));
-  const workspace = deriveWorkspaceId(request.repository, root);
+  const { root, request, workspace } = preparedFixture();
 
   const clean = cleanWitness(request, workspace);
 

@@ -36,11 +36,8 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/git-precommit-entrypoint.test.ts`
 - [ ] `tests/consumer-relocation-effects.test.ts`
 - [ ] `tests/consumer-clean-initialization-reacquisition.test.ts`
-- [ ] `tests/initialization.test.ts`
-- [ ] `tests/initialization-projects.test.ts`
 - [ ] `tests/consumer-clean-initialization-apply.test.ts`
 - [ ] `tests/consumer-configuration-archive-recovery.test.ts`
-- [ ] `tests/initialization-reconciliation.test.ts`
 - [ ] `tests/audit-partial-init.test.ts`
 - [ ] `tests/consumer-clean-initialization-publication.test.ts`
 - [ ] `../../tests/agent/git-quality-hooks.test.ts`
@@ -52,7 +49,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/readonly-bookkeeping-archive.test.ts`
 - [ ] `tests/automatic-work-admission-context.test.ts`
 - [ ] `tests/runtime-config-rebind-limits.test.ts`
-- [ ] `tests/initialization-refusals.test.ts`
 - [ ] `tests/bun/host-state-source-host-continuation.test.ts`
 - [ ] `tests/bun/host-state-correction-repair-normalize.test.ts`
 - [ ] `tests/consumer-clean-initialization-drift.test.ts`
@@ -165,7 +161,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/host-ledger-archive.test.ts`
 - [ ] `tests/host-ledger-rollover-rehearsal.test.ts`
 - [ ] `tests/host-unprepared-journal.test.ts`
-- [ ] `tests/initialization-runtime-binding.test.ts`
 - [ ] `tests/maintained-source-inventory.test.ts`
 - [ ] `tests/mutation-command-contract.test.ts`
 - [ ] `tests/no-comments-plugin.test.ts`

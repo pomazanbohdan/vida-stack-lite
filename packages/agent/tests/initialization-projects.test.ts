@@ -139,59 +139,28 @@ v8CoverageTest('maximum-length repository and project identities remain valid', 
 });
 
 v8CoverageTest(
-  'explicit multi-project initialization uses unique non-overlapping roots and records the selected set',
-  async (budget) => {
-    await mkdir(path.join(fixture.root, 'packages', 'alpha'), { recursive: true });
-    await mkdir(path.join(fixture.root, 'packages', 'beta'), { recursive: true });
-
-    const result = await run(budget, [
-      path.join(fixture.bundle, 'bin/init.ts'),
-      '--project-root',
-      fixture.root,
-      '--repository',
-      'multi-repository',
-      '--project',
-      'alpha=packages/alpha',
-      '--project',
-      'beta=packages/beta',
-    ]);
-
-    expect(result.exitCode, result.stderr).toBe(0);
-
-    const config = parseRuntimeConfigYaml(
-      await readFile(path.join(fixture.root, 'agent-runtime.config.v1.yaml'), 'utf8'),
-    );
-
-    expect(config.repository.repository_id).toBe('multi-repository');
-    expect(config.projects.map((project) => project.project_id)).toEqual(['alpha', 'beta']);
-    expect(config.projects.map((project) => project.project_root)).toEqual(['packages/alpha', 'packages/beta']);
-    expect(config.integrations.providers.map((provider) => provider.project_id)).toEqual(['alpha', 'beta']);
-    const sidecar = await readFile(path.join(fixture.root, 'AGENT.sidecar.md'), 'utf8');
-    expect(sidecar).toContain('Repository: multi-repository');
-    expect(sidecar).toContain('Selected projects: alpha, beta');
-  },
-  30_000,
-);
-
-v8CoverageTest(
   'multi-project initialization still requires explicit roots and unique project ids',
   async (budget) => {
     const cases = [
-      ['--project', 'alpha', '--project', 'beta=packages/beta'],
-      ['--project', 'alpha=packages/alpha', '--project', 'alpha=packages/beta'],
+      { alpha: 'alpha', beta: 'beta=packages/beta', reason: 'Multi-project initialization requires' },
+      { alpha: 'alpha=packages/alpha', beta: 'alpha=packages/beta', reason: 'Project ids must be unique' },
     ];
 
-    for (const args of cases) {
+    for (const { alpha, beta, reason } of cases) {
       const result = await run(budget, [
         path.join(fixture.bundle, 'bin/init.ts'),
         '--project-root',
         fixture.root,
         '--repository',
         'multi-repository',
-        ...args,
+        '--project',
+        alpha,
+        '--project',
+        beta,
       ]);
 
       expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain(reason);
       expect(await readdir(fixture.root)).toEqual(['tools']);
     }
   },
@@ -272,7 +241,7 @@ v8CoverageTest(
       '--project-root',
       fixture.root,
       '--repository',
-      'independent-repository',
+      'multi-repository',
       '--project',
       'alpha=packages/alpha',
       '--project',
@@ -282,7 +251,15 @@ v8CoverageTest(
     expect(result.exitCode, result.stderr).toBe(0);
     const bytes = await readFile(path.join(fixture.root, 'agent-runtime.config.v1.yaml'), 'utf8');
     expect(bytes).not.toMatch(/(^|\n)\s*(?:[^#\n]*:\s*)?[&*][A-Za-z0-9_-]+(?:\s|$)/m);
-    expect(() => parseRuntimeConfigYaml(bytes)).not.toThrow();
+    const parsed = parseRuntimeConfigYaml(bytes);
+    expect(parsed.repository.repository_id).toBe('multi-repository');
+    expect(parsed.projects.map((project) => project.project_id)).toEqual(['alpha', 'beta']);
+    expect(parsed.projects.map((project) => project.project_root)).toEqual(['packages/alpha', 'packages/beta']);
+    expect(parsed.integrations.providers.map((provider) => provider.project_id)).toEqual(['alpha', 'beta']);
+    const sidecar = await readFile(path.join(fixture.root, 'AGENT.sidecar.md'), 'utf8');
+    expect(sidecar).toContain('Repository: multi-repository');
+    expect(sidecar).toContain('Selected projects: alpha, beta');
+
     const rawConfig: unknown = parseYaml(bytes);
     const config = jsonRecord(rawConfig, 'generated configuration');
     const projects = arrayField(config, 'projects', 'generated configuration');
@@ -318,13 +295,7 @@ v8CoverageTest(
     const allowedProjects = firstTeam.allowed_projects;
     assertStringArray(allowedProjects, 'generated configuration.teams entry.allowed_projects');
     allowedProjects.push('team-only');
-    const firstProject = projects[0];
-
-    if (firstProject === undefined) throw new Error('Expected the first generated project.');
-    const firstProjectRecord = jsonRecord(firstProject, 'generated configuration.projects[0]');
-    const firstProjectSelectors = firstProjectRecord.code_selectors;
-    assertStringArray(firstProjectSelectors, 'generated configuration.projects[0].code_selectors');
-    expect(firstProjectSelectors).not.toContain('team-only');
+    expect(alphaCodeSelectors).not.toContain('team-only');
     const repeated = await init(budget);
     expect(outputStatus(repeated.stdout, 'repeat initialization output')).toBe('existing');
     expect(await readFile(path.join(fixture.root, 'agent-runtime.config.v1.yaml'), 'utf8')).toBe(bytes);

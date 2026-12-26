@@ -1,3 +1,4 @@
+import { initUsage } from '../bin/cli-command-contracts.ts';
 import { expect, spyOn, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -26,13 +27,7 @@ useInitializationBundle();
 v8CoverageTest(
   'each pre-existing integration file or receipt makes the entire invocation read-only',
   async (budget) => {
-    for (const existing of [
-      'AGENTS.md',
-      'AGENT.sidecar.md',
-      'agent-runtime.config.v1.yaml',
-      'docs/agent-instructions/documentation-policy.v1.json',
-      '.agent/runtime-initialization.v1.json',
-    ]) {
+    for (const existing of [...integrationOutputs, '.agent/runtime-initialization.v1.json']) {
       await mkdir(path.dirname(path.join(fixture.root, existing)), { recursive: true });
       await writeFile(path.join(fixture.root, existing), 'owner bytes');
       const result = await init(budget);
@@ -178,18 +173,29 @@ v8CoverageTest(
     const disabled = await init(budget, [], { FS_SAFE_NATIVE_MODE: 'off' });
     expect(disabled.exitCode).toBe(1);
 
-    const invalid = await run(budget, [
-      path.join(fixture.bundle, 'bin/init.ts'),
-      '--project-root',
-      fixture.root,
-      '--tenant',
-      'forbidden',
-      '--project',
-      'valid-project',
-    ]);
-
-    expect(invalid.exitCode).toBe(1);
     expect(await readdir(fixture.root)).toEqual(['tools']);
+
+    const cases = [
+      { project: 'valid-project', extra: ['--tenant', 'forbidden'], reason: initUsage },
+      { project: 'Uppercase', extra: [], reason: 'Project id must be a lowercase slug' },
+    ];
+
+    for (const { project, extra, reason } of cases) {
+      const result = await run(budget, [
+        path.join(fixture.bundle, 'bin/init.ts'),
+        '--project-root',
+        fixture.root,
+        '--repository',
+        'valid-repository',
+        '--project',
+        project,
+        ...extra,
+      ]);
+
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain(reason);
+      expect(await readdir(fixture.root)).toEqual(['tools']);
+    }
   },
   30_000,
 );

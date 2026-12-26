@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { rename, mkdir, mkdtemp, readFile, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseRuntimeConfigYaml } from '../src/config/runtime-config.ts';
@@ -254,31 +254,24 @@ v8CoverageTest(
       resume_status: 'ready',
       state_version: { revision: 1 },
     });
-    const nextActions = arrayField(prepared, 'next_actions', 'prepared run output');
-    expect(nextActions.length).toBeGreaterThan(0);
 
-    const actionIds = nextActions.map((item, index) => {
-      const action = jsonRecord(item, `prepared run output.next_actions[${index}]`);
-      const request = jsonRecord(action.request, `prepared run output.next_actions[${index}].request`);
+    const actionIds = (packet: ReturnType<typeof parseJsonRecord>, label: string) =>
+      arrayField(packet, 'next_actions', label).map((item, index) => {
+        const location = `${label}.next_actions[${index}]`;
+        const action = jsonRecord(item, location);
+        const request = jsonRecord(action.request, `${location}.request`);
 
-      return stringField(request, 'action_id', `prepared run output.next_actions[${index}].request`);
-    });
+        return stringField(request, 'action_id', `${location}.request`);
+      });
 
+    const preparedIds = actionIds(prepared, 'prepared run output');
+    expect(preparedIds.length).toBeGreaterThan(0);
     const resumed = await run(budget, runArgs);
     expect(resumed.exitCode, resumed.stderr).toBe(0);
     const resumedPacket = parseJsonRecord(resumed.stdout, 'resumed run output');
     expect(stringField(resumedPacket, 'resume_status', 'resumed run output')).toBe('ready');
     expect(resumedPacket.state_version).toEqual(prepared.state_version);
-    const resumedActions = arrayField(resumedPacket, 'next_actions', 'resumed run output');
-
-    const resumedActionIds = resumedActions.map((item, index) => {
-      const action = jsonRecord(item, `resumed run output.next_actions[${index}]`);
-      const request = jsonRecord(action.request, `resumed run output.next_actions[${index}].request`);
-
-      return stringField(request, 'action_id', `resumed run output.next_actions[${index}].request`);
-    });
-
-    expect(resumedActionIds).toEqual(actionIds);
+    expect(actionIds(resumedPacket, 'resumed run output')).toEqual(preparedIds);
   },
   60_000,
 );
@@ -339,28 +332,15 @@ v8CoverageTest(
     const installedBundle = path.join(fixture.root, 'vida-agent');
     const ordinaryConfig = await readFile(fixture.externalConfig, 'utf8');
 
-    try {
-      await mkdir(installedBundle);
+    await rename(ordinaryBundle, installedBundle);
 
-      for (const entry of [
-        'src',
-        'dist',
-        'bin',
-        'schemas',
-        'instructions',
-        'templates',
-        'tooling',
-        'package.json',
-        'TESTING.md',
-        'bun.lock',
-        '.bun-version',
-      ])
-        await cp(path.join(source, entry), path.join(installedBundle, entry), { recursive: true });
-      await symlink(path.join(ordinaryBundle, 'node_modules'), path.join(installedBundle, 'node_modules'), 'junction');
-      expect(await realpath(path.join(installedBundle, 'node_modules'))).toBe(
-        await realpath(path.join(ordinaryBundle, 'node_modules')),
-      );
+    try {
       fixture.bundle = installedBundle;
+      await mkdir(ordinaryBundle);
+      await rename(path.join(installedBundle, path.basename(fixture.externalConfig)), fixture.externalConfig);
+      expect(await realpath(path.join(installedBundle, 'node_modules'))).toBe(
+        await realpath(path.join(source, 'node_modules')),
+      );
       await writeFile(fixture.externalConfig, ordinaryConfig.replaceAll('tools/agents', 'vida-agent'));
       const initialized = await init(budget, [], { AGENT_RUNTIME_CONFIG: fixture.externalConfig });
       expect(initialized.exitCode, initialized.stderr).toBe(0);
@@ -447,7 +427,9 @@ v8CoverageTest(
 
       if (!initializationOutcomeUnknown()) {
         await writeFile(fixture.externalConfig, ordinaryConfig);
-        await rm(installedBundle, { recursive: true, force: true });
+        await rename(fixture.externalConfig, path.join(installedBundle, path.basename(fixture.externalConfig)));
+        await rmdir(ordinaryBundle);
+        await rename(installedBundle, ordinaryBundle);
       }
     }
   },

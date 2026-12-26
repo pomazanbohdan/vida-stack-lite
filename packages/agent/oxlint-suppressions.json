@@ -1677,17 +1677,6 @@
       "count": 1
     }
   },
-  "tests/initialization-runtime-binding.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 2
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 1
-    }
-  },
   "tests/helpers/initialization-fixture.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1

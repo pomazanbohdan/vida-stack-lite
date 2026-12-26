@@ -98,6 +98,7 @@ test('direct initialization validates existing bindings and resumes the same pen
     );
 
     expect(withReceipt.status).toBe('resumed_initialization');
+    expect(await rejectionReason(readFile(pendingPath))).toMatchObject({ code: 'ENOENT' });
     expect(await readFile(receiptPath)).toEqual(canonicalReceipt);
 
     await writeFile(pendingPath, archivedIntent);
