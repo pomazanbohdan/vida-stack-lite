@@ -28,6 +28,7 @@ import {
   workspace,
 } from '../helpers/host-state-test-shared.ts';
 import { governanceCount } from '../helpers/session-ledger-readers.ts';
+import { expectRejection } from '../helpers/expect-rejection.ts';
 
 let database!: Database;
 let store!: HostStateStore;
@@ -282,6 +283,53 @@ describe('host-owned durable maintenance fence', () => {
       /maintenance repository and physical root differ from persisted workspace/,
     );
     expect(store.readMaintenanceFence()).toBeNull();
+  });
+
+  test('a copied database cannot transfer maintenance ownership or release proof to another root', async () => {
+    const repository = 'project-repository';
+    const original = deriveWorkspaceId(repository, root);
+    const mismatch = /maintenance repository and physical root differ from persisted workspace/;
+    const owner = new HostStateStore(database, original, undefined, undefined, undefined, maintenanceVerifier, root);
+    seedQuiescentWork('retained', ['project'], original, repository);
+    const receipt = owner.acquireMaintenanceFence(maintenanceBinding());
+
+    async function copyAt(name: string) {
+      const target = path.join(root, name);
+      await mkdir(target);
+      const relocated = deriveWorkspaceId(repository, target);
+      expect(relocated).not.toBe(original);
+      const file = path.join(target, 'authority.db');
+      await writeFile(file, database.serialize());
+      const copy = new Database(file, { strict: true });
+      handles.push(copy);
+      const host = new HostStateStore(copy, original, undefined, undefined, undefined, maintenanceVerifier, target);
+
+      const fresh = new HostStateStore(copy, relocated, undefined, undefined, undefined, maintenanceVerifier, target);
+
+      return { host, fresh, copy, before: copy.serialize() };
+    }
+
+    const held = await copyAt('held copy');
+    expect(() => held.host.assertMaintenanceFence(receipt)).toThrow(mismatch);
+    expect(() => held.fresh.assertMaintenanceFence(receipt)).toThrow(/receipt stale or forged/);
+    await expectRejection(held.host.releaseMaintenanceFence(receipt), mismatch);
+    expect(held.copy.serialize()).toEqual(held.before);
+    expect(owner.assertMaintenanceFence(receipt)).toEqual(receipt.fence);
+
+    const released = { fence: await owner.releaseMaintenanceFence(receipt), token: receipt.token };
+    expect(owner.assertReleasedMaintenanceFence(released)).toEqual(released.fence);
+    const archived = await copyAt('released copy');
+    expect(() => archived.host.assertReleasedMaintenanceFence(released)).toThrow(mismatch);
+    expect(() => archived.fresh.assertReleasedMaintenanceFence(released)).toThrow(/receipt stale or forged/);
+    expect(() => archived.host.acquireMaintenanceFence(maintenanceBinding())).toThrow(mismatch);
+    expect(archived.copy.serialize()).toEqual(archived.before);
+
+    const restoredFile = path.join(root, 'restored.db');
+    await writeFile(restoredFile, archived.before);
+    const restored = new Database(restoredFile, { strict: true });
+    handles.push(restored);
+    const reopened = new HostStateStore(restored, original, undefined, undefined, undefined, maintenanceVerifier, root);
+    expect(reopened.assertReleasedMaintenanceFence(released)).toEqual(released.fence);
   });
 
   test('working mutation excludes a competing maintenance acquisition', () => {
