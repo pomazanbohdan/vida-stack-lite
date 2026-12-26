@@ -14,6 +14,7 @@ import {
   isolationPlan,
   phaseTestFiles,
   rebindIsolationFamily,
+  targetedIsolationPlan,
   type IsolationGroup,
 } from '../tooling/gate-isolation.js';
 
@@ -80,6 +81,11 @@ test('the ordered interference canary pair is registered polluter-first for the 
   const pair = repairPairs[0];
 
   assert.ok(pair, 'the repair gate canary pair must exist');
+  const reverse = [...interferenceCanaryPair].reverse().map((file) => './' + file);
+  assert.deepEqual(targetedIsolationPlan(reverse), [pair]);
+  assert.equal(targetedIsolationPlan(reverse.slice(1)), undefined);
+  assert.equal(targetedIsolationPlan([...reverse, '-t', 'profile']), undefined);
+  assert.equal(targetedIsolationPlan([...reverse, '--randomize']), undefined);
   assert.deepEqual(
     [...pair.files],
     [...interferenceCanaryPair],

@@ -126,6 +126,14 @@ export function isolationPlan(files: readonly string[]): readonly IsolationGroup
   return groups;
 }
 
+// Only literal file lists can use the gate runner without losing Bun options.
+export function targetedIsolationPlan(args: readonly string[], files = selectedGateFiles(args)) {
+  if (!files || files.length !== args.length || !interferenceCanaryPair.every((file) => files.includes(file)))
+    return undefined;
+
+  return isolationPlan(files);
+}
+
 async function runGroup(gate: string, group: IsolationGroup, index: number, total: number): Promise<number> {
   // The canary pair needs argument order, so it runs where no bunfig.toml is
   // found (bun then keeps argument order instead of randomizing); the
@@ -164,8 +172,11 @@ async function runGroup(gate: string, group: IsolationGroup, index: number, tota
 async function main(): Promise<void> {
   const [gate, ...files] = process.argv.slice(2);
 
-  if (gate === 'targeted') {
-    if (files[0] !== '--help' && files[0] !== '-h') await prepareGateInputs(selectedGateFiles(files));
+  const selected = gate === 'targeted' ? selectedGateFiles(files) : files;
+  const plan = gate === 'targeted' ? targetedIsolationPlan(files, selected) : undefined;
+
+  if (gate === 'targeted' && !plan) {
+    if (files[0] !== '--help' && files[0] !== '-h') await prepareGateInputs(selected);
 
     const child = Bun.spawn([process.execPath, 'test', ...files], {
       cwd: packageRoot,
@@ -179,22 +190,24 @@ async function main(): Promise<void> {
     return;
   }
 
-  if ((gate !== 'repair' && gate !== 'pinned') || files.length === 0) {
+  if ((gate !== 'repair' && gate !== 'pinned' && gate !== 'targeted') || files.length === 0) {
     console.error('usage: gate-isolation.ts <repair|pinned|targeted> <test-files...>');
     process.exitCode = 2;
 
     return;
   }
 
-  const plan = isolationPlan(files);
-  await prepareGateInputs(files);
+  const groups = plan ?? isolationPlan(files);
+  await prepareGateInputs(selected);
   let failed = false;
 
-  for (const [index, group] of plan.entries()) {
-    if ((await runGroup(gate, group, index, plan.length)) !== 0) failed = true;
+  for (const [index, group] of groups.entries()) {
+    if ((await runGroup(gate, group, index, groups.length)) !== 0) failed = true;
   }
 
-  console.log(`gate-isolation: ${gate} ${failed ? 'FAILED' : 'passed'} (${plan.length} groups, ${files.length} files)`);
+  console.log(
+    `gate-isolation: ${gate} ${failed ? 'FAILED' : 'passed'} (${groups.length} groups, ${files.length} files)`,
+  );
 
   if (failed) process.exitCode = 1;
 }
