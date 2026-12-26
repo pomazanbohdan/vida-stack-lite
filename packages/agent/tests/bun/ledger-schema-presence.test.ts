@@ -38,21 +38,27 @@ function createHistoryTables(database: Database, omitted?: HistoryTable): void {
   }
 }
 
+function expectWorkspace(
+  fixture: Awaited<ReturnType<typeof continuationFixture>>,
+  connection: Database | null = fixture.db,
+) {
+  const observed = observeMetadataReads(connection, () => fixture.store.readWorkspaceSnapshot());
+  expect(observed.error).toBeUndefined();
+  expect(observed.result?.workspace_id).toBe(fixture.workspaceId);
+  expect(observed.result?.work).toHaveLength(1);
+  expect(observed.result?.work[0]?.work?.workspace_id).toBe(fixture.workspaceId);
+  expectSnapshotMetadata(observed.reads);
+}
+
 test('one batched presence read accepts all absent optional history tables', async () => {
   const fixture = await continuationFixture();
-  const observed = observeMetadataReads(fixture.db, () => fixture.store.readWorkspaceSnapshot());
-  expect(observed.error).toBeUndefined();
-  expect(observed.result?.work).toHaveLength(1);
-  expectSnapshotMetadata(observed.reads);
+  expectWorkspace(fixture);
 });
 
 test('opaque Host owner metadata is observed on its actual database without a fixture handle', async () => {
   const fixture = await continuationFixture();
   const originalQuery = Object.getOwnPropertyDescriptor(Database.prototype, 'query');
-  const observed = observeMetadataReads(null, () => fixture.store.readWorkspaceSnapshot());
-  expect(observed.error).toBeUndefined();
-  expect(observed.result?.work).toHaveLength(1);
-  expectSnapshotMetadata(observed.reads);
+  expectWorkspace(fixture, null);
   expect(Object.getOwnPropertyDescriptor(Database.prototype, 'query')).toEqual(originalQuery);
 });
 
@@ -80,10 +86,7 @@ test('opaque metadata observation rejects mixed database connections and restore
 test.each([...historyTables])('one batched presence read tolerates missing %s', async (omitted) => {
   const fixture = await continuationFixture();
   createHistoryTables(fixture.db, omitted);
-  const observed = observeMetadataReads(fixture.db, () => fixture.store.readWorkspaceSnapshot());
-  expect(observed.error).toBeUndefined();
-  expect(observed.result?.work).toHaveLength(1);
-  expectSnapshotMetadata(observed.reads);
+  expectWorkspace(fixture);
 });
 
 test('one batched presence read handles a mixed optional schema', async () => {
@@ -95,9 +98,8 @@ test('one batched presence read handles a mixed optional schema', async () => {
     'agent_host_failed_prewriter_recovery',
   ] as const)
     fixture.db.exec(`CREATE TABLE ${table} (${tableSchemas[table]})`);
-  const observed = observeMetadataReads(fixture.db, () => fixture.store.readWorkspaceSnapshot());
-  expect(observed.error).toBeUndefined();
-  expectSnapshotMetadata(observed.reads);
+
+  expectWorkspace(fixture);
 });
 
 test('all present tables load a genuine continuation receipt and reject a corrupt row', async () => {
@@ -105,17 +107,16 @@ test('all present tables load a genuine continuation receipt and reject a corrup
   createHistoryTables(fixture.db);
   const request = continuationRequestFor(fixture);
   await fixture.store.continueDeliveredWork(request);
-  const valid = observeMetadataReads(fixture.db, () => fixture.store.readWorkspaceSnapshot());
-  expect(valid.error).toBeUndefined();
-  expect(valid.result?.work).toHaveLength(1);
-  expectSnapshotMetadata(valid.reads);
+  expectWorkspace(fixture);
 
   fixture.db
     .query('INSERT INTO agent_host_runtime_code_rebind VALUES(?,?,?,?,?,?)')
     .run(fixture.workspaceId, fixture.identity.work_id, 1, 'action', '{', '0'.repeat(64));
+  const damaged = fixture.db.serialize();
   const corrupt = observeMetadataReads(fixture.db, () => fixture.store.readWorkspaceSnapshot());
   expect(corrupt.error).toBeInstanceOf(Error);
   expectSnapshotMetadata(corrupt.reads);
+  expect(fixture.db.serialize()).toEqual(damaged);
 });
 
 test('repair inspection validates an exact overlay from a real stored continuation', async () => {
@@ -133,18 +134,21 @@ test('repair inspection validates an exact overlay from a real stored continuati
   if (stored === null) throw new Error('Stored continuation row is missing');
 
   const expected = deliveredWorkContinuationRecord(result.receipt);
-  expect(stored.digest).toBe(expected.digest);
+  expect(stored).toEqual(expected);
   fixture.db
     .query(
       'UPDATE agent_host_delivered_work_continuation SET digest=? WHERE workspace_id=? AND work_id=? AND attempt=? AND action_id=?',
     )
     .run('0'.repeat(64), fixture.workspaceId, fixture.identity.work_id, 1, actionId);
 
+  const before = fixture.db.serialize();
+
   const observed = observeMetadataReads(fixture.db, () =>
     fixture.store.inspectDeliveredWorkContinuationRepair(fixture.identity, 1, actionId),
   );
 
   expect(observed.error).toBeUndefined();
+  expect(fixture.db.serialize()).toEqual(before);
   expect(observed.result).toMatchObject({
     schema: 'DeliveredWorkContinuationRepairInspection/v1',
     workspace_id: fixture.workspaceId,
@@ -164,16 +168,18 @@ test('repair inspection validates an exact overlay from a real stored continuati
 
   expect(historyReads).toHaveLength(3);
   expect(historyReads.filter((read) => read.sql.includes('name IN ('))).toHaveLength(1);
-  expect(historyReads.filter((read) => read.sql.includes("name='agent_host_delivered_work_continuation'")).length).toBe(
-    1,
-  );
   expect(
-    historyReads.filter((read) => read.bindings.includes('agent_host_qualified_runtime_code_continuation')).length,
-  ).toBe(1);
+    historyReads.filter((read) => read.sql.includes("name='agent_host_delivered_work_continuation'")),
+  ).toHaveLength(1);
+  expect(
+    historyReads.filter((read) => read.bindings.includes('agent_host_qualified_runtime_code_continuation')),
+  ).toHaveLength(1);
 });
 
 test('public repair inspection reports a missing stored row before creating any overlay', async () => {
   const fixture = await continuationFixture();
+
+  const before = fixture.db.serialize();
 
   const observed = observeMetadataReads(fixture.db, () =>
     fixture.store.inspectDeliveredWorkContinuationRepair(fixture.identity, 1, 'f'.repeat(64)),
@@ -181,6 +187,7 @@ test('public repair inspection reports a missing stored row before creating any 
 
   expect(observed.error).toBeInstanceOf(Error);
   expect(String(observed.error)).toContain('repair row is missing');
+  expect(fixture.db.serialize()).toEqual(before);
   // The public API requires a row before it can construct the private overlay.
   expect(observed.reads.some((read) => read.sql.includes("name='agent_host_delivered_work_continuation'"))).toBe(true);
 });

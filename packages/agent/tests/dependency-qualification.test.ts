@@ -1,11 +1,15 @@
 import { expect, test } from 'bun:test';
 import { rejects } from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { canonicalJson, canonicalJsonDigest } from '../src/contracts/canonical-json-core.js';
-import { detectSafeRepositoryAccess, safeRepositoryProviderAvailable } from '../src/config/safe-repository-access.js';
+import {
+  detectSafeRepositoryAccess,
+  SafeRepositoryLockContentionError,
+  safeRepositoryProviderAvailable,
+} from '../src/config/safe-repository-access.js';
 
 const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex');
 
@@ -16,8 +20,8 @@ test('canonical wire bytes preserve Unicode ordering, number boundaries, and rej
   expect(canonicalJsonDigest(value)).toBe(sha256(wire));
   const parsedWire: unknown = JSON.parse(wire);
   expect(canonicalJson(parsedWire)).toBe(wire);
-  expect(() => canonicalJson('\ud800')).toThrow();
-  expect(() => canonicalJson({ '\udfff': 'invalid key' })).toThrow();
+  expect(() => canonicalJson('\ud800')).toThrow(/surrogate/i);
+  expect(() => canonicalJson({ '\udfff': 'invalid key' })).toThrow(/surrogate/i);
 });
 
 test('upgraded native provider preserves exclusive creation, CAS failure, lock ownership, and atomic publication', async () => {
@@ -28,9 +32,10 @@ test('upgraded native provider preserves exclusive creation, CAS failure, lock o
     expect(safeRepositoryProviderAvailable).toBe(true);
     const access = detectSafeRepositoryAccess(root);
     access.assertAvailable();
+    const state = () => readFileSync(path.join(root, 'state.json'), 'utf8');
     await access.writeExclusiveAtomicAsync('state.json', 'before', 'dependency qualification');
     await rejects(access.writeExclusiveAtomicAsync('state.json', 'overwrite', 'exclusive contender'));
-    expect(readFileSync(path.join(root, 'state.json'), 'utf8')).toBe('before');
+    expect(state()).toBe('before');
     const image = Uint8Array.of(0, 0xff, 0x80, 0x0d, 0x0a, 0);
     await access.writeExclusiveAtomicAsync('workflow.sqlite', image, 'workflow image');
     await rejects(access.writeExclusiveAtomicAsync('workflow.sqlite', Uint8Array.of(1, 2, 3), 'binary competitor'));
@@ -39,10 +44,21 @@ test('upgraded native provider preserves exclusive creation, CAS failure, lock o
       access.replaceAtomicAsync('state.json', sha256('wrong'), 'after', 'stale CAS'),
       /hash|content change/i,
     );
-    expect(readFileSync(path.join(root, 'state.json'), 'utf8')).toBe('before');
+    expect(state()).toBe('before');
     await access.withExclusiveLockAsync('state.json', 'owner', async () => {
-      await rejects(access.withExclusiveLockAsync('state.json', 'contender', async () => undefined));
+      if (process.platform === 'win32') {
+        await rejects(
+          access.withExclusiveLockAsync('state.json', 'contender', async () => undefined),
+          /EEXIST|file lock timeout|already held/,
+        );
+      } else {
+        // Linux queues async contenders behind this owner. Probe the live lock synchronously.
+        expect(() => access.withExclusiveLock('state.json', 'contender', () => undefined)).toThrow(
+          SafeRepositoryLockContentionError,
+        );
+      }
     });
+    expect(readdirSync(root).sort()).toEqual(['state.json', 'workflow.sqlite']);
     expect(await access.withExclusiveLockAsync('state.json', 'reacquire', async () => 'held')).toBe('held');
 
     if (process.platform === 'win32') {
@@ -53,7 +69,9 @@ test('upgraded native provider preserves exclusive creation, CAS failure, lock o
       expect(receipt.result_hash).toBe(sha256('after'));
     }
 
-    expect(readFileSync(path.join(root, 'state.json'), 'utf8')).toBe('after');
+    expect(state()).toBe('after');
+    expect(readFileSync(path.join(root, 'workflow.sqlite'))).toEqual(Buffer.from(image));
+    expect(readdirSync(root).sort()).toEqual(['state.json', 'workflow.sqlite']);
     verified = true;
   } finally {
     if (verified) rmSync(root, { recursive: true, force: true });

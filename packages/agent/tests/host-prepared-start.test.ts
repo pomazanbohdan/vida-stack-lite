@@ -69,24 +69,23 @@ async function preparedStartFixture(createFixture: typeof createAutomaticWorkAdm
       expectedLedger: host.ledgerVersion,
       expectedMaintenanceGeneration: host.maintenanceGeneration,
     },
-    prepared = f.store.prepareUnpreparedWork(request);
+    prepared = f.store.prepareUnpreparedWork(request),
+    source = prepared.journal.state.source_scope;
 
-  return { f, id, admission, intake, work, ledger, workflowId, identity, args, request, prepared };
+  if (!source) throw new Error('Prepared Journal has no source scope.');
+
+  return { f, id, admission, work, ledger, identity, args, prepared, source };
 }
 
 test(
   'protected start consumes prepared Journal into the first suspended wave and replays readback',
   async () => {
     await withAutomaticWorkAdmissionCase(async ({ createFixture }) => {
-      const s = await preparedStartFixture(createFixture),
-        { f, id, ledger, args, prepared, identity } = s,
-        source = prepared.journal.state.source_scope;
+      const { f, id, ledger, args, prepared, identity, source } = await preparedStartFixture(createFixture);
 
       let bridge: MastraSessionBridge | undefined;
 
       try {
-        if (!source) throw new Error('Prepared Journal has no source scope.');
-
         const hostBefore = f.store.readHostStateSnapshot(identity);
         bridge = await MastraSessionBridge.open(args);
         expect(await bridge.snapshot()).toBeNull();
@@ -101,7 +100,7 @@ test(
 
         if (!journal) throw new Error('Started Journal is missing.');
         expect(started.status).toBe('suspended');
-        expect(started.step_id).not.toBeNull();
+        expect(started.step_id).toBeTypeOf('string');
         expect(journal.version.revision).toBe(2);
         expect(journal.version.digest).toBe(canonicalJsonDigest(journal.state));
         expect(journal.state.pre_engine_preparation).toBeUndefined();
@@ -109,26 +108,21 @@ test(
         expect(journal.state.items.map((item) => item.request)).toEqual([...started.requests]);
         expect(journal.state.completed).toEqual([]);
         expect(journal.state.source_scope).toEqual(source);
-        expect(f.store.readWorkSessionJournal(identity)).toEqual({
-          attempt: 1,
-          version: journal.version,
-          state: journal.state,
-        });
+        const persisted = { attempt: 1, version: journal.version, state: journal.state };
+        expect(f.store.readWorkSessionJournal(identity)).toEqual(persisted);
         expect(f.store.readHostStateSnapshot(identity)).toEqual(hostBefore);
 
         await bridge.close();
+        bridge = undefined;
         bridge = await MastraSessionBridge.open(args);
         expect(await bridge.snapshot()).toEqual(started);
         expect(ledger.resume(id, 1)).toEqual(journal);
         await expectRejection(bridge.start(source), /already exists/u);
-        expect(f.store.readWorkSessionJournal(identity)).toEqual({
-          attempt: 1,
-          version: journal.version,
-          state: journal.state,
-        });
+        expect(f.store.readWorkSessionJournal(identity)).toEqual(persisted);
+        expect(await bridge.snapshot()).toEqual(started);
+        expect(f.store.readHostStateSnapshot(identity)).toEqual(hostBefore);
       } finally {
         if (bridge) await bridge.close();
-        ledger.close();
       }
     }, 30_000);
   },
@@ -137,91 +131,79 @@ test(
 
 test('prepared marker denies generic writes, mismatched CAS, source scope and initialization handles', async () => {
   await withAutomaticWorkAdmissionCase(async ({ createFixture }) => {
-    const s = await preparedStartFixture(createFixture),
-      { f, id, ledger, args, prepared, identity, work } = s,
-      source = prepared.journal.state.source_scope;
+    const { f, id, ledger, args, prepared, identity, work, admission, source } =
+      await preparedStartFixture(createFixture);
 
-    try {
-      if (!source) throw new Error('Prepared Journal has no source scope.');
+    const host = f.store.readHostStateSnapshot(identity),
+      request = parseSessionBridgeRequest({
+        schema: 'VidaSessionRequest/v1',
+        run_id: prepared.journal.state.run_id,
+        workflow_id: args.workflowId,
+        wave_index: 0,
+        action_id: '1'.repeat(64),
+        assignment_index: 0,
+        stage_id: 'synthesize_task',
+        role: 'research-synthesizer',
+        config_digest: work.binding.config_digest,
+        scope_digest: admission.context.scope_digest,
+        bindings_manifest_ref: '2'.repeat(64),
+      }),
+      input = {
+        repositoryRoot: f.root,
+        config: f.config,
+        selection: admission.selection,
+        context: admission.context,
+        workflowId: args.workflowId,
+        runId: prepared.journal.state.run_id,
+        projectIds: ['sample'],
+        expectedWork: host.workVersion,
+        expectedLedger: host.ledgerVersion,
+        expectedJournal: prepared.journal.version,
+        maintenanceGeneration: host.maintenanceGeneration,
+        sourceScope: source,
+      };
 
-      const host = f.store.readHostStateSnapshot(identity),
-        request = parseSessionBridgeRequest({
-          schema: 'VidaSessionRequest/v1',
-          run_id: prepared.journal.state.run_id,
-          workflow_id: args.workflowId,
-          wave_index: 0,
-          action_id: '1'.repeat(64),
-          assignment_index: 0,
-          stage_id: 'synthesize_task',
-          role: 'research-synthesizer',
-          config_digest: work.binding.config_digest,
-          scope_digest: s.admission.context.scope_digest,
-          bindings_manifest_ref: '2'.repeat(64),
-        }),
-        input = {
-          repositoryRoot: f.root,
-          config: f.config,
-          selection: s.admission.selection,
-          context: s.admission.context,
-          workflowId: args.workflowId,
-          runId: prepared.journal.state.run_id,
-          projectIds: ['sample'],
-          expectedWork: host.workVersion,
-          expectedLedger: host.ledgerVersion,
-          expectedJournal: prepared.journal.version,
-          maintenanceGeneration: host.maintenanceGeneration,
-          sourceScope: source,
-        };
+    const wave = [id, 1, prepared.journal.state.run_id, 'wave-0', [request], source, 'suspended'] as const;
+    expect(() => ledger.sync(...wave)).toThrow(/protected engine start/u);
+    expect(() => ledger.issueWave(id, 1, prepared.journal.version)).toThrow(/no engine wave/u);
+    expect(() =>
+      ledger.hostState.beginSessionProducer(ledger, {
+        ...input,
+        phase: 'start',
+        sourceScope: { ...source, digest: 'd'.repeat(64) },
+      }),
+    ).toThrow(/source scope changed/u);
+    expect(() =>
+      ledger.hostState.beginSessionProducer(ledger, {
+        ...input,
+        phase: 'start',
+        expectedWork: { ...host.workVersion!, revision: 99 },
+      }),
+    ).toThrow(/version|compare-and-swap/u);
 
-      const wave = [id, 1, prepared.journal.state.run_id, 'wave-0', [request], source, 'suspended'] as const;
-      expect(() => ledger.sync(...wave)).toThrow(/protected engine start/u);
-      expect(() => ledger.issueWave(id, 1, prepared.journal.version)).toThrow(/no engine wave/u);
-      expect(() =>
-        ledger.hostState.beginSessionProducer(ledger, {
-          ...input,
-          phase: 'start',
-          sourceScope: { ...source, digest: 'd'.repeat(64) },
-        }),
-      ).toThrow(/source scope changed/u);
-      expect(() =>
-        ledger.hostState.beginSessionProducer(ledger, {
-          ...input,
-          phase: 'start',
-          expectedWork: { ...host.workVersion!, revision: 99 },
-        }),
-      ).toThrow(/version|compare-and-swap/u);
+    const initHandle = ledger.hostState.beginSessionProducer(ledger, { ...input, phase: 'initialize' });
 
-      const initHandle = ledger.hostState.beginSessionProducer(ledger, { ...input, phase: 'initialize' });
+    expect(() => ledger.syncFromSessionProducer({ ...initHandle }, ...wave)).toThrow(/foreign, stale or settled/u);
+    expect(() => ledger.syncFromSessionProducer(initHandle, ...wave)).toThrow(/protected engine start/u);
+    expect(f.store.readWorkSessionJournal(identity)).toEqual(prepared.journal);
+    expect(f.store.readHostStateSnapshot(identity)).toEqual(host);
+    ledger.hostState.settleSessionProducer(initHandle, prepared.journal.version);
+    expect(f.store.readWorkSessionJournal(identity)).toEqual(prepared.journal);
 
-      expect(() => ledger.syncFromSessionProducer({ ...initHandle }, ...wave)).toThrow(/foreign, stale or settled/u);
-      expect(() => ledger.syncFromSessionProducer(initHandle, ...wave)).toThrow(/protected engine start/u);
-      expect(f.store.readWorkSessionJournal(identity)).toEqual(prepared.journal);
-      expect(f.store.readHostStateSnapshot(identity)).toEqual(host);
-      ledger.hostState.settleSessionProducer(initHandle, prepared.journal.version);
-      expect(f.store.readWorkSessionJournal(identity)).toEqual(prepared.journal);
-
-      const startHandle = ledger.hostState.beginSessionProducer(ledger, { ...input, phase: 'start' });
-      expect(() => ledger.syncFromSessionProducer(startHandle, ...wave)).toThrow(/persisted first engine wave/u);
-      expect(f.store.readWorkSessionJournal(identity)).toEqual(prepared.journal);
-    } finally {
-      ledger.close();
-    }
+    const startHandle = ledger.hostState.beginSessionProducer(ledger, { ...input, phase: 'start' });
+    expect(() => ledger.syncFromSessionProducer(startHandle, ...wave)).toThrow(/persisted first engine wave/u);
+    expect(f.store.readWorkSessionJournal(identity)).toEqual(prepared.journal);
+    expect(f.store.readHostStateSnapshot(identity)).toEqual(host);
   }, 30_000);
 });
 
 test('prepared marker survives a partial engine start and denies replay', async () => {
   await withAutomaticWorkAdmissionCase(async ({ createFixture }) => {
-    const s = await preparedStartFixture(createFixture),
-      { f, ledger, args, prepared, identity } = s,
-      source = prepared.journal.state.source_scope,
-      original = captureMethod(MastraSessionLedger.prototype, 'syncFromSessionProducer');
-
-    let bridge: MastraSessionBridge | undefined;
+    const { f, args, prepared, identity, source } = await preparedStartFixture(createFixture);
+    const original = captureMethod(MastraSessionLedger.prototype, 'syncFromSessionProducer');
+    const bridge = await MastraSessionBridge.open(args);
 
     try {
-      if (!source) throw new Error('Prepared Journal has no source scope.');
-
-      bridge = await MastraSessionBridge.open(args);
       MastraSessionLedger.prototype.syncFromSessionProducer = function (handle, ...wave) {
         wave[3] = 'different-wave';
 
@@ -233,14 +215,14 @@ test('prepared marker survives a partial engine start and denies replay', async 
       expect(f.store.readWorkSessionJournal(identity)).toEqual(prepared.journal);
       const partial = await bridge.snapshot();
       expect(partial?.status).toBe('suspended');
-      expect(partial?.step_id).not.toBeNull();
+      expect(partial?.step_id).toBeTypeOf('string');
       await expectRejection(bridge.start(source), /pending or unknown/u);
       expect(f.store.readWorkSessionJournal(identity)).toEqual(prepared.journal);
+      expect(await bridge.snapshot()).toEqual(partial);
     } finally {
       MastraSessionLedger.prototype.syncFromSessionProducer = original;
 
-      if (bridge) await bridge.close();
-      ledger.close();
+      await bridge.close();
     }
   }, 30_000);
 });

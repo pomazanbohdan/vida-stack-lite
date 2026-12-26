@@ -19,6 +19,7 @@ test('read-only replacement after rollover plans from the archive and carries th
     const { store, item, paused, db } = pauseReadonlyDispatchHostFixture(current);
     const { work_id: workId } = current.identity;
     const actionId = item.request.action_id;
+    const nativeHandle = admittedInput(current).nativeSessionHandle;
 
     installLedgerRolloverSchemaOnCopy(db, sha256Hex(db.serialize()));
     const maintenance = rolloverStore(db, current.identity.project_ids);
@@ -28,12 +29,16 @@ test('read-only replacement after rollover plans from the archive and carries th
 
     const journalStore = new MastraSessionLedger(db, store.workspaceId, current.config, current.root, store);
 
-    const locatorJournal = () => {
-      const row = db.query<{ payload: string }, []>('SELECT payload FROM agent_host_ledger_archive_locator').get();
-      const locator: unknown = JSON.parse(row!.payload);
+    const locators = db.query<{ payload: string }, []>('SELECT payload FROM agent_host_ledger_archive_locator');
 
-      return locator;
+    const expectLocator = (version: { revision: number; digest: string }) => {
+      const rows = locators.all();
+      expect(rows).toHaveLength(1);
+      const locator: unknown = JSON.parse(rows[0]!.payload);
+      expect(locator).toMatchObject({ journal_version: version });
     };
+
+    const beforePlan = db.serialize();
 
     const plan = planReadOnlyDispatchRepair({
       database: db,
@@ -45,15 +50,16 @@ test('read-only replacement after rollover plans from the archive and carries th
       attempt: 1,
       actionId,
       issueId: item.issue_id!,
-      nativeHandle: admittedInput(current).nativeSessionHandle,
+      nativeHandle,
       repairId: 'fixture-rolled-over-repair',
       actor: 'fixture-readonly-operator',
       timestamp: new Date().toISOString(),
     });
 
+    expect(db.serialize()).toEqual(beforePlan);
     store.commitReadOnlyDispatchRepair(plan);
     const activated = journalStore.activateReadOnlyReplacement(workId, 1, plan.mastra_version, actionId);
-    expect(locatorJournal()).toMatchObject({ journal_version: activated.snapshot.version });
+    expectLocator(activated.snapshot.version);
 
     const summary = 'fixture replacement report';
 
@@ -75,7 +81,8 @@ test('read-only replacement after rollover plans from the archive and carries th
       activated.snapshot.state.source_scope!,
     );
 
-    expect(locatorJournal()).toMatchObject({ journal_version: reported.version });
+    expect(reported.version.revision).toBeGreaterThan(activated.snapshot.version.revision);
+    expectLocator(reported.version);
 
     const host = store.readHostStateSnapshot(current.identity);
     requireHostState(host);
@@ -88,7 +95,7 @@ test('read-only replacement after rollover plans from the archive and carries th
       expectedWork: host.workVersion,
       expectedLedger: host.ledgerVersion,
       expectedJournal: reported.version,
-      nativeSessionHandle: admittedInput(current).nativeSessionHandle,
+      nativeSessionHandle: nativeHandle,
       configDigest: runtimeConfigDigest(current.config),
       sourceDigest: host.work.binding.work_source_revision,
     });

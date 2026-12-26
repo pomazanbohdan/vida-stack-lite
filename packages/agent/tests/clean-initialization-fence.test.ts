@@ -1,3 +1,4 @@
+import { expectRejection } from './helpers/expect-rejection.ts';
 import { expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -33,48 +34,43 @@ test('clean marker fences authorized configuration and both database opener path
   const store = new HostStateStore(database, workspace);
   closeWorkspaceDatabaseWithAdmission(database);
   const marker = path.join(root, CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH);
-  const configBefore = readFileSync(path.join(root, 'agent-runtime.config.v1.yaml'));
+  const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
+  const configBefore = readFileSync(configPath);
   const receiptPath = path.join(root, '.agent/runtime-initialization.v1.json');
   const receiptBefore = readFileSync(receiptPath);
   writeFileSync(marker, 'opaque foreign marker');
+  const pending = 'Clean initialization is pending';
+
+  const expectUnchanged = () => {
+    expect(readFileSync(marker, 'utf8')).toBe('opaque foreign marker');
+    expect(readFileSync(configPath)).toEqual(configBefore);
+    expect(readFileSync(receiptPath)).toEqual(receiptBefore);
+    expect(existsSync(path.join(root, '.vida/runtime-initialization.v2.json'))).toBe(false);
+  };
+
   let calls = 0;
 
   try {
-    expect(() => assertLoadedRuntimeConfig(config, root)).toThrow('Clean initialization is pending');
-    await Promise.resolve(
-      expect(bindRuntimeInitialization(root, store)).rejects.toThrow('Clean initialization is pending'),
-    );
-    await Promise.resolve(
-      expect(bindProjectInitialization(root, store)).rejects.toThrow('Clean initialization is pending'),
-    );
-    expect(readFileSync(receiptPath)).toEqual(receiptBefore);
-    expect(existsSync(path.join(root, '.vida/runtime-initialization.v2.json'))).toBe(false);
-    await Promise.resolve(
-      expect(initializeProjectFromBundle(request, bundle)).rejects.toThrow('Clean initialization is pending'),
-    );
-    await Promise.resolve(
-      expect(applyConsumerConfiguration(request, plan.binding, plan.operation_id)).rejects.toThrow(
-        'Clean initialization is pending',
-      ),
-    );
-    await Promise.resolve(
-      expect(resumeConsumerConfiguration(request, plan.operation_id)).rejects.toThrow(
-        'Clean initialization is pending',
-      ),
-    );
+    expect(() => assertLoadedRuntimeConfig(config, root)).toThrow(pending);
+    await expectRejection(bindRuntimeInitialization(root, store), pending);
+    await expectRejection(bindProjectInitialization(root, store), pending);
+    expectUnchanged();
+    await expectRejection(initializeProjectFromBundle(request, bundle), pending);
+    await expectRejection(applyConsumerConfiguration(request, plan.binding, plan.operation_id), pending);
+    await expectRejection(resumeConsumerConfiguration(request, plan.operation_id), pending);
     expect(() =>
       openDatabaseWithStorageAdmission(root, workspace, '.vida/create.sqlite', () => {
         calls++;
         throw new Error('must not open');
       }),
-    ).toThrow('Clean initialization is pending');
+    ).toThrow(pending);
     expect(calls).toBe(0);
     const lease = acquireStorageReadAdmission(root, workspace, '.vida/existing.sqlite');
     const openSpy = spyOn(rawDatabase, 'openUnadmittedWorkspaceDatabase');
 
     try {
       expect(() => openExistingWorkspaceDatabaseWithAdmission(root, '.vida/existing.sqlite', lease, false)).toThrow(
-        'Clean initialization is pending',
+        pending,
       );
       expect(openSpy).toHaveBeenCalledTimes(0);
     } finally {
@@ -82,8 +78,8 @@ test('clean marker fences authorized configuration and both database opener path
     }
 
     expect(existsSync(path.join(root, '.vida/create.sqlite'))).toBe(false);
-    expect(readFileSync(marker, 'utf8')).toBe('opaque foreign marker');
-    expect(readFileSync(path.join(root, 'agent-runtime.config.v1.yaml'))).toEqual(configBefore);
+    expect(existsSync(path.join(root, '.vida/existing.sqlite'))).toBe(false);
+    expectUnchanged();
   } finally {
     console.info('Retained clean-fence fixture: ' + root);
   }

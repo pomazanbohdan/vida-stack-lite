@@ -1,6 +1,7 @@
 import { configuredTestContext } from './configured-context.ts';
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { compileDevelopmentWorkflow, resolveConfigPath, selectWorkflow } from '../src/index.ts';
 import { createConfiguredProjectAuthorizer } from '../src/authorization/cedar-boundary.ts';
 import canonicalize from 'canonicalize';
@@ -33,7 +34,9 @@ test('nested canonical JSON retains wire equivalence and legal shared references
 
     if (serialized === undefined) throw new Error('Canonical JSON value did not serialize');
     assert.equal(canonicalJson(value), serialized, `seed=20261003 case=${index}`);
-    assert.equal(canonicalJsonDigest(value), canonicalJsonDigest(JSON.parse(serialized)));
+    const digest = createHash('sha256').update(serialized, 'utf8').digest('hex');
+    assert.equal(canonicalJsonDigest(value), digest);
+    assert.equal(canonicalJsonDigest(JSON.parse(serialized)), digest);
     let reads = 0;
     Object.defineProperty(shared, 'hostile', {
       enumerable: true,
@@ -124,28 +127,30 @@ test('workflow selection and compiled graph are deterministic (cases=256)', () =
   for (let index = 0; index < 256; index += 1) {
     const item = cases[Math.floor(random() * cases.length)]!;
 
-    const first = selectWorkflow(config, {
-      team: 'default-development',
-      kind: item.kind,
-      intent: item.intent,
-      project: config.projects[Math.floor(random() * config.projects.length)]!.project_id,
-      risk_flags: [],
-      labels: [],
-    });
+    const select = (project: string) =>
+      selectWorkflow(config, {
+        team: 'default-development',
+        kind: item.kind,
+        intent: item.intent,
+        project,
+        risk_flags: [],
+        labels: [],
+      });
 
-    const second = selectWorkflow(config, {
-      team: 'default-development',
-      kind: item.kind,
-      intent: item.intent,
-      project: projectId,
-      risk_flags: [],
-      labels: [],
-    });
+    const first = select(config.projects[Math.floor(random() * config.projects.length)]!.project_id);
+    const second = select(projectId);
 
     assert.equal(first.workflow_id, item.workflow, `seed=20260818 case=${index}`);
     assert.equal(second.workflow_id, item.workflow, `seed=20260818 repeat=${index}`);
     const compiled = compileDevelopmentWorkflow(config, 'default-development', first.workflow_id);
-    assert.equal(compiled.waves.flat().length, first.workflow.stages.length);
+    assert.deepEqual(
+      compiled.waves
+        .flat()
+        .map((stage) => stage.id)
+        .sort(),
+      first.workflow.stages.map((stage) => stage.id).sort(),
+      `seed=20260818 compiled case=${index}`,
+    );
   }
 });
 
@@ -167,6 +172,10 @@ test('repository path resolution rejects generated escape and normalization atta
 
   for (let index = 0; index < 256; index += 1) {
     const attack = attacks[Math.floor(random() * attacks.length)]!;
-    assert.throws(() => resolveConfigPath(repositoryRoot, attack), /repository-relative|unsafe path|ambiguous|segment/);
+    assert.throws(
+      () => resolveConfigPath(repositoryRoot, attack),
+      /repository-relative|unsafe path|ambiguous|segment/,
+      `seed=20260819 case=${index} path=${attack}`,
+    );
   }
 });

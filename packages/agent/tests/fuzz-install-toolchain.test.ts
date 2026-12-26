@@ -10,6 +10,7 @@ import { parameters } from './helpers/fuzz-boundary.ts';
 
 const integer = fc.integer();
 const nonString = fc.oneof(fc.constant(null), fc.boolean(), integer, fc.array(integer));
+const invalidVersion = fc.oneof(nonString, fc.record({ version: fc.string() }));
 
 const manifest = {
   name: 'vida-install-fuzz',
@@ -31,13 +32,15 @@ test.each([
   [
     'non-string Node or npm engines',
     fc
-      .tuple(fc.constantFrom('node', 'npm'), nonString)
+      .tuple(fc.constantFrom('node', 'npm'), invalidVersion)
       .map(([key, value]) => JSON.stringify({ ...manifest, engines: { ...manifest.engines, [key]: value } })),
     /package\.json engines\.node and engines\.npm must be strings/u,
   ],
   [
     'non-string dependency versions',
-    nonString.map((value) => JSON.stringify({ ...manifest, dependencies: { 'test-dependency': value } })),
+    invalidVersion.map((value) =>
+      JSON.stringify({ ...manifest, dependencies: { valid: '1.0.0', 'test-dependency': value } }),
+    ),
     /package\.json dependencies must map package names to version strings/u,
   ],
   ['incomplete JSON objects', fc.string({ maxLength: 60 }).map((key) => '{' + JSON.stringify(key) + ':'), SyntaxError],
@@ -54,10 +57,12 @@ test.each([
 
     const manifestPath = path.join(root, 'package.json');
     const rejectDispatch = () => assert.fail('Malformed install manifest reached process dispatch');
+    const options = { root, spawn: rejectDispatch, runBun: rejectDispatch };
+
     assertProperty(
       fc.property(malformed, (wire) => {
         writeFileSync(manifestPath, wire);
-        assert.throws(() => install([], { root, spawn: rejectDispatch, runBun: rejectDispatch }), expected);
+        assert.throws(() => install([], options), expected);
       }),
       parameters,
     );

@@ -105,14 +105,16 @@ type Paused = Awaited<ReturnType<typeof pausedWork>>;
 
 const writeActiveLedger = (ledger: CoordinationLedger) => writeFixtureLedger(database, ledger);
 
-function installSchema() {
+function beginRollover(operationId: string) {
   installLedgerRolloverSchemaOnCopy(database, sha256Hex(database.serialize()));
-}
-
-/** Disposable fixture: the rollover commit under a real held fence, then release and reopen. */
-function rollOver({ paused }: Paused, operationId = 'rollover-fixture') {
   const maintenance = rolloverStore(database, identity.project_ids);
   const receipt = acquireRolloverFence(maintenance, operationId, identity.project_ids);
+
+  return { maintenance, receipt };
+}
+
+function rollOver({ paused }: Paused) {
+  const { maintenance, receipt } = beginRollover('rollover-fixture');
 
   const rollover = withRolloverReadBudget(database, () =>
     maintenance.commitLedgerRollover(receipt, paused.ledgerVersion),
@@ -127,7 +129,6 @@ function rollOver({ paused }: Paused, operationId = 'rollover-fixture') {
 }
 
 async function rolledOver(paused: Paused) {
-  installSchema();
   const result = rollOver(paused);
 
   await result.maintenance.releaseMaintenanceFence(result.receipt);
@@ -163,6 +164,11 @@ function expectRefusalWithoutEffects(paused: Paused, message: RegExp) {
   expect(database.serialize()).toEqual(before);
 }
 
+function writeLocator(payload: string, digest = sha256Hex(payload)) {
+  const write = database.query('UPDATE agent_host_ledger_archive_locator SET payload=?,digest=?');
+  expect(write.run(payload, digest).changes).toBe(1);
+}
+
 test('paused resume reacquires rights from the exact archived release under active CAS', async () => {
   const paused = await pausedWork();
   const { successor, ticket } = await rolledOver(paused);
@@ -193,7 +199,6 @@ test('paused resume refuses a missing locator for an archived release without ef
 test('paused resume refuses a locator of another pause, ticket or rollover without effects', async () => {
   const paused = await pausedWork();
   const { locator } = await rolledOver(paused);
-  const write = database.query('UPDATE agent_host_ledger_archive_locator SET payload=?,digest=?');
 
   for (const [drift, message] of [
     [{ journal_version: { ...locator.journal_version, digest: 'd'.repeat(64) } }, /locator differs/u],
@@ -204,12 +209,11 @@ test('paused resume refuses a locator of another pause, ticket or rollover witho
     [{ claim_id: 'foreign-claim' }, /locator differs/u],
     [{ release_operation_id: 'foreign-release' }, /locator differs/u],
   ] as const) {
-    const payload = canonicalJson({ ...locator, ...drift });
-    write.run(payload, sha256Hex(payload));
+    writeLocator(canonicalJson({ ...locator, ...drift }));
     expectRefusalWithoutEffects(paused, message);
   }
 
-  write.run(canonicalJson(locator), 'd'.repeat(64));
+  writeLocator(canonicalJson(locator), 'd'.repeat(64));
   expectRefusalWithoutEffects(paused, /locator differs/u);
 });
 
@@ -243,7 +247,6 @@ const rolloverRows = () => readRolloverRows(database);
 
 test('rollover commits archive, locator and empty successor, and repeats without a second write', async () => {
   const paused = await pausedWork();
-  installSchema();
   const closed = paused.paused.ledger;
   const { maintenance, receipt, rollover, locator } = rollOver(paused);
   const committed = rolloverRows();
@@ -276,14 +279,12 @@ test('rollover commits archive, locator and empty successor, and repeats without
   });
 
   expect(maintenance.commitLedgerRollover(receipt, paused.paused.ledgerVersion)).toEqual(rollover);
-  expect(rolloverRows().archive).toEqual(committed.archive);
+  expect(rolloverRows()).toEqual(committed);
 });
 
 test('rollover rolls every row back when a write inside the commit fails', async () => {
   const paused = await pausedWork();
-  installSchema();
-  const maintenance = rolloverStore(database, identity.project_ids);
-  const receipt = acquireRolloverFence(maintenance, 'interrupted', identity.project_ids);
+  const { maintenance, receipt } = beginRollover('interrupted');
   const head = paused.paused.ledgerVersion;
   const pending = () => database.query('SELECT * FROM agent_host_ledger_rollover_pending').all();
   const before = rolloverRows();
@@ -331,8 +332,9 @@ test('rollover rolls every row back when a write inside the commit fails', async
     const resumed = recovery.acquireLedgerRolloverFence(binding, receipt.token, prior);
     const result = recovery.commitLedgerRollover(resumed, head);
     expect(pending()).toEqual([]);
-    expect(rolloverRows().archive).toHaveLength(1);
-    expect(rolloverRows().locator).toHaveLength(1);
+    const recovered = rolloverRows();
+    expect(recovered.archive).toHaveLength(1);
+    expect(recovered.locator).toHaveLength(1);
     await recovery.releaseMaintenanceFence(resumed);
     expect(maintenance.commitLedgerRollover(receipt, head)).toEqual(result);
 
@@ -347,9 +349,7 @@ test('rollover rolls every row back when a write inside the commit fails', async
 
 test('rollover refuses a stale Ledger version, an ambiguous pause and an unlinked pause', async () => {
   const paused = await pausedWork();
-  installSchema();
-  const maintenance = rolloverStore(database, identity.project_ids);
-  const receipt = acquireRolloverFence(maintenance, 'refused', identity.project_ids);
+  const { maintenance, receipt } = beginRollover('refused');
   const closed = paused.paused.ledger;
   const ticket = firstOf(closed.tickets, 'paused ticket');
   const claim = firstOf(closed.claims, 'paused claim');
@@ -385,9 +385,7 @@ test('rollover refuses a stale Ledger version, an ambiguous pause and an unlinke
 test('rollover follows writer handoffs only to the Journal-bound pause', async () => {
   const paused = await pausedWork();
   const chain = withWriterHandoffs(paused.paused.ledger);
-  installSchema();
-  const maintenance = rolloverStore(database, identity.project_ids);
-  const receipt = acquireRolloverFence(maintenance, 'writer-chain', identity.project_ids);
+  const { maintenance, receipt } = beginRollover('writer-chain');
 
   for (const index of [0, 1, 2, 3, 4]) {
     const operations = chain.operations.map((operation, i) =>
@@ -440,12 +438,8 @@ test('a later rollover keeps the exact earlier locator of a still paused Work', 
     .query<{ revision: number; digest: string }, []>("SELECT revision,digest FROM agent_host_state WHERE kind='ledger'")
     .get()!;
 
-  const write = database.query('UPDATE agent_host_ledger_archive_locator SET payload=?, digest=?');
-
   for (const field of ['ticket_id', 'claim_id', 'release_operation_id']) {
-    const changed = canonicalJson({ ...locator, [field]: 'substituted' });
-
-    write.run(changed, sha256Hex(changed));
+    writeLocator(canonicalJson({ ...locator, [field]: 'substituted' }));
     const altered = rolloverRows();
 
     expect(() => maintenance.commitLedgerRollover(receipt, current)).toThrow(/locator differs/u);
@@ -453,8 +447,7 @@ test('a later rollover keeps the exact earlier locator of a still paused Work', 
     expect(rolloverRows()).toEqual(altered);
   }
 
-  const original = canonicalJson(locator);
-  write.run(original, sha256Hex(original));
+  writeLocator(canonicalJson(locator));
   const wrong = canonicalJson({ ...locator, claim_id: 'substituted-claim' });
   database.exec('CREATE TEMP TABLE replacement (payload TEXT, digest TEXT)');
   database.query('INSERT INTO replacement VALUES (?,?)').run(wrong, sha256Hex(wrong));
@@ -479,8 +472,9 @@ test('a later rollover keeps the exact earlier locator of a still paused Work', 
 
   expect(() => maintenance.preflightLedgerRolloverFence(prior.fence.binding, receipt)).toThrow(/already committed/u);
   expect(maintenance.commitLedgerRollover(prior, paused.paused.ledgerVersion)).toEqual(rollover);
-  expect(rolloverRows().archive).toHaveLength(2);
-  expect(rolloverRows().locator).toEqual(before.locator);
+  const repeated = rolloverRows();
+  expect(repeated.archive).toHaveLength(2);
+  expect(repeated.locator).toEqual(before.locator);
   expect(resume(paused)).toMatchObject({ status: 'resumed' });
 
   const third = { ...next, operation_id: 'third' };

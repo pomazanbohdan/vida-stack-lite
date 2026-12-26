@@ -29,18 +29,6 @@ title: Ревізія тестів Agent у межах лімітів
 [оцінки часу](../../tooling/gate-shards.json). Суміжні сценарії зі спільною
 підготовкою варто перевіряти разом. Тривалість сама по собі не виправдовує вилучення тесту.
 
-- [ ] `tests/fuzz-install-toolchain.test.ts`
-- [ ] `tests/admitted-runtime-canonical-intake.test.ts`
-- [ ] `tests/bounded-subprocess.test.ts`
-- [ ] `tests/quality-execution-image.test.ts`
-- [ ] `tests/bun/paused-replacement-rollover.test.ts`
-- [ ] `tests/clean-initialization-fence.test.ts`
-- [ ] `tests/host-prepared-start.test.ts`
-- [ ] `tests/property.test.ts`
-- [ ] `tests/bun/ledger-schema-presence.test.ts`
-- [ ] `tests/bun/paused-resume-archive.test.ts`
-- [ ] `tests/deep-property-runner.test.ts`
-- [ ] `tests/dependency-qualification.test.ts`
 - [ ] `tests/project-configuration-contract.test.ts`
 - [ ] `tests/retarget-handoff-verifier.test.ts`
 - [ ] `tests/windows-owned-process.test.ts`

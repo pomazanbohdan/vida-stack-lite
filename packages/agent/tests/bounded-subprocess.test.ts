@@ -5,9 +5,23 @@ import path from 'node:path';
 import { afterEach, spyOn, test } from 'bun:test';
 import { runBoundedSubprocess, subprocessFailure } from './helpers/bounded-subprocess.ts';
 
-test('bounded subprocess forwards only the accepted stderr prefix when explicitly enabled', async () => {
-  const helper = new URL('./helpers/bounded-subprocess.ts', import.meta.url).href;
+const helper = new URL('./helpers/bounded-subprocess.ts', import.meta.url).href;
 
+async function runFixture(program: string, label: string, timeoutMs = 2500) {
+  const result = await runBoundedSubprocess(process.execPath, ['--no-env-file', '--no-install', '-e', program], {
+    timeoutMs,
+  });
+
+  assert.equal(result.exitCode, 0, subprocessFailure(label, result));
+  assert.equal(result.timedOut, false);
+  assert.equal(result.closeObserved, true);
+  assert.equal(result.stdoutTruncated, false);
+  const observed: unknown = JSON.parse(result.stdout.toString());
+
+  return { observed, stderr: result.stderr.toString() };
+}
+
+test('bounded subprocess forwards only the accepted stderr prefix when explicitly enabled', async () => {
   for (const [enabled, limit] of [
     [true, 8],
     [false, 8],
@@ -24,14 +38,8 @@ test('bounded subprocess forwards only the accepted stderr prefix when explicitl
       }));
     `;
 
-    const result = await runBoundedSubprocess(process.execPath, ['--no-env-file', '--no-install', '-e', program], {
-      timeoutMs: 2500,
-    });
-
-    assert.equal(result.exitCode, 0, subprocessFailure('stderr forwarding fixture', result));
-    assert.equal(result.timedOut, false);
-    assert.equal(result.stderr.toString(), enabled ? '0123456789'.slice(0, limit) : '');
-    const observed: unknown = JSON.parse(result.stdout.toString());
+    const { observed, stderr } = await runFixture(program, 'stderr forwarding fixture');
+    assert.equal(stderr, enabled ? '0123456789'.slice(0, limit) : '');
     assert.deepEqual(observed, {
       status: 0,
       captured: '0123456789'.slice(0, limit),
@@ -43,8 +51,6 @@ test('bounded subprocess forwards only the accepted stderr prefix when explicitl
 });
 
 test('bounded subprocess preserves forwarding failure and requests termination of its owned child', async () => {
-  const helper = new URL('./helpers/bounded-subprocess.ts', import.meta.url).href;
-
   const program = `
     import { mock } from 'bun:test'; import * as fs from 'node:fs';
     mock.module('node:fs', () => ({ ...fs, write(fd, chunk, offset, length, callback) {
@@ -62,13 +68,7 @@ test('bounded subprocess preserves forwarding failure and requests termination o
     }));
   `;
 
-  const result = await runBoundedSubprocess(process.execPath, ['--no-env-file', '--no-install', '-e', program], {
-    timeoutMs: 2500,
-  });
-
-  assert.equal(result.exitCode, 0, subprocessFailure('failed stderr forwarding fixture', result));
-  assert.equal(result.timedOut, false);
-  const observed: unknown = JSON.parse(result.stdout.toString());
+  const { observed } = await runFixture(program, 'failed stderr forwarding fixture');
   assert.deepEqual(observed, {
     timedOut: false,
     captured: 'progress',
@@ -80,8 +80,6 @@ test('bounded subprocess preserves forwarding failure and requests termination o
 });
 
 test('bounded subprocess retains its deadline when the diagnostic stderr sink stops draining', async () => {
-  const helper = new URL('./helpers/bounded-subprocess.ts', import.meta.url).href;
-
   const blockedSink = `
     import { runBoundedSubprocess } from ${JSON.stringify(helper)};
     const result = await runBoundedSubprocess(${JSON.stringify(process.execPath)}, ['-e', "process.stderr.write(Buffer.alloc(2 * 1024 * 1024, 'p'));"], {
@@ -111,19 +109,11 @@ test('bounded subprocess retains its deadline when the diagnostic stderr sink st
     process.stdout.write(JSON.stringify({ returned: !timedOut, result: output ? JSON.parse(output) : null }));
   `;
 
-  const result = await runBoundedSubprocess(process.execPath, ['--no-env-file', '--no-install', '-e', program], {
-    timeoutMs: 2500,
-  });
-
-  assert.equal(result.exitCode, 0, subprocessFailure('stalled stderr sink fixture', result));
-  assert.equal(result.timedOut, false);
-  const observed: unknown = JSON.parse(result.stdout.toString());
+  const { observed } = await runFixture(program, 'stalled stderr sink fixture');
   assert.deepEqual(observed, { returned: true, result: { timedOut: true, failed: true, captured: true } });
 });
 
 test('bounded subprocess distinguishes unobserved child close from simulated Windows taskkill results at its deadline', async () => {
-  const helper = new URL('./helpers/bounded-subprocess.ts', import.meta.url).href;
-
   for (const confirmed of [false, true]) {
     const program = `
       import { mock } from 'bun:test';
@@ -172,13 +162,7 @@ test('bounded subprocess distinguishes unobserved child close from simulated Win
       }));
     `;
 
-    const result = await runBoundedSubprocess(process.execPath, ['--no-env-file', '--no-install', '-e', program], {
-      timeoutMs: 3000,
-    });
-
-    assert.equal(result.timedOut, false, subprocessFailure('simulated Windows terminal deadline', result));
-    assert.equal(result.exitCode, 0);
-    const observed: unknown = JSON.parse(result.stdout.toString());
+    const { observed } = await runFixture(program, 'simulated Windows terminal deadline', 3000);
     assert.deepEqual(observed, {
       timedOut: true,
       closeObserved: false,
@@ -196,8 +180,6 @@ test('bounded subprocess distinguishes unobserved child close from simulated Win
 const roots: string[] = [];
 
 test('bounded subprocess retains a live-child error until its bounded terminal observation', async () => {
-  const helper = new URL('./helpers/bounded-subprocess.ts', import.meta.url).href;
-
   const program = `
     import { mock } from 'bun:test';
     import * as actualProcess from 'node:child_process';
@@ -216,13 +198,7 @@ test('bounded subprocess retains a live-child error until its bounded terminal o
       status: result.exitCode, error: result.childError, requested: result.terminationRequestConfirmed }));
   `;
 
-  const result = await runBoundedSubprocess(process.execPath, ['--no-env-file', '--no-install', '-e', program], {
-    timeoutMs: 1500,
-  });
-
-  assert.equal(result.exitCode, 0, subprocessFailure('live-child error fixture', result));
-  assert.equal(result.timedOut, false);
-  const observed: unknown = JSON.parse(result.stdout.toString());
+  const { observed } = await runFixture(program, 'live-child error fixture', 1500);
   assert.deepEqual(observed, {
     timedOut: true,
     closeObserved: false,
@@ -296,6 +272,18 @@ test('bounded subprocess terminates the full child tree and returns actionable t
   assert.equal(existsSync(marker), false, subprocessFailure('child-tree cleanup', result));
 });
 
+function exitedParent(grandchild: string) {
+  return `
+      const child = require('node:child_process').spawn(
+        process.execPath,
+        ['-e', ${JSON.stringify(grandchild)}],
+        { stdio: 'inherit' },
+      );
+      child.unref();
+      process.exit(0);
+    `;
+}
+
 test.skipIf(process.platform === 'win32')(
   'bounded subprocess kills the detached process group after its direct child exits',
   async () => {
@@ -313,15 +301,7 @@ test.skipIf(process.platform === 'win32')(
       process.stdout.write('grandchild-started\\n');
     `;
 
-    const parent = `
-      const child = require('node:child_process').spawn(
-        process.execPath,
-        ['-e', ${JSON.stringify(grandchild)}],
-        { stdio: 'inherit' },
-      );
-      child.unref();
-      process.exit(0);
-    `;
+    const parent = exitedParent(grandchild);
 
     const timeoutMs = 300;
     const startedAt = Date.now();
@@ -380,15 +360,7 @@ test.skipIf(process.platform === 'win32')(
       process.stderr.write('descendant-started\\n');
     `;
 
-    const parent = `
-      const child = require('node:child_process').spawn(
-        process.execPath,
-        ['-e', ${JSON.stringify(grandchild)}],
-        { stdio: 'inherit' },
-      );
-      child.unref();
-      process.exit(0);
-    `;
+    const parent = exitedParent(grandchild);
 
     const result = await runBoundedSubprocess(process.execPath, ['-e', parent], {
       timeoutMs: 1800,
@@ -400,6 +372,10 @@ test.skipIf(process.platform === 'win32')(
     assert.equal(result.timedOut, false);
     assert.equal(result.stdoutTruncated, true);
     assert.equal(result.exitCode, 0);
+    assert.equal(result.closeObserved, true);
+    assert.equal(result.terminationRequestConfirmed, true);
+    assert.equal(result.terminationError, null);
+    assert.equal(result.stdout.toString(), 'overflow');
     assert.match(result.stderr.toString(), /descendant-started/);
     await new Promise((resolve) => setTimeout(resolve, naturalExitMs + 100));
     assert.equal(existsSync(marker), false, subprocessFailure('output-limit descendant cleanup', result));
@@ -410,18 +386,11 @@ test('bounded subprocess rejects invalid per-stream limits before any spawn', as
   const root = mkdtempSync(path.join(os.tmpdir(), 'vida-subprocess-invalid-limit-'));
   roots.push(root);
 
-  const invalidLimits = [
-    ['stdoutLimitBytes', -1],
-    ['stdoutLimitBytes', 1.5],
-    ['stdoutLimitBytes', Number.NaN],
-    ['stdoutLimitBytes', Number.POSITIVE_INFINITY],
-    ['stdoutLimitBytes', Number.MAX_SAFE_INTEGER + 1],
-    ['stderrLimitBytes', -1],
-    ['stderrLimitBytes', 1.5],
-    ['stderrLimitBytes', Number.NaN],
-    ['stderrLimitBytes', Number.POSITIVE_INFINITY],
-    ['stderrLimitBytes', Number.MAX_SAFE_INTEGER + 1],
-  ] as const;
+  const invalidValues = [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1];
+
+  const invalidLimits = ['stdoutLimitBytes', 'stderrLimitBytes'].flatMap((option) =>
+    invalidValues.map((value) => [option, value] as const),
+  );
 
   for (const [index, [option, value]] of invalidLimits.entries()) {
     const marker = path.join(root, `spawned-${index}.txt`);
