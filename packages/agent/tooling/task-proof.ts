@@ -95,13 +95,14 @@ function testSize(file: string, text: string) {
     return actual > limit ? [key + ' ' + actual + '/' + limit] : [];
   });
 
-  return { ...size, over };
+  return { sites, size: { ...size, over } };
 }
 
 /** Touching a suite that is over a limit must shrink it: no exceeded measure grows and one decreases. */
 function requireSize(file: string, text: string, previous: string) {
-  const result = testSize(file, text);
-  const prior = new Map(previous ? Object.entries(testSize(file, previous)) : []);
+  const { size: result, sites } = testSize(file, text);
+  const baseline = previous ? testSize(file, previous) : undefined;
+  const prior = new Map(baseline ? Object.entries(baseline.size) : []);
   const current = new Map(Object.entries(result));
 
   const changes = result.over.map((entry) => {
@@ -115,7 +116,7 @@ function requireSize(file: string, text: string, previous: string) {
   if (result.over.length && !shrunk)
     throw new Error('Split or shrink the test suite: ' + file + ' (' + result.over.join(', ') + ')');
 
-  return result;
+  return { size: result, sites, priorSites: baseline?.sites ?? [] };
 }
 
 /** New disabled registrations are refused statically; edits to an existing disabled registration keep its identity. */
@@ -163,9 +164,9 @@ function registrationFactories(call: Node, ancestors: readonly Node[]) {
   return call.arguments.map((argument) => registrationInput(argument, ancestors));
 }
 
-function inspectSuite(file: string, text: string) {
+function inspectSuite(file: string, text: string, registrationsInSource = testRegistrationSites(text, file)) {
   const ast = parse(text, { sourceType: 'unambiguous', plugins: typescriptSyntaxPlugins(file) });
-  const sites = new Map(testRegistrationSites(text, file).map((site) => [site.start, site]));
+  const sites = new Map(registrationsInSource.map((site) => [site.start, site]));
   const registrations: Registration[] = [];
   const bodies = new Map<string, number>();
   const disabled = new Map<string, number>();
@@ -353,13 +354,12 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
     return undefined;
   }
 
-  const sizes = new Map(
-    pair.tests.map(({ file, before }) => {
-      const previous = /^0+$/u.test(before) ? '' : snapshot.previousBlob(before);
+  const suites = pair.tests.map(({ file, before }) => {
+    const previous = /^0+$/u.test(before) ? '' : snapshot.previousBlob(before);
+    const text = snapshot.stagedText(file) ?? '';
 
-      return [file, requireSize(file, snapshot.stagedText(file) ?? '', previous)];
-    }),
-  );
+    return { file, before, text, previous, ...requireSize(file, text, previous) };
+  });
 
   const replacementSuites = new Set(declarations.flatMap((entry) => ('replaces' in entry ? [entry.test] : [])));
   const defects = declarations.filter((entry) => 'defect' in entry);
@@ -415,14 +415,11 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
     return { file, beforeBytes: Buffer.byteLength(previous), afterBytes: 0, lines: 0, longestCase: 0 };
   });
 
-  for (const { file, before } of pair.tests) {
-    const text = snapshot.stagedText(file) ?? '';
-    const size = sizes.get(file)!;
-    const current = inspectSuite(file, text);
+  for (const { file, before, text, previous, size, sites, priorSites } of suites) {
+    const current = inspectSuite(file, text, sites);
 
     if (!current.count) throw new Error('Missing Bun test registration: ' + file);
-    const previous = /^0+$/u.test(before) ? '' : snapshot.previousBlob(before);
-    const prior = inspectSuite(file, previous);
+    const prior = inspectSuite(file, previous, priorSites);
     changes.push({
       file,
       beforeBytes: Buffer.byteLength(previous),
@@ -795,7 +792,7 @@ if (import.meta.main) {
     .sort();
 
   if (!files.length) throw new Error('No test suites found.');
-  const results = files.map((file) => ({ file, ...testSize(file, readFileSync(path.join(root, file), 'utf8')) }));
+  const results = files.map((file) => ({ file, ...testSize(file, readFileSync(path.join(root, file), 'utf8')).size }));
   const oversized = results.filter((result) => result.over.length).sort((a, b) => b.lines - a.lines);
   console.log(
     JSON.stringify(

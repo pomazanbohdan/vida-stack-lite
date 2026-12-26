@@ -452,6 +452,23 @@ test('retired registrations need exact, complete replacement evidence even when 
   ]);
 });
 
+test('size and registration checks share one prior blob per proof and refresh it on the next proof', () => {
+  const change = reduceSuite(example, example.replace('toBe', 'toEqual'));
+  let reads = 0;
+  let prior = example;
+  change.previousBlob = () => {
+    reads += 1;
+
+    return prior;
+  };
+
+  expect(stagedTaskProof(change)).toBeUndefined();
+  expect(reads).toBe(1);
+  prior = example.replace('toBe', 'toEqual');
+  expect(() => stagedTaskProof(change)).toThrow(/Only cosmetic test changes/u);
+  expect(reads).toBe(2);
+});
+
 test('local registration inputs reveal row removal and location shifts preserve existing cases', () => {
   const register = "\ntest.each(rows)('row %s',(n)=>expect(value).toBe(n));";
   const before = header + '\nconst rows=[1,2];' + register;
