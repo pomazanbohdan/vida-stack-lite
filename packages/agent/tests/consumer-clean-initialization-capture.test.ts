@@ -58,72 +58,119 @@ function expectNoInitializationEffects(root: string): void {
   for (const relative of pendingPaths) expect(existsSync(path.join(root, ...relative.split('/')))).toBe(false);
 }
 
-test('captures approved file observations and protected project paths without effects', async () => {
-  const root = await makeFreshRepository('clean-init-capture-');
-  let passed = false;
+async function withCaptureRepository(prefix: string, check: (root: string) => void): Promise<void> {
+  const root = await makeFreshRepository(prefix);
 
   try {
-    mkdirSync(path.join(root, '.agent/work'), { recursive: true });
-    mkdirSync(path.join(root, '.vida'), { recursive: true });
-    writeFileSync(path.join(root, '.agent/work/evidence.txt'), 'work evidence\n');
-    writeFileSync(path.join(root, '.vida/state.txt'), 'vida state\n');
-    const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
-    const config = mutableConfigAt(configPath);
-    config.paths.defaults.project_root = '.';
+    check(root);
+  } catch (error) {
+    console.error('Retained failed clean-init capture fixture: ' + root);
+    throw error;
+  }
 
-    const products = [
-      {
-        id: 'agent',
-        root: 'packages/agent',
-        prefix: 'AGENT',
-        selectors: ['packages/agent/src/**', 'packages/agent/bin/**', 'packages/agent/tests/**'],
-      },
-      {
-        id: 'codex',
-        root: 'packages/codex',
-        prefix: 'CODEX',
-        selectors: ['packages/codex/package.json'],
-      },
-      {
-        id: 'powers',
-        root: 'packages/powers',
-        prefix: 'POWERS',
-        selectors: ['packages/powers/skills/**', 'packages/powers/tests/**'],
-      },
-    ] as const;
+  rmSync(root, { recursive: true, force: true });
+}
 
-    const templateProject = config.projects[0];
+function configureProducts(root: string) {
+  mkdirSync(path.join(root, '.agent/work'), { recursive: true });
+  mkdirSync(path.join(root, '.vida'), { recursive: true });
+  writeFileSync(path.join(root, '.agent/work/evidence.txt'), 'work evidence\n');
+  writeFileSync(path.join(root, '.vida/state.txt'), 'vida state\n');
+  const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
+  const config = mutableConfigAt(configPath);
+  config.paths.defaults.project_root = '.';
 
-    if (templateProject === undefined) throw new Error('fixture project is missing');
-    config.projects = products.map((product) => {
-      const project = structuredClone(templateProject);
-      project.project_id = product.id;
-      project.title = product.id;
-      project.prefix = product.prefix;
-      project.project_root = product.root;
-      project.code_selectors = [...product.selectors];
-      project.documents.root = `${product.root}/docs`;
-      project.documents.index = `${product.root}/AGENT.sidecar.md`;
-      project.documents.requirements.root = `${product.root}/docs/requirements`;
-      project.documents.requirements.areas = {};
-      project.documents.research = `${product.root}/docs/research`;
-      project.documents.decisions = `${product.root}/docs/decisions`;
-      project.work_items.storage_root = `${product.root}/backlogs`;
-      project.delivery_group = product.id;
+  const products = [
+    {
+      id: 'agent',
+      root: 'packages/agent',
+      prefix: 'AGENT',
+      selectors: ['packages/agent/src/**', 'packages/agent/bin/**', 'packages/agent/tests/**'],
+    },
+    {
+      id: 'codex',
+      root: 'packages/codex',
+      prefix: 'CODEX',
+      selectors: ['packages/codex/package.json'],
+    },
+    {
+      id: 'powers',
+      root: 'packages/powers',
+      prefix: 'POWERS',
+      selectors: ['packages/powers/skills/**', 'packages/powers/tests/**'],
+    },
+  ] as const;
 
-      if (product.id === 'agent') project.path_overrides = { tests_root: 'packages/agent/custom-tests' };
+  const templateProject = config.projects[0];
 
-      return project;
-    });
-    config.integrations.providers = products.map((product) => ({
-      id: `local-${product.id}`,
-      provider: 'local',
-      project_id: product.id,
-      tenant_id: 'local',
-      namespace: product.id,
-    }));
-    config.teams['default-development']!.allowed_projects = products.map((product) => product.id);
-    writeFileSync(configPath, stringify(config));
+  if (templateProject === undefined) throw new Error('fixture project is missing');
+  config.projects = products.map((product) => {
+    const project = structuredClone(templateProject);
+    project.project_id = product.id;
+    project.title = product.id;
+    project.prefix = product.prefix;
+    project.project_root = product.root;
+    project.code_selectors = [...product.selectors];
+    project.documents.root = `${product.root}/docs`;
+    project.documents.index = `${product.root}/AGENT.sidecar.md`;
+    project.documents.requirements.root = `${product.root}/docs/requirements`;
+    project.documents.requirements.areas = {};
+    project.documents.research = `${product.root}/docs/research`;
+    project.documents.decisions = `${product.root}/docs/decisions`;
+    project.work_items.storage_root = `${product.root}/backlogs`;
+    project.delivery_group = product.id;
+
+    if (product.id === 'agent') project.path_overrides = { tests_root: 'packages/agent/custom-tests' };
+
+    return project;
+  });
+  config.integrations.providers = products.map((product) => ({
+    id: `local-${product.id}`,
+    provider: 'local',
+    project_id: product.id,
+    tenant_id: 'local',
+    namespace: product.id,
+  }));
+  config.teams['default-development']!.allowed_projects = products.map((product) => product.id);
+  writeFileSync(configPath, stringify(config));
+
+  return products;
+}
+
+function configureNestedProject(root: string, defaultRoot?: string) {
+  const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
+  const config = mutableConfigAt(configPath);
+  const project = config.projects[0];
+
+  if (!project) throw new Error('fixture project is missing');
+  project.project_root = 'packages/fixture';
+  mkdirSync(path.join(root, 'packages/fixture'), { recursive: true });
+
+  if (defaultRoot !== undefined) config.paths.defaults.project_root = defaultRoot;
+  writeFileSync(configPath, stringify(config));
+
+  return { config, configPath, project };
+}
+
+function captureRequest(root: string, mapping: string) {
+  return { projectRoot: root, repository: 'lifecycle-fixture', projectMappings: [mapping] };
+}
+
+function expectProtectedOverlap(root: string, mapping: string): void {
+  const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
+  const config = readFileSync(configPath);
+  const sidecar = readFileSync(path.join(root, 'AGENT.sidecar.md'));
+  expect(() => captureConsumerCleanInitializationV2(captureRequest(root, mapping))).toThrow(
+    /protected archive source or target/u,
+  );
+  expect(readFileSync(configPath).equals(config)).toBe(true);
+  expect(readFileSync(path.join(root, 'AGENT.sidecar.md')).equals(sidecar)).toBe(true);
+  expectNoInitializationEffects(root);
+}
+
+test('captures approved file observations and protected project paths without effects', async () => {
+  await withCaptureRepository('clean-init-capture-', (root) => {
+    const products = configureProducts(root);
 
     const managed = [
       'agent-runtime.config.v1.yaml',
@@ -190,19 +237,12 @@ test('captures approved file observations and protected project paths without ef
     for (const [relative, bytes] of before)
       expect(readFileSync(path.join(root, ...relative.split('/'))).equals(bytes)).toBe(true);
     expectNoInitializationEffects(root);
-    passed = true;
-  } finally {
-    if (passed) rmSync(root, { recursive: true, force: true });
-    else console.error('Retained failed clean-init capture fixture: ' + root);
-  }
+  });
 });
 
 test('refuses mismatched clean-init bindings and occupied history without writing', async () => {
-  const root = await makeFreshRepository('clean-init-capture-binding-');
-  let passed = false;
-
-  try {
-    const request = { projectRoot: root, repository: 'lifecycle-fixture', projectMappings: ['fixture=.'] };
+  await withCaptureRepository('clean-init-capture-binding-', (root) => {
+    const request = captureRequest(root, 'fixture=.');
     const operationId = '00000000-0000-4000-8000-000000000014';
     const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
     const managed = path.join(root, 'AGENTS.md');
@@ -268,183 +308,117 @@ test('refuses mismatched clean-init bindings and occupied history without writin
     expect(readFileSync(managed)).toEqual(managedBefore);
 
     for (const relative of pendingPaths.slice(0, 2)) expect(existsSync(path.join(root, relative))).toBe(false);
-    passed = true;
-  } finally {
-    if (passed) rmSync(root, { recursive: true, force: true });
-    else console.error('Retained failed clean-init binding fixture: ' + root);
-  }
+  });
 });
 
 test(
   'refuses unavailable or changed native capture observations without effects',
   async () => {
-    const root = await makeFreshRepository('clean-init-capture-freshness-');
-
-    const packageBinding = spyOn(initCore, 'captureInitializationRuntimeBinding').mockReturnValue({
-      version: '1.0.0',
-      bundle_identity: 'fixture-runtime-package',
-      resource_digest: 'a'.repeat(64),
-    });
-
-    let passed = false;
-
-    try {
-      const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
-      const config = mutableConfigAt(configPath);
-      const project = config.projects[0];
-
-      if (!project) throw new Error('fixture project is missing');
-      project.project_root = 'packages/fixture';
-      mkdirSync(path.join(root, 'packages/fixture'), { recursive: true });
-      writeFileSync(configPath, stringify(config));
-
-      const request = {
-        projectRoot: root,
-        repository: 'lifecycle-fixture',
-        projectMappings: ['fixture=packages/fixture'],
-      };
-
-      const configBefore = readFileSync(configPath);
-      const managedPath = path.join(root, 'AGENTS.md');
-      const managedBefore = readFileSync(managedPath);
-      const requireAccess = safeRepositoryAccess.requireSafeRepositoryAccess;
-
-      type Access = ReturnType<typeof requireAccess>;
-
-      function expectRefusal(message: string, modify: (access: Access) => Access): void {
-        const spy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((directory) => {
-          const access = requireAccess(directory);
-
-          return access.repository_root === root ? modify(access) : access;
-        });
-
-        try {
-          expect(() => captureConsumerCleanInitializationV2(request)).toThrow(message);
-          expectNoInitializationEffects(root);
-        } finally {
-          spy.mockRestore();
-        }
-      }
-
-      expectRefusal('native verified single-file capture is unavailable', (owner) => {
-        const { observeFileIdentity: _identity, ...withoutIdentity } = owner;
-
-        return withoutIdentity;
+    await withCaptureRepository('clean-init-capture-freshness-', (root) => {
+      const packageBinding = spyOn(initCore, 'captureInitializationRuntimeBinding').mockReturnValue({
+        version: '1.0.0',
+        bundle_identity: 'fixture-runtime-package',
+        resource_digest: 'a'.repeat(64),
       });
 
-      let fileObservations = 0;
-      expectRefusal('file identity or parent changed during capture', (owner) => ({
-        ...owner,
-        observeFileIdentity(target, label) {
-          const observe = owner.observeFileIdentity;
+      try {
+        const { config, configPath, project } = configureNestedProject(root);
 
-          if (!observe) throw new Error('fixture file identity capability is missing');
-          const identity = observe(target, label);
+        const request = captureRequest(root, 'fixture=packages/fixture');
 
-          if (target === 'AGENTS.md' && label === 'clean initialization file' && ++fileObservations === 2)
-            return identity + ':fixture-changed';
+        const configBefore = readFileSync(configPath);
+        const managedPath = path.join(root, 'AGENTS.md');
+        const managedBefore = readFileSync(managedPath);
+        const requireAccess = safeRepositoryAccess.requireSafeRepositoryAccess;
 
-          return identity;
-        },
-      }));
-      expect(fileObservations).toBe(2);
+        type Access = ReturnType<typeof requireAccess>;
 
-      let rootObservations = 0;
-      expectRefusal('project root changed during capture', (owner) => ({
-        ...owner,
-        directoryIdentity(target, label) {
-          const identity = owner.directoryIdentity(target, label);
+        function expectRefusal(message: string, modify: (access: Access) => Access): void {
+          const spy = spyOn(safeRepositoryAccess, 'requireSafeRepositoryAccess').mockImplementation((directory) => {
+            const access = requireAccess(directory);
 
-          if (target === '.' && label === 'clean initialization root' && ++rootObservations === 2)
-            return identity + ':fixture-changed';
+            return access.repository_root === root ? modify(access) : access;
+          });
 
-          return identity;
-        },
-      }));
-      expect(rootObservations).toBe(2);
+          try {
+            expect(() => captureConsumerCleanInitializationV2(request)).toThrow(message);
+            expectNoInitializationEffects(root);
+          } finally {
+            spy.mockRestore();
+          }
+        }
 
-      const plan = captureConsumerCleanInitializationV2(request);
-      expect(plan.preserved.some((entry) => entry.path === 'AGENTS.md')).toBe(true);
-      expect(readFileSync(configPath)).toEqual(configBefore);
-      expect(readFileSync(managedPath)).toEqual(managedBefore);
-      expectNoInitializationEffects(root);
+        expectRefusal('native verified single-file capture is unavailable', (owner) => {
+          const { observeFileIdentity: _identity, ...withoutIdentity } = owner;
 
-      const unsafe = structuredClone(config);
-      unsafe.repository.policy = 'docs/./policy.json';
-      expect(() => consumerCleanInitializationProtectedPaths(unsafe)).toThrow('configured protected path is invalid');
+          return withoutIdentity;
+        });
 
-      project.code_selectors = ['**/*.ts'];
-      writeFileSync(configPath, stringify(config));
-      const broadConfig = readFileSync(configPath);
-      expect(() => captureConsumerCleanInitializationV2(request)).toThrow('protected archive source or target');
-      expect(readFileSync(configPath)).toEqual(broadConfig);
-      expect(readFileSync(managedPath)).toEqual(managedBefore);
-      expectNoInitializationEffects(root);
-      passed = true;
-    } finally {
-      packageBinding.mockRestore();
+        let fileObservations = 0;
+        expectRefusal('file identity or parent changed during capture', (owner) => ({
+          ...owner,
+          observeFileIdentity(target, label) {
+            const observe = owner.observeFileIdentity;
 
-      if (passed) rmSync(root, { recursive: true, force: true });
-      else console.error('Retained failed clean-init freshness fixture: ' + root);
-    }
+            if (!observe) throw new Error('fixture file identity capability is missing');
+            const identity = observe(target, label);
+
+            if (target === 'AGENTS.md' && label === 'clean initialization file' && ++fileObservations === 2)
+              return identity + ':fixture-changed';
+
+            return identity;
+          },
+        }));
+        expect(fileObservations).toBe(2);
+
+        let rootObservations = 0;
+        expectRefusal('project root changed during capture', (owner) => ({
+          ...owner,
+          directoryIdentity(target, label) {
+            const identity = owner.directoryIdentity(target, label);
+
+            if (target === '.' && label === 'clean initialization root' && ++rootObservations === 2)
+              return identity + ':fixture-changed';
+
+            return identity;
+          },
+        }));
+        expect(rootObservations).toBe(2);
+
+        const plan = captureConsumerCleanInitializationV2(request);
+        expect(plan.preserved.some((entry) => entry.path === 'AGENTS.md')).toBe(true);
+        expect(readFileSync(configPath)).toEqual(configBefore);
+        expect(readFileSync(managedPath)).toEqual(managedBefore);
+        expectNoInitializationEffects(root);
+
+        const unsafe = structuredClone(config);
+        unsafe.repository.policy = 'docs/./policy.json';
+        expect(() => consumerCleanInitializationProtectedPaths(unsafe)).toThrow('configured protected path is invalid');
+
+        project.code_selectors = ['**/*.ts'];
+        writeFileSync(configPath, stringify(config));
+        const broadConfig = readFileSync(configPath);
+        expect(() => captureConsumerCleanInitializationV2(request)).toThrow('protected archive source or target');
+        expect(readFileSync(configPath)).toEqual(broadConfig);
+        expect(readFileSync(managedPath)).toEqual(managedBefore);
+        expectNoInitializationEffects(root);
+      } finally {
+        packageBinding.mockRestore();
+      }
+    });
   },
   process.platform === 'win32' ? 30_000 : 5_000,
 );
 
 test('refuses an explicit repository-root project without changing managed inputs', async () => {
-  const root = await makeFreshRepository('clean-init-capture-root-');
-  let passed = false;
-
-  try {
-    const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
-    const config = readFileSync(configPath);
-    const sidecar = readFileSync(path.join(root, 'AGENT.sidecar.md'));
-    expect(() =>
-      captureConsumerCleanInitializationV2({
-        projectRoot: root,
-        repository: 'lifecycle-fixture',
-        projectMappings: ['fixture=.'],
-      }),
-    ).toThrow(/protected archive source or target/u);
-    expect(readFileSync(configPath).equals(config)).toBe(true);
-    expect(readFileSync(path.join(root, 'AGENT.sidecar.md')).equals(sidecar)).toBe(true);
-    expectNoInitializationEffects(root);
-    passed = true;
-  } finally {
-    if (passed) rmSync(root, { recursive: true, force: true });
-    else console.error('Retained failed root-wide clean-init fixture: ' + root);
-  }
+  await withCaptureRepository('clean-init-capture-root-', (root) => {
+    expectProtectedOverlap(root, 'fixture=.');
+  });
 });
 
 test('refuses a non-dot protected default overlap without changing managed inputs', async () => {
-  const root = await makeFreshRepository('clean-init-capture-default-overlap-');
-  let passed = false;
-
-  try {
-    mkdirSync(path.join(root, 'packages/fixture'), { recursive: true });
-    const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
-    const config = mutableConfigAt(configPath);
-    const project = config.projects[0];
-
-    if (project === undefined) throw new Error('fixture project is missing');
-    project.project_root = 'packages/fixture';
-    config.paths.defaults.project_root = '.agent';
-    writeFileSync(configPath, stringify(config));
-    const before = readFileSync(configPath);
-    const sidecar = readFileSync(path.join(root, 'AGENT.sidecar.md'));
-    expect(() =>
-      captureConsumerCleanInitializationV2({
-        projectRoot: root,
-        repository: 'lifecycle-fixture',
-        projectMappings: ['fixture=packages/fixture'],
-      }),
-    ).toThrow(/protected archive source or target/u);
-    expect(readFileSync(configPath).equals(before)).toBe(true);
-    expect(readFileSync(path.join(root, 'AGENT.sidecar.md')).equals(sidecar)).toBe(true);
-    expectNoInitializationEffects(root);
-    passed = true;
-  } finally {
-    if (passed) rmSync(root, { recursive: true, force: true });
-    else console.error('Retained failed default-overlap clean-init fixture: ' + root);
-  }
+  await withCaptureRepository('clean-init-capture-default-overlap-', (root) => {
+    configureNestedProject(root, '.agent');
+    expectProtectedOverlap(root, 'fixture=packages/fixture');
+  });
 });

@@ -1127,9 +1127,6 @@
   "tests/cedar-validation.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 3
     }
   },
   "tests/clean-cli.test.ts": {

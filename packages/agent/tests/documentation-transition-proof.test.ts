@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,7 +13,7 @@ import {
   parseForwardPolicyIdentity,
   verifyCommittedParentPolicyProof,
 } from '../src/documentation/transition-proof.ts';
-import { expectReturned } from './helpers/expect-rejection.ts';
+import { expectAsyncReturned, expectReturned } from './helpers/expect-rejection.ts';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const schemaIds = {
@@ -140,15 +139,63 @@ function schemaId(schema: unknown): string | undefined {
   return isStringValue(id) && Object.values(schemaIds).some((expected) => expected === id) ? id : undefined;
 }
 
-async function expectAsyncReturned<T>(operation: () => Promise<T>): Promise<T> {
-  let result: { value: T } | undefined;
-  await assert.doesNotReject(async () => {
-    result = { value: await operation() };
-  });
+type CheckpointFixture = ReturnType<typeof forwardCheckpointFixture>;
 
-  if (!result) throw new Error('Expected documentation proof operation to fulfill.');
+function produceBaseline(fixture: CheckpointFixture) {
+  const checkpoint = expectReturned(() =>
+    runtime.produceDocumentationClearCheckpoint({ ...fixture.input, phase: 'baseline' }),
+  );
 
-  return result.value;
+  expect(checkpoint.status).toBe('pass');
+
+  return checkpoint;
+}
+
+async function importFreshProof() {
+  // Bun's qualified fresh-query loader gives this module instance a new identity.
+  // Keep the ordinary static import above for the real valid-policy contract.
+  const freshValue: unknown = await expectAsyncReturned(
+    () => import(`../src/documentation/transition-proof.ts?lazy=${randomUUID()}`),
+  );
+
+  if (!isTransitionProofModule(freshValue)) throw new Error('Fresh transition-proof module is malformed');
+
+  return freshValue;
+}
+
+const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+
+function persistEvent(fixture: CheckpointFixture, id: string, file: string, oldBytes: Buffer, newBytes: Buffer) {
+  const bytes = Buffer.from(
+    JSON.stringify({
+      schema: 'DocumentationChangeEvent/v1',
+      event_id: id,
+      logical_edit_id: id,
+      work_id: fixture.input.work_id,
+      source_revision: fixture.input.source_revision,
+      operation: 'finalize',
+      document_id: file,
+      path_before: file,
+      path_after: file,
+      before_sha256: sha(oldBytes),
+      after_sha256: sha(newBytes),
+      actor: 'project:forward-checkpoint-test',
+      pointer: 'TEST SETUP: committed parent observation',
+      timestamp: '2026-09-29T00:00:00.000Z',
+    }),
+  );
+
+  writeFileSync(path.join(fixture.root, `${id}.json`), bytes);
+}
+
+function fileChange(file: string, before: Buffer, after: Buffer) {
+  return {
+    path: file,
+    old_sha256: sha(before),
+    new_sha256: sha(after),
+    old_size: before.byteLength,
+    new_size: after.byteLength,
+  };
 }
 
 test('forward CLEAR checkpoint parser accepts producer bytes and rejects digest and status tampering', () => {
@@ -156,11 +203,7 @@ test('forward CLEAR checkpoint parser accepts producer bytes and rejects digest 
   let passed = false;
 
   try {
-    const checkpoint = expectReturned(() =>
-      runtime.produceDocumentationClearCheckpoint({ ...fixture.input, phase: 'baseline' }),
-    );
-
-    expect(checkpoint.status).toBe('pass');
+    const checkpoint = produceBaseline(fixture);
 
     const producerBytes = Buffer.from(JSON.stringify(checkpoint));
     expect(expectReturned(() => parseForwardClearCheckpoint(producerBytes))).toEqual(checkpoint);
@@ -219,26 +262,15 @@ test('forward proof parsers compile private Ajv validators on first use', async 
   let passed = false;
 
   try {
-    const checkpoint = expectReturned(() =>
-      runtime.produceDocumentationClearCheckpoint({ ...fixture.input, phase: 'baseline' }),
-    );
-
-    expect(checkpoint.status).toBe('pass');
+    const checkpoint = produceBaseline(fixture);
     const producerBytes = Buffer.from(JSON.stringify(checkpoint));
-    // An earlier ordinary case may already have warmed the one shared owner.
-    const checkpointCompiles = observedSchemaIds().length;
-    expect(checkpointCompiles).toBeLessThanOrEqual(1);
-    const producerCompilations = Array.from({ length: checkpointCompiles }, () => schemaIds.checkpoint);
-    expect(observedSchemaIds()).toEqual(producerCompilations);
+    // Earlier cases can independently warm the producer's policy and checkpoint validators.
+    const producerCompilations = observedSchemaIds();
+    const checkpointCompiles = producerCompilations.filter((id) => id === schemaIds.checkpoint).length;
+    expect(new Set(producerCompilations).size).toBe(producerCompilations.length);
+    expect(producerCompilations.every((id) => id === schemaIds.policy || id === schemaIds.checkpoint)).toBe(true);
 
-    // Bun's qualified fresh-query loader gives this module instance a new identity.
-    // Keep the ordinary static import above for the real valid-policy contract.
-    const freshValue: unknown = await expectAsyncReturned(
-      () => import(`../src/documentation/transition-proof.ts?lazy=${randomUUID()}`),
-    );
-
-    if (!isTransitionProofModule(freshValue)) throw new Error('Fresh transition-proof module is malformed');
-    const fresh = freshValue;
+    const fresh = await importFreshProof();
     // Import captures the scope schema but defers Ajv compilation until the
     // selected-forward proof validates accepted scope bytes.
 
@@ -263,10 +295,14 @@ test('forward proof parsers compile private Ajv validators on first use', async 
     ] as const;
 
     for (const { id, parse, message } of parsers) {
-      expect(() => parse(Buffer.from('{}'))).toThrow(message);
-      expect(observedSchemaIds().filter((observed) => observed === id)).toHaveLength(1);
-      expect(() => parse(Buffer.from('{}'))).toThrow(message);
-      expect(observedSchemaIds().filter((observed) => observed === id)).toHaveLength(1);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(() => parse(Buffer.from('{}'))).toThrow(message);
+        expect(
+          observedSchemaIds()
+            .slice(producerCompilations.length)
+            .filter((observed) => observed === id),
+        ).toHaveLength(1);
+      }
     }
 
     // The normal transition-proof import shares the checkpoint owner warmed by
@@ -322,15 +358,10 @@ test('committed parent policy proof accepts persisted checkpoint and event bindi
   let passed = false;
 
   try {
-    const before = Buffer.from('current\n');
-    const after = Buffer.from('current parent edit\n');
     const documentPath = 'docs/agent-instructions/current.md';
-    writeFileSync(path.join(fixture.root, documentPath), before);
-
-    const baseline = expectReturned(() =>
-      runtime.produceDocumentationClearCheckpoint({ ...fixture.input, phase: 'baseline' }),
-    );
-
+    const before = readFileSync(path.join(fixture.root, documentPath));
+    const after = Buffer.from('current parent edit\n');
+    const baseline = produceBaseline(fixture);
     const baselinePath = `.agent/work/${fixture.input.work_id}/documentation-baseline-0001.v1.json`;
     const baselineBytes = Buffer.from(JSON.stringify(baseline));
     writeFileSync(path.join(fixture.root, baselinePath), baselineBytes);
@@ -349,49 +380,9 @@ test('committed parent policy proof accepts persisted checkpoint and event bindi
     const closeoutBytes = Buffer.from(JSON.stringify(closeout));
     writeFileSync(path.join(fixture.root, 'closeout.json'), closeoutBytes);
     const policyBytes = readFileSync(path.join(fixture.root, baseline.policy_path));
-    const sha = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
-
-    const event = (id: string, file: string, oldBytes: Buffer, newBytes: Buffer) =>
-      Buffer.from(
-        JSON.stringify({
-          schema: 'DocumentationChangeEvent/v1',
-          event_id: id,
-          logical_edit_id: id,
-          work_id: fixture.input.work_id,
-          source_revision: fixture.input.source_revision,
-          operation: 'finalize',
-          document_id: file,
-          path_before: file,
-          path_after: file,
-          before_sha256: sha(oldBytes),
-          after_sha256: sha(newBytes),
-          actor: 'project:forward-checkpoint-test',
-          pointer: 'TEST SETUP: committed parent observation',
-          timestamp: '2026-09-29T00:00:00.000Z',
-        }),
-      );
-
-    const policyEventBytes = event('policy-event', baseline.policy_path, Buffer.from('prior policy'), policyBytes);
-    const documentEventBytes = event('document-event', documentPath, before, after);
-    writeFileSync(path.join(fixture.root, 'policy-event.json'), policyEventBytes);
-    writeFileSync(path.join(fixture.root, 'document-event.json'), documentEventBytes);
-
-    const changes = [
-      {
-        path: baseline.policy_path,
-        old_sha256: sha(Buffer.from('prior policy')),
-        new_sha256: sha(policyBytes),
-        old_size: Buffer.byteLength('prior policy'),
-        new_size: policyBytes.byteLength,
-      },
-      {
-        path: documentPath,
-        old_sha256: sha(before),
-        new_sha256: sha(after),
-        old_size: before.byteLength,
-        new_size: after.byteLength,
-      },
-    ];
+    const priorPolicy = Buffer.from('prior policy');
+    persistEvent(fixture, 'policy-event', baseline.policy_path, priorPolicy, policyBytes);
+    persistEvent(fixture, 'document-event', documentPath, before, after);
 
     const proof = {
       baselineBytes: readFileSync(path.join(fixture.root, baselinePath)),
@@ -399,7 +390,7 @@ test('committed parent policy proof accepts persisted checkpoint and event bindi
       baselinePath,
       policyEventBytes: readFileSync(path.join(fixture.root, 'policy-event.json')),
       documentEventBytes: readFileSync(path.join(fixture.root, 'document-event.json')),
-      changes,
+      changes: [fileChange(baseline.policy_path, priorPolicy, policyBytes), fileChange(documentPath, before, after)],
     };
 
     expect(expectReturned(() => verifyCommittedParentPolicyProof(proof))).toBe(baseline.policy_path);

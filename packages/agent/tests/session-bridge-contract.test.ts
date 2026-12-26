@@ -13,71 +13,78 @@ import * as bridge from '../src/orchestration/mastra-session-bridge.js';
 import * as contextReader from '../src/orchestration/configured-context.js';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
-function fixture() {
+function fixture(root: string) {
+  writeFileSync(
+    path.join(root, 'agent-runtime.config.v1.yaml'),
+    readFileSync(new URL('../templates/agent-runtime.config.template.v1.yaml', import.meta.url), 'utf8')
+      .replaceAll('{{REPOSITORY}}', 'contract-fixture')
+      .replaceAll('{{REPOSITORY_PREFIX}}', 'CONTRACTFIXTURE')
+      .replaceAll('{{PROJECT}}', 'sample')
+      .replaceAll('{{PRODUCT_PREFIX}}', 'SAMPLE')
+      .replaceAll('{{BUNDLE}}', 'vida-agent'),
+  );
+  writeFileSync(path.join(root, 'AGENTS.md'), 'Fixture policy');
+  writeFileSync(path.join(root, 'AGENT.sidecar.md'), 'Fixture source map');
+  mkdirSync(path.join(root, 'docs/agent-instructions'), { recursive: true });
+  writeFileSync(path.join(root, 'docs/agent-instructions/documentation-policy.v1.json'), '{}');
+  const config = loadRuntimeConfig(root);
+
+  const context = { work_id: 'contract-fixture', attempt: 2, scope_digest: 'b'.repeat(64) };
+
+  return { root, config, context };
+}
+
+type Fixture = ReturnType<typeof fixture>;
+
+function withFixture(check: (item: Fixture) => void) {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-session-contract-'));
 
   try {
-    writeFileSync(
-      path.join(root, 'agent-runtime.config.v1.yaml'),
-      readFileSync(new URL('../templates/agent-runtime.config.template.v1.yaml', import.meta.url), 'utf8')
-        .replaceAll('{{REPOSITORY}}', 'contract-fixture')
-        .replaceAll('{{REPOSITORY_PREFIX}}', 'CONTRACTFIXTURE')
-        .replaceAll('{{PROJECT}}', 'sample')
-        .replaceAll('{{PRODUCT_PREFIX}}', 'SAMPLE')
-        .replaceAll('{{BUNDLE}}', 'vida-agent'),
-    );
-    writeFileSync(path.join(root, 'AGENTS.md'), 'Fixture policy');
-    writeFileSync(path.join(root, 'AGENT.sidecar.md'), 'Fixture source map');
-    mkdirSync(path.join(root, 'docs/agent-instructions'), { recursive: true });
-    writeFileSync(path.join(root, 'docs/agent-instructions/documentation-policy.v1.json'), '{}');
-    const config = loadRuntimeConfig(root);
-
-    const selection: WorkItemSelection = {
-      team: 'default-development',
-      kind: 'task',
-      intent: 'task_execution',
-      project: config.projects[0]!.project_id,
-      risk_flags: [],
-      labels: [],
-    };
-
-    const context = { work_id: 'contract-fixture', attempt: 2, scope_digest: 'b'.repeat(64) };
-    const handoff = prepareSessionWorkflowHandoffFromConfig(config, selection, context);
-    const firstAction = handoff.actions[0];
-
-    if (!firstAction) throw new Error('maintained fixture has no first action');
-
-    return {
-      root,
-      config,
-      selection,
-      context,
-      action: {
-        ...firstAction,
-        action_id: 'a'.repeat(64),
-        assignment_index: 0,
-        stage_id: 'synthesize_task',
-      },
-    };
+    check(fixture(root));
+    rmSync(root, { recursive: true, force: true });
   } catch (error) {
-    console.error(`Retained failed session contract fixture: ${root}`);
+    console.error('Retained failed session contract fixture: ' + root);
     throw error;
   }
 }
 
+function requestInput({ config, context }: Fixture) {
+  const selection: WorkItemSelection = {
+    team: 'default-development',
+    kind: 'task',
+    intent: 'task_execution',
+    project: config.projects[0]!.project_id,
+    risk_flags: [],
+    labels: [],
+  };
+
+  const handoff = prepareSessionWorkflowHandoffFromConfig(config, selection, context);
+  const firstAction = handoff.actions[0];
+
+  if (!firstAction) throw new Error('maintained fixture has no first action');
+
+  return {
+    workflowId: 'task_execution',
+    configDigest: 'c'.repeat(64),
+    context,
+    action: {
+      ...firstAction,
+      action_id: 'a'.repeat(64),
+      assignment_index: 0,
+      stage_id: 'synthesize_task',
+    },
+  };
+}
+
 test('pure request builder preserves v1 fields and the known bindings digest without engine initialization', () => {
   expect(Object.hasOwn(contracts, 'buildSessionBridgeRequest')).toBe(true);
-  const item = fixture();
-  let passed = false;
+  withFixture((item) => {
+    const input = requestInput(item);
 
-  try {
     const request = contracts.buildSessionBridgeRequest({
       runId: 'fixture-run',
-      workflowId: 'task_execution',
-      configDigest: 'c'.repeat(64),
-      context: item.context,
+      ...input,
       waveIndex: 0,
-      action: item.action,
       configuredContext: null,
       priorResults: [],
     });
@@ -90,25 +97,18 @@ test('pure request builder preserves v1 fields and the known bindings digest wit
       action_id: 'a'.repeat(64),
       assignment_index: 0,
       stage_id: 'synthesize_task',
-      role: item.action.role,
+      role: input.action.role,
       config_digest: 'c'.repeat(64),
       scope_digest: 'b'.repeat(64),
       bindings_manifest_ref: '3a539c03846962ea9e14bfb3b53d4dfdd899594830c649b1f6bbada7917193d3',
     });
     expect(contracts.parseSessionBridgeRequest(request)).toEqual(request);
     expect(bridge.buildSessionBridgeRequest).toBe(contracts.buildSessionBridgeRequest);
-    passed = true;
-  } finally {
-    if (passed) rmSync(item.root, { recursive: true, force: true });
-    else console.error(`Retained failed session contract fixture: ${item.root}`);
-  }
+  });
 });
 
 test('request builder binds selected local context and corrective execution into the public request', () => {
-  const item = fixture();
-  let passed = false;
-
-  try {
+  withFixture((item) => {
     const configuredContext = {
       schema: 'ConfiguredContext/v1' as const,
       work_id: item.context.work_id,
@@ -165,13 +165,12 @@ test('request builder binds selected local context and corrective execution into
       evidence_refs: [],
     };
 
+    const input = requestInput(item);
+
     const request = contracts.buildSessionBridgeRequest({
       runId: 'corrective-run',
-      workflowId: 'task_execution',
-      configDigest: 'c'.repeat(64),
-      context: item.context,
+      ...input,
       waveIndex: 1,
-      action: item.action,
       configuredContext,
       priorResults: [priorResult],
       correctiveExecution,
@@ -189,8 +188,8 @@ test('request builder binds selected local context and corrective execution into
         scope_digest: item.context.scope_digest,
         work_id: item.context.work_id,
         attempt: item.context.attempt,
-        action_id: item.action.action_id,
-        stage_id: item.action.stage_id,
+        action_id: input.action.action_id,
+        stage_id: input.action.stage_id,
         configured_context_digest: configuredContext.digest,
         wave_index: 1,
         prior_results: [priorResult.output_digest],
@@ -202,11 +201,7 @@ test('request builder binds selected local context and corrective execution into
     });
     expect(contracts.parseSessionBridgeRequest(request)).toEqual(request);
     expect(bridge.buildSessionBridgeRequest).toBe(contracts.buildSessionBridgeRequest);
-    passed = true;
-  } finally {
-    if (passed) rmSync(item.root, { recursive: true, force: true });
-    else console.error(`Retained failed corrective request fixture: ${item.root}`);
-  }
+  });
 });
 
 test('contract-owned run state parser retains v1 unknown-key behavior and denies invalid attempts', () => {
@@ -235,10 +230,7 @@ test('contract-owned run state parser retains v1 unknown-key behavior and denies
 
 test('stage context reader preserves missing-stage denial and the no-context result', () => {
   expect(Object.hasOwn(contextReader, 'configuredContextForStage')).toBe(true);
-  const item = fixture();
-  let passed = false;
-
-  try {
+  withFixture((item) => {
     const noContextStage = item.config.workflows.task_execution?.stages.find(
       (stage) => (stage.context_source_ids?.length ?? 0) + (stage.context_skill_refs?.length ?? 0) === 0,
     );
@@ -257,18 +249,11 @@ test('stage context reader preserves missing-stage denial and the no-context res
       contextReader.configuredContextForStage(item.root, item.config, 'task_execution', 'missing-stage', item.context),
     ).toThrow('Configured context stage is missing');
     expect(bridge.configuredContextForStage).toBe(contextReader.configuredContextForStage);
-    passed = true;
-  } finally {
-    if (passed) rmSync(item.root, { recursive: true, force: true });
-    else console.error(`Retained failed session contract fixture: ${item.root}`);
-  }
+  });
 });
 
 test('stage context reader resolves an explicitly selected package resource', () => {
-  const item = fixture();
-  let passed = false;
-
-  try {
+  withFixture((item) => {
     const configuredStage = Object.entries(item.config.workflows).flatMap(([workflowId, workflow]) =>
       workflow.stages
         .filter((stage) => (stage.context_source_ids?.length ?? 0) + (stage.context_skill_refs?.length ?? 0) > 0)
@@ -289,20 +274,14 @@ test('stage context reader resolves an explicitly selected package resource', ()
     expect(configured?.attempt).toBe(item.context.attempt);
     expect(configured?.entries.length).toBeGreaterThan(0);
     expect(configured?.digest).toMatch(/^[a-f0-9]{64}$/);
-    passed = true;
-  } finally {
-    if (passed) rmSync(item.root, { recursive: true, force: true });
-    else console.error(`Retained failed configured stage fixture: ${item.root}`);
-  }
+  });
 });
 
-test('cold HostState and pure bridge contracts load without resolving the engine bridge', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'vida-session-contract-cold-host-'));
-  const packageRoot = path.resolve(import.meta.dirname, '..');
+function coldHostSource(packageRoot: string) {
   const hostStateUrl = pathToFileURL(path.join(packageRoot, 'src/host-state.ts')).href;
   const contractUrl = pathToFileURL(path.join(packageRoot, 'src/orchestration/mastra-session-bridge-contract.ts')).href;
 
-  const source = `
+  return `
     import { Database } from 'bun:sqlite';
     const denied = [];
     Bun.plugin({
@@ -317,6 +296,13 @@ test('cold HostState and pure bridge contracts load without resolving the engine
         );
       },
     });
+    function failure(status, error) {
+      process.exitCode = 1;
+      return {
+        marker: 'cold-host-contract/v1', status, denied,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
     let database;
     let databaseClosed = false;
     let result;
@@ -326,19 +312,19 @@ test('cold HostState and pure bridge contracts load without resolving the engine
         import(${JSON.stringify(contractUrl)}),
       ]);
       database = new Database('cold-host.sqlite', { create: true, strict: true });
-      const store = new host.HostStateStore(database, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+      const store = new host.HostStateStore(database, 'a'.repeat(64));
       const request = contracts.parseSessionBridgeRequest({
         schema: 'VidaSessionRequest/v1',
         run_id: 'cold-run',
         workflow_id: 'task_execution',
         wave_index: 0,
-        action_id: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        action_id: 'b'.repeat(64),
         assignment_index: 0,
         stage_id: 'synthesize_task',
         role: 'developer',
-        config_digest: 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
-        scope_digest: 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',
-        bindings_manifest_ref: 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+        config_digest: 'c'.repeat(64),
+        scope_digest: 'd'.repeat(64),
+        bindings_manifest_ref: 'e'.repeat(64),
       });
       const observation = contracts.parseSessionBridgeObservation({
         schema: 'VidaSessionObservation/v1',
@@ -348,7 +334,7 @@ test('cold HostState and pure bridge contracts load without resolving the engine
         tool_call_ref: 'cold-tool-call',
         status: 'reported_complete',
         summary: 'cold contract probe',
-        output_digest: 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+        output_digest: 'f'.repeat(64),
         evidence_refs: [],
       });
       const state = contracts.parseSessionBridgeRunState({
@@ -374,33 +360,26 @@ test('cold HostState and pure bridge contracts load without resolving the engine
         runId,
       };
     } catch (error) {
-      result = {
-        marker: 'cold-host-contract/v1',
-        status: 'error',
-        denied,
-        error: error instanceof Error ? error.message : String(error),
-      };
-      process.exitCode = 1;
+      result = failure('error', error);
     } finally {
       if (database !== undefined) {
         try {
           database.close();
           databaseClosed = true;
         } catch (error) {
-          result = {
-            marker: 'cold-host-contract/v1',
-            status: 'close-error',
-            denied,
-            error: error instanceof Error ? error.message : String(error),
-          };
-          process.exitCode = 1;
+          result = failure('close-error', error);
         }
       }
     }
     if (result && typeof result === 'object') result.databaseClosed = databaseClosed;
     process.stdout.write(JSON.stringify(result));
   `;
+}
 
+test('cold HostState and pure bridge contracts load without resolving the engine bridge', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'vida-session-contract-cold-host-'));
+  const packageRoot = path.resolve(import.meta.dirname, '..');
+  const source = coldHostSource(packageRoot);
   let retain = true;
 
   try {
@@ -437,7 +416,7 @@ test('cold HostState and pure bridge contracts load without resolving the engine
       observationStatus: 'reported_complete',
       unknownKeyStripped: true,
       runId: contracts.sessionBridgeRunId(
-        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        'a'.repeat(64),
         { work_id: 'cold-work', attempt: 1, scope_digest: 'scope' },
         'task_execution',
       ),

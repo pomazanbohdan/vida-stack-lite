@@ -4,6 +4,8 @@ import { validate } from '@cedar-policy/cedar-wasm/nodejs';
 import { copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import canonicalize from 'canonicalize';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { stringify as stringifyYaml } from 'yaml';
 import {
@@ -12,11 +14,7 @@ import {
   createConfiguredProjectAuthorizer,
   validateCedarPolicySet,
 } from '../src/authorization/cedar-boundary.ts';
-import {
-  canonicalJsonDigest,
-  type ProjectAuthorizationRequest,
-  type TrustedProjectIdentity,
-} from '../src/contracts/public-ingress.ts';
+import { type ProjectAuthorizationRequest, type TrustedProjectIdentity } from '../src/contracts/public-ingress.ts';
 import {
   loadProjectSetContext,
   requireAbsoluteRepositoryRoot,
@@ -187,7 +185,9 @@ function identity(): TrustedProjectIdentity {
   });
 }
 
-function identityWithChanges(changes: Readonly<Record<string, unknown>>) {
+type IdentityChange = Partial<Record<keyof TrustedProjectIdentity, string>>;
+
+function identityWithChanges(changes: IdentityChange) {
   const value = { ...identity() };
 
   for (const [key, replacement] of Object.entries(changes))
@@ -211,6 +211,91 @@ function invokeUntrusted<T>(
   return target.call(receiver, ...args);
 }
 
+const deniedClaims = {
+  decision: 'deny' as const,
+  diagnostics: ['authorization claims do not satisfy the configured project boundary'],
+};
+
+function checkClaimBoundaries(request: ProjectAuthorizationRequest, trusted: TrustedProjectIdentity) {
+  const { policy, schema_text } = config.authorization.cedar;
+  const context = [project, repositoryRoot, policy, schema_text] as const;
+
+  const invalidIdentity = (changes: IdentityChange, input = request) =>
+    invokeUntrusted(authorizeProject, [input, identityWithChanges(changes), ...context]);
+
+  expect(invalidIdentity({ role: 'viewer' }, { ...request, role: 'viewer' })).toEqual({
+    decision: 'deny',
+    diagnostics: [],
+  });
+
+  for (const change of [
+    { schema: 'TrustedProjectIdentity/v2' },
+    { source: 'untrusted-context' },
+    { principal: 'other-value' },
+    { role: 'other-value' },
+    { tenant: 'other-value' },
+    { project: 'other-value' },
+    { registry_hash: 'b'.repeat(64) },
+  ])
+    expect(invalidIdentity(change)).toEqual(deniedClaims);
+
+  for (const change of [
+    { tenant: 'other-tenant', resourceTenant: 'other-tenant' },
+    { project: 'other-project', resourceProject: 'other-project' },
+    { resourceTenant: 'other-tenant' },
+    { resourceProject: 'other-project' },
+    { registryHash: 'b'.repeat(64) },
+  ])
+    expect(authorizeProject({ ...request, ...change }, trusted, ...context)).toEqual(deniedClaims);
+
+  // Even matching caller and identity claims cannot extend the issued scope.
+  for (const [input, changes] of [
+    [{ tenant: 'other-tenant' }, { tenant: 'other-tenant' }],
+    [{ project: 'other-project' }, { project: 'other-project' }],
+    [{ resourceTenant: 'other-tenant' }, {}],
+    [{ resourceProject: 'other-project' }, {}],
+    [{ registryHash: 'b'.repeat(64) }, {}],
+    [{}, { registry_hash: 'b'.repeat(64) }],
+  ] as const)
+    expect(invalidIdentity(changes, { ...request, ...input })).toEqual(deniedClaims);
+}
+
+function checkAuthorizationReceipt(request: ProjectAuthorizationRequest, trusted: TrustedProjectIdentity) {
+  const { policy, schema_text } = config.authorization.cedar;
+  const rules = [repositoryRoot, policy, schema_text] as const;
+  const json = required(canonicalize(request), 'canonical authorization');
+  const digest = createHash('sha256').update(json).digest('hex');
+  const allowed = authorizeProject(request, trusted, project, ...rules);
+  expect(allowed).toMatchObject({ decision: 'allow', diagnostics: ['policy1'] });
+  expect(canonicalize(request)).toBe(json);
+  expect(allowed.receipt).toMatchObject({
+    schema: 'AuthorizationReceipt/v1',
+    source: 'cedar',
+    decision: 'allow',
+    principal: trusted.principal,
+    role: trusted.role,
+    tenant: trusted.tenant,
+    project: trusted.project,
+    action: 'write',
+    resourceTenant: project.repository_id,
+    resourceProject: projectBinding.project_id,
+    registry_hash: project.registry_hash,
+    operation_hash: request.operationHash,
+    decision_id: 'cedar-' + digest.slice(0, 24),
+  });
+  expect(required(allowed.receipt, 'authorization receipt').decision_id).toMatch(/^cedar-[a-f0-9]{24}$/);
+  expect(authorizeProject(request, trusted, { ...project }, ...rules)).toEqual({
+    decision: 'deny',
+    diagnostics: ['GAP-RTNEW-PATH-PROFILE-001: project context must be issued by loadProjectSetContext'],
+  });
+
+  const { operationHash: _ignored, ...withoutHash } = request;
+  const read = authorizeProject({ ...withoutHash, action: 'read' }, trusted, project, ...rules);
+  expect(read).toMatchObject({ decision: 'allow', diagnostics: ['policy0'] });
+  expect(read).not.toHaveProperty('receipt');
+  expect(authorizeProject(withoutHash, trusted, project, ...rules)).toEqual(deniedClaims);
+}
+
 test('Cedar capabilities fail closed on malformed boundaries', () => {
   expect(expectReturned(() => validateCedarPolicySet('permit(principal, action, resource);'))).toEqual({
     valid: true,
@@ -226,225 +311,32 @@ test('Cedar capabilities fail closed on malformed boundaries', () => {
   const authorize = expectReturned(() => createConfiguredProjectAuthorizer(repositoryRoot, config));
   expect(authorize).toBeTypeOf('function');
 
-  const invalidSchemaResult = authorizeProject(
-    authorizationRequest('a'.repeat(64)),
-    identity(),
-    project,
-    repositoryRoot,
-    config.authorization.cedar.policy,
-    'invalid schema',
-  );
+  const { policy, schema_text } = config.authorization.cedar;
+  const request = authorizationRequest('a'.repeat(64));
+  const trusted = identity();
 
-  expect(invalidSchemaResult).toMatchObject({ decision: 'deny' });
-  expect(Array.isArray(invalidSchemaResult.diagnostics)).toBe(true);
-  expect(invalidSchemaResult.diagnostics.length).toBeGreaterThan(0);
+  for (const [candidate, definition] of [
+    [policy, 'invalid schema'],
+    ['not cedar', schema_text],
+  ] as const) {
+    const result = authorizeProject(request, trusted, project, repositoryRoot, candidate, definition);
+    expect(result).toMatchObject({ decision: 'deny' });
+    expect(Array.isArray(result.diagnostics)).toBe(true);
+    expect(result.diagnostics.length).toBeGreaterThan(0);
 
-  const invalidPolicyResult = authorizeProject(
-    authorizationRequest('a'.repeat(64)),
-    identity(),
-    project,
-    repositoryRoot,
-    'not cedar',
-    config.authorization.cedar.schema_text,
-  );
-
-  expect(invalidPolicyResult).toMatchObject({ decision: 'deny' });
-  expect(Array.isArray(invalidPolicyResult.diagnostics)).toBe(true);
-  expect(invalidPolicyResult.diagnostics.length).toBeGreaterThan(0);
-  expect(invalidPolicyResult.diagnostics[0]).toBeTypeOf('string');
-  expect(invalidPolicyResult.diagnostics[0]).toMatch(/parse|token|input/i);
-  expect(authorize(authorizationRequest('a'.repeat(64)), identity(), project)).toMatchObject({ decision: 'allow' });
-  const validAuthorization = authorizationRequest('a'.repeat(64));
-  const validIdentity = identity();
-
-  const allowed = authorizeProject(
-    validAuthorization,
-    validIdentity,
-    project,
-    repositoryRoot,
-    config.authorization.cedar.policy,
-    config.authorization.cedar.schema_text,
-  );
-
-  expect(allowed).toMatchObject({ decision: 'allow', diagnostics: ['policy1'] });
-  const decisionId = allowed.receipt?.decision_id;
-  const authorizationDigest = expectReturned(() => canonicalJsonDigest(validAuthorization));
-  expect(authorizationDigest).toMatch(/^[a-f0-9]{64}$/);
-  const expectedDecisionId = 'cedar-' + authorizationDigest.slice(0, 24);
-  expect(allowed.receipt).toMatchObject({
-    schema: 'AuthorizationReceipt/v1',
-    source: 'cedar',
-    decision: 'allow',
-    operation_hash: validAuthorization.operationHash,
-  });
-  expect(required(allowed.receipt, 'authorization receipt').decision_id).toMatch(/^cedar-[a-f0-9]{24}$/);
-  expect(decisionId).toBe(expectedDecisionId);
-  expect(
-    authorizeProject(
-      validAuthorization,
-      validIdentity,
-      { ...project },
-      repositoryRoot,
-      config.authorization.cedar.policy,
-      config.authorization.cedar.schema_text,
-    ),
-  ).toEqual({
-    decision: 'deny',
-    diagnostics: ['GAP-RTNEW-PATH-PROFILE-001: project context must be issued by loadProjectSetContext'],
-  });
-  const { operationHash: _ignoredOperationHash, ...readAuthorization } = { ...validAuthorization, action: 'read' };
-
-  const readAllowed = authorizeProject(
-    readAuthorization,
-    validIdentity,
-    project,
-    repositoryRoot,
-    config.authorization.cedar.policy,
-    config.authorization.cedar.schema_text,
-  );
-
-  expect(readAllowed).toMatchObject({ decision: 'allow', diagnostics: ['policy0'] });
-  expect(readAllowed).not.toHaveProperty('receipt');
-  const { operationHash: _ignoredWriteHash, ...writeWithoutHash } = validAuthorization;
-  expect(
-    authorizeProject(
-      writeWithoutHash,
-      validIdentity,
-      project,
-      repositoryRoot,
-      config.authorization.cedar.policy,
-      config.authorization.cedar.schema_text,
-    ),
-  ).toEqual({
-    decision: 'deny',
-    diagnostics: ['authorization claims do not satisfy the configured project boundary'],
-  });
-  const viewerAuthorization = { ...validAuthorization, role: 'viewer' };
-  expect(
-    invokeUntrusted(authorizeProject, [
-      viewerAuthorization,
-      identityWithChanges({ role: 'viewer' }),
-      project,
-      repositoryRoot,
-      config.authorization.cedar.policy,
-      config.authorization.cedar.schema_text,
-    ]),
-  ).toEqual({ decision: 'deny', diagnostics: [] });
-
-  const identityFieldChanges: readonly (readonly [string, string])[] = [
-    ['schema', 'TrustedProjectIdentity/v2'],
-    ['source', 'untrusted-context'],
-  ];
-
-  for (const [field, value] of identityFieldChanges) {
-    expect(
-      invokeUntrusted(authorizeProject, [
-        validAuthorization,
-        identityWithChanges({ [field]: value }),
-        project,
-        repositoryRoot,
-        config.authorization.cedar.policy,
-        config.authorization.cedar.schema_text,
-      ]),
-    ).toEqual({
-      decision: 'deny',
-      diagnostics: ['authorization claims do not satisfy the configured project boundary'],
-    });
+    if (candidate === 'not cedar') {
+      expect(result.diagnostics[0]).toBeTypeOf('string');
+      expect(result.diagnostics[0]).toMatch(/parse|token|input/i);
+    }
   }
 
-  for (const field of ['principal', 'role', 'tenant', 'project']) {
-    expect(
-      invokeUntrusted(authorizeProject, [
-        validAuthorization,
-        identityWithChanges({ [field]: 'other-value' }),
-        project,
-        repositoryRoot,
-        config.authorization.cedar.policy,
-        config.authorization.cedar.schema_text,
-      ]),
-    ).toEqual({
-      decision: 'deny',
-      diagnostics: ['authorization claims do not satisfy the configured project boundary'],
-    });
-  }
-
-  for (const requestChange of [
-    { tenant: 'other-tenant', resourceTenant: 'other-tenant' },
-    { project: 'other-project', resourceProject: 'other-project' },
-    { resourceTenant: 'other-tenant' },
-    { resourceProject: 'other-project' },
-    { registryHash: 'b'.repeat(64) },
-  ]) {
-    expect(
-      authorizeProject(
-        { ...validAuthorization, ...requestChange },
-        validIdentity,
-        project,
-        repositoryRoot,
-        config.authorization.cedar.policy,
-        config.authorization.cedar.schema_text,
-      ),
-    ).toEqual({
-      decision: 'deny',
-      diagnostics: ['authorization claims do not satisfy the configured project boundary'],
-    });
-  }
-
-  expect(
-    invokeUntrusted(authorizeProject, [
-      validAuthorization,
-      identityWithChanges({ registry_hash: 'b'.repeat(64) }),
-      project,
-      repositoryRoot,
-      config.authorization.cedar.policy,
-      config.authorization.cedar.schema_text,
-    ]),
-  ).toEqual({
-    decision: 'deny',
-    diagnostics: ['authorization claims do not satisfy the configured project boundary'],
-  });
-
-  const authorizationChanges: readonly (readonly [
-    Readonly<Record<string, unknown>>,
-    Readonly<Record<string, unknown>>,
-  ])[] = [
-    [{ tenant: 'other-tenant' }, { tenant: 'other-tenant' }],
-    [{ project: 'other-project' }, { project: 'other-project' }],
-    [{ resourceTenant: 'other-tenant' }, {}],
-    [{ resourceProject: 'other-project' }, {}],
-    [{ registryHash: 'b'.repeat(64) }, {}],
-    [{}, { registry_hash: 'b'.repeat(64) }],
-  ];
-
-  for (const [requestChange, identityChange] of authorizationChanges) {
-    expect(
-      invokeUntrusted(authorizeProject, [
-        { ...validAuthorization, ...requestChange },
-        identityWithChanges(identityChange),
-        project,
-        repositoryRoot,
-        config.authorization.cedar.policy,
-        config.authorization.cedar.schema_text,
-      ]),
-    ).toEqual({
-      decision: 'deny',
-      diagnostics: ['authorization claims do not satisfy the configured project boundary'],
-    });
-  }
-
+  expect(authorize(request, trusted, project)).toMatchObject({ decision: 'allow' });
+  checkAuthorizationReceipt(request, trusted);
+  checkClaimBoundaries(request, trusted);
   expect(authorize({}, identity(), project)).toMatchObject({ decision: 'deny' });
-  expect(authorize(validAuthorization, undefined, project)).toEqual({
-    decision: 'deny',
-    diagnostics: ['authorization claims do not satisfy the configured project boundary'],
-  });
-  expect(authorize(validAuthorization, validIdentity, undefined)).toEqual({
-    decision: 'deny',
-    diagnostics: ['authorization claims do not satisfy the configured project boundary'],
-  });
-  expect(authorize(authorizationRequest('a'.repeat(64)), identity(), undefined)).toEqual({
-    decision: 'deny',
-    diagnostics: ['authorization claims do not satisfy the configured project boundary'],
-  });
+  expect(authorize(request, undefined, project)).toEqual(deniedClaims);
+  expect(authorize(request, trusted, undefined)).toEqual(deniedClaims);
+  expect(authorize(authorizationRequest('a'.repeat(64)), identity(), undefined)).toEqual(deniedClaims);
   expect(() =>
     createConfiguredProjectAuthorizer(repositoryRoot, {
       ...config,
