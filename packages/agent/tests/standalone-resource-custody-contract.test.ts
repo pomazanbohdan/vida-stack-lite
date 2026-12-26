@@ -46,8 +46,9 @@ const resourceRequire = createRequire(import.meta.url);
 async function isolatedResourceModule() {
   const modulePath = resourceRequire.resolve('../bin/standalone-resources.ts');
 
-  if (!resourceRequire.cache[modulePath]) throw new Error('Standalone resource module cache entry is unavailable');
   const previous = await import('../bin/standalone-resources.ts');
+
+  if (!resourceRequire.cache[modulePath]) throw new Error('Standalone resource module cache entry is unavailable');
   delete resourceRequire.cache[modulePath];
   const fresh = await import('../bin/standalone-resources.ts');
 
