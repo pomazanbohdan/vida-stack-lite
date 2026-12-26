@@ -9,8 +9,10 @@ import { crapApplicabilityFixture, crapApplicabilityReceiptFixture } from './hel
 import { instrumentSource } from '../tooling/bun-coverage-evidence.ts';
 import { exactFullCoverage } from '../tooling/coverage-math.ts';
 
+const pristine = crapApplicabilityFixture();
+
 test('data-only review proves null applicability from the existing canonical function map', () => {
-  const { input } = crapApplicabilityFixture();
+  const { input } = structuredClone(pristine);
   expect(() => exactFullCoverage(input.summary, 'functions', fsSafeApplicabilityReview.source)).toThrow('functions');
   expect(proveFsSafeCrapApplicability(input)).toMatchObject({
     current_callable_count: 0,
@@ -41,7 +43,7 @@ test.each([
   'uncovered data',
   'incomplete map',
 ])('data-only applicability rejects %s', (scenario) => {
-  const { input, review, original } = crapApplicabilityFixture();
+  const { input, review, original } = structuredClone(pristine);
 
   switch (scenario) {
     case 'foreign contour':
@@ -84,7 +86,11 @@ test.each([
       input.review = { ...review, responsibility_review: { current_owner_path: 'elsewhere' } };
       break;
     case 'function map':
-      input.sourceMap = instrumentSource('/synthetic-unit/function.ts', 'export function hit() {}').fileCoverage;
+      input.sourceMap.fnMap = instrumentSource(
+        '/synthetic-unit/function.ts',
+        'export function hit() {}',
+      ).fileCoverage.fnMap;
+      expect(Object.keys(input.sourceMap.fnMap)).toHaveLength(1);
       break;
     case 'branch count':
       input.summary.branches.total = 1;
@@ -119,7 +125,7 @@ test('persisted applicability is a distinct nonnumeric observation and never a m
   expect(attempts).toHaveLength(1);
   expect(attempts[0]).toMatchObject({ lane: 'crap-applicability', max_cc: null, max_entry_crap: null });
   expect(contourAttemptMaximum(attempts[0]!)).toBe(false);
-  expect(mergeContourProgress({ schema: 'VidaContourProgress/v1', attempts: [] }, attempts).attempts).toHaveLength(1);
+  expect(mergeContourProgress({ schema: 'VidaContourProgress/v1', attempts: [] }, attempts).attempts).toEqual(attempts);
 });
 
 test.each([
@@ -133,6 +139,9 @@ test.each([
   { budget_sha256: 'f'.repeat(64) },
   { budget_review_key: 'broad-review' },
   { original_aliases: [] },
+  { coverage_run_id: 'different-run' },
+  { coverage_report: 'relative/coverage.json' },
+  { limits: 'short' },
   { coverage_report_sha256: 'missing' },
   { manifest_sha256: 'missing' },
   { functions: [] },

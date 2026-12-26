@@ -32,7 +32,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/bun/host-state-session-producer.test.ts`
 - [ ] `tests/completed-source-workflow-release.test.ts`
 - [ ] `tests/readonly-bookkeeping-archive.test.ts`
-- [ ] `tests/crap-gate-cli.test.ts`
 - [ ] `tests/local-work-item-hardening.test.ts`
 - [ ] `tests/writer-postimage-rollover.test.ts`
 - [ ] `tests/bun/terminal-assurance-atomic.test.ts`
@@ -63,7 +62,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/bun-pack-metadata.test.ts`
 - [ ] `tests/clean-publication-locks.test.ts`
 - [ ] `tests/configured-context.test.ts`
-- [ ] `tests/coverage-gate-cli.test.ts`
 - [ ] `tests/implementation-scope.test.ts`
 - [ ] `tests/project-source-domain-contract.test.ts`
 - [ ] `tests/safe-repository-directory-custody.test.ts`
@@ -78,7 +76,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/coverage-math.test.ts`
 - [ ] `tests/coverage-provenance.test.ts`
 - [ ] `tests/coverage-test-imports.test.ts`
-- [ ] `tests/crap-applicability.test.ts`
 - [ ] `tests/fingerprint.test.ts`
 - [ ] `tests/fuzz-authorization.test.ts`
 - [ ] `tests/fuzz-config.test.ts`
@@ -116,11 +113,9 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/cli-error-properties.test.ts`
 - [ ] `tests/completed-source-journal.test.ts`
 - [ ] `tests/contour-measurements.test.ts`
-- [ ] `tests/coverage-cli-foreign-spawn.test.ts`
 - [ ] `tests/coverage-image-context.test.ts`
 - [ ] `tests/coverage-shard-evidence.test.ts`
 - [ ] `tests/coverage-shard-plan.test.ts`
-- [ ] `tests/crap-gate-disposition.test.ts`
 - [ ] `tests/cross-file-interference-canary.test.ts`
 - [ ] `tests/deferred-attestation.test.ts`
 - [ ] `tests/environment-path.test.ts`

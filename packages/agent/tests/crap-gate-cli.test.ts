@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test';
+import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { runBoundedSubprocess } from './helpers/bounded-subprocess.ts';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -14,10 +17,8 @@ function expectedSourceBinding(file: string) {
   return { path: file, byte_length: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
-test('native CRAP inventory returns static function identities without numeric qualification', () => {
-  const file = 'src/contracts/canonical-json-core.ts';
-
-  const result = spawnSync(process.execPath, [script, '--inventory', file], {
+function inventory(files: string[]) {
+  const result = spawnSync(process.execPath, [script, '--inventory', ...files], {
     cwd: root,
     encoding: 'utf8',
     timeout: 20_000,
@@ -33,9 +34,16 @@ test('native CRAP inventory returns static function identities without numeric q
     schema: 'MaintainedFunctionInventory/v1',
     mode: 'static-inventory-only',
     qualification: 'not-performed',
-    sources: [file],
+    sources: files,
   });
-  expect(output).toHaveProperty('files', [expectedSourceBinding(file)]);
+  expect(output).toHaveProperty('files', files.map(expectedSourceBinding));
+
+  return output;
+}
+
+test('native CRAP inventory returns static function identities without numeric qualification', () => {
+  const file = 'src/contracts/canonical-json-core.ts';
+  const output = inventory([file]);
   expect(output).toHaveProperty(
     'functions',
     expect.arrayContaining([
@@ -56,22 +64,8 @@ test('native CRAP inventory returns static function identities without numeric q
 });
 
 test('native CRAP inventory binds each selected source to its own bytes and function rows', () => {
-  const files = ['src/contracts/canonical-json-core.ts', 'src/contracts/envelopes.ts'];
-
-  const result = spawnSync(process.execPath, [script, '--inventory', ...files], {
-    cwd: root,
-    encoding: 'utf8',
-    timeout: 20_000,
-    maxBuffer: 1024 * 1024,
-    env: { ...process.env, BUN_OPTIONS: '' },
-  });
-
-  expect(result.error).toBeUndefined();
-  expect(result.signal).toBeNull();
-  expect(result.status).toBe(0);
-  const output: unknown = JSON.parse(result.stdout);
-  expect(output).toHaveProperty('files', files.map(expectedSourceBinding));
-  expect(output).toHaveProperty('sources', files);
+  const files = ['src/contracts/envelopes.ts', 'src/contracts/canonical-json-core.ts'];
+  const output = inventory(files);
 
   for (const file of files)
     expect(output).toHaveProperty('functions', expect.arrayContaining([expect.objectContaining({ file })]));
@@ -170,6 +164,47 @@ test('native CRAP inventory denies duplicate or foreign sources and unsupported 
   }
 });
 
+// Keep the real CLI boundary and bound simultaneous Git readers even under a high runner concurrency.
+const slots = Array.from({ length: 4 }, () => Promise.resolve());
+const missingReport = path.join(tmpdir(), randomUUID() + '.json');
+
+async function deniedReview(contour: string, reference: string) {
+  const ready = slots.shift()!;
+  const next = Promise.withResolvers<void>();
+  slots.push(next.promise);
+
+  try {
+    await ready;
+
+    const result = await runBoundedSubprocess(
+      process.execPath,
+      [script, '--contour', contour, '--budget-ref', reference],
+      {
+        cwd: root,
+        timeoutMs: 5000,
+        stdoutLimitBytes: 1024 * 1024,
+        stderrLimitBytes: 1024 * 1024,
+        env: { ...process.env, BUN_OPTIONS: '', VIDA_BUN_COVERAGE_REPORT: missingReport },
+      },
+    );
+
+    expect(result).toMatchObject({
+      childError: null,
+      signal: null,
+      exitCode: 1,
+      closeObserved: true,
+      timedOut: false,
+      stdoutTruncated: false,
+      stderrTruncated: false,
+    });
+    expect(result.stdout.byteLength).toBe(0);
+
+    return result.stderr.toString();
+  } finally {
+    next.resolve();
+  }
+}
+
 const reviewed = 'ebf74615669c6ecdc0d754fdc3ad6eaf6e954c56';
 const hostReview = '6f687506464048a0360f3fb8932eb7b77c7fc005';
 const timingReview = '6e4655b1db2a32d08ae722940ff50b10d9e56ca6';
@@ -179,7 +214,7 @@ const contractsReview = '386bf6c9b576e8e43c903155513358b403468179';
 const dispositionReview = '892523d2a83edc6e21d7a05d6e9cca902aab6f44';
 const cacheDispositionReview = '72c6dc3b29f9ad9f3960d82ab89bbb5d846ea2bd';
 
-test.each([
+test.concurrent.each([
   ['main-cedar', '0'.repeat(40), 'pinned published reviewed budget commit'],
   ['main-config', reviewed, 'outside the pinned independent source-lineage review'],
   ['main-host', reviewed, 'outside the pinned independent source-lineage review'],
@@ -195,23 +230,15 @@ test.each([
   ['main-host', cacheDispositionReview, 'pinned published reviewed budget commit'],
   ['unknown', reviewed, 'complete declared executable contour'],
   ['main-contracts', contractsReview, 'complete declared executable contour'],
-])('scoped CRAP refuses %s with review %s before numerical admission', (contour, reference, message) => {
-  const result = spawnSync(process.execPath, [script, '--contour', contour!, '--budget-ref', reference!], {
-    cwd: root,
-    encoding: 'utf8',
-    timeout: 5000,
-    maxBuffer: 1024 * 1024,
-    env: { ...process.env, BUN_OPTIONS: '' },
-  });
+])(
+  'scoped CRAP refuses %s with review %s before numerical admission',
+  async (contour, reference, message) => {
+    expect(await deniedReview(contour!, reference!)).toContain(message!);
+  },
+  30_000,
+);
 
-  expect(result.error).toBeUndefined();
-  expect(result.signal).toBeNull();
-  expect(result.status).toBe(1);
-  expect(result.stdout).toBe('');
-  expect(result.stderr).toContain(message!);
-});
-
-test.each([
+test.concurrent.each([
   ['main-host', hostReview],
   ['main-runtime-timing', timingReview],
   ['bun-runtime-facade', facadeReview],
@@ -222,23 +249,13 @@ test.each([
   ['bun-cli-toolchain', dispositionReview],
   ['bun-cli-toolchain', cacheDispositionReview],
   ['bun-final-assurance', dispositionReview],
-])('published %s lineage review still requires genuine focused numerical evidence', (contour, review) => {
-  const result = spawnSync(process.execPath, [script, '--contour', contour!, '--budget-ref', review!], {
-    cwd: root,
-    encoding: 'utf8',
-    timeout: 5000,
-    maxBuffer: 1024 * 1024,
-    env: {
-      ...process.env,
-      BUN_OPTIONS: '',
-      VIDA_BUN_COVERAGE_REPORT: path.join(root, 'coverage', 'missing-scoped-review-control.json'),
-    },
-  });
-
-  expect(result.error).toBeUndefined();
-  expect(result.signal).toBeNull();
-  expect(result.status).toBe(1);
-  expect(result.stdout).toBe('');
-  expect(result.stderr).toContain('ENOENT');
-  expect(result.stderr).not.toContain('outside the pinned independent source-lineage review');
-});
+])(
+  'published %s lineage review still requires genuine focused numerical evidence',
+  async (contour, review) => {
+    const stderr = await deniedReview(contour!, review!);
+    expect(stderr).toContain('ENOENT');
+    expect(stderr).toContain(path.basename(missingReport));
+    expect(stderr).not.toContain('outside the pinned independent source-lineage review');
+  },
+  30_000,
+);

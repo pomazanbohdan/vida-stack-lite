@@ -28,77 +28,61 @@ const v2Rows = [
 
 const v2Caps = new Map([['src/a.ts#old', { max_complexity: 2, max_crap: 3 }]]);
 
-test('scoped CRAP v2 admits disjoint retained and new roles with explicit source mapping', () => {
-  const rows = scopedCrapDispositionProof(
+const mapping = {
+  original_path: 'src/a.ts',
+  current_path: 'src/a.ts',
+  rationale: 'Reviewed unchanged source ownership.',
+};
+
+const [retained, added] = v2Rows;
+
+function prove({
+  rows = v2Rows,
+  current = v2Current,
+  mappings = [mapping],
+  newSources = ['src/b.ts'],
+}: {
+  rows?: ScopedFunctionDisposition[];
+  current?: typeof v2Current;
+  mappings?: (typeof mapping)[];
+  newSources?: string[];
+} = {}) {
+  return scopedCrapDispositionProof(
     v2Original,
-    v2Current,
-    v2Rows,
-    [{ original_path: 'src/a.ts', current_path: 'src/a.ts', rationale: 'Reviewed unchanged source ownership.' }],
+    current,
+    rows,
+    mappings,
     ['src/a.ts'],
     ['src/a.ts', 'src/b.ts'],
     [],
-    ['src/b.ts'],
+    newSources,
     v2Caps,
   );
+}
 
+test('scoped CRAP v2 admits disjoint retained and new roles with explicit source mapping', () => {
+  const rows = prove();
   expect(rows.map((row) => row.kind)).toEqual(['retained', 'new']);
+  expect(rows[0]).toMatchObject({ original_source_complexity: 2, maximum_complexity: 2, maximum_crap: 3 });
   expect(rows[1]).not.toHaveProperty('original_source_complexity');
 });
 
 test('scoped CRAP v2 rejects raised retained caps and a new role above its own cap', () => {
-  expect(() =>
-    scopedCrapDispositionProof(
-      v2Original,
-      v2Current,
-      [{ ...v2Rows[0]!, max_crap: 4 }, v2Rows[1]!],
-      [{ original_path: 'src/a.ts', current_path: 'src/a.ts', rationale: 'Reviewed unchanged source ownership.' }],
-      ['src/a.ts'],
-      ['src/a.ts', 'src/b.ts'],
-      [],
-      ['src/b.ts'],
-      v2Caps,
-    ),
-  ).toThrow(/frozen caps/);
-  expect(() =>
-    scopedCrapDispositionProof(
-      v2Original,
-      [{ ...v2Current[0]! }, { ...v2Current[1]!, complexity: 3, crap: 3 }],
-      v2Rows,
-      [{ original_path: 'src/a.ts', current_path: 'src/a.ts', rationale: 'Reviewed unchanged source ownership.' }],
-      ['src/a.ts'],
-      ['src/a.ts', 'src/b.ts'],
-      [],
-      ['src/b.ts'],
-      v2Caps,
-    ),
-  ).toThrow(/own published caps/);
+  expect(() => prove({ rows: [{ ...retained!, max_crap: 4 }, added!] })).toThrow(/frozen caps/);
+  const current = [v2Current[0]!, { ...v2Current[1]!, complexity: 3, crap: 3 }];
+  const atLimit = { ...added!, max_complexity: 3, max_crap: 3 };
+  expect(prove({ current, rows: [retained!, atLimit] })[1]).toMatchObject({ complexity: 3, crap: 3 });
+
+  for (const cap of [{ max_complexity: 2 }, { max_crap: 2 }])
+    expect(() => prove({ current, rows: [retained!, { ...atLimit, ...cap }] })).toThrow(/own published caps/);
 });
 
 test('scoped CRAP v2 rejects missing dispositions, overlaps, and implicit source aliases', () => {
-  const mapping = [
-    { original_path: 'src/a.ts', current_path: 'src/a.ts', rationale: 'Reviewed unchanged source ownership.' },
-  ];
-
+  expect(() => prove({ rows: [retained!] })).toThrow(/partition/);
   expect(() =>
-    scopedCrapDispositionProof(
-      v2Original,
-      v2Current,
-      v2Rows.slice(0, 1),
-      mapping,
-      ['src/a.ts'],
-      ['src/a.ts', 'src/b.ts'],
-      [],
-      ['src/b.ts'],
-      v2Caps,
-    ),
-  ).toThrow(/partition/);
-  expect(() =>
-    scopedCrapDispositionProof(
-      v2Original,
-      v2Current,
-      [
-        v2Rows[0]!,
-        v2Rows[1]!,
+    prove({
+      rows: [
+        ...v2Rows,
         {
           kind: 'new',
           identity: 'src/a.ts#kept',
@@ -107,40 +91,12 @@ test('scoped CRAP v2 rejects missing dispositions, overlaps, and implicit source
           rationale: 'Overlapping current role.',
         },
       ],
-      mapping,
-      ['src/a.ts'],
-      ['src/a.ts', 'src/b.ts'],
-      [],
-      ['src/b.ts'],
-      v2Caps,
-    ),
+    }),
   ).toThrow(/partition|duplicated/);
-  expect(() =>
-    scopedCrapDispositionProof(
-      v2Original,
-      v2Current,
-      v2Rows,
-      [],
-      ['src/a.ts'],
-      ['src/a.ts', 'src/b.ts'],
-      [],
-      ['src/b.ts'],
-      v2Caps,
-    ),
-  ).toThrow(/explicit|partition/);
-  expect(() =>
-    scopedCrapDispositionProof(
-      v2Original,
-      v2Current,
-      v2Rows,
-      [{ ...mapping[0]!, current_path: 'src/b.ts' }],
-      ['src/a.ts'],
-      ['src/a.ts', 'src/b.ts'],
-      [],
-      ['src/b.ts'],
-      v2Caps,
-    ),
-  ).toThrow(/partition|source-mismapped/);
+  expect(() => prove({ mappings: [] })).toThrow(/partition/);
+  const mappings = [{ ...mapping, current_path: 'src/b.ts' }];
+  expect(() => prove({ mappings })).toThrow(/partition/);
+  expect(() => prove({ mappings, newSources: ['src/a.ts'] })).toThrow(/source-mismapped/);
 });
 
 test('scoped CRAP v2 preserves reviewed removal disposition without transferring its ceiling', () => {
@@ -161,6 +117,8 @@ test('scoped CRAP v2 preserves reviewed removal disposition without transferring
 
   expect(rows.map((row) => row.kind)).toEqual(['removed', 'new']);
   expect(rows[0]).not.toHaveProperty('maximum_crap');
+  expect(rows[0]).not.toHaveProperty('maximum_complexity');
+  expect(rows[1]).toMatchObject({ maximum_complexity: 2, maximum_crap: 2 });
 });
 
 test('scoped CRAP v2 rejects resetting a shared identity through removed plus new', () => {
@@ -173,7 +131,7 @@ test('scoped CRAP v2 rejects resetting a shared identity through removed plus ne
         { kind: 'removed', identity, rationale: 'Reviewed removal disposition.' },
         { kind: 'new', identity, max_complexity: 10, max_crap: 10, rationale: 'Reviewed new-role budget.' },
       ],
-      [{ original_path: 'src/a.ts', current_path: 'src/a.ts', rationale: 'Reviewed unchanged source ownership.' }],
+      [mapping],
       ['src/a.ts'],
       ['src/a.ts'],
       [],

@@ -5,40 +5,47 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
+import { coverageToolInputs } from '../tooling/bun-coverage-evidence.ts';
 
 const packageRoot = fileURLToPath(new URL('../', import.meta.url));
 const gate = path.join(packageRoot, 'tooling/coverage-gate.ts');
 
+const unboundReport = {
+  schema: 'VidaBunCoverageReport/v1',
+  run_id: '00000000-0000-0000-0000-000000000000',
+  manifest_path: 'noncanonical-manifest.json',
+  manifest_sha256: '0'.repeat(64),
+  runtime_executable_sha256: '0'.repeat(64),
+  sources: [null],
+  tests: [],
+  test_inputs: [],
+  tool_inputs: [],
+  shards: [],
+  processes: [],
+  coverage: {},
+};
+
+const invalidIdentity = /Coverage report schema or run identity is invalid/;
+
 test.each([
-  ['missing report', null],
-  ['invalid UTF-8', Buffer.from([0xff])],
-  ['malformed JSON', Buffer.from('{')],
-  ['null report', Buffer.from('null')],
-  ['unbound pass claim', Buffer.from('{"status":"pass","schema":"CandidateCoverageReport/v3"}')],
+  ['missing report', null, /ENOENT.*звіт\.json/u],
+  ['invalid UTF-8', Buffer.from([0xff]), /utf-8/i],
+  ['malformed JSON', Buffer.from('{'), /JSON Parse error/i],
+  ['null report', Buffer.from('null'), /Invalid record: coverage report/],
+  ['unbound pass claim', Buffer.from('{"status":"pass","schema":"CandidateCoverageReport/v3"}'), invalidIdentity],
   [
     'focused diagnostic',
-    Buffer.from(JSON.stringify({ schema: 'VidaBunFocusedCoverageDiagnostic/v1', scope_passed: true })),
+    Buffer.from(
+      JSON.stringify({ ...unboundReport, schema: 'VidaBunFocusedCoverageDiagnostic/v1', scope_passed: true }),
+    ),
+    invalidIdentity,
   ],
   [
     'decoded shape without provenance',
-    Buffer.from(
-      JSON.stringify({
-        schema: 'VidaBunCoverageReport/v1',
-        run_id: '00000000-0000-0000-0000-000000000000',
-        manifest_path: 'noncanonical-manifest.json',
-        manifest_sha256: '0'.repeat(64),
-        runtime_executable_sha256: '0'.repeat(64),
-        sources: [null],
-        tests: [],
-        test_inputs: [],
-        tool_inputs: [],
-        shards: [],
-        processes: [],
-        coverage: {},
-      }),
-    ),
+    Buffer.from(JSON.stringify(unboundReport)),
+    /^Coverage manifest path is not canonical\.$/,
   ],
-] as const)('native coverage gate rejects %s without changing report bytes', (_name, bytes) => {
+] as const)('native coverage gate rejects %s without changing report bytes', (_name, bytes, reason) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'coverage-gate-cli-'));
   const relativeReport = 'nested reports/звіт.json';
   const report = path.join(root, relativeReport);
@@ -71,17 +78,15 @@ test.each([
     expect(child.status).toBe(1);
     expect(child.stderr).toBe('');
     const result: unknown = JSON.parse(child.stdout);
-    expect(result).toMatchObject({ schema: 'CandidateCoverageReport/v3', status: 'fail' });
+    expect(result).toMatchObject({
+      schema: 'CandidateCoverageReport/v3',
+      status: 'fail',
+    });
+
+    if (!isObjectValue(result) || result === null || !('reason' in result)) throw new Error('Missing denial reason');
+    expect(result.reason).toMatch(reason);
     expect(result).not.toHaveProperty('totals');
     expect(result).not.toHaveProperty('run_id');
-
-    if (result === null || !isObjectValue(result) || !('reason' in result))
-      throw new Error('Gate denial has no reason');
-    expect(result.reason).toBeTypeOf('string');
-    expect(String(result.reason).length).toBeGreaterThan(0);
-
-    if (_name === 'decoded shape without provenance')
-      expect(result.reason).toBe('Coverage manifest path is not canonical.');
 
     if (bytes === null) expect(() => readFileSync(report)).toThrow(/ENOENT/u);
     else expect(readFileSync(report)).toEqual(bytes);
@@ -93,6 +98,9 @@ test.each([
 test('native coverage gate is delivered and captured under its maintained TS path', () => {
   const manifest: unknown = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
   expect(manifest).toMatchObject({ scripts: { 'coverage:gate:pinned': 'bun tooling/coverage-gate.ts' } });
+
+  for (const file of ['tooling/coverage-gate.ts', 'tooling/bun-coverage-report-validator.ts'])
+    expect(coverageToolInputs).toContain(file);
 
   if (manifest === null || !isObjectValue(manifest) || !('files' in manifest) || !Array.isArray(manifest.files))
     throw new Error('Package payload is unavailable');
