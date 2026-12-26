@@ -90,16 +90,21 @@ localWorkItemTest(
     const original = access.readText(target, 'counter integrity control');
     const counter = counterSchema.parse(JSON.parse(original));
     const wrongOwner = (counter.owner_digest.startsWith('0') ? '1' : '0') + counter.owner_digest.slice(1);
-    const foreign = JSON.stringify({ ...counter, owner_digest: wrongOwner }) + '\n';
-    await access.replaceAtomicAsync(target, digest(original), foreign, 'controlled counter owner drift');
-    expect((await inspectLocalWorkItemStore(fixture.binding)).status).toBe('needs_reconciliation');
-    expect(access.readText(target, 'unchanged foreign counter')).toBe(foreign);
-    const malformed = JSON.stringify({ ...counter, next_number: 0 }) + '\n';
-    await access.replaceAtomicAsync(target, digest(foreign), malformed, 'controlled malformed counter');
-    expect((await inspectLocalWorkItemStore(fixture.binding)).status).toBe('needs_reconciliation');
-    expect(access.readText(target, 'unchanged malformed counter')).toBe(malformed);
+    let previous = original;
+
+    for (const [reason, invalid] of [
+      ['foreign owner', { ...counter, owner_digest: wrongOwner }],
+      ['malformed number', { ...counter, next_number: 0 }],
+    ] as const) {
+      const payload = JSON.stringify(invalid) + '\n';
+      await access.replaceAtomicAsync(target, digest(previous), payload, reason);
+      expect((await inspectLocalWorkItemStore(fixture.binding)).status, reason).toBe('needs_reconciliation');
+      expect(access.readText(target, reason)).toBe(payload);
+      previous = payload;
+    }
+
     const rewound = JSON.stringify({ ...counter, next_number: fixture.item.number }) + '\n';
-    await access.replaceAtomicAsync(target, digest(malformed), rewound, 'controlled counter rewind');
+    await access.replaceAtomicAsync(target, digest(previous), rewound, 'controlled counter rewind');
 
     const authoritativePaths = [
       'work/.local-work-item-owner.v1.json',
@@ -109,9 +114,13 @@ localWorkItemTest(
       'work/.local-work-item-operations/hardening-counter.json',
     ];
 
-    const beforeCreate = authoritativePaths.map((entry) => access.readText(entry, 'rewound counter preimage'));
-    const recordNames = access.listFiles('work/items', 'record allocation preimage');
-    const operationNames = access.listFiles('work/.local-work-item-operations', 'operation allocation preimage');
+    const snapshot = () => ({
+      contents: authoritativePaths.map((entry) => access.readText(entry, 'rewound counter')),
+      records: access.listFiles('work/items', 'record allocation'),
+      operations: access.listFiles('work/.local-work-item-operations', 'operation allocation'),
+    });
+
+    const beforeCreate = snapshot();
     const inspection = await inspectLocalWorkItemStore(fixture.binding);
 
     const allocation = await createLocalWorkItem(fixture.binding, {
@@ -122,13 +131,7 @@ localWorkItemTest(
 
     expect(inspection.status).toBe('needs_reconciliation');
     expect(allocation.status).toBe('rejected');
-    expect(authoritativePaths.map((entry) => access.readText(entry, 'rewound counter unchanged'))).toEqual(
-      beforeCreate,
-    );
-    expect(access.listFiles('work/items', 'record allocation unchanged')).toEqual(recordNames);
-    expect(access.listFiles('work/.local-work-item-operations', 'operation allocation unchanged')).toEqual(
-      operationNames,
-    );
+    expect(snapshot()).toEqual(beforeCreate);
   },
   { timeout_ms: 30_000 },
 );

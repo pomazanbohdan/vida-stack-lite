@@ -29,10 +29,6 @@ title: Ревізія тестів Agent у межах лімітів
 [оцінки часу](../../tooling/gate-shards.json). Суміжні сценарії зі спільною
 підготовкою варто перевіряти разом. Тривалість сама по собі не виправдовує вилучення тесту.
 
-- [ ] `tests/bun/host-state-session-producer.test.ts`
-- [ ] `tests/completed-source-workflow-release.test.ts`
-- [ ] `tests/readonly-bookkeeping-archive.test.ts`
-- [ ] `tests/local-work-item-hardening.test.ts`
 - [ ] `tests/writer-postimage-rollover.test.ts`
 - [ ] `tests/bun/terminal-assurance-atomic.test.ts`
 - [ ] `tests/completed-readonly-capture.test.ts`

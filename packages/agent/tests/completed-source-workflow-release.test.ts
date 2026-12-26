@@ -126,8 +126,8 @@ test('expired successful Source ownership releases exactly once without acceptin
       expect(result.work?.lease).toBeNull();
       expect(result.work?.execution.status).toBe('suspended');
       expect(result.work?.lifecycle.phase).toBe(before.host.work?.lifecycle.phase);
-      expect(store.readWorkSessionSnapshot(subject.identity, 1).journal).toEqual(before.journal);
       const released = store.readWorkSessionSnapshot(subject.identity, 1);
+      expect(released.journal).toEqual(before.journal);
       expect(suspendCompletedSourceWorkflowWork(input)).toEqual(result);
       expect(store.readWorkSessionSnapshot(subject.identity, 1)).toEqual(released);
       expect(() =>
@@ -263,8 +263,8 @@ test('expired declined-delivery owner releases through continuation without acce
       expect(result.work?.lease).toBeNull();
       expect(result.work?.execution.status).toBe('suspended');
       expect(result.work?.lifecycle.phase).toBe(before.host.work?.lifecycle.phase);
-      expect(store.readWorkSessionSnapshot(subject.identity, 1).journal).toEqual(before.journal);
       const released = store.readWorkSessionSnapshot(subject.identity, 1);
+      expect(released.journal).toEqual(before.journal);
       expect(suspendLocalWork(input)).toEqual(result);
       expect(store.readWorkSessionSnapshot(subject.identity, 1)).toEqual(released);
       expect(() => suspendLocalWork({ ...input, userRequestPointer: 'fixture:foreign-replay' })).toThrow();
@@ -417,10 +417,9 @@ test.each(['unissued-sibling', 'foreign-scope', 'stale-cas'] as const)(
           changed = { ...input, journal: { state, version, resume_status: 'blocked' } };
         }
 
+        const frozen = Buffer.from(database.serialize());
         expect(() => suspendLocalWork(changed)).toThrow();
-        const after = store.readWorkSessionSnapshot(subject.identity, 1);
-        expect(after.host.work?.lease?.ticket_id).toBe(before.host.work?.lease?.ticket_id);
-        expect(after.host.ledgerVersion).toEqual(before.host.ledgerVersion);
+        expect(Buffer.from(database.serialize())).toEqual(frozen);
       } finally {
         Date.now = now;
       }

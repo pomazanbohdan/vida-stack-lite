@@ -56,6 +56,18 @@ import {
 
 registerSessionProducerFixtureHooks();
 
+function appliedRows(f: Awaited<ReturnType<typeof producerFixture>>) {
+  const rows = f.rows();
+  expect(rows.length).toBeGreaterThan(0);
+
+  for (const row of rows) {
+    expect(row.revision).toBe(3);
+    expect(parseJsonRecord(row.payload).status).toBe('applied');
+  }
+
+  return rows;
+}
+
 test('session producer requires the actual configured ledger before any engine effect', async () => {
   await withProducerFixtureCustody(async (f) => {
     const malformedPrototypeLedger = new Proxy({}, { getPrototypeOf: () => MastraSessionLedger.prototype });
@@ -79,19 +91,7 @@ test('session producer requires the actual configured ledger before any engine e
     expect(() => f.ledger.hostState.reserveOperation('vida-session-producers', 'forged', 'a'.repeat(64))).toThrow(
       /protected/,
     );
-    expectMechanicalProducerDenial(
-      f,
-      {
-        ...f.input,
-        phase: 'start',
-        runId: 'foreign',
-        expectedWork: null,
-        expectedLedger: null,
-        expectedJournal: null,
-        maintenanceGeneration: 0,
-      },
-      /run differs/,
-    );
+    expectMechanicalProducerDenial(f, noWorkProducerInput(f, { phase: 'start', runId: 'foreign' }), /run differs/);
   });
 });
 
@@ -134,15 +134,7 @@ test('session producer reuses the validated Journal only inside each acquisition
   const reads = captureLedgerResumeReads(f);
 
   try {
-    const handle = f.ledger.hostState.beginSessionProducer(f.ledger, {
-      ...f.input,
-      phase: 'initialize',
-      runId: sessionBridgeRunId(f.args.workspaceId, f.args.context, f.args.workflowId),
-      expectedWork: null,
-      expectedLedger: null,
-      expectedJournal: null,
-      maintenanceGeneration: 0,
-    });
+    const handle = f.ledger.hostState.beginSessionProducer(f.ledger, noWorkProducerInput(f));
 
     const acquisitionReads = reads.count();
     reads.reset();
@@ -174,15 +166,7 @@ test('session producer mechanical no-work rejects an admitted lifecycle Work wit
 test('session producer acquisition rejects stale CAS, maintenance and selection without reservation', async () => {
   const f = await producerFixture();
 
-  const input: ProducerInput = {
-    ...f.input,
-    phase: 'start',
-    runId: sessionBridgeRunId(f.args.workspaceId, f.args.context, f.args.workflowId),
-    expectedWork: null,
-    expectedLedger: null,
-    expectedJournal: null,
-    maintenanceGeneration: 0,
-  };
+  const input = noWorkProducerInput(f, { phase: 'start' });
 
   const changes: readonly Partial<ProducerInput>[] = [
     { expectedWork: { revision: 1, digest: 'a'.repeat(64) } },
@@ -227,11 +211,7 @@ test(
           expect(await bridge.snapshot()).toEqual(first);
           expect(requiredSessionJournal(f.ledger)).toEqual(journal);
           const firstStepId = requiredValue(first.step_id, 'first producer step id');
-          expect(f.rows().every((row) => row.revision === 3 && parseJsonRecord(row.payload).status === 'applied')).toBe(
-            true,
-          );
-          const before = f.rows();
-          expect(before.length).toBeGreaterThan(0);
+          const before = appliedRows(f);
           await Promise.resolve(expect(bridge.start()).rejects.toThrow(/already exists/));
           await Promise.resolve(expect(bridge.resume('wave-foreign', [])).rejects.toThrow(/resume intent/));
           await Promise.resolve(expect(bridge.resume(firstStepId, [])).rejects.toThrow(/resume intent/));
@@ -253,10 +233,7 @@ test(
               (item) => item.observation,
             ),
           ).toEqual(observations);
-          expect(f.rows().length).toBeGreaterThanOrEqual(before.length);
-          expect(f.rows().every((row) => row.revision === 3 && parseJsonRecord(row.payload).status === 'applied')).toBe(
-            true,
-          );
+          expect(appliedRows(f).length).toBeGreaterThanOrEqual(before.length);
         },
         async () => {
           if (current) await current.close();
@@ -302,7 +279,7 @@ test(
     expect(parseJsonRecord(before.at(-1)?.payload ?? '').status).toBe('commit_unknown');
     f.ledger.hostState.settleSessionProducer(handle, journal.version);
     expect(() => f.ledger.hostState.settleSessionProducer(handle, journal.version)).toThrow(/foreign/);
-    expect(f.rows().every((row) => row.revision === 3 && parseJsonRecord(row.payload).status === 'applied')).toBe(true);
+    expect(appliedRows(f)).toHaveLength(before.length);
   },
   { timeout: 30_000 },
 );

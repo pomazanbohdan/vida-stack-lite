@@ -28,6 +28,12 @@ import {
 
 registerRuntimeConfigFixtureCleanup();
 
+async function expectPlanRefusal(f: Parameters<typeof databaseState>[0], reason: RegExp) {
+  const frozen = databaseState(f);
+  await expectRejection(configureProfile(profilePlanArgs(f.root, 'proposed.yaml')), reason);
+  expect(databaseState(f)).toEqual(frozen);
+}
+
 async function rejectReusedTicket(
   db: Database,
   f: Parameters<typeof databaseState>[0],
@@ -51,12 +57,7 @@ async function rejectReusedTicket(
       },
     ],
   });
-  const frozen = databaseState(f);
-  await expectRejection(
-    configureProfile(profilePlanArgs(f.root, 'proposed.yaml')),
-    /scope has a current overlapping owner/,
-  );
-  expect(databaseState(f)).toEqual(frozen);
+  await expectPlanRefusal(f, /scope has a current overlapping owner/);
   writeFixtureLedger(db, ledger);
 }
 
@@ -76,14 +77,15 @@ async function verifyProfileReplay(
   );
 
   expect(applied.status).toBe('applied');
+  const after = databaseState(f);
   expect(await configureProfile(profileEffectArgs(f.root, 'resume', approval))).toEqual(applied);
   expect(fence(f)).toMatchObject({ status: 'released', binding: { operation_id: profileOperation } });
-  const after = databaseState(f);
   expect(after.agent_host_state).toEqual(before.agent_host_state);
   expect(after.agent_host_mastra_session_ledger).toEqual(before.agent_host_mastra_session_ledger);
   expect(after.agent_host_ledger_archive).toHaveLength(2);
   expect(after.agent_host_ledger_archive).toEqual(before.agent_host_ledger_archive);
   expect(after.agent_host_ledger_archive_locator).toEqual(before.agent_host_ledger_archive_locator);
+  expect(databaseState(f)).toEqual(after);
   withDatabase(f, verifyStaleAcquisition);
 
   expect(databaseState(f)).toEqual(after);
@@ -170,8 +172,7 @@ test('archived readonly bookkeeping keeps the pending issue UNKNOWN through prof
     update.run('paused_release', relabelled, sha256Hex(relabelled));
     const generic = store.readPausedReleaseArchive(point);
 
-    const work = current.work,
-      ledger = current.ledger;
+    const { work, ledger } = current;
 
     const owner = {
       identity: request.identity,
@@ -182,12 +183,7 @@ test('archived readonly bookkeeping keeps the pending issue UNKNOWN through prof
     expect(() => selectLinkedPausedLocalOwner(work, ledger, owner, generic, journal.state)).toThrow(
       /pending research cannot resume/,
     );
-    const frozen = databaseState(f);
-    await expectRejection(
-      configureProfile(profilePlanArgs(f.root, 'proposed.yaml')),
-      /readonly bookkeeping locator required/,
-    );
-    expect(databaseState(f)).toEqual(frozen);
+    await expectPlanRefusal(f, /readonly bookkeeping locator required/);
     const original = canonicalJson(locator);
     update.run('readonly_bookkeeping', original, sha256Hex(original));
   } finally {
