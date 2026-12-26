@@ -1634,17 +1634,6 @@
       "count": 1
     }
   },
-  "tests/paused-replacement-entrypoint.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 10
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 2
-    }
-  },
   "tests/private-method-coverage.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -1662,17 +1651,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 3
-    }
-  },
-  "tests/project-context-boundary.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 4
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 1
     }
   },
   "tests/public-ingress-error-fallback.test.ts": {
