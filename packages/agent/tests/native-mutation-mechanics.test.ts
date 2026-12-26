@@ -27,15 +27,55 @@ import {
   waitForFile,
 } from './helpers/native-mutation-mechanics-fixture.ts';
 
-test.each(
-  [tmpdir(), '/dev/shm'].flatMap((storage) =>
-    [2, 4].map((count) => [`${count} workers under ${storage}`, storage, count] as const),
-  ),
-)(
+type MechanicsFixture = ReturnType<typeof fixture>;
+
+function workerInput(current: MechanicsFixture, outputRoot: string) {
+  const { bwrap, tini, repositoryRoot, sandbox } = current;
+
+  return { bwrap, tini, repositoryRoot, sandbox, outputRoot, executable: process.execPath };
+}
+
+function overlayInput(current: MechanicsFixture, outputRoot: string) {
+  return {
+    ...workerInput(current, outputRoot),
+    reportOverlay: { directory: current.directory, descriptorFile: current.sharedDescriptor },
+  };
+}
+
+function expectCompleted(result: Awaited<ReturnType<typeof launch>>) {
+  expect(result.exitCode).toBe(0);
+  expect(result.signal).toBeNull();
+  expect(result.spawnError).toBeNull();
+  expect(result.timedOut).toBe(false);
+  expect(result.output_capture?.complete).toBe(true);
+  expect(result.processCustody?.processGroupTerminationObserved).toBe(true);
+  expect(campaignProcessState(result)).toBe('completed');
+}
+
+function expectWorkerFiles(output: string, index: number) {
+  expect(readFileSync(path.join(output, 'stderr.log'), 'utf8')).toBe('worker-stderr:' + index + '\n');
+
+  for (const leaf of ['done', 'scratch/owned', 'tmp/owned'])
+    expect(readFileSync(path.join(output, leaf), 'utf8')).toBe(String(index));
+  expect(existsSync(path.join(output, 'tmp/bun-transpiler-cache'))).toBe(false);
+  expect(existsSync(path.join(output, 'forbidden'))).toBe(false);
+}
+
+function expectUnchangedInputs(current: MechanicsFixture) {
+  expect(readFileSync(current.sharedInput, 'utf8')).toBe('immutable input');
+  expect(readFileSync(current.sharedDescriptor, 'utf8')).toBe('{"immutable":true}');
+  expect(readFileSync(path.join(current.sandbox, 'subject.ts'), 'utf8')).toBe('export const value = 1;\n');
+}
+
+test
+  .skipIf(!nativeSandboxAvailable())
+  .each(
+    [tmpdir(), '/dev/shm'].flatMap((storage) =>
+      [2, 4].map((count) => [`${count} workers under ${storage}`, storage, count] as const),
+    ),
+  )(
   'native mechanics isolate resources and disable disposable transpiler caches: %s',
   async (_scenario, storage, count) => {
-    if (!nativeSandboxAvailable()) return;
-
     const current = fixture(storage, count);
     const prepared = commands(current);
     const budget = executionBudget(4000, 300);
@@ -50,12 +90,7 @@ test.each(
       const namespaces: string[] = [];
 
       for (const [index, outcome] of outcomes.entries()) {
-        expect(outcome.exitCode).toBe(0);
-        expect(outcome.signal).toBeNull();
-        expect(outcome.spawnError).toBeNull();
-        expect(outcome.timedOut).toBe(false);
-        expect(outcome.output_capture?.complete).toBe(true);
-        expect(outcome.processCustody?.processGroupTerminationObserved).toBe(true);
+        expectCompleted(outcome);
         const output = current.outputs[index]!;
         const observation: unknown = JSON.parse(readFileSync(path.join(output, 'stdout.log'), 'utf8'));
 
@@ -75,20 +110,12 @@ test.each(
           cache: '0',
         });
         namespaces.push(observation.namespace);
-        expect(readFileSync(path.join(output, 'stderr.log'), 'utf8')).toBe('worker-stderr:' + index + '\n');
-        expect(readFileSync(path.join(output, 'done'), 'utf8')).toBe(String(index));
-
-        for (const leaf of ['scratch/owned', 'tmp/owned'])
-          expect(readFileSync(path.join(output, leaf), 'utf8')).toBe(String(index));
-        expect(existsSync(path.join(output, 'tmp/bun-transpiler-cache'))).toBe(false);
-        expect(existsSync(path.join(output, 'forbidden'))).toBe(false);
+        expectWorkerFiles(output, index);
       }
 
       expect(new Set(namespaces).size).toBe(count);
       expect(namespaces).not.toContain(readlinkSync('/proc/self/ns/pid'));
-      expect(readFileSync(current.sharedInput, 'utf8')).toBe('immutable input');
-      expect(readFileSync(current.sharedDescriptor, 'utf8')).toBe('{"immutable":true}');
-      expect(readFileSync(path.join(current.sandbox, 'subject.ts'), 'utf8')).toBe('export const value = 1;\n');
+      expectUnchangedInputs(current);
       complete = true;
     } finally {
       await Promise.allSettled(pending);
@@ -105,26 +132,18 @@ test('report overlays reject aliased or missing mount destinations and linked de
   const target = path.join(outputRoot, path.relative(current.directory, current.sandbox));
   const descriptorTarget = path.join(outputRoot, path.basename(current.sharedDescriptor));
 
-  const input = {
-    bwrap: current.bwrap,
-    tini: current.tini,
-    executable: process.execPath,
-    repositoryRoot: current.repositoryRoot,
-    sandbox: current.sandbox,
-    outputRoot,
-    reportOverlay: { directory: current.directory, descriptorFile: current.sharedDescriptor },
-  };
+  const input = overlayInput(current, outputRoot);
 
   let complete = false;
 
   try {
-    expect(() => nativeMutationMechanicsWorkerCommand(input)).toThrow();
+    expect(() => nativeMutationMechanicsWorkerCommand(input)).toThrow('ENOENT');
     mkdirSync(path.dirname(target), { recursive: true });
     linkFixturePath(target, current.sandbox);
     expect(() => nativeMutationMechanicsWorkerCommand(input)).toThrow('sandbox destination');
     unlinkSync(target);
     mkdirSync(target);
-    expect(() => nativeMutationMechanicsWorkerCommand(input)).toThrow();
+    expect(() => nativeMutationMechanicsWorkerCommand(input)).toThrow('ENOENT');
     linkFixtureFile(descriptorTarget, current.sharedDescriptor);
     expect(() => nativeMutationMechanicsWorkerCommand(input)).toThrow('single-link');
     unlinkSync(descriptorTarget);
@@ -132,7 +151,19 @@ test('report overlays reject aliased or missing mount destinations and linked de
     expect(() => nativeMutationMechanicsWorkerCommand(input)).toThrow('single-link');
     unlinkSync(descriptorTarget);
     writeFileSync(descriptorTarget, '');
-    expect(nativeMutationMechanicsWorkerCommand(input)).toContain(current.sharedDescriptor);
+    const command = nativeMutationMechanicsWorkerCommand(input);
+    const mount = command.indexOf(outputRoot);
+    expect(command.slice(mount - 1, mount + 8)).toEqual([
+      '--bind',
+      outputRoot,
+      current.directory,
+      '--ro-bind',
+      current.sandbox,
+      current.sandbox,
+      '--ro-bind',
+      current.sharedDescriptor,
+      current.sharedDescriptor,
+    ]);
 
     for (const reportOverlay of [
       { directory: current.repositoryRoot, descriptorFile: current.sharedDescriptor },
@@ -140,7 +171,9 @@ test('report overlays reject aliased or missing mount destinations and linked de
       { directory: current.directory, descriptorFile: current.sharedInput },
       { directory: current.directory, descriptorFile: path.join(current.directory, 'descriptor.json') },
     ])
-      expect(() => nativeMutationMechanicsWorkerCommand({ ...input, reportOverlay })).toThrow();
+      expect(() => nativeMutationMechanicsWorkerCommand({ ...input, reportOverlay })).toThrow(
+        'owned operation and descriptor',
+      );
     complete = true;
   } finally {
     if (complete) rmSync(current.repositoryRoot, { recursive: true });
@@ -148,59 +181,58 @@ test('report overlays reject aliased or missing mount destinations and linked de
   }
 });
 
-test('a timed-out mechanics worker keeps its outcome while a held sibling drains independently', async () => {
-  if (!nativeSandboxAvailable()) return;
-  const current = fixture();
-  const prepared = commands(current);
-  const budget = executionBudget(4000, 300);
-  const first = launch(current, prepared[0]!, 0, 'hang', budget, 300);
-  let siblingSettled = false;
+test.skipIf(!nativeSandboxAvailable())(
+  'a timed-out mechanics worker keeps its outcome while a held sibling drains independently',
+  async () => {
+    const current = fixture();
+    const prepared = commands(current);
+    const budget = executionBudget(4000, 300);
+    const first = launch(current, prepared[0]!, 0, 'hang', budget, 300);
+    let siblingSettled = false;
 
-  const sibling = launch(current, prepared[1]!, 1, 'hold', budget).finally(() => {
-    siblingSettled = true;
-  });
+    const sibling = launch(current, prepared[1]!, 1, 'hold', budget).finally(() => {
+      siblingSettled = true;
+    });
 
-  try {
-    await waitForFile(path.join(current.outputs[1]!, 'ready.json'));
-    const failed = await first;
-    expect(failed.timedOut).toBe(true);
-    expect(campaignProcessState(failed)).toBe('timeout');
-    expect(failed.processCustody?.processGroupTerminationObserved).toBe(true);
-    expect(failed.output_capture?.complete).toBe(true);
-    expect(siblingSettled).toBe(false);
-    writeFileSync(path.join(current.outputs[1]!, 'go'), 'release');
-    const healthy = await sibling;
-    expect(healthy.exitCode).toBe(0);
-    expect(healthy.timedOut).toBe(false);
-    expect(healthy.processCustody?.processGroupTerminationObserved).toBe(true);
-    expect(healthy.output_capture?.complete).toBe(true);
-  } finally {
-    await Promise.allSettled([first, sibling]);
-    console.error('NATIVE_MECHANICS_EXPECTED_TIMEOUT_RETAINED', current.repositoryRoot);
-  }
-});
+    try {
+      await waitForFile(path.join(current.outputs[1]!, 'ready.json'));
+      const failed = await first;
+      expect(failed.timedOut).toBe(true);
+      expect(campaignProcessState(failed)).toBe('timeout');
+      expect(failed.processCustody?.processGroupTerminationObserved).toBe(true);
+      expect(failed.output_capture?.complete).toBe(true);
+      expect(siblingSettled).toBe(false);
+      writeFileSync(path.join(current.outputs[1]!, 'go'), 'release');
+      expectCompleted(await sibling);
+    } finally {
+      await Promise.allSettled([first, sibling]);
+      console.error('NATIVE_MECHANICS_EXPECTED_TIMEOUT_RETAINED', current.repositoryRoot);
+    }
+  },
+);
 
-test('a signaled mechanics worker preserves the nonzero native exit and closed custody', async () => {
-  if (!nativeSandboxAvailable()) return;
-  const current = fixture();
-  const prepared = commands(current);
-  const result = await launch(current, prepared[0]!, 0, 'signal', executionBudget(4000, 300));
+test.skipIf(!nativeSandboxAvailable())(
+  'a signaled mechanics worker preserves the nonzero native exit and closed custody',
+  async () => {
+    const current = fixture();
+    const prepared = commands(current);
+    const result = await launch(current, prepared[0]!, 0, 'signal', executionBudget(4000, 300));
 
-  try {
-    expect(result.exitCode).toBe(143);
-    expect(campaignProcessState(result)).toBe('failed');
-    expect(result.timedOut).toBe(false);
-    expect(result.spawnError).toBeNull();
-    expect(result.processCustody?.terminationObserved).toBe(true);
-    expect(result.processCustody?.processGroupTerminationObserved).toBe(true);
-    expect(result.output_capture?.complete).toBe(true);
-  } finally {
-    console.error('NATIVE_MECHANICS_EXPECTED_SIGNAL_RETAINED', current.repositoryRoot);
-  }
-});
+    try {
+      expect(result.exitCode).toBe(143);
+      expect(campaignProcessState(result)).toBe('failed');
+      expect(result.timedOut).toBe(false);
+      expect(result.spawnError).toBeNull();
+      expect(result.processCustody?.terminationObserved).toBe(true);
+      expect(result.processCustody?.processGroupTerminationObserved).toBe(true);
+      expect(result.output_capture?.complete).toBe(true);
+    } finally {
+      console.error('NATIVE_MECHANICS_EXPECTED_SIGNAL_RETAINED', current.repositoryRoot);
+    }
+  },
+);
 
-test('a mechanics launch without an observed PID remains UNKNOWN', async () => {
-  if (!nativeSandboxAvailable()) return;
+test.skipIf(!nativeSandboxAvailable())('a mechanics launch without an observed PID remains UNKNOWN', async () => {
   const current = fixture();
   const prepared = commands(current);
   prepared[0]![0] = path.join(current.repositoryRoot, 'missing-tini');
@@ -216,71 +248,60 @@ test('a mechanics launch without an observed PID remains UNKNOWN', async () => {
   }
 });
 
-test('a worker namespace removes its observed detached descendant after the direct worker exits', async () => {
-  if (!nativeSandboxAvailable()) return;
-  const current = fixture('/dev/shm');
-  const prepared = commands(current);
-  prepared[0]!.splice(prepared[0]!.indexOf(current.bwrap) + 1, 0, '--info-fd', '1');
-  const budget = executionBudget(4000, 300);
+test.skipIf(!nativeSandboxAvailable())(
+  'a worker namespace removes its observed detached descendant after the direct worker exits',
+  async () => {
+    const current = fixture('/dev/shm');
+    const prepared = commands(current);
+    prepared[0]!.splice(prepared[0]!.indexOf(current.bwrap) + 1, 0, '--info-fd', '1');
+    const budget = executionBudget(4000, 300);
 
-  const pending = prepared.map((command, index) =>
-    launch(current, command, index, index === 0 ? 'descendant' : 'hold', budget),
-  );
+    const pending = prepared.map((command, index) =>
+      launch(current, command, index, index === 0 ? 'descendant' : 'hold', budget),
+    );
 
-  let complete = false;
+    let complete = false;
 
-  try {
-    await Promise.all(current.outputs.map((output) => waitForFile(path.join(output, 'ready.json'))));
-    const init = await observedNamespaceInit(path.join(current.outputs[0]!, 'stdout.log'));
-    expect(readFileSync('/proc/' + init + '/comm', 'utf8').trim()).toBe('tini');
-    const armed: unknown = JSON.parse(readFileSync(path.join(current.outputs[0]!, 'descendant-ready'), 'utf8'));
+    try {
+      await Promise.all(current.outputs.map((output) => waitForFile(path.join(output, 'ready.json'))));
+      const init = await observedNamespaceInit(path.join(current.outputs[0]!, 'stdout.log'));
+      expect(readFileSync('/proc/' + init + '/comm', 'utf8').trim()).toBe('tini');
+      const armed: unknown = JSON.parse(readFileSync(path.join(current.outputs[0]!, 'descendant-ready'), 'utf8'));
 
-    if (!isRecord(armed) || !isNumberValue(armed.pid) || !Number.isSafeInteger(armed.pid) || armed.pid <= 1)
-      throw new Error('Armed descendant namespace PID is invalid.');
-    const descendant = armed.pid;
-    const initStart = nativeStartTime(init);
-    const descendantStart = nativeStartTime(descendant, init);
-    expect(initStart).not.toBeNull();
-    expect(descendantStart).not.toBeNull();
-    const descendantProc = '/proc/' + init + '/root/proc/' + descendant;
-    expect(readFileSync(descendantProc + '/cmdline', 'utf8')).toContain('tooling/descendant.ts');
-    const namespace = readlinkSync('/proc/' + init + '/ns/pid');
-    expect(readlinkSync(descendantProc + '/ns/pid')).toBe(namespace);
-    expect(namespace).not.toBe(readlinkSync('/proc/self/ns/pid'));
+      if (!isRecord(armed) || !isNumberValue(armed.pid) || !Number.isSafeInteger(armed.pid) || armed.pid <= 1)
+        throw new Error('Armed descendant namespace PID is invalid.');
+      const descendant = armed.pid;
+      const initStart = nativeStartTime(init);
+      const descendantStart = nativeStartTime(descendant, init);
+      expect(initStart).not.toBeNull();
+      expect(descendantStart).not.toBeNull();
+      const descendantProc = '/proc/' + init + '/root/proc/' + descendant;
+      expect(readFileSync(descendantProc + '/cmdline', 'utf8')).toContain('tooling/descendant.ts');
+      const namespace = readlinkSync('/proc/' + init + '/ns/pid');
+      expect(readlinkSync(descendantProc + '/ns/pid')).toBe(namespace);
+      expect(namespace).not.toBe(readlinkSync('/proc/self/ns/pid'));
 
-    for (const output of current.outputs) writeFileSync(path.join(output, 'go'), 'release');
-    const outcomes = await Promise.all(pending);
+      for (const output of current.outputs) writeFileSync(path.join(output, 'go'), 'release');
+      const outcomes = await Promise.all(pending);
 
-    for (const result of outcomes) {
-      expect(result.exitCode).toBe(0);
-      expect(result.spawnError).toBeNull();
-      expect(result.timedOut).toBe(false);
-      expect(result.processCustody?.processGroupTerminationObserved).toBe(true);
-      expect(result.output_capture?.complete).toBe(true);
+      for (const result of outcomes) expectCompleted(result);
+
+      expect(nativeStartTime(init)).not.toBe(initStart);
+      expect(nativeStartTime(descendant, init)).toBeNull();
+      complete = true;
+    } finally {
+      await Promise.allSettled(pending);
+
+      if (complete) rmSync(current.repositoryRoot, { recursive: true });
+      else console.error('NATIVE_MECHANICS_RETAINED', current.repositoryRoot);
     }
-
-    expect(nativeStartTime(init)).not.toBe(initStart);
-    expect(nativeStartTime(descendant, init)).toBeNull();
-    complete = true;
-  } finally {
-    await Promise.allSettled(pending);
-
-    if (complete) rmSync(current.repositoryRoot, { recursive: true });
-    else console.error('NATIVE_MECHANICS_RETAINED', current.repositoryRoot);
-  }
-});
+  },
+);
 
 test('native mechanics rejects input/output aliases before a worker can launch', () => {
   const current = fixture();
 
-  const base = {
-    bwrap: current.bwrap,
-    tini: current.tini,
-    executable: process.execPath,
-    repositoryRoot: current.repositoryRoot,
-    sandbox: current.sandbox,
-    outputRoot: current.outputs[0]!,
-  };
+  const base = workerInput(current, current.outputs[0]!);
 
   let complete = false;
 
@@ -292,14 +313,20 @@ test('native mechanics rejects input/output aliases before a worker can launch',
       { outputRoot: current.sandbox },
       { outputRoot: current.directory },
       { outputRoot: path.join(current.sandbox, '.tmp') },
-      { outputRoot: alias },
-      { outputRoot: path.join(current.directory, 'missing') },
       { repositoryRoot: current.outputs[1]! },
       { bwrap: 'bwrap' },
       { tini: 'tini' },
       { executable: 'bun' },
     ])
-      expect(() => nativeMutationMechanicsWorkerCommand({ ...base, ...change })).toThrow();
+      expect(() => nativeMutationMechanicsWorkerCommand({ ...base, ...change })).toThrow(
+        'separate within the repository',
+      );
+    expect(() => nativeMutationMechanicsWorkerCommand({ ...base, outputRoot: alias })).toThrow(
+      'canonical existing directories',
+    );
+    expect(() =>
+      nativeMutationMechanicsWorkerCommand({ ...base, outputRoot: path.join(current.directory, 'missing') }),
+    ).toThrow('ENOENT');
     complete = true;
   } finally {
     if (complete) rmSync(current.repositoryRoot, { recursive: true });
@@ -314,7 +341,7 @@ test('native mechanics rejects missing, linked and non-directory scratch mount t
   try {
     const target = path.join(current.sandbox, '.tmp');
     renameSync(target, target + '-original');
-    expect(() => commands(current)).toThrow();
+    expect(() => commands(current)).toThrow('ENOENT');
     linkFixturePath(target, path.join(current.sandbox, 'tooling'));
     expect(() => commands(current)).toThrow('canonical existing directories');
     unlinkSync(target);
@@ -327,25 +354,16 @@ test('native mechanics rejects missing, linked and non-directory scratch mount t
   }
 });
 
-test.each([tmpdir(), '/dev/shm'])(
+test.skipIf(!nativeSandboxAvailable()).each([tmpdir(), '/dev/shm'])(
   'report overlays under %s preserve logical paths while hiding sibling and host output',
   async (storage) => {
-    if (!nativeSandboxAvailable()) return;
     const current = fixture(storage);
 
     const prepared = current.outputs.map((outputRoot) => {
       mkdirSync(path.join(outputRoot, path.relative(current.directory, current.sandbox)), { recursive: true });
       writeFileSync(path.join(outputRoot, path.basename(current.sharedDescriptor)), '');
 
-      return nativeMutationMechanicsWorkerCommand({
-        bwrap: current.bwrap,
-        tini: current.tini,
-        executable: process.execPath,
-        repositoryRoot: current.repositoryRoot,
-        sandbox: current.sandbox,
-        outputRoot,
-        reportOverlay: { directory: current.directory, descriptorFile: current.sharedDescriptor },
-      });
+      return nativeMutationMechanicsWorkerCommand(overlayInput(current, outputRoot));
     });
 
     const budget = executionBudget(4000, 300);
@@ -377,21 +395,13 @@ test.each([tmpdir(), '/dev/shm'])(
       const outcomes = await Promise.all(pending);
 
       for (const [index, result] of outcomes.entries()) {
-        expect(result.exitCode).toBe(0);
-        expect(result.spawnError).toBeNull();
-        expect(result.signal).toBeNull();
-        expect(result.timedOut).toBe(false);
-        expect(result.output_capture?.complete).toBe(true);
-        expect(result.processCustody?.processGroupTerminationObserved).toBe(true);
+        expectCompleted(result);
         const output = current.outputs[index]!;
-        expect(readFileSync(path.join(output, 'done'), 'utf8')).toBe(String(index));
-        expect(readFileSync(path.join(output, 'scratch/owned'), 'utf8')).toBe(String(index));
-        expect(existsSync(path.join(output, 'forbidden'))).toBe(false);
+        expectWorkerFiles(output, index);
         expect(readFileSync(path.join(output, 'fixture.inputs.json'), 'utf8')).toBe('');
       }
 
-      expect(readFileSync(current.sharedDescriptor, 'utf8')).toBe('{"immutable":true}');
-      expect(readFileSync(path.join(current.sandbox, 'subject.ts'), 'utf8')).toBe('export const value = 1;\n');
+      expectUnchangedInputs(current);
       expect(existsSync(path.join(current.directory, 'done'))).toBe(false);
       complete = true;
     } finally {

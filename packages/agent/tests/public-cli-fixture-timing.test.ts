@@ -1,10 +1,34 @@
 import { expect, spyOn, test } from 'bun:test';
-import { existsSync, lstatSync, mkdtempSync, readFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as fixtureTiming from './helpers/public-cli-fixture-runner.ts';
 import { structuredJsonValue } from '../src/contracts/canonical-json-core.ts';
+
+function phaseRecord(phase: string, elapsed: number, interval: number) {
+  return { schema: 'PrivatePublicCliFixturePhaseTiming/v1', phase, elapsed_ms: elapsed, since_previous_ms: interval };
+}
+
+function readRecords(receipt: string) {
+  return readFileSync(receipt, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => {
+      const record: unknown = JSON.parse(line);
+
+      return structuredJsonValue(record);
+    });
+}
 
 function profileFixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-public-cli-cpu-profile-'));
@@ -53,7 +77,6 @@ test('CPU profile allocation validates its root, skips retained children and sto
 });
 
 test('parent phase receipts distinguish completed intervals from the last started phase', () => {
-  expect(fixtureTiming).toHaveProperty('createPublicCliFixturePhaseMarker');
   const root = mkdtempSync(path.join(tmpdir(), 'vida-parent-timing-'));
   const clock = spyOn(process.hrtime, 'bigint');
 
@@ -69,29 +92,10 @@ test('parent phase receipts distinguish completed intervals from the last starte
     mark('workflow_setup');
     mark('public_issue_wave');
 
-    const records = readFileSync(receipt, 'utf8')
-      .trim()
-      .split('\n')
-      .map((line) => {
-        const record: unknown = JSON.parse(line);
-
-        return structuredJsonValue(record);
-      });
-
-    expect(records).toEqual([
-      { schema: 'PrivatePublicCliFixturePhaseTiming/v1', phase: 'fixture_setup', elapsed_ms: 0, since_previous_ms: 0 },
-      {
-        schema: 'PrivatePublicCliFixturePhaseTiming/v1',
-        phase: 'workflow_setup',
-        elapsed_ms: 12.5,
-        since_previous_ms: 12.5,
-      },
-      {
-        schema: 'PrivatePublicCliFixturePhaseTiming/v1',
-        phase: 'public_issue_wave',
-        elapsed_ms: 18,
-        since_previous_ms: 5.5,
-      },
+    expect(readRecords(receipt)).toEqual([
+      phaseRecord('fixture_setup', 0, 0),
+      phaseRecord('workflow_setup', 12.5, 12.5),
+      phaseRecord('public_issue_wave', 18, 5.5),
     ]);
   } finally {
     clock.mockRestore();
@@ -100,14 +104,18 @@ test('parent phase receipts distinguish completed intervals from the last starte
 });
 
 test('parent phase receipt write failure is visible without a fabricated completion', () => {
-  expect(fixtureTiming).toHaveProperty('createPublicCliFixturePhaseMarker');
   const root = mkdtempSync(path.join(tmpdir(), 'vida-parent-timing-'));
 
   try {
     const receipt = path.join(root, 'timing.ndjson');
-    const mark = fixtureTiming.createPublicCliFixturePhaseMarker(receipt);
+    const start = process.hrtime.bigint();
+    const mark = fixtureTiming.createPublicCliFixturePhaseMarker(receipt, start);
     mkdirSync(receipt);
     expect(() => mark('fixture_setup')).toThrow();
+    expect(readdirSync(receipt)).toEqual([]);
+    rmSync(receipt, { recursive: true });
+    mark('workflow_setup', start + 25_000_000n);
+    expect(readRecords(receipt)).toEqual([phaseRecord('workflow_setup', 25, 25)]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -126,29 +134,7 @@ test('fixture-owned receipts retain the observed setup origin before their path 
       mark('fixture_setup', setupStartedNs);
       mark('workflow_setup');
 
-      const records = readFileSync(receipt, 'utf8')
-        .trim()
-        .split('\n')
-        .map((line) => {
-          const record: unknown = JSON.parse(line);
-
-          return structuredJsonValue(record);
-        });
-
-      expect(records).toEqual([
-        {
-          schema: 'PrivatePublicCliFixturePhaseTiming/v1',
-          phase: 'fixture_setup',
-          elapsed_ms: 0,
-          since_previous_ms: 0,
-        },
-        {
-          schema: 'PrivatePublicCliFixturePhaseTiming/v1',
-          phase: 'workflow_setup',
-          elapsed_ms: 25,
-          since_previous_ms: 25,
-        },
-      ]);
+      expect(readRecords(receipt)).toEqual([phaseRecord('fixture_setup', 0, 0), phaseRecord('workflow_setup', 25, 25)]);
     }
   } finally {
     clock.mockRestore();
@@ -203,11 +189,23 @@ test('bounded real CLI captures a terminal child and allows a clean successor', 
       const result = await runner.spawnBounded(['--help'], performance.now() + 4000);
       expect(result.status).toBe(0);
       expect(result.signal).toBeNull();
+      expect(result.error).toBeUndefined();
     }
 
     expect(unknown).toBe(false);
     const terminal: unknown = JSON.parse(readFileSync(receipt, 'utf8'));
-    expect(terminal).toMatchObject({ status: 0, close_observed: true, timed_out: false });
+    expect(terminal).toMatchObject({
+      schema: 'PrivatePublicCliFixtureTiming/v1',
+      operation: 'other',
+      redacted_args: ['--help'],
+      status: 0,
+      signal: null,
+      spawn_error_code: null,
+      spawn_error_name: null,
+      close_observed: true,
+      timed_out: false,
+    });
+    expect(terminal).not.toHaveProperty('retained_fixture_root');
     using next = custody.enter();
     expect(next).toHaveProperty('retainUnknown');
   } finally {

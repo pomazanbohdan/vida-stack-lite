@@ -1,3 +1,4 @@
+import { callWithUntrustedArguments } from './helpers/untrusted-call.ts';
 import { configuredTestContext } from './configured-context.ts';
 import { describe, expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
@@ -6,12 +7,6 @@ import type { RuntimeEnvelope } from '../src/contracts/envelopes.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
 
 const { repositoryRoot, config, context } = configuredTestContext();
-
-type UnknownCallable = (this: unknown, ...args: unknown[]) => Promise<void>;
-
-function isUnknownCallable(value: unknown): value is UnknownCallable {
-  return typeof value === 'function';
-}
 
 function requiredProjectId(): string {
   const projectId = context.project_ids[0];
@@ -254,42 +249,42 @@ const documentationClearExports = Object.freeze([
 
 const currentExportEvidence: Record<string, CategoryEvidence> = {};
 
-for (const name of persistentExports) currentExportEvidence[name] = persistentHandoffEvidence;
-
-for (const name of initializationExports) currentExportEvidence[name] = initializationEvidence;
-
-for (const name of sessionHandoffExports) currentExportEvidence[name] = sessionHandoffEvidence;
-
-for (const name of configuredHandoffExports) currentExportEvidence[name] = configuredHandoffEvidence;
-
-for (const name of projectContextExports) currentExportEvidence[name] = projectContextEvidence;
-
-for (const name of documentationClearExports) currentExportEvidence[name] = documentationClearEvidence;
+for (const [names, evidence] of [
+  [persistentExports, persistentHandoffEvidence],
+  [initializationExports, initializationEvidence],
+  [sessionHandoffExports, sessionHandoffEvidence],
+  [configuredHandoffExports, configuredHandoffEvidence],
+  [projectContextExports, projectContextEvidence],
+  [documentationClearExports, documentationClearEvidence],
+] as const) {
+  for (const name of names) {
+    if (Object.hasOwn(currentExportEvidence, name)) throw new Error('duplicate export evidence: ' + name);
+    currentExportEvidence[name] = evidence;
+  }
+}
 
 Object.freeze(currentExportEvidence);
 
-function publicUnreviewedEvidence(): CategoryEvidence {
-  return Object.freeze({
-    Zero: Object.freeze({ status: 'unreviewed' }),
-    One: Object.freeze({ status: 'unreviewed' }),
-    Many: Object.freeze({ status: 'unreviewed' }),
-    Boundary: Object.freeze({ status: 'unreviewed' }),
-    Interface: Object.freeze({ status: 'unreviewed' }),
-    Exception: Object.freeze({ status: 'unreviewed' }),
-    Simple: Object.freeze({ status: 'unreviewed' }),
-  });
-}
+const unreviewed = Object.freeze({ status: 'unreviewed' } as const);
+
+const publicUnreviewedEvidence: CategoryEvidence = Object.freeze({
+  Zero: unreviewed,
+  One: unreviewed,
+  Many: unreviewed,
+  Boundary: unreviewed,
+  Interface: unreviewed,
+  Exception: unreviewed,
+  Simple: unreviewed,
+});
 
 const matrixEntries: readonly (readonly [string, CategoryEvidence])[] = publicExports.map((name) => [
   name,
-  currentExportEvidence[name] ?? publicUnreviewedEvidence(),
+  currentExportEvidence[name] ?? publicUnreviewedEvidence,
 ]);
 
 const matrix: Readonly<Record<string, CategoryEvidence>> = Object.freeze(Object.fromEntries(matrixEntries));
 
-type ValidEnvelope = RuntimeEnvelope;
-
-function validEnvelope(): ValidEnvelope {
+function validEnvelope(): RuntimeEnvelope {
   return {
     schema: 'RuntimeEnvelope/v1',
     kind: 'quality-check',
@@ -302,8 +297,13 @@ function validEnvelope(): ValidEnvelope {
 
 describe('machine-checked public export ZOMBIES matrix', () => {
   test('Interface: inventories the exact public runtime surface and every category cell', () => {
-    expect(Object.keys(runtime).sort()).toEqual([...publicExports].sort());
-    expect(Object.keys(matrix).sort()).toEqual([...publicExports].sort());
+    const names = [...publicExports].sort();
+    const categoryNames = [...categories].sort();
+    expect(Object.keys(runtime).sort()).toEqual(names);
+    expect(Object.keys(matrix).sort()).toEqual(names);
+    const exported = new Set<string>(names);
+
+    for (const name of Object.keys(currentExportEvidence)) expect(exported.has(name), name).toBe(true);
 
     for (const name of publicExports) {
       const evidence = matrix[name];
@@ -311,39 +311,26 @@ describe('machine-checked public export ZOMBIES matrix', () => {
 
       if (!evidence) throw new Error(`missing ZOMBIES matrix row: ${name}`);
       expect(runtime[name], name).toBeDefined();
-      expect(Object.keys(evidence).sort(), name).toEqual([...categories].sort());
+      expect(Object.keys(evidence).sort(), name).toEqual(categoryNames);
 
       for (const category of categories) {
         const candidate = evidence[category];
         expect(candidate.status, name + '/' + category).toBe('unreviewed');
 
-        if (candidate.reference === undefined) expect(candidate).toEqual({ status: 'unreviewed' });
-        else expect(candidate.reference).toMatch(/^tests\/.+\.test\.ts > .+/);
+        if (Object.hasOwn(currentExportEvidence, name))
+          expect(candidate.reference, name + '/' + category).toMatch(/^tests\/.+\.test\.ts > .+/);
+        else expect(candidate).toEqual({ status: 'unreviewed' });
       }
-    }
-
-    for (const name of Object.keys(currentExportEvidence)) {
-      const evidence = currentExportEvidence[name];
-
-      if (!evidence) throw new Error(`missing current export evidence: ${name}`);
-      const publicName = publicExports.find((candidate) => candidate === name);
-      expect(publicName, name).toBeDefined();
-
-      if (!publicName) throw new Error(`current export has no public runtime binding: ${name}`);
-      const row = matrix[publicName];
-
-      if (!row) throw new Error(`current export has no ZOMBIES matrix row: ${name}`);
-
-      for (const category of categories)
-        expect(row[category].reference, name + '/' + category).toMatch(/^tests\/.+\.test\.ts > .+/);
     }
   });
 
   test('Zero: empty public inputs fail closed', () => {
-    expect(() => runtime.validateRuntimeConfig(null, repositoryRoot)).toThrow();
+    expect(() => runtime.validateRuntimeConfig(null, repositoryRoot)).toThrow(
+      'runtime config validation failed: / must be object',
+    );
     assert.throws(() => runtime.validateRuntimeEnvelope(null), { message: /runtime envelope rejected/ });
-    expect(() => runtime.validateAuthorizationRequest({})).toThrow();
-    expect(() => runtime.resolveConfigPath(repositoryRoot, '')).toThrow();
+    expect(() => runtime.validateAuthorizationRequest({})).toThrow('authorization request rejected:');
+    expect(() => runtime.resolveConfigPath(repositoryRoot, '')).toThrow('config path must be repository-relative');
   });
 
   test('One: one authority snapshot composes one valid project and workflow', () => {
@@ -396,20 +383,22 @@ describe('machine-checked public export ZOMBIES matrix', () => {
 
     const envelopes = Array.from({ length: 64 }, () => {
       const input = validEnvelope();
+      const returned = expectReturned(() => runtime.validateRuntimeEnvelope(input));
+      expect(returned).toEqual(input);
+      expect(returned).not.toBe(input);
+      expect(returned.payload).not.toBe(input.payload);
 
-      return { input, returned: expectReturned(() => runtime.validateRuntimeEnvelope(input)) };
+      return returned;
     });
 
     expect(envelopes).toHaveLength(64);
-
-    for (const { input, returned } of envelopes) {
-      expect(returned).toEqual(input);
-      expect(returned).not.toBe(input);
-    }
+    expect(new Set(envelopes).size).toBe(64);
   });
 
   test('Boundary: traversal and stale revision edges are rejected', () => {
-    expect(() => runtime.resolveConfigPath(repositoryRoot, '../escape.yml')).toThrow();
+    expect(() => runtime.resolveConfigPath(repositoryRoot, '../escape.yml')).toThrow(
+      'config path contains an unsafe path segment',
+    );
     assert.throws(
       () =>
         runtime.consumeRuntimeEnvelope(validEnvelope(), {
@@ -427,16 +416,13 @@ describe('machine-checked public export ZOMBIES matrix', () => {
   });
 
   test('Exception: non-data values and absent kernel capability cannot escape fail-closed handling', async () => {
-    expect(() => runtime.assertCanonicalJsonValue(1n)).toThrow();
-    const cycle: Record<string, unknown> = {};
-    cycle.self = cycle;
-    expect(() => runtime.assertCanonicalJsonValue(cycle)).toThrow();
+    expect(() => runtime.assertCanonicalJsonValue(1n)).toThrow('non-canonical JSON value at $');
+    const cycle = {};
+    Object.assign(cycle, { self: cycle });
+    expect(() => runtime.assertCanonicalJsonValue(cycle)).toThrow('cyclic JSON value at $.self');
     const untrustedHost = {};
 
-    const createKernel: unknown = runtime.createRuntimeKernel;
-
-    if (!isUnknownCallable(createKernel)) throw new Error('createRuntimeKernel is unavailable');
-    const kernelAttempt: unknown = createKernel.call(undefined, repositoryRoot, untrustedHost);
+    const kernelAttempt = callWithUntrustedArguments(runtime.createRuntimeKernel, [repositoryRoot, untrustedHost]);
 
     await Promise.resolve(expect(Promise.resolve(kernelAttempt)).rejects.toThrow(/capability|host/i));
   });

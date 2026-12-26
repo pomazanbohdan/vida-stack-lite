@@ -7,7 +7,7 @@ title: Ревізія тестів Agent у межах лімітів
 
 [Черга Agent](../next-actions.md) охоплює всі сценарії, зокрема параметризовані
 й зареєстровані через допоміжні функції. Файли понад ліміти веде
-`quality:test-size`. Тут зібрано решту файлів без підтвердженої ревізії.
+`quality:test-size`. Тут ведемо чергу файлів у межах лімітів.
 Під час звірки додавати нові й пропущені набори з обох коренів, включно
 з тими, які після скорочення перестали перевищувати ліміти.
 
@@ -25,20 +25,4 @@ title: Ревізія тестів Agent у межах лімітів
 
 ## Відкриті набори
 
-Шляхи відносно `packages/agent`. Початковий порядок враховує
-[оцінки часу](../../tooling/gate-shards.json). Суміжні сценарії зі спільною
-підготовкою варто перевіряти разом. Тривалість сама по собі не виправдовує вилучення тесту.
-
-- [ ] `tests/zombies.test.ts`
-- [ ] `tests/initial-source-phase-timing.test.ts`
-- [ ] `tests/linux-release-install.test.ts`
-- [ ] `tests/native-mutation-mechanics.test.ts`
-- [ ] `tests/native-mutation-output.test.ts`
-- [ ] `tests/owned-cleanup-completion.test.ts`
-- [ ] `tests/owned-process-group.test.ts`
-- [ ] `tests/owned-staging.test.ts`
-- [ ] `tests/public-cli-fixture-timing.test.ts`
-- [ ] `tests/reclaim-guard-native.test.ts`
-- [ ] `tests/research-source-catalog.test.ts`
-- [ ] `tests/safe-repository-linux-simulation.test.ts`
-- [ ] `tests/target-critical-section.test.ts`
+У межах лімітів неопрацьованих наборів немає.

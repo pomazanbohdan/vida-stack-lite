@@ -1,5 +1,15 @@
-import { test, expect } from 'bun:test';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, readdirSync, statSync } from 'node:fs';
+import { afterEach, test, expect } from 'bun:test';
+import {
+  existsSync,
+  rmSync,
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  chmodSync,
+  readdirSync,
+  statSync,
+} from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -12,8 +22,20 @@ const sumsName = 'SHA256SUMS-linux-x64';
 const payload = 'a'.repeat(64);
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
+const roots: string[] = [];
+
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function executable(file: string, body: string) {
+  writeFileSync(file, body);
+  chmodSync(file, 0o755);
+}
+
 function fixture(version = '1.2.3', failVersion = false, homeName = 'home') {
   const root = mkdtempSync('/tmp/vida-linux-installer-');
+  roots.push(root);
   const home = join(root, homeName);
   const output = join(root, 'output');
   const tools = join(root, 'tools');
@@ -36,8 +58,7 @@ function fixture(version = '1.2.3', failVersion = false, homeName = 'home') {
 
   const publicVersion = JSON.stringify({ schema: 'VidaAgentPackage/v1', name: 'vida-agent', version });
   const body = `#!/bin/sh\ncase "$1" in\n--vida-internal-native-identity-v1) printf '%s\\n' '${identity}' ;;\nversion) ${failVersion ? 'exit 1' : `printf '%s\\n' '${publicVersion}'`} ;;\n*) exit 1 ;;\nesac\n`;
-  writeFileSync(binary, body);
-  chmodSync(binary, 0o755);
+  executable(binary, body);
   const manifestPath = join(output, manifestName);
   writeFileSync(
     manifestPath,
@@ -95,9 +116,11 @@ function releaseMock(f: ReturnType<typeof fixture>, mode = 'success', target = f
   if (mode === 'manifest-mismatch') sums = `${'b'.repeat(64)}  ${manifestName}\n${binaryHash}  ${executableName}\n`;
   writeFileSync(join(f.output, sumsName), sums);
   const curl = join(target.tools, 'curl');
-  writeFileSync(
-    curl,
-    `#!/bin/sh
+
+  if (!existsSync(curl))
+    executable(
+      curl,
+      `#!/bin/sh
 method=GET
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -139,31 +162,45 @@ case "$url" in
   *) exit 1 ;;
 esac
 `,
-  );
-  chmodSync(curl, 0o755);
+    );
 
   return { ...target.env, FIXTURE: f.output, TAG: f.env.TAG, MODE: mode };
 }
 
 function staged(f: ReturnType<typeof fixture>) {
   const bin = join(f.home, '.local/bin');
-  const entry = readdirSync(bin).find((name) => name.startsWith('.vida-agent-install-'));
-  expect(entry).toBeDefined();
+  const entries = readdirSync(bin).filter((name) => name.startsWith('.vida-agent-install-'));
+  expect(entries).toHaveLength(1);
 
-  return join(bin, entry!);
+  return join(bin, entries[0]!);
 }
 
-test('rejects local binaries until the build owner can verify them', () => {
-  if (!isLinuxHost()) return;
+function installed() {
+  const f = fixture();
+  const env = releaseMock(f);
+  const result = f.run([], env);
+  expect(result.status, result.stderr).toBe(0);
+  const receipt = readFileSync(f.receipt, 'utf8');
+  expect(receipt).toBe(digest(f.body) + '\n');
+  expect(readFileSync(f.command, 'utf8')).toBe(f.body);
 
+  return { f, env, receipt };
+}
+
+function expectRetryBlocked(f: ReturnType<typeof fixture>, env: ReturnType<typeof releaseMock>) {
+  const retry = f.run([], env);
+  expect(retry.status).not.toBe(0);
+  expect(retry.stderr).toContain('Earlier installation requires inspection');
+  expect(readFileSync(join(f.home, '.vida/state'), 'utf8')).toBe('untouched');
+}
+
+test.skipIf(!isLinuxHost())('rejects local binaries until the build owner can verify them', () => {
   const f = fixture();
   expect(f.run(['--binary', f.binary]).status).not.toBe(0);
   expect(readdirSync(f.home)).toEqual(['.vida']);
 });
 
-test('freezes the release tag and installs the two checksum-bound assets', () => {
-  if (!isLinuxHost()) return;
-
+test.skipIf(!isLinuxHost())('freezes the release tag and installs the two checksum-bound assets', () => {
   const f = fixture('1.2.3', false, 'home\\slash"quote');
   const env = releaseMock(f, 'slow-transfer');
   const result = f.run([], env);
@@ -188,9 +225,7 @@ test('freezes the release tag and installs the two checksum-bound assets', () =>
   expect(readFileSync(f.command, 'utf8')).toBe('unrelated');
 });
 
-test('refuses an unrelated existing executable', () => {
-  if (!isLinuxHost()) return;
-
+test.skipIf(!isLinuxHost())('refuses an unrelated existing executable', () => {
   const f = fixture();
   mkdirSync(join(f.home, '.local/bin'), { recursive: true });
   writeFileSync(f.command, 'unrelated');
@@ -198,11 +233,8 @@ test('refuses an unrelated existing executable', () => {
   expect(readFileSync(f.command, 'utf8')).toBe('unrelated');
 });
 
-test('reuses the exact installed Linux executable without transferring or replacing it', () => {
-  if (!isLinuxHost()) return;
-
-  const f = fixture();
-  expect(f.run([], releaseMock(f)).status).toBe(0);
+test.skipIf(!isLinuxHost())('reuses the exact installed Linux executable without transferring or replacing it', () => {
+  const { f } = installed();
   const executableInode = statSync(f.command).ino;
   const receiptInode = statSync(f.receipt).ino;
   const result = f.run([], releaseMock(f, 'missing-binary-body'));
@@ -223,37 +255,29 @@ test('reuses the exact installed Linux executable without transferring or replac
   expect(statSync(f.command).ino).not.toBe(executableInode);
 });
 
-test('refuses drift during exact-repeat release discovery before running installed bytes', () => {
-  if (!isLinuxHost()) return;
+test.skipIf(!isLinuxHost())(
+  'refuses drift during exact-repeat release discovery before running installed bytes',
+  () => {
+    const { f, receipt: before } = installed();
+    const result = f.run([], { ...releaseMock(f, 'drift-installed'), TARGET: f.command });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('Installed executable or receipt changed');
+    expect(readFileSync(f.command, 'utf8')).toBe('user-drift');
+    expect(readFileSync(f.receipt, 'utf8')).toBe(before);
+  },
+);
 
-  const f = fixture();
-  expect(f.run([], releaseMock(f)).status).toBe(0);
-  const before = readFileSync(f.receipt, 'utf8');
-  const result = f.run([], { ...releaseMock(f, 'drift-installed'), TARGET: f.command });
-  expect(result.status).not.toBe(0);
-  expect(result.stderr).toContain('Installed executable or receipt changed');
-  expect(readFileSync(f.command, 'utf8')).toBe('user-drift');
-  expect(readFileSync(f.receipt, 'utf8')).toBe(before);
-});
-
-test('postcheck failure restores owned bytes and retains a retry fence', () => {
-  if (!isLinuxHost()) return;
-
-  const f = fixture();
+test.skipIf(!isLinuxHost())('postcheck failure restores owned bytes and retains a retry fence', () => {
+  const { f, env, receipt: prior } = installed();
   const next = fixture('2.0.0', true);
-  const env = releaseMock(f);
-  expect(f.run([], env).status).toBe(0);
-  const prior = readFileSync(f.receipt, 'utf8');
   expect(f.run([], releaseMock(next, 'success', f)).status).not.toBe(0);
   expect(readFileSync(f.command, 'utf8')).toBe(f.body);
   expect(readFileSync(f.receipt, 'utf8')).toBe(prior);
   expect(readFileSync(join(f.home, '.vida/state'), 'utf8')).toBe('untouched');
-  expect(f.run([], env).stderr).toContain('Earlier installation requires inspection');
+  expectRetryBlocked(f, env);
 });
 
-test('release and checksum failures preserve installed bytes and retain evidence', () => {
-  if (!isLinuxHost()) return;
-
+test.skipIf(!isLinuxHost())('release and checksum failures preserve installed bytes and retain evidence', () => {
   for (const mode of [
     'offline',
     'timeout',
@@ -270,9 +294,7 @@ test('release and checksum failures preserve installed bytes and retain evidence
     'checksum-mismatch',
     'manifest-mismatch',
   ]) {
-    const f = fixture();
-    expect(f.run([], releaseMock(f)).status).toBe(0);
-    const prior = readFileSync(f.receipt, 'utf8');
+    const { f, receipt: prior } = installed();
     expect(f.run([], releaseMock(f, mode)).status, mode).not.toBe(0);
     expect(readFileSync(f.command, 'utf8')).toBe(f.body);
     expect(readFileSync(f.receipt, 'utf8')).toBe(prior);
@@ -281,9 +303,7 @@ test('release and checksum failures preserve installed bytes and retain evidence
   }
 });
 
-test('limits streaming responses before they fill staging', () => {
-  if (!isLinuxHost()) return;
-
+test.skipIf(!isLinuxHost())('limits streaming responses before they fill staging', () => {
   for (const [mode, name, limit] of [
     ['oversize-sums', sumsName, 1024],
     ['oversize-manifest', manifestName, 1048576],
@@ -294,44 +314,35 @@ test('limits streaming responses before they fill staging', () => {
   }
 });
 
-test('detects executable and receipt drift during backup without replacing them', () => {
-  if (!isLinuxHost()) return;
-
+test.skipIf(!isLinuxHost())('detects executable and receipt drift during backup without replacing them', () => {
   for (const part of ['command', 'receipt'] as const) {
-    const f = fixture();
-    const env = releaseMock(f);
-    expect(f.run([], env).status).toBe(0);
+    const { f, receipt } = installed();
     const copy = join(f.tools, 'cp');
-    writeFileSync(
+    executable(
       copy,
       '#!/bin/sh\nfor arg do last=$arg; done\n/usr/bin/cp "$@" || exit\ncase "$last" in */previous) printf user-drift > "$TARGET" ;; esac\n',
     );
-    chmodSync(copy, 0o755);
     const target = part === 'command' ? f.command : f.receipt;
     const update = releaseMock(fixture('2.0.0'), 'success', f);
     expect(f.run([], { ...update, TARGET: target }).status).not.toBe(0);
     expect(readFileSync(target, 'utf8')).toBe('user-drift');
 
     if (part === 'receipt') expect(readFileSync(f.command, 'utf8')).toBe(f.body);
+    else expect(readFileSync(f.receipt, 'utf8')).toBe(receipt);
     staged(f);
   }
 });
 
-test('rejects a release with an incompatible native identity', () => {
-  if (!isLinuxHost()) return;
-
-  const f = fixture();
-  const env = releaseMock(f);
-  expect(f.run([], env).status).toBe(0);
+test.skipIf(!isLinuxHost())('rejects a release with an incompatible native identity', () => {
+  const { f, receipt } = installed();
   writeFileSync(f.binary, f.body.replace('linux-x64', 'linux-arm64'));
   expect(f.run([], releaseMock(f)).status).not.toBe(0);
   expect(readFileSync(f.command, 'utf8')).toBe(f.body);
+  expect(readFileSync(f.receipt, 'utf8')).toBe(receipt);
   staged(f);
 });
 
-test('uncertain publish or receipt effects retain state and block retry', () => {
-  if (!isLinuxHost()) return;
-
+test.skipIf(!isLinuxHost())('uncertain publish or receipt effects retain state and block retry', () => {
   for (const target of ['first-publish', 'update-publish', 'receipt']) {
     const f = fixture();
     const env = releaseMock(f);
@@ -339,11 +350,10 @@ test('uncertain publish or receipt effects retain state and block retry', () => 
     if (target !== 'first-publish') expect(f.run([], env).status).toBe(0);
     const operation = target === 'first-publish' ? 'ln' : 'mv';
     const command = join(f.tools, operation);
-    writeFileSync(
+    executable(
       command,
       `#!/bin/sh\nfor arg do last=$arg; done\n/usr/bin/${operation} "$@" || exit\n[ "$last" != "$FAIL_DEST" ] || exit 1\n`,
     );
-    chmodSync(command, 0o755);
     const release = target === 'first-publish' ? env : releaseMock(fixture('2.0.0'), 'success', f);
     const result = f.run([], { ...release, FAIL_DEST: target === 'receipt' ? f.receipt : f.command });
     expect(result.status).not.toBe(0);
@@ -351,23 +361,18 @@ test('uncertain publish or receipt effects retain state and block retry', () => 
     expect(readFileSync(join(staged(f), 'phase'), 'utf8').trim()).toBe(
       target === 'receipt' ? 'committing' : 'publishing',
     );
-    expect(f.run([], env).stderr).toContain('Earlier installation requires inspection');
+    expectRetryBlocked(f, env);
   }
 });
 
-test('a killed installer retains its in-flight marker and refuses a new operation', () => {
-  if (!isLinuxHost()) return;
-
+test.skipIf(!isLinuxHost())('a killed installer retains its in-flight marker and refuses a new operation', () => {
   for (const part of ['publish', 'receipt'] as const) {
-    const f = fixture();
-    const env = releaseMock(f);
-    expect(f.run([], env).status).toBe(0);
+    const { f, env } = installed();
     const move = join(f.tools, 'mv');
-    writeFileSync(
+    executable(
       move,
       '#!/bin/sh\nfor arg do last=$arg; done\n/usr/bin/mv "$@" || exit\n[ "$last" != "$TARGET" ] || kill -KILL "$PPID"\n',
     );
-    chmodSync(move, 0o755);
     const update = releaseMock(fixture('2.0.0'), 'success', f);
     const result = f.raw([], { ...update, TARGET: part === 'publish' ? f.command : f.receipt });
     expect(result.error).toBeUndefined();
@@ -375,24 +380,21 @@ test('a killed installer retains its in-flight marker and refuses a new operatio
     expect(readFileSync(join(staged(f), 'phase'), 'utf8').trim()).toBe(
       part === 'publish' ? 'publishing' : 'committing',
     );
-    expect(f.run([], env).stderr).toContain('Earlier installation requires inspection');
+    expectRetryBlocked(f, env);
   }
 });
 
-test('rejects an unsupported architecture before creating installer state', () => {
-  if (!isLinuxHost()) return;
-
+test.skipIf(!isLinuxHost())('rejects an unsupported architecture before creating installer state', () => {
   const f = fixture();
   const uname = join(f.tools, 'uname');
-  writeFileSync(uname, '#!/bin/sh\n[ "$1" = -s ] && echo Linux || echo aarch64\n');
-  chmodSync(uname, 0o755);
-  expect(f.run([], releaseMock(f)).stderr).toContain('Only Linux x86_64');
+  executable(uname, '#!/bin/sh\n[ "$1" = -s ] && echo Linux || echo aarch64\n');
+  const result = f.run([], releaseMock(f));
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toContain('Only Linux x86_64');
   expect(readdirSync(f.home)).toEqual(['.vida']);
 });
 
-test('limits native identity output while the command is running', () => {
-  if (!isLinuxHost()) return;
-
+test.skipIf(!isLinuxHost())('limits native identity output while the command is running', () => {
   const f = fixture();
   writeFileSync(f.binary, '#!/bin/sh\nhead -c 1048576 /dev/zero\n');
   const result = f.run([], releaseMock(f));

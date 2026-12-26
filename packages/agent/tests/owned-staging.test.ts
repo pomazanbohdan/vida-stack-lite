@@ -20,7 +20,6 @@ import {
   ownedDirectoryIdentity,
   ownedTempWorkspace,
   removeOwnedDirectory,
-  type OwnedCleanupStatus,
   type OwnedTempWorkspace,
 } from '../tooling/owned-staging.ts';
 import { isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
@@ -38,7 +37,7 @@ function fixturePath(name: string): string {
   return join(fixtureRoot, name);
 }
 
-function captureWarnings<T>(action: (warnings: WarningRecord[]) => T): T {
+function captureWarnings(action: () => void): WarningRecord[] {
   const warnings: WarningRecord[] = [];
   const original = Object.getOwnPropertyDescriptor(process, 'emitWarning');
 
@@ -63,7 +62,9 @@ function captureWarnings<T>(action: (warnings: WarningRecord[]) => T): T {
   if (!Reflect.set(process, 'emitWarning', replacement)) throw new Error('Could not capture process warnings');
 
   try {
-    return action(warnings);
+    action();
+
+    return warnings;
   } finally {
     Object.defineProperty(process, 'emitWarning', original);
   }
@@ -92,13 +93,6 @@ function withWorkspaceCleanup<T>(
   }
 }
 
-function withWorkspaceCleanupResult<T>(
-  result: Exclude<OwnedCleanupStatus, 'cleanup-failed'>,
-  action: (workspace: OwnedTempWorkspace) => T,
-): T {
-  return withWorkspaceCleanup(() => result, action);
-}
-
 test('ownedDirectoryIdentity rejects a symlink to a directory', () => {
   const target = fixturePath('symlink-target');
   const link = fixturePath('symlink-root');
@@ -123,10 +117,8 @@ test('removeOwnedDirectory preserves a foreign directory when the owned path bec
   symlinkSync(foreign, original, process.platform === 'win32' ? 'junction' : 'dir');
 
   try {
-    const warnings = captureWarnings((captured) => {
+    const warnings = captureWarnings(() => {
       expect(removeOwnedDirectory(original, identity)).toBe('identity-mismatch');
-
-      return captured;
     });
 
     expect(warnings).toEqual([
@@ -155,10 +147,8 @@ test('removeOwnedDirectory reports absent path and missing identity without dele
   mkdirSync(existing);
   writeFileSync(join(existing, 'keep.txt'), 'keep');
 
-  const warnings = captureWarnings((captured) => {
+  const warnings = captureWarnings(() => {
     expect(removeOwnedDirectory(existing, undefined)).toBe('identity-mismatch');
-
-    return captured;
   });
 
   expect(warnings).toEqual([
@@ -189,44 +179,38 @@ test('cleanupOwnedWorkspace confines cleanup to its captured workspace', () => {
 });
 
 test('cleanupOwnedWorkspace preserves status values and warning codes', () => {
-  let mismatchDirectory = '';
-  let indeterminateDirectory = '';
+  for (const status of ['removed', 'missing', 'identity-mismatch', 'indeterminate'] as const) {
+    withWorkspaceCleanup(
+      () => status,
+      (workspace) => {
+        const warnings = captureWarnings(() => {
+          expect(cleanupOwnedWorkspace(workspace)).toBe(status);
+        });
 
-  const warnings = captureWarnings((captured) => {
-    withWorkspaceCleanupResult('removed', (workspace) => {
-      expect(cleanupOwnedWorkspace(workspace)).toBe('removed');
-    });
-    withWorkspaceCleanupResult('missing', (workspace) => {
-      expect(cleanupOwnedWorkspace(workspace)).toBe('missing');
-    });
-    withWorkspaceCleanupResult('identity-mismatch', (workspace) => {
-      mismatchDirectory = workspace.dir;
-      expect(cleanupOwnedWorkspace(workspace)).toBe('identity-mismatch');
-    });
-    withWorkspaceCleanupResult('indeterminate', (workspace) => {
-      indeterminateDirectory = workspace.dir;
-      expect(cleanupOwnedWorkspace(workspace)).toBe('indeterminate');
-    });
-
-    return captured;
-  });
-
-  expect(warnings).toEqual([
-    {
-      message: `Owned temp workspace was replaced and preserved: ${mismatchDirectory}`,
-      code: 'VIDA_TEMP_WORKSPACE_IDENTITY_MISMATCH',
-    },
-    {
-      message: `Owned temp workspace cleanup is indeterminate and preserved: ${indeterminateDirectory}`,
-      code: 'VIDA_TEMP_WORKSPACE_CLEANUP_INDETERMINATE',
-    },
-  ]);
+        if (status === 'identity-mismatch')
+          expect(warnings).toEqual([
+            {
+              message: `Owned temp workspace was replaced and preserved: ${workspace.dir}`,
+              code: 'VIDA_TEMP_WORKSPACE_IDENTITY_MISMATCH',
+            },
+          ]);
+        else if (status === 'indeterminate')
+          expect(warnings).toEqual([
+            {
+              message: `Owned temp workspace cleanup is indeterminate and preserved: ${workspace.dir}`,
+              code: 'VIDA_TEMP_WORKSPACE_CLEANUP_INDETERMINATE',
+            },
+          ]);
+        else expect(warnings).toEqual([]);
+      },
+    );
+  }
 });
 
 test('cleanupOwnedWorkspace converts thrown cleanup errors to a warning and cleanup-failed', () => {
   let failedDirectory = '';
 
-  const warnings = captureWarnings((captured) => {
+  const warnings = captureWarnings(() => {
     withWorkspaceCleanup(
       () => {
         throw new Error('fixture cleanup failure');
@@ -236,8 +220,6 @@ test('cleanupOwnedWorkspace converts thrown cleanup errors to a warning and clea
         expect(cleanupOwnedWorkspace(workspace)).toBe('cleanup-failed');
       },
     );
-
-    return captured;
   });
 
   expect(warnings).toEqual([

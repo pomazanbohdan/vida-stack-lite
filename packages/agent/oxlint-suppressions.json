@@ -1593,20 +1593,6 @@
       "count": 1
     }
   },
-  "tests/initial-source-phase-timing.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
-    }
-  },
   "tests/helpers/initialization-fixture.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -1997,17 +1983,6 @@
   },
   "tests/workflow-approval-consumption-contract.test.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
-  "tests/zombies.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
     }
   },

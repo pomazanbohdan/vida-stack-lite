@@ -2,6 +2,21 @@ import { expect, test } from 'bun:test';
 import { completeOwnedCleanup, withOwnedHandle } from '../tooling/owned-cleanup-completion.js';
 import { rejectionReason } from './helpers/expect-rejection.ts';
 
+function cleanupFailure(action: () => void) {
+  try {
+    action();
+  } catch (error) {
+    if (!(error instanceof AggregateError)) throw error;
+    expect(error.message).toContain('unresolved owned staging cleanup');
+
+    const errors: readonly unknown[] = error.errors;
+
+    return errors;
+  }
+
+  throw new Error('Expected cleanup failure');
+}
+
 test('closes an owned handle once and preserves the result or both failures in order', async () => {
   const readError = new Error('read failed');
   const closeError = new Error('close failed');
@@ -36,7 +51,9 @@ test('closes an owned handle once and preserves the result or both failures in o
 
     if (!(error instanceof AggregateError)) throw error;
     expect(error.cause).toBe(failure);
-    expect(error.errors).toEqual([failure, closeError]);
+    expect(error.errors).toHaveLength(2);
+    expect(error.errors[0]).toBe(failure);
+    expect(error.errors[1]).toBe(closeError);
   }
 
   expect(closed).toBe(5);
@@ -46,9 +63,8 @@ test('preserves the primary failure and attempts every cleanup when custody is u
   const primary = new Error('publication verification failed');
   const secondary = new Error('descriptor close failed');
   const calls: string[] = [];
-  let result: unknown;
 
-  try {
+  const failures = cleanupFailure(() =>
     completeOwnedCleanup(
       [
         () => {
@@ -62,17 +78,13 @@ test('preserves the primary failure and attempts every cleanup when custody is u
         },
       ],
       { error: primary },
-    );
-  } catch (error) {
-    result = error;
-  }
+    ),
+  );
 
-  expect(result).toBeInstanceOf(AggregateError);
-
-  if (!(result instanceof AggregateError)) throw new Error('Expected cleanup aggregate');
-  expect(result.errors).toHaveLength(3);
-  expect(result.errors[0]).toBe(primary);
-  expect(result.errors[2]).toBe(secondary);
+  expect(failures).toHaveLength(3);
+  expect(failures[0]).toBe(primary);
+  expect(failures[1]).toEqual(new Error('Owned staging cleanup did not complete: identity-mismatch'));
+  expect(failures[2]).toBe(secondary);
   expect(calls).toEqual(['publication', 'workspace']);
 });
 
@@ -86,9 +98,8 @@ test('retains thrown undefined with close and diagnostic failures while attempti
   const close = new Error('ledger close failed');
   const diagnostic = new Error('diagnostic retention failed');
   const calls: string[] = [];
-  let caught = false;
 
-  try {
+  const failures = cleanupFailure(() =>
     completeOwnedCleanup(
       [
         () => {
@@ -101,15 +112,12 @@ test('retains thrown undefined with close and diagnostic failures while attempti
         },
       ],
       { error: undefined },
-    );
-  } catch (error) {
-    caught = true;
-    expect(error).toBeInstanceOf(AggregateError);
+    ),
+  );
 
-    if (!(error instanceof AggregateError)) throw error;
-    expect(error.errors).toEqual([undefined, close, diagnostic]);
-  }
-
-  expect(caught).toBe(true);
+  expect(failures).toHaveLength(3);
+  expect(failures[0]).toBeUndefined();
+  expect(failures[1]).toBe(close);
+  expect(failures[2]).toBe(diagnostic);
   expect(calls).toEqual(['close', 'diagnostic']);
 });

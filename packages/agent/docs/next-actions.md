@@ -267,7 +267,7 @@ T1 і T2a завершено. A1b закрито 2026-12-22 без власно�
 
 **Рерайт тестів Agent.** Перевірити за [minimal-tests.md](research/testing/minimal-tests.md)
 усі набори з `packages/agent/tests` і `tests/agent`. Черга охоплює файли зі звіту
-`quality:test-size` та [неопрацьовані набори в межах лімітів](plans/minimal-tests.md).
+`quality:test-size` та [правила ревізії наборів у межах лімітів](plans/minimal-tests.md).
 Проходження гейтів розміру чи успішний запуск не закриває ревізію сценаріїв.
 
 1. **Task 6.** Для першого відкритого AC, що змінює перехід команди,

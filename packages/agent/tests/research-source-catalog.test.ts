@@ -17,6 +17,7 @@ import {
 } from '../src/research-source-catalog.ts';
 import { synthesisSourceCatalog } from '../src/orchestration/observed-synthesis-result.ts';
 import { expectReturned } from './helpers/expect-rejection.ts';
+import { captureResearchDecisionError } from './helpers/research-decision-error.ts';
 
 const source = (sourceId: string, locator: string, claim: string): ResearchSourceRef => ({
   source_id: sourceId,
@@ -27,56 +28,56 @@ const source = (sourceId: string, locator: string, claim: string): ResearchSourc
   retrieved_at: '2026-01-01T00:00:00Z',
 });
 
+const researchFields = (externalValidation: ResearchSynthesis['completeness']['external_validation']) =>
+  ({
+    work_item_id: 'work-1',
+    source_revision: 'revision-1',
+    scope_id: 'scope-1',
+    topic: 'bounded research',
+    findings: [],
+    uncertainties: [],
+    conflicts: [],
+    br_ids: [],
+    sr_ids: [],
+    ac_ids: [],
+    gap_ids: [],
+    options: [],
+    recommendation: null,
+    completeness: {
+      status: 'pass',
+      required_questions: [],
+      answered_questions: [],
+      missing_questions: [],
+      material_gaps: [],
+      external_validation: externalValidation,
+    },
+    readiness: 'ready',
+    instruction_activation: {
+      use_id: 'use-1',
+      risk: 'low',
+      phase: 'trace',
+      lane: 'research',
+      trigger: 'research_intent',
+      required_instruction_ids: [],
+      instruction_ids: [],
+      registry_digest: '0'.repeat(64),
+      source_digests: [],
+    },
+    actor: 'test',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+  }) as const;
+
 const result = (resultId: string, digest: string, sourceRefs: readonly ResearchSourceRef[]): ResearchResult => ({
   schema: 'ResearchResult/v1',
   result_id: resultId,
-  work_item_id: 'work-1',
-  source_revision: 'revision-1',
-  scope_id: 'scope-1',
+  ...researchFields({ required: false, source_count: 0, minimum_sources: 0, status: 'not_required' }),
   contour: 'research',
-  topic: 'bounded research',
   objective: 'answer the research question',
   question: 'What is true?',
   source_refs: sourceRefs,
-  findings: [],
-  uncertainties: [],
-  conflicts: [],
   evidence_classes: [],
-  br_ids: [],
-  sr_ids: [],
-  ac_ids: [],
-  gap_ids: [],
-  options: [],
-  recommendation: null,
-  completeness: {
-    status: 'pass',
-    required_questions: [],
-    answered_questions: [],
-    missing_questions: [],
-    material_gaps: [],
-    external_validation: {
-      required: false,
-      source_count: 0,
-      minimum_sources: 0,
-      status: 'not_required',
-    },
-  },
-  readiness: 'ready',
-  instruction_activation: {
-    use_id: 'use-1',
-    risk: 'low',
-    phase: 'trace',
-    lane: 'research',
-    trigger: 'research_intent',
-    required_instruction_ids: [],
-    instruction_ids: [],
-    registry_digest: '0'.repeat(64),
-    source_digests: [],
-  },
-  actor: 'test',
   pointer: 'test://research-result',
-  created_at: '2026-01-01T00:00:00Z',
-  updated_at: '2026-01-01T00:00:00Z',
   digest,
 });
 
@@ -88,44 +89,9 @@ const synthesis = (
 ): ResearchSynthesis => ({
   schema: 'ResearchSynthesis/v1',
   bundle_id: 'bundle-1',
-  work_item_id: 'work-1',
-  source_revision: 'revision-1',
-  scope_id: 'scope-1',
-  topic: 'bounded research',
+  ...researchFields(externalValidation),
   result_refs: resultRefs,
-  findings: [],
-  uncertainties: [],
-  conflicts: [],
-  br_ids: [],
-  sr_ids: [],
-  ac_ids: [],
-  gap_ids: [],
-  options: [],
-  recommendation: null,
-  completeness: {
-    status: 'pass',
-    required_questions: [],
-    answered_questions: [],
-    missing_questions: [],
-    material_gaps: [],
-    external_validation: externalValidation,
-  },
-  readiness: 'ready',
-  instruction_activation: {
-    use_id: 'use-1',
-    risk: 'low',
-    phase: 'trace',
-    lane: 'research',
-    trigger: 'research_intent',
-    required_instruction_ids: [],
-    instruction_ids: [],
-    registry_digest: '0'.repeat(64),
-    source_digests: [],
-  },
-  actor: 'test',
   pointer: 'test://research-synthesis',
-  created_at: '2026-01-01T00:00:00Z',
-  updated_at: '2026-01-01T00:00:00Z',
   digest: '0'.repeat(64),
 });
 
@@ -140,31 +106,39 @@ test('qualified citations bind local aliases to exact sorted predecessor results
 
   const catalog = expectReturned(() => qualifiedResearchSourceCatalog(refs, results));
   expect(Array.isArray(catalog)).toBe(true);
-  expect(catalog.map((entry) => entry.key)).toEqual(['r0:business', 'r1:sys:form', 'r2:business']);
-  const prior = expectReturned(() => resolveQualifiedResearchSource(catalog, 'r0:business'));
-  expect(prior).toEqual({
-    key: 'r0:business',
-    result_id: 'a-b',
-    result_digest: refs[0]!.digest,
-    source: source('business', 'current.md#L197', 'prior claim'),
-  });
-  const current = expectReturned(() => resolveQualifiedResearchSource(catalog, 'r2:business'));
-  expect(current).toEqual({
-    key: 'r2:business',
-    result_id: 'a_b',
-    result_digest: refs[2]!.digest,
-    source: source('business', 'current.md#L215', 'current claim'),
-  });
-  const qualified = expectReturned(() => resolveQualifiedResearchSource(catalog, 'r1:sys:form'));
-  expect(qualified).toEqual({
-    key: 'r1:sys:form',
-    result_id: 'a.b',
-    result_digest: refs[1]!.digest,
-    source: source('sys:form', 'form.js#L2', 'form claim'),
-  });
 
-  for (const invalid of ['business', 'r9:business', 'r01:business', 'r1:business'])
-    expect(() => resolveQualifiedResearchSource(catalog, invalid)).toThrow();
+  const expected = [
+    {
+      key: 'r0:business',
+      result_id: 'a-b',
+      result_digest: refs[0]!.digest,
+      source: source('business', 'current.md#L197', 'prior claim'),
+    },
+    {
+      key: 'r1:sys:form',
+      result_id: 'a.b',
+      result_digest: refs[1]!.digest,
+      source: source('sys:form', 'form.js#L2', 'form claim'),
+    },
+    {
+      key: 'r2:business',
+      result_id: 'a_b',
+      result_digest: refs[2]!.digest,
+      source: source('business', 'current.md#L215', 'current claim'),
+    },
+  ];
+
+  expect(catalog).toEqual(expected);
+
+  for (const entry of expected) {
+    expect(expectReturned(() => resolveQualifiedResearchSource(catalog, entry.key))).toEqual(entry);
+  }
+
+  for (const invalid of ['business', 'r01:business'])
+    expect(() => resolveQualifiedResearchSource(catalog, invalid)).toThrow('citation is not qualified');
+
+  for (const invalid of ['r9:business', 'r1:business'])
+    expect(() => resolveQualifiedResearchSource(catalog, invalid)).toThrow('citation is unknown or ambiguous');
   expect(() => resolveQualifiedResearchSource([...catalog, catalog[0]!], 'r0:business')).toThrow(
     'unknown or ambiguous',
   );
@@ -175,14 +149,18 @@ test('qualified citations bind local aliases to exact sorted predecessor results
       [results[0]!, results[0]!],
     ),
   ).toThrow('predecessor set is missing');
-  expect(() => qualifiedResearchSourceCatalog([...refs].reverse(), results)).toThrow();
-  expect(() => qualifiedResearchSourceCatalog(refs, results.slice(1))).toThrow();
+  expect(() => qualifiedResearchSourceCatalog([...refs].reverse(), results)).toThrow(
+    'predecessor set is missing, duplicate or unsorted',
+  );
+  expect(() => qualifiedResearchSourceCatalog(refs, results.slice(1))).toThrow(
+    'predecessor set is missing, duplicate or unsorted',
+  );
   expect(() =>
     qualifiedResearchSourceCatalog(refs, [...results.slice(0, 2), result('a-b', refs[0]!.digest, [])]),
-  ).toThrow();
+  ).toThrow('duplicate predecessor result');
   expect(() =>
     qualifiedResearchSourceCatalog(refs, [result('a_b', '4'.repeat(64), results[0]!.source_refs), ...results.slice(1)]),
-  ).toThrow();
+  ).toThrow('predecessor digest differs');
 });
 
 test('explicit repair qualifies only legacy citations with one exact provenance', () => {
@@ -299,29 +277,17 @@ test('three colliding predecessor aliases require exact qualified citations befo
   expect(() => validateSynthesisReferencesForResults(value, results)).not.toThrow();
   expect(() => validateSynthesisExternalValidationForResults(value, results)).not.toThrow();
 
-  const unqualified = {
-    ...value,
-    findings: [{ ...value.findings[0]!, source_refs: ['business'] }],
-  } satisfies ResearchSynthesis;
+  for (const alias of ['business', 'r9:business']) {
+    const invalid = {
+      ...value,
+      findings: [{ ...value.findings[0]!, source_refs: [alias] }],
+    } satisfies ResearchSynthesis;
 
-  expect(() => validateSynthesisReferencesForResults(unqualified, results)).toThrow('unknown or unqualified');
-
-  try {
-    validateSynthesisReferencesForResults(unqualified, results);
-    throw new Error('unqualified reference unexpectedly accepted');
-  } catch (error: unknown) {
-    expect(error).toBeInstanceOf(Error);
-
-    if (!(error instanceof Error) || !('code' in error)) throw error;
+    const error = captureResearchDecisionError(() => validateSynthesisReferencesForResults(invalid, results));
     expect(error.code).toBe('GAP-RESEARCH-REFERENCE-001');
+    expect(error.message).toContain('unknown or unqualified');
   }
 
-  const unknown = {
-    ...value,
-    findings: [{ ...value.findings[0]!, source_refs: ['r9:business'] }],
-  } satisfies ResearchSynthesis;
-
-  expect(() => validateSynthesisReferencesForResults(unknown, results)).toThrow('unknown or unqualified');
   const unsorted = { ...value, result_refs: [...refs].reverse() } satisfies ResearchSynthesis;
   expect(() => validateSynthesisReferencesForResults(unsorted, results)).toThrow('catalog is invalid');
 
@@ -331,7 +297,7 @@ test('three colliding predecessor aliases require exact qualified citations befo
     statement: 'x'.repeat(2200),
   });
 
-  expect(summary.length).toBeLessThan(4096);
+  expect(Buffer.byteLength(summary)).toBeLessThan(4096);
 });
 
 test('synthesis issues a sorted catalog bound to each exact predecessor digest', () => {
