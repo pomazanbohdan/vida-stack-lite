@@ -3471,7 +3471,14 @@ fence release, consumer migration, maintenance reconciliation changes and
 completed-operation replay. After success a repeat by the same fence operation
 returns the stored receipt. Every suspended, unsuperseded, incomplete Work
 must retain an exact earlier locator or have a matching Journal and a proven
-release in the closing Ledger. Ordinary pauses need one released ticket.
+release in the closing Ledger. Ordinary pauses need one final released owner.
+At publication its attributed operation must match the Work, thread, request
+pointer, intent and Journal digest. Prior owners are allowed only in a
+sequence of exact writer admission and source terminal handoffs with ordered
+revision intervals. Claimless queue cancellations must name their ticket
+and match the terminal handoff or final suspension in the same transition.
+Unknown or missing links refuse publication. After Journal replacement the
+retained locator pins the original release ID for subsequent rollovers.
 Missing or ambiguous releases and terminal synthesis captures refuse rollover.
 A single pending research activation on a suspended Work without a lease or
 writer history requires a dedicated `readonly_bookkeeping` locator. Its

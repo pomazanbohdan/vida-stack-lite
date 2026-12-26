@@ -2,9 +2,9 @@ import { expect, test } from 'bun:test';
 import type { Database } from 'bun:sqlite';
 import { installLedgerRolloverSchemaOnCopy } from '../../src/config/host-ledger-rollover-schema.ts';
 import { sha256Hex } from '../../src/contracts/check-primitives.ts';
-import { coordinationLedgerJson, type CoordinationLedger } from '../../src/contracts/envelopes.ts';
+import type { CoordinationLedger } from '../../src/contracts/envelopes.ts';
 import { canonicalJson } from '../../src/contracts/public-ingress.ts';
-import { openHostStateDatabase, type HostStateStore } from '../../src/host-state.ts';
+import { openHostStateDatabase, type HostStateStore, type StateVersion as Version } from '../../src/host-state.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../../src/config/storage-read-admission.ts';
 import { resumePausedLocalWork } from '../../src/orchestration/resume-paused-local-work.ts';
 import { suspendPresent } from '../helpers/continuation-fixture.ts';
@@ -24,7 +24,12 @@ import {
   type OwnerRecoveryContext,
   persistJournalFixture,
 } from '../helpers/owner-recovery-fixture.ts';
-import { acquireRolloverFence, rolloverStore } from '../helpers/ledger-rollover-fixture.ts';
+import {
+  acquireRolloverFence,
+  rolloverStore,
+  withWriterHandoffs,
+  writeFixtureLedger,
+} from '../helpers/ledger-rollover-fixture.ts';
 import { type ReadonlyReleaseContext, unknownReadonlyFixture } from '../helpers/readonly-release-fixture.ts';
 
 let database!: Database;
@@ -92,17 +97,7 @@ async function pausedWork() {
 
 type Paused = Awaited<ReturnType<typeof pausedWork>>;
 
-function writeActiveLedger(ledger: CoordinationLedger) {
-  const payload = coordinationLedgerJson(ledger);
-
-  database
-    .query("UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='ledger'")
-    .run(ledger.revision, payload, sha256Hex(payload), ledger.workspace_id);
-
-  return { revision: ledger.revision, digest: sha256Hex(payload) };
-}
-
-type Version = { readonly revision: number; readonly digest: string };
+const writeActiveLedger = (ledger: CoordinationLedger) => writeFixtureLedger(database, ledger);
 
 function assertLocator(
   value: unknown,
@@ -382,7 +377,34 @@ test('rollover refuses a stale Ledger version, an ambiguous pause and an unlinke
   });
 
   refuse(/exactly one released ticket/u, ambiguous);
+  const stale = { ...release, operation_id: 'session-release-' + '0'.repeat(40) };
+  refuse(/exactly one released ticket/u, writeActiveLedger({ ...closed, operations: [stale] }));
   refuse(/exactly one released ticket/u, writeActiveLedger({ ...closed, operations: [] }));
+});
+
+test('rollover follows writer handoffs only to the Journal-bound pause', async () => {
+  const paused = await pausedWork();
+  const chain = withWriterHandoffs(paused.paused.ledger);
+  installSchema();
+  const maintenance = rolloverStore(database, identity.project_ids);
+  const receipt = acquireRolloverFence(maintenance, 'writer-chain', identity.project_ids);
+
+  for (const index of [0, 1, 2, 3, 4]) {
+    const operations = chain.operations.map((operation, i) =>
+      i === index ? { ...operation, operation_id: operation.operation_id + '-drift' } : operation,
+    );
+
+    const version = writeActiveLedger({ ...chain, operations });
+    const before = rolloverRows();
+
+    expect(() => maintenance.commitLedgerRollover(receipt, version)).toThrow(/exactly one released ticket/);
+    expect(rolloverRows()).toEqual(before);
+  }
+
+  const head = writeActiveLedger(chain);
+  maintenance.commitLedgerRollover(receipt, head);
+  await maintenance.releaseMaintenanceFence(receipt);
+  expect(resume(paused)).toMatchObject({ status: 'resumed' });
 });
 
 test('a later rollover keeps the exact earlier locator of a still paused Work', async () => {

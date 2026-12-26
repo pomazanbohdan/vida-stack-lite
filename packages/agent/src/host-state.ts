@@ -10826,7 +10826,14 @@ export class HostStateStore {
       );
 
       selectClosingRelease ??= rolloverReleaseSelector(ledger);
-      const release = selectClosingRelease(work.binding.allowed_resources, identity, work.binding.work_source_revision);
+
+      const release = selectClosingRelease(
+        work.binding.allowed_resources,
+        identity,
+        work.binding.work_source_revision,
+        { journalDigest: journal.version.digest },
+      );
+
       const common = { ...point, ...release, ...closing };
 
       const locator = binding
@@ -10869,6 +10876,7 @@ export class HostStateStore {
             work.binding.allowed_resources,
             locator.identity,
             work.binding.work_source_revision,
+            { retainedReleaseId: locator.release_operation_id },
           );
 
           requireState(

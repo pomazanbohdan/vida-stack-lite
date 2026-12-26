@@ -53,6 +53,9 @@ const emptyLedger: CoordinationLedger = {
   retirements: [],
 };
 
+const originalId = 'session-release-' + 'a'.repeat(40);
+const otherId = 'session-release-' + 'b'.repeat(40);
+
 const historical: CoordinationLedger = {
   ...emptyLedger,
   revision: 9,
@@ -92,7 +95,7 @@ const historical: CoordinationLedger = {
     {
       ...owner,
       schema: 'CoordinationOperation/v1',
-      operation_id: 'pause-release',
+      operation_id: originalId,
       kind: 'release',
       source_revision: 'source-1',
       resources: [resource],
@@ -118,20 +121,22 @@ test('rollover separates pauses but keeps conflicting history for the same ticke
       ...historical.tickets,
     ],
     claims: [claim, { ...claim, ...other, resources, claim_id: 'other-claim' }],
-    operations: [{ ...release, ...other, resources, operation_id: 'other-release' }, release],
+    operations: [{ ...release, ...other, resources, decided_by: other.thread_id, operation_id: otherId }, release],
   };
 
   const select = rolloverReleaseSelector(ledger);
 
-  expect(select([resource], identity, 'source-1')).toEqual({
+  expect(select([resource], identity, 'source-1', { retainedReleaseId: originalId })).toEqual({
     ticket_id: owner.ticket_id,
     claim_id: claim.claim_id,
-    release_operation_id: 'pause-release',
+    release_operation_id: originalId,
   });
-  expect(select(resources, { ...identity, work_id: other.work_id }, 'source-1')).toEqual({
+  expect(
+    select(resources, { ...identity, work_id: other.work_id }, 'source-1', { retainedReleaseId: otherId }),
+  ).toEqual({
     ticket_id: other.ticket_id,
     claim_id: 'other-claim',
-    release_operation_id: 'other-release',
+    release_operation_id: otherId,
   });
 
   const later = { ...release, kind: 'renew', work_id: other.work_id, operation_id: 'later', to_ledger_revision: 7 };
@@ -142,7 +147,9 @@ test('rollover separates pauses but keeps conflicting history for the same ticke
   ]) {
     const invalid = rolloverReleaseSelector({ ...ledger, ...drift });
 
-    expect(() => invalid([resource], identity, 'source-1')).toThrow(/retained history differs/u);
+    expect(() => invalid([resource], identity, 'source-1', { retainedReleaseId: originalId })).toThrow(
+      /retained history differs/u,
+    );
   }
 });
 

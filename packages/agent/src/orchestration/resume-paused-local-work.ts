@@ -163,21 +163,141 @@ function selectPausedLocalOwner(
   return owner;
 }
 
+type PauseProof = { journalDigest: string } | { retainedReleaseId: string };
+
+function matchesPauseRelease(op: ReleaseOperation, proof: PauseProof) {
+  const id = op.operation_id;
+
+  if (
+    !isStringValue(op.decision_pointer) ||
+    !isStringValue(id) ||
+    !/^(?:session|completed-readonly|settled-writer|settled-research|unissued-owner|readonly-bookkeeping)-release-[a-f0-9]{40}$/.test(
+      id,
+    )
+  )
+    return false;
+
+  if ('retainedReleaseId' in proof) return id === proof.retainedReleaseId;
+
+  return ['next_work', 'linked_correction'].some((requestIntent) =>
+    id.endsWith(
+      canonicalJsonDigest({
+        work_id: op.work_id,
+        nativeSessionHandle: op.thread_id,
+        userRequestPointer: op.decision_pointer,
+        requestIntent,
+        journal: proof.journalDigest,
+      }).slice(0, 40),
+    ),
+  );
+}
+
+const ambiguousPause = 'rollover needs exactly one released ticket for this pause';
+
+/** A claimless queue cancellation is not an owner. Every earlier owner must hand off to the next one. */
+function linkedPauseOwner(
+  candidates: ReleasedTicket[],
+  operations: ReadonlyMap<unknown, ReleaseOperation[]>,
+  claims: Map<string, ReleasedClaim[]>,
+  revision: number,
+) {
+  const rows = candidates.map((ticket) => {
+    const history = {
+      revision,
+      tickets: [ticket],
+      operations: operations.get(ticket.ticket_id)!,
+      claims: claims.get(ticket.ticket_id) ?? [],
+    };
+
+    const op = history.operations.find((entry) => entry.kind === 'release')!;
+    const claim = history.claims[0];
+
+    requireResume(op.decided_by === ticket.thread_id, ambiguousPause);
+    assertOwnerRelease(ticket, op);
+
+    if (claim) {
+      requireResume(claim.status === 'released', ambiguousPause);
+      assertReleasedClaim(ticket, claim);
+      assertReleaseHistory(history, ticket, op);
+    } else requireResume(!ticket.claim_ids.length && history.operations.length === 1, ambiguousPause);
+
+    return { ticket, op, claim };
+  });
+
+  const owners = rows.filter((row) => row.claim).sort((a, b) => a.ticket.sequence - b.ticket.sequence);
+  const pause = owners.at(-1);
+  requireResume(pause, ambiguousPause);
+  const cancellations = new Map<unknown, { op: ReleaseOperation; prefix: string }>();
+  cancellations.set(pause.op.from_ledger_revision, { op: pause.op, prefix: pause.op.operation_id + '-' });
+
+  for (const [index, { ticket, op }] of owners.entries()) {
+    const next = owners[index + 1];
+
+    if (!next) break;
+    const target = next.ticket.ticket_id;
+    const terminalPrefix = 'source-terminal-release-' + target + '-';
+    const terminal = target.startsWith('execution-ticket-') && op.operation_id === terminalPrefix + ticket.ticket_id;
+
+    requireResume(
+      ticket.sequence < next.ticket.sequence &&
+        isNumberValue(op.to_ledger_revision) &&
+        isNumberValue(next.op.from_ledger_revision) &&
+        op.to_ledger_revision <= next.op.from_ledger_revision &&
+        ((target.startsWith('writer-ticket-') && op.operation_id === 'writer-admission-release-' + target) || terminal),
+      ambiguousPause,
+    );
+
+    if (terminal) cancellations.set(op.from_ledger_revision, { op, prefix: terminalPrefix });
+  }
+
+  for (const { ticket, op, claim } of rows) {
+    requireResume(
+      ticket.repository_id === pause.ticket.repository_id &&
+        same(ticket.project_ids, pause.ticket.project_ids) &&
+        ticket.integrations_digest === pause.ticket.integrations_digest &&
+        ticket.thread_id === pause.ticket.thread_id &&
+        ticket.source_revision === pause.ticket.source_revision &&
+        ticket.generation === pause.ticket.generation,
+      ambiguousPause,
+    );
+
+    if (claim) continue;
+    const parent = cancellations.get(op.from_ledger_revision);
+    requireResume(
+      parent &&
+        op.operation_id === parent.prefix + ticket.ticket_id &&
+        op.decision_pointer === parent.op.decision_pointer &&
+        op.to_ledger_revision === parent.op.to_ledger_revision,
+      ambiguousPause,
+    );
+  }
+
+  return pause.ticket;
+}
+
 /** Index one closed segment. Keep every operation and claim for the selected ticket in Ledger order. */
 export function rolloverReleaseSelector(ledger: CoordinationLedger) {
   const tickets = Map.groupBy(ledger.tickets, (ticket) => ticket.work_id);
   const operations = Map.groupBy(ledger.operations, (operation) => operation.ticket_id);
   const claims = Map.groupBy(ledger.claims, (claim) => claim.ticket_id);
 
-  return (allowedResources: readonly string[], identity: WorkIdentity, sourceDigest: string) => {
-    const candidates = (tickets.get(identity.work_id) ?? []).filter(
-      (ticket) =>
-        ticket.status === 'released' &&
-        operations.get(ticket.ticket_id)?.some((operation) => operation.kind === 'release'),
+  return (allowedResources: readonly string[], identity: WorkIdentity, sourceDigest: string, proof: PauseProof) => {
+    const candidates = (tickets.get(identity.work_id) ?? []).filter((ticket) => ticket.status === 'released');
+    requireResume(
+      candidates.length &&
+        candidates.every((ticket) => operations.get(ticket.ticket_id)?.some((op) => op.kind === 'release')),
+      ambiguousPause,
     );
 
-    requireResume(candidates.length === 1, 'rollover needs exactly one released ticket for this pause');
-    const ticket = candidates[0]!;
+    const ticket =
+      candidates.length === 1 ? candidates[0]! : linkedPauseOwner(candidates, operations, claims, ledger.revision);
+
+    const release = operations.get(ticket.ticket_id)!.find((op) => op.kind === 'release')!;
+
+    requireResume(
+      release.decided_by === ticket.thread_id && matchesPauseRelease(release, proof),
+      'retainedReleaseId' in proof ? 'paused release locator differs from its archived release' : ambiguousPause,
+    );
 
     const history = {
       revision: ledger.revision,
@@ -195,7 +315,7 @@ export function rolloverReleaseSelector(ledger: CoordinationLedger) {
       ticket.ticket_id,
     );
 
-    const releaseOperationId = history.operations.find((operation) => operation.kind === 'release')?.operation_id;
+    const releaseOperationId = release.operation_id;
     requireResume(isStringValue(releaseOperationId), 'released owner operation identity is missing');
 
     return { ticket_id: ticket.ticket_id, claim_id: oldClaim.claim_id, release_operation_id: releaseOperationId };

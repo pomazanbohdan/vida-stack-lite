@@ -1,4 +1,6 @@
 import type { Database } from 'bun:sqlite';
+import { coordinationLedgerJson, type CoordinationLedger } from '../../src/contracts/envelopes.ts';
+import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import { randomUUID } from 'node:crypto';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { HostStateStore } from '../../src/host-state.ts';
@@ -41,4 +43,49 @@ export function acquireRolloverFence(
   };
 
   return store.acquireLedgerRolloverFence(binding, randomUUID(), null);
+}
+
+export function writeFixtureLedger(database: Database, ledger: CoordinationLedger) {
+  const payload = coordinationLedgerJson(ledger);
+  const digest = sha256Hex(payload);
+
+  database
+    .query("UPDATE agent_host_state SET revision=?,payload=?,digest=? WHERE workspace_id=? AND kind='ledger'")
+    .run(ledger.revision, payload, digest, ledger.workspace_id);
+
+  return { revision: ledger.revision, digest };
+}
+
+/** Prepend a writer admission and terminal report, then retire a queued sibling with the pause. */
+export function withWriterHandoffs(ledger: CoordinationLedger): CoordinationLedger {
+  const ticket = ledger.tickets[0]!,
+    claim = ledger.claims[0]!,
+    release = ledger.operations[0]!;
+
+  const ids = ['owner', 'writer-ticket-one', 'execution-ticket-two', 'queued', 'terminal-queued'];
+
+  const tickets = ids.map((ticket_id, i) => ({
+    ...ticket,
+    ticket_id,
+    sequence: i + 1,
+    claim_ids: i >= 3 ? [] : ['claim-' + i],
+  }));
+
+  const claims = ids.slice(0, 3).map((ticket_id, i) => ({ ...claim, ticket_id, claim_id: 'claim-' + i }));
+
+  const operations = [
+    'writer-admission-release-writer-ticket-one',
+    'source-terminal-release-execution-ticket-two-writer-ticket-one',
+    release.operation_id,
+    release.operation_id + '-queued',
+    'source-terminal-release-execution-ticket-two-terminal-queued',
+  ].map((operation_id, i) => ({
+    ...release,
+    operation_id,
+    ticket_id: ids[i]!,
+    from_ledger_revision: ledger.revision - 1 + (i === 4 ? 1 : Math.min(i, 2)),
+    to_ledger_revision: ledger.revision + (i === 4 ? 1 : Math.min(i, 2)),
+  }));
+
+  return { ...ledger, revision: ledger.revision + 2, next_sequence: 6, tickets, claims, operations };
 }
