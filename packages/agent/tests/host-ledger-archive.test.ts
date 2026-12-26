@@ -152,7 +152,8 @@ function fixture(database: Database) {
   const key = { workspace_id, revision: historical.revision, digest: digest(archived) };
 
   const receipt = {
-    schema: 'LedgerRolloverReceipt/v1',
+    schema: 'LedgerRolloverReceipt/v2',
+    held_fence_digest: 'b'.repeat(64),
     workspace_id,
     operation_id: 'rollover-fixture',
     start_head: { revision: 8, digest: 'c'.repeat(64) },

@@ -255,6 +255,13 @@ test('rollover commits archive, locator and empty successor, and repeats without
   const { maintenance, receipt, rollover, locator } = rollOver(paused);
   const committed = rolloverRows();
 
+  expect(() =>
+    maintenance.commitLedgerRollover({ ...receipt, token: crypto.randomUUID() }, paused.paused.ledgerVersion),
+  ).toThrow(/forged/u);
+  expect(() => maintenance.assertMaintenanceFence(receipt)).toThrow(/forged/u);
+  expect(() => maintenance.acquireMaintenanceFenceWithRecordedToken(receipt.fence.binding, receipt.token)).toThrow(
+    /forged/u,
+  );
   expect(maintenance.commitLedgerRollover(receipt, paused.paused.ledgerVersion)).toEqual(rollover);
   expect(rolloverRows()).toEqual(committed);
   await maintenance.releaseMaintenanceFence(receipt);
@@ -380,12 +387,32 @@ test('rollover refuses a stale Ledger version, an ambiguous pause and an unlinke
 
 test('a later rollover keeps the exact earlier locator of a still paused Work', async () => {
   const paused = await pausedWork();
-  const { locator } = await rolledOver(paused);
+  const { locator, receipt: prior, rollover } = await rolledOver(paused);
   const before = rolloverRows();
-  // Fixture only: a retained released fence blocks a second rollover until its proof has its own owner.
-  database.exec('DELETE FROM agent_host_maintenance');
   const maintenance = rolloverStore(database, identity.project_ids);
-  const receipt = acquireRolloverFence(maintenance, 'rollover-later', identity.project_ids);
+  const next = { ...prior.fence.binding, operation_id: 'rollover-later' };
+  const released = maintenance.readMaintenanceFence();
+  const wrongToken = { ...prior, token: crypto.randomUUID() };
+
+  expect(() => maintenance.preflightLedgerRolloverFence(next)).toThrow(/unretired/u);
+  expect(() => maintenance.preflightLedgerRolloverFence(next, wrongToken)).toThrow(/forged/u);
+  const digest = maintenance.preflightLedgerRolloverFence(next, prior);
+  const token = crypto.randomUUID();
+
+  const rewrite = database.query('UPDATE agent_host_ledger_archive SET receipt_payload=?,receipt_digest=?');
+  const changedProof = canonicalJson({ ...rollover, held_fence_digest: '0'.repeat(64) });
+  rewrite.run(changedProof, sha256Hex(changedProof));
+  expect(() => maintenance.acquireLedgerRolloverFence(next, token, digest, prior)).toThrow(/forged/u);
+  expect(() => maintenance.commitLedgerRollover(prior, paused.paused.ledgerVersion)).toThrow(/forged/u);
+  const originalProof = canonicalJson(rollover);
+  rewrite.run(originalProof, sha256Hex(originalProof));
+
+  expect(() => maintenance.acquireLedgerRolloverFence(next, token, digest, wrongToken)).toThrow(/forged/u);
+  expect(() => maintenance.acquireLedgerRolloverFence(next, token, null, prior)).toThrow(/changed/u);
+  expect(maintenance.readMaintenanceFence()).toEqual(released);
+  const receipt = maintenance.acquireLedgerRolloverFence(next, token, digest, prior);
+
+  expect(receipt.fence.generation).toBe(prior.fence.generation + 1);
 
   const current = database
     .query<{ revision: number; digest: string }, []>("SELECT revision,digest FROM agent_host_state WHERE kind='ledger'")
@@ -428,6 +455,22 @@ test('a later rollover keeps the exact earlier locator of a still paused Work', 
   maintenance.commitLedgerRollover(receipt, current);
   await maintenance.releaseMaintenanceFence(receipt);
 
+  expect(() => maintenance.preflightLedgerRolloverFence(prior.fence.binding, receipt)).toThrow(/already committed/u);
+  expect(maintenance.commitLedgerRollover(prior, paused.paused.ledgerVersion)).toEqual(rollover);
+  expect(rolloverRows().archive).toHaveLength(2);
   expect(rolloverRows().locator).toEqual(before.locator);
   expect(resume(paused)).toMatchObject({ status: 'resumed' });
+
+  const third = { ...next, operation_id: 'third' };
+  const old = canonicalJson(released);
+
+  database
+    .query('UPDATE agent_host_maintenance SET revision=?,payload=?,digest=?')
+    .run(released!.revision, old, sha256Hex(old));
+  expect(() => maintenance.preflightLedgerRolloverFence(third, prior)).toThrow(/newer archive/u);
+  expect(() => maintenance.acquireLedgerRolloverFence(third, crypto.randomUUID(), digest, prior)).toThrow(
+    /newer archive/u,
+  );
+  database.exec('DELETE FROM agent_host_maintenance');
+  expect(() => maintenance.preflightLedgerRolloverFence(third)).toThrow(/fence missing/u);
 });

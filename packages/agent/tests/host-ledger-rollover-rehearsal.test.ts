@@ -457,6 +457,8 @@ test('rollover fence refuses when the prior fence changes between preflight and 
     const initial = store.acquireMaintenanceFence(binding);
     const priorDigest = store.preflightLedgerRolloverFence(binding);
     expect(priorDigest).toBe(canonicalJsonDigest(initial.fence));
+    expect(() => store.acquireLedgerRolloverFence(binding, initial.token, priorDigest)).toThrow(/forged/u);
+    expect(() => store.commitLedgerRollover(initial, { revision: 1, digest: 'a'.repeat(64) })).toThrow(/forged/u);
     await store.releaseMaintenanceFence(initial);
     const replacement = store.acquireMaintenanceFence(binding);
     expect(canonicalJsonDigest(replacement.fence)).not.toBe(priorDigest);

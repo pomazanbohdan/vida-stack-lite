@@ -19,7 +19,8 @@ const archiveKeySchema = headSchema.extend({ workspace_id: digestSchema });
 export type LedgerArchiveKey = Readonly<z.infer<typeof archiveKeySchema>>;
 
 const receiptSchema = z.strictObject({
-  schema: z.literal('LedgerRolloverReceipt/v1'),
+  schema: z.literal('LedgerRolloverReceipt/v2'),
+  held_fence_digest: digestSchema,
   workspace_id: digestSchema,
   operation_id: z.string().min(1).max(2048),
   start_head: headSchema,

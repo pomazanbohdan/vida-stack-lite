@@ -3423,8 +3423,28 @@ the current head are never used to find one. Read-only repair preflight applies
 the same rule. Contender checks, generation, FIFO sequence and Host/Journal CAS
 stay on the active state.
 
+`acquireLedgerRolloverFence` binds the recorded token to the rollover purpose,
+workspace, revision, generation and complete binding. General maintenance
+credentials and rollover credentials cannot authorize each other's mutations.
+The private release check accepts either purpose and verifies it again after
+closure authorization. The operator keeps the original held receipt and token
+after release. The archive stores the held fence digest in
+`LedgerRolloverReceipt/v2`, never the raw token. Only disposable stores use
+this format before activation.
+
+To start another rollover, supply the preceding held receipt with its token
+to both preflight and acquisition. Both verify the archived operation and
+generation, held digest, token, unchanged projects and exact released
+successor of that fence. A later archive in the workspace disqualifies an
+otherwise valid older release. Acquisition also compares the observed prior digest
+and runs the trusted acquisition verifier. A missing fence with archived
+history, a pending intent, a reused operation ID, an unrelated release or a
+release without a committed rollover cannot start another generation.
+An authenticated retry of a committed operation returns its receipt even
+after later rollovers, subject to the pending guard and original Ledger head.
+
 `commitLedgerRollover` is the only publisher. It runs once per explicit call under
-the caller's held maintenance fence; no threshold, CLI command or Runtime path
+the caller's held rollover fence. No threshold, CLI command or Runtime path
 calls it. After eligibility checks, the first immediate transaction records
 `LedgerRolloverPending/v1` for the workspace. Its canonical payload binds the
 held fence digest and proposed receipt, including operation, generation and

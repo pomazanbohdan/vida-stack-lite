@@ -1894,6 +1894,29 @@ function maintenanceTokenDigest(fence: MaintenanceFence, token: string): string 
   });
 }
 
+function rolloverTokenDigest(fence: MaintenanceFence, token: string): string {
+  const { workspace_id, revision, generation, binding } = fence;
+
+  return canonicalJsonDigest({ purpose: 'ledger-rollover', workspace_id, revision, generation, binding, token });
+}
+
+function assertCommittedRollover(receipt: MaintenanceFenceReceipt, committed: LedgerRolloverReceipt): void {
+  const fence = checkedMaintenanceFence(receipt.fence);
+
+  requireState(
+    Object.keys(receipt).length === 2 &&
+      isStringValue(receipt.token) &&
+      uuidPattern.test(receipt.token) &&
+      fence.status === 'held' &&
+      fence.workspace_id === committed.workspace_id &&
+      fence.binding.operation_id === committed.operation_id &&
+      fence.generation === committed.maintenance_generation &&
+      fence.token_digest === rolloverTokenDigest(fence, receipt.token) &&
+      canonicalJsonDigest(fence) === committed.held_fence_digest,
+    'Ledger rollover receipt stale or forged',
+  );
+}
+
 function frozenSnapshotFromJson(payload: string): CanonicalJsonValue {
   const parsed: unknown = JSON.parse(payload);
 
@@ -7034,8 +7057,8 @@ export class HostStateStore {
     };
 
     this.#transactionWithProducerFence(() => {
-      const { works } = this.#assertMaintenanceReceipt(receipt);
       assertNoPendingRollover(this.#database, this.#workspaceId);
+      const { works } = this.#assertMaintenanceReceipt(receipt);
       this.#database.exec(
         'CREATE TABLE IF NOT EXISTS agent_host_consumer_migration (workspace_id TEXT NOT NULL,operation_id TEXT NOT NULL,payload TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(workspace_id,operation_id))',
       );
@@ -9230,7 +9253,11 @@ export class HostStateStore {
       return works;
     });
   }
-  #assertMaintenanceReceipt(receipt: MaintenanceFenceReceipt, observed?: MaintenanceFence | null) {
+  #assertMaintenanceReceipt(
+    receipt: MaintenanceFenceReceipt,
+    observed?: MaintenanceFence | null,
+    purpose: 'general' | 'rollover' | 'release' = 'general',
+  ) {
     requireState(
       receipt !== null && isObjectValue(receipt) && Object.keys(receipt).length === 2,
       'maintenance receipt invalid',
@@ -9242,7 +9269,8 @@ export class HostStateStore {
       current?.status === 'held' &&
         current.workspace_id === this.#workspaceId &&
         canonicalJsonDigest(current) === canonicalJsonDigest(expected) &&
-        current.token_digest === maintenanceTokenDigest(current, receipt.token),
+        ((purpose !== 'rollover' && current.token_digest === maintenanceTokenDigest(current, receipt.token)) ||
+          (purpose !== 'general' && current.token_digest === rolloverTokenDigest(current, receipt.token))),
       'maintenance fence receipt stale or forged',
     );
 
@@ -9361,30 +9389,70 @@ export class HostStateStore {
     return this.#acquireMaintenanceFenceWithRecordedToken(binding, token);
   }
 
-  #ledgerRolloverPriorDigest(binding: MaintenanceFenceBinding, prior: MaintenanceFence | null): string | null {
+  #ledgerRolloverPriorDigest(
+    binding: MaintenanceFenceBinding,
+    prior: MaintenanceFence | null,
+    previous?: MaintenanceFenceReceipt,
+  ): string | null {
     assertLedgerRolloverSchema(this.#database);
     requireState(
       this.#verifyMaintenanceAcquisition !== undefined,
       'Ledger rollover requires a maintenance acquisition verifier',
     );
-    requireState(prior?.status !== 'released', 'Ledger rollover cannot replace an unretired maintenance release proof');
 
-    if (prior === null) return null;
+    if (prior?.status === 'held') {
+      requireState(
+        canonicalJsonDigest(prior.binding) === canonicalJsonDigest(binding),
+        'held maintenance fence belongs to another operation',
+      );
+
+      return canonicalJsonDigest(prior);
+    }
+
+    assertNoPendingRollover(this.#database, this.#workspaceId);
+
+    if (prior) {
+      requireState(previous !== undefined, 'Ledger rollover cannot replace an unretired maintenance release proof');
+      const committed = readWorkspaceLedgerRollover(this.#database, this.#workspaceId, prior.binding.operation_id);
+
+      requireState(committed !== undefined, 'Ledger rollover cannot replace an unretired maintenance release proof');
+      assertCommittedRollover(previous, committed);
+      requireState(
+        this.#database
+          .query('SELECT 1 FROM main.agent_host_ledger_archive WHERE workspace_id=? AND archived_revision>? LIMIT 1')
+          .get(this.#workspaceId, committed.archived_head.revision) === null,
+        'Ledger rollover prior release precedes a newer archive',
+      );
+      requireState(
+        sameJson(prior, { ...previous.fence, revision: previous.fence.revision + 1, status: 'released' }) &&
+          sameJson(prior.binding.project_ids, binding.project_ids),
+        'Ledger rollover prior release differs',
+      );
+    } else {
+      requireState(
+        previous === undefined &&
+          this.#database
+            .query('SELECT 1 FROM main.agent_host_ledger_archive WHERE workspace_id=? LIMIT 1')
+            .get(this.#workspaceId) === null,
+        'Ledger rollover prior maintenance fence missing',
+      );
+    }
 
     requireState(
-      canonicalJsonDigest(prior.binding) === canonicalJsonDigest(binding),
-      'held maintenance fence belongs to another operation',
+      !readWorkspaceLedgerRollover(this.#database, this.#workspaceId, binding.operation_id),
+      'Ledger rollover operation already committed',
     );
 
-    return canonicalJsonDigest(prior);
+    return prior ? canonicalJsonDigest(prior) : null;
   }
 
-  preflightLedgerRolloverFence(binding: MaintenanceFenceBinding): string | null {
+  preflightLedgerRolloverFence(binding: MaintenanceFenceBinding, previous?: MaintenanceFenceReceipt): string | null {
     const input = checkedMaintenanceBinding(snapshot(binding));
+    const proof = previous === undefined ? undefined : snapshot(previous);
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
     return this.#database
-      .transaction(() => this.#ledgerRolloverPriorDigest(input, this.#readMaintenanceFence()))
+      .transaction(() => this.#ledgerRolloverPriorDigest(input, this.#readMaintenanceFence(), proof))
       .deferred();
   }
 
@@ -9392,16 +9460,23 @@ export class HostStateStore {
     binding: MaintenanceFenceBinding,
     token: string,
     expectedPriorDigest: string | null,
+    previous?: MaintenanceFenceReceipt,
   ): MaintenanceFenceReceipt {
     requireState(expectedPriorDigest !== undefined, 'Ledger rollover needs its exact preflight observation');
 
-    return this.#acquireMaintenanceFenceWithRecordedToken(binding, token, expectedPriorDigest);
+    return this.#acquireMaintenanceFenceWithRecordedToken(
+      binding,
+      token,
+      expectedPriorDigest,
+      previous === undefined ? undefined : snapshot(previous),
+    );
   }
 
   #acquireMaintenanceFenceWithRecordedToken(
     binding: MaintenanceFenceBinding,
     token: string,
     expectedRolloverPriorDigest?: string | null,
+    previous?: MaintenanceFenceReceipt,
   ): MaintenanceFenceReceipt {
     const input = checkedMaintenanceBinding(snapshot(binding));
 
@@ -9414,7 +9489,7 @@ export class HostStateStore {
 
       if (expectedRolloverPriorDigest !== undefined) {
         requireState(
-          this.#ledgerRolloverPriorDigest(input, prior) === expectedRolloverPriorDigest,
+          this.#ledgerRolloverPriorDigest(input, prior, previous) === expectedRolloverPriorDigest,
           'Ledger rollover preflight maintenance fence changed',
         );
       }
@@ -9427,7 +9502,11 @@ export class HostStateStore {
           canonicalJsonDigest(prior.binding) === canonicalJsonDigest(input),
           'held maintenance fence belongs to another operation',
         );
-        this.#assertMaintenanceReceipt(receipt);
+        this.#assertMaintenanceReceipt(
+          receipt,
+          prior,
+          expectedRolloverPriorDigest === undefined ? 'general' : 'rollover',
+        );
 
         return snapshot(receipt);
       }
@@ -9445,7 +9524,8 @@ export class HostStateStore {
         token_digest: '0'.repeat(64),
       };
 
-      const fence = checkedMaintenanceFence({ ...draft, token_digest: maintenanceTokenDigest(draft, token) });
+      const digest = expectedRolloverPriorDigest === undefined ? maintenanceTokenDigest : rolloverTokenDigest;
+      const fence = checkedMaintenanceFence({ ...draft, token_digest: digest(draft, token) });
       this.#writeMaintenanceFence(fence, prior);
 
       return snapshot({ fence, token });
@@ -9763,7 +9843,12 @@ export class HostStateStore {
   async releaseMaintenanceFence(receipt: MaintenanceFenceReceipt): Promise<MaintenanceFence> {
     if (!this.#verifyMaintenanceRelease) throw new HostStateError('trusted maintenance release verifier required');
     const input = snapshot(receipt);
-    const observed = this.assertMaintenanceFence(input);
+    requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
+
+    const observed = this.#database
+      .transaction(() => snapshot(this.#assertMaintenanceReceipt(input, undefined, 'release').fence))
+      .deferred();
+
     assertNoPendingRollover(this.#database, this.#workspaceId);
     const authorization = await this.#verifyMaintenanceRelease(observed);
     requireState(
@@ -9777,7 +9862,7 @@ export class HostStateStore {
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
     return this.#transactionWithProducerFence(() => {
-      const { fence: current, works } = this.#assertMaintenanceReceipt(input);
+      const { fence: current, works } = this.#assertMaintenanceReceipt(input, undefined, 'release');
       assertNoPendingRollover(this.#database, this.#workspaceId);
       this.#assertMaintenanceQuiescent(works);
       const next = checkedMaintenanceFence({ ...current, revision: current.revision + 1, status: 'released' });
@@ -10474,6 +10559,7 @@ export class HostStateStore {
 
       if (committed) {
         assertNoPendingRollover(this.#database, this.#workspaceId);
+        assertCommittedRollover(input, committed);
         requireState(
           canonicalJsonDigest(committed.archived_head) === canonicalJsonDigest(expectedLedger),
           'Ledger rollover operation archived another Ledger version',
@@ -10482,7 +10568,7 @@ export class HostStateStore {
         return snapshot(committed);
       }
 
-      const { fence, works } = this.#assertMaintenanceReceipt(input);
+      const { fence, works } = this.#assertMaintenanceReceipt(input, undefined, 'rollover');
       this.#assertMaintenanceQuiescent(works);
       const { ledger, version } = this.#readLedgerState();
       requireState(ledger !== null, 'Ledger rollover requires a shared Ledger');
@@ -10498,7 +10584,8 @@ export class HostStateStore {
       const archive = { workspace_id: this.#workspaceId, revision: version!.revision, digest: version!.digest };
 
       const rollover: LedgerRolloverReceipt = {
-        schema: 'LedgerRolloverReceipt/v1',
+        schema: 'LedgerRolloverReceipt/v2',
+        held_fence_digest: canonicalJsonDigest(fence),
         workspace_id: this.#workspaceId,
         operation_id: operationId,
         start_head: version!,
