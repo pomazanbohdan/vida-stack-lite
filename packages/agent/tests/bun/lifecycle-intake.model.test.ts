@@ -73,7 +73,9 @@ test('model: only a valid trace can leave intake before evidence is attached', (
         const move = () => transitionLifecycleState(real.work, target, valid ? ' Continue. ' : '  ');
 
         if (!model.traced && valid && target === 'TRACE') {
-          real.work = move();
+          const next = move();
+          expect(real.work).toEqual(before);
+          real.work = next;
           model.traced = true;
           expect(real.work.lifecycle.next_action).toBe('Continue.');
         } else {
@@ -82,6 +84,7 @@ test('model: only a valid trace can leave intake before evidence is attached', (
         }
 
         expect(real.work.lifecycle.phase).toBe(model.traced ? 'TRACE' : 'INTAKE');
+        expect(real.work.lifecycle.revision).toBe(real.work.revision);
         expect(real.work.revision).toBe(model.traced ? 2 : 1);
       },
     }));

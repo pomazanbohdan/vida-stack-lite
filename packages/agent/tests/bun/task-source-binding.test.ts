@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { canonicalJsonDigest, isPlainRecord } from '../../src/contracts/public-ingress.ts';
+import { z } from 'zod';
+import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import type {
   TaskSourceBinding,
   TaskSourceBindingReport,
@@ -18,10 +19,6 @@ import {
   validateTaskSourceBindingReport,
   validateTaskSourceBindingRequest,
 } from '../../src/orchestration/task-source-binding.ts';
-
-function isUnknownArray(value: unknown): value is unknown[] {
-  return Array.isArray(value);
-}
 
 const sourceRoot = path.resolve(path.join(path.parse(process.cwd()).root, 'task-source-fixture'));
 const hostRoot = path.resolve(path.join(path.parse(process.cwd()).root, 'host-fixture'));
@@ -263,6 +260,9 @@ describe('TaskSourceBinding/v1', () => {
     };
 
     expect(validateTaskSourceBindingExchange(taskRequest, report)).toEqual(report);
+    expect(() =>
+      validateTaskSourceBindingExchange(taskRequest, { ...report, operation_id: 'foreign-operation' }),
+    ).toThrow(/operation ID/);
     expect(() => validateTaskSourceBindingExchange(taskRequest, { ...report, request_id: 'foreign-request' })).toThrow(
       /request ID/,
     );
@@ -280,12 +280,8 @@ describe('TaskSourceBinding/v1', () => {
     ).toThrow(/configuration/);
 
     const unknown: TaskSourceBindingReport = {
-      schema: 'TaskSourceBindingReport/v1',
-      operation: taskRequest.operation,
-      operation_id: taskRequest.operation_id,
-      request_id: taskRequest.request_id,
+      ...report,
       report_id: 'report-unknown',
-      expected_host: taskRequest.expected_host,
       status: 'unknown',
       binding: null,
       reason: 'native outcome is uncertain',
@@ -300,44 +296,30 @@ describe('TaskSourceBinding/v1', () => {
       readFileSync(new URL('../../schemas/task-source-binding.v1.schema.json', import.meta.url), 'utf8'),
     );
 
-    if (!isPlainRecord(parsedSchema)) throw new Error('task-source binding schema must be an object');
-    const defs = parsedSchema['$defs'];
+    const required = z.array(z.string());
+    const contract = z.object({ additionalProperties: z.literal(false), required });
+    const branch = contract.extend({ allOf: z.array(z.object({ then: z.object({ required }) })).nonempty() });
 
-    if (!isPlainRecord(defs)) throw new Error('task-source binding schema definitions must be an object');
-    const expectedHostSchema = defs['expectedHost'];
-    const taskSourceRequestSchema = defs['taskSourceRequest'];
-    const taskSourceReportSchema = defs['taskSourceReport'];
+    const schema = branch
+      .extend({
+        $id: z.string(),
+        $defs: z.object({
+          expectedHost: z.object({ additionalProperties: z.literal(false) }),
+          taskSourceRequest: branch,
+          taskSourceReport: contract,
+        }),
+      })
+      .parse(parsedSchema);
 
-    if (!isPlainRecord(expectedHostSchema)) throw new Error('expected Host schema must be an object');
-
-    if (!isPlainRecord(taskSourceRequestSchema)) throw new Error('task-source request schema must be an object');
-
-    if (!isPlainRecord(taskSourceReportSchema)) throw new Error('task-source report schema must be an object');
-    const requestConditions = taskSourceRequestSchema['allOf'];
-    const bindingConditions = parsedSchema['allOf'];
-
-    if (!isUnknownArray(requestConditions) || !isPlainRecord(requestConditions[0]))
-      throw new Error('task-source request schema condition must be an object');
-
-    if (!isUnknownArray(bindingConditions) || !isPlainRecord(bindingConditions[0]))
-      throw new Error('task-source binding schema condition must be an object');
-    const requestCondition = requestConditions[0]['then'];
-    const bindingCondition = bindingConditions[0]['then'];
-
-    if (!isPlainRecord(requestCondition)) throw new Error('task-source request schema branch must be an object');
-
-    if (!isPlainRecord(bindingCondition)) throw new Error('task-source binding schema branch must be an object');
-    const schema = parsedSchema;
+    const { taskSourceRequest, taskSourceReport } = schema.$defs;
     expect(schema.$id).toBe('TaskSourceBinding/v1');
-    expect(schema.additionalProperties).toBe(false);
     expect(schema.required).toContain('canonical_host_root');
     expect(schema.required).toContain('expected_host');
-    expect(expectedHostSchema['additionalProperties']).toBe(false);
-    expect(taskSourceRequestSchema['required']).toContain('project_context_digest');
-    expect(taskSourceRequestSchema['required']).not.toContain('source_root');
-    expect(taskSourceRequestSchema['required']).not.toContain('branch_ref');
-    expect(requestCondition['required']).toContain('branch_ref');
-    expect(bindingCondition['required']).toContain('branch_ref');
-    expect(taskSourceReportSchema['required']).toContain('report_id');
+    expect(taskSourceRequest.required).toContain('project_context_digest');
+    expect(taskSourceRequest.required).not.toContain('source_root');
+    expect(taskSourceRequest.required).not.toContain('branch_ref');
+    expect(taskSourceRequest.allOf[0]!.then.required).toContain('branch_ref');
+    expect(schema.allOf[0]!.then.required).toContain('branch_ref');
+    expect(taskSourceReport.required).toContain('report_id');
   });
 });

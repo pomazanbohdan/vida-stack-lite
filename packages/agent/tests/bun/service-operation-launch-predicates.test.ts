@@ -197,163 +197,69 @@ describe('service operation launch predicates', () => {
     );
   });
 
+  function claim(
+    change: Partial<{
+      prior: ClaimImage | null;
+      workspace: string;
+      owner: Parameters<typeof serviceOperationLaunchClaimMatches>[2];
+      operation: string;
+      digest: string;
+      processId: number;
+    }> = {},
+  ) {
+    const {
+      prior = launchingImage(),
+      workspace = workspaceId,
+      owner = 'release-pack-worker',
+      operation = operationId,
+      digest = requestDigest,
+      processId = pid,
+    } = change;
+
+    return expectReturned(() =>
+      serviceOperationLaunchClaimMatches(prior, workspace, owner, operation, digest, processId, capability),
+    );
+  }
+
   test('exact launching reservation accepts its one-shot child capability', () => {
-    expect(
-      expectReturned(() =>
-        serviceOperationLaunchClaimMatches(
-          launchingImage(),
-          workspaceId,
-          'release-pack-worker',
-          operationId,
-          requestDigest,
-          pid,
-          capability,
-        ),
-      ),
-    ).toBe(true);
+    expect(claim()).toBe(true);
   });
 
   test('null prior reservation denies a claim', () => {
-    expect(
-      expectReturned(() =>
-        serviceOperationLaunchClaimMatches(
-          null,
-          workspaceId,
-          'release-pack-worker',
-          operationId,
-          requestDigest,
-          pid,
-          capability,
-        ),
-      ),
-    ).toBe(false);
+    expect(claim({ prior: null })).toBe(false);
   });
 
   test('workspace mismatch alone denies a claim', () => {
-    expect(
-      expectReturned(() =>
-        serviceOperationLaunchClaimMatches(
-          launchingImage(),
-          'c'.repeat(64),
-          'release-pack-worker',
-          operationId,
-          requestDigest,
-          pid,
-          capability,
-        ),
-      ),
-    ).toBe(false);
+    expect(claim({ workspace: 'c'.repeat(64) })).toBe(false);
   });
 
   test('owner-kind mismatch alone denies a claim', () => {
-    expect(
-      expectReturned(() =>
-        serviceOperationLaunchClaimMatches(
-          launchingImage(),
-          workspaceId,
-          'release-worker',
-          operationId,
-          requestDigest,
-          pid,
-          capability,
-        ),
-      ),
-    ).toBe(false);
+    expect(claim({ owner: 'release-worker' })).toBe(false);
   });
 
   test('operation mismatch alone denies a claim', () => {
-    expect(
-      expectReturned(() =>
-        serviceOperationLaunchClaimMatches(
-          launchingImage(),
-          workspaceId,
-          'release-pack-worker',
-          'different-operation',
-          requestDigest,
-          pid,
-          capability,
-        ),
-      ),
-    ).toBe(false);
+    expect(claim({ operation: 'different-operation' })).toBe(false);
   });
 
   test('request digest mismatch alone denies a claim', () => {
-    expect(
-      expectReturned(() =>
-        serviceOperationLaunchClaimMatches(
-          launchingImage(),
-          workspaceId,
-          'release-pack-worker',
-          operationId,
-          'd'.repeat(64),
-          pid,
-          capability,
-        ),
-      ),
-    ).toBe(false);
+    expect(claim({ digest: 'd'.repeat(64) })).toBe(false);
   });
 
   test('non-launching phase alone denies a claim', () => {
-    expect(
-      expectReturned(() =>
-        serviceOperationLaunchClaimMatches(
-          launchingImage({ phase: 'prepared' }),
-          workspaceId,
-          'release-pack-worker',
-          operationId,
-          requestDigest,
-          pid,
-          capability,
-        ),
-      ),
-    ).toBe(false);
+    expect(claim({ prior: launchingImage({ phase: 'prepared' }) })).toBe(false);
   });
 
   test('PID mismatch alone denies a claim', () => {
-    expect(
-      expectReturned(() =>
-        serviceOperationLaunchClaimMatches(
-          launchingImage(),
-          workspaceId,
-          'release-pack-worker',
-          operationId,
-          requestDigest,
-          pid + 1,
-          capability,
-        ),
-      ),
-    ).toBe(false);
+    expect(claim({ processId: pid + 1 })).toBe(false);
   });
 
   test('owner-token mismatch alone denies a claim', () => {
-    expect(
-      expectReturned(() =>
-        serviceOperationLaunchClaimMatches(
-          launchingImage({ owner_token: 'a'.repeat(64) }),
-          workspaceId,
-          'release-pack-worker',
-          operationId,
-          requestDigest,
-          pid,
-          capability,
-        ),
-      ),
-    ).toBe(false);
+    expect(claim({ prior: launchingImage({ owner_token: 'a'.repeat(64) }) })).toBe(false);
   });
 
   test('consumed reservation denies replay of its previously issued capability', () => {
     expect(
-      expectReturned(() =>
-        serviceOperationLaunchClaimMatches(
-          launchingImage({ owner_token: otherCapability, phase: 'in_flight', launch_pid: null }),
-          workspaceId,
-          'release-pack-worker',
-          operationId,
-          requestDigest,
-          pid,
-          capability,
-        ),
-      ),
+      claim({ prior: launchingImage({ owner_token: otherCapability, phase: 'in_flight', launch_pid: null }) }),
     ).toBe(false);
   });
 });

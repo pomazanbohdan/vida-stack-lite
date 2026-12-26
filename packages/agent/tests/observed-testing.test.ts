@@ -280,9 +280,7 @@ test('Tester verdicts bind only their own role, status and observed references',
   expect(() => parseObservedTesterVerdict({ ...observation, summary: failed })).toThrow(/status differs/);
 });
 
-test('a current observed tester pass remains caller report consistency, not execution proof', () => {
-  const result = issueObservedTestReceipt(receiptInput);
-
+function expectCallerEvidence(result: ReturnType<typeof issueObservedTestReceipt>) {
   expect(result.receipt.status).toBe('pass');
   expect(result.receipt.evidence_refs).toEqual([
     `artifact://session-observation/${request.run_id}/${request.action_id}/${observation.output_digest}`,
@@ -291,16 +289,21 @@ test('a current observed tester pass remains caller report consistency, not exec
     classification: 'caller_report_consistency',
     test_execution_verified: false,
   });
+}
+
+test('a current observed tester pass remains caller report consistency, not execution proof', () => {
+  const result = issueObservedTestReceipt(receiptInput);
+
+  expectCallerEvidence(result);
 });
 
 test('caller-supplied evidence classification claims are rejected', () => {
-  const forgedInput = {
-    ...receiptInput,
-    classification: 'trusted_test_execution',
-    test_execution_verified: true,
-  };
+  const classification = { classification: 'trusted_test_execution' };
+  const verified = { test_execution_verified: true };
 
-  expect(() => issueObservedTestReceipt(forgedInput)).toThrow(/classification is runtime-derived/);
+  for (const claim of [classification, verified, { ...classification, ...verified }]) {
+    expect(() => issueObservedTestReceipt({ ...receiptInput, ...claim })).toThrow(/classification is runtime-derived/);
+  }
 });
 
 test('the full delivery caller uses Host-bound Source and still rejects drift and unknown fields', () => {
@@ -322,8 +325,7 @@ test('the full delivery caller uses Host-bound Source and still rejects drift an
   const fullCaller = { ...receiptInput, host, sourceStore };
   const result = issueObservedTestReceipt(fullCaller);
   expect(sourceCalls).toBe(1);
-  expect(result.receipt.status).toBe('pass');
-  expect(result.evidence.test_execution_verified).toBe(false);
+  expectCallerEvidence(result);
   const unexpectedCaller = { ...fullCaller, unexpected: true };
   expect(() => issueObservedTestReceipt(unexpectedCaller)).toThrow(/caller fields are closed/);
   expect(sourceCalls).toBe(1);

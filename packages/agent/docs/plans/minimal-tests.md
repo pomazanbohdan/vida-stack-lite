@@ -29,22 +29,14 @@ title: Ревізія тестів Agent у межах лімітів
 [оцінки часу](../../tooling/gate-shards.json). Суміжні сценарії зі спільною
 підготовкою варто перевіряти разом. Тривалість сама по собі не виправдовує вилучення тесту.
 
-- [ ] `tests/observed-testing.test.ts`
 - [ ] `tests/zombies.test.ts`
-- [ ] `tests/bun/lifecycle-intake.model.test.ts`
-- [ ] `tests/bun/service-operation-launch-predicates.test.ts`
-- [ ] `tests/bun/task-source-binding.test.ts`
-- [ ] `tests/cross-file-interference-canary.test.ts`
-- [ ] `tests/deferred-attestation.test.ts`
 - [ ] `tests/initial-source-phase-timing.test.ts`
 - [ ] `tests/linux-release-install.test.ts`
-- [ ] `tests/local-work-item-fixture-custody.test.ts`
 - [ ] `tests/native-mutation-mechanics.test.ts`
 - [ ] `tests/native-mutation-output.test.ts`
 - [ ] `tests/owned-cleanup-completion.test.ts`
 - [ ] `tests/owned-process-group.test.ts`
 - [ ] `tests/owned-staging.test.ts`
-- [ ] `tests/payload-source-provenance.test.ts`
 - [ ] `tests/public-cli-fixture-timing.test.ts`
 - [ ] `tests/reclaim-guard-native.test.ts`
 - [ ] `tests/research-source-catalog.test.ts`

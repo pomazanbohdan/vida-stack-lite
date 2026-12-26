@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isRecord } from '../src/contracts/forward-controller-values.ts';
-import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
+import { isFunctionValue, isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 function findRepositoryRoot(start: string): string {
   let current = path.resolve(start);
@@ -46,11 +46,11 @@ type VerifyStagedPayloadManifest = (root: string, expectedSha: string) => Verifi
 type AssertGeneratedRootAgents = (root: string) => void;
 
 function isManifestVerifier(value: unknown): value is VerifyStagedPayloadManifest {
-  return typeof value === 'function' && value.length === 2;
+  return isFunctionValue(value) && value.length === 2;
 }
 
 function isGeneratedAgentsAssertion(value: unknown): value is AssertGeneratedRootAgents {
-  return typeof value === 'function' && value.length === 1;
+  return isFunctionValue(value) && value.length === 1;
 }
 
 function isUnknownMap(value: unknown): value is Map<unknown, unknown> {
@@ -152,16 +152,18 @@ describe('prepared payload Source provenance', () => {
     const current = Buffer.from('changed authored source\n');
     const source = path.join(scratch, 'authored-source.mjs');
     writeFileSync(source, current);
-    const entry = { path: 'source.mjs', bytes: readFileSync(source), source_sha256: sha(readFileSync(source)) };
+    const bytes = readFileSync(source);
+    const entry = { path: 'source.mjs', bytes, source_sha256: sha(bytes) };
     const staged = payload([entry]);
 
-    expect(staged.entries[0]?.source_sha256).toBe(sha(readFileSync(source)));
+    expect(staged.entries[0]?.source_sha256).toBe(sha(current));
     expect(sha(old)).not.toBe(staged.entries[0]?.sha256);
     const verified: unknown = verifyStagedPayloadManifest(staged.root, staged.expectedSha);
 
     if (!isVerifiedPayloadManifest(verified))
       throw new Error('Verified authored payload manifest has an invalid shape');
     expect(verified.files.size).toBe(1);
+    expect(verified.files.get('source.mjs')).toEqual(staged.entries[0]!);
   });
 
   test('verifier rejects stale authored source provenance', () => {
@@ -178,20 +180,22 @@ describe('prepared payload Source provenance', () => {
     const template = Buffer.from('managed-by: agent-runtime\nproject-sidecar: AGENT.sidecar.md\n{{BUNDLE}}\n');
     const generated = Buffer.from(template.toString('utf8').replaceAll('{{BUNDLE}}', 'vida-agent'));
 
-    const staged = payload([
-      {
-        path: 'vida-agent/templates/AGENTS.template.md',
-        bytes: template,
-        source_sha256: sha(template),
-      },
-      {
-        path: 'AGENTS.md',
-        bytes: generated,
-        source_path: 'vida-agent/templates/AGENTS.template.md',
-        source_sha256: sha(template),
-      },
-    ]);
+    const stage = (bytes: Buffer) =>
+      payload([
+        {
+          path: 'vida-agent/templates/AGENTS.template.md',
+          bytes: template,
+          source_sha256: sha(template),
+        },
+        {
+          path: 'AGENTS.md',
+          bytes,
+          source_path: 'vida-agent/templates/AGENTS.template.md',
+          source_sha256: sha(template),
+        },
+      ]);
 
+    const staged = stage(generated);
     const selectedValue: unknown = verifyStagedPayloadManifest(staged.root, staged.expectedSha);
 
     if (!isVerifiedPayloadManifest(selectedValue))
@@ -206,16 +210,7 @@ describe('prepared payload Source provenance', () => {
 
     const tampered = Buffer.from(generated.toString('utf8') + 'tampered generated output\n');
 
-    const changed = payload([
-      { path: 'vida-agent/templates/AGENTS.template.md', bytes: template, source_sha256: sha(template) },
-      {
-        path: 'AGENTS.md',
-        bytes: tampered,
-        source_path: 'vida-agent/templates/AGENTS.template.md',
-        source_sha256: sha(template),
-      },
-    ]);
-
+    const changed = stage(tampered);
     const verifiedTamperedValue: unknown = verifyStagedPayloadManifest(changed.root, changed.expectedSha);
 
     if (!isVerifiedPayloadManifest(verifiedTamperedValue))

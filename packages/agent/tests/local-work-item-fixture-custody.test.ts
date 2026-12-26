@@ -6,7 +6,6 @@ import { createLocalWorkItemFixture, withLocalWorkItemFixtureCase } from './help
 interface MarkedFixture {
   readonly root: string;
   readonly markerPath: string;
-  readonly marker: Buffer;
 }
 
 // Filesystem backing: UNKNOWN; these checks establish current OS-temp bytes only.
@@ -17,12 +16,12 @@ async function createMarkedFixture(): Promise<MarkedFixture> {
   const markerPath = path.join(root, 'task2-custody.marker');
   await writeFile(markerPath, markerBytes, { flag: 'wx' });
 
-  return { root, markerPath, marker: markerBytes };
+  return { root, markerPath };
 }
 
 async function assertRetained(fixture: MarkedFixture): Promise<void> {
   expect((await stat(fixture.root)).isDirectory()).toBe(true);
-  expect((await readFile(fixture.markerPath)).toString('hex')).toBe(fixture.marker.toString('hex'));
+  expect(await readFile(fixture.markerPath)).toEqual(markerBytes);
 }
 
 async function runWithOutcome<TResult>(outcome: TResult): Promise<TResult> {
@@ -81,36 +80,24 @@ test('retains false and expected non-applied body outcomes', async () => {
 });
 
 test('preserves thrown error identity and thrown undefined while retaining roots', async () => {
-  const sentinel = new Error('owned body failure');
-  let errorFixture!: MarkedFixture;
+  for (const sentinel of [new Error('owned body failure'), undefined]) {
+    let fixture!: MarkedFixture;
 
-  const errorResult = await captureThrown(() =>
-    withLocalWorkItemFixtureCase(async () => {
-      errorFixture = await createMarkedFixture();
-      throw sentinel;
-    }),
-  );
+    const result = await captureThrown(() =>
+      withLocalWorkItemFixtureCase(async () => {
+        fixture = await createMarkedFixture();
+        throw sentinel;
+      }),
+    );
 
-  expect(errorResult.didThrow).toBe(true);
-  expect(errorResult.error).toBe(sentinel);
-  await assertRetained(errorFixture);
-
-  let undefinedFixture!: MarkedFixture;
-
-  const undefinedResult = await captureThrown(() =>
-    withLocalWorkItemFixtureCase(async () => {
-      undefinedFixture = await createMarkedFixture();
-      throw undefined;
-    }),
-  );
-
-  expect(undefinedResult.didThrow).toBe(true);
-  expect(undefinedResult.error).toBeUndefined();
-  await assertRetained(undefinedFixture);
+    expect(result.didThrow).toBe(true);
+    expect(result.error).toBe(sentinel);
+    await assertRetained(fixture);
+  }
 });
 
-test('a body at its deadline cannot qualify success', async () => {
-  const clock = controlledClock([0, 5_000, 5_000]);
+async function checkDeadline(bodyEnd: number, bodyResult: string) {
+  const clock = controlledClock([0, bodyEnd, 5000]);
   let fixture!: MarkedFixture;
 
   const result = await captureThrown(() =>
@@ -118,7 +105,7 @@ test('a body at its deadline cannot qualify success', async () => {
       async () => {
         fixture = await createMarkedFixture();
 
-        return 'late body result';
+        return bodyResult;
       },
       { monotonic_now: clock.now },
     ),
@@ -131,74 +118,45 @@ test('a body at its deadline cannot qualify success', async () => {
   expect(result.error.message).toContain('exceeded its monotonic deadline');
   expect(clock.calls()).toBe(3);
   await assertRetained(fixture);
+}
+
+test('a body at its deadline cannot qualify success', async () => {
+  await checkDeadline(5000, 'late body result');
 });
 
 test('checks the same deadline after owned cleanup completes', async () => {
-  const clock = controlledClock([0, 4_999, 5_000]);
-  let fixture!: MarkedFixture;
-
-  const result = await captureThrown(() =>
-    withLocalWorkItemFixtureCase(
-      async () => {
-        fixture = await createMarkedFixture();
-
-        return 'body completed before deadline';
-      },
-      { monotonic_now: clock.now },
-    ),
-  );
-
-  expect(result.didThrow).toBe(true);
-  expect(result.error).toBeInstanceOf(Error);
-
-  if (!(result.error instanceof Error)) throw result.error;
-  expect(result.error.message).toContain('exceeded its monotonic deadline');
-  expect(clock.calls()).toBe(3);
-  await assertRetained(fixture);
+  await checkDeadline(4999, 'body completed before deadline');
 });
 
 test('keeps an unsettled case active until its body settles', async () => {
-  let releaseBody!: () => void;
-
-  const bodyGate = new Promise<void>((resolve) => {
-    releaseBody = resolve;
-  });
-
-  let signalReady!: () => void;
-
-  const ready = new Promise<void>((resolve) => {
-    signalReady = resolve;
-  });
-
+  const bodyGate = Promise.withResolvers<void>();
+  const ready = Promise.withResolvers<void>();
   let fixture: MarkedFixture | undefined;
 
   const first = withLocalWorkItemFixtureCase(async () => {
     try {
       fixture = await createMarkedFixture();
     } finally {
-      signalReady();
+      ready.resolve();
     }
 
-    await bodyGate;
+    await bodyGate.promise;
 
     return 'settled';
   });
 
-  const firstOutcome = first.then(
-    (value) => ({ status: 'fulfilled' as const, value }),
-    (error: unknown) => ({ status: 'rejected' as const, error }),
-  );
+  const firstOutcome = Promise.allSettled([first]);
 
-  await ready;
+  await ready.promise;
   const overlap = await captureThrown(() => withLocalWorkItemFixtureCase(async () => 'overlap must not run'));
-  releaseBody();
+  bodyGate.resolve();
 
   expect(overlap.didThrow).toBe(true);
   expect(overlap.error).toBeInstanceOf(Error);
 
   if (!(overlap.error instanceof Error)) throw overlap.error;
   expect(overlap.error.message).toContain('cannot overlap');
-  expect(await firstOutcome).toEqual({ status: 'fulfilled', value: 'settled' });
+  expect(await firstOutcome).toEqual([{ status: 'fulfilled', value: 'settled' }]);
   expect(fixture).toBeDefined();
   await assertRetained(fixture!);
 });

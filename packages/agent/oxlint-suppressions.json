@@ -1566,17 +1566,6 @@
       "count": 3
     }
   },
-  "tests/historical-terminal-synthesis-capture.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
-    }
-  },
   "tests/host-capability-boundary.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 3
@@ -1637,11 +1626,6 @@
   "tests/knip-precommit.test.ts": {
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2
-    }
-  },
-  "tests/local-work-item-fixture-custody.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
     }
   },
   "tests/local-work-item-recovery.test.ts": {
@@ -1726,11 +1710,6 @@
       "count": 2
     }
   },
-  "tests/payload-source-provenance.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    }
-  },
   "tests/private-method-coverage.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -1796,20 +1775,6 @@
   },
   "tests/reclaim-guard-restoration.test.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
-  "tests/reconcile-readonly-dispatch.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 2
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 3
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 2
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
     }
   },
@@ -2001,14 +1966,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 7
-    }
-  },
-  "tests/terminal-owner-release.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 3
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 3
     }
   },
   "tests/test-function-audit.test.ts": {

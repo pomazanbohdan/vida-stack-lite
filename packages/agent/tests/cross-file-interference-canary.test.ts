@@ -15,7 +15,6 @@ import {
   phaseTestFiles,
   rebindIsolationFamily,
   targetedIsolationPlan,
-  type IsolationGroup,
 } from '../tooling/gate-isolation.js';
 
 const gatePhases = ['test:pinned', 'test:repair:pinned'] as const;
@@ -28,38 +27,30 @@ function gateScripts() {
   return manifest.scripts;
 }
 
-function phaseScript(scripts: ReturnType<typeof gateScripts>, phase: string): string {
+const scripts = gateScripts();
+
+function gatePlan(phase: (typeof gatePhases)[number]) {
   const script = scripts[phase];
 
-  if (!isStringValue(script)) throw new Error(`public test phase ${phase} must exist as a string script`);
+  if (!isStringValue(script)) throw new Error('Missing gate script ' + phase);
+  const files = phaseTestFiles(script);
 
-  return script;
+  return { phase, script, files, plan: isolationPlan(files) };
 }
 
-function planFor(scripts: ReturnType<typeof gateScripts>, phase: string) {
-  return isolationPlan(phaseTestFiles(phaseScript(scripts, phase)));
-}
+const [pinned, repair] = [gatePlan(gatePhases[0]), gatePlan(gatePhases[1])] as const;
+const gates = [pinned, repair];
 
 test('gate phase scripts route the rebind family through the isolation runner', () => {
-  const scripts = gateScripts();
-
-  for (const phase of gatePhases) {
-    const script = phaseScript(scripts, phase);
-
+  for (const { phase, script, files, plan } of gates) {
     assert.ok(
       script.includes('tooling/gate-isolation.ts'),
       `${phase} must run through the gate-runner isolation boundary`,
     );
 
-    const files = phaseTestFiles(script);
-
     assert.ok(files.length > 0, `${phase} must list its test files`);
 
-    const isolated = new Set(
-      planFor(scripts, phase)
-        .filter((group) => group.kind !== 'shared-pool')
-        .flatMap((group) => group.files),
-    );
+    const isolated = new Set(plan.filter((group) => group.kind !== 'shared-pool').flatMap((group) => group.files));
 
     for (const file of files) {
       if (!rebindIsolationFamily.includes(file)) continue;
@@ -73,8 +64,7 @@ test('gate phase scripts route the rebind family through the isolation runner', 
 });
 
 test('the ordered interference canary pair is registered polluter-first for the repair gate', () => {
-  const scripts = gateScripts();
-  const repairPairs = planFor(scripts, 'test:repair:pinned').filter((group) => group.kind === 'canary-pair');
+  const repairPairs = repair.plan.filter((group) => group.kind === 'canary-pair');
 
   assert.equal(repairPairs.length, 1, 'the repair gate must register one ordered interference canary pair');
 
@@ -92,18 +82,15 @@ test('the ordered interference canary pair is registered polluter-first for the 
     'the canary pair must run the rebind polluter before the delivery file',
   );
   assert.equal(
-    planFor(scripts, 'test:pinned').filter((group) => group.kind === 'canary-pair').length,
+    pinned.plan.filter((group) => group.kind === 'canary-pair').length,
     0,
     'the pinned gate must not register a pair its file list does not carry',
   );
 });
 
 test('isolation groups run every gate file exactly once', () => {
-  const scripts = gateScripts();
-
-  for (const phase of gatePhases) {
-    const files = phaseTestFiles(phaseScript(scripts, phase));
-    const planned: string[] = planFor(scripts, phase).flatMap((group) => [...group.files]);
+  for (const { phase, files, plan } of gates) {
+    const planned: string[] = plan.flatMap((group) => [...group.files]);
 
     assert.deepEqual([...planned].sort(), [...files].sort(), `${phase}: groups must cover the gate list exactly`);
     assert.equal(new Set(planned).size, planned.length, `${phase}: no file may run in two groups`);
@@ -111,10 +98,7 @@ test('isolation groups run every gate file exactly once', () => {
 });
 
 test('the shared pool stays one canonical process and isolated files run alone', () => {
-  const scripts = gateScripts();
-
-  for (const phase of gatePhases) {
-    const plan: readonly IsolationGroup[] = planFor(scripts, phase);
+  for (const { phase, plan } of gates) {
     const pools = plan.filter((group) => group.kind === 'shared-pool');
 
     assert.equal(pools.length, 1, `${phase} must keep exactly one shared-process pool`);
