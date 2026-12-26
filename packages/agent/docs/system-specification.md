@@ -3203,7 +3203,11 @@ ticket, claim and lease and suspends the Work; no correction
 authorization is valid on a suspended Work without a live ticket.
 Before authorization, the writer-correction reacquisition transaction
 re-leases the Work under full CAS and FIFO with execution-only
-ownership (`execution:<work_id>`, no file resources). Authorization
+ownership (`execution:<work_id>`, no file resources). Both capture retry
+and reacquisition match the receipt against the released ticket, its
+complete ordered claim history and the release operation for the captured
+action. Reacquisition also requires the original lease to identify that
+ticket and its owner. Authorization
 records the corrective transition in the Work's current lifecycle phase:
 PLAN→PLAN in PLAN or EXECUTE→EXECUTE in EXECUTE. Of the assurance counters,
 the transition increments only the correction count. It consumes the

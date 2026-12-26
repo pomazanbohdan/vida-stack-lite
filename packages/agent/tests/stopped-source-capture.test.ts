@@ -18,6 +18,7 @@ import {
   type WorkItemSelection,
 } from '../src/config/runtime-config.ts';
 import { requireSafeRepositoryAccess } from '../src/config/safe-repository-access.ts';
+import { sourceCaptureRecord } from '../src/config/receipt-payload-boundary.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../src/config/storage-read-admission.ts';
 import { snapshotDeclaredSources } from '../src/orchestration/scoped-source-snapshot.ts';
 import { HostStateStore, openHostStateDatabase, inspectHostWorkspaceDatabase } from '../src/host-state.ts';
@@ -923,7 +924,7 @@ async function buildFixture(
     });
   }
 
-  const args = [
+  const runArgs = (file: string, workId: string, attempt: number, digest: string) => [
     '--project-root',
     root,
     '--repository',
@@ -931,13 +932,13 @@ async function buildFixture(
     '--project',
     selection.project,
     '--work-path',
-    'AGENT.sidecar.md',
+    file,
     '--work-id',
-    input.context.work_id,
+    workId,
     '--attempt',
-    String(input.context.attempt),
+    String(attempt),
     '--scope-digest',
-    source.digest,
+    digest,
     '--team',
     selection.team,
     '--kind',
@@ -947,6 +948,8 @@ async function buildFixture(
     '--workflow',
     'task_execution',
   ];
+
+  const args = runArgs('AGENT.sidecar.md', input.context.work_id, input.context.attempt, source.digest);
 
   const publicFixture = {
     args,
@@ -1097,30 +1100,7 @@ async function buildFixture(
 
     const nextSync = () => currentJournal(ledger, id, 1),
       nextPublicFixture = {
-        args: [
-          '--project-root',
-          root,
-          '--repository',
-          config.repository.repository_id,
-          '--project',
-          selection.project,
-          '--work-path',
-          file,
-          '--work-id',
-          id,
-          '--attempt',
-          '1',
-          '--scope-digest',
-          next.source.digest,
-          '--team',
-          selection.team,
-          '--kind',
-          selection.kind,
-          '--intent',
-          selection.intent,
-          '--workflow',
-          'task_execution',
-        ],
+        args: runArgs(file, id, 1, next.source.digest),
         publicRun,
         sync: nextSync,
         repositoryRoot: root,
@@ -1751,6 +1731,7 @@ async function buildFixture(
   }
 
   return {
+    args,
     root,
     config,
     workspace,
@@ -3927,31 +3908,9 @@ type A2bSourceStore = NonNullable<Parameters<typeof buildAdmittedDevelopmentPack
 
 const writerStageIds = ['develop_task', 'validate_focused', 'test_task'];
 
-function a2bRunArgs(f: A2bFixture): string[] {
-  return [
-    '--project-root',
-    f.root,
-    '--repository',
-    f.config.repository.repository_id,
-    '--project',
-    'sample',
-    '--work-path',
-    'AGENT.sidecar.md',
-    '--work-id',
-    'stopped',
-    '--attempt',
-    '1',
-    '--scope-digest',
-    f.source.digest,
-    '--team',
-    'default-development',
-    '--kind',
-    'task',
-    '--intent',
-    'task_execution',
-    '--workflow',
-    'task_execution',
-  ];
+function captureRecordedWriterFailure(f: A2bFixture): void {
+  const c = f.captureInput({ containedReviews: false, recordedFailure: true });
+  f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
 }
 
 function a2bGenerationFilesAbsent(f: A2bFixture, generation = 1): void {
@@ -4060,11 +4019,11 @@ async function a2bCompleteCorrectiveWriter(f: A2bFixture, bytes: string) {
 
 async function a2bIssueWave(f: A2bFixture): Promise<JsonRecord> {
   // A plain resume prepares the corrective engine snapshot; issue-wave then issues.
-  await publicRun([...a2bRunArgs(f)]);
+  await publicRun([...f.args]);
   const journal = currentJournal(f.ledger, 'stopped', 1);
 
   return publicRun([
-    ...a2bRunArgs(f),
+    ...f.args,
     '--issue-wave',
     'true',
     '--expected-revision',
@@ -4147,7 +4106,7 @@ async function a2bDownstreamValidatorsPass(f: A2bFixture): Promise<void> {
     );
   }
 
-  const result = await publicRun(a2bRunArgs(f));
+  const result = await publicRun([...f.args]);
   journal = currentJournal(f.ledger, 'stopped', 1);
   expect(journal.state.step_id).toBeNull();
   expect(journal.state.items).toEqual([]);
@@ -4165,7 +4124,7 @@ async function a2bDownstreamValidatorsPass(f: A2bFixture): Promise<void> {
     { preparationPath } = await writeFailedFinalPreparationInputs({ root: f.root, work, attempt: 1 });
 
   const prepared = await publicRun([
-    ...a2bRunArgs(f),
+    ...f.args,
     '--prepare-assurance',
     path.join(f.root, preparationPath),
     '--expected-revision',
@@ -4509,8 +4468,7 @@ test(
     const f = await fixture();
 
     try {
-      const c = f.captureInput({ containedReviews: false, recordedFailure: true });
-      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      captureRecordedWriterFailure(f);
       const journal = currentJournal(f.ledger, 'stopped', 1);
       writeJson(f.root, '.agent/work/stopped/correction-plan.json', {
         schema: 'CorrectiveExecutionPlan/v1',
@@ -4607,7 +4565,7 @@ test(
 
       try {
         await publicRun([
-          ...a2bRunArgs(f),
+          ...f.args,
           '--correct',
           path.join(f.root, '.agent/work/stopped/correction-plan.json'),
           '--expected-revision',
@@ -4663,8 +4621,7 @@ test(
     const f = await fixture();
 
     try {
-      const c = f.captureInput({ containedReviews: false, recordedFailure: true });
-      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      captureRecordedWriterFailure(f);
       a2bReacquire(f);
 
       const host = completeHost(f.store.readHostStateSnapshot(f.identity)),
@@ -4774,8 +4731,42 @@ test(
     const f = await fixture();
 
     try {
-      const c = f.captureInput({ containedReviews: false, recordedFailure: true });
-      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      captureRecordedWriterFailure(f);
+      const db = openHostStateDatabase(f.root, sessionHandoffDatabaseRelativePath(f.config), f.workspace);
+
+      try {
+        const row = required(
+          db
+            .query<{ payload: string; digest: string }, [string]>(
+              'SELECT payload,digest FROM agent_host_stopped_source_capture WHERE workspace_id=?',
+            )
+            .get(f.workspace),
+          'writer capture',
+        );
+
+        const record: unknown = JSON.parse(row.payload);
+
+        if (!isRecord(record) || !isRecord(record.release_operation)) throw new Error('Missing capture release');
+        const update = db.query('UPDATE agent_host_stopped_source_capture SET payload=?,digest=? WHERE workspace_id=?');
+
+        for (const change of [
+          { released_claims: [] },
+          { release_operation: { ...record.release_operation, decision_pointer: 'foreign' } },
+        ]) {
+          const altered = sourceCaptureRecord({ ...record, ...change });
+
+          expect(update.run(altered.payload, altered.digest, f.workspace).changes).toBe(1);
+          const suspended = f.inspect();
+
+          expect(() => a2bReacquire(f)).toThrow('released lineage changed');
+          expect(f.inspect()).toEqual(suspended);
+        }
+
+        expect(update.run(row.payload, row.digest, f.workspace).changes).toBe(1);
+      } finally {
+        closeWorkspaceDatabaseWithAdmission(db);
+      }
+
       a2bReacquire(f);
       a2bAuthorize(f, ['AGENT.sidecar.md']);
       const before = f.inspect();
@@ -4845,8 +4836,7 @@ test(
     const f = await fixture();
 
     try {
-      const c = f.captureInput({ containedReviews: false, recordedFailure: true });
-      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      captureRecordedWriterFailure(f);
       a2bReacquire(f);
 
       // Conflicting bytes already occupy a generation artifact path when the
@@ -4878,8 +4868,7 @@ test(
     const f = await fixture();
 
     try {
-      const c = f.captureInput({ containedReviews: false, recordedFailure: true });
-      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      captureRecordedWriterFailure(f);
       a2bReacquire(f);
 
       // Conflicting feedback bytes appear during projection, after all three
@@ -4936,8 +4925,7 @@ test(
     const f = await fixture();
 
     try {
-      const c = f.captureInput({ containedReviews: false, recordedFailure: true });
-      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      captureRecordedWriterFailure(f);
       a2bReacquire(f);
 
       const authPath = path.join(f.root, '.agent/work/stopped/correction-1-authorization.json'),
@@ -5022,8 +5010,7 @@ test(
     const f = await fixture();
 
     try {
-      const c = f.captureInput({ containedReviews: false, recordedFailure: true });
-      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      captureRecordedWriterFailure(f);
       a2bReacquire(f);
 
       const authPath = path.join(f.root, '.agent/work/stopped/correction-1-authorization.json'),
@@ -5631,8 +5618,7 @@ test(
     const f = await fixture();
 
     try {
-      const c = f.captureInput({ containedReviews: false, recordedFailure: true });
-      f.store.captureStoppedSourceObservation({ ...c.operation, verifyCurrent: c.verifyCurrent });
+      captureRecordedWriterFailure(f);
       a2bReacquire(f);
       a2bAuthorize(f, ['AGENT.sidecar.md']);
 

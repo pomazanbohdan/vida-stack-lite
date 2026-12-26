@@ -455,6 +455,33 @@ import {
 import { z } from 'zod';
 import { sha256Hex, SHA256_HEX, hasPositiveStateVersionFields } from './contracts/check-primitives.js';
 
+function stoppedSourceRelease(
+  ledger: CoordinationLedger,
+  record: Readonly<ReturnType<typeof decodeStoppedSourceCaptureRetryRecord>>,
+  actionId: string,
+) {
+  const operation = ledger.operations.find((entry) => entry.operation_id === 'stopped-source-release-' + actionId);
+  const ticket = ledger.tickets.find((entry) => entry.ticket_id === operation?.ticket_id);
+
+  requireState(
+    operation?.kind === 'release' &&
+      ticket?.status === 'released' &&
+      isPlainRecord(record.release_operation) &&
+      isPlainRecord(record.released_ticket) &&
+      sameJson(operation, record.release_operation, coordinationComponentJson) &&
+      sameJson(ticket, record.released_ticket, coordinationComponentJson),
+    'stopped-source capture released lineage changed',
+  );
+  const claims = ledger.claims.filter((entry) => entry.ticket_id === ticket.ticket_id);
+
+  requireState(
+    Array.isArray(record.released_claims) && sameJson(claims, record.released_claims, coordinationComponentJson),
+    'stopped-source capture released lineage changed',
+  );
+
+  return { ticket, claims };
+}
+
 function sameJson(left: unknown, right: unknown, encode = canonicalJson): boolean {
   return encode(left) === encode(right);
 }
@@ -17883,7 +17910,12 @@ export class HostStateStore {
           'writer correction requires a first-generation unsealed pre-writer lifecycle',
         );
         const writerItem = developFailed[0]!;
-        writerCapture = this.#resolveWriterCapture(input.identity, input.attempt, writerItem.request.action_id, work);
+        writerCapture = this.#resolveWriterCapture(
+          input.identity,
+          input.attempt,
+          writerItem.request.action_id,
+          work,
+        ).verified;
         requireState(
           canonicalJsonDigest(writerCapture.observation) === canonicalJsonDigest(writerItem.observation!) &&
             sameJson(writerCapture.capturedJournalVersion, { revision: row.revision, digest: row.digest }),
@@ -18425,12 +18457,7 @@ export class HostStateStore {
     );
   }
 
-  #resolveWriterCapture(
-    identity: WorkIdentity,
-    attempt: number,
-    actionId: string,
-    work: WorkState,
-  ): VerifiedWriterCorrectionCapture {
+  #resolveWriterCapture(identity: WorkIdentity, attempt: number, actionId: string, work: WorkState) {
     const stored = this.#readStoppedSourceCaptureRecord(identity, attempt, actionId);
 
     if (!stored)
@@ -18440,7 +18467,7 @@ export class HostStateStore {
     if (!(verified && verified.actionId === actionId))
       throw new HostStateError('writer correction capture receipt is foreign or inconsistent');
 
-    return verified!;
+    return { verified, record: stored.record };
   }
 
   /**
@@ -18509,33 +18536,27 @@ export class HostStateStore {
         workflow!.stages.find((stage) => stage.id === item.request.stage_id)?.kind === 'develop',
         'writer correction reacquisition requires a failed develop action',
       );
-      const verified = this.#resolveWriterCapture(input.identity, input.attempt, item.request.action_id, work!);
+
+      const { verified, record } = this.#resolveWriterCapture(
+        input.identity,
+        input.attempt,
+        item.request.action_id,
+        work!,
+      );
+
       requireState(
         canonicalJsonDigest(verified.observation) === canonicalJsonDigest(item.observation!) &&
           sameJson(verified.capturedJournalVersion, { revision: row!.revision, digest: row!.digest }),
         'writer correction capture receipt does not bind the current journal',
       );
-      const stored = this.#readStoppedSourceCaptureRecord(input.identity, input.attempt, item.request.action_id)!;
+      const { ticket: priorTicket, claims } = stoppedSourceRelease(ledger!, record, verified.actionId);
       requireState(
-        stored.record.original_work.lease?.thread_id === input.nativeSessionHandle,
+        record.original_work.lease?.thread_id === input.nativeSessionHandle &&
+          record.original_work.lease.ticket_id === priorTicket.ticket_id &&
+          priorTicket.thread_id === input.nativeSessionHandle,
         'writer correction reacquisition owner differs from the capture owner',
       );
-      const releasedTicket = stored.record.released_ticket;
-      requireState(
-        isPlainRecord(releasedTicket) && isStringValue(releasedTicket.ticket_id),
-        'writer correction released ticket lineage is invalid',
-      );
-      const priorTicket = ledger!.tickets.find((ticket) => ticket.ticket_id === releasedTicket.ticket_id);
-      requireState(
-        priorTicket?.status === 'released' &&
-          priorTicket.thread_id === input.nativeSessionHandle &&
-          sameJson(priorTicket, releasedTicket, coordinationComponentJson),
-        'writer correction released ticket differs',
-      );
-
-      const priorClaim = ledger!.claims.find(
-        (claim) => claim.ticket_id === priorTicket!.ticket_id && claim.status === 'released',
-      );
+      const priorClaim = claims.find((claim) => claim.status === 'released');
 
       if (!priorClaim) throw new HostStateError('writer correction released claim missing');
 
@@ -18550,7 +18571,7 @@ export class HostStateStore {
       requireState(
         !ledger!.tickets.some(
           (ticket) =>
-            ticket.ticket_id !== priorTicket!.ticket_id &&
+            ticket.ticket_id !== priorTicket.ticket_id &&
             ['queued', 'active', 'ready_for_handoff', 'blocked'].includes(ticket.status) &&
             ticket.sequence < ledger!.next_sequence &&
             ticket.exclusive_resources.some((resource) => reacquisitionResources.includes(resource)),
@@ -18572,7 +18593,7 @@ export class HostStateStore {
           lifecycle: { ...work!.lifecycle, revision: work!.lifecycle.revision + 1 },
         },
         newTicket = {
-          ...priorTicket!,
+          ...priorTicket,
           ticket_id: ticketId,
           generation,
           sequence: ledger!.next_sequence,
@@ -18585,7 +18606,7 @@ export class HostStateStore {
           exclusive_resources: [executionResource],
         },
         newClaim = {
-          ...priorClaim!,
+          ...priorClaim,
           claim_id: claimId,
           ticket_id: ticketId,
           generation,
@@ -20153,15 +20174,6 @@ export class HostStateStore {
         requireSynchronousVerification(verifyCurrent(), 'stopped Source proof must finish synchronously');
         const current = this.#read(input.identity);
         requireState(
-          isPlainRecord(record.released_ticket) &&
-            isStringValue(record.released_ticket.ticket_id) &&
-            isPlainRecord(record.release_operation) &&
-            isStringValue(record.release_operation.operation_id),
-          'stopped-source capture release lineage is invalid',
-        );
-        const releasedTicketId = record.released_ticket.ticket_id;
-        const releasedOperationId = record.release_operation.operation_id;
-        requireState(
           current.work?.lease === null &&
             current.work.execution.status === 'suspended' &&
             sameJson(current.workVersion, record.work_version),
@@ -20182,32 +20194,11 @@ export class HostStateStore {
         )
           throw new HostStateError('stopped-source capture retry follows journal change');
 
-        if (
-          !(
-            current.ledger &&
-            sameJson(
-              current.ledger.tickets.find((entry) => entry.ticket_id === releasedTicketId),
-              record.released_ticket,
-              coordinationComponentJson,
-            ) &&
-            sameJson(
-              current.ledger.claims.filter((entry) => entry.ticket_id === releasedTicketId),
-              record.released_claims,
-              coordinationComponentJson,
-            ) &&
-            sameJson(
-              current.ledger.operations.find((entry) => entry.operation_id === releasedOperationId),
-              record.release_operation,
-              coordinationComponentJson,
-            )
-          )
-        )
-          throw new HostStateError('stopped-source capture retry released lineage changed');
-        const releasedTicket = current.ledger.tickets.find((entry) => entry.ticket_id === releasedTicketId);
+        requireState(current.ledger !== null, 'stopped-source capture retry missing ledger');
+        const { ticket: releasedTicket } = stoppedSourceRelease(current.ledger, record, observation.action_id);
         const originalLedger = validateCoordinationLedgerV1(record.original_ledger);
 
-        if (!(releasedTicket && originalLedger.ok))
-          throw new HostStateError('stopped-source capture original release scope is invalid');
+        if (!originalLedger.ok) throw new HostStateError('stopped-source capture original release scope is invalid');
         const resources = releasedTicket.exclusive_resources;
         const oldClaims = new Set(originalLedger.ledger.claims.map((entry) => entry.claim_id));
         requireState(
