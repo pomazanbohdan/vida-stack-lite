@@ -239,7 +239,7 @@ function isReleaseState(value: unknown): value is ReleaseState {
   );
 }
 
-export function isInstallBasis(value: unknown, operation: string): value is InstallBasis {
+function isInstallBasis(value: unknown, operation: string): value is InstallBasis {
   if (
     !isRecord(value) ||
     value.schema !== 'VidaReleaseInstallBasis/v1' ||
@@ -484,7 +484,7 @@ export function packedDistribution(metadata: unknown): 'native' | 'npm' {
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- file-private guard; producers pass readSelectedTarball passthrough and parseReleasePackMetadata [ReleasePackEntry].
-export function assertReleaseArchiveIntegrity(metadata: unknown, bytes: Uint8Array): void {
+function assertReleaseArchiveIntegrity(metadata: unknown, bytes: Uint8Array): void {
   requireRelease(isArchiveMetadata(metadata), 'exact one archive required');
   requireRelease(
     metadata[0].integrity === 'sha512-' + createHash('sha512').update(bytes).digest('base64'),
@@ -1422,7 +1422,7 @@ export function assertReleaseRetargetSettled(root: string, operation: string): v
   );
 }
 
-export type PublicationQualificationRow = {
+type PublicationQualificationRow = {
   target: 'bun-linux-x64' | 'bun-windows-x64';
   request_id: string;
   run_id: string;

@@ -1546,17 +1546,6 @@
       "count": 1
     }
   },
-  "tests/release-retarget-state.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 10
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 16
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 2
-    }
-  },
   "tests/retarget-handoff-verifier.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
