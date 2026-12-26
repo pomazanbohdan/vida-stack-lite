@@ -1595,17 +1595,6 @@
       "count": 2
     }
   },
-  "tests/repair-cli-behavior.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 14
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 1
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 7
-    }
-  },
   "tests/retarget-handoff-verifier.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
@@ -1641,17 +1630,6 @@
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 1
-    }
-  },
-  "tests/runtime-kernel-boundary.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 4
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 3
     }
   },
   "tests/runtime-kernel-composition.test.ts": {
