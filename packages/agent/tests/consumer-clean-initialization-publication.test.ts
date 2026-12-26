@@ -1,6 +1,8 @@
+import { writeControlledRuntimeInitializationReceipt } from './helpers/controlled-runtime-initialization-fixture.ts';
+import { loadRuntimeConfig } from '../src/config/runtime-config.ts';
 import path from 'node:path';
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { captureConsumerCleanInitializationV2 } from '../bin/consumer-clean-initialization-capture.ts';
 import { closeWorkspaceDatabaseWithAdmission } from '../src/config/storage-read-admission.ts';
 import { HostStateStore, openHostStateDatabase, type MaintenanceFenceBinding } from '../src/host-state.ts';
@@ -43,9 +45,6 @@ test(
     try {
       const owner = await loadOperationOwner();
       assertBudget();
-      expect(owner).not.toBeNull();
-
-      if (!owner) throw new Error('Expected clean initialization owner');
 
       const fixture = await makeFixture('clean-init-vida-refusal-', (root) => {
         fixtureRoot = root;
@@ -129,11 +128,22 @@ test(
 
 test(
   'publication refuses a legacy runtime-initialization owner unchanged',
-  async () =>
-    assertPublicationRefusesPending(() => ({
-      relative: '.agent/runtime-initialization.pending.v1.json',
-      bytes: Buffer.from('{"schema":"RuntimeInitialization/v1"}'),
-    })),
+  async () => {
+    const relative = '.agent/runtime-initialization.pending.v1.json';
+    await assertPublicationRefusesPending(
+      () => ({ relative, bytes: Buffer.from('{"schema":"RuntimeInitialization/v1"}') }),
+      'Initialization receipt does not satisfy current v1 schema',
+    );
+    await assertPublicationRefusesPending(({ root }) => {
+      const receipt = path.join(root, '.agent/runtime-initialization.v1.json');
+      expect(existsSync(receipt)).toBe(false);
+      writeControlledRuntimeInitializationReceipt(root, loadRuntimeConfig(root));
+      const bytes = readFileSync(receipt);
+      rmSync(receipt);
+
+      return { relative, bytes };
+    }, 'an initialization operation is already pending');
+  },
   CLEAN_INIT_CASE_TIMEOUT_MS,
 );
 
@@ -150,7 +160,6 @@ test(
     const startedAt = performance.now();
     const owner = await loadOperationOwner();
 
-    if (!owner) throw new Error('Clean initialization operation is unavailable');
     const fixture = await makeFixture();
     let passed = false;
 

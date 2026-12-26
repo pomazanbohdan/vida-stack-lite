@@ -21,13 +21,43 @@ import {
 } from './helpers/consumer-clean-initialization-support.ts';
 import { realHostReaderBlocksCallbackAdmission } from './helpers/consumer-clean-initialization-reader-cases.ts';
 
+type OperationOwner = Awaited<ReturnType<typeof loadOperationOwner>>;
+
+async function expectAcquisitionDenied(owner: OperationOwner, repositoryRoot: string, operationId: string) {
+  let entered = false;
+
+  await Promise.resolve(
+    expect(
+      owner.withAcquiredConsumerCleanInitialization({ repositoryRoot, operationId }, async () => {
+        entered = true;
+      }),
+    ).rejects.toThrow(),
+  );
+  expect(entered).toBe(false);
+}
+
+function inspectOriginalAndRejectCopy(owner: OperationOwner, root: string, bytes: Buffer<ArrayBuffer>) {
+  const otherRoot = mkdtempSync(path.join(os.tmpdir(), 'clean-init-operation-other-root-'));
+
+  try {
+    mkdirSync(path.join(otherRoot, '.git'));
+    mkdirSync(path.join(otherRoot, '.agent'));
+    writeFileSync(path.join(otherRoot, pendingPath), bytes);
+    expect(() => owner.inspectConsumerCleanInitialization(otherRoot)).toThrow();
+    const operation = owner.inspectConsumerCleanInitialization(root).operation;
+    expect(readFileSync(path.join(otherRoot, pendingPath))).toEqual(bytes);
+
+    return operation;
+  } finally {
+    rmSync(otherRoot, { recursive: true, force: true });
+  }
+}
+
 test(
   'publishes exact v2 bytes and reattaches the same real Host fence without effects',
   async () => {
     const owner = await loadOperationOwner();
-    expect(owner).not.toBeNull();
 
-    if (!owner) return;
     const fixture = await makeFixture();
     let passed = false;
 
@@ -36,15 +66,16 @@ test(
       const docsBefore = readFileSync(path.join(fixture.root, 'AGENTS.md'));
       const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
       const pendingBefore = readFileSync(path.join(fixture.root, pendingPath));
-      const operation = owner.inspectConsumerCleanInitialization(fixture.root).operation;
+      const operation = inspectOriginalAndRejectCopy(owner, fixture.root, pendingBefore);
 
       if (!operation) throw new Error('Expected the published pending operation');
-      expect(operation?.operation_id).toBe(operationId);
-      expect(operation?.schema).toBe('ConsumerCleanInitializationOperation/v2');
+      expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(pendingBefore);
+      expect(operation.operation_id).toBe(operationId);
+      expect(operation.schema).toBe('ConsumerCleanInitializationOperation/v2');
       expect(
         await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, operationId, pendingBefore),
       ).toBeNull();
-      expect(existsSync(path.join(fixture.root, operation!.archive_root))).toBe(false);
+      expect(existsSync(path.join(fixture.root, operation.archive_root))).toBe(false);
 
       const run = async () => {
         const observation = observeAdmittedPendingReads(fixture.root);
@@ -66,7 +97,7 @@ test(
         }
       };
 
-      expect(await run()).toBe(operation?.binding);
+      expect(await run()).toBe(operation.binding);
 
       const firstFence = await readFence(
         fixture.root,
@@ -77,7 +108,7 @@ test(
       );
 
       expect(firstFence).toMatchObject({ status: 'held', generation: 1, revision: 1 });
-      expect(await run()).toBe(operation?.binding);
+      expect(await run()).toBe(operation.binding);
       expect(
         await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, operationId, pendingBefore),
       ).toEqual(firstFence);
@@ -85,8 +116,22 @@ test(
       expect(readFileSync(path.join(fixture.root, 'AGENT.sidecar.md'))).toEqual(sourceBefore);
       expect(readFileSync(path.join(fixture.root, 'AGENTS.md'))).toEqual(docsBefore);
       expect(existsSync(path.join(fixture.root, '.agent/runtime-initialization.pending.v1.json'))).toBe(false);
-      expect(operation?.phase).toBe('intent');
-      expect(operation?.initialization).toBe('not-started');
+      expect(operation.phase).toBe('intent');
+      expect(operation.initialization).toBe('not-started');
+      const { binding: _binding, ...draft } = operation;
+
+      const changed = sealCleanInitializationOperationV2({
+        ...draft,
+        protected_paths: [...draft.protected_paths, 'packages/agent/foreign-protected-root'].sort(),
+      });
+
+      const changedBytes = Buffer.from(JSON.stringify(changed));
+      writeFileSync(path.join(fixture.root, pendingPath), changedBytes);
+      await expectAcquisitionDenied(owner, fixture.root, operationId);
+      expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(changedBytes);
+      expect(
+        await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, operationId, changedBytes),
+      ).toEqual(firstFence);
       passed = true;
     } finally {
       await finishFixture(fixture.root, passed);
@@ -99,9 +144,7 @@ test(
   'acquisition refuses a real foreign held Host fence and preserves the pending image',
   async () => {
     const owner = await loadOperationOwner();
-    expect(owner).not.toBeNull();
 
-    if (!owner) return;
     const fixture = await makeFixture();
     let passed = false;
 
@@ -150,14 +193,7 @@ test(
         pendingBefore,
       );
 
-      await Promise.resolve(
-        expect(
-          owner.withAcquiredConsumerCleanInitialization(
-            { repositoryRoot: fixture.root, operationId },
-            async () => 'must not enter',
-          ),
-        ).rejects.toThrow(),
-      );
+      await expectAcquisitionDenied(owner, fixture.root, operationId);
       expect(
         await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, operationId, pendingBefore),
       ).toEqual(heldBefore);
@@ -171,62 +207,10 @@ test(
 );
 
 test(
-  'a changed valid pending binding cannot reattach the held generation',
-  async () => {
-    const owner = await loadOperationOwner();
-    expect(owner).not.toBeNull();
-
-    if (!owner) return;
-    const fixture = await makeFixture();
-    let passed = false;
-
-    try {
-      const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
-      const operation = owner.inspectConsumerCleanInitialization(fixture.root).operation;
-      await owner.withAcquiredConsumerCleanInitialization(
-        { repositoryRoot: fixture.root, operationId },
-        async () => 'held',
-      );
-      const { binding: _binding, ...draft } = operation!;
-
-      const changed = sealCleanInitializationOperationV2({
-        ...draft,
-        protected_paths: [...draft.protected_paths, 'packages/agent/foreign-protected-root'].sort(),
-      });
-
-      const changedBytes = Buffer.from(JSON.stringify(changed));
-      writeFileSync(path.join(fixture.root, pendingPath), changedBytes);
-      await Promise.resolve(
-        expect(
-          owner.withAcquiredConsumerCleanInitialization(
-            { repositoryRoot: fixture.root, operationId },
-            async () => 'must not enter',
-          ),
-        ).rejects.toThrow(),
-      );
-      expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(changedBytes);
-      expect(
-        await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, operationId, changedBytes),
-      ).toMatchObject({
-        status: 'held',
-        generation: 1,
-        revision: 1,
-      });
-      passed = true;
-    } finally {
-      await finishFixture(fixture.root, passed);
-    }
-  },
-  CLEAN_INIT_CASE_TIMEOUT_MS,
-);
-
-test(
   'a remapped configured project refuses acquisition before a Host fence exists',
   async () => {
     const owner = await loadOperationOwner();
-    expect(owner).not.toBeNull();
 
-    if (!owner) return;
     const fixture = await makeFixture();
     let passed = false;
 
@@ -249,14 +233,7 @@ test(
       expect(parseRuntimeConfigYaml(readFileSync(fixture.configPath, 'utf8')).projects[0]?.project_root).toBe(
         remappedProjectRoot,
       );
-      await Promise.resolve(
-        expect(
-          owner.withAcquiredConsumerCleanInitialization(
-            { repositoryRoot: fixture.root, operationId },
-            async () => 'must not enter',
-          ),
-        ).rejects.toThrow(),
-      );
+      await expectAcquisitionDenied(owner, fixture.root, operationId);
       expect(
         await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, operationId, pendingBefore),
       ).toBeNull();
@@ -273,9 +250,7 @@ test(
   'strict v2 revalidation refuses a pending image bound to another runtime',
   async () => {
     const owner = await loadOperationOwner();
-    expect(owner).not.toBeNull();
 
-    if (!owner) return;
     const fixture = await makeFixture();
     let passed = false;
 
@@ -291,14 +266,7 @@ test(
 
       const changedBytes = Buffer.from(JSON.stringify(changed));
       writeFileSync(path.join(fixture.root, pendingPath), changedBytes);
-      await Promise.resolve(
-        expect(
-          owner.withAcquiredConsumerCleanInitialization(
-            { repositoryRoot: fixture.root, operationId },
-            async () => 'must not enter',
-          ),
-        ).rejects.toThrow(),
-      );
+      await expectAcquisitionDenied(owner, fixture.root, operationId);
       expect(
         await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, operationId, changedBytes),
       ).toBeNull();
@@ -312,45 +280,10 @@ test(
 );
 
 test(
-  'inspect is read-only and rejects a plan copied under another physical root',
-  async () => {
-    const owner = await loadOperationOwner();
-    expect(owner).not.toBeNull();
-
-    if (!owner) return;
-    const fixture = await makeFixture();
-    let passed = false;
-    let otherRoot = '';
-
-    try {
-      const operationId = await owner.publishConsumerCleanInitializationIntent(fixture.request);
-      const bytes = readFileSync(path.join(fixture.root, pendingPath));
-      otherRoot = mkdtempSync(path.join(os.tmpdir(), 'clean-init-operation-other-root-'));
-      mkdirSync(path.join(otherRoot, '.git'));
-      mkdirSync(path.join(otherRoot, '.agent'), { recursive: true });
-      writeFileSync(path.join(otherRoot, pendingPath), bytes);
-      expect(() => owner.inspectConsumerCleanInitialization(otherRoot).operation).toThrow();
-      expect(() => owner.inspectConsumerCleanInitialization(fixture.root).operation).not.toThrow();
-      expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(bytes);
-      expect(readFileSync(path.join(otherRoot, pendingPath))).toEqual(bytes);
-      expect(owner.inspectConsumerCleanInitialization(fixture.root).operation?.operation_id).toBe(operationId);
-      passed = true;
-    } finally {
-      await finishFixture(fixture.root, passed);
-
-      if (otherRoot) rmSync(otherRoot, { recursive: true, force: true });
-    }
-  },
-  CLEAN_INIT_CASE_TIMEOUT_MS,
-);
-
-test(
   'a valid completed operation for the same ID cannot reacquire a fence',
   async () => {
     const owner = await loadOperationOwner();
-    expect(owner).not.toBeNull();
 
-    if (!owner) return;
     const fixture = await makeFixture();
     let passed = false;
 
@@ -384,14 +317,7 @@ test(
       const completedBytes = Buffer.from(JSON.stringify(completed));
       writeFileSync(path.join(fixture.root, pendingPath), completedBytes);
       const hostBefore = readFileSync(path.join(fixture.root, fixture.hostRelative));
-      await Promise.resolve(
-        expect(
-          owner.withAcquiredConsumerCleanInitialization(
-            { repositoryRoot: fixture.root, operationId },
-            async () => 'must not enter',
-          ),
-        ).rejects.toThrow(),
-      );
+      await expectAcquisitionDenied(owner, fixture.root, operationId);
       expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(completedBytes);
       expect(readFileSync(path.join(fixture.root, fixture.hostRelative))).toEqual(hostBefore);
       expect(existsSync(path.join(fixture.root, completed.archive_root))).toBe(false);
@@ -407,9 +333,7 @@ test(
   'a released same-operation Host fence refuses reacquisition through the native owner',
   async () => {
     const owner = await loadOperationOwner();
-    expect(owner).not.toBeNull();
 
-    if (!owner) return;
     const fixture = await makeFixture();
     let passed = false;
 
@@ -468,14 +392,7 @@ test(
       );
 
       expect(released).toMatchObject({ status: 'released', generation: 1, revision: 2 });
-      await Promise.resolve(
-        expect(
-          owner.withAcquiredConsumerCleanInitialization(
-            { repositoryRoot: fixture.root, operationId },
-            async () => 'must not enter',
-          ),
-        ).rejects.toThrow(),
-      );
+      await expectAcquisitionDenied(owner, fixture.root, operationId);
       expect(
         await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, operationId, pendingBefore),
       ).toEqual(released);

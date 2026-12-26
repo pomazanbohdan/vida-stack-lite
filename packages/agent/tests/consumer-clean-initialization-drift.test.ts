@@ -28,9 +28,6 @@ test(
         writeFileSync(file, Buffer.concat([bytes, Buffer.from('\n')]));
       },
       false,
-      true,
-      true,
-      'input file identity or bytes changed',
     ),
   CLEAN_INIT_CASE_TIMEOUT_MS,
 );
@@ -79,7 +76,6 @@ test(
   async () => {
     const owner = await loadOperationOwner();
 
-    if (!owner) throw new Error('Expected the clean-init operation owner');
     const fixture = await makeFixture('clean-init-admitted-pending-drift-');
     let passed = false;
 

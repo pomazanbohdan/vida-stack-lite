@@ -27,9 +27,6 @@ export async function realHostReaderBlocksCallbackAdmission() {
   try {
     const owner = await loadOperationOwner();
     assertReaderBudget('Unit04 owner load');
-    expect(owner).not.toBeNull();
-
-    if (!owner) throw new Error('Expected the clean-init operation owner');
 
     const fixture = await makeFixture('clean-init-real-host-reader-', (root) => {
       fixtureRoot = root;

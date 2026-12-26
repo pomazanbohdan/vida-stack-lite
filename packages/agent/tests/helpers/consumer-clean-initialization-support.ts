@@ -80,12 +80,8 @@ export function retainCleanInitFixture(root: string): void {
   console.error('Retained clean-init native proof fixture: ' + root);
 }
 
-export async function loadOperationOwner() {
-  try {
-    return await import('../../bin/consumer-clean-initialization-operation.ts');
-  } catch {
-    return null;
-  }
+export function loadOperationOwner() {
+  return import('../../bin/consumer-clean-initialization-operation.ts');
 }
 
 export async function makeFixture(
@@ -211,18 +207,21 @@ export async function makeFixture(
 
 export async function assertPublicationRefusesPending(
   makePending: (fixture: Awaited<ReturnType<typeof makeFixture>>) => { relative: string; bytes: Buffer },
+  reason = 'Clean initialization is pending',
 ): Promise<void> {
   const owner = await loadOperationOwner();
-  expect(owner).not.toBeNull();
 
-  if (!owner) return;
   const fixture = await makeFixture();
   let passed = false;
 
   try {
     const { relative, bytes } = makePending(fixture);
-    writeFileSync(path.join(fixture.root, relative), bytes, { flag: 'w' });
-    await Promise.resolve(expect(owner.publishConsumerCleanInitializationIntent(fixture.request)).rejects.toThrow());
+    writeFileSync(path.join(fixture.root, relative), bytes, { flag: 'wx' });
+    await Promise.resolve(
+      expect(owner.publishConsumerCleanInitializationIntent(fixture.request)).rejects.toThrow(reason),
+    );
+
+    if (relative !== pendingPath) expect(existsSync(path.join(fixture.root, pendingPath))).toBe(false);
     expect(readFileSync(path.join(fixture.root, relative)).equals(bytes)).toBe(true);
     passed = true;
   } finally {
@@ -339,9 +338,6 @@ export async function assertInitialIntentDriftDenial(
     entry: ConsumerCleanInitializationOperationV2['inventory'][number],
   ) => void,
   holdFence: boolean,
-  inspectAfterDrift = false,
-  checkMissingConfig = false,
-  expectedDriftError?: string,
 ): Promise<void> {
   const startedAt = performance.now();
   let fixtureRoot: string | undefined;
@@ -351,9 +347,6 @@ export async function assertInitialIntentDriftDenial(
   try {
     const owner = await loadOperationOwner();
     assertCleanInitCaseWithinBudget(startedAt, 'Unit01 drift setup');
-    expect(owner).not.toBeNull();
-
-    if (!owner) throw new Error('Expected the clean-init operation owner');
 
     const fixture = await makeFixture(
       `clean-init-initial-drift-${collection}-${holdFence ? 'held' : 'unheld'}-`,
@@ -402,41 +395,32 @@ export async function assertInitialIntentDriftDenial(
     mutate(fixture, entry);
     assertCleanInitCaseWithinBudget(startedAt, 'Unit01 drift mutation');
 
-    if (inspectAfterDrift)
-      expect(() => owner.inspectConsumerCleanInitialization(fixture.root).operation).toThrow(expectedDriftError);
-    let callbackEntered = false;
-    await Promise.resolve(
-      expect(
-        owner.withAcquiredConsumerCleanInitialization({ repositoryRoot: fixture.root, operationId }, async () => {
-          callbackEntered = true;
-        }),
-      ).rejects.toThrow(expectedDriftError),
-    );
-    assertCleanInitCaseWithinBudget(startedAt, 'Unit01 drift refusal');
-    expect(callbackEntered).toBe(false);
-    expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(pendingBefore);
-    expect(
-      await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, operationId, pendingBefore),
-    ).toEqual(fenceBefore);
+    const assertDenied = async (reason: string) => {
+      if (collection === 'inventory')
+        expect(() => owner.inspectConsumerCleanInitialization(fixture.root).operation).toThrow(reason);
+      let callbackEntered = false;
 
-    if (checkMissingConfig) {
-      expect(fenceBefore).toBeNull();
-      rmSync(fixture.configPath);
-      const missingConfig = 'original runtime configuration is neither present nor verified in the archive';
-      expect(() => owner.inspectConsumerCleanInitialization(fixture.root).operation).toThrow(missingConfig);
-      callbackEntered = false;
       await Promise.resolve(
         expect(
           owner.withAcquiredConsumerCleanInitialization({ repositoryRoot: fixture.root, operationId }, async () => {
             callbackEntered = true;
           }),
-        ).rejects.toThrow(missingConfig),
+        ).rejects.toThrow(reason),
       );
       expect(callbackEntered).toBe(false);
       expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(pendingBefore);
       expect(
         await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, operationId, pendingBefore),
-      ).toBeNull();
+      ).toEqual(fenceBefore);
+    };
+
+    await assertDenied('input file identity or bytes changed');
+    assertCleanInitCaseWithinBudget(startedAt, 'Unit01 drift refusal');
+
+    if (collection === 'inventory') {
+      expect(fenceBefore).toBeNull();
+      rmSync(fixture.configPath);
+      await assertDenied('original runtime configuration is neither present nor verified in the archive');
       expect(existsSync(fixture.configPath)).toBe(false);
       expect(existsSync(path.join(fixture.root, operation.archive_root))).toBe(false);
       expect(existsSync(path.join(fixture.root, '.agent/runtime-initialization.pending.v1.json'))).toBe(false);

@@ -10,6 +10,7 @@ import {
   cleanInitializationOperationEnvelopeSchema,
   parseCleanInitializationOperationJson,
   cleanInitializationOperationEnvelope,
+  assertCleanInitCaseWithinBudget,
   retainCleanInitFixture,
   loadOperationOwner,
   makeFixture,
@@ -30,10 +31,8 @@ test(
   'clean-init journal binds executorModel only when present and refuses invalid grammar',
   async () => {
     const owner = await loadOperationOwner();
-    expect(owner).not.toBeNull();
 
-    if (!owner) return;
-    const fixture = await makeFixture('clean-init-executor-model-journal-');
+    const fixture = await makeFixture('clean-init-executor-model-journal-', undefined, false);
     let passed = false;
 
     try {
@@ -74,22 +73,10 @@ test(
   'clean-init apply refuses a missing or changed executor model before any effect',
   async () => {
     const startedAt = performance.now();
-    const budgetMs = CLEAN_INIT_CASE_TIMEOUT_MS;
-
-    const assertBudget = () => {
-      if (performance.now() - startedAt > budgetMs) throw new Error(`Executor-model refusal exceeded ${budgetMs}ms`);
-    };
-
-    let fixtureRoot: string | undefined;
-    let failed = false;
-    let failure: unknown;
+    const assertBudget = () => assertCleanInitCaseWithinBudget(startedAt, 'executor model refusal');
+    const fixture = await makeFixture('clean-init-executor-model-refusal-', retainCleanInitFixture, false);
 
     try {
-      const fixture = await makeFixture('clean-init-executor-model-refusal-', (root) => {
-        fixtureRoot = root;
-        retainCleanInitFixture(root);
-      });
-
       assertBudget();
       const configBefore = readFileSync(fixture.configPath);
 
@@ -126,26 +113,20 @@ test(
         plan.operation.binding,
       ];
 
-      await Promise.resolve(expect(cleanInitializationResult(applyArgs)).rejects.toThrow(/binding differs/u));
-      assertBudget();
-      await Promise.resolve(
-        expect(cleanInitializationResult([...applyArgs, '--executor-model', 'other-model'])).rejects.toThrow(
-          /binding differs/u,
-        ),
-      );
-      assertBudget();
-      expect(existsSync(path.join(fixture.root, pendingPath))).toBe(false);
-      expect(readFileSync(fixture.configPath)).toEqual(configBefore);
-      expect(existsSync(path.join(fixture.root, plan.operation.archive_root))).toBe(false);
-      expect(existsSync(path.join(fixture.root, HISTORY_ROOT, plan.operation.operation_id))).toBe(false);
-    } catch (error) {
-      failed = true;
-      failure = error;
+      for (const extra of [[], ['--executor-model', 'other-model']]) {
+        await Promise.resolve(
+          expect(cleanInitializationResult([...applyArgs, ...extra])).rejects.toThrow(/binding differs/u),
+        );
+        assertBudget();
+        expect(existsSync(path.join(fixture.root, pendingPath))).toBe(false);
+        expect(readFileSync(fixture.configPath)).toEqual(configBefore);
+        expect(existsSync(path.join(fixture.root, plan.operation.archive_root))).toBe(false);
+        expect(existsSync(path.join(fixture.root, HISTORY_ROOT, plan.operation.operation_id))).toBe(false);
+        expect(existsSync(path.join(fixture.root, fixture.hostRelative))).toBe(false);
+      }
     } finally {
-      if (fixtureRoot) retainCleanInitFixture(fixtureRoot);
+      retainCleanInitFixture(fixture.root);
     }
-
-    if (failed) throw failure;
   },
   CLEAN_INIT_CASE_TIMEOUT_MS,
 );

@@ -30,9 +30,6 @@ export async function reviewedPublicationBindsApproval() {
   try {
     const owner = await loadOperationOwner();
     assertBudget();
-    expect(owner).not.toBeNull();
-
-    if (!owner) throw new Error('Expected clean initialization owner');
 
     const fixture = await makeFixture('clean-init-reviewed-publication-', (root) => {
       fixtureRoot = root;
@@ -286,9 +283,7 @@ export async function publicationRefusesGateOnlyWithoutHostDatabase() {
   try {
     const owner = await loadOperationOwner();
     assertBudget();
-    expect(owner).not.toBeNull();
 
-    if (!owner) throw new Error('Expected clean initialization owner');
     const fixture = await makeFixture('clean-init-host-db-gate-', undefined, false);
     fixtureRoot = fixture.root;
     retainCleanInitFixture(fixture.root);

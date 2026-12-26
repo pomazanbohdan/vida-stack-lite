@@ -182,51 +182,23 @@ export async function recoverLostAcknowledgements() {
       expectedState: { pending_sha256: hash },
     });
     assertBudget('archiving inspection');
-    await Promise.resolve(
-      expect(
-        cleanInitializationResult([
-          'retire',
-          '--project-root',
-          fixture.root,
-          '--operation-id',
-          plan.operation.operation_id,
-          '--approve-plan',
-          plan.operation.binding,
-          '--pending-sha256',
-          hash,
-        ]),
-      ).rejects.toThrow(),
-    );
-    await Promise.resolve(
-      expect(
-        cleanInitializationResult([
-          'resume',
-          '--project-root',
-          fixture.root,
-          '--operation-id',
-          plan.operation.operation_id,
-          '--approve-plan',
-          plan.operation.binding,
-          '--pending-sha256',
-          '0'.repeat(64),
-        ]),
-      ).rejects.toThrow(),
-    );
-    await Promise.resolve(
-      expect(
-        cleanInitializationResult([
-          'resume',
-          '--project-root',
-          fixture.root,
-          '--operation-id',
-          plan.operation.operation_id,
-          '--approve-plan',
-          'f'.repeat(64),
-          '--pending-sha256',
-          hash,
-        ]),
-      ).rejects.toThrow(),
-    );
+
+    const recover = (action: 'resume' | 'retire', pendingHash: string, binding = plan.operation.binding) =>
+      cleanInitializationResult([
+        action,
+        '--project-root',
+        fixture.root,
+        '--operation-id',
+        plan.operation.operation_id,
+        '--approve-plan',
+        binding,
+        '--pending-sha256',
+        pendingHash,
+      ]);
+
+    await Promise.resolve(expect(recover('retire', hash)).rejects.toThrow());
+    await Promise.resolve(expect(recover('resume', '0'.repeat(64))).rejects.toThrow());
+    await Promise.resolve(expect(recover('resume', hash, 'f'.repeat(64))).rejects.toThrow());
     expect(readFileSync(path.join(fixture.root, pendingPath))).toEqual(pending);
     expect(
       await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, plan.operation.operation_id, pending),
@@ -238,19 +210,7 @@ export async function recoverLostAcknowledgements() {
     const secondSourceBytes = readFileSync(path.join(fixture.root, 'agent-runtime.config.v1.yaml'));
     faultStage = 'archive-before';
     await Promise.resolve(
-      expect(
-        cleanInitializationResult([
-          'resume',
-          '--project-root',
-          fixture.root,
-          '--operation-id',
-          plan.operation.operation_id,
-          '--approve-plan',
-          plan.operation.binding,
-          '--pending-sha256',
-          hash,
-        ]),
-      ).rejects.toThrow('injected failure before native archive move'),
+      expect(recover('resume', hash)).rejects.toThrow('injected failure before native archive move'),
     );
     assertBudget('second archive fault');
     expect(injected.has('archive-before')).toBe(true);
@@ -278,19 +238,7 @@ export async function recoverLostAcknowledgements() {
     injected.delete('archive');
     faultStage = 'archive';
     await Promise.resolve(
-      expect(
-        cleanInitializationResult([
-          'resume',
-          '--project-root',
-          fixture.root,
-          '--operation-id',
-          plan.operation.operation_id,
-          '--approve-plan',
-          plan.operation.binding,
-          '--pending-sha256',
-          hash,
-        ]),
-      ).rejects.toThrow('injected lost acknowledgement after real archive move'),
+      expect(recover('resume', hash)).rejects.toThrow('injected lost acknowledgement after real archive move'),
     );
     assertBudget('second archive lost acknowledgement');
     expect(injected.has('archive')).toBe(true);
@@ -309,21 +257,7 @@ export async function recoverLostAcknowledgements() {
     hash = createHash('sha256').update(pending).digest('hex');
 
     faultStage = 'initializer';
-    await Promise.resolve(
-      expect(
-        cleanInitializationResult([
-          'resume',
-          '--project-root',
-          fixture.root,
-          '--operation-id',
-          plan.operation.operation_id,
-          '--approve-plan',
-          plan.operation.binding,
-          '--pending-sha256',
-          hash,
-        ]),
-      ).rejects.toThrow('lost acknowledgement'),
-    );
+    await Promise.resolve(expect(recover('resume', hash)).rejects.toThrow('lost acknowledgement'));
     assertBudget('initializer fault');
     expect(injected.has('initializer')).toBe(true);
     expect(existsSync(path.join(fixture.root, secondMove.source))).toBe(false);
@@ -333,9 +267,6 @@ export async function recoverLostAcknowledgements() {
     pendingOperation = parseCleanInitializationOperationJson(pending.toString('utf8'));
     expect(pendingOperation.phase).toBe('initializing');
     expect(pendingOperation.prepared).not.toBeNull();
-    expect(
-      await readFence(fixture.root, fixture.hostRelative, fixture.workspaceId, plan.operation.operation_id, pending),
-    ).toMatchObject({ status: 'held' });
 
     const heldBeforeIdentityDrift = await readFence(
       fixture.root,
@@ -345,6 +276,7 @@ export async function recoverLostAcknowledgements() {
       pending,
     );
 
+    expect(heldBeforeIdentityDrift).toMatchObject({ status: 'held' });
     const project = path.join(fixture.root, 'packages/agent');
     const retainedProject = project + '-identity-drift-retained';
     expect(existsSync(retainedProject)).toBe(false);
@@ -412,19 +344,9 @@ export async function recoverLostAcknowledgements() {
 
     try {
       await Promise.resolve(
-        expect(
-          cleanInitializationResult([
-            'resume',
-            '--project-root',
-            fixture.root,
-            '--operation-id',
-            plan.operation.operation_id,
-            '--approve-plan',
-            plan.operation.binding,
-            '--pending-sha256',
-            createHash('sha256').update(pending).digest('hex'),
-          ]),
-        ).rejects.toThrow('release result is not exact'),
+        expect(recover('resume', createHash('sha256').update(pending).digest('hex'))).rejects.toThrow(
+          'release result is not exact',
+        ),
       );
       expect(finishCalls).toBe(1);
 
@@ -530,20 +452,10 @@ export async function recoverLostAcknowledgements() {
       restoreAccess?.();
     };
 
-    const initializingResume = [
-      'resume',
-      '--project-root',
-      fixture.root,
-      '--operation-id',
-      plan.operation.operation_id,
-      '--approve-plan',
-      plan.operation.binding,
-      '--pending-sha256',
-      createHash('sha256').update(pending).digest('hex'),
-    ];
-
     await Promise.resolve(
-      expect(cleanInitializationResult(initializingResume)).rejects.toThrow('release result is not exact'),
+      expect(recover('resume', createHash('sha256').update(pending).digest('hex'))).rejects.toThrow(
+        'release result is not exact',
+      ),
     );
     assertBudget('held terminal fence');
     expect(injected.has('terminal-drift')).toBe(true);
@@ -580,19 +492,7 @@ export async function recoverLostAcknowledgements() {
     ).toEqual(heldFence);
 
     const resumed = cleanInitializationCompleteResult(
-      cleanInitializationCompleteResultSchema.parse(
-        await cleanInitializationResult([
-          'resume',
-          '--project-root',
-          fixture.root,
-          '--operation-id',
-          plan.operation.operation_id,
-          '--approve-plan',
-          plan.operation.binding,
-          '--pending-sha256',
-          terminalHash,
-        ]),
-      ),
+      cleanInitializationCompleteResultSchema.parse(await recover('resume', terminalHash)),
     );
 
     assertBudget('witnessed resume and terminal release');
@@ -610,19 +510,7 @@ export async function recoverLostAcknowledgements() {
 
     faultStage = 'retire';
     await Promise.resolve(
-      expect(
-        cleanInitializationResult([
-          'retire',
-          '--project-root',
-          fixture.root,
-          '--operation-id',
-          plan.operation.operation_id,
-          '--approve-plan',
-          plan.operation.binding,
-          '--pending-sha256',
-          resumed.expectedState.pending_sha256,
-        ]),
-      ).rejects.toThrow('lost acknowledgement'),
+      expect(recover('retire', resumed.expectedState.pending_sha256)).rejects.toThrow('lost acknowledgement'),
     );
     assertBudget('retirement fault');
     expect(injected.has('retire')).toBe(true);
@@ -631,35 +519,13 @@ export async function recoverLostAcknowledgements() {
     expect(existsSync(metadata)).toBe(true);
 
     const retired = cleanInitializationRetiredResult(
-      cleanInitializationRetiredResultSchema.parse(
-        await cleanInitializationResult([
-          'retire',
-          '--project-root',
-          fixture.root,
-          '--operation-id',
-          plan.operation.operation_id,
-          '--approve-plan',
-          plan.operation.binding,
-          '--pending-sha256',
-          resumed.expectedState.pending_sha256,
-        ]),
-      ),
+      cleanInitializationRetiredResultSchema.parse(await recover('retire', resumed.expectedState.pending_sha256)),
     );
 
     expect(retired.status).toBe('retired');
     expect(JSON.parse(readFileSync(metadata, 'utf8'))).toEqual(retired.operation);
 
-    const exactRetry = await cleanInitializationResult([
-      'retire',
-      '--project-root',
-      fixture.root,
-      '--operation-id',
-      plan.operation.operation_id,
-      '--approve-plan',
-      plan.operation.binding,
-      '--pending-sha256',
-      resumed.expectedState.pending_sha256,
-    ]);
+    const exactRetry = await recover('retire', resumed.expectedState.pending_sha256);
 
     expect(exactRetry).toEqual(retired);
     expect(readFileSync(previousArchive)).toEqual(previousArchiveBytes);
