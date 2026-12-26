@@ -10,7 +10,9 @@ title: Каталог виконання, три склади команд і п
 Root як нову design revision. SWE-2 Flash і DeepSeek 4.1 Flash завершили
 review: обидва APPROVE_WITH_CHANGES, 0 Critical/3 Important разом; Root
 виправив findings. Користувач погодив revision 2026-11-10 і доручив реалізацію
-та init цього repository зі збереженням налаштувань. Реалізація не почата.
+та init цього repository зі збереженням налаштувань. Контракти й перевірки
+компілятора вже є в Source. [Черга Task 1](../../next-actions.md#execution-catalog-task-1--yaml-і-завершення-кваліфікації)
+визначає залишок кваліфікації.
 Вимоги користувача зафіксовані в [рішенні](../../decisions/configuration/execution-catalog-and-teams.md).
 Консиліум завершено: 8/8 read-only сесій (SWE-2 Flash і DeepSeek 4.1 Flash;
 Type 2 V3/V2/V4 + Type 3) дали APPROVE_WITH_CHANGES, без PASS. Targeted
@@ -37,9 +39,9 @@ SWE/V3 і DeepSeek/V2 re-check також завершено з APPROVE_WITH_CHA
   epic `EPIC-CONFIGURABLE-AGENT-SYSTEM-001`, визначає typed blocks,
   dependencies/joins, gates, child identity, loops, allowlisted routing,
   persisted decisions, restart та UNKNOWN/no-reissue.
-- [Збережений backlog](../../../../../.agent/work/vida-013-planning-20261002/BACKLOG-PRIORITIES-20261006.md#accepted-p2-boundaries)
-  містить ті самі core/flow/child/routing контури. Це відновлені записи;
-  дослівний первісний чат про три конкретні склади не знайдено.
+- [Погоджені межі P2 у backlog](https://github.com/pomazanbohdan/vida-stack-lite/blob/c248bb1b982f37677351ac3d9461b008c028cec6/.agent/work/vida-013-planning-20261002/BACKLOG-PRIORITIES-20261006.md?plain=1#L200-L207)
+  охоплюють контракти ядра, блоки й потоки, дочірні завдання та маршрутизацію.
+  Дослівний первісний чат про три конкретні склади не знайдено.
 - Чинні roles/profiles/teams/workflows та їхні owners описані в
   [дослідженні чинного флоу](post-init-operational-readiness.md).
 - [Component codec](../../../src/config/project-configuration.ts) уже
@@ -999,10 +1001,12 @@ Formation methods застосовано окремо: V3 Delphi, V2 adversarial
 із трьох fresh reviewers закрила actor/delivery ambiguity та залишила exact
 config-activation/lost-ack зауваження, яке ця ревізія явно специфікує.
 
-Cross-model Round 1: 4 SWE-2 Flash + 4 DeepSeek 4.1 Flash, усі
-APPROVE_WITH_CHANGES; його frozen input — design-input-r1.md, не поточна
-ревізія. 6 Critical/11 Important themes з агрегату disposition-овані у
-[work record](../../../../../.agent/work/runtime-execution-catalog-design-20261109/WORK.md).
+[Зведення першого раунду](https://github.com/pomazanbohdan/vida-stack-lite/blob/b5370b0b9a2433900cf36032afae29d299174892/packages/agent/docs/research/configuration/execution-catalog-and-teams.md?plain=1#L1002-L1005)
+фіксує вісім оцінок APPROVE_WITH_CHANGES від чотирьох SWE-2 Flash і чотирьох
+DeepSeek 4.1 Flash. Рецензенти розглядали `design-input-r1.md`. Зведення
+згадує 6 критичних і 11 важливих тем. Оригінал вхідного документа та
+`.agent/work/runtime-execution-catalog-design-20261109/WORK.md` недоступні.
+Рішення за кожною темою окремо не підтверджено.
 10 рішень погоджено користувачем із final-state-only умовою. Targeted V3/V2
 перевірив frozen R3; 4 Important виправлено Root у current document, а не
 приписано рецензентам як повторний PASS. Independent frozen implementation-plan
@@ -1013,4 +1017,4 @@ Root уточнив selection dimensions, usable seed і explicit full-fork rebi
 original verdicts/frozen inputs лишилися незмінними. Це Root corrections,
 не новий independent PASS. User погодив revision; Source issue і qualification gates
 зберігаються.
-Source/native/delivery/Runtime proof нового каталогу відсутні.
+Повна кваліфікація каталогу й приймання Runtime залишаються відкритими.

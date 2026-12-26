@@ -63,7 +63,7 @@ Paths below are relative to packages/agent unless prefixed otherwise. They are p
 | Delivery | src/runtime-kernel.ts; src/orchestration/final-assurance.ts; bin/release-preparation.ts; existing native release/installer owners | src/orchestration/delivery-evidence.ts; schemas/delivery-evidence.v1.schema.json |
 | Package/CLI | bin/configure.ts, init.ts, vida-agent.ts, cli-command-contracts.ts, cli-metadata.ts; package.json; tooling/maintained-source-inventory.ts; src/index.ts | templates/project.template.yaml; templates/catalog/package/{roles,profiles,tasks,teams,workflows}.yaml; valid seeded routing/enablement; only five custom envelopes start with entries: {} |
 | Tests | Existing config/workflow/Host/session/Cedar/init/configure/package tests | tests/execution-catalog-contract.test.ts; execution-catalog-merge.test.ts; execution-catalog-compiler.test.ts; execution-catalog-repair.test.ts (temporary repair tests); execution-catalog-activation.test.ts; execution-catalog-delivery.test.ts; execution-catalog-consumer.test.ts |
-| Documentation | docs/system-specification.md; research/decisions/configuration/execution-catalog-and-teams.md; docs/installation.md; docs/next-actions.md | This single implementation plan; retained evidence under the existing work record |
+| Documentation | docs/system-specification.md; research/decisions/configuration/execution-catalog-and-teams.md; docs/installation.md; docs/next-actions.md | This single implementation plan; retained evidence under the active task record |
 
 Do not add an execution-plan.json, catalog settings database, scheduler, new root planning tree, generic plugin loader or parallel inventory. Existing tooling/function-inventory.ts owns callable correspondence. A newly discovered necessary caller enters the exact task scope through Root's normal scope reconciliation before its edit.
 
@@ -80,7 +80,10 @@ Run package commands from packages/agent. `bun bin/bun.ts` is the maintained pin
 
 ## Task 0 — Freeze the execution boundary and causal prerequisites
 
-**Files:** existing work record .agent/work/runtime-execution-catalog-design-20261109/WORK.md and derived scope/caller/evidence manifests there; product Source read-only.
+Keep the scope, caller map and evidence manifests in the active task record.
+Product Source remains read-only during Task 0. The historical design record
+is unavailable. The [research summary](../research/configuration/execution-catalog-and-teams.md#acceptance-і-перевірки-дизайну)
+identifies the missing evidence.
 
 **Interfaces:** produces an exact per-task scope with current head/index/preimages, caller map, callable budgets, scenario IDs and current installed-owner prerequisites. No writer is implied by this artifact.
 

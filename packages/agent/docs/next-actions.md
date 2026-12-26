@@ -289,7 +289,12 @@ Coverage, frozen CRAP, мутації й поставка мають окрем�
 
 #### Execution Catalog Task 1 — YAML і завершення кваліфікації
 
-**P2 · контракти й скінченні obligations є на main; регресію `decision_equals` перенесено до Task 6.** Звірка 2026-12-25 на `f17886fdf`: випадки з кроків 1–3 [плану Task 1](plans/execution-catalog-and-teams.md#task-1--typed-final-contracts-and-finite-compiler-obligations) є в `tests/execution-catalog-{contract,compiler,compiler-gates}.test.ts`. Бракувало відмов high-risk графа без `independent_test`, `focused_correctness` чи `focused_requirements` та другого послідовного `develop` — їх додано. Цільові набори контракту, компілятора та `workflow-plan-contract`: 50 pass, 0 fail, ліміт 5 с. Структурна частина поставлена у v0.1.23. В ізольованому checkout зафіксовано 88/88 baseline тестів, 3 Killed, 4 Survived, 1 UNKNOWN і 645 не запущених мутантів. Коміту `f9bf852c` у цьому репозиторії немає (`git cat-file -e` повертає 128), тому кандидат звіряти за збереженими входами робочого запису. Локальні докази у `.agent/work/vida-open-queue-20261125/WORK.md`.
+**P2 · контракти й скінченні obligations є на main; регресію `decision_equals` перенесено до Task 6.** На `8d4e9a2a0` випадки з кроків 1–3 [плану Task 1](plans/execution-catalog-and-teams.md#task-1--typed-final-contracts-and-finite-compiler-obligations) є в `tests/execution-catalog-{contract,compiler,compiler-gates}.test.ts`. Перевірено відмови для high-risk графа без `independent_test`, `focused_correctness` чи `focused_requirements` та другого послідовного `develop`.
+Після `bun run build` три набори каталогу й `workflow-plan-contract` пройшли
+53 тести з 200 перевірками без пропусків і помилок за ліміту 5 с на тест.
+Збірка потрібна для звірки п’яти схем у SDK і пакеті.
+
+Структурна частина поставлена у v0.1.23. В ізольованому checkout зафіксовано 88/88 baseline тестів, 3 Killed, 4 Survived, 1 UNKNOWN і 645 не запущених мутантів. Коміту `f9bf852c` у цьому репозиторії немає (`git cat-file -e` повертає 128), тому кандидат звіряти за збереженими входами робочого запису. Локальні докази у `.agent/work/vida-open-queue-20261125/WORK.md`.
 
 1. **Вирішено 2026-12-25:** `transitions` і predicates відкладено до Catalog Task 6, бо перехід змінює schema workflow. Регресія `decision_equals` належить кандидату з `transitions`, якого немає на main; schema і parser приймають `edges` та `required_after`.
 2. Після вибору `transitions` долучити [збережену регресію](../../../.agent/work/vida-open-queue-20261125/catalog-task1-forward-ancestry/forward-ancestry-test.patch): producer з паралельної гілки відхиляється. Окремо оцінити мутанти діагностичних рядків проти контракту (серед збережених: Killed 276, Survived 210).
@@ -595,9 +600,11 @@ preserves failure` пройшов за 34,98 с. Два повні прогон�
 
 #### Документи — застарілі статуси та якорі
 
-**P2 · S.** Для [дослідження каталогу](research/configuration/execution-catalog-and-teams.md)
-потрібні доступні першоджерела двох відсутніх робочих записів. До відновлення
-їхній статус непідтверджений. Мітки A1b, B0, B2 і Checkpoint A визначає
+**P2 · S.** [Межі P2](research/configuration/execution-catalog-and-teams.md#відновлені-домовленості-та-поточна-реалізація)
+звірено з оригіналом backlog у Git. Для [першого раунду рев’ю](research/configuration/execution-catalog-and-teams.md#acceptance-і-перевірки-дизайну)
+доступне зведення. Залишається знайти `design-input-r1.md` і робочий запис
+від 2026-11-09 для перевірки рішень за 17 темами.
+Мітки A1b, B0, B2 і Checkpoint A визначає
 [порядок циклу](../../../.agent/work/agent-flow-reactualize/S1-order.md).
 
 ### Powers

@@ -9,8 +9,9 @@ title: Локальний каталог виконання і три склад
 основу архітектури погоджено з умовами 2026-11-09. User clarification
 2026-11-10 розширює layout/origin/metadata/routing; дві замовлені model reviews
 завершено APPROVE_WITH_CHANGES, 0 Critical/3 Important. Root corrected revision
-погоджена користувачем 2026-11-10. Реалізація не почата;
-Source права, delivery і Runtime acceptance не надані.
+погоджена користувачем 2026-11-10. Контракти й частину перевірок компілятора
+реалізовано. [Стан Task 1](../../next-actions.md#execution-catalog-task-1--yaml-і-завершення-кваліфікації)
+визначає межі перевіреної реалізації. Приймання Runtime залишається відкритим.
 
 ## Підтверджений намір
 
