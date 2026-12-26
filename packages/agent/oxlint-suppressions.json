@@ -1982,11 +1982,6 @@
       "count": 4
     }
   },
-  "tests/run-entrypoint-recovery.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
   "tests/run-entrypoint-unprepared-recovery.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 3
