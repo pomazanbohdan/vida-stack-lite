@@ -72,10 +72,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/clean-cli.test.ts`
 - [ ] `tests/completed-source-report-recovery-cli.test.ts`
 - [ ] `tests/configure-cli.test.ts`
-- [ ] `tests/coverage-counters.test.ts`
-- [ ] `tests/coverage-math.test.ts`
-- [ ] `tests/coverage-provenance.test.ts`
-- [ ] `tests/coverage-test-imports.test.ts`
 - [ ] `tests/fingerprint.test.ts`
 - [ ] `tests/fuzz-authorization.test.ts`
 - [ ] `tests/fuzz-config.test.ts`
@@ -88,7 +84,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/no-comments-plugin.test.ts`
 - [ ] `tests/observed-testing.test.ts`
 - [ ] `tests/portable-instructions.test.ts`
-- [ ] `tests/private-method-coverage.test.ts`
 - [ ] `tests/product-runtime-config.test.ts`
 - [ ] `tests/project-mapping-contract.test.ts`
 - [ ] `tests/project-paths-contract.test.ts`
@@ -113,9 +108,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/cli-error-properties.test.ts`
 - [ ] `tests/completed-source-journal.test.ts`
 - [ ] `tests/contour-measurements.test.ts`
-- [ ] `tests/coverage-image-context.test.ts`
-- [ ] `tests/coverage-shard-evidence.test.ts`
-- [ ] `tests/coverage-shard-plan.test.ts`
 - [ ] `tests/cross-file-interference-canary.test.ts`
 - [ ] `tests/deferred-attestation.test.ts`
 - [ ] `tests/environment-path.test.ts`

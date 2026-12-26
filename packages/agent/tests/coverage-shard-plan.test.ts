@@ -117,10 +117,14 @@ describe('planCoverageShards', () => {
   });
 
   test('binds ordered InputDigest rows, including their captured bytes, into each selection digest', () => {
-    const input = digest('tests/a.test.ts', 'c');
-    const plan = planCoverageShards([input], [reviewed(input.path, { test_sha256: input.sha256 })], 2, scope);
-    const assignment = plan.waves[0]?.assignments[0];
-    expect(assignment?.selection_sha256).toBe(sha256(canonicalJson([input])!));
+    const ordered = [digest('tests/a.test.ts', 'c'), digest('tests/b.test.ts')];
+
+    const reviews = ordered.map((input) =>
+      reviewed(input.path, { test_sha256: input.sha256, shared_resources: [resource('shared')] }),
+    );
+
+    const plan = planCoverageShards([...ordered].reverse(), reviews, 2, scope);
+    expect(plan.waves[0]?.assignments[0]?.selection_sha256).toBe(sha256(canonicalJson(ordered)!));
   });
 
   test('changes the assignment digest when captured test bytes change under an updated review', () => {
@@ -160,107 +164,67 @@ describe('planCoverageShards', () => {
   });
 
   test('keeps same-resource files sequential in one shard', () => {
-    const sharedResource = resource('runtime-package-root');
+    const shared = resource('runtime-package-root');
+    const separate = resource('independent');
+    const files = ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts'];
 
     const plan = planCoverageShards(
-      [digest('tests/a.test.ts'), digest('tests/b.test.ts')],
-      [
-        reviewed('tests/a.test.ts', { shared_resources: [sharedResource] }),
-        reviewed('tests/b.test.ts', { shared_resources: [sharedResource] }),
-      ],
+      files.map((file) => digest(file)),
+      files.map((file, index) => reviewed(file, { shared_resources: [index === 2 ? separate : shared] })),
       2,
       scope,
     );
 
-    expect(plan.waves.flatMap((wave) => wave.assignments.flatMap((assignment) => assignment.tests)).sort()).toEqual([
-      'tests/a.test.ts',
-      'tests/b.test.ts',
+    expect(plan.waves).toHaveLength(1);
+    expect(plan.waves[0]?.assignments.map(({ tests, shared_resources }) => ({ tests, shared_resources }))).toEqual([
+      { tests: files.slice(0, 2), shared_resources: [shared] },
+      { tests: files.slice(2), shared_resources: [separate] },
     ]);
-    expect(plan.waves[0]?.assignments).toHaveLength(1);
-    expect(plan.waves[0]?.assignments[0]?.tests).toEqual(['tests/a.test.ts', 'tests/b.test.ts']);
-
-    for (const wave of plan.waves) {
-      expect(wave.assignments.length).toBeLessThanOrEqual(2);
-
-      for (let left = 0; left < wave.assignments.length; left += 1)
-        for (let right = left + 1; right < wave.assignments.length; right += 1)
-          expect(
-            wave.assignments[left]!.shared_resources.some((id) =>
-              wave.assignments[right]!.shared_resources.includes(id),
-            ),
-          ).toBe(false);
-    }
   });
 
   test('rejects duplicate selected paths and duplicate or foreign review rows', () => {
-    expect(() => planCoverageShards([digest('tests/a.test.ts'), digest('tests/a.test.ts')], [], 2, scope)).toThrow();
-    expect(() =>
-      planCoverageShards(
-        [digest('tests/a.test.ts')],
-        [reviewed('tests/a.test.ts'), reviewed('tests/a.test.ts')],
-        2,
-        scope,
-      ),
-    ).toThrow();
-    expect(() =>
-      planCoverageShards([digest('tests/a.test.ts')], [reviewed('tests/other.test.ts')], 2, scope),
-    ).toThrow();
-    expect(() =>
-      planCoverageShards(
-        [digest('tests/a.test.ts')],
-        [reviewed('tests/a.test.ts', { test_sha256: 'c'.repeat(64) })],
-        2,
-        scope,
-      ),
-    ).toThrow();
+    const a = digest('tests/a.test.ts');
+    const b = digest('tests/b.test.ts');
+    expect(() => planCoverageShards([a, a], [], 2, scope)).toThrow(/duplicated/u);
+    const review = reviewed(a.path);
+
+    for (const rows of [
+      [review, review],
+      [reviewed('tests/other.test.ts')],
+      [reviewed(a.path, { test_sha256: 'c'.repeat(64) })],
+    ])
+      expect(() => planCoverageShards([a, b], rows, 2, scope)).toThrow(/stale, foreign, or malformed/u);
   });
 
   test('rejects stale or malformed review scope, resource identifiers, and reviewer references', () => {
-    const input = [digest('tests/a.test.ts')];
-    expect(() =>
-      planCoverageShards(input, [reviewed('tests/a.test.ts', { review_scope_sha256: 'c'.repeat(64) })], 2, scope),
-    ).toThrow();
-    expect(() =>
-      planCoverageShards(input, [reviewed('tests/a.test.ts', { shared_resources: [''] })], 2, scope),
-    ).toThrow();
-    expect(() =>
-      planCoverageShards(input, [reviewed('tests/a.test.ts', { shared_resources: ['/workspace/package'] })], 2, scope),
-    ).toThrow();
-    expect(() =>
-      planCoverageShards(
-        input,
-        [reviewed('tests/a.test.ts', { shared_resources: ['Package-root:' + 'd'.repeat(64)] })],
-        2,
-        scope,
-      ),
-    ).toThrow();
-    expect(() =>
-      planCoverageShards(input, [reviewed('tests/a.test.ts', { shared_resources: ['package-root:bad'] })], 2, scope),
-    ).toThrow();
-    expect(() =>
-      planCoverageShards(
-        input,
-        [reviewed('tests/a.test.ts', { shared_resources: [resource('package-root'), resource('package-root')] })],
-        2,
-        scope,
-      ),
-    ).toThrow();
-    expect(() =>
-      planCoverageShards(
-        input,
-        [
-          reviewed('tests/a.test.ts', {
-            shared_resources: Array.from({ length: 129 }, (_, index) =>
-              resource('resource', index.toString(16).padStart(64, '0')),
-            ),
-          }),
-        ],
-        2,
-        scope,
-      ),
-    ).toThrow();
-    expect(() => planCoverageShards(input, [reviewed('tests/a.test.ts', { reviewer_ref: '' })], 2, scope)).toThrow();
-    expect(() => planCoverageShards(input, [], 2, 'invalid')).toThrow();
+    const input = digest('tests/a.test.ts');
+
+    const plan = (patch: Partial<ReviewedTestResource>) =>
+      planCoverageShards([input], [reviewed(input.path, patch)], 2, scope);
+
+    const id = resource('package-root');
+
+    for (const shared_resources of [
+      [''],
+      ['/workspace/package'],
+      [resource('Package-root')],
+      ['package-root:bad'],
+      [id, id],
+    ])
+      expect(() => plan({ shared_resources })).toThrow(/invalid resource/u);
+
+    const resources = Array.from({ length: 129 }, (_, i) => 'resource:' + i.toString(16).padStart(64, '0'));
+    expect(plan({ shared_resources: resources.slice(0, 128) }).waves[0]?.assignments[0]?.shared_resources).toHaveLength(
+      128,
+    );
+
+    for (const patch of [
+      { review_scope_sha256: 'c'.repeat(64) },
+      { reviewer_ref: '' },
+      { shared_resources: resources },
+    ])
+      expect(() => plan(patch)).toThrow(/stale, foreign, or malformed/u);
+    expect(() => planCoverageShards([input], [], 2, 'invalid')).toThrow(/scope is malformed/u);
   });
 
   test('rejects malformed paths and digests, invalid concurrency, and over-bound inputs', () => {

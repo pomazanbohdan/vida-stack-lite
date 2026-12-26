@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -26,26 +26,35 @@ test('captured module union binds a shared Source/tool once and rejects conflict
   ).toThrow(/Captured module input digest conflicts across categories/u);
 });
 
+const idleRoots: string[] = [];
+
+afterAll(() => {
+  for (const root of idleRoots) rmSync(root, { recursive: true, force: true });
+});
+
 async function captureTest(
   source: string,
   extension = 'ts',
   guide?: { readonly reader: string; readonly bytes: string; readonly captured: boolean },
 ): Promise<void> {
-  const root = mkdtempSync(path.join(tmpdir(), 'coverage-import-boundary-'));
+  const reuse = guide ? undefined : idleRoots.pop();
+  const root = reuse ?? mkdtempSync(path.join(tmpdir(), 'coverage-import-boundary-'));
+  const file = 'tests/fixture.test.' + extension;
   let passed = false;
 
   try {
     const write = (file: string, bytes: string | Buffer): void => writeFixtureFile(root, file, bytes);
 
-    for (const file of coverageToolInputs)
-      write(file, /\.(?:[cm]?[jt]sx?)$/u.test(file) ? 'export {};\n' : 'inert captured tool input\n');
-    write('package.json', JSON.stringify({ files: ['src/**', 'bin/**'], scripts: {} }));
-    write('.bun-version', readFileSync(path.join(packageRoot, '.bun-version')));
-    write('src/fixture.ts', 'export const fixture = true;\n');
-    write('schemas/fixture.schema.json', '{}\n');
-    write('templates/fixture.yaml', 'fixture: true\n');
-    write('instructions/fixture.md', 'fixture\n');
-    const file = `tests/fixture.test.${extension}`;
+    if (!reuse) {
+      for (const file of coverageToolInputs)
+        write(file, /\.(?:[cm]?[jt]sx?)$/u.test(file) ? 'export {};\n' : 'inert captured tool input\n');
+      write('package.json', JSON.stringify({ files: ['src/**', 'bin/**'], scripts: {} }));
+      write('.bun-version', readFileSync(path.join(packageRoot, '.bun-version')));
+      write('src/fixture.ts', 'export const fixture = true;\n');
+      write('schemas/fixture.schema.json', '{}\n');
+      write('templates/fixture.yaml', 'fixture: true\n');
+      write('instructions/fixture.md', 'fixture\n');
+    }
 
     if (guide) {
       write('TESTING.md', guide.bytes);
@@ -84,7 +93,10 @@ async function captureTest(
     if (error instanceof Error && /Vitest-owned test before migration/u.test(error.message)) passed = true;
     throw error;
   } finally {
-    if (passed) rmSync(root, { recursive: true, force: true });
+    if (passed && !guide) {
+      rmSync(path.join(root, file));
+      idleRoots.push(root);
+    } else if (passed) rmSync(root, { recursive: true, force: true });
     else console.error(`Preserved failed coverage import fixture at ${root}`);
   }
 }
@@ -136,7 +148,10 @@ test.each(['js', 'mjs', 'cjs', 'jsx', 'ts', 'mts', 'cts', 'tsx'])(
   'coverage import detection selects the supported %s parser without executing test code',
   async (extension) => {
     const jsx = extension.endsWith('x') ? 'const element = <section />; void element;' : '';
-    await captureTest(`import { test } from 'bun:test'; ${jsx} test('case', () => {});`, extension);
+    await captureTest(
+      `import { test } from 'bun:test'; ${jsx} throw new Error('capture executed fixture'); test('case', () => {});`,
+      extension,
+    );
     await assert.rejects(captureTest(`import 'vitest'; ${jsx}`, extension), /Vitest-owned test/u);
   },
 );

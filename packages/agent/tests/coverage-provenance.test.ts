@@ -2,27 +2,13 @@
  * This test uses UNTRUSTED synthetic coverage receipts. It checks that current
  * input and process bindings deny stale reports; it does not qualify a producer.
  */
+import assert from 'node:assert/strict';
 import { expect, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { validateCoverageReport } from '../tooling/bun-coverage-report-validator.ts';
 import { createSyntheticCoverageFixture, syntheticFixtureTestPath } from './synthetic-coverage-fixture.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
-
-async function expectValidationDenial<T>(validate: () => Promise<T>, expected: RegExp): Promise<void> {
-  let denial: unknown;
-
-  try {
-    await validate();
-  } catch (error) {
-    denial = error;
-  }
-
-  expect(denial).toBeInstanceOf(Error);
-
-  if (!(denial instanceof Error)) throw new Error('Expected current coverage validation to deny the stale report.');
-  expect(denial.message).toMatch(expected);
-}
 
 test('current coverage provenance binds test and configuration inputs and retains prior report bytes on stale process denial', async () => {
   const fixture = await createSyntheticCoverageFixture();
@@ -45,27 +31,23 @@ test('current coverage provenance binds test and configuration inputs and retain
     const accepted = await validate();
     expect(accepted.tests).toContain(syntheticFixtureTestPath);
 
-    const selectedTestPath = path.join(fixture.root, syntheticFixtureTestPath);
-    const selectedTestBytes = readFileSync(selectedTestPath);
-    writeFileSync(selectedTestPath, Buffer.concat([selectedTestBytes, Buffer.from('\n// changed after capture\n')]));
-    await expectValidationDenial(validate, /Coverage input changed since collection: test_inputs/u);
-    expect(readFileSync(fixture.reportPath)).toEqual(reportBytes);
-    expect(readFileSync(manifestPath)).toEqual(manifestBytes);
-    writeFileSync(selectedTestPath, selectedTestBytes);
+    for (const [file, suffix, message] of [
+      [
+        path.join(fixture.root, syntheticFixtureTestPath),
+        '\n// changed after capture\n',
+        /Coverage input changed since collection: test_inputs/u,
+      ],
+      [path.join(fixture.root, 'package.json'), '\n', /Coverage input changed since collection: tool_inputs/u],
+      [fixture.processPath, ' ', /Coverage process receipt fingerprint mismatch/u],
+    ] as const) {
+      const original = readFileSync(file);
+      writeFileSync(file, Buffer.concat([original, Buffer.from(suffix)]));
+      await assert.rejects(validate, { name: 'Error', message });
+      expect(readFileSync(fixture.reportPath)).toEqual(reportBytes);
+      expect(readFileSync(manifestPath)).toEqual(manifestBytes);
+      writeFileSync(file, original);
+    }
 
-    const packagePath = path.join(fixture.root, 'package.json');
-    const packageBytes = readFileSync(packagePath);
-    writeFileSync(packagePath, Buffer.concat([packageBytes, Buffer.from('\n')]));
-    await expectValidationDenial(validate, /Coverage input changed since collection: tool_inputs/u);
-    expect(readFileSync(fixture.reportPath)).toEqual(reportBytes);
-    expect(readFileSync(manifestPath)).toEqual(manifestBytes);
-    writeFileSync(packagePath, packageBytes);
-
-    const childBytes = readFileSync(fixture.processPath);
-    writeFileSync(fixture.processPath, Buffer.concat([childBytes, Buffer.from(' ')]));
-    await expectValidationDenial(validate, /Coverage process receipt fingerprint mismatch/u);
-    expect(readFileSync(fixture.reportPath)).toEqual(reportBytes);
-    expect(readFileSync(manifestPath)).toEqual(manifestBytes);
     passed = true;
   } finally {
     if (passed) fixture.remove();

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { afterEach, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -51,11 +52,15 @@ test('image caller context supports native CAS reads and stays bound to captured
 
   if (binding === null) throw new Error('missing context');
   const next = coverageImageTestContext(root, '22222222-2222-4222-8222-222222222222', true, captured, environment);
+  expect(next?.root).toContain(path.join('diagnostics', 'runs', '22222222-2222-4222-8222-222222222222'));
   expect(next?.root).not.toBe(binding.root);
   expect(binding.root).toContain(path.join('diagnostics', 'runs', runId));
   await prepareCoverageImageTestContext(binding, captured);
   const access = requireSafeRepositoryAccess(binding.root);
   expect(access.fileExists('agent-runtime.config.v1.yaml', 'captured config')).toBe(true);
+  expect(access.readBytes('agent-runtime.config.v1.yaml', 'captured config')).toEqual(
+    Buffer.from('captured agent-runtime.config.v1.yaml\n'),
+  );
   await assertCoverageImageTestContext(binding, captured);
   const caller = coverageImageConsumerEnvironment(binding, environment);
   expect(caller.AGENT_RUNTIME_TEST_REPOSITORY_ROOT).toBe(binding.root);
@@ -74,8 +79,11 @@ test('image context selection rejects unbound roots, incomplete inputs and conte
   expect(() => coverageImageTestContext(root, '../escape', true, captured, environment)).toThrow(/UUID/u);
   expect(() => coverageImageTestContext(root, runId, true, { tool_inputs: [] }, environment)).toThrow(/missing/u);
   const binding = coverageImageTestContext(root, runId, false, captured, environment);
+
+  if (!binding) throw new Error('missing context');
   captured.input_bytes[`${repositoryTestContextInputPrefix}/AGENTS.md`] = Buffer.from('drift');
   await expectRejection(prepareCoverageImageTestContext(binding, captured), /input changed/u);
+  expect(existsSync(binding.root)).toBe(false);
 });
 
 test('image context accounts for known empty test-output directories and rejects files within them', async () => {

@@ -110,6 +110,16 @@ function completeEvidence() {
   return { processes, terminals: processes.map(terminalFor) };
 }
 
+function boundEvidence(changedInvocations: CoverageShardInvocation[]) {
+  const changedRun = {
+    ...run,
+    shard_invocations: changedInvocations,
+    assignment_plan_sha256: coverageAssignmentPlanSha256(plan, changedInvocations),
+  };
+
+  return { run: changedRun, plan, ...rebindEvidence(changedRun, changedInvocations) };
+}
+
 function rebindEvidence(changedRun: CoverageShardRunBinding, changedInvocations: CoverageShardInvocation[]) {
   const all = completeEvidence();
 
@@ -130,14 +140,7 @@ function expectUnsafeArgvRejected(mutate: (argv: string[]) => void): void {
   const changedInvocations = structuredClone(invocations);
   mutate(changedInvocations[0]!.argv);
 
-  const changedRun = {
-    ...run,
-    shard_invocations: changedInvocations,
-    assignment_plan_sha256: coverageAssignmentPlanSha256(plan, changedInvocations),
-  };
-
-  const all = rebindEvidence(changedRun, changedInvocations);
-  expect(() => validateCoverageShardEvidence({ run: changedRun, plan, ...all })).toThrow(
+  expect(() => validateCoverageShardEvidence(boundEvidence(changedInvocations))).toThrow(
     /Bun test argv|serial-test argument|parallel|isolation|timeout|explicit paths|unapproved test-selection|sealed path binding|duplicates/u,
   );
 }
@@ -239,26 +242,42 @@ describe('versioned coverage shard evidence (structural synthetic controls only)
     duplicatePid.terminals[1] = terminalFor(duplicatePid.processes[1]!);
     expect(() => validateCoverageShardEvidence({ run, plan, ...duplicatePid })).toThrow(/PID|process/u);
 
-    const missingReceipt = completeEvidence();
-    expect(() =>
-      validateCoverageShardEvidence({
-        run,
-        plan,
-        processes: [missingReceipt.processes[1]!],
-        terminals: [missingReceipt.terminals[1]!],
-      }),
-    ).toThrow(/missing|receipt/u);
+    const { processes, terminals } = completeEvidence();
+
+    for (const missing of [
+      { processes: processes.slice(1), terminals },
+      { processes, terminals: terminals.slice(1) },
+    ])
+      expect(() => validateCoverageShardEvidence({ run, plan, ...missing })).toThrow(/receipt is missing/u);
+
+    for (const change of [
+      { pid: 0 },
+      { run_id: 'foreign' },
+      { status: 1 },
+      { signal: 'SIGTERM' },
+      { error: 'failed' },
+      { unknown: true },
+      { shard_id: terminals[1]!.shard_id },
+    ]) {
+      const altered = [{ ...terminals[0]!, ...change }, ...terminals.slice(1)];
+      expect(() => validateCoverageShardEvidence({ run, plan, processes, terminals: altered })).toThrow(
+        /terminal receipt/u,
+      );
+    }
   });
 
   test('binds each shard argv, cwd and environment digest', () => {
     for (const mutate of [
       (child: CoverageShardProcessEvidence) => (child.active_argv = ['test', 'tests/foreign.test.ts']),
       (child: CoverageShardProcessEvidence) => (child.cwd = '/synthetic/other-package'),
+      (child: CoverageShardProcessEvidence) => (child.output_paths_sha256 = 'a'.repeat(64)),
       (child: CoverageShardProcessEvidence) => (child.environment_sha256 = 'a'.repeat(64)),
     ]) {
       const all = completeEvidence();
       mutate(all.processes[0]!);
-      expect(() => validateCoverageShardEvidence({ run, plan, ...all })).toThrow(/argv|cwd|environment/u);
+      expect(() => validateCoverageShardEvidence({ run, plan, ...all })).toThrow(
+        /argv|cwd|environment|output path digest/u,
+      );
     }
   });
 
@@ -324,28 +343,12 @@ describe('versioned coverage shard evidence (structural synthetic controls only)
     const collisionInvocations = structuredClone(invocations);
     collisionInvocations[1]!.output_paths.log_file = collisionInvocations[0]!.output_paths.log_file;
 
-    const collisionRun = {
-      ...run,
-      shard_invocations: collisionInvocations,
-      assignment_plan_sha256: coverageAssignmentPlanSha256(plan, collisionInvocations),
-    };
-
-    expect(() => validateCoverageShardEvidence({ run: collisionRun, plan, ...completeEvidence() })).toThrow(
-      /overlap|collide|alias/u,
-    );
+    expect(() => validateCoverageShardEvidence(boundEvidence(collisionInvocations))).toThrow(/overlap|collide|alias/u);
 
     const snapshotInvocations = structuredClone(invocations);
     snapshotInvocations[0]!.output_paths.temp_directory = snapshotDirectory;
 
-    const snapshotRun = {
-      ...run,
-      shard_invocations: snapshotInvocations,
-      assignment_plan_sha256: coverageAssignmentPlanSha256(plan, snapshotInvocations),
-    };
-
-    expect(() => validateCoverageShardEvidence({ run: snapshotRun, plan, ...completeEvidence() })).toThrow(
-      /immutable snapshot/u,
-    );
+    expect(() => validateCoverageShardEvidence(boundEvidence(snapshotInvocations))).toThrow(/immutable snapshot/u);
   });
 
   test('rejects overlapping output roles within one shard while preserving its other valid receipts', () => {
@@ -353,14 +356,7 @@ describe('versioned coverage shard evidence (structural synthetic controls only)
     const first = changedInvocations[0]!;
     first.output_paths.junit_file = path.join(first.output_paths.coverage_directory, 'suite.junit.xml');
 
-    const changedRun = {
-      ...run,
-      shard_invocations: changedInvocations,
-      assignment_plan_sha256: coverageAssignmentPlanSha256(plan, changedInvocations),
-    };
-
-    const all = rebindEvidence(changedRun, changedInvocations);
-    expect(() => validateCoverageShardEvidence({ run: changedRun, plan, ...all })).toThrow(/overlap|alias|disjoint/u);
+    expect(() => validateCoverageShardEvidence(boundEvidence(changedInvocations))).toThrow(/overlap|alias|disjoint/u);
   });
 
   test('requires the exact five output role names', () => {
@@ -370,14 +366,7 @@ describe('versioned coverage shard evidence (structural synthetic controls only)
     Reflect.deleteProperty(outputPaths, 'coverage_directory');
     Reflect.set(outputPaths, 'unrecognized_output', coverageDirectory);
 
-    const changedRun = {
-      ...run,
-      shard_invocations: changedInvocations,
-      assignment_plan_sha256: coverageAssignmentPlanSha256(plan, changedInvocations),
-    };
-
-    const all = rebindEvidence(changedRun, changedInvocations);
-    expect(() => validateCoverageShardEvidence({ run: changedRun, plan, ...all })).toThrow(/output path|role/u);
+    expect(() => validateCoverageShardEvidence(boundEvidence(changedInvocations))).toThrow(/output path|role/u);
   });
 
   test('rejects shard IDs that are unsafe path components', () => {

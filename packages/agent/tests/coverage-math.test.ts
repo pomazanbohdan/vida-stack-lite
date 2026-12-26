@@ -39,6 +39,7 @@ test('exact full coverage rejects incomplete and unsafe metric denominators', ()
   const invalid = [
     { total: -1, covered: -1, pct: 100 },
     { total: 2, covered: 1, pct: 50 },
+    { total: 2, covered: 1, pct: 100 },
     { total: 2, covered: 2, pct: 99.999 },
     { total: Number.MAX_SAFE_INTEGER + 1, covered: Number.MAX_SAFE_INTEGER + 1, pct: 100 },
     { total: 1.5, covered: 1.5, pct: 100 },
@@ -81,6 +82,7 @@ test('coverage locations preserve legacy required-start and coordinate bounds', 
 test('coverage positions require both coordinates and finite safe integer values', () => {
   const invalidPositions = [
     { line: 1 },
+    { column: 0 },
     { line: 1, column: Number.NaN },
     { line: 1, column: Number.POSITIVE_INFINITY },
     { line: 1, column: Number.MAX_SAFE_INTEGER + 1 },
@@ -110,6 +112,15 @@ test('branch-level and per-arm locations are both checked', () => {
   };
 
   assert.throws(() => validateCoverageLocations('src/a.ts', 'x', missingLocations), /Branch locations are missing/u);
+
+  assert.throws(
+    () =>
+      validateCoverageLocations('src/a.ts', 'x', {
+        ...missingLocations,
+        branchMap: { 0: { loc: { start: { line: 2, column: 0 } }, locations: [] } },
+      }),
+    /Source position is outside its line: src\/a\.ts\.branchMap\.0\.loc\.start/u,
+  );
 
   const invalidArm: CoverageFileLocationsLike = {
     statementMap: {},
@@ -155,10 +166,5 @@ test('implicit if arm is accepted only with its exact Source-bound canonical bra
   assert.throws(
     () => validateCoverageLocations(file, source, missingStatement, canonical.branchMap),
     /Invalid source position/u,
-  );
-  exactFullCoverage({ branches: { total: 2, covered: 2, pct: 100 } }, 'branches', file);
-  assert.throws(
-    () => exactFullCoverage({ branches: { total: 2, covered: 1, pct: 50 } }, 'branches', file),
-    /exact 100%/u,
   );
 });

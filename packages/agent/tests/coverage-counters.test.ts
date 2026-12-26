@@ -62,69 +62,68 @@ test('Istanbul validator accepts complete maps and structurally valid one-sided 
 test('Istanbul validator rejects wrong file identity and changed source maps', () => {
   const wrongPath = freshCoverage();
   wrongPath.path = `${file}.other`;
-  assert.throws(() => validateIstanbulFileCoverage(file, wrongPath, expected));
+  assert.throws(() => validateIstanbulFileCoverage(file, wrongPath, expected), /file identity mismatch/u);
 
   const changedMap = freshCoverage();
   const statementId = firstKey(changedMap.statementMap, 'statement');
-  delete changedMap.statementMap[statementId];
-  assert.throws(() => validateIstanbulFileCoverage(file, changedMap, expected));
+  changedMap.statementMap[statementId] = { start: { line: 99, column: 0 }, end: { line: 99, column: 1 } };
+  assert.throws(() => validateIstanbulFileCoverage(file, changedMap, expected), /source map changed/u);
 });
 
 test('Istanbul validator requires exact map and counter key sets', () => {
-  const statementId = firstKey(expected.statementMap, 'statement');
-  const missing = freshCoverage();
-  delete missing.s[statementId];
-  assert.throws(() => validateIstanbulFileCoverage(file, missing, expected));
+  for (const key of ['s', 'f', 'b'] as const) {
+    const missing = freshCoverage();
+    delete missing[key][firstKey<unknown>(missing[key], key)];
+    const extra = freshCoverage();
 
-  const extra = freshCoverage();
-  extra.s.extra = 1;
-  assert.throws(() => validateIstanbulFileCoverage(file, extra, expected));
+    if (key === 'b') extra.b.extra = [0, 0];
+    else extra[key].extra = 1;
 
-  const branchId = firstKey(expected.branchMap, 'branch');
-  const missingBranch = freshCoverage();
-  delete missingBranch.b[branchId];
-  assert.throws(() => validateIstanbulFileCoverage(file, missingBranch, expected));
-
-  const extraBranch = freshCoverage();
-  extraBranch.b.extra = [0, 0];
-  assert.throws(() => validateIstanbulFileCoverage(file, extraBranch, expected));
+    for (const invalid of [missing, extra])
+      assert.throws(() => validateIstanbulFileCoverage(file, invalid, expected), {
+        message: 'Istanbul map/counters differ: ' + file + '.' + key,
+      });
+  }
 });
 
 test('Istanbul validator rejects branch counter arrays with the wrong arm cardinality', () => {
-  const coverage = freshCoverage();
-  const branchId = firstKey(coverage.branchMap, 'branch');
-  coverage.b[branchId] = [1];
-  assert.throws(() => validateIstanbulFileCoverage(file, coverage, expected));
+  const branchId = firstKey(expected.branchMap, 'branch');
 
-  const nonArray = freshCoverage();
-  const invalidNonArray = { ...nonArray, b: { ...nonArray.b, [branchId]: null } };
-  assert.throws(() => validateIstanbulFileCoverage(file, invalidNonArray, expected));
+  for (const arms of [[1], [1, 0, 1], null]) {
+    const invalid = { ...expected, b: { ...expected.b, [branchId]: arms } };
+    assert.throws(
+      () => validateIstanbulFileCoverage(file, invalid, expected),
+      arms === null ? /Branch locations or counters are missing/u : /branch cardinality differs/u,
+    );
+  }
 });
 
-test('Istanbul validator rejects malformed statement counters without coercion', () => {
-  const statementId = firstKey(expected.statementMap, 'statement');
-  const malformed: unknown[] = ['1', 0.5, -1, Number.MAX_SAFE_INTEGER + 1, [1], null];
+const malformed: unknown[] = ['1', 0.5, -1, Number.MAX_SAFE_INTEGER + 1, [1], null];
 
-  for (const value of malformed) {
-    const sourceCoverage = freshCoverage();
-    const coverage = { ...sourceCoverage, s: { ...sourceCoverage.s, [statementId]: value } };
-    assert.throws(() => validateIstanbulFileCoverage(file, coverage, expected));
+test('Istanbul validator rejects malformed statement counters without coercion', () => {
+  for (const key of ['s', 'f'] as const) {
+    const id = firstKey(expected[key], key);
+
+    for (const value of malformed) {
+      const invalid = { ...expected, [key]: { ...expected[key], [id]: value } };
+      assert.throws(() => validateIstanbulFileCoverage(file, invalid, expected), {
+        message: 'Invalid counter: ' + file + '.' + key + '.' + id,
+      });
+    }
   }
 });
 
 test('Istanbul validator rejects malformed, sparse branch arm counters', () => {
   const branchId = firstKey(expected.branchMap, 'branch');
-  const malformed: unknown[] = ['1', 0.5, -1, Number.MAX_SAFE_INTEGER + 1, [1], null];
 
   for (const value of malformed) {
-    const sourceCoverage = freshCoverage();
-    const coverage = { ...sourceCoverage, b: { ...sourceCoverage.b, [branchId]: [value, 0] } };
-    assert.throws(() => validateIstanbulFileCoverage(file, coverage, expected));
+    const coverage = { ...expected, b: { ...expected.b, [branchId]: [value, 0] } };
+    assert.throws(() => validateIstanbulFileCoverage(file, coverage, expected), /Invalid counter: .*\.b\./u);
   }
 
   const sparse = freshCoverage();
   const arms = [1, 0];
   assert.equal(Reflect.deleteProperty(arms, '0'), true);
   sparse.b[branchId] = arms;
-  assert.throws(() => validateIstanbulFileCoverage(file, sparse, expected));
+  assert.throws(() => validateIstanbulFileCoverage(file, sparse, expected), /Invalid counter: .*\.b\./u);
 });

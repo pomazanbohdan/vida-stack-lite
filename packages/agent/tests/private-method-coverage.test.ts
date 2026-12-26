@@ -63,13 +63,14 @@ test('instrumentation exposes original function identities before counter insert
 test('instrumentation preserves statement, function and branch counters at runtime', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'vida-coverage-counter-target-'));
   const file = path.join(root, 'counter.ts');
-  const source = 'export function choose(flag: boolean) { if (flag) return 1; return 0; }';
-  const result = instrumentSource(file, source);
-  assert.equal(Object.keys(result.fileCoverage.s).length, Object.keys(result.fileCoverage.statementMap).length);
-  assert.equal(Object.keys(result.fileCoverage.f).length, Object.keys(result.fileCoverage.fnMap).length);
-  assert.equal(Object.keys(result.fileCoverage.b).length, Object.keys(result.fileCoverage.branchMap).length);
 
   try {
+    const source = 'export function choose(flag: boolean) { if (flag) return 1; return 0; }';
+    const result = instrumentSource(file, source);
+    assert.equal(Object.keys(result.fileCoverage.s).length, Object.keys(result.fileCoverage.statementMap).length);
+    assert.equal(Object.keys(result.fileCoverage.f).length, Object.keys(result.fileCoverage.fnMap).length);
+    assert.equal(Object.keys(result.fileCoverage.b).length, Object.keys(result.fileCoverage.branchMap).length);
+
     writeFileSync(file, result.code);
 
     const loaded = z
@@ -80,15 +81,12 @@ test('instrumentation preserves statement, function and branch counters at runti
     assert.equal(loaded.choose(false), 0);
     const executed = readCoverageEntry(file);
     assert.deepEqual(Object.keys(executed.s), Object.keys(result.fileCoverage.s));
+    assert.ok(Object.keys(executed.s).length > 0);
     assert.ok(Object.values(executed.s).every((count) => count > 0));
     assert.deepEqual(Object.keys(executed.f), Object.keys(result.fileCoverage.f));
     assert.deepEqual(Object.values(executed.f), [2]);
     assert.deepEqual(Object.keys(executed.b), Object.keys(result.fileCoverage.b));
-    assert.ok(
-      Object.values(executed.b)
-        .flat()
-        .every((count) => count > 0),
-    );
+    assert.deepEqual(Object.values(executed.b), [[1, 1]]);
   } finally {
     removeCoverageEntry(file);
     rmSync(root, { recursive: true, force: true });
@@ -108,10 +106,13 @@ test('instrumentation rejects invalid syntax and previously instrumented Source 
 test('instrumentation preserves standard import attributes with the selected Babel parser', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'vida-import-attributes-'));
   const file = path.join(root, 'attributes.ts');
-  const source = 'import data from "./data.json" with { type: "json" }; export function read() { return data.value; }';
-  const result = instrumentSource(file, source);
 
   try {
+    const source =
+      'import data from "./data.json" with { type: "json" }; export function read() { return data.value; }';
+
+    const result = instrumentSource(file, source);
+
     writeFileSync(path.join(root, 'data.json'), '{"value":42}');
     writeFileSync(file, result.code);
 
@@ -133,11 +134,12 @@ test('private method instrumentation retains exact inventory and unexecuted func
   const source = 'class Box { #called() { return 2; } #unused() { return 3; } run() { return this.#called(); } }';
   const root = mkdtempSync(path.join(os.tmpdir(), 'vida-private-method-'));
   const file = path.join(root, 'private.ts');
-  const rows = functionInventory(source, 'src/private.ts');
-  const result = instrumentSource(file, source);
-  assert.equal(Object.keys(result.fileCoverage.fnMap).length, rows.length);
 
   try {
+    const rows = functionInventory(source, 'src/private.ts');
+    const result = instrumentSource(file, source);
+    assert.equal(Object.keys(result.fileCoverage.fnMap).length, rows.length);
+
     writeFileSync(file, result.code + '; export const result = new Box().run();');
     const loaded = z.object({ result: z.number() }).parse(await import(pathToFileURL(file).href));
     assert.equal(loaded.result, 2);
@@ -178,11 +180,12 @@ test('instrumentation preserves private brands, accessors, static, super, async 
 
   const root = mkdtempSync(path.join(os.tmpdir(), 'vida-private-semantics-'));
   const file = path.join(root, 'private.ts');
-  const rows = functionInventory(source, 'src/private-semantics.ts');
-  const result = instrumentSource(file, source);
-  assert.equal(Object.keys(result.fileCoverage.fnMap).length, rows.length);
 
   try {
+    const rows = functionInventory(source, 'src/private-semantics.ts');
+    const result = instrumentSource(file, source);
+    assert.equal(Object.keys(result.fileCoverage.fnMap).length, rows.length);
+
     writeFileSync(file, result.code + '; export const BoxType = Box;');
 
     const loaded = z.object({ BoxType: z.instanceof(Function) }).parse(await import(pathToFileURL(file).href));
