@@ -35,21 +35,24 @@ function assertNoTemporaryShadow(database: Database, names: string[], markers: s
   if (shadow) throw new Error('Ledger rollover schema is shadowed by a temporary object');
 }
 
+const rolloverNames = tables.map(({ name }) => name);
+const markers = rolloverNames.map(() => '?').join(',');
+
+const schemaProbe = `SELECT 1 AS shadow, name, NULL AS sql FROM temp.sqlite_schema
+  WHERE name COLLATE NOCASE IN (${markers})
+  UNION ALL
+  SELECT 0 AS shadow, name, sql FROM main.sqlite_schema
+  WHERE (name COLLATE NOCASE IN (${markers}) OR tbl_name COLLATE NOCASE IN (${markers}))
+    AND (type = 'table' OR sql IS NOT NULL)`;
+
 export function hasLedgerRolloverSchema(database: Database): boolean {
-  const names = tables.map(({ name }) => name);
-  const markers = names.map(() => '?').join(',');
-
-  assertNoTemporaryShadow(database, names, markers);
-
   const rows = database
-    .query<{ name: string; sql: string | null }, string[]>(
-      `SELECT name, sql FROM main.sqlite_schema
-       WHERE (name COLLATE NOCASE IN (${markers}) OR tbl_name COLLATE NOCASE IN (${markers}))
-         AND (type = 'table' OR sql IS NOT NULL)`,
-    )
-    .all(...names, ...names);
+    .query<{ shadow: number; name: string; sql: string | null }, string[]>(schemaProbe)
+    .all(...rolloverNames, ...rolloverNames, ...rolloverNames);
 
   if (rows.length === 0) return false;
+
+  if (rows.some((row) => row.shadow)) throw new Error('Ledger rollover schema is shadowed by a temporary object');
 
   if (
     rows.length !== tables.length ||

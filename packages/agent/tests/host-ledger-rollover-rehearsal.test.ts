@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   assertLedgerRolloverSchema,
+  hasLedgerRolloverSchema,
   installLedgerRolloverSchemaOnCopy,
 } from '../src/config/host-ledger-rollover-schema.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
@@ -355,6 +356,20 @@ test('rollover guard refuses nested transactions, temporary shadows and a missin
       );
     })();
 
+    const queries = spyOn(database, 'query');
+
+    try {
+      expect(hasLedgerRolloverSchema(database)).toBe(true);
+      expect(queries.mock.calls).toHaveLength(1);
+      database.exec('CREATE TEMP VIEW AGENT_HOST_LEDGER_ARCHIVE AS SELECT 1');
+      expect(() => hasLedgerRolloverSchema(database)).toThrow('shadowed by a temporary object');
+      database.exec('DROP VIEW temp.AGENT_HOST_LEDGER_ARCHIVE');
+      expect(hasLedgerRolloverSchema(database)).toBe(true);
+      expect(queries.mock.calls).toHaveLength(3);
+    } finally {
+      queries.mockRestore();
+    }
+
     database.exec('CREATE TEMP TABLE agent_host_ledger_archive (workspace_id TEXT)');
     expect(() => assertLedgerRolloverSchema(database)).toThrow('shadowed by a temporary object');
     database.exec('DROP TABLE temp.agent_host_ledger_archive');
@@ -374,7 +389,15 @@ test('rollover fence preflight is null and acquisition creates the first fence w
     const binding = maintenanceBinding();
     const token = randomUUID();
     const before = protectedRows(database);
-    expect(store.preflightLedgerRolloverFence(binding)).toBeNull();
+    const query = spyOn(database, 'query');
+
+    try {
+      expect(store.preflightLedgerRolloverFence(binding)).toBeNull();
+      expect(query.mock.calls.filter(([sql]) => String(sql).includes('main.sqlite_schema'))).toHaveLength(1);
+    } finally {
+      query.mockRestore();
+    }
+
     const receipt = store.acquireLedgerRolloverFence(binding, token, null);
     expect(receipt.token).toBe(token);
     expect(receipt.fence).toMatchObject({

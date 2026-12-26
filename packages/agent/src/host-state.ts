@@ -16,13 +16,12 @@ import {
   assertStoppedReleaseContinuity,
   readStoppedReleaseLedger,
   bindPendingRollover,
-  hasPendingRollover,
+  openRolloverReader,
   insertWorkspaceLedgerArchive,
   insertWorkspacePausedReleaseLocator,
   readPausedLocator,
   verifyRetainedArchives,
   readWorkspaceLedgerArchive,
-  readWorkspaceLedgerRollover,
   readWorkspacePausedReleaseArchive,
   readBookkeepingArchive,
   readTerminalOwnerArchive,
@@ -34,7 +33,6 @@ import {
   type LedgerRolloverReceipt,
   type PausedReleasePoint,
 } from './config/host-ledger-archive.js';
-import { assertLedgerRolloverSchema } from './config/host-ledger-rollover-schema.js';
 import { isRecord as isObjectRecord } from './contracts/forward-controller-values.js';
 import { qualifiedRuntimeCodeHistoryJson } from './orchestration/qualified-runtime-code-continuation.js';
 import { parseRuntimeCodeRebindRequest } from './orchestration/runtime-code-rebind-contract.js';
@@ -9477,7 +9475,7 @@ export class HostStateStore {
     prior: MaintenanceFence | null,
     previous?: MaintenanceFenceReceipt,
   ): string | null {
-    assertLedgerRolloverSchema(this.#database);
+    const archive = openRolloverReader(this.#database, this.#workspaceId);
     requireState(
       this.#verifyMaintenanceAcquisition !== undefined,
       'Ledger rollover requires a maintenance acquisition verifier',
@@ -9489,7 +9487,7 @@ export class HostStateStore {
         'held maintenance fence belongs to another operation',
       );
 
-      if (hasPendingRollover(this.#database, this.#workspaceId)) {
+      if (archive.hasPending()) {
         const { ledger, version } = this.#readLedgerState();
         requireState(ledger !== null && version !== null, 'Ledger rollover requires a shared Ledger');
         const { rollover } = planLedgerRollover(prior, ledger, version);
@@ -9499,7 +9497,7 @@ export class HostStateStore {
       return canonicalJsonDigest(prior);
     }
 
-    assertNoPendingRollover(this.#database, this.#workspaceId);
+    archive.assertNoPending();
 
     if (prior) {
       const refusal = 'Ledger rollover cannot replace an unretired maintenance release proof';
@@ -9514,7 +9512,7 @@ export class HostStateStore {
         throw new HostStateError(stored ? refusal + ' (previous held receipt and token required)' : missingRollover);
       }
 
-      const committed = readWorkspaceLedgerRollover(this.#database, this.#workspaceId, prior.binding.operation_id);
+      const committed = archive.readReceipt(prior.binding.operation_id);
 
       requireState(committed !== undefined, missingRollover);
       assertCommittedRollover(previous, committed);
@@ -9537,14 +9535,13 @@ export class HostStateStore {
             .get(this.#workspaceId) === null,
         'Ledger rollover prior maintenance fence missing',
       );
+
+      return null;
     }
 
-    requireState(
-      !readWorkspaceLedgerRollover(this.#database, this.#workspaceId, binding.operation_id),
-      'Ledger rollover operation already committed',
-    );
+    requireState(!archive.readReceipt(binding.operation_id), 'Ledger rollover operation already committed');
 
-    return prior ? canonicalJsonDigest(prior) : null;
+    return canonicalJsonDigest(prior);
   }
 
   preflightLedgerRolloverFence(binding: MaintenanceFenceBinding, previous?: MaintenanceFenceReceipt): string | null {
@@ -10795,12 +10792,12 @@ export class HostStateStore {
     terminals: ReturnType<typeof terminalRolloverRequests>,
   ): LedgerRolloverReceipt | null {
     return this.#transactionWithProducerFence(() => {
-      assertLedgerRolloverSchema(this.#database);
+      const reader = openRolloverReader(this.#database, this.#workspaceId);
       const operationId = input.fence.binding.operation_id;
-      const committed = readWorkspaceLedgerRollover(this.#database, this.#workspaceId, operationId);
+      const committed = reader.readReceipt(operationId);
 
       if (committed) {
-        assertNoPendingRollover(this.#database, this.#workspaceId);
+        reader.assertNoPending();
         assertCommittedRollover(input, committed);
         requireState(
           canonicalJsonDigest(committed.archived_head) === canonicalJsonDigest(expectedLedger),

@@ -3432,6 +3432,11 @@ after release. The archive stores the held fence digest in
 `LedgerRolloverReceipt/v2`, never the raw token. Only disposable stores use
 this format before activation.
 
+Rollover preflight checks temporary object names and the exact main schema
+in one query. Pending and receipt lookups share that validation only within
+the same transaction before callbacks or schema changes. Acquisition checks
+the schema again, including temporary objects on the same connection.
+
 To start another rollover, supply the preceding held receipt with its token
 to both preflight and acquisition. Both verify the archived operation and
 generation, held digest, token, unchanged projects and exact released

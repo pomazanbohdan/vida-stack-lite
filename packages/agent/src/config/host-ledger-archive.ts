@@ -7,7 +7,7 @@ import {
   type CoordinationLedger,
 } from '../contracts/envelopes.js';
 import { decodeWorkspaceSqlPayload, decodeWorkspaceSqlRow } from './host-persisted-row.js';
-import { hasLedgerRolloverSchema } from './host-ledger-rollover-schema.js';
+import { assertLedgerRolloverSchema, hasLedgerRolloverSchema } from './host-ledger-rollover-schema.js';
 import { queryWorkspaceRowsUnknown } from './workspace-database-raw.js';
 import { SHA256_HEX, sha256Hex } from '../contracts/check-primitives.js';
 
@@ -475,16 +475,30 @@ export function assertRolloverPublication(
   }
 }
 
-export function hasPendingRollover(database: Database, workspaceId: string): boolean {
+function hasPendingRollover(database: Database, workspaceId: string): boolean {
   return (
     database.query('SELECT 1 FROM main.agent_host_ledger_rollover_pending WHERE workspace_id=?').get(workspaceId) !==
     null
   );
 }
 
+function assertNoInstalledPending(database: Database, workspaceId: string): void {
+  if (hasPendingRollover(database, workspaceId)) throw new Error('Ledger rollover pending under maintenance fence');
+}
+
 export function assertNoPendingRollover(database: Database, workspaceId: string): void {
-  if (hasLedgerRolloverSchema(database) && hasPendingRollover(database, workspaceId))
-    throw new Error('Ledger rollover pending under maintenance fence');
+  if (hasLedgerRolloverSchema(database)) assertNoInstalledPending(database, workspaceId);
+}
+
+/** Use only within the current transaction, before any callback or schema change. */
+export function openRolloverReader(database: Database, workspaceId: string) {
+  assertLedgerRolloverSchema(database);
+
+  return {
+    hasPending: () => hasPendingRollover(database, workspaceId),
+    assertNoPending: () => assertNoInstalledPending(database, workspaceId),
+    readReceipt: (operationId: string) => readWorkspaceLedgerRollover(database, workspaceId, operationId),
+  };
 }
 
 /** Compare with the freshly verified plan. Stored bytes alone never authorize a rollover. */
@@ -520,9 +534,7 @@ export function bindPendingRollover(
 }
 
 /** The committed receipt of this rollover operation, verified against its archive row. */
-export function readWorkspaceLedgerRollover(database: Database, workspaceId: string, operationId: string) {
-  if (!hasLedgerRolloverSchema(database)) return undefined;
-
+function readWorkspaceLedgerRollover(database: Database, workspaceId: string, operationId: string) {
   const row = database
     .query<{ archived_revision: number; archived_digest: string }, [string, string]>(
       'SELECT archived_revision,archived_digest FROM agent_host_ledger_archive WHERE workspace_id=? AND operation_id=?',
