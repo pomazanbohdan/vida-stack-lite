@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { stagedTaskProof, runTaskProof, requireExecutedProof, requireFocusedCases } from '../tooling/task-proof.js';
-import type { StagedGitSnapshotContext } from '../tooling/staged-git-snapshot.js';
+import { snapshot, report } from './helpers/task-proof-fixture.ts';
 import { releaseSourceProfileFiles } from '../tooling/windows-push-profile.js';
 
 const source = 'packages/agent/src/value.ts';
@@ -11,19 +11,6 @@ const suite = 'packages/agent/tests/value.test.ts';
 const header = "import {test,expect} from 'bun:test';import {value} from '../src/value.js';";
 const example = header + "test('one',()=>expect(value).toBe(1));";
 const other = 'packages/agent/tests/other.test.ts';
-
-function snapshot(files: Record<string, string>, changed: string[]): StagedGitSnapshotContext {
-  return {
-    env: {},
-    snapshotRoot: 'fixture',
-    trackedFiles: Object.keys(files),
-    stagedText: (file) => files[file],
-    previousBlob: () => {
-      throw new Error('unexpected prior revision');
-    },
-    stagedDelta: changed.map((file, index) => ':000000 100644 000 ' + (index + 1) + ' A\0' + file + '\0').join(''),
-  };
-}
 
 function reduceSuite(before: string, after?: string) {
   return {
@@ -46,21 +33,6 @@ test('a child preload is selected only when passed to the Bun process', () => {
   expect(plan('file')?.automatic).toEqual([suite]);
   expect(() => plan('other')).toThrow(/matching test architecture/u);
 });
-
-function report(files: readonly string[], passed: readonly string[], skipped: readonly string[] = []) {
-  const counts = (n: number) =>
-    `tests="${n * (passed.length + skipped.length)}" assertions="${n * passed.length}" failures="0" skipped="${n * skipped.length}" errors="0"`;
-
-  const suites = files.map((file) => {
-    const start = (name: string) => `<testcase file="${file}" name="${name}"`;
-    const successes = passed.map((name) => start(name) + ' assertions="1"/>');
-    const omissions = skipped.map((name) => start(name) + ' assertions="0"><skipped/></testcase>');
-
-    return `<testsuite name="${file}" file="${file}" ${counts(1)}>${successes.join('')}${omissions.join('')}</testsuite>`;
-  });
-
-  return `<testsuites name="bun test" ${counts(files.length)}>${suites.join('')}</testsuites>`;
-}
 
 test('Bun filtering can skip only cases outside the selected scope', () => {
   const xml = report(['a.ts'], ['chosen'], ['other']);
@@ -215,13 +187,27 @@ test('a retirement declaration must match one staged removal', () => {
 });
 
 test('body edits to an existing disabled suite keep its disabled registration identity', () => {
-  const disabledHeader = header.replace('{test,', '{describe,test,');
-  const before = disabledHeader + "describe.skipIf(flag)('group',()=>{test('existing',()=>expect(value).toBe(1));});";
+  const before =
+    header.replace('{test,', '{describe,test,') +
+    "describe.skipIf(flag)('group',()=>{test('existing',()=>expect(value).toBe(1));});";
+
   const check = (old: string, next: string) => () => stagedTaskProof(reduceSuite(old, next));
   const direct = example.replace('test(', 'test.skipIf(flag)(');
   expect(check(before, before + direct.slice(header.length))).toThrow(/New disabled tests/u);
   expect(check(example, direct)).toThrow(/New disabled tests/u);
   expect(check(before, before.replace('toBe(1)', 'toBe(2)'))()).toBeUndefined();
+
+  for (const matrix of ['', '.each([1,2])']) {
+    const active = header + 'test' + matrix + "('one',()=>{expect(value).toBe(1)});";
+    const hidden = active.replace('{expect', '{if(!available())return;expect');
+    const visible = active.replace('test' + matrix + '(', 'test.skipIf(!available())' + matrix + '(');
+    expect(check(hidden, visible)()).toBeUndefined();
+
+    if (matrix) expect(check(hidden, visible.replace('[1,2]', '[1]'))).toThrow(/New disabled tests/u);
+    expect(check(active, hidden)).toThrow(/silent test guards/u);
+    expect(check(visible, hidden)).toThrow(/silent test guards/u);
+    expect(check(hidden, visible.replace('available', 'other'))).toThrow(/New disabled tests/u);
+  }
 
   const setup = "import * as b from 'bun:test';" + header + 'const flag=false, other=flag, opts={disabled:flag};';
   const alias = (choice: string) => setup + 'const run=' + choice + ';';

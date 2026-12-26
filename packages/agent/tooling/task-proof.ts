@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { parse } from '@babel/parser';
+import { parse, parseExpression } from '@babel/parser';
 import { isReferenced, isTSType, traverse, type Node } from '@babel/types';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -195,19 +195,66 @@ function registrationFactories(call: Node, ancestors: readonly Node[]) {
     : call.arguments.flatMap((argument) => guardInputs(argument, ancestors));
 }
 
+// A leading capability guard silently passes on unsupported hosts. Bind its
+// registration to the same predicate and matrix as an explicit Bun skipIf.
+function guardedCallee(node: Extract<Node, { type: 'CallExpression' }>) {
+  const body = node.arguments[1];
+
+  if (
+    (body?.type !== 'ArrowFunctionExpression' && body?.type !== 'FunctionExpression') ||
+    body.body.type !== 'BlockStatement'
+  )
+    return;
+  const first = body.body.body[0];
+
+  if (
+    first?.type !== 'IfStatement' ||
+    first.alternate ||
+    first.consequent.type !== 'ReturnStatement' ||
+    first.consequent.argument
+  )
+    return;
+  const condition = first.test;
+
+  if (condition.type !== 'UnaryExpression' || condition.operator !== '!') return;
+  const predicate = condition.argument;
+
+  if (predicate.type !== 'CallExpression' || predicate.arguments.length || predicate.callee.type !== 'Identifier')
+    return;
+  const factory = node.callee;
+
+  const each =
+    factory.type === 'CallExpression' &&
+    factory.callee.type === 'MemberExpression' &&
+    staticMemberName(factory.callee) === 'each'
+      ? factory.callee
+      : undefined;
+
+  const target = each?.object ?? factory;
+
+  if (target.type !== 'Identifier' || !['test', 'it'].includes(target.name)) return;
+  const guarded = parseExpression(target.name + '.skipIf(!' + predicate.callee.name + '())');
+
+  if (each && factory.type === 'CallExpression') return { ...factory, callee: { ...each, object: guarded } };
+
+  return guarded;
+}
+
 function inspectSuite(file: string, text: string, registrationsInSource = testRegistrationSites(text, file)) {
   const ast = parse(text, { sourceType: 'unambiguous', plugins: typescriptSyntaxPlugins(file) });
   const sites = new Map(registrationsInSource.map((site) => [site.start, site]));
   const registrations: Registration[] = [];
   const bodies = new Map<string, number>();
   const disabled = new Map<string, number>();
+  const hidden = new Set<string>();
   let empty = 0;
   traverse(ast, (node, parents) => {
     if (node.type !== 'CallExpression' || node.start == null) return;
     const site = sites.get(node.start);
 
     if (!site || node.end !== site.end) return;
-    const callee = node.callee;
+    const guarded = guardedCallee(node);
+    const callee = guarded ?? node.callee;
     const ancestors = parents.map((parent) => parent.node).reverse();
     const scopes = ancestors.flatMap((parent) => (parent.type === 'CallExpression' ? [parent.arguments[0]] : []));
 
@@ -246,7 +293,9 @@ function inspectSuite(file: string, text: string, registrationsInSource = testRe
       fingerprint: fingerprint(node),
     });
 
-    if (disabledAlias || disabledCall(node) || parents.some((parent) => disabledCall(parent.node)))
+    if (guarded) hidden.add(identity);
+
+    if (guarded || disabledAlias || disabledCall(node) || parents.some((parent) => disabledCall(parent.node)))
       disabled.set(identity, (disabled.get(identity) ?? 0) + 1);
 
     const callback = node.arguments
@@ -263,7 +312,7 @@ function inspectSuite(file: string, text: string, registrationsInSource = testRe
     node.arguments.shift();
   });
 
-  return { signature: fingerprint(ast.program), bodies, disabled, empty, count: sites.size, registrations };
+  return { signature: fingerprint(ast.program), bodies, disabled, hidden, empty, count: sites.size, registrations };
 }
 
 function registrationCounts(keys: Iterable<string>) {
@@ -472,6 +521,8 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
     if (current.signature === prior.signature) throw new Error('Only cosmetic test changes: ' + file);
 
     if (current.empty > prior.empty) throw new Error('New empty test: ' + file);
+
+    if ([...current.hidden].some((key) => !prior.hidden.has(key))) throw new Error('New silent test guards: ' + file);
 
     if ([...current.disabled].some(([identity, count]) => count > (prior.disabled.get(identity) ?? 0)))
       throw new Error('New disabled tests: ' + file);
