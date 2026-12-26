@@ -2208,11 +2208,6 @@
       "count": 1
     }
   },
-  "tests/standalone.test.ts": {
-    "anti-slop/no-runtime-typeof": {
-      "count": 1
-    }
-  },
   "tests/stopped-source-capture.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 5

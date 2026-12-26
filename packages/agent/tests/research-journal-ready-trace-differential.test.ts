@@ -1,118 +1,40 @@
-/* oxlint-disable anti-slop/no-unsafe-dictionary-type, anti-slop/no-known-value-widening -- golden fixture rows are deliberately corruptible shape carriers */
 import { describe, expect, test } from 'bun:test';
-import { recordDigest, validateResult, validateSynthesis, type JsonRecord } from '../src/research-journal-contract.ts';
+import { createHash } from 'node:crypto';
+import canonicalize from 'canonicalize';
+import { validateResult, validateSynthesis, type JsonRecord } from '../src/research-journal-contract.ts';
 
-// validateReadyTrace is an unexported delegate of validateResult (pilot 11) and validateSynthesis (pilot 12),
-// so this harness drives it through those two exported wrappers: every case builds a fully valid record,
-// corrupts the ready-trace binding fields or the readiness gate, and pins the exact legacy message + code.
-// Legacy-green before the rewrite and identical after.
-//
-// Census semantics (bz48): the delegate is gated on record.readiness === 'ready' and then requires br_ids,
-// sr_ids and ac_ids to each be a non-empty array; all three failures share the single message
-// 'ready research requires BR/SR/AC bindings' with code GAP-RESEARCH-TRACE-001. Elements are unrestricted:
-// only the array form and non-emptiness are the delegate's own material. The function takes no flags or
-// arguments beyond the record; the readiness field is a gate field whose own validation lives in the record
-// schemas, not here.
-//
-// Reachability (bz48): validateCommonBindings runs earlier in both callers and owns the br/sr/ac array-item
-// shape (text ids, max 32, min 0), exactKeys plus the record schemas own missing keys and the readiness enum,
-// so the only binding forms reachable at the trace are non-empty arrays (pass) and empty arrays (fail). The
-// null/absent/invalid-item forms below pin the earlier legacy owners and must never surface the trace code.
-//
-// Quirks pinned here: the gate is a pure early return -- non-ready readiness values ('blocked',
-// 'informational') skip every binding check even when the lists are empty; the completeness readiness gate
-// fires before the trace and the digest check after it; a corrupted digest only fires once the trace passes.
-
+// Both wrappers check the binding shape and completeness before the ready trace, then the digest.
+// The earlier failures must retain their own messages and codes.
 const DEFAULT = 'GAP-RESEARCH-DECISION-001';
-const TRACE = 'GAP-RESEARCH-TRACE-001';
 const READINESS = 'GAP-RESEARCH-READINESS-001';
 const DIGEST = 'GAP-RESEARCH-DECISION-DIGEST-001';
 
-function capture<T>(fn: () => T): { message: string; code: string } {
+const traceFailure = {
+  message: 'ready research requires BR/SR/AC bindings',
+  code: 'GAP-RESEARCH-TRACE-001',
+};
+
+const stamp = '2026-01-01T00:00:00.000Z';
+const question = 'What must be preserved?';
+
+function capture(fn: () => void) {
   try {
     fn();
-  } catch (e) {
-    // SAFETY: caught values are Error-shaped by construction (fail() throws ResearchDecisionError); code narrows to string because only ResearchDecisionError carries one.
-    const err = e as { message?: unknown; code?: string };
+  } catch (error) {
+    if (!(error instanceof Error) || !('code' in error)) throw error;
 
-    return { message: String(err?.message ?? e), code: err?.code ?? '' };
+    return { message: error.message, code: error.code };
   }
 
   throw new Error('expected function to throw');
 }
 
-function timestamp(): string {
-  return new Date(Date.now() - 60_000).toISOString();
-}
-
-function makeActivation(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function completeness(status: 'pass' | 'blocked'): JsonRecord {
   return {
-    use_id: 'use-ready-trace-harness',
-    risk: 'medium',
-    phase: 'trace',
-    lane: 'documentation-researcher',
-    trigger: 'research_intent',
-    required_instruction_ids: [],
-    instruction_ids: ['research-protocol'],
-    registry_digest: 'a'.repeat(64),
-    source_digests: [{ instruction_id: 'research-protocol', source_sha256: 'b'.repeat(64) }],
-    ...overrides,
-  };
-}
-
-// the canonical internal source the findings fixtures reference
-function makeSource(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    source_id: 'source-1',
-    source_kind: 'internal',
-    locator: 'repository://current/source',
-    title: 'Current source',
-    version_or_date: 'current',
-    claim: 'The admitted requirement is supported by the current source.',
-    retrieved_at: timestamp(),
-    independence_group: null,
-    digest: null,
-    ...overrides,
-  };
-}
-
-function makeFinding(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    finding_id: 'finding-1',
-    statement: 'Preserve the current file format.',
-    source_ids: ['source-1'],
-    evidence_class: 'Static',
-    status: 'confirmed',
-    ...overrides,
-  };
-}
-
-function makeOption(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    option_id: 'research-option',
-    label: 'Preserve',
-    description: 'Keep the current format.',
-    evidence_refs: ['source-1'],
-    ...overrides,
-  };
-}
-
-function makeRecommendation(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    option_id: 'research-option',
-    rationale: 'The source supports preserving the format.',
-    evidence_refs: ['source-1'],
-    ...overrides,
-  };
-}
-
-// status 'pass' with full question accounting is what completenessSupportsReadiness requires for readiness 'ready'
-function makeReadyCompleteness(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    status: 'pass',
-    required_questions: ['What must be preserved?'],
-    answered_questions: ['What must be preserved?'],
-    missing_questions: [],
+    status,
+    required_questions: [question],
+    answered_questions: status === 'pass' ? [question] : [],
+    missing_questions: status === 'blocked' ? [question] : [],
     material_gaps: [],
     external_validation: {
       required: false,
@@ -121,56 +43,47 @@ function makeReadyCompleteness(overrides: Record<string, unknown> = {}): Record<
       status: 'not_required',
       live_check: false,
     },
-    ...overrides,
   };
 }
 
-// the blocked fixture keeps question accounting consistent so the completeness readiness gate is the first fire
-function makeBlockedCompleteness(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    status: 'blocked',
-    required_questions: ['What must be preserved?'],
-    answered_questions: [],
-    missing_questions: ['What must be preserved?'],
-    material_gaps: [],
-    external_validation: {
-      required: false,
-      source_count: 0,
-      minimum_sources: 0,
-      status: 'not_required',
-      live_check: false,
-    },
-    ...overrides,
-  };
-}
-
-function makeResultBody(mutate?: (row: Record<string, unknown>) => void): Record<string, unknown> {
-  const stamp = timestamp();
-
-  const body: Record<string, unknown> = {
-    schema: 'ResearchResult/v1',
-    result_id: 'fixture-research-result',
+function traceFixture(fields: JsonRecord, mutate?: (row: JsonRecord) => void): JsonRecord {
+  const body: JsonRecord = {
+    ...fields,
     work_item_id: 'work-item-1',
     source_revision: 'rev-1',
-    scope_id: 'result-scope',
-    contour: 'requirements',
     topic: 'Current source requirements',
-    objective: 'Identify supported requirements.',
-    question: 'What must be preserved?',
-    source_refs: [makeSource()],
-    findings: [makeFinding()],
     uncertainties: [],
     conflicts: [],
-    evidence_classes: ['Static'],
     br_ids: ['br-1'],
     sr_ids: ['sr-1'],
     ac_ids: ['ac-1'],
     gap_ids: [],
-    options: [makeOption()],
-    recommendation: makeRecommendation(),
-    completeness: makeReadyCompleteness(),
+    options: [
+      {
+        option_id: 'research-option',
+        label: 'Preserve',
+        description: 'Keep the current format.',
+        evidence_refs: ['source-1'],
+      },
+    ],
+    recommendation: {
+      option_id: 'research-option',
+      rationale: 'The source supports preserving the format.',
+      evidence_refs: ['source-1'],
+    },
+    completeness: completeness('pass'),
     readiness: 'ready',
-    instruction_activation: makeActivation(),
+    instruction_activation: {
+      use_id: 'use-ready-trace-harness',
+      risk: 'medium',
+      phase: 'trace',
+      lane: 'documentation-researcher',
+      trigger: 'research_intent',
+      required_instruction_ids: [],
+      instruction_ids: ['research-protocol'],
+      registry_digest: 'a'.repeat(64),
+      source_digests: [{ instruction_id: 'research-protocol', source_sha256: 'b'.repeat(64) }],
+    },
     actor: 'fixture-agent',
     pointer: 'WORK.md',
     created_at: stamp,
@@ -178,87 +91,62 @@ function makeResultBody(mutate?: (row: Record<string, unknown>) => void): Record
   };
 
   mutate?.(body);
+  const serialized = canonicalize(body);
 
-  return body;
+  if (serialized === undefined) throw new Error('trace fixture cannot be serialized');
+
+  return { ...body, digest: createHash('sha256').update(serialized).digest('hex') };
 }
 
-function makeResult(mutate?: (row: Record<string, unknown>) => void): Record<string, unknown> {
-  const body = makeResultBody(mutate);
-
-  // SAFETY: the fixture rows are built from JSON-shaped literals by construction; the cast only satisfies the recordDigest parameter type.
-  return { ...body, digest: recordDigest(body as JsonRecord) };
-}
-
-// validateResult is exported and receives the caller's JsonRecord; the harness corrupts rows and casts them in
-function runResult(row: Record<string, unknown>): void {
-  // SAFETY: the fixture rows are built from JSON-shaped literals by construction; the cast only satisfies the validateResult parameter type.
-  validateResult(row as JsonRecord);
-}
-
-function makeResultRef(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    result_id: 'fixture-research-result',
-    digest: 'a'.repeat(64),
-    ...overrides,
-  };
-}
-
-function makeSynthesisFinding(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function finding() {
   return {
     finding_id: 'finding-1',
     statement: 'Preserve the current file format.',
-    source_refs: ['source-1'],
     evidence_class: 'Static',
     status: 'confirmed',
-    ...overrides,
   };
 }
 
-function makeSynthesisBody(mutate?: (row: Record<string, unknown>) => void): Record<string, unknown> {
-  const stamp = timestamp();
-
-  const body: Record<string, unknown> = {
-    schema: 'ResearchSynthesis/v1',
-    bundle_id: 'fixture-research-synthesis',
-    work_item_id: 'work-item-1',
-    source_revision: 'rev-1',
-    scope_id: 'synthesis-scope',
-    topic: 'Current source requirements',
-    result_refs: [makeResultRef()],
-    findings: [makeSynthesisFinding()],
-    uncertainties: [],
-    conflicts: [],
-    br_ids: ['br-1'],
-    sr_ids: ['sr-1'],
-    ac_ids: ['ac-1'],
-    gap_ids: [],
-    options: [makeOption()],
-    recommendation: makeRecommendation(),
-    completeness: makeReadyCompleteness(),
-    readiness: 'ready',
-    instruction_activation: makeActivation(),
-    actor: 'fixture-agent',
-    pointer: 'WORK.md',
-    created_at: stamp,
-    updated_at: stamp,
-  };
-
-  mutate?.(body);
-
-  return body;
+function makeResult(mutate?: (row: JsonRecord) => void) {
+  return traceFixture(
+    {
+      schema: 'ResearchResult/v1',
+      result_id: 'fixture-research-result',
+      scope_id: 'result-scope',
+      contour: 'requirements',
+      objective: 'Identify supported requirements.',
+      question,
+      source_refs: [
+        {
+          source_id: 'source-1',
+          source_kind: 'internal',
+          locator: 'repository://current/source',
+          title: 'Current source',
+          version_or_date: 'current',
+          claim: 'The admitted requirement is supported by the current source.',
+          retrieved_at: stamp,
+          independence_group: null,
+          digest: null,
+        },
+      ],
+      findings: [{ ...finding(), source_ids: ['source-1'] }],
+      evidence_classes: ['Static'],
+    },
+    mutate,
+  );
 }
 
-function makeSynthesis(mutate?: (row: Record<string, unknown>) => void): Record<string, unknown> {
-  const body = makeSynthesisBody(mutate);
-
-  // SAFETY: the fixture rows are built from JSON-shaped literals by construction; the cast only satisfies the recordDigest parameter type.
-  return { ...body, digest: recordDigest(body as JsonRecord) };
-}
-
-// validateSynthesis is exported and receives the caller's JsonRecord; the harness corrupts rows and casts them in
-function runSynthesis(row: Record<string, unknown>): void {
-  // SAFETY: the fixture rows are built from JSON-shaped literals by construction; the cast only satisfies the validateSynthesis parameter type.
-  validateSynthesis(row as JsonRecord);
+function makeSynthesis(mutate?: (row: JsonRecord) => void) {
+  return traceFixture(
+    {
+      schema: 'ResearchSynthesis/v1',
+      bundle_id: 'fixture-research-synthesis',
+      scope_id: 'synthesis-scope',
+      result_refs: [{ result_id: 'fixture-research-result', digest: 'a'.repeat(64) }],
+      findings: [{ ...finding(), source_refs: ['source-1'] }],
+    },
+    mutate,
+  );
 }
 
 describe('validateReadyTrace differential via the validateResult wrapper', () => {
@@ -266,41 +154,16 @@ describe('validateReadyTrace differential via the validateResult wrapper', () =>
     const row = makeResult();
     const before = JSON.stringify(row);
 
-    expect(() => runResult(row)).not.toThrow();
+    expect(() => validateResult(row)).not.toThrow();
     expect(JSON.stringify(row)).toBe(before);
   });
 
-  test('an empty br_ids list on a ready record fires the trace code', () => {
+  test.each(['br_ids', 'sr_ids', 'ac_ids'])('an empty %s list on a ready record fires the trace code', (key) => {
     const row = makeResult((r) => {
-      r.br_ids = [];
+      r[key] = [];
     });
 
-    expect(capture(() => runResult(row))).toEqual({
-      message: 'ready research requires BR/SR/AC bindings',
-      code: TRACE,
-    });
-  });
-
-  test('an empty sr_ids list on a ready record fires the trace code', () => {
-    const row = makeResult((r) => {
-      r.sr_ids = [];
-    });
-
-    expect(capture(() => runResult(row))).toEqual({
-      message: 'ready research requires BR/SR/AC bindings',
-      code: TRACE,
-    });
-  });
-
-  test('an empty ac_ids list on a ready record fires the trace code', () => {
-    const row = makeResult((r) => {
-      r.ac_ids = [];
-    });
-
-    expect(capture(() => runResult(row))).toEqual({
-      message: 'ready research requires BR/SR/AC bindings',
-      code: TRACE,
-    });
+    expect(capture(() => validateResult(row))).toEqual(traceFailure);
   });
 
   test('all three empty binding lists on a ready record fire the trace code', () => {
@@ -310,23 +173,20 @@ describe('validateReadyTrace differential via the validateResult wrapper', () =>
       r.ac_ids = [];
     });
 
-    expect(capture(() => runResult(row))).toEqual({
-      message: 'ready research requires BR/SR/AC bindings',
-      code: TRACE,
-    });
+    expect(capture(() => validateResult(row))).toEqual(traceFailure);
   });
 
   test('a blocked readiness skips the binding checks entirely', () => {
     // the gate is a pure early return: empty lists are legal for every non-ready readiness value
     const row = makeResult((r) => {
       r.readiness = 'blocked';
-      r.completeness = makeBlockedCompleteness();
+      r.completeness = completeness('blocked');
       r.br_ids = [];
       r.sr_ids = [];
       r.ac_ids = [];
     });
 
-    expect(() => runResult(row)).not.toThrow();
+    expect(() => validateResult(row)).not.toThrow();
   });
 
   test('an informational readiness skips the binding checks entirely', () => {
@@ -337,17 +197,17 @@ describe('validateReadyTrace differential via the validateResult wrapper', () =>
       r.ac_ids = [];
     });
 
-    expect(() => runResult(row)).not.toThrow();
+    expect(() => validateResult(row)).not.toThrow();
   });
 
   test('the completeness readiness gate fires before the trace code', () => {
     // readiness 'ready' over blocked completeness fails the readiness-support gate even with an empty binding list
     const row = makeResult((r) => {
-      r.completeness = makeBlockedCompleteness();
+      r.completeness = completeness('blocked');
       r.br_ids = [];
     });
 
-    expect(capture(() => runResult(row))).toEqual({
+    expect(capture(() => validateResult(row))).toEqual({
       message: 'research readiness is not supported by completeness',
       code: READINESS,
     });
@@ -361,17 +221,14 @@ describe('validateReadyTrace differential via the validateResult wrapper', () =>
 
     row.digest = 'b'.repeat(64);
 
-    expect(capture(() => runResult(row))).toEqual({
-      message: 'ready research requires BR/SR/AC bindings',
-      code: TRACE,
-    });
+    expect(capture(() => validateResult(row))).toEqual(traceFailure);
   });
 
   test('a corrupted digest fires the digest mismatch only after a passing trace', () => {
     const row = makeResult();
     row.digest = 'b'.repeat(64);
 
-    expect(capture(() => runResult(row))).toEqual({
+    expect(capture(() => validateResult(row))).toEqual({
       message: 'ResearchResult digest mismatch',
       code: DIGEST,
     });
@@ -382,7 +239,7 @@ describe('validateReadyTrace differential via the validateResult wrapper', () =>
       r.br_ids = null;
     });
 
-    expect(capture(() => runResult(row))).toEqual({ message: 'br_ids invalid', code: DEFAULT });
+    expect(capture(() => validateResult(row))).toEqual({ message: 'br_ids invalid', code: DEFAULT });
   });
 
   test('a non-text br_ids item is owned by the earlier bindings gate, not the trace', () => {
@@ -390,7 +247,7 @@ describe('validateReadyTrace differential via the validateResult wrapper', () =>
       r.br_ids = [123];
     });
 
-    expect(capture(() => runResult(row))).toEqual({ message: 'br_ids invalid', code: DEFAULT });
+    expect(capture(() => validateResult(row))).toEqual({ message: 'br_ids invalid', code: DEFAULT });
   });
 
   test('an absent br_ids key is owned by the earlier schema gate, not the trace', () => {
@@ -398,7 +255,7 @@ describe('validateReadyTrace differential via the validateResult wrapper', () =>
       delete r.br_ids;
     });
 
-    expect(capture(() => runResult(row))).toEqual({ message: 'br_ids invalid', code: DEFAULT });
+    expect(capture(() => validateResult(row))).toEqual({ message: 'br_ids invalid', code: DEFAULT });
   });
 
   test('a null readiness is owned by the earlier record schema, not the trace', () => {
@@ -406,7 +263,7 @@ describe('validateReadyTrace differential via the validateResult wrapper', () =>
       r.readiness = null;
     });
 
-    expect(capture(() => runResult(row))).toEqual({ message: 'readiness invalid', code: DEFAULT });
+    expect(capture(() => validateResult(row))).toEqual({ message: 'readiness invalid', code: DEFAULT });
   });
 
   test('an absent readiness key is owned by the earlier record schema, not the trace', () => {
@@ -414,7 +271,7 @@ describe('validateReadyTrace differential via the validateResult wrapper', () =>
       delete r.readiness;
     });
 
-    expect(capture(() => runResult(row))).toEqual({ message: 'readiness invalid', code: DEFAULT });
+    expect(capture(() => validateResult(row))).toEqual({ message: 'readiness invalid', code: DEFAULT });
   });
 });
 
@@ -423,62 +280,37 @@ describe('validateReadyTrace differential via the validateSynthesis wrapper', ()
     const row = makeSynthesis();
     const before = JSON.stringify(row);
 
-    expect(() => runSynthesis(row)).not.toThrow();
+    expect(() => validateSynthesis(row)).not.toThrow();
     expect(JSON.stringify(row)).toBe(before);
   });
 
-  test('an empty br_ids list on a ready synthesis fires the trace code', () => {
+  test.each(['br_ids', 'sr_ids', 'ac_ids'])('an empty %s list on a ready synthesis fires the trace code', (key) => {
     const row = makeSynthesis((r) => {
-      r.br_ids = [];
+      r[key] = [];
     });
 
-    expect(capture(() => runSynthesis(row))).toEqual({
-      message: 'ready research requires BR/SR/AC bindings',
-      code: TRACE,
-    });
-  });
-
-  test('an empty sr_ids list on a ready synthesis fires the trace code', () => {
-    const row = makeSynthesis((r) => {
-      r.sr_ids = [];
-    });
-
-    expect(capture(() => runSynthesis(row))).toEqual({
-      message: 'ready research requires BR/SR/AC bindings',
-      code: TRACE,
-    });
-  });
-
-  test('an empty ac_ids list on a ready synthesis fires the trace code', () => {
-    const row = makeSynthesis((r) => {
-      r.ac_ids = [];
-    });
-
-    expect(capture(() => runSynthesis(row))).toEqual({
-      message: 'ready research requires BR/SR/AC bindings',
-      code: TRACE,
-    });
+    expect(capture(() => validateSynthesis(row))).toEqual(traceFailure);
   });
 
   test('a blocked readiness skips the binding checks entirely', () => {
     const row = makeSynthesis((r) => {
       r.readiness = 'blocked';
-      r.completeness = makeBlockedCompleteness();
+      r.completeness = completeness('blocked');
       r.br_ids = [];
       r.sr_ids = [];
       r.ac_ids = [];
     });
 
-    expect(() => runSynthesis(row)).not.toThrow();
+    expect(() => validateSynthesis(row)).not.toThrow();
   });
 
   test('the completeness readiness gate fires before the trace code', () => {
     const row = makeSynthesis((r) => {
-      r.completeness = makeBlockedCompleteness();
+      r.completeness = completeness('blocked');
       r.br_ids = [];
     });
 
-    expect(capture(() => runSynthesis(row))).toEqual({
+    expect(capture(() => validateSynthesis(row))).toEqual({
       message: 'research readiness is not supported by completeness',
       code: READINESS,
     });
@@ -491,17 +323,14 @@ describe('validateReadyTrace differential via the validateSynthesis wrapper', ()
 
     row.digest = 'b'.repeat(64);
 
-    expect(capture(() => runSynthesis(row))).toEqual({
-      message: 'ready research requires BR/SR/AC bindings',
-      code: TRACE,
-    });
+    expect(capture(() => validateSynthesis(row))).toEqual(traceFailure);
   });
 
   test('a corrupted digest fires the digest mismatch only after a passing trace', () => {
     const row = makeSynthesis();
     row.digest = 'b'.repeat(64);
 
-    expect(capture(() => runSynthesis(row))).toEqual({
+    expect(capture(() => validateSynthesis(row))).toEqual({
       message: 'ResearchSynthesis digest mismatch',
       code: DIGEST,
     });
@@ -512,6 +341,6 @@ describe('validateReadyTrace differential via the validateSynthesis wrapper', ()
       r.br_ids = null;
     });
 
-    expect(capture(() => runSynthesis(row))).toEqual({ message: 'br_ids invalid', code: DEFAULT });
+    expect(capture(() => validateSynthesis(row))).toEqual({ message: 'br_ids invalid', code: DEFAULT });
   });
 });

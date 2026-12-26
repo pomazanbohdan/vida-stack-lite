@@ -9,7 +9,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { spawnSync, type SpawnSyncOptionsWithStringEncoding } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -45,10 +45,6 @@ mkdirSync(scratch, { recursive: true });
 const invocationRoot = mkdtempSync(path.join(scratch, 'invocations-'));
 
 type BunCacheApi = Pick<typeof import('../bin/bun.ts'), 'pinnedEnvironment' | 'readPin' | 'runPinnedBun'>;
-
-function isUnknownObject(value: unknown): value is object {
-  return isRecord(value);
-}
 
 function ownStringProperty(value: unknown, key: string): string | undefined {
   if (!isObjectValue(value) || value === null) return undefined;
@@ -93,42 +89,6 @@ interface PinnedInvocation {
 interface CopiedBundle {
   parent: string;
   root: string;
-}
-
-interface RunFailureProjection {
-  schema: unknown;
-  status: unknown;
-  code: unknown;
-  message: unknown;
-}
-
-interface RunHelpProjection {
-  schema: unknown;
-  status: unknown;
-  command: unknown;
-}
-
-function isRunHelp(value: unknown): value is RunHelpProjection {
-  return (
-    isObjectValue(value) &&
-    value !== null &&
-    !Array.isArray(value) &&
-    'schema' in value &&
-    'status' in value &&
-    'command' in value
-  );
-}
-
-function isRunFailureProjection(value: unknown): value is RunFailureProjection {
-  return (
-    isObjectValue(value) &&
-    value !== null &&
-    !Array.isArray(value) &&
-    'schema' in value &&
-    'status' in value &&
-    'code' in value &&
-    'message' in value
-  );
 }
 
 function pinFixture(name: string): string {
@@ -335,7 +295,19 @@ function cleanEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-function capturedChild(label: string, args: string[], options: SpawnSyncOptionsWithStringEncoding) {
+interface ChildOptions {
+  env?: NodeJS.ProcessEnv;
+  timeout?: number;
+  status?: 0 | 1;
+}
+
+function capturedChild(
+  label: string,
+  args: string[],
+  cwd: string,
+  { env = cleanEnv(), timeout = 4000, status = 0 }: ChildOptions = {},
+) {
+  const options = { cwd, env, timeout, windowsHide: true };
   const directory = path.join(invocationRoot, label);
   mkdirSync(directory, { recursive: false });
   writeFileSync(
@@ -346,7 +318,7 @@ function capturedChild(label: string, args: string[], options: SpawnSyncOptionsW
       args,
       cwd: options.cwd,
       timeout_ms: options.timeout,
-      cache_unset: options.env !== undefined && !Object.hasOwn(options.env, 'BUN_RUNTIME_TRANSPILER_CACHE_PATH'),
+      cache_unset: !Object.hasOwn(env, 'BUN_RUNTIME_TRANSPILER_CACHE_PATH'),
     }) + '\n',
     { flag: 'wx' },
   );
@@ -396,12 +368,22 @@ function capturedChild(label: string, args: string[], options: SpawnSyncOptionsW
     { flag: 'wx' },
   );
 
-  return {
-    ...child,
-    stdout: Buffer.isBuffer(child.stdout) ? child.stdout.toString('utf8') : child.stdout,
-    stderr: Buffer.isBuffer(child.stderr) ? child.stderr.toString('utf8') : child.stderr,
-    output: child.output.map((value) => (Buffer.isBuffer(value) ? value.toString('utf8') : value)),
-  };
+  assert.equal(child.error, undefined, label);
+  assert.equal(child.signal, null, label);
+  assert.equal(child.status, status, label);
+  assert.ok(Buffer.isBuffer(child.stdout) && Buffer.isBuffer(child.stderr), label);
+  const { stdout, stderr } = child;
+  assert.equal((status === 0 ? stderr : stdout).length, 0, label);
+
+  return (status === 0 ? stdout : stderr).toString('utf8');
+}
+
+function childRecord(output: string) {
+  assert.ok(output.endsWith('\n'), 'expected newline-terminated JSON');
+  const record: unknown = JSON.parse(output.slice(0, -1));
+  assert.ok(isRecord(record));
+
+  return record;
 }
 
 test.serial('cache fixture confines the native child temporary directory', () => {
@@ -417,19 +399,7 @@ writeFileSync(${JSON.stringify(output)}, JSON.stringify({tmpdir:tmpdir(), env:pr
   process.env.BUN_TMPDIR = foreign;
 
   try {
-    const result = capturedChild('temporary-root', ['-e', program], {
-      cwd: scratch,
-      env: cleanEnv(),
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 4000,
-    });
-
-    assert.equal(result.error, undefined);
-    assert.equal(result.signal, null);
-    assert.equal(result.status, 0);
-    assert.equal(result.stdout, '');
-    assert.equal(result.stderr, '');
+    assert.equal(capturedChild('temporary-root', ['-e', program], scratch), '');
     assert.deepEqual(JSON.parse(readFileSync(output, 'utf8')), {
       tmpdir: scratch,
       env: scratch,
@@ -449,24 +419,13 @@ writeFileSync(${JSON.stringify(output)}, JSON.stringify({tmpdir:tmpdir(), env:pr
 test('actual direct Bun entrypoint terminates with strict public JSON when required arguments are invalid', () => {
   const { root, parent } = realCopy();
 
-  const result = capturedChild('invalid-direct-run', [path.join(root, 'bin/run.ts'), '--invalid-fixture-argument'], {
-    cwd: parent,
-    env: cleanEnv(),
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: 30000,
-  });
+  const failure = childRecord(
+    capturedChild('invalid-direct-run', [path.join(root, 'bin/run.ts'), '--invalid-fixture-argument'], parent, {
+      status: 1,
+      timeout: 30000,
+    }),
+  );
 
-  assert.equal(result.error, undefined);
-  assert.equal(result.signal, null);
-  assert.equal(result.status, 1);
-  assert.equal(result.stdout, '');
-  assert.ok(isStringValue(result.stderr));
-  assert.ok(result.stderr.endsWith('\n'), 'completed CLI failure must include its full newline-terminated output');
-  const failure: unknown = JSON.parse(result.stderr.slice(0, -1));
-
-  if (!isRunFailureProjection(failure))
-    throw new TypeError('direct Bun failure output must contain the asserted JSON fields');
   assert.equal(failure.schema, 'VidaAgentRunResult/v1');
   assert.equal(failure.status, 'blocked');
   assert.equal(failure.code, 'GAP-VIDA-RUN-CLI-001');
@@ -477,22 +436,7 @@ test('actual direct Bun entrypoint terminates with strict public JSON when requi
 test('actual direct run help completes from its metadata-only closure', () => {
   const { root, parent } = realCopy();
 
-  const result = capturedChild('direct-run-help', [path.join(root, 'bin/run.ts'), '--help'], {
-    cwd: parent,
-    env: cleanEnv(),
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: 4000,
-  });
-
-  assert.equal(result.error, undefined);
-  assert.equal(result.signal, null);
-  assert.equal(result.status, 0);
-  assert.equal(result.stderr, '');
-  assert.ok(isStringValue(result.stdout));
-  assert.ok(result.stdout.endsWith('\n'), 'completed help must include its full newline-terminated output');
-  const help: unknown = JSON.parse(result.stdout.slice(0, -1));
-  assert.ok(isRunHelp(help), 'run help must be a typed public metadata record');
+  const help = childRecord(capturedChild('direct-run-help', [path.join(root, 'bin/run.ts'), '--help'], parent));
   assert.equal(help.schema, 'VidaAgentCommandResult/v1');
   assert.equal(help.status, 'help');
   assert.equal(help.command, 'run');
@@ -510,29 +454,17 @@ test('actual Bun wrapper routes embedded markers to the selected root and cache 
   cache: process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH
 }));`;
 
-  const result = capturedChild('embedded-wrapper', [path.join(root, 'bin/bun.ts'), '-e', program], {
-    cwd: parent,
-    env: {
-      ...cleanEnv(),
-      BUN_BE_BUN: '1',
-      VIDA_STANDALONE_ROOT: root,
-      VIDA_STANDALONE_EXECUTABLE: process.execPath,
-    },
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: 4000,
-  });
+  const child = childRecord(
+    capturedChild('embedded-wrapper', [path.join(root, 'bin/bun.ts'), '-e', program], parent, {
+      env: {
+        ...cleanEnv(),
+        BUN_BE_BUN: '1',
+        VIDA_STANDALONE_ROOT: root,
+        VIDA_STANDALONE_EXECUTABLE: process.execPath,
+      },
+    }),
+  );
 
-  assert.equal(result.error, undefined);
-  assert.equal(result.signal, null);
-  assert.equal(result.status, 0);
-  assert.equal(result.stderr, '');
-  assert.ok(isStringValue(result.stdout));
-  assert.ok(result.stdout.endsWith('\n'), 'embedded child must complete its JSON output line');
-  const child: unknown = JSON.parse(result.stdout.slice(0, -1));
-  assert.ok(isRecord(child));
-
-  if (!isUnknownObject(child)) throw new Error('embedded child output must be an object');
   assert.equal(ownStringProperty(child, 'runtime'), pin);
   assert.equal(ownStringProperty(child, 'root'), root);
   assert.equal(ownStringProperty(child, 'executable'), process.execPath);
@@ -551,20 +483,6 @@ await main({isMain:false,execute:async()=>{executed=true;throw Error('unexpected
 if(executed||process.exitCode) throw Error('library import entered main execution');
 console.log(JSON.stringify({status:'pass',run_export:typeof run==='function',cache_unchanged:true}));`;
 
-  const result = capturedChild('imported-run', ['-e', program], {
-    cwd: parent,
-    env: cleanEnv(),
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: 30000,
-  });
-
-  assert.equal(result.error, undefined);
-  assert.equal(result.signal, null);
-  assert.equal(result.status, 0);
-  assert.equal(result.stderr, '');
-  assert.ok(isStringValue(result.stdout));
-  assert.ok(result.stdout.endsWith('\n'), 'successful child must complete its single JSON output line');
-  const payload: unknown = JSON.parse(result.stdout.slice(0, -1));
+  const payload = childRecord(capturedChild('imported-run', ['-e', program], parent, { timeout: 30000 }));
   assert.deepEqual(payload, { status: 'pass', run_export: true, cache_unchanged: true });
 }, 45000);
