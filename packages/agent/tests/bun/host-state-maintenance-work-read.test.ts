@@ -84,8 +84,7 @@ describe('maintenance fence Work read', () => {
       }
     });
 
-  test('rollover checks capture tables once per phase for 100 unleased Works and observes schema changes', () => {
-    persistWorks(100, {}, 'active');
+  function prepareRollover() {
     const { nextLedger } = fixture();
     nextLedger.tickets = [];
     nextLedger.claims = [];
@@ -99,16 +98,72 @@ describe('maintenance fence Work read', () => {
     const fence = acquireRolloverFence(store, 'catalog-read', ['project']);
     const commit = () => store.commitLedgerRollover(fence, head);
 
-    database.exec('CREATE TABLE agent_host_historical_terminal_synthesis_capture (workspace_id TEXT,work_id TEXT)');
+    return { commit, head };
+  }
+
+  test('an empty stopped capture table still requires the locator columns', () => {
+    persistWorks(1, {}, 'active');
+    const { commit } = prepareRollover();
+    database.exec('DROP TABLE IF EXISTS agent_host_stopped_source_capture');
+    database.exec('CREATE TABLE agent_host_stopped_source_capture(workspace_id TEXT,work_id TEXT)');
+    const before = sha256Hex(database.serialize());
+    expect(commit).toThrow(/no such column/);
+    expect(sha256Hex(database.serialize())).toBe(before);
+  });
+
+  test('duplicate stopped captures refuse a suspended Work before resolving its Journal', () => {
+    persistWorks(1);
+    const { commit } = prepareRollover();
+    database.exec(
+      'CREATE TABLE IF NOT EXISTS agent_host_stopped_source_capture(workspace_id TEXT,work_id TEXT,attempt INTEGER,action_id TEXT)',
+    );
     database
-      .query('INSERT INTO agent_host_historical_terminal_synthesis_capture VALUES(?,?)')
-      .run(workspace, workId(99));
+      .query(
+        "INSERT INTO agent_host_stopped_source_capture(workspace_id,work_id,attempt,action_id) VALUES(?,?,1,'a'),(?,?,1,'b')",
+      )
+      .run(workspace, workId(0), workspace, workId(0));
+    expect(commit).toThrow(/no archive locator/);
+  });
+
+  test('rollover checks capture tables once per phase for 100 unleased Works and observes schema changes', () => {
+    checkCaptureReads(100, 2);
+  });
+
+  test('rollover checks the last Work in a second capture batch', () => {
+    checkCaptureReads(257, 4);
+  });
+
+  function checkCaptureReads(count: number, reads: number) {
+    persistWorks(count, {}, 'active');
+    const last = workId(count - 1);
+    const { commit, head } = prepareRollover();
+
+    database.exec(
+      'CREATE TABLE IF NOT EXISTS agent_host_stopped_source_capture (workspace_id TEXT,work_id TEXT,attempt INTEGER,action_id TEXT)',
+    );
+
+    const stopped = database.query(
+      'INSERT INTO agent_host_stopped_source_capture(workspace_id,work_id,attempt,action_id) VALUES(?,?,1,?)',
+    );
+
+    stopped.run('foreign', last, 'other');
+    stopped.run(workspace, workId(count), 'outside');
+    stopped.run(workspace, last, 'a');
+    stopped.run(workspace, last, 'b');
+    const duplicate = sha256Hex(database.serialize());
+    expect(commit).toThrow(/no archive locator/);
+    expect(sha256Hex(database.serialize())).toBe(duplicate);
+    database
+      .query('DELETE FROM agent_host_stopped_source_capture WHERE workspace_id=? AND work_id=?')
+      .run(workspace, last);
+    database.exec('CREATE TABLE agent_host_historical_terminal_synthesis_capture (workspace_id TEXT,work_id TEXT)');
+    database.query('INSERT INTO agent_host_historical_terminal_synthesis_capture VALUES(?,?)').run(workspace, last);
     const before = sha256Hex(database.serialize());
     expect(commit).toThrow(/no archive locator/);
     expect(sha256Hex(database.serialize())).toBe(before);
-    database.exec('DROP TABLE agent_host_historical_terminal_synthesis_capture');
-    expect(withRolloverReadBudget(database, commit).archived_head).toEqual(head);
-  });
+    database.exec("UPDATE agent_host_historical_terminal_synthesis_capture SET workspace_id='foreign'");
+    expect(withRolloverReadBudget(database, commit, reads).archived_head).toEqual(head);
+  }
 
   test('maintenance streams governance once and verifies each store generation in every scan', async () => {
     store = maintenanceStore();

@@ -1939,6 +1939,37 @@ function rolloverTokenDigest(fence: MaintenanceFence, token: string): string {
   return canonicalJsonDigest({ purpose: 'ledger-rollover', workspace_id, revision, generation, binding, token });
 }
 
+function rolloverCaptureIds(
+  database: Database,
+  workspace: string,
+  ids: readonly string[],
+  tables: ReadonlySet<string>,
+  table: 'agent_host_stopped_source_capture' | 'agent_host_historical_terminal_synthesis_capture',
+): Set<string> {
+  const found = new Set<string>();
+
+  if (!tables.has(table)) return found;
+
+  // Preserve SQLite's column validation even when the stopped table is empty.
+  const projection = table === 'agent_host_stopped_source_capture' ? 'attempt,action_id' : '1';
+
+  // Bound parameters and probe only eligible Works. Duplicate captures must not inflate the result.
+  const batchSize = 256;
+
+  for (let start = 0; start < ids.length; start += batchSize) {
+    const batch = ids.slice(start, start + batchSize);
+
+    const sql = `WITH candidates(id) AS (VALUES ${batch.map(() => '(?)').join(',')})
+      SELECT id FROM candidates WHERE EXISTS (
+        SELECT ${projection} FROM ${table} WHERE workspace_id=? AND work_id=candidates.id
+      )`;
+
+    for (const row of database.query<{ id: string }, string[]>(sql).all(...batch, workspace)) found.add(row.id);
+  }
+
+  return found;
+}
+
 function planLedgerRollover(fence: MaintenanceFence, ledger: CoordinationLedger, head: StateVersion) {
   const successor = rolloverSuccessor(ledger);
 
@@ -10881,22 +10912,43 @@ export class HostStateStore {
     let sourceAccess: ReturnType<typeof requireSafeRepositoryAccess> | undefined;
     let workRoot: string | undefined;
 
-    let tables: ReadonlySet<string> | undefined;
+    const eligible = [...versions].filter(
+      ([work]) => work.lifecycle.phase !== 'COMPLETE' && work.request_transition?.successor_work_id == null,
+    );
 
-    const pauses = [...versions].flatMap<RolloverPause>(([work, workVersion]) => {
-      if (work.lifecycle.phase === 'COMPLETE' || work.request_transition?.successor_work_id != null) return [];
+    const ids = eligible.map(([work]) => work.binding.lifecycle_work_id);
+
+    const tables = new Set(
+      ids.length === 0
+        ? []
+        : this.#database
+            .query<{ name: string }, []>(
+              "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('agent_host_stopped_source_capture','agent_host_historical_terminal_synthesis_capture','agent_host_mastra_session_ledger','agent_host_historical_corrective_successor')",
+            )
+            .all()
+            .map((row) => row.name),
+    );
+
+    const stopped = rolloverCaptureIds(
+      this.#database,
+      this.#workspaceId,
+      ids,
+      tables,
+      'agent_host_stopped_source_capture',
+    );
+
+    const historical = rolloverCaptureIds(
+      this.#database,
+      this.#workspaceId,
+      ids,
+      tables,
+      'agent_host_historical_terminal_synthesis_capture',
+    );
+
+    const pauses = eligible.flatMap<RolloverPause>(([work, workVersion]) => {
       const workId = work.binding.lifecycle_work_id;
 
-      tables ??= new Set(
-        this.#database
-          .query<{ name: string }, []>(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('agent_host_stopped_source_capture','agent_host_historical_terminal_synthesis_capture','agent_host_mastra_session_ledger','agent_host_historical_corrective_successor')",
-          )
-          .all()
-          .map((row) => row.name),
-      );
-
-      const captures = tables.has('agent_host_stopped_source_capture')
+      const captures = stopped.has(workId)
         ? this.#database
             .query<{ attempt: number; action_id: string }, [string, string]>(
               'SELECT attempt,action_id FROM agent_host_stopped_source_capture WHERE workspace_id=? AND work_id=? LIMIT 2',
@@ -10906,12 +10958,7 @@ export class HostStateStore {
 
       requireState(
         (captures.length === 0 || (captures.length === 1 && work.execution.status === 'suspended')) &&
-          (!tables.has('agent_host_historical_terminal_synthesis_capture') ||
-            this.#database
-              .query(
-                'SELECT 1 FROM agent_host_historical_terminal_synthesis_capture WHERE workspace_id=? AND work_id=?',
-              )
-              .get(this.#workspaceId, workId) === null),
+          !historical.has(workId),
         'Ledger rollover has no archive locator for this retained capture',
       );
 

@@ -119,7 +119,7 @@ export function assertLocator(
 }
 
 /** Track reads in the two rollover phases, excluding acquisition and later inspections. */
-export function withRolloverReadBudget<T>(database: Database, commit: () => T): T {
+export function withRolloverReadBudget<T>(database: Database, commit: () => T, captureReads?: number): T {
   const query = spyOn(database, 'query');
 
   try {
@@ -136,6 +136,11 @@ export function withRolloverReadBudget<T>(database: Database, commit: () => T): 
 
     // Only Ledger checks may use a keyed state read. Work comes from the validated scan.
     expect({ catalog: catalog.length, keyed: keyed.length }).toEqual({ catalog: 2, keyed: 3 });
+
+    if (captureReads !== undefined) {
+      for (const table of ['agent_host_stopped_source_capture', 'agent_host_historical_terminal_synthesis_capture'])
+        expect(sql.filter((s) => s.includes('FROM ' + table))).toHaveLength(captureReads);
+    }
 
     return result;
   } finally {
