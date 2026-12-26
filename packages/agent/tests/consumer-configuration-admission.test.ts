@@ -24,7 +24,11 @@ import {
   readRuntimeConfigurationForObservation,
   runtimeConfigDigest,
 } from '../src/config/runtime-config.js';
-import { PROJECT_CONFIGURATION_PATHS, RUNTIME_INITIALIZATION_PATH } from '../src/config/project-paths.js';
+import {
+  PROJECT_CONFIGURATION_PATHS,
+  RUNTIME_INITIALIZATION_PATH,
+  RUNTIME_INITIALIZATION_PENDING_PATH,
+} from '../src/config/project-paths.js';
 import * as safeRepositoryAccess from '../src/config/safe-repository-access.js';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.js';
 import { deriveWorkspaceId } from '../src/workspace-identity.js';
@@ -53,91 +57,106 @@ function checkConfigLockRecovery(root: string, slot: string, expected: ReturnTyp
   expect(existsSync(lock)).toBe(false);
 }
 
-test('consumer pending and stale configuration fence Host creation and release admission', () => {
+function checkWarmLoad(root: string, config: ReturnType<typeof loadRuntimeConfig>, ...directories: string[]) {
+  const times = () => directories.map((directory) => lstatSync(directory, { bigint: true }).mtimeNs);
+  const before = times();
+  expect(loadRuntimeConfig(root)).toBe(config);
+  expect(times()).toEqual(before);
+}
+
+function loadObservedConfig(root: string, bytes: Buffer) {
+  const digest = 'agent-runtime.config.v1.yaml:' + createHash('sha256').update(bytes).digest('hex');
+  expect(readRuntimeConfigurationForObservation(root).source_digest).toBe(digest);
+  const config = loadRuntimeConfig(root);
+  expect(capturedRuntimeConfigurationBinding(config).source_digest).toBe(digest);
+
+  return config;
+}
+
+function prepareAdmission(root: string) {
   const source = configuredTestContext().repositoryRoot;
   const bundle = path.resolve(import.meta.dirname, '..');
+  mkdirSync(path.join(root, '.agent'));
+  mkdirSync(path.join(root, 'docs/agent-instructions'), { recursive: true });
+
+  for (const file of ['AGENTS.md', 'AGENT.sidecar.md', 'docs/agent-instructions/documentation-policy.v1.json'])
+    copyFileSync(path.join(source, file), path.join(root, file));
+  const filename = 'agent-runtime.config.v1.yaml';
+  const configPath = path.join(root, filename);
+  const original = readFileSync(path.join(source, filename));
+  const comment = Buffer.concat([original, Buffer.from('\n# '), Buffer.from([0xfe, 0x0a])]);
+
+  writeFileSync(configPath, comment);
+  const config = loadObservedConfig(root, comment);
+  checkWarmLoad(root, config, root, path.join(root, '.agent'));
+
+  if (process.platform === 'linux') {
+    checkConfigLockRecovery(root, RUNTIME_INITIALIZATION_PENDING_PATH, config);
+    checkConfigLockRecovery(root, filename, config);
+  }
+
+  const workspace = deriveWorkspaceId(config.repository.repository_id, root);
+
+  const receipt = {
+    schema: 'RuntimeInitialization/v1',
+    version: 1,
+    provenance: 'generated',
+    repository_id: config.repository.repository_id,
+    project_ids: config.projects.map((project) => project.project_id).sort(),
+    integrations_digest: canonicalJsonDigest(config.integrations),
+    workspace_id: workspace,
+    workspace_binding_status: 'pending',
+    bundle: config.runtime.bundle,
+    config_digest: runtimeConfigDigest(config),
+    schema_sha256: createHash('sha256')
+      .update(readFileSync(path.join(bundle, 'schemas/runtime-initialization.v1.schema.json')))
+      .digest('hex'),
+    templates: fixtureInitializationTemplates(source, bundle),
+    created_at: new Date().toISOString(),
+  };
+
+  const pending = path.join(root, RUNTIME_INITIALIZATION_PENDING_PATH);
+  const receiptPath = path.join(root, RUNTIME_INITIALIZATION_PATH);
+  const serialized = JSON.stringify(receipt);
+  writeFileSync(receiptPath, serialized);
+  writeFileSync(pending, serialized);
+
+  return { config, configPath, comment, pending, receiptPath, serialized, workspace };
+}
+
+test('consumer pending and stale configuration fence Host creation and release admission', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'consumer-config-admission-'));
 
   try {
-    mkdirSync(path.join(root, '.agent'));
-    mkdirSync(path.join(root, 'docs/agent-instructions'), { recursive: true });
-
-    for (const file of [
-      'AGENTS.md',
-      'AGENT.sidecar.md',
-      'agent-runtime.config.v1.yaml',
-      'docs/agent-instructions/documentation-policy.v1.json',
-    ])
-      copyFileSync(path.join(source, file), path.join(root, file));
-    const configPath = path.join(root, 'agent-runtime.config.v1.yaml');
-    const comment = Buffer.concat([readFileSync(configPath), Buffer.from('\n# '), Buffer.from([0xfe, 0x0a])]);
-
-    const digest = (bytes: Buffer) =>
-      'agent-runtime.config.v1.yaml:' + createHash('sha256').update(bytes).digest('hex');
-
-    writeFileSync(configPath, comment);
-    expect(readRuntimeConfigurationForObservation(root).source_digest).toBe(digest(comment));
-    const config = loadRuntimeConfig(root);
-    expect(capturedRuntimeConfigurationBinding(config).source_digest).toBe(digest(comment));
-    const configDirectories = [root, path.join(root, '.agent')];
-    const directoryTimes = () => configDirectories.map((dir) => lstatSync(dir, { bigint: true }).mtimeNs);
-    const beforeWarmLoad = directoryTimes();
-    expect(loadRuntimeConfig(root)).toBe(config);
-    expect(directoryTimes()).toEqual(beforeWarmLoad);
-
-    if (process.platform === 'linux') {
-      checkConfigLockRecovery(root, '.agent/runtime-initialization.pending.v1.json', config);
-      checkConfigLockRecovery(root, 'agent-runtime.config.v1.yaml', config);
-    }
-
-    const workspace = deriveWorkspaceId(config.repository.repository_id, root);
-
-    const receipt = {
-      schema: 'RuntimeInitialization/v1',
-      version: 1,
-      provenance: 'generated',
-      repository_id: config.repository.repository_id,
-      project_ids: config.projects.map((project) => project.project_id).sort(),
-      integrations_digest: canonicalJsonDigest(config.integrations),
-      workspace_id: workspace,
-      workspace_binding_status: 'pending',
-      bundle: config.runtime.bundle,
-      config_digest: runtimeConfigDigest(config),
-      schema_sha256: createHash('sha256')
-        .update(readFileSync(path.join(bundle, 'schemas/runtime-initialization.v1.schema.json')))
-        .digest('hex'),
-      templates: fixtureInitializationTemplates(source, bundle),
-      created_at: new Date().toISOString(),
-    };
-
-    const pending = path.join(root, '.agent/runtime-initialization.pending.v1.json');
-    writeFileSync(path.join(root, '.agent/runtime-initialization.v1.json'), JSON.stringify(receipt));
-    writeFileSync(pending, JSON.stringify(receipt));
+    const { config, configPath, comment, pending, receiptPath, serialized, workspace } = prepareAdmission(root);
     expect(() => loadRuntimeConfig(root)).not.toThrow();
     const validate = configuredHostPreOpenValidator(root, config);
     const relative = '.agent/consumer-admission-test.sqlite';
     const target = path.join(root, relative);
+
+    const openAndClose = (check: typeof validate) =>
+      closeWorkspaceDatabaseWithAdmission(openHostStateDatabase(root, relative, workspace, check));
+
+    const expectHostBlocked = () => {
+      expect(() => openAndClose(validate)).toThrow();
+      expect(existsSync(target)).toBe(false);
+    };
+
     writeFileSync(pending, JSON.stringify({ schema: 'ConsumerConfigurationOperation/v1' }));
     expect(() => openConfiguredSessionHandoffStore(root)).toThrow();
     expect(() => openConfiguredMastraSessionLedger(root)).toThrow();
     expect(existsSync(path.join(root, config.control.work_root))).toBe(false);
-    expect(() => openHostStateDatabase(root, relative, workspace, validate)).toThrow();
-    expect(existsSync(target)).toBe(false);
+    expectHostBlocked();
     writeFileSync(pending, '{');
     expect(() => loadRuntimeConfig(root)).toThrow();
     rmSync(pending);
-    const receiptPath = path.join(root, '.agent/runtime-initialization.v1.json');
-    writeFileSync(receiptPath, JSON.stringify(receipt) + '\n');
-    expect(() => openHostStateDatabase(root, relative, workspace, validate)).toThrow();
-    expect(existsSync(target)).toBe(false);
-    writeFileSync(receiptPath, JSON.stringify(receipt));
+    writeFileSync(receiptPath, serialized + '\n');
+    expectHostBlocked();
+    writeFileSync(receiptPath, serialized);
     comment[comment.length - 2] = 0xff;
     writeFileSync(configPath, comment);
-    expect(() => openHostStateDatabase(root, relative, workspace, validate)).toThrow();
-    expect(existsSync(target)).toBe(false);
-    expect(readRuntimeConfigurationForObservation(root).source_digest).toBe(digest(comment));
-    const current = loadRuntimeConfig(root);
-    expect(capturedRuntimeConfigurationBinding(current).source_digest).toBe(digest(comment));
+    expectHostBlocked();
+    const current = loadObservedConfig(root, comment);
     const getAccess = safeRepositoryAccess.requireSafeRepositoryAccess;
     let receiptReads = 0;
 
@@ -163,20 +182,15 @@ test('consumer pending and stale configuration fence Host creation and release a
 
     try {
       const validateCaptured = configuredHostPreOpenValidator(root, current);
-      expect(() => {
-        const opened = openHostStateDatabase(root, relative, workspace, validateCaptured);
-        closeWorkspaceDatabaseWithAdmission(opened);
-      }).toThrow('runtime initialization receipt changed before Host open');
+      expect(() => openAndClose(validateCaptured)).toThrow('runtime initialization receipt changed before Host open');
       expect(receiptReads).toBe(2);
       expect(existsSync(target)).toBe(false);
     } finally {
       observeReceipt.mockRestore();
-      writeFileSync(receiptPath, JSON.stringify(receipt));
+      writeFileSync(receiptPath, serialized);
     }
 
-    const valid = configuredHostPreOpenValidator(root, current);
-    const database = openHostStateDatabase(root, relative, workspace, valid);
-    closeWorkspaceDatabaseWithAdmission(database);
+    openAndClose(configuredHostPreOpenValidator(root, current));
     expect(existsSync(target)).toBe(true);
     const store = openConfiguredSessionHandoffStore(root);
     store.close();
@@ -220,9 +234,7 @@ test(
       const authorized = loadRuntimeConfig(root);
       const projectFile = path.join(root, PROJECT_CONFIGURATION_PATHS.project);
       const projectDirectory = path.dirname(projectFile);
-      const beforeReload = lstatSync(projectDirectory, { bigint: true }).mtimeNs;
-      expect(loadRuntimeConfig(root)).toBe(authorized);
-      expect(lstatSync(projectDirectory, { bigint: true }).mtimeNs).toBe(beforeReload);
+      checkWarmLoad(root, authorized, projectDirectory);
 
       if (process.platform === 'linux') {
         checkConfigLockRecovery(root, PROJECT_CONFIGURATION_PATHS.project, authorized);

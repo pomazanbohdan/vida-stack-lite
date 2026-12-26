@@ -11,59 +11,26 @@ import { maintainedSourceInventory, standaloneDiscoveryFiles } from '../tooling/
 import { runBoundedSubprocess } from './helpers/bounded-subprocess.ts';
 
 const fixtureRoot = path.resolve('clean-init-argument-fixture');
+const rootArgs = ['--project-root', fixtureRoot] as const;
+const projectArgs = [...rootArgs, '--repository', 'vida', '--project', 'agent=packages/agent'] as const;
+const operationId = '00000000-0000-4000-8000-000000000001';
+const planBinding = 'a'.repeat(64);
+const approval = ['--operation-id', operationId, '--approve-plan', planBinding] as const;
+const recovery = [...rootArgs, ...approval, '--pending-sha256', 'b'.repeat(64)] as const;
+
+const expectedProject = {
+  projectRoot: fixtureRoot,
+  repository: 'vida',
+  projectMappings: ['agent=packages/agent'],
+};
 
 test('clean-init parser accepts only explicit plan and read-only inspect inputs', () => {
-  expect(
-    cleanInitializationArguments([
-      'plan',
-      '--project-root',
-      fixtureRoot,
-      '--repository',
-      'vida',
-      '--project',
-      'agent=packages/agent',
-    ]),
-  ).toEqual({
-    mode: 'plan',
-    projectRoot: fixtureRoot,
-    repository: 'vida',
-    projectMappings: ['agent=packages/agent'],
-  });
-  expect(cleanInitializationArguments(['inspect', '--project-root', fixtureRoot])).toEqual({
-    mode: 'inspect',
-    projectRoot: fixtureRoot,
-  });
-  expect(
-    cleanInitializationArguments([
-      'apply',
-      '--project-root',
-      fixtureRoot,
-      '--repository',
-      'vida',
-      '--project',
-      'agent=packages/agent',
-      '--operation-id',
-      '00000000-0000-4000-8000-000000000001',
-      '--approve-plan',
-      'a'.repeat(64),
-    ]).mode,
-  ).toBe('apply');
+  expect(cleanInitializationArguments(['plan', ...projectArgs])).toEqual({ mode: 'plan', ...expectedProject });
+  expect(cleanInitializationArguments(['inspect', ...rootArgs])).toEqual({ mode: 'inspect', projectRoot: fixtureRoot });
+  expect(cleanInitializationArguments(['apply', ...projectArgs, ...approval]).mode).toBe('apply');
 
-  for (const mode of ['resume', 'retire'] as const) {
-    expect(
-      cleanInitializationArguments([
-        mode,
-        '--project-root',
-        fixtureRoot,
-        '--operation-id',
-        '00000000-0000-4000-8000-000000000001',
-        '--approve-plan',
-        'a'.repeat(64),
-        '--pending-sha256',
-        'b'.repeat(64),
-      ]).mode,
-    ).toBe(mode);
-  }
+  for (const mode of ['resume', 'retire'] as const)
+    expect(cleanInitializationArguments([mode, ...recovery]).mode).toBe(mode);
 });
 
 for (const args of [
@@ -78,137 +45,35 @@ for (const args of [
 }
 
 test('clean-init executor-model option is scoped to plan/apply with the supported scalar grammar', () => {
-  const root = fixtureRoot;
-  const operationId = '00000000-0000-4000-8000-000000000001';
-  const binding = 'a'.repeat(64);
-  const pending = 'b'.repeat(64);
-  expect(
-    cleanInitializationArguments([
-      'plan',
-      '--project-root',
-      root,
-      '--repository',
-      'vida',
-      '--project',
-      'agent=packages/agent',
-      '--executor-model',
-      'swe-2-flash-medium',
-    ]),
-  ).toEqual({
+  const plan = ['plan', ...projectArgs, '--executor-model'];
+  const apply = ['apply', ...projectArgs, ...approval, '--executor-model'];
+  expect(cleanInitializationArguments([...plan, 'swe-2-flash-medium'])).toEqual({
     mode: 'plan',
-    projectRoot: root,
-    repository: 'vida',
-    projectMappings: ['agent=packages/agent'],
+    ...expectedProject,
     executorModel: 'swe-2-flash-medium',
   });
-  expect(
-    cleanInitializationArguments([
-      'apply',
-      '--project-root',
-      root,
-      '--repository',
-      'vida',
-      '--project',
-      'agent=packages/agent',
-      '--operation-id',
-      operationId,
-      '--approve-plan',
-      binding,
-      '--executor-model',
-      'swe-2-flash-medium',
-    ]),
-  ).toEqual({
+  expect(cleanInitializationArguments([...apply, 'swe-2-flash-medium'])).toEqual({
     mode: 'apply',
-    projectRoot: root,
-    repository: 'vida',
-    projectMappings: ['agent=packages/agent'],
+    ...expectedProject,
     operationId,
-    planBinding: binding,
+    planBinding,
     executorModel: 'swe-2-flash-medium',
   });
 
-  for (const args of [
-    ['inspect', '--project-root', root, '--executor-model', 'm'],
-    [
-      'resume',
-      '--project-root',
-      root,
-      '--operation-id',
-      operationId,
-      '--approve-plan',
-      binding,
-      '--pending-sha256',
-      pending,
-      '--executor-model',
-      'm',
-    ],
-    [
-      'retire',
-      '--project-root',
-      root,
-      '--operation-id',
-      operationId,
-      '--approve-plan',
-      binding,
-      '--pending-sha256',
-      pending,
-      '--executor-model',
-      'm',
-    ],
-    [
-      'plan',
-      '--project-root',
-      root,
-      '--repository',
-      'vida',
-      '--project',
-      'agent=packages/agent',
-      '--executor-model',
-      'bad model',
-    ],
-    [
-      'plan',
-      '--project-root',
-      root,
-      '--repository',
-      'vida',
-      '--project',
-      'agent=packages/agent',
-      '--executor-model',
-      '-leading',
-    ],
-    [
-      'apply',
-      '--project-root',
-      root,
-      '--repository',
-      'vida',
-      '--project',
-      'agent=packages/agent',
-      '--operation-id',
-      operationId,
-      '--approve-plan',
-      binding,
-      '--executor-model',
-      'a'.repeat(129),
-    ],
-    [
-      'apply',
-      '--project-root',
-      root,
-      '--repository',
-      'vida',
-      '--project',
-      'agent=packages/agent',
-      '--operation-id',
-      operationId,
-      '--approve-plan',
-      binding,
-      '--executor-model',
-    ],
-  ]) {
-    expect(() => cleanInitializationArguments(args)).toThrow();
-  }
+  const longestModel = 'a'.repeat(128);
+  expect(cleanInitializationArguments([...apply, longestModel])).toMatchObject({ executorModel: longestModel });
+
+  const failures = [
+    [['inspect', ...rootArgs, '--executor-model', 'm'], 'Invalid clean-init option'],
+    [['resume', ...recovery, '--executor-model', 'm'], 'Invalid clean-init option'],
+    [['retire', ...recovery, '--executor-model', 'm'], 'Invalid clean-init option'],
+    [[...plan, 'bad model'], 'Invalid --executor-model'],
+    [[...plan, '-leading'], 'Invalid --executor-model'],
+    [[...apply, 'a'.repeat(129)], 'Invalid --executor-model'],
+    [apply, 'Invalid or duplicate --executor-model'],
+  ] as const;
+
+  for (const [args, message] of failures) expect(() => cleanInitializationArguments(args)).toThrow(new Error(message));
 });
 
 test('clean-init is present in public command contracts and package dispatch', () => {
@@ -250,9 +115,7 @@ test('clean-init parser preserves required-input and error-order diagnostics', (
   const plan = ['plan', '--project-root', fixtureRoot];
   const apply = ['apply', '--project-root', fixtureRoot, '--repository', 'vida', '--project', 'agent=.'];
   const resume = ['resume', '--project-root', fixtureRoot];
-  const operationId = '00000000-0000-4000-8000-000000000001';
-  const binding = 'a'.repeat(64);
-  const pending = [...resume, '--operation-id', operationId, '--approve-plan', binding];
+  const pending = [...resume, ...approval];
 
   const failures = [
     [['archive'], 'Invalid clean-init mode'],
@@ -265,14 +128,14 @@ test('clean-init parser preserves required-input and error-order diagnostics', (
     ],
     [pending, 'resume requires --operation-id, --approve-plan and exact --pending-sha256'],
     [
-      [...apply, '--approve-plan', binding],
+      [...apply, '--approve-plan', planBinding],
       'apply requires --operation-id and --approve-plan from the exact reviewed plan',
     ],
     [
-      [...apply, '--operation-id', 'invalid', '--approve-plan', binding],
+      [...apply, '--operation-id', 'invalid', '--approve-plan', planBinding],
       'apply requires --operation-id and --approve-plan from the exact reviewed plan',
     ],
-    [[...apply, '--approve-plan', binding, '--approve-plan', binding], 'Invalid or duplicate --approve-plan'],
+    [[...apply, '--approve-plan', planBinding, '--approve-plan', planBinding], 'Invalid or duplicate --approve-plan'],
   ] as const;
 
   for (const [args, message] of failures) expect(() => cleanInitializationArguments(args)).toThrow(new Error(message));

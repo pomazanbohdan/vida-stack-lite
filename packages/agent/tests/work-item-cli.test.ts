@@ -7,7 +7,12 @@ import { parse } from 'yaml';
 import { isPlainRecord } from '../src/contracts/public-ingress.ts';
 import { productModelSchema } from '../src/config/product-model.ts';
 import { CONSUMER_CLEAN_INITIALIZATION_PENDING_PATH } from '../src/config/project-paths.ts';
-import type { ReclassifyLocalWorkItemRequest, ReparentLocalWorkItemRequest } from '../src/work-items/store.ts';
+import type {
+  LocalWorkItemReference,
+  LocalWorkItemRequest,
+  ReclassifyLocalWorkItemRequest,
+  ReparentLocalWorkItemRequest,
+} from '../src/work-items/store.ts';
 import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 
 const entrypoint = path.join(import.meta.dirname, '../bin/vida-agent.ts');
@@ -32,14 +37,19 @@ function cli(root: string, args: string[]) {
 
   if (!(stdout || stderr)) throw new Error(`${args[0]} returned no CLI result (exit ${status}).`);
   const result: unknown = JSON.parse(stdout || stderr);
-  expect(isPlainRecord(result)).toBe(true);
 
   if (!isPlainRecord(result)) throw new Error('Expected a JSON CLI result.');
+
+  if (args[0] === 'work-item') {
+    expect(result.status === 'blocked' ? stdout : stderr).toBe('');
+  }
 
   return { exit: status, result };
 }
 
-function record(result: Record<string, unknown>) {
+function created(response: ReturnType<typeof cli>) {
+  expect(response).toMatchObject({ exit: 0, result: { status: 'applied' } });
+  const { result } = response;
   const item = result.item;
 
   if (!isPlainRecord(item) || !isStringValue(item.internal_id) || !isStringValue(item.key))
@@ -58,6 +68,78 @@ function initialize(root: string) {
   const input = path.join(root, 'setup.json');
   writeFileSync(input, JSON.stringify({ projectRoot: root, model, reconcile: false }));
   expect(cli(root, ['init', '--product-model', input])).toMatchObject({ exit: 0 });
+}
+
+function workItemRequests(root: string, selection: string[]) {
+  return (
+    mode: string,
+    input: LocalWorkItemRequest | LocalWorkItemReference | { operation_id: string },
+    selectionArgs = selection,
+  ) => {
+    writeFileSync(path.join(root, 'request.json'), JSON.stringify(input));
+
+    return cli(root, ['work-item', mode, ...selectionArgs, '--request', 'request.json']);
+  };
+}
+
+function verifyHierarchyAndRetry(request: ReturnType<typeof workItemRequests>) {
+  const parent = created(request('create', { operation_id: 'parent', type_code: 'PBI', title: 'Delivery' }));
+
+  const child = created(
+    request('create', {
+      operation_id: 'child',
+      type_code: 'TASK',
+      title: 'Check release',
+      description: 'Verify fixtures',
+      provider_refs: { local: 'CHECK-2' },
+    }),
+  );
+
+  expect(child).toMatchObject({ key: 'VIDA-AGENT-TASK-2', number: 2, revision: 1, parent_id: null });
+
+  const reparent = {
+    operation_id: 'link',
+    internal_id: child.internal_id,
+    expected_revision: 1,
+    parent_id: parent.internal_id,
+  } satisfies ReparentLocalWorkItemRequest;
+
+  expect(request('reparent', reparent)).toMatchObject({
+    exit: 0,
+    result: { status: 'applied', item: { parent_id: parent.internal_id, revision: 2, key: child.key } },
+  });
+
+  const reclassify = {
+    operation_id: 'classify',
+    internal_id: child.internal_id,
+    expected_revision: 2,
+    type_code: 'BUG',
+  } satisfies ReclassifyLocalWorkItemRequest;
+
+  const expectedItem = {
+    internal_id: child.internal_id,
+    key: 'VIDA-AGENT-BUG-2',
+    aliases: [child.key],
+    number: 2,
+    revision: 3,
+    parent_id: parent.internal_id,
+    description: 'Verify fixtures',
+    provider_refs: { local: 'CHECK-2' },
+  };
+
+  const expectItem = (response: ReturnType<typeof cli>, status: 'applied' | 'found' | 'already_applied') => {
+    expect(response).toMatchObject({ exit: 0, result: { status, item: expectedItem } });
+  };
+
+  expectItem(request('reclassify', reclassify), 'applied');
+  expectItem(request('resolve', { alias: child.key }), 'found');
+  expectItem(request('resume', { operation_id: 'classify' }), 'already_applied');
+  expect(request('reclassify', { ...reclassify, operation_id: 'stale', type_code: 'TASK' })).toMatchObject({
+    exit: 1,
+    result: { status: 'rejected', reason: 'stale work item revision' },
+  });
+
+  return expectedItem;
 }
 
 test('public help declares the WorkItem command without project state', () => {
@@ -85,11 +167,7 @@ test('public WorkItem commands use the initialized product, hierarchy, stable id
     const beforeConfig = readFileSync(configFile);
     const selection = ['--project-root', root, '--repository', 'vida-agent', '--project', 'agent'];
 
-    const request = (mode: string, input: Record<string, unknown>, selectionArgs = selection) => {
-      writeFileSync(path.join(root, 'request.json'), JSON.stringify(input));
-
-      return cli(root, ['work-item', mode, ...selectionArgs, '--request', 'request.json']);
-    };
+    const request = workItemRequests(root, selection);
 
     expect(cli(root, ['work-item', 'inspect', ...selection])).toEqual({ exit: 0, result: { status: 'absent' } });
     expect(request('create', { operation_id: 'disabled', type_code: 'FEATURE', title: 'Disabled' })).toMatchObject({
@@ -97,70 +175,9 @@ test('public WorkItem commands use the initialized product, hierarchy, stable id
       result: { status: 'rejected' },
     });
     expect(existsSync(storeRoot)).toBe(false);
-    const parentResult = request('create', { operation_id: 'parent', type_code: 'PBI', title: 'Delivery' });
-    expect(parentResult).toMatchObject({ exit: 0, result: { status: 'applied' } });
-    const parent = record(parentResult.result);
-
-    const childResult = request('create', {
-      operation_id: 'child',
-      type_code: 'TASK',
-      title: 'Check release',
-      description: 'Verify fixtures',
-      provider_refs: { local: 'CHECK-2' },
-    });
-
-    expect(childResult).toMatchObject({ exit: 0, result: { status: 'applied' } });
-    const child = record(childResult.result);
-    expect(child).toMatchObject({ key: 'VIDA-AGENT-TASK-2', number: 2, revision: 1, parent_id: null });
-
-    const reparent = {
-      operation_id: 'link',
-      internal_id: child.internal_id,
-      expected_revision: 1,
-      parent_id: parent.internal_id,
-    } satisfies ReparentLocalWorkItemRequest;
-
-    expect(request('reparent', reparent)).toMatchObject({
-      exit: 0,
-      result: { status: 'applied', item: { parent_id: parent.internal_id, revision: 2, key: child.key } },
-    });
-
-    const reclassify = {
-      operation_id: 'classify',
-      internal_id: child.internal_id,
-      expected_revision: 2,
-      type_code: 'BUG',
-    } satisfies ReclassifyLocalWorkItemRequest;
-
-    const expectedItem = {
-      internal_id: child.internal_id,
-      key: 'VIDA-AGENT-BUG-2',
-      aliases: [child.key],
-      number: 2,
-      revision: 3,
-      parent_id: parent.internal_id,
-      description: 'Verify fixtures',
-      provider_refs: { local: 'CHECK-2' },
-    };
-
-    expect(request('reclassify', reclassify)).toMatchObject({
-      exit: 0,
-      result: { status: 'applied', item: expectedItem },
-    });
-    expect(request('resolve', { alias: child.key })).toMatchObject({
-      exit: 0,
-      result: { status: 'found', item: expectedItem },
-    });
-    expect(request('resume', { operation_id: 'classify' })).toMatchObject({
-      exit: 0,
-      result: { status: 'already_applied', item: expectedItem },
-    });
-    expect(request('reclassify', { ...reclassify, operation_id: 'stale', type_code: 'TASK' })).toMatchObject({
-      exit: 1,
-      result: { status: 'rejected', reason: 'stale work item revision' },
-    });
+    const expectedItem = verifyHierarchyAndRetry(request);
     const codex = [...selection.slice(0, -1), 'codex'];
-    expect(request('resolve', { uuid: child.internal_id }, codex)).toEqual({
+    expect(request('resolve', { uuid: expectedItem.internal_id }, codex)).toEqual({
       exit: 1,
       result: { status: 'not_found' },
     });
@@ -181,7 +198,7 @@ test('public WorkItem commands use the initialized product, hierarchy, stable id
 
     if (!Array.isArray(items)) throw new Error('Expected an inspected item inventory.');
     const records: unknown[] = items;
-    expect(records.find((item) => isPlainRecord(item) && item.internal_id === child.internal_id)).toMatchObject(
+    expect(records.find((item) => isPlainRecord(item) && item.internal_id === expectedItem.internal_id)).toMatchObject(
       expectedItem,
     );
     expect(readFileSync(configFile)).toEqual(beforeConfig);

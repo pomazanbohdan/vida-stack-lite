@@ -21,11 +21,7 @@ function fixtureRoot(): string {
   const root = mkdtempSync(path.join(os.tmpdir(), 'sdk-formation-capture-'));
   ownedRoots.push(root);
 
-  const write = (relative: string, contents = 'fixture\n'): void => {
-    const file = path.join(root, relative);
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, contents);
-  };
+  const write = (relative: string, contents: string): void => writeFixtureFile(root, relative, contents);
 
   write('src/index.ts', "export { value } from './value.js';\n");
   write('src/value.ts', 'export const value = 1;\n');
@@ -46,6 +42,89 @@ afterEach(() => {
 
 async function expectRejected<T>(action: () => Promise<T>, expected: RegExp): Promise<void> {
   await expectRejection(Promise.resolve().then(action), expected);
+}
+
+async function sdkQualityFixture(sdkTest: string) {
+  const root = fixtureRoot();
+
+  for (const file of coverageToolInputs) {
+    if (['package.json', 'bun.lock', '.bun-version', 'bunfig.toml'].includes(file)) continue;
+    writeFixtureFile(root, file, 'export const inert = true;\n');
+  }
+
+  writeFixtureFile(
+    root,
+    'package.json',
+    JSON.stringify({ version: '1.2.3', files: ['src/**', 'bin/**'], engines: { node: '24.x' }, scripts: {} }),
+  );
+  writeFixtureFile(root, 'bin/cli-metadata.ts', 'export const inert = true;\n');
+
+  for (const file of new Set([
+    'tests/sdk-package-compatibility.test.ts',
+    'tests/paused-replacement-entrypoint.test.ts',
+    sdkTest,
+  ])) {
+    writeFixtureFile(
+      root,
+      file,
+      `import ${JSON.stringify(path.posix.relative(path.posix.dirname(file), 'bin/cli-metadata.ts'))};\n`,
+    );
+  }
+
+  writeFixtureFile(root, 'TESTING.md', '# Captured launcher fixture contract\n');
+  writeFixtureFile(root, 'templates/inert.yaml', 'inert: true\n');
+  writeFixtureFile(root, 'instructions/inert.md', 'inert\n');
+  writeFixtureFile(root, 'tooling/build-package.ts', "import './sdk-leaf.ts';\n");
+  writeFixtureFile(root, 'tooling/sdk-leaf.ts', "import './build-package.ts';\n");
+  const sdkInputs = await captureSdkFormationInputs(root);
+
+  const bytes = Buffer.from('export const inert = true;\n');
+  const digest = sha256(bytes);
+
+  const outputs = expectedJavascriptFiles.map((member) => {
+    const file = 'dist/src/' + member;
+    writeFixtureFile(root, file, bytes);
+
+    return { path: file, bytes: bytes.length, sha256: digest };
+  });
+
+  const receipt = {
+    schema: 'CandidatePackageBuild/v1',
+    version: '1.2.3',
+    declared_node_engine: '24.x',
+    declaration_runtime: 'bun',
+    bun_version: Bun.version,
+    production_entrypoints: ['dist/src/index.js', 'dist/src/trusted-host.js'],
+    test_issuers_shipped: false,
+    schemas: 1,
+    inputs: [...sdkInputs].map(([file, bytes]) => ({ path: file, bytes: bytes.length, sha256: sha256(bytes) })),
+    outputs,
+    virtual_runtime_entry: { path: 'src/runtime.ts', sha256: 'a'.repeat(64) },
+    dependency_custody:
+      'External node_modules is linked; selected manifest and frozen lock are captured, dependency bytes are outside snapshot custody.',
+  };
+
+  writeFixtureFile(root, 'dist/sdk-formation.json', JSON.stringify(receipt));
+
+  return { root, sdkInputs, receipt };
+}
+
+function cyclicToolingFixture() {
+  const root = fixtureRoot();
+  writeFileSync(
+    path.join(root, 'tooling/build-package.ts'),
+    "import './leaf.js';\nimport 'fixture-external-package';\n",
+  );
+  writeFileSync(path.join(root, 'tooling/leaf.ts'), "import './cycle.mjs';\n");
+  writeFileSync(path.join(root, 'tooling/cycle.ts'), "import './leaf.js';\n");
+
+  return root;
+}
+
+function expectProjection(projected: ReadonlyMap<string, Buffer>, captured: ReadonlyMap<string, Buffer>) {
+  expect([...projected.keys()]).toEqual([...captured.keys()]);
+
+  for (const [file, bytes] of captured) expect(projected.get(file)).toEqual(bytes);
 }
 
 describe('SDK formation capture projection', () => {
@@ -71,58 +150,7 @@ describe('SDK formation capture projection', () => {
   ] as const)(
     'joins %s quality capture to SDK formation without another input read and rejects stale artifacts',
     async (mode, sdkTest) => {
-      const root = fixtureRoot();
-
-      for (const file of coverageToolInputs) {
-        if (['package.json', 'bun.lock', '.bun-version', 'bunfig.toml'].includes(file)) continue;
-        writeFixtureFile(root, file, 'export const inert = true;\n');
-      }
-
-      writeFixtureFile(
-        root,
-        'package.json',
-        JSON.stringify({ version: '1.2.3', files: ['src/**', 'bin/**'], engines: { node: '24.x' }, scripts: {} }),
-      );
-      writeFixtureFile(root, 'bin/cli-metadata.ts', 'export const inert = true;\n');
-      writeFixtureFile(root, 'tests/sdk-package-compatibility.test.ts', "import '../bin/cli-metadata.ts';\n");
-      writeFixtureFile(root, 'tests/paused-replacement-entrypoint.test.ts', "import '../bin/cli-metadata.ts';\n");
-      writeFixtureFile(
-        root,
-        sdkTest,
-        `import ${JSON.stringify(path.posix.relative(path.posix.dirname(sdkTest), 'bin/cli-metadata.ts'))};\n`,
-      );
-      writeFixtureFile(root, 'TESTING.md', '# Captured launcher fixture contract\n');
-      writeFixtureFile(root, 'templates/inert.yaml', 'inert: true\n');
-      writeFixtureFile(root, 'instructions/inert.md', 'inert\n');
-      writeFixtureFile(root, 'tooling/build-package.ts', "import './sdk-leaf.ts';\n");
-      writeFixtureFile(root, 'tooling/sdk-leaf.ts', "import './build-package.ts';\n");
-      const sdkInputs = await captureSdkFormationInputs(root);
-
-      const outputs = expectedJavascriptFiles.map((member) => {
-        const file = 'dist/src/' + member;
-        const bytes = Buffer.from('export const inert = true;\n');
-        writeFixtureFile(root, file, bytes);
-
-        return { path: file, bytes: bytes.length, sha256: sha256(bytes) };
-      });
-
-      const receipt = {
-        schema: 'CandidatePackageBuild/v1',
-        version: '1.2.3',
-        declared_node_engine: '24.x',
-        declaration_runtime: 'bun',
-        bun_version: Bun.version,
-        production_entrypoints: ['dist/src/index.js', 'dist/src/trusted-host.js'],
-        test_issuers_shipped: false,
-        schemas: 1,
-        inputs: [...sdkInputs].map(([file, bytes]) => ({ path: file, bytes: bytes.length, sha256: sha256(bytes) })),
-        outputs,
-        virtual_runtime_entry: { path: 'src/runtime.ts', sha256: 'a'.repeat(64) },
-        dependency_custody:
-          'External node_modules is linked; selected manifest and frozen lock are captured, dependency bytes are outside snapshot custody.',
-      };
-
-      writeFixtureFile(root, 'dist/sdk-formation.json', JSON.stringify(receipt));
+      const { root, sdkInputs, receipt } = await sdkQualityFixture(sdkTest);
       const selectedSource = mode === 'focused-bin' ? 'bin/cli-metadata.ts' : 'src/index.ts';
 
       const selection =
@@ -151,9 +179,7 @@ describe('SDK formation capture projection', () => {
       }
 
       const projected = sdkFormationInputsFromQualityCapture(inputs);
-      expect([...projected.selectedInputs.keys()]).toEqual([...sdkInputs.keys()]);
-
-      for (const [file, bytes] of sdkInputs) expect(projected.selectedInputs.get(file)).toEqual(bytes);
+      expectProjection(projected.selectedInputs, sdkInputs);
 
       if (mode === 'full') expect(inputs.sources.map((entry) => entry.path)).toContain('bin/cli-metadata.ts');
 
@@ -203,13 +229,7 @@ describe('SDK formation capture projection', () => {
     },
   );
   test('projects the formation inventory from already captured bytes', async () => {
-    const root = fixtureRoot();
-    writeFileSync(
-      path.join(root, 'tooling/build-package.ts'),
-      "import './leaf.js';\nimport 'fixture-external-package';\n",
-    );
-    writeFileSync(path.join(root, 'tooling/leaf.ts'), "import './cycle.mjs';\n");
-    writeFileSync(path.join(root, 'tooling/cycle.ts'), "import './leaf.js';\n");
+    const root = cyclicToolingFixture();
     const captured = await captureSdkFormationInputs(root);
 
     const projected = projectSdkFormationInputBytes({
@@ -219,9 +239,7 @@ describe('SDK formation capture projection', () => {
       buildToolPaths: ['tooling/leaf.ts', 'tooling/cycle.ts'],
     });
 
-    expect([...projected.keys()]).toEqual([...captured.keys()]);
-
-    for (const [file, bytes] of captured) expect(projected.get(file)).toEqual(bytes);
+    expectProjection(projected, captured);
   });
 
   test('rejects missing bytes and additional captured source or schema drift', () => {
@@ -270,13 +288,7 @@ describe('SDK formation capture projection', () => {
   });
 
   test('follows transitive local tooling imports, extension aliases and cycles, excluding bare imports', async () => {
-    const root = fixtureRoot();
-    writeFileSync(
-      path.join(root, 'tooling/build-package.ts'),
-      "import './leaf.js';\nimport 'fixture-external-package';\n",
-    );
-    writeFileSync(path.join(root, 'tooling/leaf.ts'), "import './cycle.mjs';\n");
-    writeFileSync(path.join(root, 'tooling/cycle.ts'), "import './leaf.js';\n");
+    const root = cyclicToolingFixture();
     const captured = await captureSdkFormationInputs(root);
     expect(captured.has('tooling/leaf.ts')).toBe(true);
     expect(captured.has('tooling/cycle.ts')).toBe(true);
