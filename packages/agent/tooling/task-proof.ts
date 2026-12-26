@@ -139,6 +139,7 @@ type Registration = {
   column: number;
   title: string;
   literal?: string;
+  matrix: string[] | undefined;
   conditional: boolean;
   identity: string;
   fingerprint: string;
@@ -240,6 +241,43 @@ function guardedCallee(node: Extract<Node, { type: 'CallExpression' }>) {
   return guarded;
 }
 
+// Only a directly guarded, statically enumerable table can prove a skipped registration.
+function conditionalRows(factory: Node, title: Node | undefined) {
+  if (
+    factory.type !== 'CallExpression' ||
+    factory.callee.type !== 'MemberExpression' ||
+    staticMemberName(factory.callee) !== 'each'
+  )
+    return;
+  const guard = factory.callee.object;
+
+  if (
+    guard.type !== 'CallExpression' ||
+    !permitsConditionalSkip(staticMemberName(guard.callee)) ||
+    !disabledCall(guard)
+  )
+    return;
+  const input = factory.arguments[0];
+  const rows = input?.type === 'TSAsExpression' ? input.expression : input;
+
+  if (
+    rows?.type !== 'ArrayExpression' ||
+    !rows.elements.length ||
+    factory.arguments.length !== 1 ||
+    title?.type !== 'StringLiteral' ||
+    !/^[^%]*%s[^%]*$/u.test(title.value)
+  )
+    return;
+  const names: string[] = [];
+
+  for (const row of rows.elements) {
+    if (row?.type !== 'StringLiteral' && row?.type !== 'NumericLiteral') return;
+    names.push(title.value.replace('%s', () => String(row.value)));
+  }
+
+  return names;
+}
+
 function inspectSuite(file: string, text: string, registrationsInSource = testRegistrationSites(text, file)) {
   const ast = parse(text, { sourceType: 'unambiguous', plugins: typescriptSyntaxPlugins(file) });
   const sites = new Map(registrationsInSource.map((site) => [site.start, site]));
@@ -280,6 +318,7 @@ function inspectSuite(file: string, text: string, registrationsInSource = testRe
     ]);
 
     registrations.push({
+      matrix: conditionalRows(node.callee, title),
       line: site.line,
       column: site.column,
       title: text.slice(site.title_start, site.title_end),
@@ -537,7 +576,8 @@ export function stagedTaskProof(snapshot: StagedGitSnapshotContext, mandatory = 
     if (fresh) added.set(file, fresh);
 
     links.check(file);
-    registrations.push({ file, before: prior.count, after: current.count });
+    const matrix = current.registrations.some((entry) => entry.matrix);
+    registrations.push({ file, before: prior.count, after: current.count, ...(matrix && { matrix }) });
   }
 
   const retirements = [];
@@ -726,15 +766,26 @@ export function requireFocusedCases(xml: string, files: string[], cases: string[
 
 /** Count each conditional skip once. Expanded rows cannot stand in for a missing literal case. */
 function matchedSkips(xml: string, files: string[], registrations: Registration[]) {
-  const names = registrations.flatMap(({ literal }) => (literal === undefined ? [] : [literal]));
+  const names = registrations.flatMap(({ literal, matrix }) => matrix ?? (literal === undefined ? [] : [literal]));
   const remaining = registrationCounts(names);
 
-  const eligible = new Set<string>();
+  const eligible = new Map<string, Registration>();
+  const matrices = new Set<string>();
 
-  for (const { literal, conditional } of registrations)
-    if (conditional && literal !== undefined && remaining.get(literal) === 1) eligible.add(literal);
+  for (const registration of registrations) {
+    const { literal, conditional, matrix } = registration;
 
-  let skipped = 0;
+    for (const name of matrix ?? []) {
+      matrices.add(name);
+
+      if (remaining.get(name) !== 1) throw new Error('Ambiguous matrix row in staged JUnit: ' + name);
+      eligible.set(name, registration);
+    }
+
+    if (conditional && literal !== undefined && remaining.get(literal) === 1) eligible.set(literal, registration);
+  }
+
+  const skipped = new Map<Registration, number>();
 
   observeJUnitCases(
     xml,
@@ -742,9 +793,14 @@ function matchedSkips(xml: string, files: string[], registrations: Registration[
     (row) => {
       const name = junitTitle(row.name);
 
+      if (matrices.has(name) && !remaining.has(name)) throw new Error('Duplicate matrix row in staged JUnit: ' + name);
+
       if (row.outcome === 'skipped') {
-        if (!eligible.delete(name)) throw new Error('Unexpected skipped test in staged JUnit: ' + name);
-        skipped++;
+        const owner = eligible.get(name);
+
+        if (!owner) throw new Error('Unexpected skipped test in staged JUnit: ' + name);
+        eligible.delete(name);
+        skipped.set(owner, (skipped.get(owner) ?? 0) + 1);
       }
 
       const count = remaining.get(name);
@@ -758,7 +814,16 @@ function matchedSkips(xml: string, files: string[], registrations: Registration[
   if (remaining.size)
     throw new Error('Missing executed test registrations in staged JUnit: ' + [...remaining.keys()].join(', '));
 
-  return skipped;
+  for (const [owner, count] of skipped)
+    if (owner.matrix && owner.matrix.length !== count)
+      throw new Error('Partial matrix skip in staged JUnit: ' + owner.title);
+
+  const extraRows = registrations.reduce(
+    (total, entry) => total + (entry.matrix && !skipped.has(entry) ? entry.matrix.length - 1 : 0),
+    0,
+  );
+
+  return { skipped: skipped.size, extraRows };
 }
 
 function requireReusedCases(xml: string, files: string[], cases: ReadonlySet<string>) {
@@ -845,10 +910,11 @@ export function runTaskProof(
       gateControls.push({ file: row.file, registered, passed: row.counts.passed });
     }
 
-    const plannedCount = cases?.length ?? proof.registrations.find((entry) => entry.file === file)?.after;
+    const plan = proof.registrations.find((entry) => entry.file === file);
+    const plannedCount = cases?.length ?? plan?.after;
 
     const suite =
-      file && (plannedCount === undefined || reusedCases || (!cases && result.totals.skipped))
+      file && (plannedCount === undefined || reusedCases || (!cases && (plan?.matrix || result.totals.skipped)))
         ? inspectSuite(file.slice(prefix.length), readFileSync(path.join(root, file), 'utf8'))
         : undefined;
 
@@ -858,10 +924,13 @@ export function runTaskProof(
 
     if (reusedCases && suite?.empty) throw new Error('Empty test in reused suite: ' + file);
 
-    const skipped = !cases && suite && result.totals.skipped ? matchedSkips(xml, files, suite.registrations) : 0;
+    const { skipped, extraRows } =
+      !cases && suite && (result.totals.skipped || suite.registrations.some((entry) => entry.matrix))
+        ? matchedSkips(xml, files, suite.registrations)
+        : { skipped: 0, extraRows: 0 };
 
     const properties = requireExecutedProof(
-      registered - skipped,
+      registered - skipped + extraRows,
       result.totals.passed,
       generated ? readFileSync(observation, 'utf8').trim().split(/\r?\n/u) : [],
     );

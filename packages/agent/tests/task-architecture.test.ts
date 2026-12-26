@@ -360,6 +360,19 @@ test('existing proof suites execute their registrations and named reused cases',
   expect(() => run(automatic, conditional, ['native', 'extra'], ['one'])).toThrow(/Unexpected skipped/u);
   expect(() => run(automatic, conditional, ['extra'], ['native'])).toThrow(/Missing executed/u);
   expect(() => run(automatic, conditional, ['one'], ['native', 'native'])).toThrow(/Unexpected skipped/u);
+  const matrix = conditional.replace("('native'", ".each([0,'timeout'] as const)('native %s'");
+  const rows = ['native 0', 'native timeout'];
+  expect(() => run(automatic, matrix, ['one'], rows)).not.toThrow();
+  expect(() => run(automatic, matrix, ['one', ...rows])).not.toThrow();
+  expect(() => run(automatic, matrix, ['one', 'native 0', 'extra'])).toThrow();
+  expect(() => run(automatic, matrix, ['one', ...rows, ...rows])).toThrow();
+  const collision = matrix.replace("('one'", "('native 0'");
+  expect(() => run(automatic, collision, ['native 0'], rows)).toThrow();
+
+  for (const invalid of [['native 0'], ['native timeout', 'native timeout'], ['native 0', 'native other']])
+    expect(() => run(automatic, matrix, ['one'], invalid)).toThrow();
+  expect(() => run(automatic, matrix, ['one', 'native timeout'], ['native 0'])).toThrow();
+
   expect(() => run(reused, example, ['one'])).not.toThrow();
   expect(() => run(reused, example, ['one extra'])).toThrow(/Reused test case is missing/u);
   expect(() => run(reused, example, [' one '])).toThrow(/Reused test case is missing/u);
