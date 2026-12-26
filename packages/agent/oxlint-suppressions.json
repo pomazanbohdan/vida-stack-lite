@@ -1593,23 +1593,6 @@
       "count": 33
     }
   },
-  "tests/runtime-config-yaml.test.ts": {
-    "anti-slop/no-known-value-widening": {
-      "count": 1
-    },
-    "anti-slop/no-runtime-typeof": {
-      "count": 3
-    },
-    "anti-slop/no-unknown-parameters": {
-      "count": 14
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 4
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
-    }
-  },
   "tests/runtime-kernel-composition.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 1
