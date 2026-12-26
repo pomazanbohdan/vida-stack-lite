@@ -17,12 +17,10 @@ import { standaloneRuntime } from './bun.ts';
 import { exactKeys, isRecord, isString, isStringArray } from './run-request-fields.ts';
 import { isStateVersion, isWorkIdentity } from '../src/contracts/run-state-guards.ts';
 
-import {
-  isTerminalOwnerReleaseRequest,
-  terminalRequestDigest,
-  type TerminalOwnerEvidenceReference,
-  type TerminalOwnerReleaseInspection,
-  type TerminalOwnerSuspension,
+import type {
+  TerminalOwnerEvidenceReference,
+  TerminalOwnerReleaseInspection,
+  TerminalOwnerSuspension,
 } from '../src/contracts/terminal-owner-release-request.ts';
 import {
   runRepeatedOptions,
@@ -139,6 +137,9 @@ if (isRunMain && process.argv[2] === '--help') {
   await printRunHelp(process.argv.slice(2));
   process.exit(0);
 }
+
+const { isTerminalOwnerReleaseRequest, terminalRequestDigest } =
+  await import('../src/contracts/terminal-owner-release-request.ts');
 
 const { canonicalJson, canonicalJsonDigest, structuredJsonValue } =
   await import('../src/contracts/canonical-json-core.ts');
