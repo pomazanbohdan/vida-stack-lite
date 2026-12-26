@@ -9,6 +9,7 @@ import {
 } from './contracts/canonical-json-core.js';
 import { validateWorkState } from './contracts/work-state-schema.js';
 import { rolloverReleaseSelector } from './orchestration/resume-paused-local-work.js';
+import { terminalRolloverRequests } from './contracts/terminal-owner-release-request.js';
 import {
   assertNoPendingRollover,
   assertRolloverPublication,
@@ -23,6 +24,7 @@ import {
   readWorkspaceLedgerRollover,
   readWorkspacePausedReleaseArchive,
   readBookkeepingArchive,
+  readTerminalOwnerArchive,
   assertBookkeepingRelease,
   rolloverSuccessor,
   type RolloverPause,
@@ -10558,6 +10560,43 @@ export class HostStateStore {
       .deferred();
   }
 
+  readTerminalReleaseArchive(point: PausedReleasePoint) {
+    requireState(!this.#database.inTransaction, 'nested terminal release inspection forbidden');
+
+    return this.#database.transaction(() => this.#verifiedTerminalArchive(point)).deferred();
+  }
+
+  #verifiedTerminalArchive(point: PausedReleasePoint) {
+    const archive = readTerminalOwnerArchive(this.#database, this.#workspaceId, point);
+
+    if (!archive) return undefined;
+    const { work, workVersion } = this.#read(point.identity);
+    requireState(
+      work !== null &&
+        work.lease === null &&
+        work.execution.status === 'suspended' &&
+        sameJson(workVersion, point.work_version),
+      'terminal release Work differs',
+    );
+    const { locator, ledger } = archive;
+
+    const release = rolloverReleaseSelector(ledger)(
+      work.binding.allowed_resources,
+      point.identity,
+      work.binding.work_source_revision,
+      { terminal: locator.terminal, attempt: point.attempt, journalDigest: point.journal_version.digest },
+    );
+
+    requireState(
+      release.ticket_id === locator.ticket_id &&
+        release.claim_id === locator.claim_id &&
+        release.release_operation_id === locator.release_operation_id,
+      'terminal owner archive release differs',
+    );
+
+    return archive;
+  }
+
   readReadonlyBookkeepingArchive(point: PausedReleasePoint) {
     const read = () => readBookkeepingArchive(this.#database, this.#workspaceId, point);
 
@@ -10577,15 +10616,20 @@ export class HostStateStore {
    * One explicit rollover under the caller's held fence: archive, receipt, paused-release locators and
    * the empty successor commit together. Nothing triggers it; the caller releases the fence after it.
    */
-  commitLedgerRollover(receipt: MaintenanceFenceReceipt, expectedLedger: StateVersion): LedgerRolloverReceipt {
+  commitLedgerRollover(
+    receipt: MaintenanceFenceReceipt,
+    expectedLedger: StateVersion,
+    terminalRequests: readonly Uint8Array[] = [],
+  ): LedgerRolloverReceipt {
+    const terminals = terminalRolloverRequests(terminalRequests);
     const input = snapshot(receipt);
     const head = snapshot(expectedLedger);
     requireState(!this.#database.inTransaction, 'nested host state transaction forbidden');
 
-    const committed = this.#rolloverPhase(input, head, 'prepare');
+    const committed = this.#rolloverPhase(input, head, 'prepare', terminals);
 
     if (committed) return committed;
-    const published = this.#rolloverPhase(input, head, 'publish');
+    const published = this.#rolloverPhase(input, head, 'publish', terminals);
     requireState(published !== null, 'Ledger rollover receipt missing');
 
     return published;
@@ -10595,6 +10639,7 @@ export class HostStateStore {
     input: MaintenanceFenceReceipt,
     expectedLedger: StateVersion,
     phase: 'prepare' | 'publish',
+    terminals: ReturnType<typeof terminalRolloverRequests>,
   ): LedgerRolloverReceipt | null {
     return this.#transactionWithProducerFence(() => {
       assertLedgerRolloverSchema(this.#database);
@@ -10638,7 +10683,7 @@ export class HostStateStore {
         maintenance_generation: fence.generation,
       };
 
-      const points = this.#linkPausedWorksForRollover(works, ledger, { operation_id: operationId, archive });
+      const points = this.#linkPausedWorksForRollover(works, ledger, { operation_id: operationId, archive }, terminals);
       bindPendingRollover(this.#database, rollover, canonicalJsonDigest(fence), phase);
 
       if (phase === 'prepare') return null;
@@ -10677,6 +10722,7 @@ export class HostStateStore {
     works: readonly WorkState[],
     ledger: CoordinationLedger,
     closing: { readonly operation_id: string; readonly archive: LedgerArchiveKey },
+    terminals: ReturnType<typeof terminalRolloverRequests>,
   ): readonly RolloverPause[] {
     const retained: {
       locator: RolloverPause['locator'];
@@ -10684,6 +10730,8 @@ export class HostStateStore {
       capture?: StoppedSourceCaptureReceiptRecord;
     }[] = [];
 
+    const proofs = new Map(terminals.map((entry) => [entry.base.identity.work_id, entry]));
+    requireState(proofs.size === terminals.length, 'duplicate terminal release proof');
     let selectClosingRelease: ReturnType<typeof rolloverReleaseSelector> | undefined;
 
     const pauses = works.flatMap<RolloverPause>((work) => {
@@ -10804,6 +10852,57 @@ export class HostStateStore {
         ];
       }
 
+      const request = proofs.get(workId);
+      const terminal = existing?.schema === 'TerminalOwnerArchiveLocator/v1' ? existing.terminal : request?.proof;
+
+      if (terminal) {
+        requireState(
+          !binding &&
+            work.lease === null &&
+            (terminal.kind === 'corrective_source_frontier') === !!journal.state.corrective_execution,
+          'terminal owner journal differs',
+        );
+
+        if (existing) {
+          requireState(existing.schema === 'TerminalOwnerArchiveLocator/v1', 'terminal locator differs');
+          retained.push({ locator: existing, work });
+
+          return [{ point, locator: existing, insert: false }];
+        }
+
+        requireState(
+          request !== undefined &&
+            sameJson(request.base.identity, identity) &&
+            request.base.attempt === journal.attempt &&
+            sameJson(request.inspection.expectedJournal, journal.version) &&
+            request.inspection.expectedWork.revision + 1 === workRow.revision,
+          'terminal owner inspection differs',
+        );
+        proofs.delete(workId);
+        selectClosingRelease ??= rolloverReleaseSelector(ledger);
+
+        const release = selectClosingRelease(
+          work.binding.allowed_resources,
+          identity,
+          work.binding.work_source_revision,
+          { terminal, attempt: journal.attempt, journalDigest: journal.version.digest },
+        );
+
+        requireState(
+          release.ticket_id === request.inspection.ownerTicketId &&
+            release.claim_id === request.inspection.ownerClaimId,
+          'terminal owner ticket differs',
+        );
+
+        return [
+          {
+            point,
+            insert: true,
+            locator: { schema: 'TerminalOwnerArchiveLocator/v1' as const, ...point, ...release, ...closing, terminal },
+          },
+        ];
+      }
+
       if (existing) {
         requireState(
           binding
@@ -10853,6 +10952,8 @@ export class HostStateStore {
       return [{ point, insert: true, locator }];
     });
 
+    requireState(!proofs.size, 'unused terminal release proof');
+
     // Decode one historical segment at a time, once per phase regardless of its pause count.
     verifyRetainedArchives(this.#database, this.#workspaceId, ledger, retained, {
       phase: 'preflight',
@@ -10876,7 +10977,9 @@ export class HostStateStore {
             work.binding.allowed_resources,
             locator.identity,
             work.binding.work_source_revision,
-            { retainedReleaseId: locator.release_operation_id },
+            locator.schema === 'TerminalOwnerArchiveLocator/v1'
+              ? { terminal: locator.terminal, attempt: locator.attempt, journalDigest: locator.journal_version.digest }
+              : { retainedReleaseId: locator.release_operation_id },
           );
 
           requireState(
@@ -12435,6 +12538,7 @@ export class HostStateStore {
 
   /** Read original scoped bytes for historical release; this grants no current execution rights. */
   snapshotHistoricalTaskSourceSources(input: {
+    terminalRequestDigest?: string | undefined;
     identity: WorkIdentity;
     threadId: string;
     attempt: number;
@@ -12463,15 +12567,7 @@ export class HostStateStore {
             host.ledger &&
             work.binding.lifecycle_work_id === input.identity.work_id &&
             work.binding.repository_id === input.identity.repository_id &&
-            sameJson(work.binding.project_ids, input.identity.project_ids) &&
-            (work.lease?.thread_id === input.threadId ||
-              (work.lease === null &&
-                host.ledger.operations.some(
-                  (operation) =>
-                    operation.kind === 'release' &&
-                    operation.work_id === input.identity.work_id &&
-                    operation.thread_id === input.threadId,
-                )))
+            sameJson(work.binding.project_ids, input.identity.project_ids)
           )
         )
           throw new HostStateError('historical task source original owner differs');
@@ -12501,6 +12597,37 @@ export class HostStateStore {
         )
           throw new HostStateError('historical task source original journal is missing or changed');
 
+        const archive =
+          work.lease === null && host.workVersion && input.terminalRequestDigest
+            ? this.#verifiedTerminalArchive({
+                identity: { ...input.identity, project_ids: [...input.identity.project_ids] },
+                attempt: input.attempt,
+                run_id: work.execution.run_id!,
+                work_version: host.workVersion,
+                journal_version: { revision: journal.revision, digest: journal.digest },
+              })
+            : undefined;
+
+        if (archive)
+          requireState(
+            archive.locator.terminal.kind === 'ordinary_completed_writer_failed_test' &&
+              archive.locator.terminal.requestDigest === input.terminalRequestDigest,
+            'terminal owner source request differs',
+          );
+        const history = archive?.ledger ?? host.ledger;
+        requireState(
+          work.lease?.thread_id === input.threadId ||
+            (work.lease === null &&
+              history.operations.some(
+                (operation) =>
+                  operation.kind === 'release' &&
+                  operation.work_id === input.identity.work_id &&
+                  operation.thread_id === input.threadId &&
+                  (!archive || operation.operation_id === archive.locator.release_operation_id),
+              )),
+          'historical task source original owner differs',
+        );
+
         const tables = this.#database
           .query<{ name: string }, []>(
             "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('agent_host_task_source_binding_operation','agent_host_task_source_binding_action')",
@@ -12522,7 +12649,7 @@ export class HostStateStore {
             'orphan historical task source action prevents Source root resolution',
           );
 
-        const reservedTickets = host.ledger.tickets.filter(
+        const reservedTickets = history.tickets.filter(
           (ticket) =>
             ticket.work_id === input.identity.work_id &&
             ticket.ticket_id.startsWith('task-source-ticket:') &&

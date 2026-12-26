@@ -1,11 +1,12 @@
-import type { StateVersion, WorkIdentity } from '../src/host-state.ts';
-import { exactKeys, isRecord, isString } from './run-request-fields.ts';
-import { isStateVersion, isWorkIdentity } from '../src/contracts/run-state-guards.ts';
-import { isNumberValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
-import { SHA256_HEX } from '../src/contracts/check-primitives.ts';
+import { z } from 'zod';
+import type { StateVersion, WorkIdentity } from '../host-state.js';
+import { canonicalJsonDigest, isPlainRecord as isRecord } from './public-ingress.js';
+import { isStateVersion, isWorkIdentity } from './run-state-guards.js';
+import { hasExactKeys as exactKeys, isNumberValue, isStringValue } from './predicate-primitives.js';
+import { SHA256_HEX, sha256Hex } from './check-primitives.js';
 
 export type TerminalOwnerSuspension = Parameters<
-  typeof import('../src/orchestration/suspend-local-work.ts').suspendTerminalOwnerWork
+  typeof import('../orchestration/suspend-local-work.js').suspendTerminalOwnerWork
 >[0];
 
 export type TerminalOwnerEvidenceReference = { path: string; sha256: string };
@@ -50,7 +51,7 @@ function isTerminalOwnerEvidenceReference(value: unknown): value is TerminalOwne
   return (
     isRecord(value) &&
     exactKeys(value, ['path', 'sha256']) &&
-    isString(value.path) &&
+    isStringValue(value.path) &&
     value.path.length <= 2048 &&
     !value.path.includes('\\') &&
     !/^(?:\/|[A-Za-z]:)/.test(value.path) &&
@@ -102,10 +103,10 @@ function isTerminalOwnerReleaseInspection(value: unknown): value is TerminalOwne
     (value.engineBinding === null || isSha256(value.engineBinding)) &&
     isSha256(value.requestBinding) &&
     (value.evidenceBinding === null || isSha256(value.evidenceBinding)) &&
-    isBoundedIdentifier(value.ownerTicketId, 256) &&
-    isBoundedIdentifier(value.ownerClaimId, 256) &&
+    isBoundedIdentifier(value.ownerTicketId) &&
+    isBoundedIdentifier(value.ownerClaimId) &&
     Number.isSafeInteger(value.ownerGeneration) &&
-    isBoundedIdentifier(value.nativeSessionHandle, 256)
+    isBoundedIdentifier(value.nativeSessionHandle)
   );
 }
 
@@ -113,8 +114,8 @@ function isSha256(value: unknown): value is string {
   return isStringValue(value) && SHA256_HEX.test(value);
 }
 
-function isBoundedIdentifier(value: unknown, max: number): value is string {
-  return isStringValue(value) && value.length > 0 && value.length <= max && !/\p{Cc}/u.test(value);
+function isBoundedIdentifier(value: unknown): value is string {
+  return isStringValue(value) && value.length > 0 && value.length <= 256 && !/\p{Cc}/u.test(value);
 }
 
 export function isTerminalOwnerReleaseRequest(
@@ -138,12 +139,12 @@ export function isTerminalOwnerReleaseRequest(
     !isNumberValue(value.attempt) ||
     !Number.isSafeInteger(value.attempt) ||
     value.attempt <= 0 ||
-    !isString(value.userRequestPointer) ||
+    !isStringValue(value.userRequestPointer) ||
     value.userRequestPointer.length > 2048 ||
     !value.userRequestPointer.length ||
     /\p{Cc}/u.test(value.userRequestPointer) ||
     (value.requestIntent !== 'next_work' && value.requestIntent !== 'linked_correction') ||
-    !isString(value.kind) ||
+    !isStringValue(value.kind) ||
     ![
       'corrective_source_frontier',
       'observed_terminal_readonly',
@@ -171,4 +172,53 @@ export function isTerminalOwnerReleaseRequest(
     (!readonly || isTerminalOwnerReleaseEvidence(value.evidence)) &&
     (mode === 'inspect' || isTerminalOwnerReleaseInspection(value.inspection))
   );
+}
+
+export function terminalRequestDigest(bytes: Uint8Array, inspection: TerminalOwnerReleaseInspection) {
+  return canonicalJsonDigest({ requestSha256: sha256Hex(bytes), ...inspection });
+}
+
+export function terminalReleaseId(fields: {
+  work_id: string;
+  attempt: number;
+  nativeSessionHandle: string;
+  userRequestPointer: string;
+  requestIntent: TerminalOwnerReleaseRequest['requestIntent'];
+  journal: string;
+  kind: TerminalOwnerReleaseRequest['kind'];
+  requestDigest: string;
+  ownerTicketId: string;
+  ownerClaimId: string;
+  ownerGeneration: number;
+}) {
+  return 'terminal-owner-release-' + canonicalJsonDigest(fields).slice(0, 40);
+}
+
+const terminalApplySchema = z.custom<TerminalOwnerReleaseRequest & { inspection: TerminalOwnerReleaseInspection }>(
+  (value) => isTerminalOwnerReleaseRequest(value, 'apply') && value.inspection !== undefined,
+  'invalid terminal release request',
+);
+
+export function terminalRolloverRequests(inputs: readonly Uint8Array[]) {
+  return inputs.map((input) => {
+    if (!(input instanceof Uint8Array) || input.byteLength > 65536)
+      throw Error('invalid terminal release request size');
+    const bytes = Uint8Array.from(input);
+    const request = terminalApplySchema.parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
+
+    const { inspection, ...base } = request;
+
+    if (canonicalJsonDigest(base) !== inspection.requestBinding) throw Error('terminal request binding differs');
+
+    return {
+      base,
+      inspection,
+      proof: {
+        kind: request.kind,
+        requestIntent: request.requestIntent,
+        requestDigest: terminalRequestDigest(bytes, inspection),
+        fromRevision: inspection.expectedLedger.revision,
+      },
+    };
+  });
 }

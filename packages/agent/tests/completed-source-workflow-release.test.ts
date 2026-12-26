@@ -2,6 +2,7 @@ import { expect, spyOn, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { run } from '../bin/run.ts';
+import { archiveTerminalOwner, completedOwnerArgs } from './helpers/terminal-owner-rollover.ts';
 import { canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
 import { HostStateStore } from '../src/host-state.ts';
 import { parseRuntimeConfigYaml } from '../src/config/runtime-config.ts';
@@ -220,20 +221,7 @@ function completedOwnerCliFixture(expired: boolean) {
   const writeRequest = (value: unknown) => f.put('completed-owner-release.json', JSON.stringify(value) + '\n');
   writeRequest(request);
 
-  const args = (mode: 'inspect' | 'apply', owner = 'fixture-thread') => [
-    '--release-terminal-owner',
-    'true',
-    '--mode',
-    mode,
-    '--project-root',
-    f.root,
-    '--native-session-handle',
-    owner,
-    '--baseline-config',
-    'baseline.yaml',
-    '--request',
-    'completed-owner-release.json',
-  ];
+  const args = (mode: 'inspect' | 'apply', owner?: string) => completedOwnerArgs(f.root, mode, owner);
 
   return { f, identity, config, snapshot, args, writeRequest };
 }
@@ -272,6 +260,13 @@ test(
       const replay = checkedRecord(await run(fixture.args('apply')), 'completed owner release replay');
       expect(replay.status).toBe('terminal_owner_release_replayed');
       expect(fixture.snapshot()).toEqual(after);
+      await archiveTerminalOwner(fixture.f.root, fixture.identity);
+      const archived = fixture.snapshot();
+      expect(await run(fixture.args('apply'))).toMatchObject({
+        status: 'terminal_owner_release_replayed',
+        rights_granted: false,
+      });
+      expect(fixture.snapshot()).toEqual(archived);
     }, completedOwnerIntegrationTimeout);
   },
   completedOwnerIntegrationTimeout,

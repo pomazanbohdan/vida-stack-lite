@@ -97,16 +97,34 @@ const bookkeepingLocatorSchema = pausedReleaseLocatorSchema.extend({
   release_operation_id: z.string().regex(/^readonly-bookkeeping-release-[a-f0-9]{40}$/),
 });
 
+const terminalReleaseLocatorSchema = pausedReleaseLocatorSchema.extend({
+  schema: z.literal('TerminalOwnerArchiveLocator/v1'),
+  release_operation_id: z.string().regex(/^terminal-owner-release-[a-f0-9]{40}$/),
+  terminal: z.strictObject({
+    kind: z.enum([
+      'corrective_source_frontier',
+      'completed_source_workflow',
+      'ordinary_completed_writer_failed_test',
+      'observed_terminal_readonly',
+    ]),
+    requestIntent: z.enum(['linked_correction', 'next_work']),
+    requestDigest: digestSchema,
+    fromRevision: revisionSchema,
+  }),
+});
+
 const releaseLocatorSchema = z.discriminatedUnion('schema', [
   pausedReleaseLocatorSchema,
   stoppedReleaseLocatorSchema,
   bookkeepingLocatorSchema,
+  terminalReleaseLocatorSchema,
 ]);
 
 const locatorKinds = {
   'PausedReleaseArchiveLocator/v1': 'paused_release',
   'StoppedReleaseArchiveLocator/v1': 'stopped_release',
   'ReadonlyBookkeepingArchiveLocator/v1': 'readonly_bookkeeping',
+  'TerminalOwnerArchiveLocator/v1': 'terminal_owner',
 } as const;
 
 const locatorProjection = z.strictObject({
@@ -217,11 +235,27 @@ export function readBookkeepingArchive(database: Database, workspaceId: string, 
   return { ledger, locator };
 }
 
+export function readTerminalOwnerArchive(database: Database, workspaceId: string, point: PausedReleasePoint) {
+  if (!hasLedgerRolloverSchema(database)) return undefined;
+  const locator = readPausedLocator(database, workspaceId, point);
+
+  if (!locator) return undefined;
+
+  if (locator.schema !== 'TerminalOwnerArchiveLocator/v1') throw Error('terminal release locator differs');
+  const { receipt, ledger } = readVerifiedLedgerArchive(database, workspaceId, locator.archive);
+
+  if (receipt.operation_id !== locator.operation_id) throw Error('terminal release rollover differs');
+
+  return { locator, ledger };
+}
+
 export function readWorkspacePausedReleaseArchive(database: Database, workspaceId: string, point: PausedReleasePoint) {
   if (!hasLedgerRolloverSchema(database)) return undefined;
   const locator = readPausedLocator(database, workspaceId, point);
 
   if (!locator) return undefined;
+
+  if (locator.schema === 'TerminalOwnerArchiveLocator/v1') throw Error('terminal release cannot resume');
 
   if (locator.schema === 'ReadonlyBookkeepingArchiveLocator/v1') throw new Error('readonly bookkeeping cannot resume');
 

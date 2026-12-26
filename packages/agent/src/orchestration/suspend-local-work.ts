@@ -10,6 +10,7 @@ import type {
 import { completedSourceJournalObservationMatches } from './completed-source-journal.js';
 import type { DocumentationVerificationContext } from '../lifecycle/lifecycle-state.js';
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
+import { terminalReleaseId } from '../contracts/terminal-owner-release-request.js';
 import type { MastraSessionLedgerSnapshot } from './persistent-session-handoff.js';
 import { type AgentRuntimeConfig, loadRuntimeConfig, runtimeConfigDigest } from '../config/runtime-config.js';
 import {
@@ -1411,7 +1412,7 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
             journal: journal.version.digest,
           },
         ).slice(0, 40)}`
-      : `terminal-owner-release-${canonicalJsonDigest({
+      : terminalReleaseId({
           work_id: identity.work_id,
           attempt: journal.state.attempt,
           nativeSessionHandle,
@@ -1423,13 +1424,33 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
           ownerTicketId: terminalOwner.ownerTicketId,
           ownerClaimId: terminalOwner.ownerClaimId,
           ownerGeneration: terminalOwner.ownerGeneration,
-        }).slice(0, 40)}`;
+        });
 
   if (work.lease === null) {
     if (terminalOwner) {
-      const ticket = host.ledger.tickets.filter((item) => item.ticket_id === terminalOwner.ownerTicketId),
-        claims = host.ledger.claims.filter((item) => item.claim_id === terminalOwner.ownerClaimId),
-        operations = host.ledger.operations.filter((operation) => operation.operation_id === operationId);
+      const archive = store.readTerminalReleaseArchive({
+        identity: { ...identity, project_ids: [...identity.project_ids] },
+        attempt: journal.state.attempt,
+        run_id: work.execution.run_id!,
+        work_version: host.workVersion,
+        journal_version: journal.version,
+      });
+
+      requireSuspension(
+        !archive ||
+          (archive.locator.release_operation_id === operationId &&
+            archive.locator.ticket_id === terminalOwner.ownerTicketId &&
+            archive.locator.claim_id === terminalOwner.ownerClaimId &&
+            archive.locator.terminal.requestDigest === terminalOwner.requestDigest &&
+            archive.locator.terminal.kind === terminalOwner.kind &&
+            archive.locator.terminal.requestIntent === requestIntent),
+        'prior terminal owner archive differs',
+      );
+      const history = archive?.ledger ?? host.ledger;
+
+      const ticket = history.tickets.filter((item) => item.ticket_id === terminalOwner.ownerTicketId),
+        claims = history.claims.filter((item) => item.claim_id === terminalOwner.ownerClaimId),
+        operations = history.operations.filter((operation) => operation.operation_id === operationId);
 
       requireSuspension(
         work.execution.status === 'suspended' &&

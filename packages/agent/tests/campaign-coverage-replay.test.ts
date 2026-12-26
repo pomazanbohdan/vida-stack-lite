@@ -85,7 +85,13 @@ test('mastra engine and policy graph modules are owned by one active mutation pa
 });
 
 test('retained SDK contours require bound SDK inputs before image reuse', async () => {
-  const partition = campaignPartition(mutationPartitions().find((row) => row.name === 'bun-cli-run')!);
+  const owners = mutationPartitions().filter((row) =>
+    row.sources?.includes('src/contracts/terminal-owner-release-request.ts'),
+  );
+
+  expect(owners.map((row) => row.name)).toEqual(['bun-cli-run']);
+  expect(owners[0]?.tests).toContain('tests/terminal-owner-release.test.ts');
+  const partition = campaignPartition(owners[0]!);
   const request = campaignImageRequest(partition);
   expect(request.reuseOnly).toBe(true);
   await expectRejection(

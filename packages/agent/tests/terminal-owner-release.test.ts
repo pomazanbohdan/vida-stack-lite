@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { run } from '../bin/run.ts';
+import { archiveTerminalOwner, completedOwnerArgs, failedTesterOwner } from './helpers/terminal-owner-rollover.ts';
 import { createFailedFinalCorrectionFixture } from './helpers/failed-final-correction-fixture.ts';
 import { HostStateStore, type WorkState } from '../src/host-state.ts';
 import { canonicalJsonDigest, isPlainRecord } from '../src/contracts/public-ingress.ts';
@@ -513,10 +514,14 @@ for (const [status, history] of [
     expect(after.journal?.state.items[0]?.observation).toBeNull();
     expect(record(await run(subject.args('apply'))).status).toBe('terminal_owner_release_replayed');
     expect(subject.snapshot()).toEqual(after);
+    await archiveTerminalOwner(subject.f.root, subject.request.identity, 'terminal-release.json');
+    const archived = subject.snapshot();
+    expect(record(await run(subject.args('apply'))).status).toBe('terminal_owner_release_replayed');
+    expect(subject.snapshot()).toEqual(archived);
     const changed = { ...record(inspected.request), userRequestPointer: 'fixture:substituted-request' };
     subject.f.put('terminal-release.json', json(changed));
     await assert.rejects(run(subject.args('apply')));
-    expect(subject.snapshot()).toEqual(after);
+    expect(subject.snapshot()).toEqual(archived);
   });
 }
 
@@ -835,36 +840,7 @@ test('ordinary failed tester public release binds scoped drift and replays only 
   let clockHeld = false;
 
   try {
-    const initial = f.store.readWorkSessionSnapshot(f.identity, 1);
-    const { work, ledger } = initial.host;
-    const journal = initial.journal;
-
-    if (!work?.lease || !ledger || !journal) throw Error('Fixture owner missing');
-    expect(f.journal.resume_status).toBe('blocked');
-    expect(journal.state.corrective_execution ?? null).toBeNull();
-    expect(work.lifecycle.assurance.correction_count).toBe(0);
-    expect(work.execution.assignment_attempts).toHaveLength(1);
-    expect(work.execution.assignment_attempts[0]?.status).toBe('completed');
-    expect(journal.state.items).toHaveLength(1);
-    expect(journal.state.items[0]?.request.stage_id).toBe('test_task');
-    expect(journal.state.items[0]?.observation?.status).toBe('reported_failed');
-    const tickets = ledger.tickets.filter((entry) => entry.work_id === f.identity.work_id && entry.status === 'active');
-    const claims = ledger.claims.filter((entry) => entry.work_id === f.identity.work_id && entry.status === 'active');
-    expect(tickets).toHaveLength(1);
-    expect(claims).toHaveLength(1);
-
-    const ticket = tickets[0]!,
-      claim = claims[0]!;
-
-    expect(ticket.ticket_id).toBe(work.lease.ticket_id);
-    expect(ticket.exclusive_resources).toEqual([`execution:${f.identity.work_id}`]);
-    expect(claim.ticket_id).toBe(ticket.ticket_id);
-    expect(ticket.claim_ids).toEqual([claim.claim_id]);
-
-    if (!ticket.expires_at) throw Error('Fixture ticket expiry missing');
-    expect(claim.lease_expires_at).toBe(ticket.expires_at);
-    const expiredAt = Date.parse(ticket.expires_at) + 1;
-    expect(expiredAt).toBeGreaterThan(Date.now());
+    const { ticket, claim, expiredAt, journal } = failedTesterOwner(f);
     const baseline = readFileSync(path.join(f.root, 'agent-runtime.config.v1.yaml'));
     writeFileSync(path.join(f.root, 'baseline.yaml'), baseline);
     const requestPath = path.join(f.root, 'terminal-release.json');
@@ -880,20 +856,7 @@ test('ordinary failed tester public release binds scoped drift and replays only 
 
     writeFileSync(requestPath, json(request));
 
-    const args = (mode: string) => [
-      '--release-terminal-owner',
-      'true',
-      '--mode',
-      mode,
-      '--project-root',
-      f.root,
-      '--native-session-handle',
-      'session',
-      '--baseline-config',
-      'baseline.yaml',
-      '--request',
-      'terminal-release.json',
-    ];
+    const args = (mode: 'inspect' | 'apply') => completedOwnerArgs(f.root, mode, 'session', 'terminal-release.json');
 
     const snapshot = () => f.store.readWorkSessionSnapshot(f.identity, 1);
 
@@ -951,9 +914,17 @@ test('ordinary failed tester public release binds scoped drift and replays only 
     );
     expect(record(await run(args('apply'))).status).toBe('terminal_owner_release_replayed');
     expect(snapshot()).toEqual(after);
+    await archiveTerminalOwner(f.root, f.identity, 'terminal-release.json');
+    const archived = snapshot();
+    expect(record(await run(args('apply'))).status).toBe('terminal_owner_release_replayed');
+    expect(snapshot()).toEqual(archived);
     writeFileSync(requestPath, json({ ...record(inspected.request), userRequestPointer: 'fixture:changed-intent' }));
     await assert.rejects(run(args('apply')));
-    expect(snapshot()).toEqual(after);
+    expect(snapshot()).toEqual(archived);
+    writeFileSync(requestPath, json(inspected.request));
+    writeFileSync(sourcePath, historicalBytes);
+    await assert.rejects(run(args('apply')), /binding changed/);
+    expect(snapshot()).toEqual(archived);
     completed = true;
   } finally {
     if (clockHeld) setSystemTime();
@@ -995,20 +966,7 @@ test('ordinary failed tester public release rolls back a ledger commit fault wit
       }),
     );
 
-    const args = (mode: string) => [
-      '--release-terminal-owner',
-      'true',
-      '--mode',
-      mode,
-      '--project-root',
-      f.root,
-      '--native-session-handle',
-      'session',
-      '--baseline-config',
-      'baseline.yaml',
-      '--request',
-      'terminal-release.json',
-    ];
+    const args = (mode: 'inspect' | 'apply') => completedOwnerArgs(f.root, mode, 'session', 'terminal-release.json');
 
     const snapshot = () => f.store.readWorkSessionSnapshot(f.identity, 1);
 

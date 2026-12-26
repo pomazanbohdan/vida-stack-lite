@@ -19,10 +19,11 @@ import { isStateVersion, isWorkIdentity } from '../src/contracts/run-state-guard
 
 import {
   isTerminalOwnerReleaseRequest,
+  terminalRequestDigest,
   type TerminalOwnerEvidenceReference,
   type TerminalOwnerReleaseInspection,
   type TerminalOwnerSuspension,
-} from './terminal-owner-release-request.ts';
+} from '../src/contracts/terminal-owner-release-request.ts';
 import {
   runRepeatedOptions,
   runScalarOptionFields,
@@ -4419,6 +4420,9 @@ async function releaseTerminalOwner(args: string[]) {
           throw Error('Ordinary terminal owner failed tester or historical Source missing');
         terminalIssue = { action_id: tester.request.action_id, issue_id: tester.issue_id };
         verifiedCurrentSource = store.snapshotHistoricalTaskSourceSources({
+          terminalRequestDigest: suppliedInspection
+            ? terminalRequestDigest(requestBytes, suppliedInspection)
+            : undefined,
           identity,
           threadId: nativeSessionHandle,
           attempt: request.attempt,
@@ -4528,14 +4532,26 @@ async function releaseTerminalOwner(args: string[]) {
     const leaseTicketId = work.lease?.ticket_id ?? suppliedInspection?.ownerTicketId;
 
     if (!leaseTicketId) throw Error('Terminal owner exact ticket is unavailable');
-    const tickets = ledger.tickets.filter((ticket) => ticket.ticket_id === leaseTicketId);
+
+    const archive = work.lease
+      ? undefined
+      : store.readTerminalReleaseArchive({
+          identity: { ...identity, project_ids: [...identity.project_ids] },
+          attempt: request.attempt,
+          run_id: work.execution.run_id!,
+          work_version: current.host.workVersion,
+          journal_version: journal.version,
+        });
+
+    const history = archive?.ledger ?? ledger;
+    const tickets = history.tickets.filter((ticket) => ticket.ticket_id === leaseTicketId);
 
     if (tickets.length !== 1 || !tickets[0]) throw Error('Terminal owner ticket is missing or ambiguous');
 
     const ticket = tickets[0],
       claim = work.lease
         ? ledger.claims.filter((entry) => entry.ticket_id === leaseTicketId && entry.status === 'active')
-        : ledger.claims.filter((entry) => entry.claim_id === suppliedInspection?.ownerClaimId);
+        : history.claims.filter((entry) => entry.claim_id === suppliedInspection?.ownerClaimId);
 
     if (claim.length !== 1 || !claim[0]) throw Error('Terminal owner exact claim is missing or ambiguous');
     authorityBinding = digestJson({ acceptedAuthority: currentAuthority, terminalBinding: authorityBinding });
@@ -4544,7 +4560,10 @@ async function releaseTerminalOwner(args: string[]) {
       expectedWork: current.host.workVersion,
       expectedLedger: current.host.ledgerVersion,
       expectedJournal: journal.version,
-      expectedMaintenanceGeneration: current.host.maintenanceGeneration,
+      expectedMaintenanceGeneration:
+        archive && suppliedInspection
+          ? suppliedInspection.expectedMaintenanceGeneration
+          : current.host.maintenanceGeneration,
       currentConfigBinding: currentConfigDigest,
       authorityBinding,
       baselineBinding: digest(baselineBytes),
@@ -4581,23 +4600,14 @@ async function releaseTerminalOwner(args: string[]) {
     }
 
     const inspection = mode === 'inspect' ? currentInspection : suppliedInspection!,
-      requestDigest = digestJson({
-        requestSha256: digest(requestBytes),
-        requestBinding: currentInspection.requestBinding,
-        baselineBinding: currentInspection.baselineBinding,
-        currentConfigBinding: currentInspection.currentConfigBinding,
-        authorityBinding: currentInspection.authorityBinding,
-        engineBinding: currentInspection.engineBinding,
-        evidenceBinding: currentInspection.evidenceBinding,
-        expectedWork: inspection.expectedWork,
-        expectedLedger: inspection.expectedLedger,
-        expectedJournal: inspection.expectedJournal,
-        expectedMaintenanceGeneration: inspection.expectedMaintenanceGeneration,
-        ownerTicketId: inspection.ownerTicketId,
-        ownerClaimId: inspection.ownerClaimId,
-        ownerGeneration: inspection.ownerGeneration,
-        nativeSessionHandle,
-      });
+      requestDigest = terminalRequestDigest(requestBytes, inspection);
+
+    if (
+      archive &&
+      (archive.locator.terminal.requestDigest !== requestDigest ||
+        archive.locator.terminal.fromRevision !== inspection.expectedLedger.revision)
+    )
+      throw Error('Terminal owner archived request differs');
 
     const suspensionValue = {
       store,
@@ -4605,7 +4615,7 @@ async function releaseTerminalOwner(args: string[]) {
       journal: journalSnapshot,
       expectedWork: inspection.expectedWork,
       expectedLedger: inspection.expectedLedger,
-      expectedMaintenanceGeneration: inspection.expectedMaintenanceGeneration,
+      expectedMaintenanceGeneration: current.host.maintenanceGeneration,
       nativeSessionHandle,
       userRequestPointer: base.userRequestPointer,
       requestIntent: base.requestIntent,

@@ -3479,6 +3479,16 @@ revision intervals. Claimless queue cancellations must name their ticket
 and match the terminal handoff or final suspension in the same transition.
 Unknown or missing links refuse publication. After Journal replacement the
 retained locator pins the original release ID for subsequent rollovers.
+
+Terminal owner disposal uses a dedicated `terminal_owner` locator. Supply
+the exact bytes of each original applied `TerminalOwnerReleaseRequest/v1`
+when closing its segment. Verify the inspection, Journal, Work revision,
+release interval and attributed operation before publishing. Only a validated
+corrective execution may link an engine subrun to its base Work. The
+`TerminalOwnerArchiveLocator/v1` pins the request digest and release tuple
+for subsequent rotations. Exact replay rechecks archived ownership and the
+original evidence under the current maintenance generation. A terminal release
+cannot authorize ordinary resume or replacement.
 Missing or ambiguous releases and terminal synthesis captures refuse rollover.
 A single pending research activation on a suspended Work without a lease or
 writer history requires a dedicated `readonly_bookkeeping` locator. Its

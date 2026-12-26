@@ -48,7 +48,6 @@
     "bin/run.ts",
     "bin/run-request-fields.ts",
     "bin/recovery-request-fields.ts",
-    "bin/terminal-owner-release-request.ts",
     "bin/workspace-database-cli.ts",
     "bin/recover-completed-source-report.ts",
     "bin/recover-issued-source-report.ts",

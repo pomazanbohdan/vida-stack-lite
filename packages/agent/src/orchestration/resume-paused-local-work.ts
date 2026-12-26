@@ -1,4 +1,5 @@
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
+import { terminalReleaseId, type terminalRolloverRequests } from '../contracts/terminal-owner-release-request.js';
 import type { HostStateStore, StateVersion, WorkIdentity, WorkState } from '../host-state.js';
 import type { MastraSessionLedger, MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { sameCoordinationStrings, type CoordinationLedger } from '../contracts/envelopes.js';
@@ -75,6 +76,7 @@ function resolvePausedLocalRelease(
   nativeSessionHandle: string,
   sourceDigest: string,
   ticketId?: string,
+  terminal = false,
 ) {
   const prior = ledger.tickets.findLast(
     (ticket) =>
@@ -110,6 +112,7 @@ function resolvePausedLocalRelease(
   requireResume(
     isStringValue(release.operation_id) &&
       !release.operation_id.startsWith('stopped-source-release-') &&
+      terminal === release.operation_id.startsWith('terminal-owner-release-') &&
       !release.operation_id.startsWith('writer-admission-release-'),
     'stopped release requires writer correction',
   );
@@ -163,9 +166,12 @@ function selectPausedLocalOwner(
   return owner;
 }
 
-type PauseProof = { journalDigest: string } | { retainedReleaseId: string };
+type PauseProof =
+  | { journalDigest: string }
+  | { retainedReleaseId: string }
+  | { terminal: ReturnType<typeof terminalRolloverRequests>[number]['proof']; attempt: number; journalDigest: string };
 
-function matchesPauseRelease(op: ReleaseOperation, proof: PauseProof) {
+function matchesPauseRelease(op: ReleaseOperation, proof: Exclude<PauseProof, { terminal: unknown }>) {
   const id = op.operation_id;
 
   if (
@@ -295,7 +301,7 @@ export function rolloverReleaseSelector(ledger: CoordinationLedger) {
     const release = operations.get(ticket.ticket_id)!.find((op) => op.kind === 'release')!;
 
     requireResume(
-      release.decided_by === ticket.thread_id && matchesPauseRelease(release, proof),
+      release.decided_by === ticket.thread_id && ('terminal' in proof || matchesPauseRelease(release, proof)),
       'retainedReleaseId' in proof ? 'paused release locator differs from its archived release' : ambiguousPause,
     );
 
@@ -306,14 +312,37 @@ export function rolloverReleaseSelector(ledger: CoordinationLedger) {
       operations: operations.get(ticket.ticket_id)!,
     };
 
-    const { oldClaim } = validatePausedLocalReleaseProvenance(
+    const { oldClaim } = resolvePausedLocalRelease(
       allowedResources,
       history,
       identity,
       ticket.thread_id,
       sourceDigest,
       ticket.ticket_id,
+      'terminal' in proof,
     );
+
+    if ('terminal' in proof) {
+      requireResume(
+        isStringValue(release.decision_pointer) &&
+          release.from_ledger_revision === proof.terminal.fromRevision &&
+          release.operation_id ===
+            terminalReleaseId({
+              requestDigest: proof.terminal.requestDigest,
+              kind: proof.terminal.kind,
+              requestIntent: proof.terminal.requestIntent,
+              work_id: identity.work_id,
+              attempt: proof.attempt,
+              nativeSessionHandle: ticket.thread_id,
+              userRequestPointer: release.decision_pointer,
+              journal: proof.journalDigest,
+              ownerTicketId: ticket.ticket_id,
+              ownerClaimId: oldClaim.claim_id,
+              ownerGeneration: ticket.generation,
+            }),
+        'terminal owner release proof differs',
+      );
+    }
 
     const releaseOperationId = release.operation_id;
     requireResume(isStringValue(releaseOperationId), 'released owner operation identity is missing');
