@@ -3430,7 +3430,13 @@ before preparation leaves no new intent.
 The second immediate transaction repeats the checks, consumes that exact row
 by compare-and-swap and writes the archive, receipt, every new locator and the
 empty successor with the next revision and open generation and an unchanged
-`next_sequence`. A failed publication leaves the intent and none of those effects.
+`next_sequence`. Before commit, the Host checks the stored successor against
+the planned version, the receipt against the plan, and each new or retained
+locator against its exact preflight value for this transaction. This readback
+verifies the full archive once per workspace, revision and digest. Historical
+reads derive the expected successor digest from the archived Ledger itself,
+so later advances of the active head do not invalidate an archive.
+A failed publication leaves the intent and none of those effects.
 Recovery requires the original recorded token, matching held fence and starting
 head. Pending state grants no authority. While pending, the workspace refuses
 fence release, consumer migration, maintenance reconciliation changes and

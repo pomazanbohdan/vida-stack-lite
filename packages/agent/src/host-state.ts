@@ -11,15 +11,17 @@ import { validateWorkState } from './contracts/work-state-schema.js';
 import { selectRolloverPausedRelease } from './orchestration/resume-paused-local-work.js';
 import {
   assertNoPendingRollover,
+  assertRolloverPublication,
   bindPendingRollover,
   insertWorkspaceLedgerArchive,
   insertWorkspacePausedReleaseLocator,
   readWorkspaceLedgerArchive,
   readWorkspaceLedgerRollover,
   readWorkspacePausedReleaseArchive,
+  rolloverSuccessor,
+  type RolloverPause,
   type LedgerArchiveKey,
   type LedgerRolloverReceipt,
-  type PausedReleaseLocator,
   type PausedReleasePoint,
 } from './config/host-ledger-archive.js';
 import { assertLedgerRolloverSchema } from './config/host-ledger-rollover-schema.js';
@@ -10460,20 +10462,7 @@ export class HostStateStore {
         'open coordination tickets block Ledger rollover',
       );
 
-      const successor: CoordinationLedger = {
-        ...ledger,
-        revision: ledger.revision + 1,
-        open_generation: ledger.open_generation + 1,
-        tickets: [],
-        claims: [],
-        notices: [],
-        dispositions: [],
-        contours: [],
-        batches: [],
-        rebinds: [],
-        operations: [],
-        retirements: [],
-      };
+      const successor = rolloverSuccessor(ledger);
 
       const successorVersion = { revision: successor.revision, digest: coordinationLedgerDigest(successor) };
       const archive = { workspace_id: this.#workspaceId, revision: version!.revision, digest: version!.digest };
@@ -10495,8 +10484,8 @@ export class HostStateStore {
 
       insertWorkspaceLedgerArchive(this.#database, Buffer.from(coordinationLedgerJson(ledger)), rollover);
 
-      for (const { locator } of points) {
-        if (locator) insertWorkspacePausedReleaseLocator(this.#database, locator);
+      for (const { locator, insert } of points) {
+        if (insert) insertWorkspacePausedReleaseLocator(this.#database, locator);
       }
 
       const changed = this.#database
@@ -10515,14 +10504,8 @@ export class HostStateStore {
       requireState(changed.changes === 1, 'Ledger rollover compare-and-swap conflict');
       // Readback before commit: a row the readers would refuse rolls the whole rollover back.
       assertNoPendingRollover(this.#database, this.#workspaceId);
-      readWorkspaceLedgerArchive(this.#database, this.#workspaceId, archive);
-
-      for (const { point } of points) {
-        requireState(
-          readWorkspacePausedReleaseArchive(this.#database, this.#workspaceId, point) !== undefined,
-          'Ledger rollover paused release readback is missing',
-        );
-      }
+      matchesExpected(this.#readLedgerState().version, successorVersion);
+      assertRolloverPublication(this.#database, rollover, points);
 
       return snapshot(rollover);
     }).immediate();
@@ -10533,8 +10516,8 @@ export class HostStateStore {
     works: readonly WorkState[],
     ledger: CoordinationLedger,
     closing: { readonly operation_id: string; readonly archive: LedgerArchiveKey },
-  ): readonly { readonly point: PausedReleasePoint; readonly locator: PausedReleaseLocator | null }[] {
-    return works.flatMap<{ point: PausedReleasePoint; locator: PausedReleaseLocator | null }>((work) => {
+  ): readonly RolloverPause[] {
+    return works.flatMap<RolloverPause>((work) => {
       if (work.lifecycle.phase === 'COMPLETE' || work.request_transition?.successor_work_id != null) return [];
       const workId = work.binding.lifecycle_work_id;
 
@@ -10576,8 +10559,9 @@ export class HostStateStore {
       };
 
       // An exact locator of an earlier rollover stays valid.
-      if (readWorkspacePausedReleaseArchive(this.#database, this.#workspaceId, point))
-        return [{ point, locator: null }];
+      const existing = readWorkspacePausedReleaseArchive(this.#database, this.#workspaceId, point);
+
+      if (existing) return [{ point, locator: existing.locator, insert: false }];
 
       requireState(
         work.execution.run_id === journal.state.run_id &&
@@ -10595,6 +10579,7 @@ export class HostStateStore {
       return [
         {
           point,
+          insert: true,
           locator: { schema: 'PausedReleaseArchiveLocator/v1' as const, ...point, ...release, ...closing },
         },
       ];

@@ -380,7 +380,7 @@ test('rollover refuses a stale Ledger version, an ambiguous pause and an unlinke
 
 test('a later rollover keeps the exact earlier locator of a still paused Work', async () => {
   const paused = await pausedWork();
-  await rolledOver(paused);
+  const { locator } = await rolledOver(paused);
   const before = rolloverRows();
   // Fixture only: a retained released fence blocks a second rollover until its proof has its own owner.
   database.exec('DELETE FROM agent_host_maintenance');
@@ -391,6 +391,25 @@ test('a later rollover keeps the exact earlier locator of a still paused Work', 
     .query<{ revision: number; digest: string }, []>("SELECT revision,digest FROM agent_host_state WHERE kind='ledger'")
     .get()!;
 
+  const wrong = canonicalJson({ ...locator, claim_id: 'substituted-claim' });
+  database.exec('CREATE TEMP TABLE replacement (payload TEXT, digest TEXT)');
+  database.query('INSERT INTO replacement VALUES (?,?)').run(wrong, sha256Hex(wrong));
+  database.exec(`CREATE TEMP TRIGGER substitute_locator AFTER INSERT ON agent_host_ledger_archive
+    BEGIN
+      UPDATE agent_host_ledger_archive_locator SET (payload,digest)=(SELECT payload,digest FROM replacement);
+    END`);
+
+  expect(() => maintenance.commitLedgerRollover(receipt, current)).toThrow(/locator differs/u);
+  expect(rolloverRows()).toEqual(before);
+  database.exec('DROP TRIGGER temp.substitute_locator');
+  database.exec(`CREATE TEMP TRIGGER remove_successor AFTER UPDATE ON agent_host_state
+    WHEN NEW.kind='ledger' BEGIN
+      DELETE FROM agent_host_state WHERE workspace_id=NEW.workspace_id AND kind='ledger' AND id='shared';
+    END`);
+
+  expect(() => maintenance.commitLedgerRollover(receipt, current)).toThrow(/compare-and-swap/u);
+  expect(rolloverRows()).toEqual(before);
+  database.exec('DROP TRIGGER temp.remove_successor');
   maintenance.commitLedgerRollover(receipt, current);
   await maintenance.releaseMaintenanceFence(receipt);
 

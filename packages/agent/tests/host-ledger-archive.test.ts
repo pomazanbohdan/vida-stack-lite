@@ -246,12 +246,20 @@ test('historical lookup refuses altered bytes and an otherwise valid receipt for
     expect(() => store.readHistoricalCoordinationLedger(key)).toThrow(/canonical byte digest/u);
     expect(database.serialize()).toEqual(withDrift);
     writeBytes.run(Buffer.from(archived));
-    const wrongReceipt = canonicalJson({ ...receipt, archived_head: { ...receipt.archived_head, revision: 6 } });
-    database
-      .query('UPDATE agent_host_ledger_archive SET receipt_payload=?, receipt_digest=?')
-      .run(wrongReceipt, digest(wrongReceipt));
-    const withWrongReceipt = database.serialize();
 
-    expect(() => store.readHistoricalCoordinationLedger(key)).toThrow(/rollover receipt differs/u);
-    expect(database.serialize()).toEqual(withWrongReceipt);
+    for (const change of [
+      { archived_head: { ...receipt.archived_head, revision: 6 } },
+      {
+        new_head: { ...receipt.new_head, digest: digest(coordinationLedgerJson({ ...emptyLedger, next_sequence: 3 })) },
+      },
+    ]) {
+      const wrongReceipt = canonicalJson({ ...receipt, ...change });
+      database
+        .query('UPDATE agent_host_ledger_archive SET receipt_payload=?, receipt_digest=?')
+        .run(wrongReceipt, digest(wrongReceipt));
+      const withWrongReceipt = database.serialize();
+
+      expect(() => store.readHistoricalCoordinationLedger(key)).toThrow(/rollover receipt differs/u);
+      expect(database.serialize()).toEqual(withWrongReceipt);
+    }
   }));

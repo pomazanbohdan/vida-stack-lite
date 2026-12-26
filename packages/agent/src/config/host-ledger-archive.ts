@@ -1,7 +1,11 @@
 import type { Database } from 'bun:sqlite';
 import { z } from 'zod';
 import { canonicalJson, canonicalJsonDigest, MAX_CANONICAL_BYTES } from '../contracts/public-ingress.js';
-import { validateCoordinationLedgerV1 } from '../contracts/envelopes.js';
+import {
+  coordinationLedgerDigest,
+  validateCoordinationLedgerV1,
+  type CoordinationLedger,
+} from '../contracts/envelopes.js';
 import { decodeWorkspaceSqlPayload, decodeWorkspaceSqlRow } from './host-persisted-row.js';
 import { hasLedgerRolloverSchema } from './host-ledger-rollover-schema.js';
 import { queryWorkspaceRowsUnknown } from './workspace-database-raw.js';
@@ -25,6 +29,23 @@ const receiptSchema = z.strictObject({
 });
 
 export type LedgerRolloverReceipt = Readonly<z.infer<typeof receiptSchema>>;
+
+export function rolloverSuccessor(ledger: CoordinationLedger): CoordinationLedger {
+  return {
+    ...ledger,
+    revision: ledger.revision + 1,
+    open_generation: ledger.open_generation + 1,
+    tickets: [],
+    claims: [],
+    notices: [],
+    dispositions: [],
+    contours: [],
+    batches: [],
+    rebinds: [],
+    operations: [],
+    retirements: [],
+  };
+}
 
 const archiveProjection = z.strictObject({
   workspace_id: digestSchema,
@@ -79,9 +100,7 @@ export type PausedReleasePoint = Readonly<
   >
 >;
 
-export function readWorkspacePausedReleaseArchive(database: Database, workspaceId: string, point: PausedReleasePoint) {
-  if (!hasLedgerRolloverSchema(database)) return undefined;
-
+function readPausedLocator(database: Database, workspaceId: string, point: PausedReleasePoint) {
   const rows = queryWorkspaceRowsUnknown(
     database,
     'SELECT operation_id,archived_revision,archived_digest,digest,' +
@@ -108,12 +127,59 @@ export function readWorkspacePausedReleaseArchive(database: Database, workspaceI
   )
     throw new Error('paused release locator differs from this exact pause');
 
+  return locator;
+}
+
+export function readWorkspacePausedReleaseArchive(database: Database, workspaceId: string, point: PausedReleasePoint) {
+  if (!hasLedgerRolloverSchema(database)) return undefined;
+  const locator = readPausedLocator(database, workspaceId, point);
+
+  if (!locator) return undefined;
   const archived = readArchive(database, workspaceId, locator.archive);
 
   if (archived.receipt.operation_id !== locator.operation_id)
     throw new Error('paused release locator differs from its archive rollover');
 
   return { ledger: archived.ledger, locator };
+}
+
+export type RolloverPause = {
+  readonly point: PausedReleasePoint;
+  readonly locator: PausedReleaseLocator;
+  readonly insert: boolean;
+};
+
+/** Recheck all links after the last write. Share only verified receipts within this transaction. */
+export function assertRolloverPublication(
+  database: Database,
+  plan: LedgerRolloverReceipt,
+  pauses: readonly RolloverPause[],
+): void {
+  if (!database.inTransaction) throw new Error('Ledger rollover readback requires its publication transaction');
+  const workspace = plan.workspace_id;
+  const key = { workspace_id: workspace, ...plan.archived_head };
+  const { receipt } = readArchive(database, workspace, key);
+
+  if (canonicalJson(receipt) !== canonicalJson(plan)) throw new Error('Ledger rollover receipt differs from plan');
+  const verified = new Map([[canonicalJson(key), receipt]]);
+
+  for (const { point, locator } of pauses) {
+    const actual = readPausedLocator(database, workspace, point);
+
+    if (!actual || canonicalJson(actual) !== canonicalJson(locator))
+      throw new Error('paused release locator differs from rollover plan');
+
+    const id = canonicalJson(actual.archive);
+    let archived = verified.get(id);
+
+    if (!archived) {
+      archived = readArchive(database, workspace, actual.archive).receipt;
+      verified.set(id, archived);
+    }
+
+    if (archived.operation_id !== actual.operation_id)
+      throw new Error('paused release locator differs from its archive rollover');
+  }
 }
 
 function hasPending(database: Database, workspaceId: string): boolean {
@@ -336,6 +402,9 @@ function readArchive(database: Database, workspaceId: string, locator: LedgerArc
     result.ledger.claims.some((claim) => claim.status === 'active')
   )
     throw new Error('historical Ledger still contains live coordination rights');
+
+  if (receipt.new_head.digest !== coordinationLedgerDigest(rolloverSuccessor(result.ledger)))
+    throw new Error('historical Ledger rollover receipt differs from its expected successor');
 
   return { ledger: result.ledger, receipt };
 }
