@@ -1,3 +1,4 @@
+import { stagedHistoryEnvironment } from '../tooling/knip-precommit.js';
 import { rejects } from 'node:assert/strict';
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
@@ -55,6 +56,40 @@ function indexFile(root: string): string {
 }
 
 describe('staged Git snapshot', () => {
+  test('only staged CRAP history suites read pinned objects with independent refs and index', async () => {
+    const current = fixture();
+
+    try {
+      const commit = command(current.root, ['rev-parse', 'HEAD']).trim();
+      const index = readFileSync(indexFile(current.root));
+      await withStagedGitSnapshot({
+        repositoryRoot: current.root,
+        run: ({ snapshotRoot, env }) => {
+          const forSuite = (name: string) =>
+            stagedHistoryEnvironment(current.root, snapshotRoot, {
+              ...env,
+              VIDA_ISOLATED_TEST_FILE: path.join(snapshotRoot, 'packages/agent/tests', name),
+            });
+
+          expect(forSuite('coverage-gate-cli.test.ts').GIT_DIR).toBeUndefined();
+
+          for (const suite of ['crap-applicability.test.ts', 'crap-gate-cli.test.ts']) {
+            const isolated = forSuite(suite);
+            const git = (...args: string[]) => command(snapshotRoot, args, undefined, isolated);
+            expect(git('show', commit + ':src/value.ts')).toBe('export const value = "base";\n');
+            expect(git('for-each-ref').trim()).toBe('');
+            expect(git('ls-files')).toBe('');
+            git('add', 'src/value.ts');
+            expect(git('ls-files').trim()).toBe('src/value.ts');
+          }
+        },
+      });
+      expect(readFileSync(indexFile(current.root))).toEqual(index);
+    } finally {
+      current.cleanup();
+    }
+  });
+
   test('requires staged implementation and test content in the same task snapshot', async () => {
     const current = fixture();
 

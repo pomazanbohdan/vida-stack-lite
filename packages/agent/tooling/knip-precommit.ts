@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseCloudToolLock } from '../../../tooling/agent/cloud-tooling-contracts.js';
 import { stagedTaskProof, runTaskProof } from './task-proof.js';
@@ -76,6 +76,30 @@ function output(executable: string, args: readonly string[], cwd: string, env: N
     );
 
   return result.stdout.trim();
+}
+
+// Only pinned history checks need objects. Keep refs, index and writes in the owned snapshot.
+export function stagedHistoryEnvironment(repository: string, root: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const selected = env.VIDA_ISOLATED_TEST_FILE;
+
+  if (
+    !['crap-applicability.test.ts', 'crap-gate-cli.test.ts'].some(
+      (file) => selected === path.resolve(root, 'packages/agent/tests', file),
+    )
+  )
+    return env;
+
+  const objects = output('git', ['rev-parse', '--path-format=absolute', '--git-path', 'objects'], repository, env);
+
+  if (!path.isAbsolute(objects) || /[\r\n]/u.test(objects)) throw new Error('Invalid Git object directory');
+
+  const history = mkdtempSync(path.join(path.dirname(root), 'history-'));
+  output('git', ['init', '--quiet', '--template='], history, env);
+  const gitDir = path.join(history, '.git');
+  const alternate = process.platform === 'win32' ? objects.replaceAll('\\', '/') : objects;
+  writeFileSync(path.join(gitDir, 'objects/info/alternates'), alternate + '\n', { flag: 'wx' });
+
+  return { ...env, GIT_DIR: gitDir, GIT_WORK_TREE: root, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1' };
 }
 
 function assertSucceeded(
@@ -555,7 +579,16 @@ export async function runPreCommit(options: KnipPrecommitOptions): Promise<void>
         ...tsukaStagedStages({ repositoryRoot: snapshotRoot, packageRoot, bunExecutable, env, manifest }),
       ]);
 
-      if (proof) return runTaskProof(proof, snapshotRoot, bunExecutable, env, execute, options.mutate);
+      if (proof)
+        return runTaskProof(
+          proof,
+          snapshotRoot,
+          bunExecutable,
+          env,
+          (exe, args, cwd, childEnv) =>
+            execute(exe, args, cwd, stagedHistoryEnvironment(repositoryRoot, snapshotRoot, childEnv)),
+          options.mutate,
+        );
       stagedTaskProof(snapshot);
     },
   });
