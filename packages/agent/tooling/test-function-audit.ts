@@ -829,7 +829,7 @@ function shadowedAt(node: BabelNode, name: string, context: Pick<ImportScope, 'p
   return false;
 }
 
-function staticMemberName(node: BabelNode): string | null {
+export function staticMemberName(node: BabelNode): string | null {
   if (node.type !== 'MemberExpression') return null;
 
   if (!node.computed && node.property.type === 'Identifier') return node.property.name;
@@ -1450,12 +1450,7 @@ function unchangedTestTitleCalls(
 }
 
 function conditionalTestAlias(node: BabelNode, scope: ReturnType<typeof importedBindings>) {
-  if (
-    node.type !== 'VariableDeclarator' ||
-    node.id.type !== 'Identifier' ||
-    node.init?.type !== 'ConditionalExpression'
-  )
-    return;
+  if (node.type !== 'VariableDeclarator' || node.id.type !== 'Identifier') return;
   const statement = scope.parents.get(node);
 
   if (
@@ -1464,6 +1459,25 @@ function conditionalTestAlias(node: BabelNode, scope: ReturnType<typeof imported
     scope.parents.get(statement)?.type !== 'Program'
   )
     return;
+  const alias = node.id.name;
+
+  const importedAlias = (target: BabelNode) => {
+    const owner = importedIdentifierBinding(target, node, scope) ?? namespaceCallImport(target, node, scope);
+
+    if (owner?.modulePath === 'bun:test' && !owner.typeOnly && (owner.exported === 'test' || owner.exported === 'it'))
+      return alias;
+  };
+
+  if (node.init?.type === 'CallExpression') {
+    const factory = node.init.callee;
+
+    if (factory.type !== 'MemberExpression' || !['skipIf', 'if', 'todoIf'].includes(staticMemberName(factory) ?? ''))
+      return;
+
+    return importedAlias(factory.object);
+  }
+
+  if (node.init?.type !== 'ConditionalExpression') return;
   const { consequent, alternate } = node.init;
   const [plain, skipped] = consequent.type === 'Identifier' ? [consequent, alternate] : [alternate, consequent];
 
@@ -1475,14 +1489,8 @@ function conditionalTestAlias(node: BabelNode, scope: ReturnType<typeof imported
     skipped.object.name !== plain.name
   )
     return;
-  const imported = importedIdentifierBinding(plain, node, scope);
 
-  if (
-    imported?.modulePath === 'bun:test' &&
-    !imported.typeOnly &&
-    (imported.exported === 'test' || imported.exported === 'it')
-  )
-    return node.id.name;
+  return importedAlias(plain);
 }
 
 function testRegistrationCalls(binding: ReturnType<typeof importedBindings>) {

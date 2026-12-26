@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { parse } from '@babel/parser';
-import { traverse, type Node } from '@babel/types';
+import { isReferenced, isTSType, traverse, type Node } from '@babel/types';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { typescriptSyntaxPlugins } from './babel-syntax.js';
-import { testRegistrationSites } from './test-function-audit.js';
+import { staticMemberName, testRegistrationSites } from './test-function-audit.js';
 import { architecture } from './task-architecture.js';
 import { requireTaskPair } from './task-pair.pure.js';
 import type { StagedGitSnapshotContext } from './staged-git-snapshot.js';
@@ -123,13 +123,15 @@ function registrationModifier(node: Node) {
   if (node.type !== 'CallExpression' || node.callee.type !== 'CallExpression') return;
   const factory = node.callee.callee;
 
-  if (factory.type === 'MemberExpression' && factory.property.type === 'Identifier') return factory.property.name;
+  return staticMemberName(factory);
+}
+
+function permitsConditionalSkip(modifier: string | null | undefined) {
+  return modifier === 'skipIf' || modifier === 'if';
 }
 
 function conditionalRegistration(node: Node) {
-  const modifier = registrationModifier(node);
-
-  return (modifier === 'skipIf' || modifier === 'if') && disabledCall(node);
+  return permitsConditionalSkip(registrationModifier(node)) && disabledCall(node);
 }
 
 type Registration = {
@@ -162,16 +164,35 @@ function registrationInput(input: Node | undefined, ancestors: readonly Node[]) 
   return input;
 }
 
+function guardInputs(node: Node, ancestors: readonly Node[]) {
+  // Set iteration visits newly discovered const initializers once, including cyclic references.
+  const inputs = new Set([node]);
+
+  for (const input of inputs) {
+    traverse(input, (ref, parents) => {
+      if (ref.type !== 'Identifier' || parents.some(({ node }) => isTSType(node))) return;
+      const parent = parents.at(-1)?.node;
+
+      if (parent && !isReferenced(ref, parent, parents.at(-2)?.node)) return;
+
+      const binding = registrationInput(ref, ancestors);
+
+      if (binding && binding !== ref) inputs.add(binding);
+    });
+  }
+
+  return [...inputs];
+}
+
 function registrationFactories(call: Node, ancestors: readonly Node[]) {
   if (call.type !== 'CallExpression') return [];
-  const factory = call.callee;
+  const name = staticMemberName(call.callee);
 
-  if (factory.type !== 'MemberExpression') return [];
-  const name = factory.property;
+  if (!name || !['each', 'if', 'skipIf', 'todoIf'].includes(name)) return [];
 
-  if (name.type !== 'Identifier' || !['each', 'if', 'skipIf', 'todoIf'].includes(name.name)) return [];
-
-  return call.arguments.map((argument) => registrationInput(argument, ancestors));
+  return name === 'each'
+    ? call.arguments.map((argument) => registrationInput(argument, ancestors))
+    : call.arguments.flatMap((argument) => guardInputs(argument, ancestors));
 }
 
 function inspectSuite(file: string, text: string, registrationsInSource = testRegistrationSites(text, file)) {
@@ -199,12 +220,14 @@ function inspectSuite(file: string, text: string, registrationsInSource = testRe
 
     const title = node.arguments[0];
     const alias = site.conditionalAlias ? registrationInput(callee, [ast.program]) : undefined;
+    const disabledAlias = alias?.type === 'CallExpression' ? disabledCall(alias) : site.conditionalAlias;
 
     const identity = fingerprint([
       ...scopes.filter((scope) => scope?.type === 'StringLiteral' || scope?.type === 'TemplateLiteral'),
       ...expansion,
       callee.type === 'Identifier' ? alias : callee,
-      ...(alias?.type === 'ConditionalExpression' ? [registrationInput(alias.test, [ast.program])] : []),
+      ...(alias?.type === 'ConditionalExpression' ? guardInputs(alias.test, [ast.program]) : []),
+      ...(alias?.type === 'CallExpression' ? registrationFactories(alias, [ast.program]) : []),
       ...registrationFactories(callee, ancestors),
       registrationInput(title, ancestors),
     ]);
@@ -214,12 +237,16 @@ function inspectSuite(file: string, text: string, registrationsInSource = testRe
       column: site.column,
       title: text.slice(site.title_start, site.title_end),
       ...(title?.type === 'StringLiteral' && registrationModifier(node) !== 'each' && { literal: title.value }),
-      conditional: site.conditionalAlias || conditionalRegistration(node) || ancestors.some(conditionalRegistration),
+      conditional:
+        (disabledAlias &&
+          (alias?.type !== 'CallExpression' || permitsConditionalSkip(staticMemberName(alias.callee)))) ||
+        conditionalRegistration(node) ||
+        ancestors.some(conditionalRegistration),
       identity,
       fingerprint: fingerprint(node),
     });
 
-    if (site.conditionalAlias || disabledCall(node) || parents.some((parent) => disabledCall(parent.node)))
+    if (disabledAlias || disabledCall(node) || parents.some((parent) => disabledCall(parent.node)))
       disabled.set(identity, (disabled.get(identity) ?? 0) + 1);
 
     const callback = node.arguments

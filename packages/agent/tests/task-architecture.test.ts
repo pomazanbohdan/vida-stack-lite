@@ -37,17 +37,11 @@ test('a child preload is selected only when passed to the Bun process', () => {
   const harness =
     "import {fileURLToPath} from 'node:url';const file=fileURLToPath(new URL('../src/value.ts',import.meta.url));";
 
-  const plan = (arg: string) =>
-    stagedTaskProof(
-      snapshot(
-        {
-          [source]: 'export const value=1;',
-          [suite]: harness + "Bun.spawn([process.execPath,'test','--preload'," + arg + ']);',
-        },
-        [source],
-      ),
-      true,
-    );
+  const plan = (arg: string) => {
+    const child = harness + "Bun.spawn([process.execPath,'test','--preload'," + arg + ']);';
+
+    return stagedTaskProof(snapshot({ [source]: 'export const value=1;', [suite]: child }, [source]), true);
+  };
 
   expect(plan('file')?.automatic).toEqual([suite]);
   expect(() => plan('other')).toThrow(/matching test architecture/u);
@@ -58,11 +52,9 @@ function report(files: readonly string[], passed: readonly string[], skipped: re
     `tests="${n * (passed.length + skipped.length)}" assertions="${n * passed.length}" failures="0" skipped="${n * skipped.length}" errors="0"`;
 
   const suites = files.map((file) => {
-    const successes = passed.map((name) => `<testcase file="${file}" name="${name}" assertions="1"/>`);
-
-    const omissions = skipped.map(
-      (name) => `<testcase file="${file}" name="${name}" assertions="0"><skipped/></testcase>`,
-    );
+    const start = (name: string) => `<testcase file="${file}" name="${name}"`;
+    const successes = passed.map((name) => start(name) + ' assertions="1"/>');
+    const omissions = skipped.map((name) => start(name) + ' assertions="0"><skipped/></testcase>');
 
     return `<testsuite name="${file}" file="${file}" ${counts(1)}>${successes.join('')}${omissions.join('')}</testsuite>`;
   });
@@ -98,21 +90,16 @@ test('existing correction scenarios cannot discharge unrelated Host changes', ()
   const capture = 'packages/agent/tests/stopped-source-capture.test.ts';
   const before = 'export class HostStateStore { authorizeCorrectiveExecution(){return 1;} }';
 
-  const plan = (extra: string) =>
-    stagedTaskProof(
-      {
-        ...snapshot(
-          {
-            [host]: before.replace('return 1', 'return 2') + extra,
-            [capture]: "import {HostStateStore} from '../src/host-state.ts';",
-          },
-          [],
-        ),
-        previousBlob: () => before,
-        stagedDelta: ':100644 100644 abc def M\0' + host + '\0',
-      },
-      true,
-    );
+  const plan = (extra: string) => {
+    const files = {
+      [host]: before.replace('return 1', 'return 2') + extra,
+      [capture]: "import {HostStateStore} from '../src/host-state.ts';",
+    };
+
+    const stagedDelta = ':100644 100644 abc def M\0' + host + '\0';
+
+    return stagedTaskProof({ ...snapshot(files, []), previousBlob: () => before, stagedDelta }, true);
+  };
 
   expect(plan('')?.focused.get(capture)).toContain('A2b late conflicting');
   expect(() => plan('export const unrelated=1;')).toThrow(/matching test architecture/u);
@@ -170,6 +157,9 @@ test('file and scenario budgets apply even to test-only commits', () => {
     expect(() => check(body)).toThrow(reason);
   expect(() => check(example)).toThrow(/defect they catch/u);
   expect(check(example, why)?.tests).toEqual([suite]);
+
+  for (const fn of ['test.skipIf(false)', 'test.if(true)', 'test.todoIf(false)'])
+    expect(check(example.replace('test(', 'const run=' + fn + ';run('), why)?.tests).toEqual([suite]);
   expect(() => check(example.replace('test(', 'test.skipIf(flag)('))).toThrow(/disabled/u);
   expect(() => check(header + "test('empty',()=>{});")).toThrow(/empty test/u);
 
@@ -225,22 +215,35 @@ test('a retirement declaration must match one staged removal', () => {
 });
 
 test('body edits to an existing disabled suite keep its disabled registration identity', () => {
-  const disabledHeader = "import {describe,expect,test} from 'bun:test';import {value} from '../src/value.js';";
+  const disabledHeader = header.replace('{test,', '{describe,test,');
   const before = disabledHeader + "describe.skipIf(flag)('group',()=>{test('existing',()=>expect(value).toBe(1));});";
-  const alias = header + 'const run = flag ? test.skip : test;';
-  const conditional = example.replace(header + 'test(', alias + 'run(');
   const check = (old: string, next: string) => () => stagedTaskProof(reduceSuite(old, next));
+  const direct = example.replace('test(', 'test.skipIf(flag)(');
+  expect(check(before, before + direct.slice(header.length))).toThrow(/New disabled tests/u);
+  expect(check(example, direct)).toThrow(/New disabled tests/u);
+  expect(check(before, before.replace('toBe(1)', 'toBe(2)'))()).toBeUndefined();
 
-  for (const text of [before, conditional]) expect(check(text, text.replace('toBe(1)', 'toBe(2)'))()).toBeUndefined();
-  expect(check(before, before + "test.skipIf(flag)('new',()=>expect(value).toBe(1));")).toThrow(/New disabled tests/u);
+  const setup = "import * as b from 'bun:test';" + header + 'const flag=false, other=flag, opts={disabled:flag};';
+  const alias = (choice: string) => setup + 'const run=' + choice + ';';
 
-  for (const text of [conditional, example.replace('test(', 'test.skipIf(flag)(')])
+  const suiteFor = (choice: string) => example.replace(header + 'test(', alias(choice) + 'run(');
+  const factories = ['test.skipIf(flag)', "test['skipIf'](flag)", 'test.if(flag)', 'test.todoIf(flag)'];
+
+  for (const arg of ['other', 'opts.disabled', 'Boolean(flag)', 'flag as boolean']) {
+    const text = suiteFor('test.skipIf(' + arg + ')');
+    expect(check(text, text.replace('flag=false', 'flag=true'))).toThrow(/New disabled tests/u);
+  }
+
+  for (const choice of ['flag ? test.skip : test', ...factories, 'b.test.skipIf(flag && true)']) {
+    const text = suiteFor(choice);
+    expect(check(text, text.replace('toBe(1)', 'toBe(2)'))()).toBeUndefined();
     expect(check(example, text)).toThrow(/New disabled tests/u);
-
-  for (const choice of ['true ? test.skip : test', 'flag ? test : test.skip'])
-    expect(check(conditional, conditional.replace('flag ? test.skip : test', choice))).toThrow(/New disabled tests/u);
-  const shadow = alias + "function local(run){run('hidden',()=>{});}";
-  expect(check(example, shadow)).toThrow(/Missing Bun test registration/u);
+    expect(check(text, text.replace('flag=false', 'flag=true'))).toThrow(/New disabled tests/u);
+    expect(check(text, text.replace(choice, 'flag ? test : test.skip'))).toThrow(/New disabled tests/u);
+    expect(check(text, text.replace(choice, 'true ? test.skip : test'))).toThrow(/New disabled tests/u);
+    const shadow = alias(choice) + "function local(run){run('hidden',()=>{});}";
+    expect(check(example, shadow)).toThrow(/Missing Bun test registration/u);
+  }
 });
 
 test('type-only tasks retain gate controls once without requesting mutation', () => {
@@ -257,32 +260,30 @@ test('type-only tasks retain gate controls once without requesting mutation', ()
   try {
     mkdirSync(path.join(root, 'packages/agent/tests'), { recursive: true });
 
-    const run = (tests = [selected]) =>
-      runTaskProof(
-        { ...plan, tests: tests.map((file) => 'packages/agent/' + file) },
-        root,
-        'bun',
-        {},
-        (_, args, cwd) => {
-          if (args[0] === 'tooling/build-package.ts') {
-            builds++;
+    const execute: NonNullable<Parameters<typeof runTaskProof>[4]> = (_, args, cwd) => {
+      if (args[0] === 'tooling/build-package.ts') {
+        builds++;
 
-            return;
-          }
+        return;
+      }
 
-          expect(args[0]).toBe('test');
-          const files = args.slice(3).map((arg) => arg.slice(2));
-          seen.push(...files);
+      expect(args[0]).toBe('test');
+      const files = args.slice(3).map((arg) => arg.slice(2));
+      seen.push(...files);
 
-          for (const file of files) {
-            const extra = incomplete && file === 'tests/campaign-evidence.test.ts';
-            writeFileSync(path.join(cwd, file), example + (extra ? "test('two',()=>expect(value).toBe(2));" : ''));
-          }
+      for (const file of files) {
+        const extra = incomplete && file === 'tests/campaign-evidence.test.ts';
+        writeFileSync(path.join(cwd, file), example + (extra ? "test('two',()=>expect(value).toBe(2));" : ''));
+      }
 
-          writeFileSync(args[2]!.slice('--reporter-outfile='.length), report(files, ['one']));
-        },
-        true,
-      );
+      writeFileSync(args[2]!.slice('--reporter-outfile='.length), report(files, ['one']));
+    };
+
+    const run = (tests = [selected]) => {
+      const targets = tests.map((file) => 'packages/agent/' + file);
+
+      return runTaskProof({ ...plan, tests: targets }, root, 'bun', {}, execute, true);
+    };
 
     run();
     expect(builds).toBe(0);
@@ -364,6 +365,12 @@ test('existing proof suites execute their registrations and named reused cases',
   const conditional = example + "test.skipIf(flag)('native',()=>expect(value).toBe(2));";
 
   expect(() => run(automatic, conditional, ['one'], ['native'])).not.toThrow();
+
+  for (const fn of ['const run=test.if(true);run', 'test.todoIf(true)', 'const run=test.todoIf(true);run']) {
+    const text = conditional.replace('test.skipIf(flag)', fn);
+    expect(() => run(automatic, text, ['one'], ['native'])).toThrow(/Unexpected skipped/u);
+  }
+
   expect(() => run(automatic, conditional, ['native', 'extra'], ['one'])).toThrow(/Unexpected skipped/u);
   expect(() => run(automatic, conditional, ['extra'], ['native'])).toThrow(/Missing executed/u);
   expect(() => run(automatic, conditional, ['one'], ['native', 'native'])).toThrow(/Unexpected skipped/u);
@@ -378,13 +385,10 @@ test('existing proof suites execute their registrations and named reused cases',
   expect(() => run(reused, example, ['one', 'one'])).toThrow(/did not pass exactly once/u);
   expect(() => run(reused, header + "test('one',()=>{});", ['one'])).toThrow(/Empty test in reused suite/u);
 
-  const replacement = stagedTaskProof(
-    reduceSuite(header + "\ntest('old',()=>expect(value).toEqual(1));", example),
-    true,
-    JSON.stringify([
-      { test: suite, case: 'one', criterion: 'Value remains one', replaces: { test: suite, line: 2, column: 1 } },
-    ]),
-  );
+  const change = reduceSuite(header + "\ntest('old',()=>expect(value).toEqual(1));", example);
+  const replaces = { test: suite, line: 2, column: 1 };
+  const trace = [{ test: suite, case: 'one', criterion: 'Value remains one', replaces }];
+  const replacement = stagedTaskProof(change, true, JSON.stringify(trace));
 
   if (!replacement) throw new Error('missing replacement proof');
   expect(() => run(replacement, example, ['one'])).not.toThrow();
