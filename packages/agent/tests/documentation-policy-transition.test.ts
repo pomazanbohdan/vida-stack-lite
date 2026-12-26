@@ -55,8 +55,11 @@ test('policy registration rejects ownership, timestamp and relations changes', (
 });
 
 test('policy registration rejects removal, duplicate, reorder and empty additions', () => {
-  for (const maps of [[], ['docs/map.md', 'docs/map.md'], policy.map_paths])
-    expect(() => validatePolicyMapAddition(bytes(policy), bytes({ ...policy, map_paths: maps }))).toThrow();
+  for (const maps of [[], ['docs/map.md', 'docs/map.md']])
+    expect(() => validatePolicyMapAddition(bytes(policy), bytes({ ...policy, map_paths: maps }))).toThrow(
+      'map removal or duplicate',
+    );
+  expect(() => validatePolicyMapAddition(bytes(policy), bytes(policy))).toThrow('empty addition');
   const before = { ...policy, map_paths: ['docs/a.md', 'docs/b.md'] };
   expect(() =>
     validatePolicyMapAddition(
@@ -121,22 +124,14 @@ test('public policy transition denies forward overlay inspection without sealed 
 });
 
 test('public policy transition preserves genuine baseline and completes one audited cycle', async () => {
-  const { input, args } = await prepareAuditedPolicyTransition();
+  const { f, baseline, input, args } = await prepareAuditedPolicyTransition();
   expect((await executeDocumentationClearFromWork(input, 'verify')).status).toBe('verified');
-  await Promise.resolve(expect(runReconcileArtifacts(args('restore'))).rejects.toThrow('rollback'));
-}, 30000);
-
-test('selected forward policy proof denies an ordinary persisted transition without admission', async () => {
-  const { f, baseline, targetPolicy, args } = await preparedFixture();
-  await expectAsyncReturned(() => runReconcileArtifacts(args('plan')));
-  await expectAsyncReturned(() => runReconcileArtifacts(args('apply')));
-  f.put(f.policyPath, targetPolicy);
-  await expectAsyncReturned(() => runReconcileArtifacts(args('resume')));
-
   const operationPath = path.join(f.root, documentationPolicyTransitionPath(f.work));
   const operationBytes = readFileSync(operationPath);
   const operation = recordValue(JSON.parse(operationBytes.toString('utf8')));
   const plan = recordValue(operation.plan);
+  expect(operation).toMatchObject({ phase: 'applied', maintenance_released: true });
+  expect(plan.source_admission).toBeNull();
   const closeout = recordValue(operation.closeout);
 
   if (!isStringValue(closeout.path)) throw new Error('fixture closeout path required');
@@ -166,13 +161,15 @@ test('selected forward policy proof denies an ordinary persisted transition with
       changes: [],
     }),
   ).toThrow('selected policy leaf has no applied transition closure');
-});
+  await expectRejection(runReconcileArtifacts(args('restore')), 'rollback');
+}, 30000);
 
 const interruptedPhases = ['fence_acquired', 'events_frozen', 'events_published', 'applied', 'released'] as const;
 
 for (const phase of interruptedPhases) {
   test(`public policy transition resumes interruption at ${phase} without duplicate lineage`, async () => {
-    const { f, input, baseline, before, targetPolicy, args } = await preparedFixture();
+    const fixture = await preparedFixture();
+    const { f, input, baseline, before, targetPolicy, args } = fixture;
     await expectAsyncReturned(() => runReconcileArtifacts(args('plan')));
 
     const fault = {
@@ -197,30 +194,21 @@ for (const phase of interruptedPhases) {
       );
     }
 
+    if (phase === 'events_published') await rejectForgedPhase(fixture);
     expect(statusOf(await expectAsyncReturned(() => runReconcileArtifacts(args('resume'))))).toBe('applied');
     const lineage = readFileSync(path.join(f.root, f.oldPolicy.changelog_path), 'utf8');
     expect(lineage.trim().split('\n')).toHaveLength(1);
+
+    if (phase === 'events_published') await rejectForgedReferences(fixture);
     expect((await executeDocumentationClearFromWork(input, 'verify')).status).toBe('verified');
     expect(readFileSync(path.join(f.root, baseline.path)).equals(before)).toBe(true);
   }, 30000);
 }
 
-test('public CLEAR rejects forged phase, events and closure references', async () => {
-  const { f, input, targetPolicy, args } = await preparedFixture();
-  await expectAsyncReturned(() => runReconcileArtifacts(args('plan')));
-  await expectAsyncReturned(() => runReconcileArtifacts(args('apply')));
-  f.put(f.policyPath, targetPolicy);
-  await Promise.resolve(
-    expect(
-      runReconcileArtifacts(args('resume'), {
-        onPhase: (phase: string): void => {
-          if (phase === 'events_published') throw Error('before closeout');
-        },
-      }),
-    ).rejects.toThrow('before closeout'),
-  );
+type TransitionFixture = Awaited<ReturnType<typeof preparedFixture>>;
 
-  const file = `.agent/work/${f.work}/documentation-policy-transition.v1.json`,
+async function rejectForgedPhase({ f, input }: TransitionFixture) {
+  const file = documentationPolicyTransitionPath(f.work),
     original = readFileSync(path.join(f.root, file), 'utf8');
 
   const forged = recordValue(JSON.parse(original));
@@ -233,7 +221,10 @@ test('public CLEAR rejects forged phase, events and closure references', async (
     expect(executeDocumentationClearFromWork(input, 'closeout')).rejects.toThrow('closeout reference'),
   );
   f.put(file, original);
-  await expectAsyncReturned(() => runReconcileArtifacts(args('resume')));
+}
+
+async function rejectForgedReferences({ f, input }: TransitionFixture) {
+  const file = documentationPolicyTransitionPath(f.work);
   const applied = readFileSync(path.join(f.root, file), 'utf8');
 
   const mutations: ((record: Record<string, unknown>) => void)[] = [
@@ -255,6 +246,7 @@ test('public CLEAR rejects forged phase, events and closure references', async (
   for (const mutation of mutations) {
     const record = recordValue(JSON.parse(applied));
     mutation(record);
+    expect(record).not.toEqual(JSON.parse(applied));
     delete record.operation_digest;
     record.operation_digest = canonicalJsonDigest(record);
     f.put(file, f.json(record));
@@ -262,8 +254,7 @@ test('public CLEAR rejects forged phase, events and closure references', async (
   }
 
   f.put(file, applied);
-  expect((await executeDocumentationClearFromWork(input, 'verify')).status).toBe('verified');
-}, 30000);
+}
 
 test('public policy planning denies an extra or substituted map outside exact scope', async () => {
   const { f, targetPath, args } = await preparedFixture();
@@ -274,6 +265,7 @@ test('public policy planning denies an extra or substituted map outside exact sc
     await Promise.resolve(
       expect(runReconcileArtifacts(args('plan'))).rejects.toThrow('exact accepted documentation scope'),
     );
+    expect(existsSync(path.join(f.root, documentationPolicyTransitionPath(f.work)))).toBe(false);
   }
 }, 30000);
 

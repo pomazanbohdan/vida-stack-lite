@@ -30,7 +30,6 @@ title: Ревізія тестів Agent у межах лімітів
 підготовкою варто перевіряти разом. Тривалість сама по собі не виправдовує вилучення тесту.
 
 - [ ] `tests/automatic-work-correction.test.ts`
-- [ ] `tests/documentation-policy-transition.test.ts`
 - [ ] `tests/bun/host-state-session-producer.test.ts`
 - [ ] `tests/consumer-relocation-effects.test.ts`
 - [ ] `tests/consumer-configuration-archive-recovery.test.ts`
@@ -78,7 +77,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/bun/paused-replacement-rollover.test.ts`
 - [ ] `tests/clean-initialization-fence.test.ts`
 - [ ] `tests/consumer-configuration-frozen-relocation.test.ts`
-- [ ] `tests/documentation-policy-cli-options.test.ts`
 - [ ] `tests/host-prepared-start.test.ts`
 - [ ] `tests/property.test.ts`
 - [ ] `tests/run-entrypoint-mutation-intake.test.ts`
@@ -141,7 +139,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/coverage-runner-lock-bootstrap.test.ts`
 - [ ] `tests/coverage-test-imports.test.ts`
 - [ ] `tests/crap-applicability.test.ts`
-- [ ] `tests/documentation-clear-custody.test.ts`
 - [ ] `tests/fingerprint.test.ts`
 - [ ] `tests/fuzz-authorization.test.ts`
 - [ ] `tests/fuzz-config.test.ts`
@@ -189,7 +186,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/crap-gate-disposition.test.ts`
 - [ ] `tests/cross-file-interference-canary.test.ts`
 - [ ] `tests/deferred-attestation.test.ts`
-- [ ] `tests/documentation-policy.test.ts`
 - [ ] `tests/environment-path.test.ts`
 - [ ] `tests/execution-catalog-compiler-gates.test.ts`
 - [ ] `tests/final-crap-evidence.test.ts`
@@ -270,7 +266,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `../../tests/agent/check-documentation.test.ts`
 - [ ] `../../tests/agent/cloud-tooling-contracts.test.ts`
 - [ ] `../../tests/agent/cloud-tooling-setup.test.ts`
-- [ ] `../../tests/agent/forward-documentation-clear.test.ts`
 - [ ] `../../tests/agent/forward-invocation-lock.test.ts`
 - [ ] `../../tests/agent/forward-review-shared.test.ts`
 - [ ] `../../tests/agent/sdk-coverage-readiness.test.ts`

@@ -64,20 +64,17 @@ test('validates zero, one and many optional path collection entries', () => {
 
 test('enforces the exact v1 schema, field types and source binding', () => {
   const valid = basePolicy();
-  expect(() => validateDocumentationPolicy({ ...valid, extra: true }, valid.source_path)).toThrow('schema invalid');
-  expect(() => validateDocumentationPolicy({ ...valid, schema: 'DocumentationPolicy/v2' }, valid.source_path)).toThrow(
-    'schema invalid',
-  );
-  expect(() => validateDocumentationPolicy({ ...valid, owner: 3 }, valid.source_path)).toThrow('schema invalid');
-  expect(() => validateDocumentationPolicy({ ...valid, relations: ['owns', 'unknown'] }, valid.source_path)).toThrow(
-    'schema invalid',
-  );
-  expect(() => validateDocumentationPolicy({ ...valid, relations: ['owns', 'owns'] }, valid.source_path)).toThrow(
-    'schema invalid',
-  );
-  expect(() => validateDocumentationPolicy({ ...valid, canonical_roots: ['docs', 'docs'] }, valid.source_path)).toThrow(
-    'schema invalid',
-  );
+
+  for (const patch of [
+    { extra: true },
+    { schema: 'DocumentationPolicy/v2' },
+    { owner: 3 },
+    { relations: ['owns', 'unknown'] },
+    { relations: ['owns', 'owns'] },
+    { canonical_roots: ['docs', 'docs'] },
+  ])
+    expect(() => validateDocumentationPolicy({ ...valid, ...patch }, valid.source_path)).toThrow('schema invalid');
+
   const missing = { ...valid };
   Reflect.deleteProperty(missing, 'owner');
   expect(() => validateDocumentationPolicy(missing, valid.source_path)).toThrow('schema invalid');
@@ -92,10 +89,12 @@ test('rejects invalid timestamps and unsafe paths in every policy path collectio
   );
 
   for (const field of ['canonical_roots', 'map_paths', 'excluded_roots'] as const) {
-    expect(() => validateDocumentationPolicy({ ...valid, [field]: ['docs/../secret'] }, valid.source_path)).toThrow(
-      'documentation path is not safe',
+    expect(() =>
+      validateDocumentationPolicy({ ...valid, [field]: ['safe', 'docs/../secret'] }, valid.source_path),
+    ).toThrow('documentation path is not safe');
+    expect(() => validateDocumentationPolicy({ ...valid, [field]: ['safe', 17] }, valid.source_path)).toThrow(
+      'schema invalid',
     );
-    expect(() => validateDocumentationPolicy({ ...valid, [field]: [17] }, valid.source_path)).toThrow('schema invalid');
   }
 
   expect(() => validateDocumentationPolicy({ ...valid, changelog_path: '../CHANGELOG.md' }, valid.source_path)).toThrow(

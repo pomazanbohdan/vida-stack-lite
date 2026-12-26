@@ -5,10 +5,9 @@ import { runReconcileArtifacts } from '../bin/reconcile-artifacts.ts';
 import { preparedFixture } from './helpers/documentation-policy-fixture.ts';
 
 test('policy mode contracts reject missing planning inputs and substituted replay authority before effects', async () => {
-  const { f, baseline, args } = await preparedFixture();
+  const { f, baseline, before: beforeBaseline, args } = await preparedFixture();
   const database = path.join(f.root, '.agent/work/session-handoff.v1.sqlite');
   const beforeDatabase = readFileSync(database);
-  const beforeBaseline = readFileSync(path.join(f.root, baseline.path));
   const beforeEvents = readFileSync(path.join(f.root, f.oldPolicy.changelog_path));
   const beforeSelector = readFileSync(path.join(f.root, '.agent/active-runtime-selector.v1.json'));
 
@@ -17,14 +16,20 @@ test('policy mode contracts reject missing planning inputs and substituted repla
   );
 
   for (const mode of ['inspect', 'plan']) {
+    const complete = args(mode);
+
     for (const key of ['--actor', '--instruction-ref', '--baseline', '--timestamp', '--target-policy']) {
-      const values = args(mode);
-      values.splice(values.indexOf(key), 2);
+      const index = complete.indexOf(key);
+      expect(index).toBeGreaterThanOrEqual(0);
+      expect(complete[index + 1]).toBeDefined();
+      const values = complete.toSpliced(index, 2);
       await Promise.resolve(expect(runReconcileArtifacts(values)).rejects.toThrow('mode, root or arguments invalid'));
     }
   }
 
   for (const mode of ['apply', 'resume', 'restore']) {
+    const replay = args(mode);
+
     for (const pair of [
       ['--actor', 'substituted-owner'],
       ['--instruction-ref', 'substituted-instruction'],
@@ -35,7 +40,7 @@ test('policy mode contracts reject missing planning inputs and substituted repla
       ['--payload-root', f.bundle],
     ]) {
       await Promise.resolve(
-        expect(runReconcileArtifacts([...args(mode), ...pair])).rejects.toThrow('mode, root or arguments invalid'),
+        expect(runReconcileArtifacts([...replay, ...pair])).rejects.toThrow('mode, root or arguments invalid'),
       );
     }
   }

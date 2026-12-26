@@ -44,6 +44,8 @@ if (typeof body !== 'function') throw new Error('Actual CLEAR fixture case missi
 let failure;
 try { await body(); } catch (error) { failure = error; }
 if (!fixtureRoot || !failure) throw new Error('Controlled child did not reject the actual case');
+if (${JSON.stringify(outcome)} !== 'denial' && !String(failure).includes('retained fixture=' + fixtureRoot))
+  throw new Error('Uncertain child omitted retained root');
 process.stdout.write(JSON.stringify({ retained: exists(fixtureRoot), message: String(failure), launches, timeout }));
 `;
 
@@ -102,6 +104,7 @@ for (const result of [
 }
 const receipts = readFileSync(receiptPath, 'utf8').trim().split('\\n').map((line) => JSON.parse(line));
 process.stdout.write(JSON.stringify({ events, retained: receipts.map((entry) => entry.retained_fixture_root ?? null),
+  signals: receipts.map((entry) => entry.signal), codes: receipts.map((entry) => entry.spawn_error_code),
   timedOut: receipts.map((entry) => entry.timed_out), statuses: receipts.map((entry) => entry.status) }));
 `;
 
@@ -118,6 +121,8 @@ process.stdout.write(JSON.stringify({ events, retained: receipts.map((entry) => 
     expect(observed).toEqual({
       events: [0, 1, 2, 3].map((unknowns) => ({ identical: true, unknowns })),
       retained: [null, root, root, root],
+      signals: [null, null, 'SIGTERM', null],
+      codes: [null, 'ETIMEDOUT', null, null],
       timedOut: [false, true, false, false],
       statuses: [1, 1, 1, null],
     });

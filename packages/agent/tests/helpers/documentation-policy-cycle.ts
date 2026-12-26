@@ -25,5 +25,5 @@ export async function prepareAuditedPolicyTransition() {
   expect(readFileSync(path.join(f.root, f.oldPolicy.changelog_path), 'utf8')).toBe(lineage);
   expect(readFileSync(path.join(f.root, baseline.path)).equals(before)).toBe(true);
 
-  return { input, args };
+  return { f, baseline, input, args };
 }

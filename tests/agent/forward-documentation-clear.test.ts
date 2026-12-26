@@ -13,13 +13,16 @@ function isParser(value: unknown): value is Parameters<typeof scanForwardResourc
 
 void test('forward resource scan collects literal module URLs and rejects computed ones', () => {
   assert.ok(isParser(parserValue), 'package-owned Babel parser is unavailable');
-  assert.deepEqual(scanForwardResources('new URL(destination)', parserValue), []);
-  assert.deepEqual(scanForwardResources("new URL('../../schemas/example.json', import.meta.url)", parserValue), [
-    '../../schemas/example.json',
-  ]);
-  assert.throws(
-    () => scanForwardResources('new URL(resource, import.meta.url)', parserValue),
-    /computed module resource/u,
-  );
-  assert.deepEqual(scanForwardResources('new URL(resource, base)', parserValue), []);
+  const source = [
+    'new URL(destination)',
+    "new URL('../../schemas/example.json', import.meta.url)",
+    'new URL(resource, base)',
+  ].join(';');
+  assert.deepEqual(scanForwardResources(source, parserValue), ['../../schemas/example.json']);
+  for (const computed of [
+    'new URL(resource, import.meta.url)',
+    "new URL('./a', import.meta['url'])",
+    "new URL('./a', new URL('./dir/', import.meta.url))",
+  ])
+    assert.throws(() => scanForwardResources(computed, parserValue), /computed module resource/u);
 });
