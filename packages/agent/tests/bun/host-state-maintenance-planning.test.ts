@@ -6,7 +6,10 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { loadRuntimeConfig } from '../../src/config/runtime-config.ts';
-import { closeWorkspaceDatabaseWithAdmission } from '../../src/config/storage-read-admission.ts';
+import {
+  closeWorkspaceDatabaseWithAdmission,
+  STORAGE_ADMISSION_GATE_FILE,
+} from '../../src/config/storage-read-admission.ts';
 import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { HostStateStore, openHostStateDatabase } from '../../src/host-state.ts';
 import { deriveWorkspaceId } from '../../src/workspace-identity.ts';
@@ -395,6 +398,42 @@ describe('host-owned durable maintenance fence', () => {
       expect(readFileSync(foreignFile)).toEqual(foreignBytes);
       expect(rows.all()).toEqual(before);
       expect(checked.readMaintenanceFence()).toBeNull();
+    });
+  });
+
+  test('moving an empty Host refuses both identity substitutions and permits rollback', async () => {
+    await withConfiguredHostFixture(({ config, configuredRoot, relative }) => {
+      const source = path.join(configuredRoot, 'original');
+      const moved = path.join(configuredRoot, 'relocated');
+      mkdirSync(path.dirname(path.join(source, relative)), { recursive: true });
+      const original = deriveWorkspaceId(config.repository.repository_id, source);
+
+      function inspect(directory: string, key = original) {
+        const db = openHostStateDatabase(directory, relative, key);
+
+        try {
+          const host = new HostStateStore(db, key, undefined, undefined, undefined, maintenanceVerifier, directory);
+          expect(db.query('SELECT 1 FROM agent_host_state LIMIT 1').get()).toBeNull();
+          host.assertConfiguredDatabase(config);
+          expect(host.readMaintenanceFence()).toBeNull();
+        } finally {
+          closeWorkspaceDatabaseWithAdmission(db);
+        }
+      }
+
+      inspect(source);
+      nodeFs.renameSync(source, moved);
+      const next = deriveWorkspaceId(config.repository.repository_id, moved);
+      const gate = path.join(moved, '.vida', STORAGE_ADMISSION_GATE_FILE);
+      const gateBytes = readFileSync(gate);
+      const hostBytes = readFileSync(path.join(moved, relative));
+      expect(next).not.toBe(original);
+      expect(() => inspect(moved, next)).toThrow(/gate identity differs/);
+      expect(() => inspect(moved)).toThrow('configured Host workspace differs');
+      expect(readFileSync(gate)).toEqual(gateBytes);
+      expect(readFileSync(path.join(moved, relative))).toEqual(hostBytes);
+      nodeFs.renameSync(moved, source);
+      inspect(source);
     });
   });
 
