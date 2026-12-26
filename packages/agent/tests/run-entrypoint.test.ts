@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { recoverFailedPrewriterOwner } from '../bin/recover-failed-prewriter-owner.ts';
-import { afterAll, beforeAll, describe, expect, mock, test, spyOn } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test, spyOn } from 'bun:test';
 import { Database, type SQLQueryBindings, type Statement } from 'bun:sqlite';
 import { acquireStorageReadAdmission } from '../src/config/storage-read-admission.ts';
 import { documentationPolicyTransitionFence } from '../src/documentation/policy-transition.ts';
@@ -150,9 +150,6 @@ function isReconcileArtifactsModule(value: unknown): value is typeof import('../
     isFunctionValue(value.runReconcileArtifacts)
   );
 }
-
-// Bun updates imported module namespaces when a module mock is registered.
-const originalFs = Object.freeze({ ...fs });
 
 test('readonly local inspection validates decoded rows and retains uncertain journal custody without writes', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-readonly-inspection-'));
@@ -1324,8 +1321,8 @@ const mutationMode = process.env.AGENT_RUNTIME_MUTATION_PART === 'bun';
 const v8CoverageMode = process.env.AGENT_RUNTIME_V8_COVERAGE === '1';
 const nativeCoverageMode = process.env.AGENT_RUNTIME_NATIVE_COVERAGE_MAIN === '1';
 
-// `mock.module` changes Bun's process-wide module registry; keep fault injection isolated from sibling tests.
-test.serial('durable controller publication preserves cleanup and afterimage failures', async () => {
+test.serial('durable controller publication preserves cleanup and afterimage failures', () => {
+  const originalFs = { ...fs };
   const root = originalFs.mkdtempSync(path.join(tmpdir(), 'vida-durable-fault-'));
   let assertionsPassed = false;
 
@@ -1348,52 +1345,51 @@ test.serial('durable controller publication preserves cleanup and afterimage fai
       let pendingPath: string | undefined;
       let ownedFd: number | undefined;
 
-      try {
-        await mock.module('node:fs', () => ({
-          ...originalFs,
-          openSync(...args: Parameters<typeof originalFs.openSync>): number {
-            const file = args[0];
-            const fd = originalFs.openSync(...args);
+      {
+        using _openSyncSpy = spyOn(fs, 'openSync').mockImplementation((...args) => {
+          const file = args[0];
+          const fd = originalFs.openSync(...args);
 
-            if (isStringValue(file) && file.startsWith(`${faultTarget}.pending-`)) {
-              pendingPath = file;
-              ownedFd = fd;
-              events.push('open');
-            }
+          if (isStringValue(file) && file.startsWith(`${faultTarget}.pending-`)) {
+            pendingPath = file;
+            ownedFd = fd;
+            events.push('open');
+          }
 
-            return fd;
-          },
-          writeFileSync(
-            ...args: Parameters<typeof originalFs.writeFileSync>
-          ): ReturnType<typeof originalFs.writeFileSync> {
-            if (isNumberValue(args[0]) && args[0] === ownedFd) events.push('write');
+          return fd;
+        });
 
-            return originalFs.writeFileSync(...args);
-          },
-          fsyncSync(fd: number): void {
-            if (fd === ownedFd) {
-              events.push('fsync');
-              throw bodyError;
-            }
+        using _writeFileSyncSpy = spyOn(fs, 'writeFileSync').mockImplementation((...args) => {
+          if (isNumberValue(args[0]) && args[0] === ownedFd) events.push('write');
 
-            return originalFs.fsyncSync(fd);
-          },
-          closeSync(fd: number): void {
-            if (fd === ownedFd) events.push('close');
+          return originalFs.writeFileSync(...args);
+        });
 
-            return originalFs.closeSync(fd);
-          },
-          unlinkSync(file: Parameters<typeof originalFs.unlinkSync>[0]): void {
-            if (file === pendingPath) {
-              events.push('unlink');
+        using _fsyncSyncSpy = spyOn(fs, 'fsyncSync').mockImplementation((fd) => {
+          if (fd === ownedFd) {
+            events.push('fsync');
+            throw bodyError;
+          }
 
-              if (cleanupCode === 'ENOENT') originalFs.unlinkSync(file);
-              throw cleanupError;
-            }
+          return originalFs.fsyncSync(fd);
+        });
 
-            return originalFs.unlinkSync(file);
-          },
-        }));
+        using _closeSyncSpy = spyOn(fs, 'closeSync').mockImplementation((fd) => {
+          if (fd === ownedFd) events.push('close');
+
+          return originalFs.closeSync(fd);
+        });
+
+        using _unlinkSyncSpy = spyOn(fs, 'unlinkSync').mockImplementation((file) => {
+          if (file === pendingPath) {
+            events.push('unlink');
+
+            if (cleanupCode === 'ENOENT') originalFs.unlinkSync(file);
+            throw cleanupError;
+          }
+
+          return originalFs.unlinkSync(file);
+        });
 
         let outcome: unknown;
 
@@ -1422,8 +1418,6 @@ test.serial('durable controller publication preserves cleanup and afterimage fai
           if (!(outcome instanceof AggregateError)) throw Error('cleanup outcome is not an AggregateError');
           expect(outcome.errors).toEqual([bodyError, cleanupError]);
         } else expect(outcome).toBe(bodyError);
-      } finally {
-        await mock.module('node:fs', () => originalFs);
       }
 
       if (pendingPath && originalFs.existsSync(pendingPath)) originalFs.unlinkSync(pendingPath);
@@ -1436,29 +1430,24 @@ test.serial('durable controller publication preserves cleanup and afterimage fai
     let publishedBytes: Buffer | undefined;
     let outcome: unknown;
 
-    try {
-      await mock.module('node:fs', () => ({
-        ...originalFs,
-        renameSync(...args: Parameters<typeof originalFs.renameSync>): void {
-          const destination = args[1];
-          originalFs.renameSync(...args);
+    {
+      using _renameSyncSpy = spyOn(fs, 'renameSync').mockImplementation((...args) => {
+        const destination = args[1];
+        originalFs.renameSync(...args);
 
-          if (isStringValue(destination) && destination === afterimageTarget) {
-            events.push('rename');
-            publishedBytes = originalFs.readFileSync(afterimageTarget);
-            originalFs.writeFileSync(afterimageTarget, corruptedBytes);
-            events.push('corrupt-afterimage');
-          }
-        },
-      }));
+        if (isStringValue(destination) && destination === afterimageTarget) {
+          events.push('rename');
+          publishedBytes = originalFs.readFileSync(afterimageTarget);
+          originalFs.writeFileSync(afterimageTarget, corruptedBytes);
+          events.push('corrupt-afterimage');
+        }
+      });
 
       try {
         writeDurable(afterimageTarget, { schema: 'FixtureController/v1' });
       } catch (error) {
         outcome = error;
       }
-    } finally {
-      await mock.module('node:fs', () => originalFs);
     }
 
     expect(events).toEqual(['rename', 'corrupt-afterimage']);
