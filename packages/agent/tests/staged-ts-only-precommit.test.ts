@@ -12,6 +12,8 @@ describe('staged TS-only pre-commit gate', () => {
       'tests/agent/current.ts',
       'tooling/agent/current.ts',
       '.githooks/current.ts',
+      'packages/agent/.tmp/generated.js',
+      'packages/codex/.tmp/generated.js',
       'packages/agent/dist/generated.js',
       'packages/agent/node_modules/tool/generated.mjs',
       'packages/agent/coverage/report.cjs',
@@ -35,12 +37,14 @@ describe('staged TS-only pre-commit gate', () => {
       'packages/codex/src/legacy.mjs',
       'packages/agent/src/legacy.js',
       'packages/agent/src/dist/handwritten.js',
+      'packages/agent/dist-extra/handwritten.js',
     ];
 
     expect(() => rejectStagedJavaScriptSources(stagedFiles)).toThrow(
       [
         'Staged TS-only source gate failed:',
         '.githooks/legacy.js\t.js',
+        'packages/agent/dist-extra/handwritten.js\t.js',
         'packages/agent/src/dist/handwritten.js\t.js',
         'packages/agent/src/legacy.js\t.js',
         'packages/codex/src/legacy.mjs\t.mjs',

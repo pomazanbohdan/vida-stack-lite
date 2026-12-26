@@ -53,7 +53,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/bun/host-state-correction-repair-issued.test.ts`
 - [ ] `tests/automatic-work-absorption.test.ts`
 - [ ] `tests/bun/host-state-legacy-frontier-continuation.test.ts`
-- [ ] `tests/knip-precommit.test.ts`
 - [ ] `tests/run-entrypoint-mutation-frontier.test.ts`
 - [ ] `tests/writer-postimage-rollover.test.ts`
 - [ ] `tests/bun/host-state-prewriter.test.ts`
@@ -119,7 +118,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/configured-context.test.ts`
 - [ ] `tests/coverage-gate-cli.test.ts`
 - [ ] `tests/implementation-scope.test.ts`
-- [ ] `tests/lint-tsuka.test.ts`
 - [ ] `tests/project-configuration-rebind-binding.test.ts`
 - [ ] `tests/project-source-domain-contract.test.ts`
 - [ ] `tests/run-entrypoint-cli-main.test.ts`
@@ -259,7 +257,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/schema-registry.test.ts`
 - [ ] `tests/sdk-artifact-capture.test.ts`
 - [ ] `tests/sdk-test-input-mode.test.ts`
-- [ ] `tests/staged-ts-only-precommit.test.ts`
 - [ ] `tests/standalone-compile-options.test.ts`
 - [ ] `tests/standalone-identity-target.test.ts`
 - [ ] `tests/standalone-resource-custody-contract.test.ts`

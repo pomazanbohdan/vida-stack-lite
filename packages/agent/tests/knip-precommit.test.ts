@@ -91,31 +91,13 @@ test('accepts the locked native lint helper nested under its wrapper without a f
   }
 });
 
-test('native formatter and checker bypass same-named package scripts without changing the index', async () => {
+test('native tools bypass shadow scripts and ignore broken unstaged source', async () => {
   const root = fixture(undefined, {
     fmt: 'bun -e "throw new Error(\'shadow formatter must not run\')"',
     check: 'bun -e "throw new Error(\'shadow checker must not run\')"',
   });
 
   let completed = false;
-
-  try {
-    const index = readFileSync(path.join(root, '.git/index'));
-    let guarded = false;
-    await check(root, () => {
-      guarded = true;
-    });
-    expect(guarded).toBe(true);
-    expect(readFileSync(path.join(root, '.git/index'))).toEqual(index);
-    completed = true;
-  } finally {
-    if (completed) rmSync(root, { recursive: true, force: true });
-    else console.warn(`Retained native command shadow fixture: ${root}`);
-  }
-});
-
-test('accepts a clean staged fixture while preserving a broken unstaged version', async () => {
-  const root = fixture();
 
   try {
     const index = readFileSync(path.join(root, '.git/index'));
@@ -129,8 +111,10 @@ test('accepts a clean staged fixture while preserving a broken unstaged version'
     expect(guarded).toBe(true);
     expect(readFileSync(file, 'utf8')).toBe(unstaged);
     expect(readFileSync(path.join(root, '.git/index'))).toEqual(index);
+    completed = true;
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    if (completed) rmSync(root, { recursive: true, force: true });
+    else console.warn(`Retained native command shadow fixture: ${root}`);
   }
 });
 
@@ -178,19 +162,25 @@ test('blocks staged Knip findings and missing pins before later gates, without c
       check(root, () => {
         guarded = true;
       }),
-      /failed/u,
+      /knip-bun\.js failed: 1$/u,
     );
     expect(guarded).toBe(false);
     expect(readFileSync(path.join(root, '.git/index'))).toEqual(index);
+    git(root, ['rm', '--cached', '--', 'packages/agent/src/orphan.ts']);
     const manifestFile = path.join(root, 'packages/agent/package.json');
     const manifest = parseManifestWithDevDependencies(readFileSync(manifestFile, 'utf8'));
     delete manifest.devDependencies.knip;
     writeFileSync(manifestFile, JSON.stringify(manifest));
     git(root, ['add', '--', 'packages/agent/package.json']);
+    const missingPinIndex = readFileSync(path.join(root, '.git/index'));
     await rejects(
-      check(root, () => undefined),
+      check(root, () => {
+        guarded = true;
+      }),
       /does not pin knip/u,
     );
+    expect(guarded).toBe(false);
+    expect(readFileSync(path.join(root, '.git/index'))).toEqual(missingPinIndex);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -227,58 +217,44 @@ test('identifies a missing package-local parser before running staged checks', a
   }
 });
 
-test('rejects a parser lock mismatch before invoking the focused-test guard', async () => {
+test('parser pin mismatch and unbound native lint helper both stop before the guard', async () => {
   const root = fixture();
 
   try {
     const file = path.join(root, 'packages/agent/bun.lock');
-    const lock = parseLockfilePackages(readFileSync(file, 'utf8'));
-    lock.packages['@babel/parser'] = ['@babel/parser@0.0.0'];
-    writeFileSync(file, JSON.stringify(lock));
-    git(root, ['add', '--', 'packages/agent/bun.lock']);
-    const index = readFileSync(path.join(root, '.git/index'));
-    let guarded = false;
-    await rejects(
-      check(root, () => {
-        guarded = true;
-      }),
-      /lock does not agree with the @babel\/parser manifest pin/u,
-    );
-    expect(guarded).toBe(false);
-    expect(readFileSync(path.join(root, '.git/index'))).toEqual(index);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+    const original = readFileSync(file, 'utf8');
 
-test('rejects a native lint helper without its locked wrapper dependency edge before later gates', async () => {
-  const root = fixture();
+    const rejectLock = async (lock: ReturnType<typeof parseLockfilePackages>, reason: RegExp) => {
+      writeFileSync(file, JSON.stringify(lock));
+      git(root, ['add', '--', 'packages/agent/bun.lock']);
+      const index = readFileSync(path.join(root, '.git/index'));
+      let guarded = false;
+      await rejects(
+        check(root, () => {
+          guarded = true;
+        }),
+        reason,
+      );
+      expect(guarded).toBe(false);
+      expect(readFileSync(path.join(root, '.git/index'))).toEqual(index);
+    };
 
-  try {
-    const file = path.join(root, 'packages/agent/bun.lock');
-    const lock = parseLockfilePackages(readFileSync(file, 'utf8'));
-    const wrapper = lock.packages['oxlint-tsgolint'];
+    const parser = parseLockfilePackages(original);
+    parser.packages['@babel/parser'] = ['@babel/parser@0.0.0'];
+    await rejectLock(parser, /lock does not agree with the @babel\/parser manifest pin/u);
+
+    const native = parseLockfilePackages(original);
+    const wrapper = native.packages['oxlint-tsgolint'];
 
     if (!wrapper) throw new Error('fixture lint wrapper is missing');
     wrapper[2] = { optionalDependencies: {} };
-    writeFileSync(file, JSON.stringify(lock));
-    git(root, ['add', '--', 'packages/agent/bun.lock']);
-    const index = readFileSync(path.join(root, '.git/index'));
-    let guarded = false;
-    await rejects(
-      check(root, () => {
-        guarded = true;
-      }),
-      /lock does not bind oxlint-tsgolint/u,
-    );
-    expect(guarded).toBe(false);
-    expect(readFileSync(path.join(root, '.git/index'))).toEqual(index);
+    await rejectLock(native, /lock does not bind oxlint-tsgolint/u);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('rejects staged native TypeScript helper errors while preserving a valid unstaged version', async () => {
+test('TypeScript helper checks follow the index in both directions of partial staging', async () => {
   const root = fixture(['src/index.ts', 'tests/helpers/compiler-input.ts']);
 
   try {
@@ -304,30 +280,17 @@ test('rejects staged native TypeScript helper errors while preserving a valid un
     expect(guarded).toBe(true);
     expect(readFileSync(path.join(root, '.git/index'))).toEqual(stagedIndex);
     expect(readFileSync(helperPath, 'utf8')).toBe(validUnstaged);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
 
-test('accepts a valid staged TypeScript helper while preserving an invalid unstaged version', async () => {
-  const root = fixture(['src/index.ts', 'tests/helpers/compiler-input.ts']);
-
-  try {
-    const helper = 'packages/agent/tests/helpers/compiler-input.ts';
-    const helperPath = path.join(root, helper);
-    mkdirSync(path.dirname(helperPath), { recursive: true });
-    writeFileSync(helperPath, 'export const count = 1;\n');
-    formatPrecommitFixture(root, ['tests/helpers/compiler-input.ts']);
     git(root, ['add', '--', helper]);
-    const stagedIndex = readFileSync(path.join(root, '.git/index'));
+    const validIndex = readFileSync(path.join(root, '.git/index'));
     const invalidUnstaged = "export const count: number = 'unstaged error';\n";
     writeFileSync(helperPath, invalidUnstaged);
-    let guarded = false;
+    guarded = false;
     await check(root, () => {
       guarded = true;
     });
     expect(guarded).toBe(true);
-    expect(readFileSync(path.join(root, '.git/index'))).toEqual(stagedIndex);
+    expect(readFileSync(path.join(root, '.git/index'))).toEqual(validIndex);
     expect(readFileSync(helperPath, 'utf8')).toBe(invalidUnstaged);
   } finally {
     rmSync(root, { recursive: true, force: true });

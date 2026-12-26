@@ -107,25 +107,6 @@ test('fails closed when the installed tsuka does not match the staged pin', asyn
   }
 });
 
-test('fails the stage when the shared baseline file is missing', async () => {
-  const { root, packageRoot } = microPackage();
-  writeFileSync(path.join(packageRoot, 'src/index.ts'), passThroughSource);
-
-  try {
-    expect(
-      await caughtMessage(() =>
-        gate({
-          root: path.resolve(import.meta.dirname, '../../..'),
-          packageRoot,
-          manifest: { devDependencies: { [packageName]: pinnedTsukaVersion() } },
-        }),
-      ),
-    ).toMatch(/tsuka slop profile failed: tsuka: cannot read [^\n]*tsuka-baseline\.json/u);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test('reports each new finding with its rule, location and fingerprint', async () => {
   const { root, packageRoot } = microPackage();
   writeFileSync(path.join(packageRoot, 'src/index.ts'), passThroughSource);
@@ -171,18 +152,19 @@ test('passes once every profile exits cleanly against the baseline', async () =>
       env: { ...process.env, VIDA_TSUKA_FIXTURE_LOG: log },
     });
     const lines = readFileSync(log, 'utf8').trimEnd().split('\n');
-    expect(lines).toHaveLength(4);
-    // Profiles run at once, so only the set is stable; report order belongs to the stage runner.
-    expect(
-      lines.map((line) => line.split(' ')[3]).sort((left, right) => String(left).localeCompare(String(right))),
-    ).toEqual(['all', 'architecture', 'experimental', 'slop']);
-    expect(lines.every((line) => line.endsWith(path.join(packageRoot, 'tsuka-baseline.json')))).toBe(true);
+    const baseline = path.join(packageRoot, 'tsuka-baseline.json');
+
+    const expected = ['all', 'architecture', 'experimental', 'slop'].map(
+      (profile) => 'check . --profile ' + profile + ' --format json --color never --baseline ' + baseline,
+    );
+
+    expect(lines.sort()).toEqual(expected);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('runs the four profiles across a pinned staged fixture', async () => {
+test('pinned Tsuka uses the staged baseline and fails when only the worktree has it', async () => {
   const root = fixture(undefined, {}, pinnedTsukaVersion());
   const baseline = path.join(root, 'packages/agent/tsuka-baseline.json');
   writeFileSync(baseline, '{"version":1,"findings":[]}\n');
@@ -194,6 +176,15 @@ test('runs the four profiles across a pinned staged fixture', async () => {
       guarded = true;
     });
     expect(guarded).toBe(true);
+
+    // The worktree baseline stays valid while only the staged copy disappears.
+    const bytes = readFileSync(baseline);
+    git(root, ['rm', '--cached', '-f', '--', 'packages/agent/tsuka-baseline.json']);
+    const index = readFileSync(path.join(root, '.git/index'));
+    const message = await caughtMessage(() => check(root, () => undefined));
+    expect(message).toMatch(/tsuka slop profile failed: tsuka: cannot read [^\n]*tsuka-baseline\.json/u);
+    expect(readFileSync(baseline)).toEqual(bytes);
+    expect(readFileSync(path.join(root, '.git/index'))).toEqual(index);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
