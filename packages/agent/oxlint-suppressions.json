@@ -1067,11 +1067,6 @@
       "count": 2
     }
   },
-  "tests/bun/runtime-initialization.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
   "tests/bun/service-operation-launch-capability.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 4
@@ -1195,11 +1190,6 @@
       "count": 1
     },
     "anti-slop/no-unsafe-dictionary-type": {
-      "count": 4
-    }
-  },
-  "tests/final-assurance-public.test.ts": {
-    "anti-slop/no-unknown-parameters": {
       "count": 4
     }
   },
@@ -1594,11 +1584,6 @@
     }
   },
   "tests/mutation-input-descriptor.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 1
-    }
-  },
-  "tests/mutation-map.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 1
     }
