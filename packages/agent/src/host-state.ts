@@ -9286,10 +9286,13 @@ export class HostStateStore {
         requireState(
           work.binding.project_ids.length > 0 &&
             new Set(work.binding.project_ids).size === work.binding.project_ids.length &&
-            work.binding.project_ids.every((id) => binding.project_ids.includes(id)) &&
-            (this.#repositoryRoot === undefined ||
-              deriveWorkspaceId(work.binding.repository_id, this.#repositoryRoot) === this.#workspaceId),
+            work.binding.project_ids.every((id) => binding.project_ids.includes(id)),
           'maintenance scope excludes persisted project',
+        );
+        requireState(
+          this.#repositoryRoot === undefined ||
+            deriveWorkspaceId(work.binding.repository_id, this.#repositoryRoot) === this.#workspaceId,
+          'maintenance repository and physical root differ from persisted workspace',
         );
         works.push(work);
       }
@@ -9456,10 +9459,21 @@ export class HostStateStore {
     assertNoPendingRollover(this.#database, this.#workspaceId);
 
     if (prior) {
-      requireState(previous !== undefined, 'Ledger rollover cannot replace an unretired maintenance release proof');
+      const refusal = 'Ledger rollover cannot replace an unretired maintenance release proof';
+      const missingRollover = refusal + ' (prior operation has no committed rollover)';
+
+      if (previous === undefined) {
+        // Diagnose missing evidence without decoding the entire archive for an unauthenticated retry.
+        const stored = this.#database
+          .query('SELECT 1 FROM main.agent_host_ledger_archive WHERE workspace_id=? AND operation_id=? LIMIT 1')
+          .get(this.#workspaceId, prior.binding.operation_id);
+
+        throw new HostStateError(stored ? refusal + ' (previous held receipt and token required)' : missingRollover);
+      }
+
       const committed = readWorkspaceLedgerRollover(this.#database, this.#workspaceId, prior.binding.operation_id);
 
-      requireState(committed !== undefined, 'Ledger rollover cannot replace an unretired maintenance release proof');
+      requireState(committed !== undefined, missingRollover);
       assertCommittedRollover(previous, committed);
       requireState(
         this.#database

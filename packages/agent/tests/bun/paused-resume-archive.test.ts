@@ -416,7 +416,7 @@ test('a later rollover keeps the exact earlier locator of a still paused Work', 
   const released = maintenance.readMaintenanceFence();
   const wrongToken = { ...prior, token: crypto.randomUUID() };
 
-  expect(() => maintenance.preflightLedgerRolloverFence(next)).toThrow(/unretired/u);
+  expect(() => maintenance.preflightLedgerRolloverFence(next)).toThrow(/previous held receipt and token required/u);
   expect(() => maintenance.preflightLedgerRolloverFence(next, wrongToken)).toThrow(/forged/u);
   const digest = maintenance.preflightLedgerRolloverFence(next, prior);
   const token = crypto.randomUUID();

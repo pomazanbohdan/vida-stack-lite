@@ -279,7 +279,7 @@ describe('host-owned durable maintenance fence', () => {
     store = new HostStateStore(database, actualWorkspace, undefined, undefined, undefined, verifier, root);
     seedQuiescentWork('foreign', ['project'], actualWorkspace, 'foreign-repository');
     expect(() => store.acquireMaintenanceFence(maintenanceBinding())).toThrow(
-      /maintenance scope excludes persisted project/,
+      /maintenance repository and physical root differ from persisted workspace/,
     );
     expect(store.readMaintenanceFence()).toBeNull();
   });

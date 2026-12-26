@@ -436,11 +436,9 @@ test('rollover fence refuses a released prior without changing maintenance or ho
     const binding = maintenanceBinding();
     const released = await store.releaseMaintenanceFence(store.acquireMaintenanceFence(binding));
     const before = protectedRows(database);
-    expect(() => store.preflightLedgerRolloverFence(binding)).toThrow(
-      'Ledger rollover cannot replace an unretired maintenance release proof',
-    );
+    expect(() => store.preflightLedgerRolloverFence(binding)).toThrow(/prior operation has no committed rollover/);
     expect(() => store.acquireLedgerRolloverFence(binding, randomUUID(), canonicalJsonDigest(released))).toThrow(
-      'Ledger rollover cannot replace an unretired maintenance release proof',
+      /prior operation has no committed rollover/,
     );
     expect(protectedRows(database)).toEqual(before);
     expect(store.readMaintenanceFence()).toEqual(released);

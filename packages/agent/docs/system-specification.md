@@ -3440,6 +3440,11 @@ otherwise valid older release. Acquisition also compares the observed prior dige
 and runs the trusted acquisition verifier. A missing fence with archived
 history, a pending intent, a reused operation ID, an unrelated release or a
 release without a committed rollover cannot start another generation.
+When the preceding receipt is omitted, a workspace-scoped lookup distinguishes
+an absent rollover record from missing caller evidence. Both cases refuse
+acquisition. A matching row alone grants no rights. Maintenance also distinguishes
+an excluded project from a repository and physical root that derive a different
+workspace identity. Neither diagnostic reveals a path or token.
 An authenticated retry of a committed operation returns its receipt even
 after later rollovers, subject to the pending guard and original Ledger head.
 
