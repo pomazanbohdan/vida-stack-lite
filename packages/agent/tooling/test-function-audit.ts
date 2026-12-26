@@ -1367,6 +1367,23 @@ function enclosingTestWrapper(call: CallExpression, parents: Map<BabelNode, Babe
   let child: BabelNode = call;
 
   for (let parent = parents.get(child); parent; child = parent, parent = parents.get(child)) {
+    if (parent.type === 'FunctionDeclaration') {
+      const first = parent.params[0];
+      const last = parent.body.body.at(-1);
+
+      if (
+        parent.id &&
+        !parent.generator &&
+        parents.get(parent)?.type === 'Program' &&
+        first?.type === 'Identifier' &&
+        first.name === title.name &&
+        last?.type === 'ReturnStatement' &&
+        last.argument === call
+      )
+        return { declaration: parent, name: parent.id.name, title: title.name, implementation: parent, returned: call };
+      continue;
+    }
+
     if (parent.type !== 'ArrowFunctionExpression' && parent.type !== 'FunctionExpression') continue;
     const first = parent.params[0];
 
@@ -1396,6 +1413,7 @@ function unchangedTestTitleCalls(
   parents: Map<BabelNode, BabelNode>,
 ): CallExpression[] {
   const { title, implementation } = wrapper;
+  const callback = wrapper.returned?.arguments[1];
   const forwarded: CallExpression[] = [];
   let unchanged = true;
 
@@ -1404,17 +1422,13 @@ function unchangedTestTitleCalls(
   };
 
   for (const region of [...implementation.params.slice(1), implementation.body]) {
-    traverse(region, (node) => {
+    traverse(region, (node, ancestors) => {
       if (!unchanged) return;
       shadowDeclaration(node, parents, shadow);
       shadowParameters(node, shadow);
       shadowCatchParameter(node, shadow);
 
-      if (
-        (node.type === 'AssignmentExpression' || node.type === 'ForOfStatement' || node.type === 'ForInStatement') &&
-        assignmentTargetNames(node.left).includes(title)
-      )
-        unchanged = false;
+      if (namespaceWriteNames(node).includes(title)) unchanged = false;
 
       if (node.type !== 'Identifier' || node.name !== title) return;
       const parent = parents.get(node);
@@ -1422,10 +1436,14 @@ function unchangedTestTitleCalls(
       if (parent?.type === 'CallExpression' && parent.arguments[0] === node && nativeCalls.has(parent)) {
         forwarded.push(parent);
       } else if (parent && isReferenced(node, parent, parents.get(parent))) {
+        // The returned test's deferred callback can read the title for reporting.
+        if (callback && isFunction(callback) && ancestors.some(({ node }) => node === callback)) return;
         unchanged = false;
       }
     });
   }
+
+  if (wrapper.returned && forwarded.length !== 1) return [];
 
   return unchanged ? forwarded : [];
 }
@@ -1439,6 +1457,7 @@ function testRegistrationCalls(binding: ReturnType<typeof importedBindings>): Re
 
   const checked = new Set<BabelNode>();
   const wrappers = new Map<string, BabelNode>();
+  const returnedCalls = new Map<string, CallExpression>();
 
   for (const call of nativeCalls) {
     const wrapper = enclosingTestWrapper(call, binding.parents);
@@ -1448,6 +1467,8 @@ function testRegistrationCalls(binding: ReturnType<typeof importedBindings>): Re
     const forwarded = unchangedTestTitleCalls(wrapper, nativeCalls, binding.parents);
 
     if (!forwarded.length) continue;
+
+    if (wrapper.returned) returnedCalls.set(wrapper.name, wrapper.returned);
     wrappers.set(wrapper.name, wrapper.declaration);
 
     for (const inner of forwarded) nativeCalls.delete(inner);
@@ -1459,6 +1480,32 @@ function testRegistrationCalls(binding: ReturnType<typeof importedBindings>): Re
     parents: binding.parents,
     scopeShadows: bindingShadows(binding.nodes, binding.parents, wrappers),
   };
+
+  // A reassigned or escaped declaration cannot be inventoried from direct calls alone.
+  if (returnedCalls.size) {
+    for (const node of binding.nodes) {
+      const writes = namespaceWriteNames(node);
+
+      if (node.type === 'Identifier' && returnedCalls.has(node.name)) {
+        const parent = binding.parents.get(node);
+
+        if (
+          parent &&
+          !(parent.type === 'CallExpression' && parent.callee === node) &&
+          isReferenced(node, parent, binding.parents.get(parent))
+        )
+          writes.push(node.name);
+      }
+
+      for (const name of writes) {
+        const original = returnedCalls.get(name);
+
+        if (!original || shadowedAt(node, name, wrapperScope)) continue;
+        wrappers.delete(name);
+        nativeCalls.add(original);
+      }
+    }
+  }
 
   for (const node of binding.nodes) {
     if (

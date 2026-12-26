@@ -12,6 +12,7 @@ import {
   configurationDigest,
   configurationFiles,
   draftPatternProfiles,
+  testRegistrationSites,
 } from '../tooling/test-function-audit.js';
 import { functionInventory } from '../tooling/function-inventory.ts';
 import { structuredJsonValue, type CanonicalJsonValue } from '../src/contracts/canonical-json-core.js';
@@ -58,6 +59,28 @@ function requiredAuditStringArray(value: unknown, label: string): string[] {
   return requiredAuditArray(value, label).map((entry) => requiredAuditString(entry, label));
 }
 
+const auditScript = fileURLToPath(new URL('../tooling/test-function-audit.ts', import.meta.url));
+
+function withAuditRoot<T>(
+  label: string,
+  layout: 'package' | 'repository' | 'cli',
+  run: (root: string, repository: string) => T,
+): T {
+  const repository = mkdtempSync(path.join(os.tmpdir(), 'function-audit-' + label));
+  const root = layout === 'repository' ? path.join(repository, 'packages/agent') : repository;
+
+  try {
+    mkdirSync(path.join(root, 'src'), { recursive: true });
+
+    if (layout === 'cli') mkdirSync(path.join(root, 'bin'));
+    mkdirSync(path.join(root, 'tests'));
+
+    return run(root, repository);
+  } finally {
+    rmSync(repository, { recursive: true, force: true });
+  }
+}
+
 function runFixture(source: string, tests: Record<string, string>, matrix?: Record<string, unknown>) {
   return runSourcesFixture({ 'src/subject.ts': source }, tests, matrix);
 }
@@ -68,12 +91,7 @@ function runSourcesFixture(
   matrix?: Record<string, unknown>,
   helpers: Record<string, string> = {},
 ) {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-'));
-
-  try {
-    mkdirSync(path.join(root, 'src'));
-    mkdirSync(path.join(root, 'tests'));
-
+  return withAuditRoot('', 'package', (root) => {
     for (const [file, contents] of Object.entries(sourceFiles)) {
       mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
       writeFileSync(path.join(root, file), contents);
@@ -97,9 +115,7 @@ function runSourcesFixture(
     if (matrix !== undefined) Object.assign(auditOptions, { matrixPath: 'matrix.json' });
 
     return auditSources(auditOptions);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 }
 
 const targetSource = 'export function target() { return 1; }';
@@ -155,12 +171,7 @@ const targetCase = { file: 'tests/target.test.mjs', name: 'target ok' };
 
 describe('function test audit', () => {
   test('repository tooling resolution requires an explicit bounded ancestor and adds no product functions', () => {
-    const repository = mkdtempSync(path.join(os.tmpdir(), 'function-audit-repository-'));
-    const root = path.join(repository, 'packages/agent');
-
-    try {
-      mkdirSync(path.join(root, 'src'), { recursive: true });
-      mkdirSync(path.join(root, 'tests'));
+    withAuditRoot('repository-', 'repository', (root, repository) => {
       mkdirSync(path.join(repository, 'tooling/agent'), { recursive: true });
       writeFileSync(path.join(root, 'src/subject.ts'), 'export function target() {}');
       writeFileSync(
@@ -191,18 +202,11 @@ describe('function test audit', () => {
         report.inputHashes.config,
       );
       expect(auditSources({ ...options, resolutionRoot: path.dirname(repository) }).status).toBe('unknown');
-    } finally {
-      rmSync(repository, { recursive: true, force: true });
-    }
+    });
   });
 
   test('repository barrel reexports resolve back to the captured package function identity', () => {
-    const repository = mkdtempSync(path.join(os.tmpdir(), 'function-audit-repository-reexport-'));
-    const root = path.join(repository, 'packages/agent');
-
-    try {
-      mkdirSync(path.join(root, 'src'), { recursive: true });
-      mkdirSync(path.join(root, 'tests'));
+    withAuditRoot('repository-reexport-', 'repository', (root, repository) => {
       mkdirSync(path.join(repository, 'tooling/agent'), { recursive: true });
       writeFileSync(path.join(root, 'src/subject.ts'), 'export function target() { return 1; }');
       writeFileSync(
@@ -233,21 +237,14 @@ describe('function test audit', () => {
         resolutionHashes: 1,
       });
       expect(Object.keys(report.inputHashes.resolution)).toEqual(['../../tooling/agent/barrel.ts']);
-    } finally {
-      rmSync(repository, { recursive: true, force: true });
-    }
+    });
   });
 
   test.skipIf(!canCreateSymlinks)(
     'repository resolution refuses linked tooling and imports outside tooling/agent',
     () => {
       for (const forbidden of ['file-link', 'directory-link', 'outside']) {
-        const repository = mkdtempSync(path.join(os.tmpdir(), 'function-audit-repo-denial-'));
-        const root = path.join(repository, 'packages/agent');
-
-        try {
-          mkdirSync(path.join(root, 'src'), { recursive: true });
-          mkdirSync(path.join(root, 'tests'));
+        withAuditRoot('repo-denial-', 'repository', (root, repository) => {
           mkdirSync(path.join(repository, 'tooling/other'), { recursive: true });
           writeFileSync(path.join(root, 'src/subject.ts'), 'export function target() {}');
           writeFileSync(path.join(repository, 'tooling/other/run.ts'), 'export function run() {}');
@@ -280,18 +277,12 @@ describe('function test audit', () => {
           expect(report.inputHashes.resolution).toEqual({});
           expect(report.functions).toHaveLength(1);
           expect(report.functions[0]?.cases).toEqual([]);
-        } finally {
-          rmSync(repository, { recursive: true, force: true });
-        }
+        });
       }
     },
   );
   test('non-native host adapter retains bounded read-only audit captures', () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-portable-'));
-
-    try {
-      mkdirSync(path.join(root, 'src'));
-      mkdirSync(path.join(root, 'tests'));
+    withAuditRoot('portable-', 'package', (root) => {
       writeFileSync(path.join(root, 'src/subject.ts'), 'export function target() { return 1; }');
       writeFileSync(
         path.join(root, 'tests/subject.test.ts'),
@@ -316,9 +307,7 @@ describe('function test audit', () => {
       expect(report.status).toBe('reported');
       expect(row.testStatus).toBe('present');
       expect(row.cases).toEqual([{ file: 'tests/subject.test.ts', name: 'target' }]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test.skipIf(!canCreateSymlinks)('selected Source and tests reject linked inputs before hashes or evidence', () => {
@@ -354,11 +343,7 @@ describe('function test audit', () => {
 
   test('selected source and test bytes require lossless UTF-8 before hashes or evidence', () => {
     for (const invalid of ['source', 'test']) {
-      const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-selected-bytes-'));
-
-      try {
-        mkdirSync(path.join(root, 'src'));
-        mkdirSync(path.join(root, 'tests'));
+      withAuditRoot('selected-bytes-', 'package', (root) => {
         const source = Buffer.from('export function target() { return 1; } //');
 
         const testSource = Buffer.from(
@@ -378,9 +363,7 @@ describe('function test audit', () => {
         expect(report.diagnostics.some((issue) => issue.code === `${invalid}-read`)).toBe(true);
         expect(invalid === 'source' ? report.inputHashes.sources : report.inputHashes.tests).toEqual({});
         expect(report.functions.every((row) => row.cases.length === 0)).toBe(true);
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
+      });
     }
   });
 
@@ -435,11 +418,7 @@ describe('function test audit', () => {
   );
 
   test('invalid UTF-8 JSON bytes cannot be normalized into a trusted resolution input', () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-json-bytes-'));
-
-    try {
-      mkdirSync(path.join(root, 'src'));
-      mkdirSync(path.join(root, 'tests'));
+    withAuditRoot('json-bytes-', 'package', (root) => {
       mkdirSync(path.join(root, 'schemas'));
       writeFileSync(path.join(root, 'src/subject.ts'), 'export function target() {}');
       writeFileSync(
@@ -451,9 +430,7 @@ describe('function test audit', () => {
       expect(report.status).toBe('unknown');
       expect(report.diagnostics.some((issue) => issue.code === 'resolution-json-invalid')).toBe(true);
       expect(report.inputHashes.resolution).toEqual({});
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
   test('selected test-module fixture exports resolve from existing captured ASTs without product evidence', () => {
     const report = runFixture(targetSource, {
@@ -539,11 +516,7 @@ describe('function test audit', () => {
   });
 
   test.skipIf(!canCreateSymlinks)('helper symlinks cannot escape the bounded resolution input tree', () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-link-'));
-
-    try {
-      mkdirSync(path.join(root, 'src'));
-      mkdirSync(path.join(root, 'tests'));
+    withAuditRoot('link-', 'package', (root) => {
       writeFileSync(path.join(root, 'src/subject.ts'), 'export function target() {}');
       writeFileSync(
         path.join(root, 'tests/helper.test.ts'),
@@ -555,9 +528,7 @@ describe('function test audit', () => {
       expect(report.status).toBe('unknown');
       expect(report.inputHashes.resolution).toEqual({});
       expect(report.functions).toHaveLength(1);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test('erased default helper declarations cannot resolve as runtime exports', () => {
@@ -935,6 +906,43 @@ test('named strict assertion', () => { check(target()); });`,
     });
 
     expect(fake.functions[0]?.testStatus).toBe('unresolved');
+
+    function titles(body: string) {
+      const source = `import { test as run } from 'bun:test';\n${body}`;
+
+      return testRegistrationSites(source, 'wrapper.test.ts').map(({ title_start, title_end }) =>
+        source.slice(title_start, title_end),
+      );
+    }
+
+    const wrapper = `function check(name, action) {
+      if (paired) return;
+      return run(name, () => { current = name; action(); });
+    }`;
+
+    expect(
+      titles(`check("first", fn); ${wrapper}
+      function shadow(check) { check = other; check("hidden", fn); }
+      check("last", fn);`),
+    ).toEqual(['"first"', '"last"']);
+
+    for (const write of ['check = other;', '[check] = replacements;', 'for (check of replacements) {}']) {
+      expect(titles(`${wrapper} ${write} check("replaced", fn);`)).toEqual(['name']);
+    }
+
+    expect(titles(`function outer() { ${wrapper} check("nested", fn); }`)).toEqual(['name']);
+    expect(titles(`${wrapper} const alias = check; alias("indirect", fn);`)).toEqual(['name']);
+    expect(titles('const check = name => run(name, fn); check("const");')).toEqual(['"const"']);
+    expect(titles('const check = name => run(name, () => report(name)); check("read");')).toEqual(['name']);
+
+    for (const body of [
+      'name = "changed"; return run(name, fn);',
+      'return run(name, () => { name++; });',
+      'return run(name, (name) => fn(name));',
+      'return () => run(name, fn);',
+    ]) {
+      expect(titles(`function check(name) { ${body} } check("ignored");`)).toEqual(['name']);
+    }
   });
 
   test('links immutable awaited literal namespaces without promoting runtime or pattern evidence', () => {
@@ -1028,16 +1036,18 @@ test('named strict assertion', () => { check(target()); });`,
       `const subject = await import('../src/subject.ts', { with: { type: 'json' } });`,
       `const subject = await import('.');`,
       `const subject = await import('..');`,
-      `const subject = await import('../src/subject.ts'); subject = { target: () => 1 };`,
-      `const subject = await import('../src/subject.ts'); subject++;`,
-      `const subject = await import('../src/subject.ts'); subject.target = () => 1;`,
-      `const subject = await import('../src/subject.ts'); ({ subject } = { subject: { target: () => 1 } });`,
-      `const subject = await import('../src/subject.ts'); ({ value: subject.target } = { value: () => 1 });`,
-      `const subject = await import('../src/subject.ts'); [subject.target] = [() => 1];`,
-      `const subject = await import('../src/subject.ts'); ({ value: { nested: subject.target } } = {});`,
-      `const subject = await import('../src/subject.ts'); [subject.target = () => 1] = [];`,
-      `const subject = await import('../src/subject.ts'); [...subject.target] = [];`,
-      `const subject = await import('../src/subject.ts'); for ({ value: subject.target } of []) {}`,
+      ...[
+        `subject = { target: () => 1 };`,
+        `subject++;`,
+        `subject.target = () => 1;`,
+        `({ subject } = { subject: { target: () => 1 } });`,
+        `({ value: subject.target } = { value: () => 1 });`,
+        `[subject.target] = [() => 1];`,
+        `({ value: { nested: subject.target } } = {});`,
+        `[subject.target = () => 1] = [];`,
+        `[...subject.target] = [];`,
+        `for ({ value: subject.target } of []) {}`,
+      ].map((write) => `const subject = await import('../src/subject.ts'); ${write}`),
       `const subject = await import('../src/subject.ts'); for (subject of []) {}`,
       `type Subject = typeof import('../src/subject.ts'); const subject: Subject = { target: () => 1 };`,
       `import { mock } from 'bun:test'; mock.module('../src/subject.ts', () => ({ target: () => 1 })); const subject = await import('../src/subject.ts');`,
@@ -1360,11 +1370,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
   });
 
   test('uses one Source AST per inventory and export index across many tests', () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-multiple-'));
-
-    try {
-      mkdirSync(path.join(root, 'src'));
-      mkdirSync(path.join(root, 'tests'));
+    withAuditRoot('multiple-', 'package', (root) => {
       writeFileSync(path.join(root, 'src', 'one.ts'), 'export function target() { return 1; }');
       writeFileSync(path.join(root, 'src', 'two.ts'), 'export function other() { return 3; }');
 
@@ -1390,9 +1396,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         resolutionAstParses: 0,
         resolutionHashes: 0,
       });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test('preserves two-argument inventory identities and complexity when reusing a parsed AST', () => {
@@ -1797,12 +1801,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
   });
 
   test('CLI binds the same captured manifest that selected its Source scope', () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-manifest-capture-'));
-
-    try {
-      mkdirSync(path.join(root, 'src'));
-      mkdirSync(path.join(root, 'bin'));
-      mkdirSync(path.join(root, 'tests'));
+    withAuditRoot('manifest-capture-', 'cli', (root) => {
       writeFileSync(path.join(root, 'src/first.ts'), 'export function first() {}');
       writeFileSync(path.join(root, 'src/second.ts'), 'export function second() {}');
       const initial = '\uFEFF' + JSON.stringify({ files: ['src/first.ts'], bin: {} });
@@ -1822,9 +1821,8 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
           return originalReadDirectory(directory, ...args);
         });`,
       );
-      const script = fileURLToPath(new URL('../tooling/test-function-audit.ts', import.meta.url));
 
-      const child = spawnSync(process.execPath, ['--preload', preload, script, '--queue=json'], {
+      const child = spawnSync(process.execPath, ['--preload', preload, auditScript, '--queue=json'], {
         cwd: root,
         encoding: 'utf8',
         timeout: 10000,
@@ -1850,16 +1848,11 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
       expect(functions).toEqual(['src/first.ts']);
       expect(resolution['package.json']).toBe(createHash('sha256').update(initial).digest('hex'));
       expect(JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))).toEqual(JSON.parse(changed));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test('file CLI resolves declared Source exports without inventorying unrelated functions or reading their implementation imports', () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-source-cli-'));
-
-    try {
-      for (const directory of ['src', 'bin', 'tests']) mkdirSync(path.join(root, directory));
+    withAuditRoot('source-cli-', 'cli', (root) => {
       const subject = 'src/subject.ts';
       const bridge = 'src/bridge.ts';
       const other = 'src/other.ts';
@@ -1879,10 +1872,9 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         path.join(root, testFile),
         "import { test, expect } from 'bun:test'; import { exposed } from '../src/bridge.js'; import { target } from '../src/other.js'; test('selected alias', () => expect(exposed()).toBe(1)); test('other target', () => expect(target()).toBe(2));",
       );
-      const script = fileURLToPath(new URL('../tooling/test-function-audit.ts', import.meta.url));
 
       const invoke = (exitCode: number): CanonicalJsonValue => {
-        const result = spawnSync(process.execPath, [script, '--source=' + subject, '--format=json'], {
+        const result = spawnSync(process.execPath, [auditScript, '--source=' + subject, '--format=json'], {
           cwd: root,
           encoding: 'utf8',
         });
@@ -1934,18 +1926,11 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         status: 'reported',
         functions: [{ name: 'method:constructor', cases: [{ file: testFile, name: 'constructor' }] }],
       });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   test('queue CLI prints a plan without writing files or starting workers', () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'function-audit-cli-'));
-
-    try {
-      mkdirSync(path.join(root, 'src'));
-      mkdirSync(path.join(root, 'bin'));
-      mkdirSync(path.join(root, 'tests'));
+    withAuditRoot('cli-', 'cli', (root) => {
       writeFileSync(
         path.join(root, 'package.json'),
         JSON.stringify({ name: 'audit-fixture', files: ['src/**'], bin: {} }),
@@ -1956,12 +1941,15 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         `import { test, expect } from 'bun:test';\ntest('unrelated', () => { expect(true).toBe(true); });`,
       );
       const before = readdirSync(root, { recursive: true }).sort((a, b) => String(a).localeCompare(String(b)));
-      const script = fileURLToPath(new URL('../tooling/test-function-audit.ts', import.meta.url));
 
-      const child = spawnSync(process.execPath, [script, '--source=src/subject.ts', '--queue=json', '--workers=2'], {
-        cwd: root,
-        encoding: 'utf8',
-      });
+      const child = spawnSync(
+        process.execPath,
+        [auditScript, '--source=src/subject.ts', '--queue=json', '--workers=2'],
+        {
+          cwd: root,
+          encoding: 'utf8',
+        },
+      );
 
       expect(child.status).toBe(0);
       const result = requiredAuditRecord(JSON.parse(child.stdout), 'queue result');
@@ -1971,8 +1959,6 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
       ).toBe('worker-1');
       expect(child.stderr).toBe('');
       expect(readdirSync(root, { recursive: true }).sort((a, b) => String(a).localeCompare(String(b)))).toEqual(before);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 });
