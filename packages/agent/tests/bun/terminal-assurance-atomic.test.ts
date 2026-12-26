@@ -26,8 +26,7 @@ test('ordinary assurance rolls back Host preparation when the final packet confl
       'final-assurance-' + (before.work.lifecycle.assurance.correction_count + 1) + '-packet.json',
     );
 
-    const prepare = () => {
-      const current = fixture.store.readHostStateSnapshot(fixture.identity);
+    const prepare = (current = before) => {
       assert.ok(current.workVersion && current.ledgerVersion);
 
       return fixture.store.prepareFinalAssuranceAtomically({
@@ -44,11 +43,15 @@ test('ordinary assurance rolls back Host preparation when the final packet confl
     const lease = before.work.lease;
     const ticket = before.ledger?.tickets.find((entry) => entry.ticket_id === lease.ticket_id);
     assert.ok(ticket?.expires_at);
-    const expired = spyOn(Date, 'now').mockReturnValue(Date.parse(ticket.expires_at) + 1);
+    const expiry = Date.parse(ticket.expires_at);
+    const expired = spyOn(Date, 'now').mockReturnValue(expiry);
 
     try {
-      expect(prepare).toThrow('final assurance lease expired');
-      expect(readRows()).toEqual(rows);
+      for (const now of [expiry, expiry + 1]) {
+        expired.mockReturnValue(now);
+        expect(prepare).toThrow('final assurance lease expired');
+        expect(readRows()).toEqual(rows);
+      }
     } finally {
       expired.mockRestore();
     }
@@ -74,7 +77,11 @@ test('ordinary assurance rolls back Host preparation when the final packet confl
       version: fixture.journal.version,
       state: fixture.journal.state,
     });
-    expect(prepare()).toEqual(result);
+    const committed = readRows();
+    const contents = readFileSync(packet);
+    expect(prepare(after)).toEqual(result);
+    expect(readRows()).toEqual(committed);
+    expect(readFileSync(packet)).toEqual(contents);
     completed = true;
   } catch (error) {
     failure = { error };

@@ -49,14 +49,15 @@ test('exclusive creation preserves collisions and arbitrates competing creators'
   const creator: ExclusiveRepositoryCreation = await access.prepareExclusiveCreation();
   await creator.ensureDirectory('nested/data', 'nested data');
 
-  const results = await Promise.allSettled([
-    creator.writeExclusive('nested/data/value.txt', 'one', 'value'),
-    creator.writeExclusive('nested/data/value.txt', 'two', 'value'),
-  ]);
+  const values = ['one', 'two'];
 
-  expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+  const results = await Promise.allSettled(
+    values.map((value) => creator.writeExclusive('nested/data/value.txt', value, 'value')),
+  );
+
+  const winners = values.filter((_, index) => results[index]?.status === 'fulfilled');
   const value = readFileSync(path.join(root, 'nested/data/value.txt'), 'utf8');
-  expect(['one', 'two']).toContain(value);
+  expect(winners).toEqual([value]);
   await Promise.resolve(
     expect(creator.writeExclusive('nested/data/value.txt', 'replacement', 'value')).rejects.toThrow(),
   );
@@ -119,9 +120,11 @@ test('unsafe ancestors, outside targets and non-directory parents cannot receive
 });
 
 test('disabled live native capability fails before output even after provider creation', async () => {
-  if (process.platform !== 'win32') return;
   const { root, access } = fixture();
   const creator = await access.prepareExclusiveCreation();
+  expect(readdirSync(root)).toEqual([]);
+
+  if (process.platform !== 'win32') return;
   const prior = process.env.FS_SAFE_NATIVE_MODE;
   process.env.FS_SAFE_NATIVE_MODE = 'off';
 
@@ -154,43 +157,43 @@ test('resource sidecar locks preserve existing payloads and exclude concurrent h
   const contender = requireSafeRepositoryAccess(root);
   const payload = '{"phase":"planned"}';
   access.writeExclusive('operation.json', payload, 'operation');
-  let enter: () => void = () => undefined;
-  let release: () => void = () => undefined;
-
-  const enteredPromise = new Promise<void>((resolve) => {
-    enter = resolve;
-  });
-
-  const releasePromise = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
 
   const holder = access.withExclusiveLockAsync('operation.json', 'operation', async () => {
-    enter();
-    await releasePromise;
+    entered.resolve();
+    await release.promise;
     const expected = createHash('sha256').update(payload).digest('hex');
     await access.replaceAtomicAsync('operation.json', expected, '{"phase":"complete"}', 'operation');
   });
 
-  await enteredPromise;
+  await Promise.race([entered.promise, holder]);
+  let queued: Promise<string> | undefined;
 
   try {
     expect(readFileSync(path.join(root, 'operation.json'), 'utf8')).toBe(payload);
     expect(existsSync(path.join(root, 'operation.json.lock'))).toBe(true);
 
-    for (const caller of process.platform === 'win32' ? [access, contender] : [contender]) {
-      await Promise.resolve(
-        expect(
-          caller.withExclusiveLockAsync('operation.json', 'contender', async () => {
-            throw new Error('contender callback must not run');
-          }),
-        ).rejects.toThrow(
-          process.platform === 'linux' ? SafeRepositoryLockContentionError : /EEXIST|file lock timeout|already held/,
-        ),
-      );
+    if (process.platform === 'win32') {
+      for (const caller of [access, contender]) {
+        await Promise.resolve(
+          expect(
+            caller.withExclusiveLockAsync('operation.json', 'contender', async () => {
+              throw new Error('contender callback must not run');
+            }),
+          ).rejects.toThrow(/EEXIST|file lock timeout|already held/),
+        );
+      }
     }
 
     if (process.platform === 'linux') {
+      expect(() => contender.withExclusiveLock('operation.json', 'contender', () => undefined)).toThrow(
+        SafeRepositoryLockContentionError,
+      );
+      queued = contender.withExclusiveLockAsync('operation.json', 'queued', async () =>
+        readFileSync(path.join(root, 'operation.json'), 'utf8'),
+      );
+
       const child = spawnSync(
         process.execPath,
         [
@@ -214,8 +217,10 @@ test('resource sidecar locks preserve existing payloads and exclude concurrent h
       expect(child.status, child.stderr).toBe(0);
     }
   } finally {
-    release();
+    release.resolve();
     await holder;
+
+    if (queued) expect(await queued).toBe('{"phase":"complete"}');
   }
 
   expect(readFileSync(path.join(root, 'operation.json'), 'utf8')).toBe('{"phase":"complete"}');
@@ -229,35 +234,41 @@ test('resource sidecar locks preserve existing payloads and exclude concurrent h
   );
   expect(existsSync(path.join(root, 'operation.json.lock'))).toBe(false);
   expect(readFileSync(path.join(root, 'operation.json'), 'utf8')).toBe('{"phase":"complete"}');
-  await Promise.resolve(
-    expect(contender.withExclusiveLockAsync('operation.json', 'new holder', async () => 'reacquired')).resolves.toBe(
-      'reacquired',
-    ),
+  expect(await contender.withExclusiveLockAsync('operation.json', 'new holder', async () => 'reacquired')).toBe(
+    'reacquired',
   );
 });
 
-test('Linux resource locks recover only dead stale sidecars and preserve unsafe collisions', async () => {
-  if (process.platform !== 'linux') return;
+test('resource locks reclaim dead stale sidecars only on Linux and preserve unsafe collisions', async () => {
   const { root, access } = fixture();
   access.writeExclusive('operation.json', '{"phase":"planned"}', 'operation');
   const payload = readFileSync(path.join(root, 'operation.json'));
   const sidecar = path.join(root, 'operation.json.lock');
   const old = new Date(Date.now() - 60_000);
-  writeFileSync(sidecar, JSON.stringify({ schema: 'SafeRepositoryAccessLock/v1', owner_pid: 2_147_483_647 }));
+  const dead = JSON.stringify({ schema: 'SafeRepositoryAccessLock/v1', owner_pid: 2_147_483_647 });
+  writeFileSync(sidecar, dead);
   utimesSync(sidecar, old, old);
-  await Promise.resolve(
-    expect(access.withExclusiveLockAsync('operation.json', 'stale operation', async () => 'recovered')).resolves.toBe(
-      'recovered',
-    ),
-  );
-  expect(existsSync(sidecar)).toBe(false);
-  writeFileSync(sidecar, JSON.stringify({ schema: 'SafeRepositoryAccessLock/v1', owner_pid: process.pid }));
+  const recovery = access.withExclusiveLockAsync('operation.json', 'stale operation', async () => 'recovered');
+
+  if (process.platform === 'win32') {
+    await Promise.resolve(expect(recovery).rejects.toMatchObject({ code: 'file_lock_stale', lockPath: sidecar }));
+    expect(readFileSync(sidecar, 'utf8')).toBe(dead);
+    expect(readFileSync(path.join(root, 'operation.json'))).toEqual(payload);
+
+    return;
+  }
+
+  expect(await recovery).toBe('recovered');
+  expect(readdirSync(root)).toEqual(['operation.json']);
+  const live = JSON.stringify({ schema: 'SafeRepositoryAccessLock/v1', owner_pid: process.pid });
+  writeFileSync(sidecar, live);
   utimesSync(sidecar, old, old);
   await Promise.resolve(
     expect(access.withExclusiveLockAsync('operation.json', 'live owner', async () => undefined)).rejects.toThrow(
       /owner is alive/,
     ),
   );
+  expect(readFileSync(sidecar, 'utf8')).toBe(live);
   rmSync(sidecar);
   const outside = fixture().root;
   const sentinel = path.join(outside, 'sentinel');
@@ -288,21 +299,38 @@ test('Linux resource locks recover only dead stale sidecars and preserve unsafe 
   expect(readFileSync(path.join(root, 'operation.json'))).toEqual(payload);
 });
 
-test('Linux resource locks preserve legal long UTF-8 basenames through release and reacquisition', async () => {
-  if (process.platform !== 'linux') return;
+test('resource locks preserve long UTF-8 basenames through release and reacquisition', async () => {
   const { root, access } = fixture();
 
-  for (const name of ['x'.repeat(194), 'x'.repeat(195), 'x'.repeat(239), 'x'.repeat(255), 'я'.repeat(127)]) {
+  const names =
+    process.platform === 'win32'
+      ? ['я'.repeat(127)]
+      : ['x'.repeat(194), 'x'.repeat(195), 'x'.repeat(239), 'x'.repeat(255), 'я'.repeat(127)];
+
+  for (const name of names) {
     writeFileSync(path.join(root, name), 'preserved');
-    await Promise.resolve(
-      access.withExclusiveLockAsync(name, 'long resource', async () => {
+    await access.withExclusiveLockAsync(name, 'long resource', async () => {
+      if (process.platform === 'win32') {
         await Promise.resolve(
-          expect(access.withExclusiveLockAsync(name, 'contender', async () => undefined)).rejects.toThrow(),
+          expect(access.withExclusiveLockAsync(name, 'contender', async () => undefined)).rejects.toThrow(
+            /EEXIST|file lock timeout|already held/,
+          ),
         );
-        expect(readFileSync(path.join(root, name), 'utf8')).toBe('preserved');
-      }),
-    );
-    expect(access.withExclusiveLock(name, 'reacquire', () => 'held')).toBe('held');
+      } else {
+        expect(() => access.withExclusiveLock(name, 'contender', () => undefined)).toThrow(
+          SafeRepositoryLockContentionError,
+        );
+      }
+
+      expect(readFileSync(path.join(root, name), 'utf8')).toBe('preserved');
+    });
+
+    const held =
+      process.platform === 'win32'
+        ? await access.withExclusiveLockAsync(name, 'reacquire', async () => 'held')
+        : access.withExclusiveLock(name, 'reacquire', () => 'held');
+
+    expect(held).toBe('held');
     expect(readdirSync(root)).toEqual([name]);
     rmSync(path.join(root, name));
   }

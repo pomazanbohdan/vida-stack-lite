@@ -2578,7 +2578,8 @@ async function removeStaleLockAsync(parentFd: number, name: string, label: strin
         // Only eligible dead-owner candidates contend for the reclaim namespace.
         // Quarantine still rechecks the pinned identity, age and owner before removal.
 
-        return reclaimStaleLockAsync(parentFd, name, label, () =>
+        // The reclaim callback borrows fd until its final identity check completes.
+        return await reclaimStaleLockAsync(parentFd, name, label, () =>
           moveAndRemovePinnedLockAsync(
             parentFd,
             name,

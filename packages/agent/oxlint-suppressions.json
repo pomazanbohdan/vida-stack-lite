@@ -2024,11 +2024,6 @@
       "count": 1
     }
   },
-  "tests/safe-repository-large-file-custody.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 2
-    }
-  },
   "tests/sdk-package-compatibility.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 2

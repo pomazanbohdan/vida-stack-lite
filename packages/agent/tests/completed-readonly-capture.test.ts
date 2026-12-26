@@ -5,17 +5,38 @@ import { runCompletedReadOnlyCapture } from '../bin/capture-completed-readonly.t
 import { preparedFixture } from './helpers/documentation-policy-fixture.ts';
 import { rejectionReason } from './helpers/expect-rejection.ts';
 
+async function deniedCapture(
+  { f, baseline }: Awaited<ReturnType<typeof preparedFixture>>,
+  input: Omit<Parameters<typeof runCompletedReadOnlyCapture>[0], 'root'>,
+) {
+  const snapshot = () =>
+    ['.agent/work/session-handoff.v1.sqlite', baseline.path, f.policyPath].map((file) =>
+      readFileSync(path.join(f.root, file)),
+    );
+
+  const before = snapshot();
+  const phases: string[] = [];
+
+  const failure = await rejectionReason(
+    runCompletedReadOnlyCapture({ ...input, root: f.root }, { onPhase: (phase) => phases.push(phase) }),
+  );
+
+  expect(phases).toEqual([]);
+  expect(snapshot()).toEqual(before);
+
+  return failure;
+}
+
 test('completed readonly capture denies unadmitted source before observation or owner effects', async () => {
-  const { f, baseline } = await preparedFixture();
-  const database = path.join(f.root, '.agent/work/session-handoff.v1.sqlite');
-  const before = readFileSync(database);
-  const baselineBefore = readFileSync(path.join(f.root, baseline.path));
+  const fixture = await preparedFixture();
+  const { f } = fixture;
   const operationId = 'unapproved-capture';
   const admissionIntent = path.join(f.root, '.agent/cutover', operationId, 'forward-intent.v1.json');
   mkdirSync(path.dirname(admissionIntent), { recursive: true });
   expect(existsSync(admissionIntent)).toBe(false);
   const requestPath = '.agent/work/unapproved-capture/request.json';
-  const reportPath = path.join(f.root, '.agent/work/unapproved-capture/report.json');
+  const report = '.agent/work/unapproved-capture/report.json';
+  const reportPath = path.join(f.root, report);
   expect(existsSync(reportPath)).toBe(false);
   f.put(
     requestPath,
@@ -28,35 +49,19 @@ test('completed readonly capture denies unadmitted source before observation or 
       expected_work: { revision: 1, digest: 'a'.repeat(64) },
       expected_ledger: { revision: 1, digest: 'b'.repeat(64) },
       expected_journal: { revision: 1, digest: 'c'.repeat(64) },
-      reports: ['.agent/work/unapproved-capture/report.json'],
+      reports: [report],
     }),
   );
-  const phases: string[] = [];
-
-  const failure: unknown = await rejectionReason(
-    runCompletedReadOnlyCapture(
-      {
-        root: f.root,
-        payloadRoot: path.dirname(f.bundle),
-        operationId,
-        requestPath,
-      },
-      { onPhase: (phase) => phases.push(phase) },
-    ),
-  );
-
+  const failure = await deniedCapture(fixture, { payloadRoot: path.dirname(f.bundle), operationId, requestPath });
   expect(failure).toMatchObject({ code: 'ENOENT', path: admissionIntent });
-  expect(phases).toEqual([]);
+  expect(existsSync(admissionIntent)).toBe(false);
   expect(existsSync(reportPath)).toBe(false);
-  expect(readFileSync(database).equals(before)).toBe(true);
-  expect(readFileSync(path.join(f.root, baseline.path)).equals(baselineBefore)).toBe(true);
   expect(readFileSync(path.join(f.root, f.policyPath), 'utf8')).toBe(f.json(f.oldPolicy));
 }, 30000);
 
 test('completed readonly capture rejects an invalid active selector before reading its request', async () => {
-  const { f } = await preparedFixture();
-  const database = path.join(f.root, '.agent/work/session-handoff.v1.sqlite');
-  const before = readFileSync(database);
+  const fixture = await preparedFixture();
+  const { f } = fixture;
   f.put(
     '.agent/active-runtime-selector.v1.json',
     f.json({
@@ -65,24 +70,17 @@ test('completed readonly capture rejects an invalid active selector before readi
       payload_manifest_sha256: '1'.repeat(64),
     }),
   );
-  const phases: string[] = [];
+  const requestPath = '.agent/work/missing-capture-request.json';
 
-  const failure: unknown = await rejectionReason(
-    runCompletedReadOnlyCapture(
-      {
-        root: f.root,
-        payloadRoot: f.bundle,
-        operationId: 'selector-boundary',
-        requestPath: '.agent/work/missing-capture-request.json',
-      },
-      { onPhase: (phase) => phases.push(phase) },
-    ),
-  );
+  const failure = await deniedCapture(fixture, {
+    payloadRoot: f.bundle,
+    operationId: 'selector-boundary',
+    requestPath,
+  });
 
   expect(failure).toBeInstanceOf(Error);
 
   if (!(failure instanceof Error)) throw failure;
   expect(failure.message).toContain('selected generation invalid');
-  expect(phases).toEqual([]);
-  expect(readFileSync(database).equals(before)).toBe(true);
+  expect(existsSync(path.join(f.root, requestPath))).toBe(false);
 }, 30000);

@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { expectRejection } from './helpers/expect-rejection.ts';
 import { describe, expect, test } from 'bun:test';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -93,18 +95,16 @@ describe('clean v1 package surface', () => {
     const proof = createRuntimeKernelHostProofForCompositionRoot(bindings);
     const host = runtime.createRuntimeKernelHost(proof);
     expect(runtime.createDeliveryEvidenceAuthority(host)).toBeDefined();
-    await Promise.resolve(
-      expect(runtime.createRuntimeKernel(path.resolve(repositoryRoot, '..'), host)).rejects.toThrow(
-        /runtime kernel host is bound to a different repository root/,
-      ),
+    await expectRejection(
+      runtime.createRuntimeKernel(path.resolve(repositoryRoot, '..'), host),
+      /runtime kernel host is bound to a different repository root/,
     );
     expect(() => callWithUntrustedArguments(runtime.createRuntimeKernelHost, [Object.freeze({})])).toThrow(
       /runtime kernel host authentication proof is required/,
     );
-    await Promise.resolve(
-      expect(
-        Promise.resolve(callWithUntrustedArguments(runtime.createFileWorkflowHostCapability, [Object.freeze({})])),
-      ).rejects.toThrow(/Edictum workflow host authentication proof is required/),
+    await expectRejection(
+      Promise.resolve(callWithUntrustedArguments(runtime.createFileWorkflowHostCapability, [Object.freeze({})])),
+      /Edictum workflow host authentication proof is required/,
     );
   });
 
@@ -159,10 +159,9 @@ describe('clean v1 package surface', () => {
   });
 
   test('fails closed without an opaque runtime-kernel host capability', async () => {
-    await Promise.resolve(
-      expect(
-        Promise.resolve(callWithUntrustedArguments(runtime.createRuntimeKernel, [repositoryRoot, Object.freeze({})])),
-      ).rejects.toThrow(/opaque host capability/),
+    await expectRejection(
+      Promise.resolve(callWithUntrustedArguments(runtime.createRuntimeKernel, [repositoryRoot, Object.freeze({})])),
+      /opaque host capability/,
     );
   });
 
@@ -198,20 +197,22 @@ function runSmokeWithBusyRemovals(busyRemovals: number) {
     timeout: 20_000,
   });
 
-  expect({ status: child.status, stderr: child.stderr }).toMatchObject({ status: 0 });
+  expect(child.error).toBeUndefined();
+  expect(child.status, child.stderr).toBe(0);
 
-  const observed: unknown = JSON.parse(child.stdout);
-
-  return observed;
+  return z.object({ attempts: z.number().int(), outcome: z.string() }).parse(JSON.parse(child.stdout));
 }
 
 test('LibSQL smoke cleanup removes its root after a transient busy handle', () => {
   // A real Windows handle may still add its own busy attempts after the injected two.
-  expect(runSmokeWithBusyRemovals(2)).toMatchObject({ outcome: 'removed' });
+  const result = runSmokeWithBusyRemovals(2);
+  expect(result.outcome).toBe('removed');
+  expect(result.attempts).toBeGreaterThanOrEqual(3);
+  expect(result.attempts).toBeLessThanOrEqual(21);
 }, 30_000);
 
 test('LibSQL smoke cleanup stays bounded and reports a retained root when the handle stays busy', () => {
-  const retained = /"attempts":21,"outcome":"[^"]*retained temporary root/u;
-
-  expect(JSON.stringify(runSmokeWithBusyRemovals(1_000))).toMatch(retained);
+  const result = runSmokeWithBusyRemovals(1_000);
+  expect(result.attempts).toBe(21);
+  expect(result.outcome).toContain('retained temporary root');
 }, 30_000);

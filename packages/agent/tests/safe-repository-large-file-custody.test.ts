@@ -1,3 +1,4 @@
+import { rejectionReason } from './helpers/expect-rejection.ts';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
@@ -23,42 +24,36 @@ import { requireSafeRepositoryAccess, SafeRepositoryMoveError } from '../src/con
 const onlyWindows = (title: string, fn: () => void | Promise<void>, timeout?: number) =>
   test.skipIf(process.platform !== 'win32')(title, fn, timeout);
 
-const chunk = Buffer.alloc(64 * 1024, 0x5a);
-const count = 144; // 9 MiB: exceeds the ordinary 8 MiB read boundary.
+const contents = Buffer.alloc(9 * 1024 * 1024, 0x5a);
+const digest = createHash('sha256').update(contents).digest('hex');
 
 function fixture() {
+  // Retain all roots, since a timeout can leave a move outcome unknown.
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'vida-large-custody-')));
-  const fd = openSync(path.join(root, 'source'), 'wx');
-  const hash = createHash('sha256');
+  writeFileSync(path.join(root, 'source'), contents, { flag: 'wx' });
+  const access = requireSafeRepositoryAccess(root);
 
-  try {
-    for (let i = 0; i < count; i++) {
-      let offset = 0;
+  if (!access.observeLargeFile || !access.moveLargeFileNoReplace || !access.observeFileIdentity)
+    throw new Error('large-file capability unavailable');
 
-      while (offset < chunk.length) offset += writeSync(fd, chunk, offset, chunk.length - offset);
-      hash.update(chunk);
-    }
-  } finally {
-    closeSync(fd);
-  }
-  // Retain all roots: a test timeout or unknown move must never trigger recursive cleanup.
-
-  return { root, digest: hash.digest('hex') };
+  return {
+    root,
+    access,
+    observe: access.observeLargeFile.bind(access),
+    move: access.moveLargeFileNoReplace.bind(access),
+    identity: access.observeFileIdentity.bind(access),
+  };
 }
 
 onlyWindows(
   'observes and moves a bounded large file with identity and ADS intact',
   async () => {
-    const { root, digest } = fixture();
-    const access = requireSafeRepositoryAccess(root);
-
-    if (!access.observeLargeFile || !access.moveLargeFileNoReplace || !access.observeFileIdentity)
-      throw new Error('large-file capability unavailable');
+    const { root, observe, access, identity, move } = fixture();
     writeFileSync(path.join(root, 'source:proof'), 'preserved stream');
-    const before = await access.observeLargeFile('source', 'source');
+    const before = await observe('source', 'source');
     expect(before).toEqual({
-      identity: access.observeFileIdentity('source', 'identity'),
-      size: count * chunk.length,
+      identity: identity('source', 'identity'),
+      size: contents.length,
       sha256: digest,
     });
     expect(() => access.readBytes('source', 'ordinary read')).toThrow();
@@ -66,10 +61,11 @@ onlyWindows(
       expect(access.moveNoReplaceAsync('source', 'ordinary-target', digest, 'ordinary move')).rejects.toThrow(),
     );
     expect(existsSync(path.join(root, 'source'))).toBe(true);
-    expect(await access.moveLargeFileNoReplace('source', 'target', before, 'large move')).toBe('moved');
-    expect(await access.observeLargeFile('target', 'target')).toEqual(before);
+    expect(existsSync(path.join(root, 'ordinary-target'))).toBe(false);
+    expect(await move('source', 'target', before, 'large move')).toBe('moved');
+    expect(await observe('target', 'target')).toEqual(before);
     expect(readFileSync(path.join(root, 'target:proof'), 'utf8')).toBe('preserved stream');
-    expect(await access.moveLargeFileNoReplace('source', 'target', before, 'recovery')).toBe('already_moved');
+    expect(await move('source', 'target', before, 'recovery')).toBe('already_moved');
   },
   90_000,
 );
@@ -77,17 +73,11 @@ onlyWindows(
 onlyWindows(
   'denies collision and stale identity, size and digest without overwriting',
   async () => {
-    const { root } = fixture();
-    const access = requireSafeRepositoryAccess(root);
-
-    if (!access.observeLargeFile || !access.moveLargeFileNoReplace)
-      throw new Error('large-file capability unavailable');
-    const before = await access.observeLargeFile('source', 'source');
+    const { root, observe, move } = fixture();
+    const before = await observe('source', 'source');
     writeFileSync(path.join(root, 'target'), 'occupied');
     await Promise.resolve(
-      expect(access.moveLargeFileNoReplace('source', 'target', before, 'collision')).rejects.toBeInstanceOf(
-        SafeRepositoryMoveError,
-      ),
+      expect(move('source', 'target', before, 'collision')).rejects.toBeInstanceOf(SafeRepositoryMoveError),
     );
     expect(readFileSync(path.join(root, 'target'), 'utf8')).toBe('occupied');
 
@@ -97,15 +87,13 @@ onlyWindows(
       { ...before, sha256: '0'.repeat(64) },
     ]) {
       await Promise.resolve(
-        expect(access.moveLargeFileNoReplace('source', 'free', changed, 'stale')).rejects.toBeInstanceOf(
-          SafeRepositoryMoveError,
-        ),
+        expect(move('source', 'free', changed, 'stale')).rejects.toBeInstanceOf(SafeRepositoryMoveError),
       );
       expect(existsSync(path.join(root, 'source'))).toBe(true);
       expect(existsSync(path.join(root, 'free'))).toBe(false);
     }
 
-    expect(await access.observeLargeFile('source', 'unchanged')).toEqual(before);
+    expect(await observe('source', 'unchanged')).toEqual(before);
     const fd = openSync(path.join(root, 'source'), 'r+');
 
     try {
@@ -115,9 +103,7 @@ onlyWindows(
     }
 
     await Promise.resolve(
-      expect(access.moveLargeFileNoReplace('source', 'free', before, 'changed bytes')).rejects.toBeInstanceOf(
-        SafeRepositoryMoveError,
-      ),
+      expect(move('source', 'free', before, 'changed bytes')).rejects.toBeInstanceOf(SafeRepositoryMoveError),
     );
     expect(existsSync(path.join(root, 'free'))).toBe(false);
   },
@@ -127,29 +113,13 @@ onlyWindows(
 onlyWindows(
   'rejects a same-byte replacement and a file over the fixed limit',
   async () => {
-    const { root } = fixture();
-    const access = requireSafeRepositoryAccess(root);
-
-    if (!access.observeLargeFile || !access.moveLargeFileNoReplace)
-      throw new Error('large-file capability unavailable');
-    const before = await access.observeLargeFile('source', 'source');
+    const { root, observe, move } = fixture();
+    const before = await observe('source', 'source');
     renameSync(path.join(root, 'source'), path.join(root, 'original'));
-    const replacement = openSync(path.join(root, 'source'), 'wx');
-
-    try {
-      for (let i = 0; i < count; i++) {
-        let offset = 0;
-
-        while (offset < chunk.length) offset += writeSync(replacement, chunk, offset, chunk.length - offset);
-      }
-    } finally {
-      closeSync(replacement);
-    }
+    writeFileSync(path.join(root, 'source'), contents, { flag: 'wx' });
 
     await Promise.resolve(
-      expect(access.moveLargeFileNoReplace('source', 'target', before, 'foreign inode')).rejects.toBeInstanceOf(
-        SafeRepositoryMoveError,
-      ),
+      expect(move('source', 'target', before, 'foreign inode')).rejects.toBeInstanceOf(SafeRepositoryMoveError),
     );
     expect(existsSync(path.join(root, 'target'))).toBe(false);
     const fd = openSync(path.join(root, 'oversized'), 'wx');
@@ -160,7 +130,7 @@ onlyWindows(
       closeSync(fd);
     }
 
-    await Promise.resolve(expect(access.observeLargeFile('oversized', 'oversized')).rejects.toThrow());
+    await Promise.resolve(expect(observe('oversized', 'oversized')).rejects.toThrow());
   },
   90_000,
 );
@@ -168,20 +138,14 @@ onlyWindows(
 onlyWindows(
   'denies observation and move when the native provider is disabled',
   async () => {
-    const { root } = fixture();
-    const access = requireSafeRepositoryAccess(root);
-
-    if (!access.observeLargeFile || !access.moveLargeFileNoReplace)
-      throw new Error('large-file capability unavailable');
-    const before = await access.observeLargeFile('source', 'source');
+    const { root, observe, move } = fixture();
+    const before = await observe('source', 'source');
     const config = getFsSafeNativeConfig();
 
     try {
       configureFsSafeNative({ mode: 'off' });
-      await Promise.resolve(expect(access.observeLargeFile('source', 'disabled')).rejects.toThrow());
-      await Promise.resolve(
-        expect(access.moveLargeFileNoReplace('source', 'target', before, 'disabled')).rejects.toThrow(),
-      );
+      await Promise.resolve(expect(observe('source', 'disabled')).rejects.toThrow());
+      await Promise.resolve(expect(move('source', 'target', before, 'disabled')).rejects.toThrow());
       expect(existsSync(path.join(root, 'source'))).toBe(true);
       expect(existsSync(path.join(root, 'target'))).toBe(false);
     } finally {
@@ -194,19 +158,15 @@ onlyWindows(
 onlyWindows(
   'move snapshots the caller tuple before the native hash suspends',
   async () => {
-    const { root } = fixture();
-    const access = requireSafeRepositoryAccess(root);
-
-    if (!access.observeLargeFile || !access.moveLargeFileNoReplace)
-      throw new Error('large-file capability unavailable');
-    const original = await access.observeLargeFile('source', 'source');
+    const { root, observe, move } = fixture();
+    const original = await observe('source', 'source');
     const expected = { ...original };
-    const pending = access.moveLargeFileNoReplace('source', 'target', expected, 'snapshot');
+    const pending = move('source', 'target', expected, 'snapshot');
     expected.identity = 'changed';
     expected.size = 0;
     expected.sha256 = '0'.repeat(64);
     expect(await pending).toBe('moved');
-    expect(await access.observeLargeFile('target', 'target')).toEqual(original);
+    expect(await observe('target', 'target')).toEqual(original);
     expect(existsSync(path.join(root, 'source'))).toBe(false);
   },
   90_000,
@@ -215,17 +175,13 @@ onlyWindows(
 onlyWindows(
   'changing an initially wrong digest during the native hash cannot authorize a move',
   async () => {
-    const { root } = fixture();
-    const access = requireSafeRepositoryAccess(root);
-
-    if (!access.observeLargeFile || !access.moveLargeFileNoReplace)
-      throw new Error('large-file capability unavailable');
-    const original = await access.observeLargeFile('source', 'source');
+    const { root, observe, move } = fixture();
+    const original = await observe('source', 'source');
     const expected = { ...original, sha256: '0'.repeat(64) };
-    const pending = access.moveLargeFileNoReplace('source', 'target', expected, 'stale snapshot');
+    const pending = move('source', 'target', expected, 'stale snapshot');
     expected.sha256 = original.sha256;
     await Promise.resolve(expect(pending).rejects.toBeInstanceOf(SafeRepositoryMoveError));
-    expect(await access.observeLargeFile('source', 'unchanged')).toEqual(original);
+    expect(await observe('source', 'unchanged')).toEqual(original);
     expect(existsSync(path.join(root, 'target'))).toBe(false);
   },
   90_000,
@@ -234,13 +190,10 @@ onlyWindows(
 onlyWindows(
   'disabling native configuration during a real hash denies the observation after await',
   async () => {
-    const { root } = fixture();
-    const access = requireSafeRepositoryAccess(root);
-
-    if (!access.observeLargeFile) throw new Error('large-file capability unavailable');
-    const original = await access.observeLargeFile('source', 'control');
+    const { observe } = fixture();
+    const original = await observe('source', 'control');
     const config = getFsSafeNativeConfig();
-    const pending = access.observeLargeFile('source', 'mid-hash');
+    const pending = observe('source', 'mid-hash');
 
     try {
       configureFsSafeNative({ mode: 'off' });
@@ -256,7 +209,7 @@ onlyWindows(
       configureFsSafeNative(config);
     }
 
-    expect(await access.observeLargeFile('source', 'after')).toEqual(original);
+    expect(await observe('source', 'after')).toEqual(original);
   },
   90_000,
 );
@@ -264,22 +217,15 @@ onlyWindows(
 onlyWindows(
   'disabling native configuration during the source hash fences the move',
   async () => {
-    const { root } = fixture();
-    const access = requireSafeRepositoryAccess(root);
-
-    if (!access.observeLargeFile || !access.moveLargeFileNoReplace)
-      throw new Error('large-file capability unavailable');
-    const original = await access.observeLargeFile('source', 'control');
+    const { root, observe, move } = fixture();
+    const original = await observe('source', 'control');
     const config = getFsSafeNativeConfig();
-    const pending = access.moveLargeFileNoReplace('source', 'target', original, 'mid-hash move');
+    const pending = move('source', 'target', original, 'mid-hash move');
 
     try {
       configureFsSafeNative({ mode: 'off' });
 
-      const failure: unknown = await pending.then(
-        () => null,
-        (error: unknown) => error,
-      );
+      const failure = await rejectionReason(pending);
 
       expect(failure).toBeInstanceOf(SafeRepositoryMoveError);
 
@@ -295,7 +241,7 @@ onlyWindows(
       configureFsSafeNative(config);
     }
 
-    expect(await access.observeLargeFile('source', 'after')).toEqual(original);
+    expect(await observe('source', 'after')).toEqual(original);
     expect(existsSync(path.join(root, 'target'))).toBe(false);
   },
   90_000,
@@ -305,13 +251,9 @@ onlyWindows(
   'denies a move when a file grows, truncates or changes during the native hash',
   async () => {
     for (const change of ['grow', 'truncate', 'overwrite'] as const) {
-      const { root } = fixture();
-      const access = requireSafeRepositoryAccess(root);
-
-      if (!access.observeLargeFile || !access.moveLargeFileNoReplace)
-        throw new Error('large-file capability unavailable');
-      const original = await access.observeLargeFile('source', 'control');
-      const pending = access.moveLargeFileNoReplace('source', 'target', original, change);
+      const { root, observe, move } = fixture();
+      const original = await observe('source', 'control');
+      const pending = move('source', 'target', original, change);
 
       try {
         const fd = openSync(path.join(root, 'source'), 'r+');
@@ -324,10 +266,7 @@ onlyWindows(
           closeSync(fd);
         }
 
-        const failure: unknown = await pending.then(
-          () => null,
-          (error: unknown) => error,
-        );
+        const failure = await rejectionReason(pending);
 
         expect(failure).toBeInstanceOf(SafeRepositoryMoveError);
 
@@ -337,7 +276,7 @@ onlyWindows(
         // provider suspends first), so the change is caught by the observation compare —
         // still a fail-closed denial of the move.
         expect(failure.cause.message).toContain('source observation differs');
-        const changed = await access.observeLargeFile('source', 'changed control');
+        const changed = await observe('source', 'changed control');
 
         if (change === 'grow') expect(statSync(path.join(root, 'source')).size).toBe(original.size + 6);
         else if (change === 'truncate') expect(changed.size).toBe(original.size - 1);
