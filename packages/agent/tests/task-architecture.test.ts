@@ -322,11 +322,10 @@ test('existing proof suites execute their registrations and named reused cases',
   const selected = stagedTaskProof(snapshot({ [source]: 'export type Value=1;', [suite]: header }, [source]), true);
   const reuse = JSON.stringify([{ source, test: suite, case: 'one', criterion: 'Value remains one' }]);
 
-  const reused = stagedTaskProof(
-    snapshot({ [source]: 'export const value=1;', [suite]: example }, [source]),
-    true,
-    reuse,
-  );
+  const reusePlan = (declaration: string) =>
+    stagedTaskProof(snapshot({ [source]: 'export const value=1;', [suite]: example }, [source]), true, declaration);
+
+  const reused = reusePlan(reuse);
 
   if (!automatic || !selected || !reused) throw new Error('missing proof');
   expect(reused.tests).toEqual([suite]);
@@ -340,12 +339,13 @@ test('existing proof suites execute their registrations and named reused cases',
     try {
       mkdirSync(path.join(root, 'packages/agent/tests'), { recursive: true });
 
-      return runTaskProof({ ...plan, tests: [suite] }, root, 'bun', {}, (_, args, cwd) => {
+      return runTaskProof({ ...plan, tests: [suite] }, root, 'bun', {}, (_, args, cwd, env) => {
         if (args[0] === 'tooling/build-package.ts') return;
 
         expect(args[0]).toBe('test');
         const files = args.slice(3).map((arg) => arg.slice(2));
         const selectedSuite = files.includes(relative);
+        expect(env.VIDA_ISOLATED_TEST_FILE).toBe(selectedSuite ? path.resolve(root, suite) : undefined);
 
         for (const file of files) writeFileSync(path.join(cwd, file), file === relative ? suiteText : example);
         writeFileSync(
@@ -371,11 +371,7 @@ test('existing proof suites execute their registrations and named reused cases',
   expect(() => run(reused, example, ['one extra'])).toThrow(/Reused test case is missing/u);
   expect(() => run(reused, example, [' one '])).toThrow(/Reused test case is missing/u);
 
-  const exact = stagedTaskProof(
-    snapshot({ [source]: 'export const value=1;', [suite]: example }, [source]),
-    true,
-    reuse.replace('"one"', '" one & two "'),
-  );
+  const exact = reusePlan(reuse.replace('"one"', '" one & two "'));
 
   if (!exact) throw new Error('missing exact reuse proof');
   expect(() => run(exact, example, [' one &amp; two '])).not.toThrow();

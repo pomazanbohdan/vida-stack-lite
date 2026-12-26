@@ -744,7 +744,11 @@ export function runTaskProof(
       bun,
       ['test', '--reporter=junit', '--reporter-outfile=' + report, ...files.map((file) => './' + file), ...filter],
       cwd,
-      generated ? { ...env, VIDA_BUN_FUZZ_RESULT_FILE: observation } : env,
+      {
+        ...env,
+        VIDA_ISOLATED_TEST_FILE: file ? path.resolve(root, file) : undefined,
+        ...(generated && { VIDA_BUN_FUZZ_RESULT_FILE: observation }),
+      },
     );
     const xml = readFileSync(report, 'utf8');
     const result = validateReleaseSourceJUnit(xml, files);
