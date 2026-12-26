@@ -42,6 +42,7 @@ const gateFilePattern = /^(?:\.\.\/\.\.\/)?tests\/\S+[._](?:test|spec)\.[cm]?[jt
 /** Bun also accepts directories and substring filters. Only exact paths can rule out SDK consumers. */
 export function selectedGateFiles(args: readonly string[]): string[] | undefined {
   const files: string[] = [];
+  const junitOptions = new Set<string>();
 
   let optionValue = false;
 
@@ -58,6 +59,14 @@ export function selectedGateFiles(args: readonly string[]): string[] | undefined
 
     if (/^--(?:timeout|seed|test-name-pattern)=/u.test(arg) || arg === '--randomize') continue;
 
+    if (arg === '--reporter=junit' || /^--reporter-outfile=\S/u.test(arg)) {
+      const name = arg.slice(0, arg.indexOf('='));
+
+      if (junitOptions.has(name)) return undefined;
+      junitOptions.add(name);
+      continue;
+    }
+
     if (/[*?{}[\]]/u.test(arg)) return undefined;
     const file = path.relative(packageRoot, path.resolve(packageRoot, arg.replaceAll('\\', '/'))).replaceAll('\\', '/');
 
@@ -65,6 +74,8 @@ export function selectedGateFiles(args: readonly string[]): string[] | undefined
       return undefined;
     files.push(process.platform === 'win32' ? file.toLowerCase() : file);
   }
+
+  if (junitOptions.size === 1) return undefined;
 
   return files.length ? files : undefined;
 }

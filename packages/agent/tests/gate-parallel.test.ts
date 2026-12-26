@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { interferenceCanaryPair, selectedGateFiles } from '../tooling/gate-isolation.js';
+import { interferenceCanaryPair, selectedGateFiles, targetedIsolationPlan } from '../tooling/gate-isolation.js';
 import { selectedTestsRequireSdkArtifacts } from '../tooling/bun-coverage-evidence.ts';
 import {
   discoverTestFiles,
@@ -25,6 +25,14 @@ test('focused gates resolve SDK consumers before launch and keep broad selection
 
   expect(exact).toEqual([pure]);
   expect(selectedTestsRequireSdkArtifacts(exact ?? [])).toBe(false);
+
+  const installer = 'tests/linux-release-install.test.ts';
+  const reporter = '--reporter=junit';
+  const output = '--reporter-outfile=/tmp/test results.xml';
+  const focused = selectedGateFiles(Object.freeze([installer, reporter, output]));
+  expect(focused).toEqual([installer]);
+  expect(selectedTestsRequireSdkArtifacts(focused ?? [])).toBe(false);
+  expect(targetedIsolationPlan([...interferenceCanaryPair, reporter, output])).toBeUndefined();
   expect(selectedTestsRequireSdkArtifacts(['tests/runtime-package-access-reuse.test.ts'])).toBe(true);
   expect(selectedTestsRequireSdkArtifacts(['tests/bun/host-state-correction-repair-normalize.test.ts'])).toBe(true);
 
@@ -42,6 +50,7 @@ test('focused gates resolve SDK consumers before launch and keep broad selection
     const mixed = selectedGateFiles([pure, file]);
 
     expect(mixed).toEqual([pure, sdk]);
+    expect(selectedGateFiles(['--reporter-outfile=C:\\logs\\run.xml', pure, reporter, file])).toEqual([pure, sdk]);
     expect(selectedTestsRequireSdkArtifacts(mixed ?? [])).toBe(true);
   }
 
@@ -52,6 +61,15 @@ test('focused gates resolve SDK consumers before launch and keep broad selection
     [pure, 'tests/bun/'],
     ['./tests/*.test.ts'],
     [sdk, '--', '--help'],
+    [pure, reporter],
+    [pure, output],
+    [pure, reporter, '--reporter-outfile='],
+    [pure, reporter, output, '--reporter-outfile=other.xml'],
+    [pure, reporter, reporter, output],
+    [pure, '--reporter=unknown', output],
+    [pure, reporter, '--reporter-outfile', sdk],
+    [pure, reporter, output, './tests/*.test.ts'],
+    [pure, reporter, output, '--unknown'],
   ])
     expect(selectedGateFiles(selection)).toBeUndefined();
 });
