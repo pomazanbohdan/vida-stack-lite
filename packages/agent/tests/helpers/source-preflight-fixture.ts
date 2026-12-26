@@ -87,7 +87,7 @@ export function fixture(options: FixtureOptions = {}): PreflightFixture {
     highRisk = false,
     lifecycleRisk: lifecycleRiskOverride,
     taskRiskFlags: taskRiskFlagsOverride,
-    includeSecurityObservation = true,
+    includeSecurityObservation = highRisk,
     writerCanWrite = true,
     reviewerConfigured = true,
     reviewerLocation = 'prewrite',
@@ -98,10 +98,6 @@ export function fixture(options: FixtureOptions = {}): PreflightFixture {
   const lifecycleRisk = lifecycleRiskOverride ?? (highRisk ? 'high' : 'low');
   const taskRiskFlags = taskRiskFlagsOverride ?? (highRisk ? ['security'] : []);
   const workspaceId = sha(Buffer.from('workspace-1'));
-
-  const securityRequired =
-    lifecycleRisk === 'high' ||
-    taskRiskFlags.some((flag) => ['security', 'data_loss', 'migration', 'high'].includes(flag));
 
   const ids = ['AC-1'],
     allowedPaths = ['packages/agent/src'],
@@ -248,12 +244,15 @@ export function fixture(options: FixtureOptions = {}): PreflightFixture {
     'source preparation observed',
   );
 
-  const reviewerItem =
-    reviewerLocation === 'postwrite'
-      ? makeJournalItem(reviewerActionId, reviewerRole, reviewerStageId, reviewerIndex, 'security review observed')
-      : makeJournalItem(reviewerActionId, reviewerRole, reviewerStageId, reviewerIndex, 'security review observed');
+  const reviewerItem = makeJournalItem(
+    reviewerActionId,
+    reviewerRole,
+    reviewerStageId,
+    reviewerIndex,
+    'security review observed',
+  );
 
-  const journalItems = securityRequired && includeSecurityObservation ? [writerItem, reviewerItem] : [writerItem];
+  const journalItems = includeSecurityObservation ? [writerItem, reviewerItem] : [writerItem];
 
   const journalState: Omit<MastraSessionLedgerSnapshot['state'], 'completed' | 'items'> = {
     schema: 'MastraSessionLedger/v1',
@@ -391,7 +390,7 @@ export function fixture(options: FixtureOptions = {}): PreflightFixture {
         'root_cause_owner',
         'affected_callers',
         'existing_primitives',
-        ...(securityRequired && includeSecurityObservation ? ['prewriter_security_gate'] : []),
+        ...(includeSecurityObservation ? ['prewriter_security_gate'] : []),
       ],
     ],
     ['change_impact_pre', ['affected_paths', 'invalidation', 'rollback']],
