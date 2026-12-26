@@ -938,7 +938,10 @@ function requireReadonlyBookkeeping(
   }
 }
 
-function requireHistoricalPredicate(input: HistoricalSuspensionInput): void {
+function requireHistoricalPredicate(
+  input: HistoricalSuspensionInput,
+  inspectOnly = false,
+): HostStateSnapshot['ledger'] | undefined {
   requireSuspension(
     input.predicate === 'terminal_synthesis_unaccepted' ? input.capture !== undefined : input.capture === undefined,
     'historical terminal synthesis capture differs from predicate',
@@ -1048,8 +1051,22 @@ function requireHistoricalPredicate(input: HistoricalSuspensionInput): void {
       'historical readonly scope differs',
     );
 
-    if (input.predicate === 'readonly_bookkeeping') requireReadonlyBookkeeping(input, host);
-    else if (input.predicate === 'settled_research') {
+    if (input.predicate === 'readonly_bookkeeping') {
+      const archive =
+        inspectOnly && work.execution.status === 'suspended' && work.lease === null && host.workVersion
+          ? input.store.readReadonlyBookkeepingArchive({
+              identity: { ...input.identity, project_ids: [...input.identity.project_ids] },
+              attempt: state.attempt,
+              run_id: state.run_id,
+              work_version: host.workVersion,
+              journal_version: input.journal.version,
+            })
+          : undefined;
+
+      requireReadonlyBookkeeping(input, archive ? { ...host, ledger: archive.ledger } : host);
+
+      return archive?.ledger;
+    } else if (input.predicate === 'settled_research') {
       const { observed, inert } = settledSessionItems(state);
       requireSuspension(
         observed.length > 0 &&
@@ -1216,9 +1233,10 @@ export function captureHistoricalTerminalSynthesisOwnerWork(
 }
 
 export function inspectHistoricalOwnerWork(input: HistoricalSuspensionInput): HostStateSnapshot {
-  requireHistoricalPredicate(input);
+  const bookkeepingHistory = requireHistoricalPredicate(input, true);
 
   return suspendLocalWorkCore(input, {
+    bookkeepingHistory,
     inspectOnly: true,
     completedReadonly: input.predicate === 'completed_readonly',
     settledWriter: input.predicate === 'settled_writer_failed_validators',
@@ -1230,6 +1248,7 @@ export function inspectHistoricalOwnerWork(input: HistoricalSuspensionInput): Ho
 }
 
 type SuspensionOptions = Readonly<{
+  bookkeepingHistory?: HostStateSnapshot['ledger'] | undefined;
   capturedHost?: HostStateSnapshot;
   completedReadonly?: boolean;
   settledWriter?: boolean;
@@ -1437,7 +1456,7 @@ function suspendLocalWorkCore(input: SuspensionInput, options: SuspensionOptions
     } else {
       requireSuspension(
         work.execution.status === 'suspended' &&
-          host.ledger.operations.some(
+          (options.bookkeepingHistory ?? host.ledger).operations.some(
             (operation) =>
               operation.kind === 'release' &&
               operation.operation_id === operationId &&

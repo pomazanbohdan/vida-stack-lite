@@ -313,6 +313,7 @@ export function buildReadOnlyDispatchRepairPlan({
       work_version: work.version,
       journal_version: journal.version,
     }),
+    state,
   );
 
   const pending = state.items.filter((item) => item.issue_id !== null && item.observation === null);

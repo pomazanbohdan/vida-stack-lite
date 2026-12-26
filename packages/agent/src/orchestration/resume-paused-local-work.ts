@@ -1,6 +1,6 @@
 import { canonicalJsonDigest } from '../contracts/public-ingress.js';
 import type { HostStateStore, StateVersion, WorkIdentity, WorkState } from '../host-state.js';
-import type { MastraSessionLedger } from './persistent-session-handoff.js';
+import type { MastraSessionLedger, MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { sameCoordinationStrings, type CoordinationLedger } from '../contracts/envelopes.js';
 import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
 
@@ -214,7 +214,14 @@ export function selectLinkedPausedLocalOwner(
   activeLedger: CoordinationLedger,
   input: { readonly identity: WorkIdentity; readonly nativeSessionHandle: string; readonly sourceDigest: string },
   archived: ArchivedPausedRelease | undefined,
+  state: MastraSessionLedgerState,
 ) {
+  requireResume(
+    !archived ||
+      !state.items.some((item) => item.issue_id !== null && item.observation === null && item.research_activation),
+    'archived pending research cannot resume',
+  );
+
   return archived
     ? selectArchivedPausedLocalOwner(work, activeLedger, input, archived)
     : selectPausedLocalOwner(work, activeLedger, input.identity, input.nativeSessionHandle, input.sourceDigest);
@@ -307,7 +314,7 @@ export function resumePausedLocalWork(input: {
     journal_version: journal.version,
   });
 
-  const { prior, oldClaim } = selectLinkedPausedLocalOwner(work, host.ledger, input, archived);
+  const { prior, oldClaim } = selectLinkedPausedLocalOwner(work, host.ledger, input, archived, journal.state);
 
   const now = input.now ?? new Date().toISOString();
   requireResume(Number.isFinite(Date.parse(now)), 'resume timestamp invalid');

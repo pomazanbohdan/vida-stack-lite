@@ -3472,8 +3472,17 @@ completed-operation replay. After success a repeat by the same fence operation
 returns the stored receipt. Every suspended, unsuperseded, incomplete Work
 must retain an exact earlier locator or have a matching Journal and a proven
 release in the closing Ledger. Ordinary pauses need one released ticket.
-Missing or ambiguous releases, terminal synthesis captures and pending research
-bookkeeping refuse the rollover. An
+Missing or ambiguous releases and terminal synthesis captures refuse rollover.
+A single pending research activation on a suspended Work without a lease or
+writer history requires a dedicated `readonly_bookkeeping` locator. Its
+`ReadonlyBookkeepingArchiveLocator/v1` binds the pause, activation thread
+and generation, ticket, claim and exact Journal-derived release. Rebind
+checks the original activation and attributed release in that archive and
+includes the locator in UNKNOWN custody. Current versions, maintenance and
+competing rights still come from the active Host. Archived pending research
+cannot grant resume or replacement rights, even through a relabelled locator.
+
+An
 unanswered read-only request on a paused Work does not refuse it: the request has
 no write effect, and a refusal would prevent replacement after rollover.
 

@@ -22,6 +22,8 @@ import {
   readWorkspaceLedgerArchive,
   readWorkspaceLedgerRollover,
   readWorkspacePausedReleaseArchive,
+  readBookkeepingArchive,
+  assertBookkeepingRelease,
   rolloverSuccessor,
   type RolloverPause,
   type LedgerArchiveKey,
@@ -10556,6 +10558,15 @@ export class HostStateStore {
       .deferred();
   }
 
+  readReadonlyBookkeepingArchive(point: PausedReleasePoint) {
+    const read = () => readBookkeepingArchive(this.#database, this.#workspaceId, point);
+
+    if (this.#database.inTransaction && this.#maintenanceSnapshotReadScopeActive) return read();
+    requireState(!this.#database.inTransaction, 'nested bookkeeping inspection forbidden');
+
+    return this.#database.transaction(read).deferred();
+  }
+
   /** Undefined when rollover stored no archive locator for this exact pause. */
   readPausedReleaseArchive(point: PausedReleasePoint) {
     return this.#database
@@ -10710,11 +10721,27 @@ export class HostStateStore {
       const workRow = readWorkspaceStateSqlRow(this.#database, this.#workspaceId, 'work', identityKey(identity));
       const journal = this.#readWorkSessionJournal(identity, work);
       requireState(workRow !== null && journal !== null, 'paused work has no Journal to link at rollover');
+      const pending = journal.state.items.filter((item) => item.issue_id !== null && item.observation === null);
+      const research = pending.find((item) => item.research_activation);
+      const binding = research?.research_activation?.plan.binding;
+
       requireState(
-        !journal.state.items.some(
-          (item) => item.issue_id !== null && item.observation === null && item.research_activation,
-        ),
-        'Ledger rollover has no archive locator for pending research bookkeeping',
+        !research ||
+          (binding !== undefined &&
+            binding.config_digest === work.binding.config_digest &&
+            binding.source_revision === work.binding.work_source_revision &&
+            pending.length === 1 &&
+            !research.host_reservation &&
+            !research.research_normalization &&
+            captures.length === 0 &&
+            work.lease === null &&
+            work.execution.assignment_attempts.length === 0 &&
+            binding.action_id === research.request.action_id &&
+            binding.issue_id === research.issue_id &&
+            binding.work_id === workId &&
+            binding.run_id === work.execution.run_id &&
+            binding.attempt === journal.attempt),
+        'pending research bookkeeping differs from its activation',
       );
 
       const point: PausedReleasePoint = {
@@ -10778,7 +10805,15 @@ export class HostStateStore {
       }
 
       if (existing) {
-        requireState(existing.schema === 'PausedReleaseArchiveLocator/v1', 'stopped release capture missing');
+        requireState(
+          binding
+            ? existing.schema === 'ReadonlyBookkeepingArchiveLocator/v1' &&
+                existing.ticket_id === binding.lease_ticket_id &&
+                existing.lease_generation === binding.lease_generation &&
+                existing.lease_thread_id === binding.lease_thread_id
+            : existing.schema === 'PausedReleaseArchiveLocator/v1',
+          'stopped release capture missing',
+        );
         retained.push({ locator: existing, work });
 
         return [{ point, locator: existing, insert: false }];
@@ -10792,14 +10827,23 @@ export class HostStateStore {
 
       selectClosingRelease ??= rolloverReleaseSelector(ledger);
       const release = selectClosingRelease(work.binding.allowed_resources, identity, work.binding.work_source_revision);
+      const common = { ...point, ...release, ...closing };
 
-      return [
-        {
-          point,
-          insert: true,
-          locator: { schema: 'PausedReleaseArchiveLocator/v1' as const, ...point, ...release, ...closing },
-        },
-      ];
+      const locator = binding
+        ? {
+            schema: 'ReadonlyBookkeepingArchiveLocator/v1' as const,
+            ...common,
+            lease_generation: binding.lease_generation,
+            lease_thread_id: binding.lease_thread_id,
+          }
+        : { schema: 'PausedReleaseArchiveLocator/v1' as const, ...common };
+
+      if (locator.schema === 'ReadonlyBookkeepingArchiveLocator/v1') {
+        requireState(binding?.lease_ticket_id === release.ticket_id, 'pending research bookkeeping ticket differs');
+        assertBookkeepingRelease(ledger, locator);
+      }
+
+      return [{ point, insert: true, locator }];
     });
 
     // Decode one historical segment at a time, once per phase regardless of its pause count.
@@ -10817,6 +10861,9 @@ export class HostStateStore {
             stoppedSourceRelease(archived.ledger, capture, locator.action_id, true);
             continue;
           }
+
+          if (locator.schema === 'ReadonlyBookkeepingArchiveLocator/v1')
+            assertBookkeepingRelease(archived.ledger, locator);
 
           const release = selectArchivedRelease(
             work.binding.allowed_resources,

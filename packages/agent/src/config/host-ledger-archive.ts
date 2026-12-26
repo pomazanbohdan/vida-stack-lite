@@ -90,10 +90,27 @@ const stoppedReleaseLocatorSchema = pausedReleaseLocatorSchema
     capture_digest: digestSchema,
   });
 
-const releaseLocatorSchema = z.discriminatedUnion('schema', [pausedReleaseLocatorSchema, stoppedReleaseLocatorSchema]);
+const bookkeepingLocatorSchema = pausedReleaseLocatorSchema.extend({
+  schema: z.literal('ReadonlyBookkeepingArchiveLocator/v1'),
+  lease_generation: revisionSchema,
+  lease_thread_id: textSchema,
+  release_operation_id: z.string().regex(/^readonly-bookkeeping-release-[a-f0-9]{40}$/),
+});
+
+const releaseLocatorSchema = z.discriminatedUnion('schema', [
+  pausedReleaseLocatorSchema,
+  stoppedReleaseLocatorSchema,
+  bookkeepingLocatorSchema,
+]);
+
+const locatorKinds = {
+  'PausedReleaseArchiveLocator/v1': 'paused_release',
+  'StoppedReleaseArchiveLocator/v1': 'stopped_release',
+  'ReadonlyBookkeepingArchiveLocator/v1': 'readonly_bookkeeping',
+} as const;
 
 const locatorProjection = z.strictObject({
-  kind: z.enum(['paused_release', 'stopped_release']),
+  kind: z.enum(Object.values(locatorKinds)),
   operation_id: textSchema,
   archived_revision: revisionSchema,
   archived_digest: digestSchema,
@@ -131,7 +148,7 @@ export function readPausedLocator(database: Database, workspaceId: string, point
   const { identity, attempt, run_id, work_version, journal_version } = locator;
 
   if (
-    (row.kind === 'stopped_release') !== (locator.schema === 'StoppedReleaseArchiveLocator/v1') ||
+    row.kind !== locatorKinds[locator.schema] ||
     canonicalJson(locator) !== decoded.payload ||
     canonicalJsonDigest(locator) !== row.digest ||
     canonicalJsonDigest({ identity, attempt, run_id, work_version, journal_version }) !== canonicalJsonDigest(point) ||
@@ -144,11 +161,69 @@ export function readPausedLocator(database: Database, workspaceId: string, point
   return locator;
 }
 
+export function assertBookkeepingRelease(
+  ledger: CoordinationLedger,
+  locator: z.infer<typeof bookkeepingLocatorSchema>,
+) {
+  const tickets = ledger.tickets.filter((ticket) => ticket.ticket_id === locator.ticket_id);
+  const claims = ledger.claims.filter((claim) => claim.ticket_id === locator.ticket_id);
+  const releases = ledger.operations.filter((op) => op.kind === 'release' && op.ticket_id === locator.ticket_id);
+  const op = releases[0];
+  const ticket = tickets[0];
+
+  if (
+    tickets.length !== 1 ||
+    !ticket ||
+    ticket.work_id !== locator.identity.work_id ||
+    ticket.status !== 'released' ||
+    ticket.generation !== locator.lease_generation ||
+    ticket.thread_id !== locator.lease_thread_id ||
+    claims.length !== 1 ||
+    claims[0]?.claim_id !== locator.claim_id ||
+    releases.length !== 1 ||
+    !op ||
+    op.operation_id !== locator.release_operation_id ||
+    op.thread_id !== ticket.thread_id ||
+    op.decided_by !== op.thread_id ||
+    !['next_work', 'linked_correction'].some(
+      (requestIntent) =>
+        op.operation_id ===
+        'readonly-bookkeeping-release-' +
+          canonicalJsonDigest({
+            work_id: locator.identity.work_id,
+            nativeSessionHandle: op.thread_id,
+            userRequestPointer: op.decision_pointer,
+            requestIntent,
+            journal: locator.journal_version.digest,
+          }).slice(0, 40),
+    )
+  )
+    throw new Error('readonly bookkeeping locator differs from its archived release');
+}
+
+export function readBookkeepingArchive(database: Database, workspaceId: string, point: PausedReleasePoint) {
+  if (!hasLedgerRolloverSchema(database)) return undefined;
+  const locator = readPausedLocator(database, workspaceId, point);
+
+  if (!locator) return undefined;
+
+  if (locator.schema !== 'ReadonlyBookkeepingArchiveLocator/v1')
+    throw new Error('readonly bookkeeping locator required');
+  const { receipt, ledger } = readVerifiedLedgerArchive(database, workspaceId, locator.archive);
+
+  if (receipt.operation_id !== locator.operation_id) throw new Error('readonly bookkeeping archive rollover differs');
+  assertBookkeepingRelease(ledger, locator);
+
+  return { ledger, locator };
+}
+
 export function readWorkspacePausedReleaseArchive(database: Database, workspaceId: string, point: PausedReleasePoint) {
   if (!hasLedgerRolloverSchema(database)) return undefined;
   const locator = readPausedLocator(database, workspaceId, point);
 
   if (!locator) return undefined;
+
+  if (locator.schema === 'ReadonlyBookkeepingArchiveLocator/v1') throw new Error('readonly bookkeeping cannot resume');
 
   if (locator.schema !== 'PausedReleaseArchiveLocator/v1')
     throw new Error('stopped release requires writer correction');
@@ -427,7 +502,7 @@ export function insertWorkspacePausedReleaseLocator(database: Database, locator:
     .query('INSERT INTO agent_host_ledger_archive_locator VALUES (?,?,?,?,?,?,?,?,?,?,?)')
     .run(
       checked.archive.workspace_id,
-      checked.schema === 'StoppedReleaseArchiveLocator/v1' ? 'stopped_release' : 'paused_release',
+      locatorKinds[checked.schema],
       checked.identity.work_id,
       checked.attempt,
       checked.run_id,

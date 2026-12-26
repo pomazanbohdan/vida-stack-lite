@@ -2037,7 +2037,15 @@ function readonlyBookkeepingUnknown(
       'next_work',
       'linked_correction',
     ],
-    currentReleaseCandidates = snapshot.ledger.operations.flatMap((operation) => {
+    archive = store.readReadonlyBookkeepingArchive({
+      identity,
+      attempt: state.attempt,
+      run_id: state.run_id,
+      work_version: snapshot.workVersion,
+      journal_version: { revision: row.revision, digest: row.digest },
+    }),
+    history = archive?.ledger ?? snapshot.ledger,
+    currentReleaseCandidates = history.operations.flatMap((operation) => {
       if (
         operation.kind !== 'release' ||
         operation.work_id !== state.work_id ||
@@ -2119,18 +2127,24 @@ function readonlyBookkeepingUnknown(
       Number.isSafeInteger(release.from_ledger_revision) &&
       release.from_ledger_revision > 0 &&
       release.to_ledger_revision === release.from_ledger_revision + 1 &&
-      snapshot.ledgerVersion.revision >= release.to_ledger_revision &&
+      history.revision >= release.to_ledger_revision &&
+      (!archive || !snapshot.ledger.operations.some((op) => op.operation_id === release.operation_id)) &&
       Array.isArray(release.resources) &&
       release.resources.length > 0 &&
       Number.isFinite(Date.parse(release.created_at)),
     'readonly bookkeeping original release operation differs',
   );
 
-  const ticketRows = snapshot.ledger.tickets.filter((ticket) => ticket.ticket_id === release.ticket_id),
-    claimRows = snapshot.ledger.claims.filter((claim) => claim.ticket_id === release.ticket_id);
+  const ticketRows = history.tickets.filter((ticket) => ticket.ticket_id === release.ticket_id),
+    claimRows = history.claims.filter((claim) => claim.ticket_id === release.ticket_id);
 
   requireRebind(
-    ticketRows.length === 1 && claimRows.length === 1,
+    ticketRows.length === 1 &&
+      claimRows.length === 1 &&
+      (!archive ||
+        (archive.locator.release_operation_id === release.operation_id &&
+          archive.locator.ticket_id === release.ticket_id &&
+          archive.locator.claim_id === claimRows[0]?.claim_id)),
     'readonly bookkeeping original released ticket or claim is missing or ambiguous',
   );
 
@@ -2203,7 +2217,7 @@ function readonlyBookkeepingUnknown(
 
   const overlapping = snapshot.ledger.tickets.filter(
     (other) =>
-      other.ticket_id !== ticket.ticket_id &&
+      (archive || other.ticket_id !== ticket.ticket_id) &&
       ['queued', 'active', 'ready_for_handoff', 'blocked'].includes(other.status) &&
       other.exclusive_resources.some((resource) => resources.includes(resource)),
   );
@@ -2211,19 +2225,21 @@ function readonlyBookkeepingUnknown(
   requireRebind(overlapping.length === 0, 'readonly bookkeeping scope has a current overlapping owner');
   const engine = readonlyUnknownFrozenEngine(root, config, row, item, host);
 
+  const custody = {
+    journal: { revision: row.revision, digest: row.digest },
+    action_id: item.request.action_id,
+    issue_id: item.issue_id,
+    activation: item.research_activation,
+    release,
+    ticket,
+    claim,
+    request_intent: inspections[0],
+  };
+
   return {
     ...engine,
     outcome: 'UNKNOWN',
-    custody_binding: canonicalJsonDigest({
-      journal: { revision: row.revision, digest: row.digest },
-      action_id: item.request.action_id,
-      issue_id: item.issue_id,
-      activation: item.research_activation,
-      release,
-      ticket,
-      claim,
-      request_intent: inspections[0],
-    }),
+    custody_binding: canonicalJsonDigest(archive ? { ...custody, archive: archive.locator } : custody),
   };
 }
 
