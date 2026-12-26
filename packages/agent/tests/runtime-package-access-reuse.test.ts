@@ -15,6 +15,67 @@ import { createAutomaticWorkAdmissionFixture } from './helpers/automatic-work-ad
 import { expectRejection } from './helpers/expect-rejection.ts';
 import { isObjectValue } from '../src/contracts/predicate-primitives.ts';
 
+type Fixture = ReturnType<typeof createAutomaticWorkAdmissionFixture>;
+
+type Intake = ReturnType<Fixture['prepare']>;
+
+type Identity = Parameters<typeof assertAdmittedRuntimeCodeCurrent>[2];
+
+function writeRawIntake(fixture: Fixture, input: Intake) {
+  input.intakePath = `.agent/work/${input.context.work_id}/raw-intake.json`;
+  writeFileSync(
+    path.join(fixture.root, input.intakePath),
+    JSON.stringify({
+      schema: 'VidaLocalSessionIntake/v1',
+      work_item: input.workItem,
+      native_session_handle: input.nativeSessionHandle,
+      scope_path: input.scopePath,
+      acceptance_path: input.acceptancePath,
+      runtime_code_paths: input.runtimeCodePaths,
+      route: input.route,
+      risk: input.risk,
+      change_kind: input.changeKind,
+    }),
+  );
+}
+
+function renewLease(fixture: Fixture, input: Intake, generation: number, revision: number, digest: string) {
+  return run([
+    '--project-root',
+    fixture.root,
+    '--repository',
+    fixture.config.repository.repository_id,
+    '--project',
+    fixture.config.projects[0]!.project_id,
+    '--work-path',
+    'AGENT.sidecar.md',
+    '--work-id',
+    input.context.work_id,
+    '--attempt',
+    '1',
+    '--scope-digest',
+    fixture.source.digest,
+    '--team',
+    'default-development',
+    '--kind',
+    'research',
+    '--intent',
+    'information_research',
+    '--workflow',
+    'information_research_light',
+    '--renew-lease',
+    'true',
+    '--native-session-handle',
+    input.nativeSessionHandle,
+    '--lease-generation',
+    String(generation),
+    '--expected-revision',
+    String(revision),
+    '--expected-digest',
+    digest,
+  ]);
+}
+
 test('one admission operation reuses its checked runtime package access for inventory and Source reads', () => {
   const fixture = createAutomaticWorkAdmissionFixture(false, true);
   let accessSpy: Mock<typeof safeRepositoryAccess.requireSafeRepositoryAccess> | undefined;
@@ -23,21 +84,7 @@ test('one admission operation reuses its checked runtime package access for inve
 
   try {
     const input = fixture.prepare('runtime-access-reuse', 'user:runtime-access-reuse');
-    input.intakePath = '.agent/work/runtime-access-reuse/raw-intake.json';
-    writeFileSync(
-      path.join(fixture.root, input.intakePath),
-      JSON.stringify({
-        schema: 'VidaLocalSessionIntake/v1',
-        work_item: input.workItem,
-        native_session_handle: input.nativeSessionHandle,
-        scope_path: input.scopePath,
-        acceptance_path: input.acceptancePath,
-        runtime_code_paths: input.runtimeCodePaths,
-        route: input.route,
-        risk: input.risk,
-        change_kind: input.changeKind,
-      }),
-    );
+    writeRawIntake(fixture, input);
     const packageRoot = path.resolve(import.meta.dirname, '..');
     const packageAccesses: string[] = [];
     const original = safeRepositoryAccess.requireSafeRepositoryAccess;
@@ -98,12 +145,8 @@ test('one admission operation reuses its checked runtime package access for inve
     expect(verifiedSchemaReads.every((bytes) => bytes.equals(capturedSchema))).toBe(true);
     expect(work.binding.schema_digest).toBe(schemaDigest);
 
-    const identity = {
-      repository_id: work.binding.repository_id,
-      project_ids: work.binding.project_ids,
-      integrations_digest: work.binding.integrations_digest,
-      work_id: input.context.work_id,
-    };
+    const { repository_id, project_ids, integrations_digest } = work.binding;
+    const identity = { repository_id, project_ids, integrations_digest, work_id: input.context.work_id };
 
     assertAdmittedRuntimeCodeCurrent(fixture.root, fixture.store, identity);
     expect(packageAccesses).toHaveLength(2);
@@ -170,21 +213,7 @@ test('renew lease rejects malformed UTF-8 in its package scope schema before tou
 
   try {
     const input = fixture.prepare('renew-schema-test', 'user:renew-schema-test', 'fixture-session');
-    input.intakePath = '.agent/work/renew-schema-test/raw-intake.json';
-    writeFileSync(
-      path.join(fixture.root, input.intakePath),
-      JSON.stringify({
-        schema: 'VidaLocalSessionIntake/v1',
-        work_item: input.workItem,
-        native_session_handle: input.nativeSessionHandle,
-        scope_path: input.scopePath,
-        acceptance_path: input.acceptancePath,
-        runtime_code_paths: input.runtimeCodePaths,
-        route: input.route,
-        risk: input.risk,
-        change_kind: input.changeKind,
-      }),
-    );
+    writeRawIntake(fixture, input);
     const admitted = fixture.admit(input);
     await bindControlledRuntimeInitialization(fixture.root, fixture.config, fixture.store);
     const work = admitted.host.work;
@@ -219,40 +248,7 @@ test('renew lease rejects malformed UTF-8 in its package scope schema before tou
     contextSpy = spyOn(projectContext, 'loadProjectSetContext');
 
     await expectRejection(
-      run([
-        '--project-root',
-        fixture.root,
-        '--repository',
-        fixture.config.repository.repository_id,
-        '--project',
-        fixture.config.projects[0]!.project_id,
-        '--work-path',
-        'AGENT.sidecar.md',
-        '--work-id',
-        input.context.work_id,
-        '--attempt',
-        '1',
-        '--scope-digest',
-        fixture.source.digest,
-        '--team',
-        'default-development',
-        '--kind',
-        'research',
-        '--intent',
-        'information_research',
-        '--workflow',
-        'information_research_light',
-        '--renew-lease',
-        'true',
-        '--native-session-handle',
-        input.nativeSessionHandle,
-        '--lease-generation',
-        '1',
-        '--expected-revision',
-        '1',
-        '--expected-digest',
-        'a'.repeat(64),
-      ]),
+      renewLease(fixture, input, 1, 1, 'a'.repeat(64)),
       /encoded data was not valid for encoding utf-8/i,
     );
     expect(verifiedReads).toBe(1);
@@ -272,6 +268,104 @@ test('renew lease rejects malformed UTF-8 in its package scope schema before tou
 });
 
 const realProducerRenewalTimeoutMs = 30_000;
+
+function observeCurrentLease(fixture: Fixture, input: Intake, identity: Identity) {
+  const before = fixture.store.readHostStateSnapshot(identity),
+    journal = fixture.store.readWorkSessionJournal(identity),
+    work = before.work,
+    ledger = before.ledger;
+
+  if (!work?.lease || !before.workVersion || !before.ledgerVersion || !journal || !ledger)
+    throw new Error('Renewal fixture has no current lease, Host CAS versions, or journal version');
+  const nativeQuery = fixture.database.query.bind(fixture.database);
+  let runtimeHostReads = 0;
+
+  const observedQuery: typeof fixture.database.query = (sql) => {
+    if (sql.includes(' FROM agent_host_state WHERE workspace_id=? AND kind=? AND id=?')) runtimeHostReads++;
+
+    return nativeQuery(sql);
+  };
+
+  const querySpy = spyOn(fixture.database, 'query').mockImplementation(observedQuery);
+
+  try {
+    expect(assertAdmittedRuntimeCodeCurrent(fixture.root, fixture.store, identity).native_session_handle).toBe(
+      input.nativeSessionHandle,
+    );
+  } finally {
+    querySpy.mockRestore();
+  }
+
+  expect(runtimeHostReads).toBe(4);
+
+  const ticketBefore = ledger.tickets.find((ticket) => ticket.ticket_id === work.lease!.ticket_id),
+    claimBefore = ledger.claims.find((claim) => claim.ticket_id === work.lease!.ticket_id && claim.status === 'active');
+
+  if (!ticketBefore || !claimBefore) throw new Error('Renewal fixture has no current ticket and active claim');
+
+  const sourceBefore = snapshotDeclaredSources(safeRepositoryAccess.requireSafeRepositoryAccess(fixture.root), [
+    'AGENT.sidecar.md',
+  ]);
+
+  return {
+    work,
+    lease: work.lease,
+    workRevision: before.workVersion.revision,
+    ledgerRevision: before.ledgerVersion.revision,
+    journal,
+    ticketBefore,
+    claimBefore,
+    sourceBefore,
+  };
+}
+
+function expectRenewedLease(fixture: Fixture, identity: Identity, current: ReturnType<typeof observeCurrentLease>) {
+  const { work, lease, journal, ticketBefore, claimBefore, sourceBefore } = current;
+
+  const after = fixture.store.readHostStateSnapshot(identity),
+    renewed = after.work?.lease,
+    renewedTicket = after.ledger?.tickets.find((ticket) => ticket.ticket_id === lease.ticket_id),
+    renewedClaim = after.ledger?.claims.find(
+      (claim) => claim.ticket_id === lease.ticket_id && claim.status === 'active',
+    );
+
+  expect(renewed).toEqual(work.lease);
+
+  if (!renewedTicket?.expires_at || !renewedClaim) throw new Error('Renewal has no ticket expiry or active claim');
+  expect(renewedClaim.lease_expires_at).toBe(renewedTicket.expires_at);
+  expect(Date.parse(renewedTicket?.expires_at ?? '')).toBeGreaterThan(Date.parse(ticketBefore.expires_at ?? ''));
+  expect(Date.parse(renewedClaim?.lease_expires_at ?? '')).toBeGreaterThan(Date.parse(claimBefore.lease_expires_at));
+  expect(after.work?.binding).toEqual(work.binding);
+  expect(after.workVersion?.revision).toBeGreaterThan(current.workRevision);
+  expect(after.ledgerVersion?.revision).toBeGreaterThan(current.ledgerRevision);
+  const renewedJournal = fixture.store.readWorkSessionJournal(identity);
+  expect(renewedJournal?.state).toEqual(journal.state);
+  expect(renewedJournal?.version).toEqual({ ...journal.version, revision: journal.version.revision + 1 });
+  expect(
+    snapshotDeclaredSources(safeRepositoryAccess.requireSafeRepositoryAccess(fixture.root), ['AGENT.sidecar.md']),
+  ).toEqual(sourceBefore);
+}
+
+async function startRenewalBridge(fixture: Fixture, input: Intake) {
+  const ledgerOwner = new MastraSessionLedger(
+    fixture.database,
+    fixture.store.workspaceId,
+    fixture.config,
+    fixture.root,
+    fixture.store,
+  );
+
+  return MastraSessionBridge.open({
+    repositoryRoot: fixture.root,
+    config: fixture.config,
+    ledger: ledgerOwner,
+    projectIds: [input.selection.project],
+    selection: input.selection,
+    context: input.context,
+    workflowId: 'information_research_light',
+    workspaceId: fixture.store.workspaceId,
+  });
+}
 
 test.skipIf(process.platform !== 'linux' || !safeRepositoryAccess.safeRepositoryProviderAvailable)(
   'renew lease reads its late package schema through verified bytes and retains the admitted Source binding',
@@ -293,93 +387,20 @@ test.skipIf(process.platform !== 'linux' || !safeRepositoryAccess.safeRepository
       if (!originalVerifiedRead) throw new Error('Lease renewal requires the native verified package-byte reader');
       const input = fixture.prepare('renew-runtime-schema-test', 'user:renew-runtime-schema-test', 'fixture-session');
       input.runtimeCodePaths = runtimeConfig.runtimePackageCodePaths(fixture.config.runtime.bundle);
-      input.intakePath = '.agent/work/renew-runtime-schema-test/raw-intake.json';
-      writeFileSync(
-        path.join(fixture.root, input.intakePath),
-        JSON.stringify({
-          schema: 'VidaLocalSessionIntake/v1',
-          work_item: input.workItem,
-          native_session_handle: input.nativeSessionHandle,
-          scope_path: input.scopePath,
-          acceptance_path: input.acceptancePath,
-          runtime_code_paths: input.runtimeCodePaths,
-          route: input.route,
-          risk: input.risk,
-          change_kind: input.changeKind,
-        }),
-      );
+      writeRawIntake(fixture, input);
       const admitted = admitLocalSessionWork(input);
       await bindControlledRuntimeInitialization(fixture.root, fixture.config, fixture.store);
 
-      const ledgerOwner = new MastraSessionLedger(
-        fixture.database,
-        fixture.store.workspaceId,
-        fixture.config,
-        fixture.root,
-        fixture.store,
-      );
-
-      bridge = await MastraSessionBridge.open({
-        repositoryRoot: fixture.root,
-        config: fixture.config,
-        ledger: ledgerOwner,
-        projectIds: [input.selection.project],
-        selection: input.selection,
-        context: input.context,
-        workflowId: 'information_research_light',
-        workspaceId: fixture.store.workspaceId,
-      });
+      bridge = await startRenewalBridge(fixture, input);
       await bridge.start(admitted.source);
       const initial = admitted.host.work;
 
       if (!initial) throw new Error('admitted fixture has no work');
 
-      const identity = {
-        repository_id: initial.binding.repository_id,
-        project_ids: initial.binding.project_ids,
-        integrations_digest: initial.binding.integrations_digest,
-        work_id: input.context.work_id,
-      };
+      const { repository_id, project_ids, integrations_digest } = initial.binding;
+      const identity = { repository_id, project_ids, integrations_digest, work_id: input.context.work_id };
 
-      const before = fixture.store.readHostStateSnapshot(identity),
-        journal = fixture.store.readWorkSessionJournal(identity),
-        work = before.work,
-        ledger = before.ledger;
-
-      if (!work?.lease || !before.workVersion || !before.ledgerVersion || !journal || !ledger)
-        throw new Error('Renewal fixture has no current lease, Host CAS versions, or journal version');
-      const nativeQuery = fixture.database.query.bind(fixture.database);
-      let runtimeHostReads = 0;
-
-      const observedQuery: typeof fixture.database.query = (sql) => {
-        if (sql.includes(' FROM agent_host_state WHERE workspace_id=? AND kind=? AND id=?')) runtimeHostReads++;
-
-        return nativeQuery(sql);
-      };
-
-      const querySpy = spyOn(fixture.database, 'query').mockImplementation(observedQuery);
-
-      try {
-        expect(assertAdmittedRuntimeCodeCurrent(fixture.root, fixture.store, identity).native_session_handle).toBe(
-          input.nativeSessionHandle,
-        );
-      } finally {
-        querySpy.mockRestore();
-      }
-
-      expect(runtimeHostReads).toBe(4);
-
-      const ticketBefore = ledger.tickets.find((ticket) => ticket.ticket_id === work.lease!.ticket_id),
-        claimBefore = ledger.claims.find(
-          (claim) => claim.ticket_id === work.lease!.ticket_id && claim.status === 'active',
-        );
-
-      if (!ticketBefore || !claimBefore) throw new Error('Renewal fixture has no current ticket and active claim');
-
-      const sourceBefore = snapshotDeclaredSources(safeRepositoryAccess.requireSafeRepositoryAccess(fixture.root), [
-        'AGENT.sidecar.md',
-      ]);
-
+      const current = observeCurrentLease(fixture, input, identity);
       accessSpy = spyOn(runtimeConfig, 'runtimePackageAccess').mockImplementation(() => ({
         ...nativeAccess,
         readBytes(target: string, label: string): Buffer {
@@ -397,40 +418,13 @@ test.skipIf(process.platform !== 'linux' || !safeRepositoryAccess.safeRepository
         },
       }));
 
-      const result = await run([
-        '--project-root',
-        fixture.root,
-        '--repository',
-        fixture.config.repository.repository_id,
-        '--project',
-        fixture.config.projects[0]!.project_id,
-        '--work-path',
-        'AGENT.sidecar.md',
-        '--work-id',
-        input.context.work_id,
-        '--attempt',
-        '1',
-        '--scope-digest',
-        fixture.source.digest,
-        '--team',
-        'default-development',
-        '--kind',
-        'research',
-        '--intent',
-        'information_research',
-        '--workflow',
-        'information_research_light',
-        '--renew-lease',
-        'true',
-        '--native-session-handle',
-        input.nativeSessionHandle,
-        '--lease-generation',
-        String(work.lease.generation),
-        '--expected-revision',
-        String(journal.version.revision),
-        '--expected-digest',
-        journal.version.digest,
-      ]);
+      const result = await renewLease(
+        fixture,
+        input,
+        current.lease.generation,
+        current.journal.version.revision,
+        current.journal.version.digest,
+      );
 
       if (!isObjectValue(result) || result === null || !('status' in result))
         throw new Error('Renewal returned no inspectable status');
@@ -439,33 +433,10 @@ test.skipIf(process.platform !== 'linux' || !safeRepositoryAccess.safeRepository
       const verifiedSchemaBytes = verifiedSchemaReads[0];
 
       if (!verifiedSchemaBytes) throw new Error('Late renewal schema bytes were not observed');
-      expect(createHash('sha256').update(verifiedSchemaBytes).digest('hex')).toBe(work.binding.schema_digest);
+      expect(createHash('sha256').update(verifiedSchemaBytes).digest('hex')).toBe(current.work.binding.schema_digest);
       expect(rawReads).toBe(0);
 
-      const after = fixture.store.readHostStateSnapshot(identity),
-        renewed = after.work?.lease,
-        renewedTicket = after.ledger?.tickets.find((ticket) => ticket.ticket_id === work.lease!.ticket_id),
-        renewedClaim = after.ledger?.claims.find(
-          (claim) => claim.ticket_id === work.lease!.ticket_id && claim.status === 'active',
-        );
-
-      expect(renewed).toEqual(work.lease);
-
-      if (!renewedTicket?.expires_at || !renewedClaim) throw new Error('Renewal has no ticket expiry or active claim');
-      expect(renewedClaim.lease_expires_at).toBe(renewedTicket.expires_at);
-      expect(Date.parse(renewedTicket?.expires_at ?? '')).toBeGreaterThan(Date.parse(ticketBefore.expires_at ?? ''));
-      expect(Date.parse(renewedClaim?.lease_expires_at ?? '')).toBeGreaterThan(
-        Date.parse(claimBefore.lease_expires_at),
-      );
-      expect(after.work?.binding).toEqual(work.binding);
-      expect(after.workVersion?.revision).toBeGreaterThan(before.workVersion.revision);
-      expect(after.ledgerVersion?.revision).toBeGreaterThan(before.ledgerVersion.revision);
-      const renewedJournal = fixture.store.readWorkSessionJournal(identity);
-      expect(renewedJournal?.state).toEqual(journal.state);
-      expect(renewedJournal?.version).toEqual({ ...journal.version, revision: journal.version.revision + 1 });
-      expect(
-        snapshotDeclaredSources(safeRepositoryAccess.requireSafeRepositoryAccess(fixture.root), ['AGENT.sidecar.md']),
-      ).toEqual(sourceBefore);
+      expectRenewedLease(fixture, identity, current);
       success = true;
     } catch (error) {
       bodyError = error;

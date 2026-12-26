@@ -18,7 +18,6 @@ import fs, {
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
 import { openRootFileSync, type OpenRootFileSyncParams } from '@openclaw/fs-safe/advanced';
 import { getFsSafeNativeStatus } from '@openclaw/fs-safe/config';
 import { instrumentSource } from '../tooling/bun-coverage-evidence.ts';
@@ -39,29 +38,6 @@ function isUnknownFunction(value: unknown): value is (this: unknown, ...args: un
 
 function isUnknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value);
-}
-
-function readTargetProperty(target: unknown, property: string | symbol, receiver: unknown): unknown {
-  if (target === null || (!isObjectValue(target) && !isFunctionValue(target))) return undefined;
-
-  let current: object | null = target;
-
-  while (current !== null) {
-    const descriptor = Object.getOwnPropertyDescriptor(current, property);
-
-    if (descriptor !== undefined) {
-      if ('value' in descriptor) return descriptor.value;
-
-      return descriptor.get?.call(receiver);
-    }
-
-    const prototype: unknown = Object.getPrototypeOf(current);
-
-    if (prototype === null || (!isObjectValue(prototype) && !isFunctionValue(prototype))) return undefined;
-    current = prototype;
-  }
-
-  return undefined;
 }
 
 const fsSafeReadFlags = {
@@ -169,14 +145,9 @@ function lockEntry(lock: unknown, name: string): BunLockEntry {
 }
 
 function readJson(file: string): CanonicalJsonValue {
-  const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
-
-  return structuredJsonValue(parsed);
-}
-
-function readJson5(file: string): CanonicalJsonValue {
-  // bun.lock has trailing commas; the pinned Bun JSON5 API parses its JSONC form.
-  const parsed: unknown = Bun.JSON5.parse(readFileSync(file, 'utf8'));
+  // bun.lock uses JSONC trailing commas.
+  const contents = readFileSync(file, 'utf8');
+  const parsed: unknown = file.endsWith('bun.lock') ? Bun.JSON5.parse(contents) : JSON.parse(contents);
 
   return structuredJsonValue(parsed);
 }
@@ -202,19 +173,6 @@ function enumerateRegularFiles(directory: string, prefix = ''): string[] {
 
     return [relative];
   });
-}
-
-function installedPackageRoot(requireFromTest: NodeJS.Require): string {
-  const entry = realpathSync(requireFromTest.resolve('@openclaw/fs-safe'));
-
-  return path.resolve(path.dirname(entry), '..');
-}
-
-function installedNativeRoot(packageRoot: string, packageName: string): string {
-  const packageRequire = createRequire(path.join(packageRoot, 'dist', 'native.js'));
-  const entry = realpathSync(packageRequire.resolve(packageName));
-
-  return path.dirname(entry);
 }
 
 function packageTreeHash(
@@ -243,11 +201,11 @@ function packageTreeHash(
   return digest.digest('hex');
 }
 
-const packageRoot = installedPackageRoot(createRequire(import.meta.url));
+const packageRoot = path.resolve(path.dirname(realpathSync(fsSafeRequire.resolve('@openclaw/fs-safe'))), '..');
 const rootPackage = readJson(path.join(packageRoot, 'package.json'));
-const packageDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const packageDirectory = path.resolve(import.meta.dir, '..');
 const projectManifest = readJson(path.join(packageDirectory, 'package.json'));
-const bunLock = readJson5(path.join(packageDirectory, 'bun.lock'));
+const bunLock = readJson(path.join(packageDirectory, 'bun.lock'));
 
 test('the pinned fs-safe attestation source has no callable or branch nodes', () => {
   const sourcePath = path.join(packageDirectory, 'src/config/fs-safe-attestation.ts');
@@ -319,7 +277,8 @@ test.skipIf(
   const rootEntry = lockEntry(bunLock, '@openclaw/fs-safe');
   const optionalDependencies = recordField(rootEntry[2], 'optionalDependencies', 'fs-safe optional dependencies');
   const nativeEntry = lockEntry(bunLock, nativePackageName);
-  const nativeRoot = installedNativeRoot(packageRoot, nativePackageName);
+  const packageRequire = createRequire(path.join(packageRoot, 'dist', 'native.js'));
+  const nativeRoot = path.dirname(realpathSync(packageRequire.resolve(nativePackageName)));
   const nativePackage = readJson(path.join(nativeRoot, 'package.json'));
 
   expect(optionalDependencies[nativePackageName]).toBe(fsSafeVersion);
@@ -338,11 +297,34 @@ test.skipIf(
   expect(fsSafePackageTreeSha256ByNativeTarget[nativeTarget]).toBe(actualTreeHash);
 });
 
+function writePackage(root: string, name: string) {
+  const targetPath = path.join(root, 'package.json');
+  const contents = Buffer.from(JSON.stringify({ name }) + '\n');
+  writeFileSync(targetPath, contents);
+
+  return { targetPath, contents };
+}
+
+function expectDeniedAfterChange(root: string, target: string, change: (fd: number) => void) {
+  let openedFd: number | undefined;
+  let injected = false;
+
+  const ioFs = interceptedLeafOpen(target, (fd) => {
+    openedFd = fd;
+    change(fd);
+    injected = true;
+  });
+
+  const result = openFixtureFile(target, root, ioFs);
+  expect(injected).toBe(true);
+  expectDeniedAndClosed(result, openedFd);
+
+  return result;
+}
+
 test('fs-safe advanced root admission preserves canonical package-file reads', () => {
   withFreshFsSafeFixture((_fixturePath, rootPath) => {
-    const targetPath = path.join(rootPath, 'package.json');
-    const contents = Buffer.from('{"name":"fixture-package"}\n');
-    writeFileSync(targetPath, contents);
+    const { targetPath, contents } = writePackage(rootPath, 'fixture-package');
 
     const opened = openFixtureFile(targetPath, rootPath);
 
@@ -359,9 +341,7 @@ test('fs-safe advanced root admission preserves canonical package-file reads', (
 
 test('fs-safe advanced root admission denies a changed Root identity after the leaf fd opens', () => {
   withFreshFsSafeFixture((_fixturePath, rootPath) => {
-    const targetPath = path.join(rootPath, 'package.json');
-    const contents = Buffer.from('{"name":"root-identity-package"}\n');
-    writeFileSync(targetPath, contents);
+    const { targetPath, contents } = writePackage(rootPath, 'root-identity-package');
     let openedFd: number | undefined;
     let changedRootObservation = false;
 
@@ -379,12 +359,10 @@ test('fs-safe advanced root admission denies a changed Root identity after the l
 
         if (openedFd === undefined || args[0] !== rootPath || !isObjectValue(stat) || stat === null) return stat;
 
-        return new Proxy(stat, {
-          get(targetStat, key, statReceiver) {
-            const value: unknown = readTargetProperty(targetStat, key, statReceiver);
+        const value = 'ino' in stat ? stat.ino : undefined;
 
-            if (key !== 'ino') return value;
-
+        return Object.defineProperty(stat, 'ino', {
+          get() {
             if (!isBigIntValue(value)) throw new Error('Expected a bigint Root identity observation.');
             changedRootObservation = true;
 
@@ -407,24 +385,15 @@ test.skipIf(process.platform !== 'linux')(
   'fs-safe advanced root admission denies real root replacement with unchanged leaf identity',
   () => {
     withFreshFsSafeFixture((fixturePath, rootPath) => {
-      const targetPath = path.join(rootPath, 'package.json');
-      const original = Buffer.from('{"name":"original-package"}\n');
+      const { targetPath, contents: original } = writePackage(rootPath, 'original-package');
       const movedRootPath = path.join(fixturePath, 'moved-root');
-      writeFileSync(targetPath, original);
-      let injected = false;
-      let openedFd: number | undefined;
 
-      const ioFs = interceptedLeafOpen(targetPath, (fd) => {
-        openedFd = fd;
+      const result = expectDeniedAfterChange(rootPath, targetPath, () => {
         renameSync(rootPath, movedRootPath);
         mkdirSync(rootPath);
         linkSync(path.join(movedRootPath, 'package.json'), path.join(rootPath, 'package.json'));
-        injected = true;
       });
 
-      const result = openFixtureFile(targetPath, rootPath, ioFs);
-      expect(injected).toBe(true);
-      expectDeniedAndClosed(result, openedFd);
       expect(readFileSync(path.join(movedRootPath, 'package.json'))).toEqual(original);
       expect(readFileSync(targetPath)).toEqual(original);
 
@@ -436,26 +405,15 @@ test.skipIf(process.platform !== 'linux')(
 
 test('fs-safe advanced root admission denies a same-byte leaf replacement after open', () => {
   withFreshFsSafeFixture((fixturePath, rootPath) => {
-    const targetPath = path.join(rootPath, 'package.json');
     const movedLeafPath = path.join(fixturePath, 'moved-package.json');
-    const contents = Buffer.from('{"name":"same-byte-package"}\n');
-    writeFileSync(targetPath, contents);
-    let injected = false;
-    let openedFd: number | undefined;
+    const { targetPath, contents } = writePackage(rootPath, 'same-byte-package');
     let openedIdentity: { dev: bigint; ino: bigint } | undefined;
-
-    const ioFs = interceptedLeafOpen(targetPath, (fd) => {
-      openedFd = fd;
+    expectDeniedAfterChange(rootPath, targetPath, (fd) => {
       const openedStat = fstatSync(fd, { bigint: true });
       openedIdentity = { dev: openedStat.dev, ino: openedStat.ino };
       renameSync(targetPath, movedLeafPath);
       writeFileSync(targetPath, contents);
-      injected = true;
     });
-
-    const result = openFixtureFile(targetPath, rootPath, ioFs);
-    expect(injected).toBe(true);
-    expectDeniedAndClosed(result, openedFd);
     expect(readFileSync(targetPath)).toEqual(contents);
     expect(readFileSync(movedLeafPath)).toEqual(contents);
     expect(openedIdentity).toBeDefined();
@@ -468,23 +426,14 @@ test('fs-safe advanced root admission denies a same-byte leaf replacement after 
 
 test('fs-safe advanced root admission denies a final canonical path escape observed by ioFs.realpathSync', () => {
   withFreshFsSafeFixture((fixturePath, rootPath) => {
-    const targetPath = path.join(rootPath, 'package.json');
     const escapedPath = path.join(fixturePath, 'outside-package.json');
-    const contents = Buffer.from('{"name":"canonical-path-package"}\n');
-    writeFileSync(targetPath, contents);
+    const { targetPath, contents } = writePackage(rootPath, 'canonical-path-package');
     writeFileSync(escapedPath, contents);
     let openedFd: number | undefined;
 
-    const ioFs: IoFs = {
-      ...fs,
-      openSync: (filePath, flags, mode) => {
-        const fd = fs.openSync(filePath, flags, mode);
-
-        if (isStringValue(filePath) && path.resolve(filePath) === targetPath) openedFd = fd;
-
-        return fd;
-      },
-    };
+    const ioFs = interceptedLeafOpen(targetPath, (fd) => {
+      openedFd = fd;
+    });
 
     const observation = spyOn(ioFs, 'realpathSync').mockReturnValue(escapedPath);
 
@@ -499,16 +448,17 @@ test('fs-safe advanced root admission denies a final canonical path escape obser
   });
 });
 
+function expectSymlinkDenied(root: string, directory: string, linkName: string, name: string) {
+  const linkPath = path.join(root, linkName);
+  mkdirSync(directory);
+  writePackage(directory, name);
+  symlinkSync(directory, linkPath, 'dir');
+  expect(openFixtureFile(path.join(linkPath, 'package.json'), root).ok).toBe(false);
+}
+
 test.skipIf(process.platform !== 'linux')('fs-safe advanced root admission rejects an actual nested symlink', () => {
   withFreshFsSafeFixture((_fixturePath, rootPath) => {
-    const targetPath = path.join(rootPath, 'inside', 'package.json');
-    const linkPath = path.join(rootPath, 'nested-link');
-    mkdirSync(path.dirname(targetPath));
-    writeFileSync(targetPath, Buffer.from('{"name":"nested-link-target"}\n'));
-    symlinkSync(path.dirname(targetPath), linkPath, 'dir');
-
-    const result = openFixtureFile(path.join(linkPath, 'package.json'), rootPath);
-    expect(result.ok).toBe(false);
+    expectSymlinkDenied(rootPath, path.join(rootPath, 'inside'), 'nested-link', 'nested-link-target');
   });
 });
 
@@ -521,22 +471,13 @@ test.skipIf(process.platform !== 'linux')(
       const nestedRoot = path.join(parent, 'root');
       mkdirSync(parent);
       renameSync(rootPath, nestedRoot);
-      const targetPath = path.join(nestedRoot, 'package.json');
-      const contents = Buffer.from('{"name":"ancestor-redirect-package"}\n');
-      writeFileSync(targetPath, contents);
-      let openedFd: number | undefined;
-      let injected = false;
+      const { targetPath, contents } = writePackage(nestedRoot, 'ancestor-redirect-package');
 
-      const ioFs = interceptedLeafOpen(targetPath, (fd) => {
-        openedFd = fd;
+      const result = expectDeniedAfterChange(nestedRoot, targetPath, () => {
         renameSync(parent, movedParent);
         symlinkSync(movedParent, parent, 'dir');
-        injected = true;
       });
 
-      const result = openFixtureFile(targetPath, nestedRoot, ioFs);
-      expect(injected).toBe(true);
-      expectDeniedAndClosed(result, openedFd);
       expect(readFileSync(path.join(movedParent, 'root', 'package.json'))).toEqual(contents);
 
       if (result.ok || !(result.error instanceof Error)) throw new Error('Expected the canonical path escape denial.');
@@ -549,15 +490,7 @@ test.skipIf(process.platform !== 'linux')(
   'fs-safe advanced root admission rejects an actual symlink ancestor redirect',
   () => {
     withFreshFsSafeFixture((fixturePath, rootPath) => {
-      const outsidePath = path.join(fixturePath, 'outside');
-      const targetPath = path.join(outsidePath, 'package.json');
-      const redirectPath = path.join(rootPath, 'redirect');
-      mkdirSync(outsidePath);
-      writeFileSync(targetPath, Buffer.from('{"name":"redirect-target"}\n'));
-      symlinkSync(outsidePath, redirectPath, 'dir');
-
-      const result = openFixtureFile(path.join(redirectPath, 'package.json'), rootPath);
-      expect(result.ok).toBe(false);
+      expectSymlinkDenied(rootPath, path.join(fixturePath, 'outside'), 'redirect', 'redirect-target');
     });
   },
 );

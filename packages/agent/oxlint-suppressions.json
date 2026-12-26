@@ -1309,10 +1309,7 @@
   },
   "tests/fs-safe-attestation.test.ts": {
     "anti-slop/no-unknown-parameters": {
-      "count": 4
-    },
-    "anti-slop/no-unknown-returns": {
-      "count": 1
+      "count": 2
     },
     "anti-slop/no-unsafe-dictionary-type": {
       "count": 2
