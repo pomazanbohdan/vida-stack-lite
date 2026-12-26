@@ -4,7 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
-import { isRecord } from '../src/contracts/forward-controller-values.ts';
+import { z } from 'zod';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -45,24 +45,6 @@ function reader(files: Map<string, string>): SnapshotReader {
       return Buffer.from(contents);
     },
   };
-}
-
-function stringField(value: unknown, key: string): string {
-  if (!isRecord(value)) throw new Error(`Expected string field ${key}`);
-  const field = value[key];
-
-  if (!isStringValue(field)) throw new Error(`Expected string field ${key}`);
-
-  return field;
-}
-
-function recordArray(value: unknown, key: string): Record<string, unknown>[] {
-  if (!isRecord(value)) throw new Error(`Expected record array ${key}`);
-  const candidate = value[key];
-
-  if (!Array.isArray(candidate) || !candidate.every(isRecord)) throw new Error(`Expected record array ${key}`);
-
-  return candidate;
 }
 
 test.skipIf(process.platform !== 'win32')(
@@ -120,6 +102,148 @@ test.skipIf(process.platform !== 'win32')(
     }
   },
 );
+
+function writeExternalConsumerIntake(root: string, sourceRevision: string): string {
+  const workDirectory = path.join(root, '.agent/work/fixture-auto-scope');
+  mkdirSync(workDirectory, { recursive: true });
+  const intakePath = path.join(workDirectory, 'intake.json');
+  const relative = (name: string) => `.agent/work/fixture-auto-scope/${name}`;
+
+  const workItem = {
+    schema: 'WorkItem/v1',
+    id: 'fixture-auto-scope',
+    provider: 'local',
+    provider_type: 'Task',
+    canonical_kind: 'task',
+    intent: 'task_execution',
+    project_id: 'plugin',
+    title: 'Prepare an external consumer task',
+    description: 'Verify scoped source preparation in an initialized external project.',
+    labels: [],
+    risk_flags: [],
+  };
+
+  const scope = {
+    schema: 'ImplementationScope/v1',
+    scope_id: 'scope-fixture-auto-scope',
+    work_id: 'fixture-auto-scope',
+    source_revision: sourceRevision,
+    ac_ids: ['AC-SCOPE-1'],
+    allowed_paths: ['products/plugin/docs/spec.md'],
+    implementation_paths: ['products/plugin/docs/spec.md'],
+    documentation_paths: ['products/plugin/docs/spec.md'],
+    changed_symbols: [],
+    non_goals: ['Source mutation'],
+    acceptance_trace: ['AC-SCOPE-1'],
+    behavior_trace: ['SR-SCOPE-1'],
+    test_trace: ['external consumer scope preparation'],
+    diagnostic_trace: ['fixture'],
+    attribution: { thread_id: 'fixture-native-session', pointer: relative('intake.json') },
+    owner: 'fixture',
+    created_at: new Date().toISOString(),
+  };
+
+  const acceptance = {
+    schema: 'AcceptanceManifest/v1',
+    id: 'acceptance-fixture-auto-scope',
+    version: 1,
+    ac_ids: scope.ac_ids,
+    source: relative('scope.json'),
+    scope: scope.scope_id,
+    source_revision: sourceRevision,
+    contracts: [
+      {
+        id: 'AC-SCOPE-1',
+        definition: 'Prepare the selected external consumer scope without widening its source paths.',
+        sr: 'SR-SCOPE-1',
+        evidence: ['scoped-source-snapshot.test.ts'],
+      },
+    ],
+  };
+
+  const intake = {
+    schema: 'VidaLocalSessionIntake/v1',
+    native_session_handle: 'fixture-native-session',
+    work_item: workItem,
+    scope_path: relative('scope.json'),
+    acceptance_path: relative('acceptance.json'),
+    runtime_code_paths: ['vida-agent/bin/run.mjs'],
+    route: 'R2',
+    risk: 'low',
+    change_kind: 'documentation',
+  };
+
+  writeFileSync(path.join(workDirectory, 'scope.json'), JSON.stringify(scope));
+  writeFileSync(path.join(workDirectory, 'acceptance.json'), JSON.stringify(acceptance));
+  writeFileSync(intakePath, JSON.stringify(intake));
+
+  return intakePath;
+}
+
+async function scopeClient(root: string, deadline: number) {
+  mkdirSync(path.join(root, '.git'));
+
+  for (const [file, content] of [
+    ['products/selected/src/probe.txt', 'selected'],
+    ['products/foreign/src/probe.txt', 'foreign'],
+    ['products/src/shared-probe.txt', 'broad-root'],
+    ['wiki/skills/guide.md', 'informational skills path'],
+    ['docs/internal/reference.md', 'informational internal path'],
+  ] as const) {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(path.join(root, file), content);
+  }
+
+  await initializeProject({
+    projectRoot: root,
+    repository: 'scope-fixture',
+    projectMappings: [
+      'selected=products/selected',
+      'peer=products/selected',
+      'broad=products',
+      'foreign=products/foreign',
+    ],
+  });
+  const base = ['--project-root', root, '--repository', 'scope-fixture'];
+  const evidence = path.join(root, '.scope-cli-evidence');
+  mkdirSync(evidence);
+  let sequence = 0;
+
+  const argumentsFor = (args: string[], projects: string[]) => [
+    ...base,
+    ...projects.flatMap((project) => ['--project', project]),
+    ...args,
+  ];
+
+  const inspect = (args: string[], projects: string[] = ['selected']) => inspectScope(argumentsFor(args, projects));
+
+  const invoke = (args: string[], projects: string[] = ['selected']) => {
+    const remaining = Math.floor(deadline - performance.now());
+
+    if (remaining <= 0) throw new Error('Public scope fixture deadline expired before native launch.');
+
+    const child = spawnSync(
+      process.execPath,
+      [path.join(packageRoot, 'bin/scope.ts'), ...argumentsFor(args, projects)],
+      {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: Math.min(4000, remaining),
+      },
+    );
+
+    const prefix = path.join(evidence, String(sequence++));
+    writeFileSync(prefix + '.stdout.log', child.stdout ?? '');
+    writeFileSync(prefix + '.stderr.log', child.stderr ?? '');
+    expect(child.error).toBeUndefined();
+    expect(child.signal).toBeNull();
+    expect(child.status === 0 || child.status === 1).toBe(true);
+
+    return child;
+  };
+
+  return { inspect, invoke, argumentsFor };
+}
 
 describe('cooperative scoped source evidence', () => {
   test('runtime endpoint evidence keeps generated exports and copied schemas separate from maintained Source targets', () => {
@@ -189,8 +313,9 @@ describe('cooperative scoped source evidence', () => {
 
     if (extraInput === undefined) throw new Error('Extra manifest fixture input is missing');
     beforeManifest.inputs.push(extraInput);
-    const before = snapshots.snapshotRuntimeManifestSources(beforeManifest, prefix, paths(files));
-    expect(before).toEqual(snapshotRuntimePackageSources(reader(files), prefix, paths(files)));
+    const beforePaths = paths(files);
+    const before = snapshots.snapshotRuntimeManifestSources(beforeManifest, prefix, beforePaths);
+    expect(before).toEqual(snapshotRuntimePackageSources(reader(files), prefix, beforePaths));
     const firstEntry = before.entries[0];
     const firstManifestInput = beforeManifest.inputs[0];
 
@@ -243,18 +368,7 @@ describe('cooperative scoped source evidence', () => {
       { ...beforeManifest, inputs: [{ ...firstManifestInput, bytes: -1 }] },
       { ...beforeManifest, inputs: [{ ...firstManifestInput, sha256: 'wrong' }] },
     ])
-      expect(() =>
-        snapshots.snapshotRuntimeManifestSources(
-          invalid,
-          prefix,
-          paths(
-            new Map([
-              ['src/old.ts', 'old'],
-              ['src/shared.ts', 'before'],
-            ]),
-          ),
-        ),
-      ).toThrow();
+      expect(() => snapshots.snapshotRuntimeManifestSources(invalid, prefix, beforePaths)).toThrow();
     expect(() => snapshots.snapshotRuntimeManifestSources(beforeManifest, prefix, ['foreign/src/old.ts'])).toThrow();
   });
   test('public scope resolves equal, nested, shared and repository-evidence paths without widening selectors', async () => {
@@ -263,82 +377,20 @@ describe('cooperative scoped source evidence', () => {
     let completed = false;
 
     try {
-      mkdirSync(path.join(root, '.git'), { recursive: true });
-
-      for (const project of ['selected', 'foreign'])
-        mkdirSync(path.join(root, 'products', project, 'src'), { recursive: true });
-      mkdirSync(path.join(root, 'products/src'), { recursive: true });
-      mkdirSync(path.join(root, 'wiki/skills'), { recursive: true });
-      mkdirSync(path.join(root, 'docs/internal'), { recursive: true });
-      writeFileSync(path.join(root, 'products/selected/src/probe.txt'), 'selected');
-      writeFileSync(path.join(root, 'products/foreign/src/probe.txt'), 'foreign');
-      writeFileSync(path.join(root, 'products/src/shared-probe.txt'), 'broad-root');
-      writeFileSync(path.join(root, 'wiki/skills/guide.md'), 'informational skills path');
-      writeFileSync(path.join(root, 'docs/internal/reference.md'), 'informational internal path');
-      await initializeProject({
-        projectRoot: root,
-        repository: 'scope-fixture',
-        projectMappings: [
-          'selected=products/selected',
-          'peer=products/selected',
-          'broad=products',
-          'foreign=products/foreign',
-        ],
-      });
-      const config = loadRuntimeConfig(root);
-      const selectedProject = config.projects.find((project) => project.project_id === 'selected');
+      const { inspect, invoke, argumentsFor } = await scopeClient(root, deadline);
+      const selectedProject = loadRuntimeConfig(root).projects.find((project) => project.project_id === 'selected');
 
       if (selectedProject === undefined) throw new Error('Selected fixture project is missing');
       expect(selectedProject.code_selectors).toEqual(['products/selected/src/**']);
       writeFileSync(path.join(root, 'shared.txt'), 'shared');
-      const base = ['--project-root', root, '--repository', 'scope-fixture'];
-      const evidence = path.join(root, '.scope-cli-evidence');
-      mkdirSync(evidence);
-      let sequence = 0;
-
-      const argumentsFor = (args: string[], projects: string[]) => [
-        ...base,
-        ...projects.flatMap((project) => ['--project', project]),
-        ...args,
-      ];
-
-      const inspect = (args: string[], projects: string[] = ['selected']) => inspectScope(argumentsFor(args, projects));
-
-      const invoke = (args: string[], projects: string[] = ['selected']) => {
-        const remaining = Math.floor(deadline - performance.now());
-
-        if (remaining <= 0) throw new Error('Public scope fixture deadline expired before native launch.');
-
-        const child = spawnSync(
-          process.execPath,
-          [path.join(packageRoot, 'bin/scope.ts'), ...argumentsFor(args, projects)],
-          {
-            encoding: 'utf8',
-            windowsHide: true,
-            timeout: Math.min(4000, remaining),
-          },
-        );
-
-        const prefix = path.join(evidence, String(sequence++));
-        writeFileSync(prefix + '.stdout.log', child.stdout ?? '');
-        writeFileSync(prefix + '.stderr.log', child.stderr ?? '');
-        expect(child.error).toBeUndefined();
-        expect(child.signal).toBeNull();
-        expect(child.status === 0 || child.status === 1).toBe(true);
-
-        return child;
-      };
-
-      const shared = invoke(['--path', 'products/selected/src/probe.txt', '--repository-path', 'shared.txt']);
+      const sharedArgs = ['--path', 'products/selected/src/probe.txt', '--repository-path', 'shared.txt'];
+      const shared = invoke(sharedArgs);
       expect(shared.status).toBe(0);
       const sharedOutput: unknown = JSON.parse(shared.stdout);
-      expect(recordArray(sharedOutput, 'entries').map((entry) => stringField(entry, 'path'))).toEqual([
-        'products/selected/src/probe.txt',
-        'shared.txt',
-      ]);
-      expect(sharedOutput).toEqual(
-        await inspect(['--path', 'products/selected/src/probe.txt', '--repository-path', 'shared.txt']),
-      );
+      expect(sharedOutput).toMatchObject({
+        entries: [{ path: 'products/selected/src/probe.txt' }, { path: 'shared.txt' }],
+      });
+      expect(sharedOutput).toEqual(await inspect(sharedArgs));
       const stdout = spyOn(process.stdout, 'write');
 
       try {
@@ -350,10 +402,7 @@ describe('cooperative scoped source evidence', () => {
         });
         const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
         await scopeMain({
-          args: argumentsFor(
-            ['--path', 'products/selected/src/probe.txt', '--repository-path', 'shared.txt'],
-            ['selected'],
-          ),
+          args: argumentsFor(sharedArgs, ['selected']),
           exit,
         });
         expect(exit.exitCode).toBeUndefined();
@@ -374,23 +423,39 @@ describe('cooperative scoped source evidence', () => {
         inspect(['--path', 'products/foreign/src/probe.txt']),
         'scope path is outside selected products',
       );
-      expect(invoke(['--path', 'products/selected/src/probe.txt'], ['peer']).status).toBe(0);
-      expect(invoke(['--path', 'wiki/skills/guide.md', '--path', 'docs/internal/reference.md']).status).toBe(0);
-      expect(invoke(['--path', 'products/src/shared-probe.txt'], ['broad']).status).toBe(0);
 
-      for (const args of [
-        ['--path', 'wiki/skills/guide.md', '--repository-path', 'products/selected/src/probe.txt'],
-        ['--path', 'wiki/skills/guide.md', '--repository-path', 'products/foreign/src/probe.txt'],
-        ['--path', 'products/foreign/src/probe.txt'],
-        ['--repository-path', 'shared.txt', '--repository-path', 'shared.txt'],
-        ['--repository-path', '../escape.txt'],
-      ])
-        expect(invoke(args).status).not.toBe(0);
-      expect(invoke(['--path', 'products/foreign/src/probe.txt'], ['broad']).status).not.toBe(0);
+      for (const [project, ...paths] of [
+        ['peer', 'products/selected/src/probe.txt'],
+        ['selected', 'wiki/skills/guide.md', 'docs/internal/reference.md'],
+        ['broad', 'products/src/shared-probe.txt'],
+      ] as const) {
+        const snapshot = await inspect(
+          paths.flatMap((file) => ['--path', file]),
+          [project],
+        );
+
+        expect(snapshot.entries.map((entry) => entry.path)).toEqual(paths.toSorted((a, b) => a.localeCompare(b)));
+      }
+
+      const projectPath = ['--path', 'products/selected/src/probe.txt'];
+      await expectRejection(
+        inspect([...projectPath, '--repository-path', 'shared.txt', '--repository-path', 'shared.txt']),
+        'duplicate scope path',
+      );
+      await expectRejection(
+        inspect([...projectPath, '--repository-path', '../escape.txt']),
+        'repository path contains an unsafe path segment',
+      );
+      const foreign = invoke(['--path', 'products/foreign/src/probe.txt'], ['broad']);
+      expect(foreign.status).toBe(1);
+      expect(foreign.stderr).toContain('scope path is outside selected products');
       mkdirSync(path.join(root, 'shared-dir'));
       writeFileSync(path.join(root, 'shared-dir/probe.txt'), 'shared');
       symlinkSync(path.join(root, 'shared-dir'), path.join(root, 'linked-dir'), 'junction');
-      expect(invoke(['--repository-path', 'linked-dir/probe.txt']).status).not.toBe(0);
+      const linked = invoke([...projectPath, '--repository-path', 'linked-dir/probe.txt']);
+      expect(linked.status).toBe(1);
+      expect(linked.stderr).toContain('GAP-VIDA-SCOPE-001');
+      expect(linked.stderr).toContain('must not traverse symlinked directory');
 
       if (performance.now() >= deadline) throw new Error('Public scope fixture deadline expired before cleanup.');
       completed = true;
@@ -414,14 +479,9 @@ describe('cooperative scoped source evidence', () => {
         projectMappings: ['plugin=products/plugin'],
       });
 
-      const options = [
-        '--repository',
-        'scope-input-fixture',
-        '--project',
-        'plugin',
-        '--path',
-        'products/plugin/docs/spec.md',
-      ];
+      const project = ['--repository', 'scope-input-fixture', '--project', 'plugin'];
+      const file = 'products/plugin/docs/spec.md';
+      const options = [...project, '--path', file];
 
       const expected = await expectAsyncReturned(() => inspectScope(['--project-root', root, ...options]));
       expect(
@@ -432,102 +492,21 @@ describe('cooperative scoped source evidence', () => {
       await Promise.resolve(expect(inspectScope(['--project-root', alias, ...options])).rejects.toThrow());
 
       const args = [
-        '--project-root',
-        root.split(path.sep).join('/'),
-        '--repository',
-        'scope-input-fixture',
-        '--project',
-        'plugin',
-        '--work-path',
-        'products/plugin',
-        '--work-id',
-        'fixture-auto-scope',
-        '--attempt',
-        '1',
-        '--team',
-        'default-development',
-        '--kind',
-        'task',
-        '--intent',
-        'task_execution',
-        '--workflow',
-        'task_execution',
-        '--scope-path',
-        'products/plugin/docs/spec.md',
+        ...project,
+        ...Object.entries({
+          'project-root': root.split(path.sep).join('/'),
+          'work-path': 'products/plugin',
+          'work-id': 'fixture-auto-scope',
+          attempt: '1',
+          team: 'default-development',
+          kind: 'task',
+          intent: 'task_execution',
+          workflow: 'task_execution',
+          'scope-path': file,
+        }).flatMap(([option, value]) => ['--' + option, value]),
       ];
 
-      const workDirectory = path.join(root, '.agent/work/fixture-auto-scope');
-      mkdirSync(workDirectory, { recursive: true });
-      const intakePath = path.join(workDirectory, 'intake.json');
-      const relative = (name: string) => `.agent/work/fixture-auto-scope/${name}`;
-
-      const workItem = {
-        schema: 'WorkItem/v1',
-        id: 'fixture-auto-scope',
-        provider: 'local',
-        provider_type: 'Task',
-        canonical_kind: 'task',
-        intent: 'task_execution',
-        project_id: 'plugin',
-        title: 'Prepare an external consumer task',
-        description: 'Verify scoped source preparation in an initialized external project.',
-        labels: [],
-        risk_flags: [],
-      };
-
-      const scope = {
-        schema: 'ImplementationScope/v1',
-        scope_id: 'scope-fixture-auto-scope',
-        work_id: 'fixture-auto-scope',
-        source_revision: expected.digest,
-        ac_ids: ['AC-SCOPE-1'],
-        allowed_paths: ['products/plugin/docs/spec.md'],
-        implementation_paths: ['products/plugin/docs/spec.md'],
-        documentation_paths: ['products/plugin/docs/spec.md'],
-        changed_symbols: [],
-        non_goals: ['Source mutation'],
-        acceptance_trace: ['AC-SCOPE-1'],
-        behavior_trace: ['SR-SCOPE-1'],
-        test_trace: ['external consumer scope preparation'],
-        diagnostic_trace: ['fixture'],
-        attribution: { thread_id: 'fixture-native-session', pointer: relative('intake.json') },
-        owner: 'fixture',
-        created_at: new Date().toISOString(),
-      };
-
-      const acceptance = {
-        schema: 'AcceptanceManifest/v1',
-        id: 'acceptance-fixture-auto-scope',
-        version: 1,
-        ac_ids: scope.ac_ids,
-        source: relative('scope.json'),
-        scope: scope.scope_id,
-        source_revision: expected.digest,
-        contracts: [
-          {
-            id: 'AC-SCOPE-1',
-            definition: 'Prepare the selected external consumer scope without widening its source paths.',
-            sr: 'SR-SCOPE-1',
-            evidence: ['scoped-source-snapshot.test.ts'],
-          },
-        ],
-      };
-
-      const intake = {
-        schema: 'VidaLocalSessionIntake/v1',
-        native_session_handle: 'fixture-native-session',
-        work_item: workItem,
-        scope_path: relative('scope.json'),
-        acceptance_path: relative('acceptance.json'),
-        runtime_code_paths: ['vida-agent/bin/run.mjs'],
-        route: 'R2',
-        risk: 'low',
-        change_kind: 'documentation',
-      };
-
-      writeFileSync(path.join(workDirectory, 'scope.json'), JSON.stringify(scope));
-      writeFileSync(path.join(workDirectory, 'acceptance.json'), JSON.stringify(acceptance));
-      writeFileSync(intakePath, JSON.stringify(intake));
+      const intakePath = writeExternalConsumerIntake(root, expected.digest);
 
       const invoke = (values: string[]) =>
         spawnSync(process.execPath, [path.join(packageRoot, 'bin/run.ts'), ...values], {
@@ -538,8 +517,13 @@ describe('cooperative scoped source evidence', () => {
       const preparedResult = invoke([...args, '--intake', intakePath]);
       expect(preparedResult.status, preparedResult.stderr).toBe(0);
       const prepared: unknown = JSON.parse(preparedResult.stdout);
-      expect(stringField(prepared, 'status')).toBe('prepared');
-      expect(recordArray(prepared, 'action_statuses').every((action) => action.status === 'unissued')).toBe(true);
+
+      const result = z.object({
+        status: z.literal('prepared'),
+        action_statuses: z.array(z.object({ status: z.literal('unissued') })),
+      });
+
+      expect(result.safeParse(prepared).success).toBe(true);
 
       const denied = invoke([
         ...args,

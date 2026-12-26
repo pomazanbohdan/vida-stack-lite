@@ -2134,14 +2134,6 @@
       "count": 2
     }
   },
-  "tests/scoped-source-snapshot.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 2
-    },
-    "anti-slop/no-unsafe-dictionary-type": {
-      "count": 1
-    }
-  },
   "tests/sdk-package-compatibility.test.ts": {
     "anti-slop/no-unknown-parameters": {
       "count": 2
