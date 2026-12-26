@@ -356,6 +356,7 @@ import { isStringArrayValue as isStringArray } from './contracts/predicate-primi
 import { HostStateError, hashPattern, maintenanceIdPattern } from './orchestration/host-state-error.js';
 import {
   completedSourceJournalObservationMatches,
+  writerPostimageEvidence,
   expiredLeaseCompletedReportReason,
   sessionJournalRetainedObservation,
   workIdentity,
@@ -7752,30 +7753,35 @@ export class HostStateStore {
       'unprepared preparation retained scope or acceptance differs',
     );
 
-    const sourceRef = work.artifacts.find(
-      (item) => item.artifact_id === 'admission-source-snapshot' && item.schema === 'ScopedSourceSnapshot/v1',
-    );
+    return this.#readAdmissionSource(work, input.config.control.work_root, input.attempt, access);
+  }
 
-    if (!sourceRef) throw new HostStateError('unprepared preparation admission source snapshot missing');
+  #readAdmissionSource(
+    work: WorkState,
+    workRoot: string,
+    attempt: number,
+    access: ReturnType<typeof requireSafeRepositoryAccess>,
+  ) {
+    const refs = work.artifacts.filter((item) => item.artifact_id === 'admission-source-snapshot');
+    const sourceRef = refs[0];
+
+    if (!sourceRef || refs.length !== 1 || sourceRef.schema !== 'ScopedSourceSnapshot/v1')
+      throw new HostStateError('admission source snapshot missing');
     requireState(
       sourceRef.stage_id === 'intake' &&
         sourceRef.source_revision === work.binding.work_source_revision &&
         sourceRef.scope_id === work.binding.scope_id &&
         sameJson(sourceRef.ac_ids, work.binding.ac_ids) &&
-        sourceRef.path ===
-          `${input.config.control.work_root}/${input.identity.work_id}/scoped-source-attempt-${input.attempt}.v1.json`,
-      'unprepared preparation admission source reference differs',
+        sourceRef.path === `${workRoot}/${work.binding.lifecycle_work_id}/scoped-source-attempt-${attempt}.v1.json`,
+      'admission source reference differs',
     );
 
-    const sourceBytes = access.readBytes(sourceRef.path, 'unprepared preparation retained admission source');
+    const sourceBytes = access.readCapturedBytes(sourceRef.path, 'retained admission source');
 
-    requireState(
-      digestBytes(sourceBytes) === sourceRef.sha256,
-      'unprepared preparation retained admission source changed',
-    );
+    requireState(sha256Hex(sourceBytes) === sourceRef.sha256, 'retained admission source changed');
 
     const sourceText = sourceBytes.toString('utf8'),
-      source = validateTaskSourceJournalScope(parseStoredRecord(sourceText, 'unprepared preparation retained source'));
+      source = validateTaskSourceJournalScope(parseStoredRecord(sourceText, 'retained source'));
 
     requireState(
       canonicalJson(source) === sourceText &&
@@ -7784,7 +7790,7 @@ export class HostStateStore {
           source.entries.map((entry) => entry.path),
           [...work.lifecycle.scope.allowed_paths].sort(),
         ),
-      'unprepared preparation retained admission source differs',
+      'retained admission source differs',
     );
 
     return source;
@@ -10733,6 +10739,8 @@ export class HostStateStore {
     const proofs = new Map(terminals.map((entry) => [entry.base.identity.work_id, entry]));
     requireState(proofs.size === terminals.length, 'duplicate terminal release proof');
     let selectClosingRelease: ReturnType<typeof rolloverReleaseSelector> | undefined;
+    let sourceAccess: ReturnType<typeof requireSafeRepositoryAccess> | undefined;
+    let workRoot: string | undefined;
 
     const pauses = works.flatMap<RolloverPause>((work) => {
       if (work.lifecycle.phase === 'COMPLETE' || work.request_transition?.successor_work_id != null) return [];
@@ -10903,6 +10911,42 @@ export class HostStateStore {
         ];
       }
 
+      if (journal.state.source_scope && journal.state.source_scope.digest !== work.binding.work_source_revision) {
+        const root = this.#repositoryRoot;
+        requireState(!!root && !binding, 'writer postimage requires a bound repository');
+        sourceAccess ??= requireSafeRepositoryAccess(root!);
+        workRoot ??= loadRuntimeConfig(root!).control.work_root;
+        const before = this.#readAdmissionSource(work, workRoot, journal.attempt, sourceAccess);
+        const writer = writerPostimageEvidence(work, journal.state, before);
+
+        if (existing) {
+          requireState(
+            existing.schema === 'WriterPostimageArchiveLocator/v1' && sameJson(existing.writer, writer),
+            'writer postimage locator differs',
+          );
+          retained.push({ locator: existing, work });
+
+          return [{ point, locator: existing, insert: false }];
+        }
+
+        selectClosingRelease ??= rolloverReleaseSelector(ledger);
+
+        const release = selectClosingRelease(
+          work.binding.allowed_resources,
+          identity,
+          work.binding.work_source_revision,
+          { journalDigest: journal.version.digest, writer, work },
+        );
+
+        return [
+          {
+            point,
+            insert: true,
+            locator: { schema: 'WriterPostimageArchiveLocator/v1' as const, ...point, ...release, ...closing, writer },
+          },
+        ];
+      }
+
       if (existing) {
         requireState(
           binding
@@ -10979,7 +11023,9 @@ export class HostStateStore {
             work.binding.work_source_revision,
             locator.schema === 'TerminalOwnerArchiveLocator/v1'
               ? { terminal: locator.terminal, attempt: locator.attempt, journalDigest: locator.journal_version.digest }
-              : { retainedReleaseId: locator.release_operation_id },
+              : locator.schema === 'WriterPostimageArchiveLocator/v1'
+                ? { journalDigest: locator.journal_version.digest, writer: locator.writer, work }
+                : { retainedReleaseId: locator.release_operation_id },
           );
 
           requireState(

@@ -1,0 +1,167 @@
+import { expect, test } from 'bun:test';
+import { readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { readPausedLocator } from '../src/config/host-ledger-archive.ts';
+import { parseRunJsonUnknown } from '../src/config/run-boundary.ts';
+import { canonicalJson, canonicalJsonDigest } from '../src/contracts/public-ingress.ts';
+import type { HostStateSnapshot, WorkIdentity } from '../src/host-state.ts';
+import { parseScopedSourceSnapshot } from '../src/orchestration/scoped-source-snapshot.ts';
+import { rolloverReleaseSelector } from '../src/orchestration/resume-paused-local-work.ts';
+import {
+  completedSourceJournalObservationMatches,
+  expiredLeaseCompletedReportReason,
+  writerPostimageEvidence,
+} from '../src/orchestration/completed-source-journal.ts';
+import { sha256Hex } from '../src/contracts/check-primitives.ts';
+import { installLedgerRolloverSchemaOnCopy } from '../src/config/host-ledger-rollover-schema.ts';
+import { suspendLocalWork } from '../src/orchestration/suspend-local-work.ts';
+import { createFailedFinalCorrectionFixture } from './helpers/failed-final-correction-fixture.ts';
+import { acquireRolloverFence, rolloverStore } from './helpers/ledger-rollover-fixture.ts';
+
+function verifyWriterProof(
+  paused: HostStateSnapshot,
+  identity: WorkIdentity,
+  journal: Awaited<ReturnType<typeof createFailedFinalCorrectionFixture>>['journal'],
+  bytes: Buffer,
+) {
+  const work = paused.work!,
+    ledger = paused.ledger!,
+    state = journal.state;
+
+  const before = parseScopedSourceSnapshot(parseRunJsonUnknown(bytes.toString()));
+  const writer = writerPostimageEvidence(work, state, before);
+
+  const select = (history: typeof ledger) =>
+    rolloverReleaseSelector(history)(work.binding.allowed_resources, identity, before.digest, {
+      journalDigest: journal.version.digest,
+      writer,
+      work,
+    });
+
+  const release = select(ledger);
+  const ticket = release.ticket_id;
+  const resources = ['file:AGENT.sidecar.md'];
+
+  expect(() =>
+    select({
+      ...ledger,
+      operations: ledger.operations.map((op) =>
+        op.operation_id === release.release_operation_id
+          ? { ...op, operation_id: release.release_operation_id.replace('session-', 'completed-readonly-') }
+          : op,
+      ),
+    }),
+  ).toThrow(/exactly one released ticket/);
+  expect(() =>
+    select({
+      ...ledger,
+      tickets: ledger.tickets.map((t) => (t.ticket_id === ticket ? { ...t, exclusive_resources: resources } : t)),
+      claims: ledger.claims.map((c) => (c.ticket_id === ticket ? { ...c, resources } : c)),
+      operations: ledger.operations.map((op) => (op.ticket_id === ticket ? { ...op, resources } : op)),
+    }),
+  ).toThrow(/writer postimage handoff/);
+
+  const item = [...state.completed.flatMap((w) => w.items), ...state.items].find((i) => i.host_reservation)!;
+  const marked = { ...item.observation!, recovery_reason: expiredLeaseCompletedReportReason };
+
+  const retained = (result: typeof marked) => {
+    const attempt = { ...work.execution.assignment_attempts[0]!, result, result_digest: canonicalJsonDigest(result) };
+    const host = { ...work, execution: { ...work.execution, assignment_attempts: [attempt] } };
+    const replace = (i: typeof item) => (i === item ? { ...i, observation: result } : i);
+
+    const updated = {
+      ...state,
+      items: state.items.map(replace),
+      completed: state.completed.map((w) => ({ ...w, items: w.items.map(replace) })),
+    };
+
+    expect(completedSourceJournalObservationMatches(host, replace(item))).toBe(false);
+
+    return writerPostimageEvidence(host, updated, before);
+  };
+
+  expect(retained(marked)).toEqual(writer);
+  expect(() => retained({ ...marked, changed_paths: [] })).toThrow(/changes differ/);
+}
+
+test('writer postimage rollover verifies the admitted snapshot and keeps the released owner suspended', async () => {
+  const f = await createFailedFinalCorrectionFixture('failed-tester', { preparationInputs: false });
+  let completed = false;
+
+  try {
+    const { store, identity, journal, database, root } = f;
+    const before = store.readHostStateSnapshot(identity);
+    const work = before.work!;
+    const ref = work.artifacts.find((a) => a.artifact_id === 'admission-source-snapshot')!;
+    const file = path.join(root, ref.path);
+    const bytes = readFileSync(file);
+
+    expect(journal.state.source_scope?.digest).not.toBe(work.binding.work_source_revision);
+
+    const input = {
+      store,
+      identity,
+      journal,
+      expectedWork: before.workVersion!,
+      expectedLedger: before.ledgerVersion!,
+      nativeSessionHandle: work.lease!.thread_id,
+      userRequestPointer: 'fixture:writer-postimage',
+      requestIntent: 'next_work' as const,
+      documentationContext: {
+        repository_root: root,
+        repository_id: identity.repository_id,
+        project_id: identity.project_ids[0]!,
+        work_id: identity.work_id,
+      },
+    };
+
+    const paused = suspendLocalWork(input);
+    verifyWriterProof(paused, identity, journal, bytes);
+    installLedgerRolloverSchemaOnCopy(database, sha256Hex(database.serialize()));
+    const maintenance = rolloverStore(database, identity.project_ids, root);
+    const fence = acquireRolloverFence(maintenance, 'writer-postimage', identity.project_ids);
+    const head = paused.ledgerVersion!;
+    const original = database.serialize();
+    writeFileSync(file, Buffer.concat([bytes, Buffer.from(' ')]));
+    expect(() => maintenance.commitLedgerRollover(fence, head)).toThrow(/admission source changed/);
+    expect(database.serialize()).toEqual(original);
+    writeFileSync(file, bytes);
+    maintenance.commitLedgerRollover(fence, head);
+    await maintenance.releaseMaintenanceFence(fence);
+
+    const point = {
+      identity: { ...identity, project_ids: [...identity.project_ids] },
+      attempt: journal.state.attempt,
+      run_id: journal.state.run_id,
+      work_version: paused.workVersion!,
+      journal_version: journal.version,
+    };
+
+    expect(() => store.readPausedReleaseArchive(point)).toThrow(/writer postimage/);
+    const after = store.readWorkSessionSnapshot(identity, 1);
+    expect(after.host.work).toEqual(paused.work);
+    expect(after.host.ledger?.tickets).toEqual([]);
+    expect(after.journal?.version).toEqual(journal.version);
+    const locator = readPausedLocator(database, maintenance.workspaceId, point);
+
+    if (locator?.schema !== 'WriterPostimageArchiveLocator/v1') throw Error('missing writer locator');
+    const next = { ...fence.fence.binding, operation_id: 'writer-postimage-next' };
+    const digest = maintenance.preflightLedgerRolloverFence(next, fence);
+    const second = maintenance.acquireLedgerRolloverFence(next, crypto.randomUUID(), digest, fence);
+    const current = after.host.ledgerVersion!;
+    const update = database.query('UPDATE agent_host_ledger_archive_locator SET payload=?,digest=?');
+    const changed = canonicalJson({ ...locator, writer: { ...locator.writer, source_digest: '0'.repeat(64) } });
+    update.run(changed, sha256Hex(changed));
+    const corrupt = database.serialize();
+    expect(() => maintenance.commitLedgerRollover(second, current)).toThrow(/writer postimage locator differs/);
+    expect(database.serialize()).toEqual(corrupt);
+    const restored = canonicalJson(locator);
+    update.run(restored, sha256Hex(restored));
+    maintenance.commitLedgerRollover(second, current);
+    await maintenance.releaseMaintenanceFence(second);
+    expect(readPausedLocator(database, maintenance.workspaceId, point)).toEqual(locator);
+    completed = true;
+  } finally {
+    f.close(completed);
+  }
+}, 60000);

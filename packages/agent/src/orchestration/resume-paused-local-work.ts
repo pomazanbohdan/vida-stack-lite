@@ -1,9 +1,9 @@
-import { canonicalJsonDigest } from '../contracts/public-ingress.js';
+import { canonicalJsonDigest, isPlainRecord } from '../contracts/public-ingress.js';
 import { terminalReleaseId, type terminalRolloverRequests } from '../contracts/terminal-owner-release-request.js';
 import type { HostStateStore, StateVersion, WorkIdentity, WorkState } from '../host-state.js';
 import type { MastraSessionLedger, MastraSessionLedgerState } from './persistent-session-handoff.js';
 import { sameCoordinationStrings, type CoordinationLedger } from '../contracts/envelopes.js';
-import { isNumberValue, isStringValue } from '../contracts/predicate-primitives.js';
+import { isNumberValue, isStringValue, isStringArrayValue } from '../contracts/predicate-primitives.js';
 
 function requireResume(condition: {} | null | undefined, message: string): asserts condition {
   if (!condition) throw new Error(`paused local work resume: ${message}`);
@@ -167,6 +167,7 @@ function selectPausedLocalOwner(
 }
 
 type PauseProof =
+  | { journalDigest: string; writer: { action_id: string; writer_ticket_id: string }; work: WorkState }
   | { journalDigest: string }
   | { retainedReleaseId: string }
   | { terminal: ReturnType<typeof terminalRolloverRequests>[number]['proof']; attempt: number; journalDigest: string };
@@ -184,6 +185,8 @@ function matchesPauseRelease(op: ReleaseOperation, proof: Exclude<PauseProof, { 
     return false;
 
   if ('retainedReleaseId' in proof) return id === proof.retainedReleaseId;
+
+  if ('writer' in proof && !/^(?:session|settled-writer)-release-/.test(id)) return false;
 
   return ['next_work', 'linked_correction'].some((requestIntent) =>
     id.endsWith(
@@ -341,6 +344,32 @@ export function rolloverReleaseSelector(ledger: CoordinationLedger) {
               ownerGeneration: ticket.generation,
             }),
         'terminal owner release proof differs',
+      );
+    }
+
+    if ('writer' in proof) {
+      const prior = proof.writer.writer_ticket_id;
+      const writer = candidates.find((entry) => entry.ticket_id === prior);
+      const attempt = proof.work.execution.assignment_attempts[0];
+      const target = 'execution-ticket-' + canonicalJsonDigest({ prior, action: proof.writer.action_id }).slice(0, 40);
+
+      requireResume(
+        writer &&
+          attempt &&
+          writer.claim_ids.length === 1 &&
+          writer.generation === attempt.lease.generation &&
+          writer.thread_id === attempt.lease.thread_id &&
+          ticket.ticket_id === target &&
+          sameCoordinationStrings(ticket.exclusive_resources, ['execution:' + identity.work_id]) &&
+          operations
+            .get(prior)
+            ?.some(
+              (op) => op.kind === 'release' && op.operation_id === 'source-terminal-release-' + target + '-' + prior,
+            ) &&
+          isPlainRecord(attempt.result) &&
+          isStringArrayValue(attempt.result.changed_paths) &&
+          attempt.result.changed_paths.every((p) => writer.exclusive_resources.includes('file:' + p)),
+        'writer postimage handoff differs',
       );
     }
 

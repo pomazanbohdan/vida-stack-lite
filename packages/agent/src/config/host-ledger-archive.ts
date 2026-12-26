@@ -97,6 +97,12 @@ const bookkeepingLocatorSchema = pausedReleaseLocatorSchema.extend({
   release_operation_id: z.string().regex(/^readonly-bookkeeping-release-[a-f0-9]{40}$/),
 });
 
+const writerPostimageLocatorSchema = pausedReleaseLocatorSchema.extend({
+  schema: z.literal('WriterPostimageArchiveLocator/v1'),
+  release_operation_id: z.string().regex(/^(?:session|settled-writer)-release-[a-f0-9]{40}$/),
+  writer: z.strictObject({ action_id: textSchema, source_digest: digestSchema, writer_ticket_id: textSchema }),
+});
+
 const terminalReleaseLocatorSchema = pausedReleaseLocatorSchema.extend({
   schema: z.literal('TerminalOwnerArchiveLocator/v1'),
   release_operation_id: z.string().regex(/^terminal-owner-release-[a-f0-9]{40}$/),
@@ -118,6 +124,7 @@ const releaseLocatorSchema = z.discriminatedUnion('schema', [
   stoppedReleaseLocatorSchema,
   bookkeepingLocatorSchema,
   terminalReleaseLocatorSchema,
+  writerPostimageLocatorSchema,
 ]);
 
 const locatorKinds = {
@@ -125,6 +132,7 @@ const locatorKinds = {
   'StoppedReleaseArchiveLocator/v1': 'stopped_release',
   'ReadonlyBookkeepingArchiveLocator/v1': 'readonly_bookkeeping',
   'TerminalOwnerArchiveLocator/v1': 'terminal_owner',
+  'WriterPostimageArchiveLocator/v1': 'writer_postimage',
 } as const;
 
 const locatorProjection = z.strictObject({
@@ -254,6 +262,9 @@ export function readWorkspacePausedReleaseArchive(database: Database, workspaceI
   const locator = readPausedLocator(database, workspaceId, point);
 
   if (!locator) return undefined;
+
+  if (locator.schema === 'WriterPostimageArchiveLocator/v1')
+    throw Error('writer postimage cannot resume through an ordinary pause');
 
   if (locator.schema === 'TerminalOwnerArchiveLocator/v1') throw Error('terminal release cannot resume');
 

@@ -3489,6 +3489,15 @@ corrective execution may link an engine subrun to its base Work. The
 for subsequent rotations. Exact replay rechecks archived ownership and the
 original evidence under the current maintenance generation. A terminal release
 cannot authorize ordinary resume or replacement.
+For suspended PLAN work with one completed original writer, the Journal may
+hold the snapshot after the write. The `writer_postimage` locator binds its
+digest to the action and writer ticket. Each rotation checks the canonical
+admission artifact, exact reported file changes within implementation scope,
+the writer lease and the handoff to an execution-only ticket released by
+`session-release` or `settled-writer-release`. Historical expired reports may
+retain the same recovery marker in both records for archival comparison only.
+This locator grants no resume or replacement rights.
+
 Missing or ambiguous releases and terminal synthesis captures refuse rollover.
 A single pending research activation on a suspended Work without a lease or
 writer history requires a dedicated `readonly_bookkeeping` locator. Its

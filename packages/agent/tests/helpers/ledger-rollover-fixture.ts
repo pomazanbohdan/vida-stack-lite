@@ -7,23 +7,31 @@ import { HostStateStore } from '../../src/host-state.ts';
 import type { MaintenanceFenceReceipt } from '../../src/orchestration/maintenance-fence.ts';
 
 /** Maintenance authority over one disposable fixture database. */
-export function rolloverStore(database: Database, projectIds: readonly string[]): HostStateStore {
+export function rolloverStore(database: Database, projectIds: readonly string[], root?: string): HostStateStore {
   const workspaceId = database
     .query<{ workspace_id: string }, []>("SELECT workspace_id FROM agent_host_state WHERE kind='ledger'")
     .get()!.workspace_id;
 
-  return new HostStateStore(database, workspaceId, undefined, undefined, undefined, {
-    principal: 'fixture:ledger-rollover',
-    projectIds: [...projectIds],
-    verifyAcquisition: () => {},
-    verify: (fence: MaintenanceFenceReceipt['fence']) => ({
-      schema: 'MaintenanceReleaseAuthorization/v1' as const,
+  return new HostStateStore(
+    database,
+    workspaceId,
+    undefined,
+    undefined,
+    undefined,
+    {
       principal: 'fixture:ledger-rollover',
-      fence_digest: canonicalJsonDigest(fence),
-      closure_digest: fence.binding.closure_digest,
-      bundle_digest: fence.binding.bundle_digest,
-    }),
-  });
+      projectIds: [...projectIds],
+      verifyAcquisition: () => {},
+      verify: (fence: MaintenanceFenceReceipt['fence']) => ({
+        schema: 'MaintenanceReleaseAuthorization/v1' as const,
+        principal: 'fixture:ledger-rollover',
+        fence_digest: canonicalJsonDigest(fence),
+        closure_digest: fence.binding.closure_digest,
+        bundle_digest: fence.binding.bundle_digest,
+      }),
+    },
+    root,
+  );
 }
 
 export function acquireRolloverFence(
