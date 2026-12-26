@@ -184,6 +184,10 @@ export function closeUninitializedRunFixture(): void {
   rmSync(repositoryRoot, { recursive: true, force: true });
 }
 
+export function matchesRunError<Message extends string>(message: Message) {
+  return (error: unknown): error is Error & { message: Message } => error instanceof Error && error.message === message;
+}
+
 export function setupFixture(): string {
   closeUninitializedRunFixture();
   sharedRunOutcomeUnknown = false;
@@ -644,5 +648,3 @@ export const snapshotAuthorityFixture = (root: string, includeMetadata = false) 
 
   return entries;
 };
-
-setupFixture();

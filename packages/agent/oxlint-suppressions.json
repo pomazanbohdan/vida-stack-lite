@@ -1561,11 +1561,6 @@
       "count": 4
     }
   },
-  "tests/run-entrypoint.test.ts": {
-    "anti-slop/no-unknown-parameters": {
-      "count": 33
-    }
-  },
   "tests/runtime-kernel-composition.test.ts": {
     "anti-slop/no-runtime-typeof": {
       "count": 1
