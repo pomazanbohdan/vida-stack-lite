@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { linkFixturePath } from '../tooling/admission-gate-fixture.js';
+import { linkFixturePath, writeFixtureFile } from '../tooling/admission-gate-fixture.js';
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,6 +18,7 @@ import {
   captureRuntimeInputClosure,
   coverageToolInputs,
   repositoryToolingInputPrefix,
+  type CoverageInputs,
   type CoverageReviewGitChange,
   coverageReviewInputPaths,
   sdkFormationToolInputPaths,
@@ -31,16 +32,30 @@ import {
   testSelectionFingerprint,
 } from '../tooling/bun-coverage-evidence.ts';
 
-const temporaryRoots: string[] = [];
+const temporaryRoots = new Set<string>();
+
+function temporaryRoot(): string {
+  const base = mkdtempSync(path.join(os.tmpdir(), 'quality-input-projections-'));
+  temporaryRoots.add(base);
+
+  return base;
+}
 
 function fixtureRoot(repositoryLayout = false): string {
-  const base = mkdtempSync(path.join(os.tmpdir(), 'quality-input-projections-'));
-  temporaryRoots.push(base);
+  const base = temporaryRoot();
   const root = repositoryLayout ? path.join(base, 'packages/agent') : base;
+
+  const directories = new Set<string>();
 
   const write = (relative: string, contents = 'fixture\n'): void => {
     const file = path.join(root, relative);
-    mkdirSync(path.dirname(file), { recursive: true });
+    const directory = path.dirname(file);
+
+    if (!directories.has(directory)) {
+      mkdirSync(directory, { recursive: true });
+      directories.add(directory);
+    }
+
     writeFileSync(file, contents);
   };
 
@@ -57,7 +72,7 @@ function fixtureRoot(repositoryLayout = false): string {
   write('bin/cli-metadata.ts', 'export const fixture = true;\n');
   write('tests/fixture.test.mjs', "test('inert fixture', () => {});\n");
 
-  for (const file of [...coverageToolInputs, ...mutationToolInputs, 'tooling/quality-final.ts'])
+  for (const file of new Set([...coverageToolInputs, ...mutationToolInputs, 'tooling/quality-final.ts']))
     if (file !== 'package.json') write(file);
   write('schemas/fixture.schema.json', '{}\n');
   write('templates/fixture.template.yaml', 'fixture: true\n');
@@ -67,11 +82,104 @@ function fixtureRoot(repositoryLayout = false): string {
 }
 
 afterEach(() => {
-  for (const root of temporaryRoots.splice(0)) rmSync(root, { recursive: true, force: true });
+  for (const root of temporaryRoots) rmSync(root, { recursive: true, force: true });
+  temporaryRoots.clear();
 });
 
 async function expectRejected<T>(action: () => Promise<T>, expected: RegExp): Promise<void> {
   await expectRejection(Promise.resolve().then(action), expected);
+}
+
+const projectionNames = ['coverage', 'mutation', 'guard'] as const;
+
+function reviewInput(file: string, digit: string) {
+  return { path: file, sha256: digit.repeat(64) };
+}
+
+function reviewInventories() {
+  const anchor = {
+    sources: [
+      reviewInput('src/modified.ts', 'a'),
+      reviewInput('src/deleted.ts', 'b'),
+      reviewInput('src/renamed-old.ts', 'c'),
+    ],
+    test_inputs: [
+      reviewInput('tests/modified.test.ts', 'd'),
+      reviewInput('tests/deleted.test.ts', 'e'),
+      reviewInput('tests/renamed-old.test.ts', 'f'),
+      reviewInput('tests/helpers/old-helper.ts', '1'),
+    ],
+    tool_inputs: [
+      reviewInput('schemas/modified.schema.json', '2'),
+      reviewInput('schemas/deleted.schema.json', '3'),
+      reviewInput('schemas/renamed-old.schema.json', '4'),
+      reviewInput('templates/old-template.yaml', '5'),
+      reviewInput('tooling/modified-runtime.ts', '6'),
+      reviewInput('tooling/deleted-runtime.ts', '7'),
+      reviewInput('tooling/renamed-old-runtime.ts', '8'),
+    ],
+    test_selection: {
+      mode: 'full-current-test-set' as const,
+      tests: ['tests/deleted.test.ts', 'tests/modified.test.ts', 'tests/renamed-old.test.ts'],
+    },
+  };
+
+  const current = {
+    sources: [
+      reviewInput('src/added.ts', '9'),
+      reviewInput('src/modified.ts', 'a'),
+      reviewInput('src/renamed-new.ts', 'b'),
+    ],
+    test_inputs: [
+      reviewInput('tests/added.test.ts', 'c'),
+      reviewInput('tests/helpers/new-helper.ts', 'd'),
+      reviewInput('tests/modified.test.ts', 'e'),
+      reviewInput('tests/renamed-new.test.ts', 'f'),
+    ],
+    tool_inputs: [
+      reviewInput('schemas/added.schema.json', '1'),
+      reviewInput('schemas/modified.schema.json', '2'),
+      reviewInput('schemas/renamed-new.schema.json', '3'),
+      reviewInput('templates/new-template.yaml', '4'),
+      reviewInput('tooling/added-runtime.ts', '5'),
+      reviewInput('tooling/modified-runtime.ts', '6'),
+      reviewInput('tooling/renamed-new-runtime.ts', '7'),
+    ],
+    test_selection: {
+      mode: 'full-current-test-set' as const,
+      tests: ['tests/added.test.ts', 'tests/modified.test.ts', 'tests/renamed-new.test.ts'],
+    },
+  };
+
+  return { anchor, current };
+}
+
+function defaultProjections(root: string) {
+  return qualityInputProjections(root, { coverage: [], mutation: [], guard: [] });
+}
+
+function focused(contour: string, testFile = 'tests/fixture.test.mjs', source = 'src/host-state.ts') {
+  return { mode: 'focused-diagnostic' as const, contour, sources: [source], tests: [testFile] };
+}
+
+function expectFocusedSelection(before: CoverageInputs, selection: ReturnType<typeof focused>) {
+  expect(before.sources.map(({ path: file }) => file)).toEqual(selection.sources);
+  expect(before.tests).toEqual(selection.tests);
+}
+
+function expectToolDrift(before: CoverageInputs, after: CoverageInputs) {
+  expect(after.source_fingerprint).toBe(before.source_fingerprint);
+  expect(after.test_fingerprint).toBe(before.test_fingerprint);
+  expect(after.tool_fingerprint).not.toBe(before.tool_fingerprint);
+}
+
+function expectQualityDrift(before: CoverageInputs, after: CoverageInputs) {
+  expectToolDrift(before, after);
+  expect(qualityFingerprint(after)).not.toBe(qualityFingerprint(before));
+}
+
+function hashBytes(bytes: string | Uint8Array) {
+  return createHash('sha256').update(bytes).digest('hex');
 }
 
 describe('final quality deadlines', () => {
@@ -122,11 +230,7 @@ describe('final quality input projections', () => {
     writeFileSync(path.join(root, 'tests/configured-context.ts'), 'export const context = true;\n');
     writeFileSync(path.join(root, 'tests/fixture.test.mjs'), "import './configured-context.ts';\n");
 
-    for (const file of contextFiles) {
-      const absolute = path.join(repositoryRoot, file);
-      mkdirSync(path.dirname(absolute), { recursive: true });
-      writeFileSync(absolute, `captured ${file}\n`);
-    }
+    for (const file of contextFiles) writeFixtureFile(repositoryRoot, file, `captured ${file}\n`);
 
     const selection = { coverage: [], mutation: [], guard: [] };
     const before = await qualityInputProjections(root, selection);
@@ -136,7 +240,7 @@ describe('final quality input projections', () => {
         const logical = `_repository/test-context/${file}`;
         expect(owner.tool_inputs).toContainEqual({
           path: logical,
-          sha256: createHash('sha256').update(`captured ${file}\n`).digest('hex'),
+          sha256: hashBytes(`captured ${file}\n`),
         });
         expect(owner.input_bytes[logical]?.toString()).toBe(`captured ${file}\n`);
       }
@@ -157,12 +261,7 @@ describe('final quality input projections', () => {
   test('captures the complete execution image beside the unchanged focused numeric selection', async () => {
     const root = fixtureRoot();
 
-    const selection = {
-      mode: 'focused-diagnostic' as const,
-      contour: 'execution-image',
-      sources: ['src/host-state.ts'],
-      tests: ['tests/fixture.test.mjs'],
-    };
+    const selection = focused('execution-image');
 
     for (const [file, value] of [
       ['tsconfig.json', '{"compilerOptions":{"strict":true}}\n'],
@@ -186,7 +285,7 @@ describe('final quality input projections', () => {
     expect(image.test_fingerprint).toBe(ordinary.test_fingerprint);
     expect(image.tests).toEqual(ordinary.tests);
     expect(image.test_selection).toEqual(ordinary.test_selection);
-    expect(image.tool_fingerprint).toBe(createHash('sha256').update(JSON.stringify(image.tool_inputs)).digest('hex'));
+    expect(image.tool_fingerprint).toBe(hashBytes(JSON.stringify(image.tool_inputs)));
     expect(image.tool_inputs.map(({ path: file }) => file)).toContain('src/lifecycle/lifecycle-state.ts');
     expect(image.tool_inputs.map(({ path: file }) => file)).toContain('bin/cli-metadata.ts');
     expect(image.tool_inputs.map(({ path: file }) => file)).not.toContain('src/host-state.ts');
@@ -203,7 +302,7 @@ describe('final quality input projections', () => {
       expect(bytes).toBeDefined();
       expect(image.tool_inputs).toContainEqual({
         path: file,
-        sha256: createHash('sha256').update(bytes!).digest('hex'),
+        sha256: hashBytes(bytes!),
       });
     }
 
@@ -216,13 +315,7 @@ describe('final quality input projections', () => {
   test('execution image capture keeps bounded missing and linked input denials', async () => {
     const missing = fixtureRoot();
     await expectRejected(
-      () =>
-        executionImageQualityInputs(missing, [], {
-          mode: 'focused-diagnostic',
-          contour: 'missing-image-config',
-          sources: ['src/host-state.ts'],
-          tests: ['tests/fixture.test.mjs'],
-        }),
+      () => executionImageQualityInputs(missing, [], focused('missing-image-config')),
       /missing|rejected/u,
     );
 
@@ -242,13 +335,7 @@ describe('final quality input projections', () => {
 
     linkFixturePath(path.join(linked, 'tsconfig.json'), path.join(linked, 'src'));
     await expectRejected(
-      () =>
-        executionImageQualityInputs(linked, [], {
-          mode: 'focused-diagnostic',
-          contour: 'linked-image-config',
-          sources: ['src/host-state.ts'],
-          tests: ['tests/fixture.test.mjs'],
-        }),
+      () => executionImageQualityInputs(linked, [], focused('linked-image-config')),
       /link|regular file|rejected/u,
     );
   });
@@ -256,11 +343,7 @@ describe('final quality input projections', () => {
   test('restores the exact SDK formation snapshot from image path and digest rows', async () => {
     const root = fixtureRoot();
 
-    const write = (file: string, contents: string | Buffer): void => {
-      const target = path.join(root, file);
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(target, contents);
-    };
+    const write = (file: string, contents: string | Buffer) => writeFixtureFile(root, file, contents);
 
     write('tests/sdk-package-compatibility.test.ts', "test('sdk fixture', () => {});\n");
     write('package.json', JSON.stringify({ version: '1.2.3', files: ['src/**', 'bin/**'], engines: { node: '24.x' } }));
@@ -280,12 +363,14 @@ describe('final quality input projections', () => {
       write(file, '{}\n');
     const sdkInputs = await captureSdkFormationInputs(root);
 
+    const bytes = Buffer.from('export const fixture = true;\n');
+    const outputDigest = hashBytes(bytes);
+
     const outputRows = expectedJavascriptFiles.map((member) => {
       const file = `dist/src/${member}`;
-      const bytes = Buffer.from('export const fixture = true;\n');
       write(file, bytes);
 
-      return { path: file, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+      return { path: file, bytes: bytes.length, sha256: outputDigest };
     });
 
     write(
@@ -302,7 +387,7 @@ describe('final quality input projections', () => {
         inputs: [...sdkInputs].map(([file, bytes]) => ({
           path: file,
           bytes: bytes.length,
-          sha256: createHash('sha256').update(bytes).digest('hex'),
+          sha256: hashBytes(bytes),
         })),
         outputs: outputRows,
         virtual_runtime_entry: { path: 'src/runtime.ts', sha256: 'a'.repeat(64) },
@@ -311,12 +396,11 @@ describe('final quality input projections', () => {
       }),
     );
 
-    const image = await executionImageQualityInputs(root, [], {
-      mode: 'focused-diagnostic',
-      contour: 'sdk-image-roundtrip',
-      sources: ['src/host-state.ts'],
-      tests: ['tests/sdk-package-compatibility.test.ts'],
-    });
+    const image = await executionImageQualityInputs(
+      root,
+      [],
+      focused('sdk-image-roundtrip', 'tests/sdk-package-compatibility.test.ts'),
+    );
 
     const rows = sdkFormationInputDigestsFromQualityCapture(image);
 
@@ -356,15 +440,11 @@ describe('final quality input projections', () => {
   });
 
   test('reads logical repository inputs from their retained snapshot without live checkout resolution', async () => {
-    const root = fixtureRoot(true);
+    const root = temporaryRoot();
     const snapshot = path.join(root, 'coverage/bun-unified/runs/fixture/snapshot');
     const files = ['_repository/test-context/AGENTS.md', '_repository/tooling/agent/fixture.ts'];
 
-    for (const file of files) {
-      const absolute = path.join(snapshot, file);
-      mkdirSync(path.dirname(absolute), { recursive: true });
-      writeFileSync(absolute, `retained ${file}\n`);
-    }
+    for (const file of files) writeFixtureFile(snapshot, file, `retained ${file}\n`);
 
     const captured = await readQualityInputs(snapshot, files, 'snapshot');
     expect([...captured.keys()].sort()).toEqual([...files].sort());
@@ -439,108 +519,54 @@ describe('final quality input projections', () => {
   });
 
   test('review input reconciliation applies typed A/M/D/R changes to every owner inventory', () => {
-    const anchor = {
-      sources: [
-        { path: 'src/modified.ts', sha256: 'a'.repeat(64) },
-        { path: 'src/deleted.ts', sha256: 'b'.repeat(64) },
-        { path: 'src/renamed-old.ts', sha256: 'c'.repeat(64) },
-      ],
-      test_inputs: [
-        { path: 'tests/modified.test.ts', sha256: 'd'.repeat(64) },
-        { path: 'tests/deleted.test.ts', sha256: 'e'.repeat(64) },
-        { path: 'tests/renamed-old.test.ts', sha256: 'f'.repeat(64) },
-        { path: 'tests/helpers/old-helper.ts', sha256: '1'.repeat(64) },
-      ],
-      tool_inputs: [
-        { path: 'schemas/modified.schema.json', sha256: '2'.repeat(64) },
-        { path: 'schemas/deleted.schema.json', sha256: '3'.repeat(64) },
-        { path: 'schemas/renamed-old.schema.json', sha256: '4'.repeat(64) },
-        { path: 'templates/old-template.yaml', sha256: '5'.repeat(64) },
-        { path: 'tooling/modified-runtime.ts', sha256: '6'.repeat(64) },
-        { path: 'tooling/deleted-runtime.ts', sha256: '7'.repeat(64) },
-        { path: 'tooling/renamed-old-runtime.ts', sha256: '8'.repeat(64) },
-      ],
-      test_selection: {
-        mode: 'full-current-test-set' as const,
-        tests: ['tests/deleted.test.ts', 'tests/modified.test.ts', 'tests/renamed-old.test.ts'],
-      },
-    };
+    const { anchor, current } = reviewInventories();
 
-    const current = {
-      sources: [
-        { path: 'src/added.ts', sha256: '9'.repeat(64) },
-        { path: 'src/modified.ts', sha256: 'a'.repeat(64) },
-        { path: 'src/renamed-new.ts', sha256: 'b'.repeat(64) },
-      ],
-      test_inputs: [
-        { path: 'tests/added.test.ts', sha256: 'c'.repeat(64) },
-        { path: 'tests/helpers/new-helper.ts', sha256: 'd'.repeat(64) },
-        { path: 'tests/modified.test.ts', sha256: 'e'.repeat(64) },
-        { path: 'tests/renamed-new.test.ts', sha256: 'f'.repeat(64) },
-      ],
-      tool_inputs: [
-        { path: 'schemas/added.schema.json', sha256: '1'.repeat(64) },
-        { path: 'schemas/modified.schema.json', sha256: '2'.repeat(64) },
-        { path: 'schemas/renamed-new.schema.json', sha256: '3'.repeat(64) },
-        { path: 'templates/new-template.yaml', sha256: '4'.repeat(64) },
-        { path: 'tooling/added-runtime.ts', sha256: '5'.repeat(64) },
-        { path: 'tooling/modified-runtime.ts', sha256: '6'.repeat(64) },
-        { path: 'tooling/renamed-new-runtime.ts', sha256: '7'.repeat(64) },
-      ],
-      test_selection: {
-        mode: 'full-current-test-set' as const,
-        tests: ['tests/added.test.ts', 'tests/modified.test.ts', 'tests/renamed-new.test.ts'],
-      },
-    };
-
-    const changes = [
-      { status: 'A' as const, path: 'src/added.ts' },
-      { status: 'M' as const, path: 'src/modified.ts' },
-      { status: 'D' as const, path: 'src/deleted.ts' },
-      { status: 'R' as const, old_path: 'src/renamed-old.ts', path: 'src/renamed-new.ts' },
-      { status: 'A' as const, path: 'tests/added.test.ts' },
-      { status: 'A' as const, path: 'tests/helpers/new-helper.ts' },
-      { status: 'M' as const, path: 'tests/modified.test.ts' },
-      { status: 'D' as const, path: 'tests/deleted.test.ts' },
-      { status: 'D' as const, path: 'tests/helpers/old-helper.ts' },
+    const changes: CoverageReviewGitChange[] = [
+      { status: 'A', path: 'src/added.ts' },
+      { status: 'M', path: 'src/modified.ts' },
+      { status: 'D', path: 'src/deleted.ts' },
+      { status: 'R', old_path: 'src/renamed-old.ts', path: 'src/renamed-new.ts' },
+      { status: 'A', path: 'tests/added.test.ts' },
+      { status: 'A', path: 'tests/helpers/new-helper.ts' },
+      { status: 'M', path: 'tests/modified.test.ts' },
+      { status: 'D', path: 'tests/deleted.test.ts' },
+      { status: 'D', path: 'tests/helpers/old-helper.ts' },
       {
-        status: 'R' as const,
+        status: 'R',
         old_path: 'tests/renamed-old.test.ts',
         path: 'tests/renamed-new.test.ts',
       },
-      { status: 'A' as const, path: 'schemas/added.schema.json' },
-      { status: 'M' as const, path: 'schemas/modified.schema.json' },
-      { status: 'D' as const, path: 'schemas/deleted.schema.json' },
+      { status: 'A', path: 'schemas/added.schema.json' },
+      { status: 'M', path: 'schemas/modified.schema.json' },
+      { status: 'D', path: 'schemas/deleted.schema.json' },
       {
-        status: 'R' as const,
+        status: 'R',
         old_path: 'schemas/renamed-old.schema.json',
         path: 'schemas/renamed-new.schema.json',
       },
-      { status: 'A' as const, path: 'templates/new-template.yaml' },
-      { status: 'D' as const, path: 'templates/old-template.yaml' },
-      { status: 'A' as const, path: 'tooling/added-runtime.ts' },
-      { status: 'M' as const, path: 'tooling/modified-runtime.ts' },
-      { status: 'D' as const, path: 'tooling/deleted-runtime.ts' },
+      { status: 'A', path: 'templates/new-template.yaml' },
+      { status: 'D', path: 'templates/old-template.yaml' },
+      { status: 'A', path: 'tooling/added-runtime.ts' },
+      { status: 'M', path: 'tooling/modified-runtime.ts' },
+      { status: 'D', path: 'tooling/deleted-runtime.ts' },
       {
-        status: 'R' as const,
+        status: 'R',
         old_path: 'tooling/renamed-old-runtime.ts',
         path: 'tooling/renamed-new-runtime.ts',
       },
     ];
 
     const reconciled = coverageReviewInputPaths(anchor, changes, current);
-    expect(reconciled.sources.map(({ path: file }) => file)).toEqual([
-      'src/added.ts',
-      'src/modified.ts',
-      'src/renamed-new.ts',
-    ]);
-    expect(reconciled.test_inputs.map(({ path: file }) => file)).toEqual([
+    const sources = ['src/added.ts', 'src/modified.ts', 'src/renamed-new.ts'];
+
+    const expectedTests = [
       'tests/added.test.ts',
       'tests/helpers/new-helper.ts',
       'tests/modified.test.ts',
       'tests/renamed-new.test.ts',
-    ]);
-    expect(reconciled.tool_inputs.map(({ path: file }) => file)).toEqual([
+    ];
+
+    const expectedTools = [
       'schemas/added.schema.json',
       'schemas/modified.schema.json',
       'schemas/renamed-new.schema.json',
@@ -548,30 +574,17 @@ describe('final quality input projections', () => {
       'tooling/added-runtime.ts',
       'tooling/modified-runtime.ts',
       'tooling/renamed-new-runtime.ts',
-    ]);
+    ];
+
+    expect(reconciled.sources.map(({ path: file }) => file)).toEqual(sources);
+    expect(reconciled.test_inputs.map(({ path: file }) => file)).toEqual(expectedTests);
+    expect(reconciled.tool_inputs.map(({ path: file }) => file)).toEqual(expectedTools);
     expect(reconciled.selected_tests).toEqual([
       'tests/added.test.ts',
       'tests/modified.test.ts',
       'tests/renamed-new.test.ts',
     ]);
-    expect(reconciled.refresh_paths).toEqual(
-      [
-        'schemas/added.schema.json',
-        'schemas/modified.schema.json',
-        'schemas/renamed-new.schema.json',
-        'src/added.ts',
-        'src/modified.ts',
-        'src/renamed-new.ts',
-        'templates/new-template.yaml',
-        'tests/added.test.ts',
-        'tests/helpers/new-helper.ts',
-        'tests/modified.test.ts',
-        'tests/renamed-new.test.ts',
-        'tooling/added-runtime.ts',
-        'tooling/modified-runtime.ts',
-        'tooling/renamed-new-runtime.ts',
-      ].sort(),
-    );
+    expect(reconciled.refresh_paths).toEqual([...sources, ...expectedTests, ...expectedTools].sort());
     expect(reconciled.removed_paths).toEqual([
       'schemas/deleted.schema.json',
       'schemas/renamed-old.schema.json',
@@ -693,7 +706,9 @@ describe('final quality input projections', () => {
   });
 
   test('captures explicit package bytes once per canonical sorted path and retains the snapshot', async () => {
-    const root = fixtureRoot();
+    const root = temporaryRoot();
+    writeFixtureFile(root, 'package.json', JSON.stringify({ files: ['src/**', 'bin/**'], scripts: {} }));
+    writeFixtureFile(root, 'tooling/quality-final.ts', 'fixture\n');
     const selected = ['tooling/quality-final.ts', 'package.json', 'tooling/quality-final.ts'];
     const bytes = await readQualityInputs(root, selected);
     expect([...bytes.keys()]).toEqual(['package.json', 'tooling/quality-final.ts']);
@@ -710,7 +725,9 @@ describe('final quality input projections', () => {
   });
 
   test('fails closed for missing files, links, hardlinks, escapes and bounded input limits', async () => {
-    const root = fixtureRoot();
+    const root = temporaryRoot();
+    mkdirSync(path.join(root, 'tooling'));
+    mkdirSync(path.join(root, 'src'));
     await expectRejected(() => readQualityInputs(root, ['tooling/missing.ts']), /missing/u);
 
     writeFileSync(path.join(root, 'tooling/target.ts'), 'target\n');
@@ -777,7 +794,7 @@ describe('final quality input projections', () => {
       guard: [...mutationToolInputs, 'tooling/quality-final.ts'],
     });
 
-    for (const name of ['coverage', 'mutation', 'guard'] as const)
+    for (const name of projectionNames)
       expect(projections[name].sources.map(({ path: file }) => file)).toContain('bin/cli-metadata.ts');
     const contractPaths = ['schemas/fixture.schema.json', 'templates/fixture.template.yaml', 'instructions/fixture.md'];
 
@@ -789,7 +806,7 @@ describe('final quality input projections', () => {
       ].sort(),
     };
 
-    for (const name of ['coverage', 'mutation', 'guard'] as const) {
+    for (const name of projectionNames) {
       const numericSources = new Set(projections[name].sources.map(({ path: file }) => file));
       expect(qualityFingerprint(projections[name])).toMatch(/^[0-9a-f]{64}$/u);
       expect(projections[name].source_fingerprint).toMatch(/^[0-9a-f]{64}$/u);
@@ -842,13 +859,9 @@ describe('final quality input projections', () => {
     );
     writeFileSync(path.join(root, 'tooling/discovered-leaf.ts'), 'export const second = true;\n');
 
-    const projections = await qualityInputProjections(root, {
-      coverage: [],
-      mutation: [],
-      guard: [],
-    });
+    const projections = await defaultProjections(root);
 
-    for (const name of ['coverage', 'mutation', 'guard'] as const) {
+    for (const name of projectionNames) {
       expect(projections[name].tool_inputs.map(({ path: file }) => file)).toContain('tooling/discovered-runtime.ts');
       expect(projections[name].tool_inputs.map(({ path: file }) => file)).toContain('tooling/discovered-leaf.ts');
       expect(projections[name].module_inputs.map(({ path: file }) => file)).toContain('tooling/discovered-leaf.ts');
@@ -886,20 +899,13 @@ describe('final quality input projections', () => {
     writeFileSync(path.join(root, dependency), 'export const dispatch = true;\n');
     writeFileSync(path.join(root, unrelated), 'export const unused = true;\n');
 
-    const inputs = await qualityInputs(root, [], {
-      mode: 'focused-diagnostic',
-      contour: 'bun-cli-installer',
-      sources: [source],
-      tests: [testFile],
-    });
+    const inputs = await qualityInputs(root, [], focused('bun-cli-installer', testFile, source));
 
     expect(inputs.sources.map(({ path: file }) => file)).toEqual([source]);
     expect(inputs.tests).toEqual([testFile]);
 
     for (const file of [dispatcher, dependency, protectedInit]) {
-      const sha256 = createHash('sha256')
-        .update(readFileSync(path.join(root, file)))
-        .digest('hex');
+      const sha256 = hashBytes(readFileSync(path.join(root, file)));
 
       expect(inputs.tool_inputs).toContainEqual({ path: file, sha256 });
       expect(inputs.module_inputs).toContainEqual({ path: file, sha256 });
@@ -917,14 +923,11 @@ describe('final quality input projections', () => {
     writeFileSync(path.join(root, planner), 'export const schedulerRevision = 2;\n');
     const after = await qualityInputProjections(root, selection);
 
-    for (const kind of ['coverage', 'mutation', 'guard'] as const) {
+    for (const kind of projectionNames) {
       expect(before[kind].tool_inputs.map(({ path: file }) => file)).toContain(planner);
       expect(before[kind].input_bytes[planner]).toEqual(Buffer.from('fixture\n'));
       expect(after[kind].input_bytes[planner]).toEqual(Buffer.from('export const schedulerRevision = 2;\n'));
-      expect(after[kind].source_fingerprint).toBe(before[kind].source_fingerprint);
-      expect(after[kind].test_fingerprint).toBe(before[kind].test_fingerprint);
-      expect(after[kind].tool_fingerprint).not.toBe(before[kind].tool_fingerprint);
-      expect(qualityFingerprint(after[kind])).not.toBe(qualityFingerprint(before[kind]));
+      expectQualityDrift(before[kind], after[kind]);
     }
   });
 
@@ -940,10 +943,7 @@ describe('final quality input projections', () => {
     const after = await qualityInputProjections(root, selection);
 
     expect(after.mutation.input_bytes[context]).toEqual(Buffer.from('export const fixtureRevision = 2;\n'));
-    expect(after.mutation.source_fingerprint).toBe(before.mutation.source_fingerprint);
-    expect(after.mutation.test_fingerprint).toBe(before.mutation.test_fingerprint);
-    expect(after.mutation.tool_fingerprint).not.toBe(before.mutation.tool_fingerprint);
-    expect(qualityFingerprint(after.mutation)).not.toBe(qualityFingerprint(before.mutation));
+    expectQualityDrift(before.mutation, after.mutation);
   });
 
   test('admits captured package metadata and a named package-root developer config only', async () => {
@@ -958,7 +958,7 @@ describe('final quality input projections', () => {
     );
     writeFileSync(path.join(root, 'tooling/stryker-helper.ts'), 'export const helper = true;\n');
 
-    const { guard } = await qualityInputProjections(root, { coverage: [], mutation: [], guard: [] });
+    const { guard } = await defaultProjections(root);
     expect(guard.tool_inputs.map(({ path: file }) => file)).toContain('package.json');
     expect(guard.tool_inputs.map(({ path: file }) => file)).toContain('stryker.config.ts');
     expect(guard.tool_inputs.map(({ path: file }) => file)).toContain('tooling/stryker-helper.ts');
@@ -968,10 +968,7 @@ describe('final quality input projections', () => {
     const unrelatedRootInput = fixtureRoot();
     writeFileSync(path.join(unrelatedRootInput, 'secret.json'), '{"secret": true}\n');
     writeFileSync(path.join(unrelatedRootInput, 'tests/fixture.test.mjs'), "import '../secret.json';\n");
-    await expectRejected(
-      () => qualityInputProjections(unrelatedRootInput, { coverage: [], mutation: [], guard: [] }),
-      /outside admitted package roots/u,
-    );
+    await expectRejected(() => defaultProjections(unrelatedRootInput), /outside admitted package roots/u);
   });
 
   test.each([
@@ -988,16 +985,16 @@ describe('final quality input projections', () => {
     writeFileSync(path.join(root, 'bin/vida-agent.ts'), cliBytes);
     writeFileSync(path.join(root, 'tooling/hashbang-leaf.ts'), 'export const leaf = true;\n');
 
-    const projections = await qualityInputProjections(root, { coverage: [], mutation: [], guard: [] });
+    const projections = await defaultProjections(root);
 
-    for (const name of ['coverage', 'mutation', 'guard'] as const) {
+    for (const name of projectionNames) {
       const inputs = projections[name];
       const cli = inputs.sources.find(({ path: file }) => file === 'bin/vida-agent.ts');
       const leaf = inputs.tool_inputs.find(({ path: file }) => file === 'tooling/hashbang-leaf.ts');
       expect(cli).toBeDefined();
       expect(leaf).toBeDefined();
       expect(inputs.input_bytes['bin/vida-agent.ts']).toEqual(cliBytes);
-      expect(cli?.sha256).toBe(createHash('sha256').update(cliBytes).digest('hex'));
+      expect(cli?.sha256).toBe(hashBytes(cliBytes));
       expect(inputs.module_inputs.map(({ path: file }) => file)).toContain('tooling/hashbang-leaf.ts');
     }
 
@@ -1010,37 +1007,12 @@ describe('final quality input projections', () => {
   });
 
   test('captures the exact repository tooling subtree and canonicalizes imports back into the package', async () => {
-    const repository = mkdtempSync(path.join(os.tmpdir(), 'quality-repository-tooling-'));
-    temporaryRoots.push(repository);
-    const root = path.join(repository, 'packages/agent');
-
-    const write = (relative: string, contents = 'fixture\n'): void => {
-      const file = path.join(root, relative);
-      mkdirSync(path.dirname(file), { recursive: true });
-      writeFileSync(file, contents);
-    };
-
-    write('package.json', JSON.stringify({ files: ['src/**', 'bin/**'], scripts: {} }));
-
-    for (const source of [
-      'src/host-state.ts',
-      'src/lifecycle/lifecycle-state.ts',
-      'src/orchestration/persistent-session-handoff.ts',
-      'src/orchestration/session-handoff.ts',
-      'src/runtime-kernel.ts',
-    ])
-      write(source, 'export const fixture = true;\n');
-    write('bin/cli-metadata.ts', 'export const fixture = true;\n');
-    write(
-      'tests/fixture.test.mjs',
+    const root = fixtureRoot(true);
+    const repository = path.resolve(root, '../..');
+    writeFileSync(
+      path.join(root, 'tests/fixture.test.mjs'),
       "import { assurance } from '../../../tooling/agent/release-assurance.ts';\ntest('repository tool', () => expect(assurance).toBe(true));\n",
     );
-
-    for (const file of [...coverageToolInputs, ...mutationToolInputs, 'tooling/quality-final.ts'])
-      if (file !== 'package.json') write(file);
-    write('schemas/fixture.schema.json', '{}\n');
-    write('templates/fixture.template.yaml', 'fixture: true\n');
-    write('instructions/fixture.md', 'fixture\n');
     const repositoryTool = path.join(repository, 'tooling/agent/release-assurance.ts');
     mkdirSync(path.dirname(repositoryTool), { recursive: true });
     writeFileSync(
@@ -1051,15 +1023,15 @@ describe('final quality input projections', () => {
     const computedPathAdapterBytes = Buffer.from('export const releaseLocal = true;\n');
     writeFileSync(computedPathAdapter, computedPathAdapterBytes);
 
-    const projections = await qualityInputProjections(root, { coverage: [], mutation: [], guard: [] });
+    const projections = await defaultProjections(root);
 
-    for (const name of ['coverage', 'mutation', 'guard'] as const) {
+    for (const name of projectionNames) {
       expect(projections[name].tool_inputs.map(({ path: file }) => file)).toContain(
         '_repository/tooling/agent/release-assurance.ts',
       );
       expect(projections[name].tool_inputs).toContainEqual({
         path: '_repository/tooling/agent/release-local.ts',
-        sha256: createHash('sha256').update(computedPathAdapterBytes).digest('hex'),
+        sha256: hashBytes(computedPathAdapterBytes),
       });
       expect(projections[name].input_bytes['_repository/tooling/agent/release-local.ts']).toEqual(
         computedPathAdapterBytes,
@@ -1074,41 +1046,10 @@ describe('final quality input projections', () => {
   });
 
   test('rejects a sibling repository subtree import outside captured repository tooling', async () => {
-    const repository = mkdtempSync(path.join(os.tmpdir(), 'quality-repository-sibling-'));
-    temporaryRoots.push(repository);
-    const root = path.join(repository, 'packages/agent');
-    const packageFixture = fixtureRoot();
+    const root = fixtureRoot(true);
+    writeFileSync(path.join(root, 'tests/fixture.test.mjs'), "import '../../../tooling/sibling/escape.ts';\n");
 
-    for (const source of [
-      'package.json',
-      'src/host-state.ts',
-      'src/lifecycle/lifecycle-state.ts',
-      'src/orchestration/persistent-session-handoff.ts',
-      'src/orchestration/session-handoff.ts',
-      'src/runtime-kernel.ts',
-      'bin/cli-metadata.ts',
-      'tests/fixture.test.mjs',
-      ...coverageToolInputs,
-      ...mutationToolInputs,
-      'tooling/quality-final.ts',
-      'schemas/fixture.schema.json',
-      'templates/fixture.template.yaml',
-      'instructions/fixture.md',
-    ]) {
-      const target = path.join(root, source);
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(
-        target,
-        source === 'tests/fixture.test.mjs'
-          ? "import '../../../tooling/sibling/escape.ts';\n"
-          : readFileSync(path.join(packageFixture, source)),
-      );
-    }
-
-    await expectRejected(
-      () => qualityInputProjections(root, { coverage: [], mutation: [], guard: [] }),
-      /outside admitted package roots|unadmitted repository/u,
-    );
+    await expectRejected(() => defaultProjections(root), /outside admitted package roots|unadmitted repository/u);
   });
 
   test('binds transitive tooling bytes into tool and quality fingerprints', async () => {
@@ -1118,10 +1059,9 @@ describe('final quality input projections', () => {
       "import { dependency } from '../tooling/discovered-runtime.ts';\ntest('captured dependency', () => expect(dependency).toBe(true));\n",
     );
     writeFileSync(path.join(root, 'tooling/discovered-runtime.ts'), 'export const dependency = true;\n');
-    const projection = { coverage: [], mutation: [], guard: [] };
-    const before = await qualityInputProjections(root, projection);
+    const before = await defaultProjections(root);
     writeFileSync(path.join(root, 'tooling/discovered-runtime.ts'), 'export const dependency = false;\n');
-    const after = await qualityInputProjections(root, projection);
+    const after = await defaultProjections(root);
 
     expect(after.guard.tool_fingerprint).not.toBe(before.guard.tool_fingerprint);
     expect(qualityFingerprint(after.guard)).not.toBe(qualityFingerprint(before.guard));
@@ -1143,20 +1083,14 @@ describe('final quality input projections', () => {
         "import '../tooling/mutation-limits.ts';\ntest('unselected', () => {});\n",
       );
 
-      const selection = {
-        mode: 'focused-diagnostic' as const,
-        contour: 'fixture-contour',
-        sources: ['src/host-state.ts'],
-        tests: ['tests/fixture.test.mjs'],
-      };
+      const selection = focused('fixture-contour');
 
       const before = await qualityInputs(root, mutationToolInputs, selection);
       expect(before.input_bytes[dependency]).toEqual(original);
       expect(before.tool_inputs.filter(({ path: file }) => file === dependency)).toEqual([
-        { path: dependency, sha256: createHash('sha256').update(original).digest('hex') },
+        { path: dependency, sha256: hashBytes(original) },
       ]);
-      expect(before.sources.map(({ path: file }) => file)).toEqual(selection.sources);
-      expect(before.tests).toEqual(selection.tests);
+      expectFocusedSelection(before, selection);
       expect(before.input_bytes['tests/unselected.test.ts']).toBeUndefined();
       expect(before.input_bytes['dist/sdk-formation.json']).toBeUndefined();
       writeFileSync(path.join(root, dependency), 'export const commandMs = 4000;\n');
@@ -1168,7 +1102,7 @@ describe('final quality input projections', () => {
       rmSync(path.join(root, dependency));
       await expectRejected(() => qualityInputs(root, mutationToolInputs, selection), /Unresolved package-local/u);
     } catch (error) {
-      temporaryRoots.splice(temporaryRoots.indexOf(root), 1);
+      temporaryRoots.delete(root);
       console.error(`Retained failed mutation tool closure fixture: ${root}`);
       throw error;
     }
@@ -1193,26 +1127,14 @@ describe('final quality input projections', () => {
     mkdirSync(path.join(root, 'tests/helpers'));
     writeFileSync(path.join(root, 'tests/helpers/selected.ts'), 'export const helper = true;\n');
 
-    const selected = await coverageInputs(root, {
-      mode: 'focused-diagnostic',
-      contour: 'fixture-contour',
-      sources: ['src/host-state.ts'],
-      tests: ['tests/fixture.test.mjs'],
-    });
+    const selected = await coverageInputs(root, focused('fixture-contour'));
 
-    const otherTest = await coverageInputs(root, {
-      mode: 'focused-diagnostic',
-      contour: 'fixture-contour',
-      sources: ['src/host-state.ts'],
-      tests: ['tests/other.test.ts'],
-    });
+    const otherTest = await coverageInputs(root, focused('fixture-contour', 'tests/other.test.ts'));
 
-    const otherSource = await coverageInputs(root, {
-      mode: 'focused-diagnostic',
-      contour: 'fixture-contour',
-      sources: ['src/runtime-kernel.ts'],
-      tests: ['tests/fixture.test.mjs'],
-    });
+    const otherSource = await coverageInputs(
+      root,
+      focused('fixture-contour', 'tests/fixture.test.mjs', 'src/runtime-kernel.ts'),
+    );
 
     expect(selected.test_selection).toEqual({
       mode: 'focused-diagnostic',
@@ -1221,7 +1143,7 @@ describe('final quality input projections', () => {
       tests: ['tests/fixture.test.mjs'],
     });
     expect(selected.sources.map(({ path: file }) => file)).toEqual(['src/host-state.ts']);
-    const toolSha256 = createHash('sha256').update(toolBytes).digest('hex');
+    const toolSha256 = hashBytes(toolBytes);
 
     for (const file of cliMetadataInputs) {
       const identity = { path: file, sha256: toolSha256 };
@@ -1258,12 +1180,7 @@ describe('final quality input projections', () => {
     const original = Buffer.from('# Maintained fixture package data\n');
     writeFileSync(path.join(root, 'TESTING.md'), original);
 
-    const selection = {
-      mode: 'focused-diagnostic' as const,
-      contour: 'fixture-data-input',
-      sources: ['src/host-state.ts'],
-      tests: ['tests/fixture.test.mjs'],
-    };
+    const selection = focused('fixture-data-input');
 
     try {
       const unrelated = await coverageInputs(root, selection);
@@ -1271,24 +1188,20 @@ describe('final quality input projections', () => {
       writeFileSync(path.join(root, selection.tests[0]!), "import './helpers/documentation-policy-fixture.ts';\n");
       const before = await coverageInputs(root, selection);
       expect(before.input_bytes['TESTING.md']).toEqual(original);
-      expect(before.sources.map(({ path: file }) => file)).toEqual(selection.sources);
-      expect(before.tests).toEqual(selection.tests);
+      expectFocusedSelection(before, selection);
       expect(before.module_inputs.filter(({ path: file }) => file === 'TESTING.md')).toEqual([
-        { path: 'TESTING.md', sha256: createHash('sha256').update(original).digest('hex') },
+        { path: 'TESTING.md', sha256: hashBytes(original) },
       ]);
       expect(before.tool_inputs.filter(({ path: file }) => file === 'TESTING.md')).toHaveLength(1);
       writeFileSync(path.join(root, 'TESTING.md'), '# Changed package data\n');
       const after = await coverageInputs(root, selection);
-      expect(after.source_fingerprint).toBe(before.source_fingerprint);
-      expect(after.test_fingerprint).toBe(before.test_fingerprint);
-      expect(after.tool_fingerprint).not.toBe(before.tool_fingerprint);
-      expect(qualityFingerprint(after)).not.toBe(qualityFingerprint(before));
+      expectQualityDrift(before, after);
       rmSync(path.join(root, 'TESTING.md'));
       await expectRejected(() => coverageInputs(root, selection), /TESTING\.md/u);
       linkFixturePath(path.join(root, 'TESTING.md'), path.join(root, 'tests'));
       await expectRejected(() => coverageInputs(root, selection), /TESTING\.md/u);
     } catch (error) {
-      temporaryRoots.splice(temporaryRoots.indexOf(root), 1);
+      temporaryRoots.delete(root);
       console.error(`Retained failed documentation fixture data capture: ${root}`);
       throw error;
     }
@@ -1308,22 +1221,11 @@ describe('final quality input projections', () => {
     ['tests/work-item-cli.test.ts', [approvedProductModel]],
   ] as const)('captures copied package data for %s without widening unrelated selections', async (reader, files) => {
     const root = fixtureRoot();
-    const helper = path.join(root, reader);
-    mkdirSync(path.dirname(helper), { recursive: true });
-    writeFileSync(helper, 'export const fixture = true;\n');
+    writeFixtureFile(root, reader, 'export const fixture = true;\n');
 
-    for (const file of files) {
-      const target = path.join(root, file);
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(target, '# Original fixture data\n');
-    }
+    for (const file of files) writeFixtureFile(root, file, '# Original fixture data\n');
 
-    const selection = {
-      mode: 'focused-diagnostic' as const,
-      contour: 'copied-fixture-data',
-      sources: ['src/host-state.ts'],
-      tests: ['tests/fixture.test.mjs'],
-    };
+    const selection = focused('copied-fixture-data');
 
     try {
       const unrelated = await coverageInputs(root, selection);
@@ -1331,8 +1233,7 @@ describe('final quality input projections', () => {
       for (const file of files) expect(unrelated.input_bytes[file]).toBeUndefined();
       writeFileSync(path.join(root, selection.tests[0]!), `import './${reader.slice('tests/'.length)}';\n`);
       const before = await coverageInputs(root, selection);
-      expect(before.sources.map(({ path: file }) => file)).toEqual(selection.sources);
-      expect(before.tests).toEqual(selection.tests);
+      expectFocusedSelection(before, selection);
 
       for (const file of files) {
         expect(before.input_bytes[file]?.toString()).toBe('# Original fixture data\n');
@@ -1340,22 +1241,20 @@ describe('final quality input projections', () => {
         expect(before.module_inputs.filter((entry) => entry.path === file)).toHaveLength(1);
         writeFileSync(path.join(root, file), '# Changed fixture data\n');
         const changed = await coverageInputs(root, selection);
-        expect(changed.source_fingerprint).toBe(before.source_fingerprint);
-        expect(changed.test_fingerprint).toBe(before.test_fingerprint);
-        expect(changed.tool_fingerprint).not.toBe(before.tool_fingerprint);
+        expectToolDrift(before, changed);
         rmSync(path.join(root, file));
         await expectRejected(() => coverageInputs(root, selection), new RegExp(file.replace('.', '\\.'), 'u'));
         writeFileSync(path.join(root, file), '# Original fixture data\n');
       }
     } catch (error) {
-      temporaryRoots.splice(temporaryRoots.indexOf(root), 1);
+      temporaryRoots.delete(root);
       console.error(`Retained failed copied fixture data capture: ${root}`);
       throw error;
     }
   });
 
   test('rejects controller data additions at the existing aggregate byte and path bounds', async () => {
-    const root = fixtureRoot();
+    const root = temporaryRoot();
     const helper = 'tests/contained-controller-fixture.ts';
     const module = Buffer.from('export const fixture = true;\n');
     writeFileSync(path.join(root, 'TESTING.md'), '# Bound controller input\n');
@@ -1378,12 +1277,7 @@ describe('final quality input projections', () => {
     const root = fixtureRoot();
 
     try {
-      const selection = {
-        mode: 'focused-diagnostic' as const,
-        contour: 'controller-fixture-data',
-        sources: ['src/host-state.ts'],
-        tests: ['tests/fixture.test.mjs'],
-      };
+      const selection = focused('controller-fixture-data');
 
       const helper = 'tests/contained-controller-fixture.ts';
       const testing = 'TESTING.md';
@@ -1399,8 +1293,7 @@ describe('final quality input projections', () => {
       expect(absent.input_bytes[initCore]).toBeUndefined();
       writeFileSync(path.join(root, selection.tests[0]!), "import './contained-controller-fixture.ts';\n");
       const before = await coverageInputs(root, selection);
-      expect(before.sources.map((entry) => entry.path)).toEqual(selection.sources);
-      expect(before.tests).toEqual(selection.tests);
+      expectFocusedSelection(before, selection);
 
       for (const file of [testing, initCore]) {
         expect(before.module_inputs.filter((entry) => entry.path === file)).toHaveLength(1);
@@ -1430,13 +1323,11 @@ describe('final quality input projections', () => {
       expect(withoutDocs.tool_fingerprint).toBe(before.tool_fingerprint);
       writeFileSync(path.join(root, testing), '# Changed fixture testing\n');
       const changedTesting = await coverageInputs(root, selection);
-      expect(changedTesting.source_fingerprint).toBe(before.source_fingerprint);
-      expect(changedTesting.test_fingerprint).toBe(before.test_fingerprint);
-      expect(changedTesting.tool_fingerprint).not.toBe(before.tool_fingerprint);
+      expectToolDrift(before, changedTesting);
       rmSync(path.join(root, testing));
       await expectRejected(() => coverageInputs(root, selection), /TESTING\.md/u);
     } catch (error) {
-      temporaryRoots.splice(temporaryRoots.indexOf(root), 1);
+      temporaryRoots.delete(root);
       console.error(`Retained failed controller fixture capture: ${root}`);
       throw error;
     }
@@ -1461,17 +1352,11 @@ describe('final quality input projections', () => {
       "const subject = ['..', 'src', 'contracts', 'envelopes.ts'].join('/'); void require(subject);\ntest('computed root', () => {});\n",
     );
 
-    const selection = {
-      mode: 'focused-diagnostic' as const,
-      contour: 'computed-root-fixture',
-      sources: ['src/host-state.ts'],
-      tests: [testPath],
-    };
+    const selection = focused('computed-root-fixture', testPath);
 
     try {
       const before = await coverageInputs(root, selection);
-      expect(before.sources.map(({ path: file }) => file)).toEqual(selection.sources);
-      expect(before.tests).toEqual(selection.tests);
+      expectFocusedSelection(before, selection);
       expect(before.input_bytes[subject]).toEqual(subjectBytes);
 
       for (const file of [subject, leaf, data]) {
@@ -1479,19 +1364,14 @@ describe('final quality input projections', () => {
         expect(before.module_inputs.filter(({ path: captured }) => captured === file)).toEqual([
           {
             path: file,
-            sha256: createHash('sha256')
-              .update(readFileSync(path.join(root, file)))
-              .digest('hex'),
+            sha256: hashBytes(readFileSync(path.join(root, file))),
           },
         ]);
       }
 
       writeFileSync(path.join(root, data), '{"enabled":false}\n');
       const after = await coverageInputs(root, selection);
-      expect(after.source_fingerprint).toBe(before.source_fingerprint);
-      expect(after.test_fingerprint).toBe(before.test_fingerprint);
-      expect(after.tool_fingerprint).not.toBe(before.tool_fingerprint);
-      expect(qualityFingerprint(after)).not.toBe(qualityFingerprint(before));
+      expectQualityDrift(before, after);
       const selectedSubject = await coverageInputs(root, { ...selection, sources: [subject] });
       expect(selectedSubject.sources.map(({ path: file }) => file)).toEqual([subject]);
       expect(selectedSubject.tool_inputs.map(({ path: file }) => file)).not.toContain(subject);
@@ -1499,7 +1379,7 @@ describe('final quality input projections', () => {
       rmSync(path.join(root, subject));
       await expectRejected(() => coverageInputs(root, selection), /envelopes\.ts/u);
     } catch (error) {
-      temporaryRoots.splice(temporaryRoots.indexOf(root), 1);
+      temporaryRoots.delete(root);
       console.error(`Retained failed computed-root fixture: ${root}`);
       throw error;
     }
@@ -1515,12 +1395,7 @@ describe('final quality input projections', () => {
       "const adapterPath = ['../bin', 'local-release-artifacts.ts'].join('/'); void import(adapterPath);\ntest('computed adapter', () => {});\n",
     );
 
-    const selection = {
-      mode: 'focused-diagnostic' as const,
-      contour: 'legacy-service-custody',
-      sources: ['src/host-state.ts'],
-      tests: ['tests/fixture.test.mjs'],
-    };
+    const selection = focused('legacy-service-custody');
 
     const before = await coverageInputs(root, selection);
     const beforeInput = before.module_inputs.find(({ path: file }) => file === adapter);
@@ -1528,7 +1403,7 @@ describe('final quality input projections', () => {
     expect(before.tool_inputs.map(({ path: file }) => file)).toContain(adapter);
     expect(beforeInput).toEqual({
       path: adapter,
-      sha256: createHash('sha256').update(originalAdapterBytes).digest('hex'),
+      sha256: hashBytes(originalAdapterBytes),
     });
     expect(before.input_bytes[adapter]).toEqual(originalAdapterBytes);
 
@@ -1568,12 +1443,7 @@ describe('final quality input projections', () => {
     const packSdkLeaf = 'tooling/pack-sdk-leaf.ts';
     writeFileSync(path.join(root, packSdkLeaf), 'export const value = true;\n');
 
-    const selection = {
-      mode: 'focused-diagnostic' as const,
-      contour: 'bun-service-operation-custody',
-      sources: ['src/host-state.ts'],
-      tests: [testPath],
-    };
+    const selection = focused('bun-service-operation-custody', testPath);
 
     const before = await coverageInputs(root, selection);
 
@@ -1582,7 +1452,7 @@ describe('final quality input projections', () => {
     expect(before.input_bytes[packSdk]).toEqual(packSdkBytes);
     expect(before.module_inputs.find(({ path: file }) => file === packSdk)).toEqual({
       path: packSdk,
-      sha256: createHash('sha256').update(packSdkBytes).digest('hex'),
+      sha256: hashBytes(packSdkBytes),
     });
     expect(before.tool_inputs.map(({ path: file }) => file)).toContain(packSdk);
 
@@ -1591,7 +1461,7 @@ describe('final quality input projections', () => {
     const leafChanged = await coverageInputs(root, selection);
     expect(leafChanged.input_bytes[packSdkLeaf]).toEqual(changedLeaf);
     expect(leafChanged.module_inputs.find(({ path: file }) => file === packSdkLeaf)?.sha256).toBe(
-      createHash('sha256').update(changedLeaf).digest('hex'),
+      hashBytes(changedLeaf),
     );
     expect(leafChanged.tool_fingerprint).not.toBe(before.tool_fingerprint);
     writeFileSync(path.join(root, packSdkLeaf), 'export const value = true;\n');
@@ -1634,12 +1504,7 @@ describe('final quality input projections', () => {
         `import { createRequire } from 'node:module'; const load = createRequire(import.meta.url); test('fresh subject', () => { const file = load.resolve(${JSON.stringify('../' + source)}); delete load.cache[file]; load(file); });\n`,
       );
 
-      const selection = {
-        mode: 'focused-diagnostic' as const,
-        contour,
-        sources: [source],
-        tests: [testPath],
-      };
+      const selection = focused(contour, testPath, source);
 
       const before = await coverageInputs(root, selection);
       expect(before.module_inputs.map(({ path: file }) => file)).toContain(dependency);
@@ -1684,13 +1549,7 @@ describe('final quality input projections', () => {
     const root = fixtureRoot();
     writeFileSync(path.join(root, 'tests/sdk-package-compatibility.test.ts'), "test('sdk', () => {});\n");
     await expectRejected(
-      () =>
-        coverageInputs(root, {
-          mode: 'focused-diagnostic',
-          contour: 'sdk-contour',
-          sources: ['src/host-state.ts'],
-          tests: ['tests/sdk-package-compatibility.test.ts'],
-        }),
+      () => coverageInputs(root, focused('sdk-contour', 'tests/sdk-package-compatibility.test.ts')),
       /missing|rejected/u,
     );
   });
@@ -1701,9 +1560,9 @@ describe('final quality input projections', () => {
       path.join(root, 'tests/fixture.test.mjs'),
       "import '../src/host-state.ts';\ntest('source dependency', () => {});\n",
     );
-    const before = await qualityInputProjections(root, { coverage: [], mutation: [], guard: [] });
+    const before = await defaultProjections(root);
     writeFileSync(path.join(root, 'src/host-state.ts'), 'export const fixture = false;\n');
-    const after = await qualityInputProjections(root, { coverage: [], mutation: [], guard: [] });
+    const after = await defaultProjections(root);
 
     expect(after.guard.source_fingerprint).not.toBe(before.guard.source_fingerprint);
     expect(after.guard.tool_inputs.map(({ path: file }) => file)).not.toContain('src/host-state.ts');
@@ -1726,31 +1585,25 @@ describe('final quality input projections', () => {
     writeFileSync(path.join(root, 'tooling/dynamic-target.ts'), 'export const dynamic = true;\n');
     writeFileSync(path.join(root, 'tooling/lazy-target.ts'), 'export const lazy = true;\n');
 
-    const { guard } = await qualityInputProjections(root, { coverage: [], mutation: [], guard: [] });
+    const { guard } = await defaultProjections(root);
     const capturedTools = guard.tool_inputs.map(({ path: file }) => file);
     expect(capturedTools).toContain('tooling/discovered-runtime.ts');
     expect(capturedTools).toContain('tooling/discovered-leaf.ts');
     expect(capturedTools).toContain('tooling/dynamic-target.ts');
     expect(capturedTools).toContain('tooling/lazy-target.ts');
     writeFileSync(path.join(root, 'tooling/lazy-target.ts'), 'export const lazy = false;\n');
-    const changed = await qualityInputProjections(root, { coverage: [], mutation: [], guard: [] });
+    const changed = await defaultProjections(root);
     expect(changed.guard.tool_fingerprint).not.toBe(guard.tool_fingerprint);
   });
 
   test('rejects unresolved and escaping relative runtime imports during capture', async () => {
     const unresolved = fixtureRoot();
     writeFileSync(path.join(unresolved, 'tests/fixture.test.mjs'), "import './missing.ts';\n");
-    await expectRejected(
-      () => qualityInputProjections(unresolved, { coverage: [], mutation: [], guard: [] }),
-      /Unresolved package-local runtime import/u,
-    );
+    await expectRejected(() => defaultProjections(unresolved), /Unresolved package-local runtime import/u);
 
     const escaping = fixtureRoot();
     writeFileSync(path.join(escaping, 'tests/fixture.test.mjs'), "import '../../outside.ts';\n");
-    await expectRejected(
-      () => qualityInputProjections(escaping, { coverage: [], mutation: [], guard: [] }),
-      /escapes the package|outside admitted package roots/u,
-    );
+    await expectRejected(() => defaultProjections(escaping), /escapes the package|outside admitted package roots/u);
   });
 
   test('rejects missing, malformed and escaping projection declarations before any filesystem read', async () => {

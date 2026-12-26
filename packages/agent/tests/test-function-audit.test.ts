@@ -102,6 +102,57 @@ function runSourcesFixture(
   }
 }
 
+const targetSource = 'export function target() { return 1; }';
+
+const allPresent = {
+  contract: 'present',
+  zombies: 'present',
+  persistence: 'present',
+  restart: 'present',
+  crossSurface: 'present',
+  cas: 'present',
+  unknown: 'present',
+  auth: 'present',
+} as const;
+
+const contractMissing = { ...allPresent, contract: 'missing' };
+
+const targetTests = (name: string) => ({
+  'target.test.mjs': `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('${name}', () => { expect(target()).toBe(1); });`,
+});
+
+const targetOk = targetTests('target ok');
+const verified = targetTests('verified behavior');
+
+function matrixHashes({ inputHashes }: ReturnType<typeof runFixture>) {
+  return { configHash: inputHashes.config, sourceHashes: inputHashes.sources, testHashes: inputHashes.tests };
+}
+
+function captureTarget(tests: Record<string, string>) {
+  const base = runFixture(targetSource, tests);
+  const row = base.functions[0];
+
+  if (!row) throw new Error('Target function was not inventoried.');
+
+  return { identity: row.identity, ...matrixHashes(base) };
+}
+
+// Only reuse immutable input metadata. Each matrix is checked by a fresh filesystem audit.
+function targetMatrix(tests: Record<string, string>) {
+  let binding: ReturnType<typeof captureTarget> | undefined;
+
+  return (cases: readonly object[], schemaVersion = 1) => {
+    binding ??= captureTarget(tests);
+    const { identity, ...hashes } = structuredClone(binding);
+
+    return { schemaVersion, ...hashes, functions: [{ identity, cases }] };
+  };
+}
+
+const verifiedMatrix = targetMatrix(verified);
+const targetOkMatrix = targetMatrix(targetOk);
+const targetCase = { file: 'tests/target.test.mjs', name: 'target ok' };
+
 describe('function test audit', () => {
   test('repository tooling resolution requires an explicit bounded ancestor and adds no product functions', () => {
     const repository = mkdtempSync(path.join(os.tmpdir(), 'function-audit-repository-'));
@@ -405,7 +456,7 @@ describe('function test audit', () => {
     }
   });
   test('selected test-module fixture exports resolve from existing captured ASTs without product evidence', () => {
-    const report = runFixture('export function target() { return 1; }', {
+    const report = runFixture(targetSource, {
       'fixture.test.ts': `import { target } from '../src/subject.js'; export function fixture() { return target(); }`,
       'consumer.test.ts': `import { test, expect } from 'bun:test'; import { fixture } from './fixture.test.js'; test('fixture', () => expect(fixture()).toBe(1));`,
     });
@@ -588,7 +639,7 @@ test('typed assertion', () => { const value: Shape = shape; expect(value.n).toBe
   });
 
   test('runtime expressions inside TS wrappers retain direct static links and unresolved value diagnostics', () => {
-    const report = runFixture('export function target() { return 1; }', {
+    const report = runFixture(targetSource, {
       'wrappers.test.ts': `import { test, expect } from 'bun:test';
 import { target, missing } from '../src/subject.js';
 test('wrapped call', () => { expect((target as () => number)()).toBe(1); expect(target<number>()).toBe(1); expect(target() satisfies number).toBe(1); });
@@ -647,7 +698,7 @@ test('generic identity', () => expect(identity<number>(1)).toBe(1));`,
   });
 
   test('type-only imported bindings used as runtime values cannot establish direct test links', () => {
-    const report = runFixture('export function target() { return 1; }', {
+    const report = runFixture(targetSource, {
       'invalid-runtime.test.ts': `import { test, expect } from 'bun:test';
 import type { target as erased } from '../src/subject.js';
 test('invalid runtime use', () => { expect(erased()).toBe(1); });`,
@@ -731,7 +782,7 @@ test('shadowed expectation alias', () => { const check = (value: number) => valu
   });
 
   test('recognizes a directly called named Node strict assertion', () => {
-    const report = runFixture('export function target() { return 1; }', {
+    const report = runFixture(targetSource, {
       'strict.test.ts': `import { test } from 'bun:test';
 import { strict as check } from 'node:assert';
 import { target } from '../src/subject.ts';
@@ -753,7 +804,7 @@ test('named strict assertion', () => { check(target()); });`,
     ];
 
     for (const example of examples) {
-      const report = runFixture('export function target() { return 1; }', {
+      const report = runFixture(targetSource, {
         'callback.test.ts': `import { test, expect } from 'bun:test'; import { strict as foreign } from 'node:assert'; import * as fc from 'fast-check'; import { target } from '../src/subject.js'; test('callback', () => { ${example.body} });`,
       });
 
@@ -867,19 +918,19 @@ test('named strict assertion', () => { check(target()); });`,
   });
 
   test('requires actual Bun test and assertion imports, including aliases and namespaces', () => {
-    const aliased = runFixture('export function target() { return 1; }', {
+    const aliased = runFixture(targetSource, {
       'alias.test.mjs': `import { test as caseTest, expect as check } from 'bun:test';\nimport { target as run } from '../src/subject.ts'; caseTest('alias works', () => { check(run()).toBe(1); });`,
     });
 
     expect(aliased.functions[0]?.testStatus).toBe('present');
 
-    const namespaced = runFixture('export function target() { return 1; }', {
+    const namespaced = runFixture(targetSource, {
       'namespace.test.mjs': `import * as bun from 'bun:test';\nimport * as subject from '../src/subject.ts'; bun.test('namespace works', () => { bun.expect(subject.target()).toBe(1); });`,
     });
 
     expect(namespaced.functions[0]?.testStatus).toBe('present');
 
-    const fake = runFixture('export function target() { return 1; }', {
+    const fake = runFixture(targetSource, {
       'fake.test.mjs': `import { target } from '../src/subject.ts'; function test(_name, callback) { callback(); } function expect(value) { return { toBe: () => value }; } test('fake target', () => { expect(target()).toBe(1); });`,
     });
 
@@ -919,7 +970,7 @@ test('named strict assertion', () => { check(target()); });`,
   });
 
   test('keeps awaited namespace shadows and deferred calls out of direct case evidence', () => {
-    const report = runFixture('export function target() { return 1; }', {
+    const report = runFixture(targetSource, {
       'dynamic.test.ts': `import { test, expect } from 'bun:test';
         const subject = await import('../src/subject.ts');
         test('outer namespace', () => expect(subject.target()).toBe(1));
@@ -928,7 +979,7 @@ test('named strict assertion', () => { check(target()); });`,
 
     expect(report.functions[0]?.cases).toEqual([{ file: 'tests/dynamic.test.ts', name: 'outer namespace' }]);
 
-    const deferred = runFixture('export function target() { return 1; }', {
+    const deferred = runFixture(targetSource, {
       'dynamic.test.ts': `import { test, expect } from 'bun:test';
         const subject = await import('../src/subject.ts');
         test('deferred namespace', () => { const later = () => subject.target(); expect(typeof later).toBe('function'); });`,
@@ -937,6 +988,36 @@ test('named strict assertion', () => { check(target()); });`,
     expect(deferred.functions[0]?.testStatus).toBe('unresolved');
     expect(deferred.functions[0]?.cases).toEqual([]);
   });
+
+  function checkNamespaceCases(setups: string[], name: string, linked: boolean) {
+    const sources: Record<string, string> = {};
+    const tests: Record<string, string> = {};
+
+    // Separate modules keep each write, shadow and mock local to its own target.
+    for (const [index, setup] of setups.entries()) {
+      sources[`src/subject-${index}.ts`] = targetSource;
+      const body = setup.replaceAll('../src/subject.', `../src/subject-${index}.`);
+      tests[`dynamic-${index}.test.ts`] = `import { test, expect } from 'bun:test'; ${body}
+   test('${name}', () => expect(subject.target()).toBe(1));`;
+    }
+
+    const report = runSourcesFixture(sources, tests);
+    expect(report.analysis.testParserCalls).toBe(setups.length);
+
+    for (const [index, setup] of setups.entries()) {
+      const file = `tests/dynamic-${index}.test.ts`;
+      const row = report.functions.find((entry) => entry.file === `src/subject-${index}.ts`);
+      expect(row, setup).toBeDefined();
+      expect(
+        report.cases.some((item) => item.file === file && item.name === name),
+        setup,
+      ).toBe(true);
+
+      if (linked) expect(row?.testStatus, setup).toBe('present');
+      else expect(row?.testStatus, setup).not.toBe('present');
+      expect(row?.cases, setup).toEqual(linked ? [{ file, name }] : []);
+    }
+  }
 
   test('withholds awaited namespace links for unsupported bindings and same-target module mocks', () => {
     const setups = [
@@ -964,19 +1045,11 @@ test('named strict assertion', () => { check(target()); });`,
       `import * as bun from 'bun:test'; bun.mock.module('../src/subject.ts', () => ({ target: () => 1 })); const subject = await import('../src/subject.ts');`,
     ];
 
-    for (const setup of setups) {
-      const report = runFixture('export function target() { return 1; }', {
-        'dynamic.test.ts': `import { test, expect } from 'bun:test'; ${setup}
-          test('unsupported namespace', () => expect(subject.target()).toBe(1));`,
-      });
-
-      expect(report.functions[0]?.testStatus).not.toBe('present');
-      expect(report.functions[0]?.cases).toEqual([]);
-    }
+    checkNamespaceCases(setups, 'unsupported namespace', false);
   });
 
   test('retains awaited namespace links when other modules are mocked or local bindings are written', () => {
-    const report = runFixture('export function target() { return 1; }', {
+    const report = runFixture(targetSource, {
       'dynamic.test.ts': `import { test, expect, mock } from 'bun:test';
         mock.module('../src/dependency.ts', () => ({ value: 7 }));
         const subject = await import('../src/subject.ts');
@@ -996,16 +1069,11 @@ test('named strict assertion', () => { check(target()); });`,
       `let local; ({ value: [local = subject.target()] } = { value: [] });`,
     ];
 
-    for (const setup of setups) {
-      const report = runFixture('export function target() { return 1; }', {
-        'dynamic.test.ts': `import { test, expect } from 'bun:test';
-          const subject = await import('../src/subject.ts'); ${setup}
-          test('read-only namespace', () => expect(subject.target()).toBe(1));`,
-      });
-
-      expect(report.functions[0]?.testStatus).toBe('present');
-      expect(report.functions[0]?.cases).toEqual([{ file: 'tests/dynamic.test.ts', name: 'read-only namespace' }]);
-    }
+    checkNamespaceCases(
+      setups.map((setup) => `const subject = await import('../src/subject.ts'); ${setup}`),
+      'read-only namespace',
+      true,
+    );
   });
 
   test('withholds namespace links through erased TypeScript assignment targets', () => {
@@ -1018,33 +1086,25 @@ test('named strict assertion', () => { check(target()); });`,
       `({ value: (subject!.target as (() => number)) } = { value: () => 1 });`,
     ];
 
-    for (const write of writes) {
-      const report = runFixture('export function target() { return 1; }', {
-        'dynamic.test.ts': `import { test, expect } from 'bun:test';
-          const subject = await import('../src/subject.ts'); ${write}
-          test('written namespace', () => expect(subject.target()).toBe(1));`,
-      });
-
-      expect(report.functions[0]?.testStatus).not.toBe('present');
-      expect(report.functions[0]?.cases).toEqual([]);
-    }
+    checkNamespaceCases(
+      writes.map((write) => `const subject = await import('../src/subject.ts'); ${write}`),
+      'written namespace',
+      false,
+    );
   });
 
   test('preserves outer namespace links across local loop declaration heads', () => {
-    for (const loop of [
+    const loops = [
       `for (const subject of []) {}`,
       `for (let subject in {}) {}`,
       `for (const { value: subject } of []) {}`,
-    ]) {
-      const report = runFixture('export function target() { return 1; }', {
-        'dynamic.test.ts': `import { test, expect } from 'bun:test';
-          const subject = await import('../src/subject.ts'); ${loop}
-          test('outer namespace', () => expect(subject.target()).toBe(1));`,
-      });
+    ];
 
-      expect(report.functions[0]?.testStatus).toBe('present');
-      expect(report.functions[0]?.cases).toEqual([{ file: 'tests/dynamic.test.ts', name: 'outer namespace' }]);
-    }
+    checkNamespaceCases(
+      loops.map((loop) => `const subject = await import('../src/subject.ts'); ${loop}`),
+      'outer namespace',
+      true,
+    );
   });
 
   test('does not resolve dot-prefixed bare awaited imports as captured relative barrels', () => {
@@ -1136,7 +1196,7 @@ test('constructs implicit', () => { expect(new Empty()).toBeInstanceOf(Empty); }
   });
 
   test('runtime TypeScript enum and namespace bindings shadow imports in their lexical scopes', () => {
-    const report = runFixture('export function target() { return 1; }', {
+    const report = runFixture(targetSource, {
       'runtime-shadow.test.ts': `import { test, expect } from 'bun:test'; import { target } from '../src/subject.js';
 test('enum shadow', () => { enum target { Value = 1 }; expect(target.Value).toBe(1); });
 test('namespace shadow', () => { namespace target { export const Value = 1; } expect(target.Value).toBe(1); });`,
@@ -1145,7 +1205,7 @@ test('namespace shadow', () => { namespace target { export const Value = 1; } ex
     expect(report.functions[0]?.testStatus).toBe('no-direct-reference');
     expect(report.functions[0]?.cases).toEqual([]);
 
-    const independent = runFixture('export function target() { return 1; }', {
+    const independent = runFixture(targetSource, {
       'runtime-expression.test.ts': `import { test, expect } from 'bun:test'; import { target } from '../src/subject.js';
 test('enum initializer', () => { enum Local { Value = target() }; expect(Local.Value).toBe(1); });
 test('unshadowed', () => { expect(target()).toBe(1); });`,
@@ -1218,13 +1278,13 @@ test('deferred', () => { const build = () => new Models.Named(); expect(build).t
   });
 
   test('uses lexical bindings for destructured callback shadows without hiding a different scope', () => {
-    const report = runFixture('export function target() { return 1; }', {
+    const report = runFixture(targetSource, {
       'shadow.test.mjs': `import { test as caseTest, expect as check } from 'bun:test';\nimport { target } from '../src/subject.ts'; function unrelated(caseTest, check) { caseTest('ignored', () => check(target())); } caseTest('shadowed parameter', ({ target }) => { check(target()).toBe(1); });`,
     });
 
     expect(report.functions[0]?.testStatus).toBe('unresolved');
 
-    const unrelated = runFixture('export function target() { return 1; }', {
+    const unrelated = runFixture(targetSource, {
       'shadow.test.mjs': `import { test as caseTest, expect as check } from 'bun:test';\nimport { target } from '../src/subject.ts'; function unrelated(caseTest, check) { caseTest('ignored', () => check(target())); } caseTest('real case', () => { check(target()).toBe(1); });`,
     });
 
@@ -1232,7 +1292,7 @@ test('deferred', () => { const build = () => new Models.Named(); expect(build).t
   });
 
   test('lexical shadows stay inside their block, loop and catch environments', () => {
-    const report = runFixture('export function target() { return 1; }', {
+    const report = runFixture(targetSource, {
       'lexical.test.ts': `import { test, expect } from 'bun:test';
 import { target } from '../src/subject.js';
 test('block', () => { expect(target()).toBe(1); { const target = () => 2; const expect = () => ({ toBe() {} }); expect(target()).toBe(2); } expect(target()).toBe(1); });
@@ -1250,7 +1310,7 @@ test('outside block', () => { expect(target()).toBe(1); });`,
   });
 
   test('lexical shadows inherited by nested cases cannot produce imported calls or assertions', () => {
-    const report = runFixture('export function target() { return 1; }', {
+    const report = runFixture(targetSource, {
       'inherited.test.ts': `import { test, expect } from 'bun:test';
 import { target } from '../src/subject.js';
 function outer(target, expect) { test('inherited shadow', () => { expect(target()).toBe(1); }); }
@@ -1266,7 +1326,7 @@ test('block var', () => { { var target = () => 2; } expect(target()).toBe(2); })
   });
 
   test('lexical declarations do not hide switch discriminants or destructuring references', () => {
-    const report = runFixture('export function target() { return 1; }', {
+    const report = runFixture(targetSource, {
       'environments.test.ts': `import { test, expect } from 'bun:test';
 import { target } from '../src/subject.js';
 test('switch discriminant', () => { switch (expect(target()).toBe(1)) { case 1: let expect; let target; } });
@@ -1283,7 +1343,7 @@ test('default callback parameter', (value = target()) => { var target = () => 2;
   });
 
   test('lexical self names and method parameters hide imports only in their own environments', () => {
-    const report = runFixture('export function target() { return 1; }', {
+    const report = runFixture(targetSource, {
       'self.test.ts': `import { test, expect } from 'bun:test';
 import { target } from '../src/subject.js';
 const named = function target() { test('named self', () => { expect(target()).toBe(1); }); };
@@ -1351,7 +1411,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
   });
 
   test('ignores skipped cases and fails closed for malformed test files', () => {
-    const report = runFixture('export function target() { return 1; }', {
+    const report = runFixture(targetSource, {
       'skip.test.mjs': `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test.skip('target', () => target());`,
       'broken.test.mjs': `import { test } from 'bun:test'; test('broken', () => {`,
     });
@@ -1388,43 +1448,25 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
   });
 
   test('accepts a reviewed matrix row only for exact hashes, identity, and a real named case', () => {
-    const source = 'export function target() { return 1; }';
-    const testText = `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('verified behavior', () => { expect(target()).toBe(1); });`;
-    const base = runFixture(source, { 'target.test.mjs': testText });
-    const row = base.functions[0];
-
-    if (!row) throw new Error('Target function was not inventoried.');
-
     const report = runFixture(
-      source,
-      { 'target.test.mjs': testText },
-      {
-        schemaVersion: 1,
-        configHash: base.inputHashes.config,
-        sourceHashes: base.inputHashes.sources,
-        testHashes: base.inputHashes.tests,
-        functions: [
-          {
-            identity: row.identity,
-            cases: [
-              {
-                file: 'tests/target.test.mjs',
-                name: 'verified behavior',
-                patterns: {
-                  contract: 'present',
-                  zombies: 'present',
-                  persistence: 'missing',
-                  restart: 'missing',
-                  crossSurface: 'missing',
-                  cas: 'missing',
-                  unknown: 'missing',
-                  auth: 'missing',
-                },
-              },
-            ],
+      targetSource,
+      verified,
+      verifiedMatrix([
+        {
+          file: 'tests/target.test.mjs',
+          name: 'verified behavior',
+          patterns: {
+            contract: 'present',
+            zombies: 'present',
+            persistence: 'missing',
+            restart: 'missing',
+            crossSurface: 'missing',
+            cas: 'missing',
+            unknown: 'missing',
+            auth: 'missing',
           },
-        ],
-      },
+        },
+      ]),
     );
 
     expect(report.functions[0]?.patterns.status).toBe('reviewed');
@@ -1433,23 +1475,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
   });
 
   test('rejects empty matrix case lists and keeps the function in review discovery', () => {
-    const source = 'export function target() { return 1; }';
-    const base = runFixture(source, {});
-    const row = base.functions[0];
-
-    if (!row) throw new Error('Target function was not inventoried.');
-
-    const report = runFixture(
-      source,
-      {},
-      {
-        schemaVersion: 1,
-        configHash: base.inputHashes.config,
-        sourceHashes: base.inputHashes.sources,
-        testHashes: base.inputHashes.tests,
-        functions: [{ identity: row.identity, cases: [] }],
-      },
-    );
+    const report = runFixture(targetSource, {}, targetMatrix({})([]));
 
     const queued = buildQueue(report)[0];
     expect(report.diagnostics.some((entry) => entry.code === 'matrix-invalid')).toBe(true);
@@ -1466,23 +1492,11 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
       'second.test.mjs': `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.js'; test('second direct case', () => { expect(target()).toBe(1); });`,
     };
 
-    const base = runFixture(source, tests);
-    const row = base.functions[0];
+    const matrix = targetMatrix(tests)([
+      { file: 'tests/first.test.mjs', name: 'first direct case', patterns: { contract: 'present' } },
+    ]);
 
-    if (!row) throw new Error('Target function was not inventoried.');
-
-    const incomplete = runFixture(source, tests, {
-      schemaVersion: 1,
-      configHash: base.inputHashes.config,
-      sourceHashes: base.inputHashes.sources,
-      testHashes: base.inputHashes.tests,
-      functions: [
-        {
-          identity: row.identity,
-          cases: [{ file: 'tests/first.test.mjs', name: 'first direct case', patterns: { contract: 'present' } }],
-        },
-      ],
-    });
+    const incomplete = runFixture(source, tests, matrix);
 
     expect(incomplete.diagnostics.some((entry) => entry.code === 'matrix-invalid')).toBe(true);
     expect(incomplete.status).toBe('unknown');
@@ -1499,23 +1513,11 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
         `test('same name', () => { target(); }); test('same name', () => { expect(true).toBe(true); });`,
     };
 
-    const base = runFixture(source, tests);
-    const row = base.functions[0];
+    const matrix = targetMatrix(tests)([
+      { file: 'tests/duplicate.test.mjs', name: 'same name', patterns: { contract: 'present' } },
+    ]);
 
-    if (!row) throw new Error('Target function was not inventoried.');
-
-    const report = runFixture(source, tests, {
-      schemaVersion: 1,
-      configHash: base.inputHashes.config,
-      sourceHashes: base.inputHashes.sources,
-      testHashes: base.inputHashes.tests,
-      functions: [
-        {
-          identity: row.identity,
-          cases: [{ file: 'tests/duplicate.test.mjs', name: 'same name', patterns: { contract: 'present' } }],
-        },
-      ],
-    });
+    const report = runFixture(source, tests, matrix);
 
     expect(report.diagnostics.some((entry) => entry.code === 'duplicate-test-case-name')).toBe(true);
     expect(report.diagnostics.some((entry) => entry.code === 'matrix-invalid')).toBe(true);
@@ -1523,46 +1525,20 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
   });
 
   test('rejects stale matrix hashes and duplicate mapping rows', () => {
-    type StaleMatrixFixture = {
-      schemaVersion: number;
-      configHash: string;
-      sourceHashes: Record<string, string>;
-      testHashes: Record<string, string>;
-      functions: unknown[];
-    };
+    const matrix = verifiedMatrix([
+      { file: 'tests/target.test.mjs', name: 'verified behavior', patterns: { contract: 'present' } },
+    ]);
 
-    const source = 'export function target() { return 1; }';
-    const testText = `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('verified behavior', () => { expect(target()).toBe(1); });`;
-    const base = runFixture(source, { 'target.test.mjs': testText });
-    const fn = base.functions[0];
+    const stale = runFixture(targetSource, verified, { ...matrix, sourceHashes: { 'src/subject.ts': '0'.repeat(64) } });
 
-    if (!fn) throw new Error('Target function was not inventoried.');
-
-    const matrix: StaleMatrixFixture = {
-      schemaVersion: 1,
-      configHash: base.inputHashes.config,
-      sourceHashes: { 'src/subject.ts': '0'.repeat(64) },
-      testHashes: base.inputHashes.tests,
-      functions: [
-        {
-          identity: fn.identity,
-          cases: [{ file: 'tests/target.test.mjs', name: 'verified behavior', patterns: { contract: 'present' } }],
-        },
-      ],
-    };
-
-    const stale = runFixture(source, { 'target.test.mjs': testText }, matrix);
     expect(stale.diagnostics.some((entry) => entry.code === 'matrix-invalid')).toBe(true);
     expect(buildQueue(stale).every((job) => job.kind === 'blocked')).toBe(true);
-    matrix.configHash = base.inputHashes.config;
-    matrix.sourceHashes = base.inputHashes.sources;
 
-    if (!Array.isArray(matrix.functions)) throw new Error('Matrix function rows were not created.');
-    const duplicate: unknown = matrix.functions[0];
+    const duplicateReport = runFixture(targetSource, verified, {
+      ...matrix,
+      functions: [...matrix.functions, ...matrix.functions],
+    });
 
-    if (duplicate === undefined) throw new Error('Matrix function row was not created.');
-    matrix.functions.push(duplicate);
-    const duplicateReport = runFixture(source, { 'target.test.mjs': testText }, matrix);
     expect(duplicateReport.diagnostics.some((entry) => entry.code === 'matrix-invalid')).toBe(true);
   });
 
@@ -1616,40 +1592,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
   });
 
   test('does not queue a function whose reviewed matrix has no pending patterns', () => {
-    const source = 'export function target() { return 1; }';
-    const testText = `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('target ok', () => { expect(target()).toBe(1); });`;
-    const base = runFixture(source, { 'target.test.mjs': testText });
-    const row = base.functions[0];
-
-    if (!row) throw new Error('Target function was not inventoried.');
-
-    const states = {
-      contract: 'present',
-      zombies: 'present',
-      persistence: 'present',
-      restart: 'present',
-      crossSurface: 'present',
-      cas: 'present',
-      unknown: 'present',
-      auth: 'present',
-    } as const;
-
-    const reviewed = runFixture(
-      source,
-      { 'target.test.mjs': testText },
-      {
-        schemaVersion: 1,
-        configHash: base.inputHashes.config,
-        sourceHashes: base.inputHashes.sources,
-        testHashes: base.inputHashes.tests,
-        functions: [
-          {
-            identity: row.identity,
-            cases: [{ file: 'tests/target.test.mjs', name: 'target ok', patterns: states }],
-          },
-        ],
-      },
-    );
+    const reviewed = runFixture(targetSource, targetOk, targetOkMatrix([{ ...targetCase, patterns: allPresent }]));
 
     expect(reviewed.functions[0]?.patterns.status).toBe('reviewed');
     expect(buildQueue(reviewed)).toEqual([]);
@@ -1665,28 +1608,11 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
 
     const matrix = {
       schemaVersion: 1,
-      configHash: base.inputHashes.config,
-      sourceHashes: base.inputHashes.sources,
-      testHashes: base.inputHashes.tests,
+      ...matrixHashes(base),
       functions: [
         {
           identity: first.identity,
-          cases: [
-            {
-              file: 'tests/shared.test.mjs',
-              name: 'both',
-              patterns: {
-                contract: 'missing',
-                zombies: 'present',
-                persistence: 'present',
-                restart: 'present',
-                crossSurface: 'present',
-                cas: 'present',
-                unknown: 'present',
-                auth: 'present',
-              },
-            },
-          ],
+          cases: [{ file: 'tests/shared.test.mjs', name: 'both', patterns: contractMissing }],
         },
       ],
     };
@@ -1699,18 +1625,24 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
   });
 
   test('composes reusable profiles, scenario refinements, and exact-case overrides', () => {
-    const source = 'export function target() { return 1; }';
-    const testText = `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('target ok', () => { expect(target()).toBe(1); });`;
-    const base = runFixture(source, { 'target.test.mjs': testText });
-    const row = base.functions[0];
-
-    if (!row) throw new Error('Target function was not inventoried.');
-
     const profile = {
-      schemaVersion: 2,
-      configHash: base.inputHashes.config,
-      sourceHashes: base.inputHashes.sources,
-      testHashes: base.inputHashes.tests,
+      ...targetOkMatrix(
+        [
+          {
+            ...targetCase,
+            scenario: 'ordinary-return',
+            overrides: {
+              restart: 'not-applicable',
+              crossSurface: 'not-applicable',
+              cas: 'not-applicable',
+              auth: 'not-applicable',
+            },
+            justification: 'This pure function has no persistent state or external surface.',
+          },
+        ],
+        2,
+      ),
+
       profiles: [
         {
           id: 'pure-value',
@@ -1726,28 +1658,9 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
           justification: 'This value has no persistence behavior.',
         },
       ],
-      functions: [
-        {
-          identity: row.identity,
-          cases: [
-            {
-              file: 'tests/target.test.mjs',
-              name: 'target ok',
-              scenario: 'ordinary-return',
-              overrides: {
-                restart: 'not-applicable',
-                crossSurface: 'not-applicable',
-                cas: 'not-applicable',
-                auth: 'not-applicable',
-              },
-              justification: 'This pure function has no persistent state or external surface.',
-            },
-          ],
-        },
-      ],
     };
 
-    const reviewed = runFixture(source, { 'target.test.mjs': testText }, profile);
+    const reviewed = runFixture(targetSource, targetOk, profile);
     expect(reviewed.status).toBe('reported');
     expect(reviewed.functions[0]?.patterns.status).toBe('reviewed');
     expect(reviewed.functions[0]?.patterns.notApplicable.map((entry) => entry.name)).toContain('persistence');
@@ -1755,66 +1668,28 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
   });
 
   test('preserves effective not-applicable reasons in the reviewed case and bound queue slice', () => {
-    const source = 'export function target() { return 1; }';
-    const testText = `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('target ok', () => { expect(target()).toBe(1); });`;
-    const base = runFixture(source, { 'target.test.mjs': testText });
-    const row = base.functions[0];
+    const profile = (reason: string | undefined) => ({
+      ...targetOkMatrix([{ ...targetCase, scenario: 'no-auth-boundary', justification: reason }], 2),
 
-    if (!row) throw new Error('Target function was not inventoried.');
+      profiles: [{ id: 'local-transform', patterns: contractMissing }],
 
-    const profile = (reason: string | undefined) => {
-      const profileCase = {
-        file: 'tests/target.test.mjs',
-        name: 'target ok',
-        scenario: 'no-auth-boundary',
-      };
+      scenarios: [
+        {
+          id: 'no-auth-boundary',
+          profile: 'local-transform',
+          patterns: { auth: 'not-applicable' },
+          justification: 'Scenario has no authorization boundary.',
+        },
+      ],
+    });
 
-      if (reason !== undefined) Object.assign(profileCase, { justification: reason });
-
-      return {
-        schemaVersion: 2,
-        configHash: base.inputHashes.config,
-        sourceHashes: base.inputHashes.sources,
-        testHashes: base.inputHashes.tests,
-        profiles: [
-          {
-            id: 'local-transform',
-            patterns: {
-              contract: 'missing',
-              zombies: 'present',
-              persistence: 'present',
-              restart: 'present',
-              crossSurface: 'present',
-              cas: 'present',
-              unknown: 'present',
-              auth: 'present',
-            },
-          },
-        ],
-        scenarios: [
-          {
-            id: 'no-auth-boundary',
-            profile: 'local-transform',
-            patterns: { auth: 'not-applicable' },
-            justification: 'Scenario has no authorization boundary.',
-          },
-        ],
-        functions: [
-          {
-            identity: row.identity,
-            cases: [profileCase],
-          },
-        ],
-      };
-    };
-
-    const inherited = runFixture(source, { 'target.test.mjs': testText }, profile(undefined));
+    const inherited = runFixture(targetSource, targetOk, profile(undefined));
     expect(inherited.functions[0]?.reviewedCases?.[0]?.justification).toBe('Scenario has no authorization boundary.');
     expect(buildQueue(inherited)[0]?.functions[0]?.requiredScenarios[0]?.justification).toBe(
       'Scenario has no authorization boundary.',
     );
     const reason = 'This exact case has no identity or authorization boundary.';
-    const reviewed = runFixture(source, { 'target.test.mjs': testText }, profile(reason));
+    const reviewed = runFixture(targetSource, targetOk, profile(reason));
     expect(reviewed.functions[0]?.reviewedCases?.[0]).toMatchObject({
       name: 'target ok',
       justification: reason,
@@ -1822,11 +1697,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
     });
     expect(buildQueue(reviewed)[0]?.functions[0]?.requiredScenarios[0]?.justification).toBe(reason);
 
-    const changedReason = runFixture(
-      source,
-      { 'target.test.mjs': testText },
-      profile('Changed exact-case applicability rationale.'),
-    );
+    const changedReason = runFixture(targetSource, targetOk, profile('Changed exact-case applicability rationale.'));
 
     expect(buildQueue(changedReason)[0]?.jobId).not.toBe(buildQueue(reviewed)[0]?.jobId);
   });
@@ -1845,22 +1716,12 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
 
     if (!first || !second) throw new Error('Expected both functions to be inventoried.');
 
-    const states = {
-      contract: 'missing',
-      zombies: 'present',
-      persistence: 'present',
-      restart: 'present',
-      crossSurface: 'present',
-      cas: 'present',
-      unknown: 'present',
-      auth: 'present',
-    } as const;
+    const states = contractMissing;
 
     const matrix = (rationale: string) => ({
       schemaVersion: 1,
-      configHash: base.inputHashes.config,
-      sourceHashes: base.inputHashes.sources,
-      testHashes: base.inputHashes.tests,
+      ...matrixHashes(base),
+
       functions: [
         {
           identity: first.identity,
@@ -1879,9 +1740,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
   });
 
   test('drafts bound unreviewed reusable profiles from a captured report without rescanning', () => {
-    const report = runFixture('export function target() { return 1; }', {
-      'target.test.mjs': `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('target ok', () => { expect(target()).toBe(1); });`,
-    });
+    const report = runFixture(targetSource, targetOk);
 
     const before = structuredClone(report.analysis);
     const draft = draftPatternProfiles(report);
@@ -1892,13 +1751,7 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
     expect(draft.profiles[0]?.patterns).toEqual({});
     expect(draft.functions[0]?.cases[0]?.scenario).toBe(draft.scenarios[0]?.id);
 
-    const reviewed = runFixture(
-      'export function target() { return 1; }',
-      {
-        'target.test.mjs': `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('target ok', () => { expect(target()).toBe(1); });`,
-      },
-      { ...draft },
-    );
+    const reviewed = runFixture(targetSource, targetOk, { ...draft });
 
     expect(reviewed.status).toBe('reported');
     expect(reviewed.functions[0]?.patterns.status).toBe('unreviewed');
@@ -1906,30 +1759,18 @@ test('outside self names', () => { expect(target()).toBe(1); });`,
   });
 
   test('invalid, unknown-reference, and stale reusable profiles block queue actions', () => {
-    const source = 'export function target() { return 1; }';
-    const testText = `import { test, expect } from 'bun:test';\nimport { target } from '../src/subject.ts'; test('target ok', () => { expect(target()).toBe(1); });`;
-    const base = runFixture(source, { 'target.test.mjs': testText });
-    const row = base.functions[0];
-
-    if (!row) throw new Error('Target function was not inventoried.');
-
     const profile = {
-      schemaVersion: 2,
-      configHash: base.inputHashes.config,
-      sourceHashes: base.inputHashes.sources,
-      testHashes: base.inputHashes.tests,
+      ...targetOkMatrix([{ ...targetCase, scenario: 'case' }], 2),
+
       profiles: [{ id: 'default', patterns: {} }],
       scenarios: [{ id: 'case', profile: 'missing-profile' }],
-      functions: [
-        { identity: row.identity, cases: [{ file: 'tests/target.test.mjs', name: 'target ok', scenario: 'case' }] },
-      ],
     };
 
-    const invalid = runFixture(source, { 'target.test.mjs': testText }, profile);
+    const invalid = runFixture(targetSource, targetOk, profile);
     expect(invalid.status).toBe('unknown');
     expect(buildQueue(invalid).every((job) => job.kind === 'blocked')).toBe(true);
     profile.sourceHashes = { 'src/subject.ts': '0'.repeat(64) };
-    const stale = runFixture(source, { 'target.test.mjs': testText }, profile);
+    const stale = runFixture(targetSource, targetOk, profile);
     expect(stale.diagnostics.some((entry) => entry.code === 'matrix-invalid')).toBe(true);
     expect(buildQueue(stale).every((job) => job.kind === 'blocked')).toBe(true);
   });
