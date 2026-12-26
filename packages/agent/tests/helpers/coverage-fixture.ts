@@ -13,22 +13,14 @@ export async function prepareCoverageRunnerInputs(
   packageRoot: string,
   packageFiles: string[],
 ): Promise<void> {
-  const write = (relative: string, bytes: string | Uint8Array) => {
-    const target = path.join(root, relative);
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, bytes);
-  };
+  const materialize = await captureCoverageRunnerInputs(packageRoot);
+  materialize(root, packageFiles);
+}
 
-  write('.bun-version', readFileSync(path.join(packageRoot, '.bun-version')));
-  write(
-    'package.json',
-    JSON.stringify({
-      files: packageFiles,
-      scripts: {
-        'typecheck:pinned': `bun -e "require('node:fs').writeFileSync('typecheck.marker', 'ran')"`,
-      },
-    }),
-  );
+// Capture only the source bytes. Never share a writable candidate or its lock state.
+export async function captureCoverageRunnerInputs(packageRoot: string) {
+  const pin = readFileSync(path.join(packageRoot, '.bun-version'));
+  const inert: string[] = [];
   const runtimeBytes = new Map<string, Buffer>();
 
   for (const file of coverageToolInputs) {
@@ -36,12 +28,34 @@ export async function prepareCoverageRunnerInputs(
 
     if (file.startsWith('tooling/') || file.startsWith('bin/') || file.startsWith('src/contracts/')) {
       runtimeBytes.set(file, readFileSync(path.join(packageRoot, file)));
-    } else write(file, 'inert fixture capture input\n');
+    } else inert.push(file);
   }
 
   await captureRuntimeInputClosure(packageRoot, [...runtimeBytes.keys()], [], [], runtimeBytes);
 
-  for (const [file, bytes] of runtimeBytes) if (file !== 'package.json' && file !== '.bun-version') write(file, bytes);
+  return (root: string, packageFiles: string[]) => {
+    const write = (relative: string, bytes: string | Uint8Array) => {
+      const target = path.join(root, relative);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, bytes);
+    };
+
+    write('.bun-version', pin);
+    write(
+      'package.json',
+      JSON.stringify({
+        files: packageFiles,
+        scripts: {
+          'typecheck:pinned': `bun -e "require('node:fs').writeFileSync('typecheck.marker', 'ran')"`,
+        },
+      }),
+    );
+
+    for (const file of inert) write(file, 'inert fixture capture input\n');
+
+    for (const [file, bytes] of runtimeBytes)
+      if (file !== 'package.json' && file !== '.bun-version') write(file, bytes);
+  };
 }
 
 /** Only for a completed, owned inert fixture; never follow its dependency links. */

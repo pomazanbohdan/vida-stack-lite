@@ -44,13 +44,11 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/bun/terminal-assurance-atomic.test.ts`
 - [ ] `tests/completed-readonly-capture.test.ts`
 - [ ] `tests/safe-repository-large-file-custody.test.ts`
-- [ ] `tests/coverage-runner-lock-custody.test.ts`
 - [ ] `tests/windows-exclusive-create.test.ts`
 - [ ] `tests/smoke.test.ts`
 - [ ] `tests/fuzz-install-toolchain.test.ts`
 - [ ] `tests/admitted-runtime-canonical-intake.test.ts`
 - [ ] `tests/bounded-subprocess.test.ts`
-- [ ] `tests/coverage-runner-lock-focused.test.ts`
 - [ ] `tests/quality-execution-image.test.ts`
 - [ ] `tests/bun/paused-replacement-rollover.test.ts`
 - [ ] `tests/clean-initialization-fence.test.ts`
@@ -59,7 +57,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/property.test.ts`
 - [ ] `tests/bun/ledger-schema-presence.test.ts`
 - [ ] `tests/bun/paused-resume-archive.test.ts`
-- [ ] `tests/coverage-runner-lock-selection.test.ts`
 - [ ] `tests/deep-property-runner.test.ts`
 - [ ] `tests/dependency-qualification.test.ts`
 - [ ] `tests/project-configuration-contract.test.ts`
@@ -92,7 +89,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/coverage-counters.test.ts`
 - [ ] `tests/coverage-math.test.ts`
 - [ ] `tests/coverage-provenance.test.ts`
-- [ ] `tests/coverage-runner-lock-bootstrap.test.ts`
 - [ ] `tests/coverage-test-imports.test.ts`
 - [ ] `tests/crap-applicability.test.ts`
 - [ ] `tests/fingerprint.test.ts`

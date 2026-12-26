@@ -1,15 +1,18 @@
 import { expect, test } from 'bun:test';
-import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { restoreOwnedCoverageDirectoryWrites } from './helpers/coverage-fixture.ts';
-import { createRunnerCandidate, launchRunner, write, writeCaptureProbe } from './helpers/coverage-runner-fixture.ts';
+import {
+  withRunnerCandidate,
+  expectRunnerFailure,
+  launchRunner,
+  write,
+  writeCaptureProbe,
+} from './helpers/coverage-runner-fixture.ts';
 import { requireSynchronousChildSuccess } from './helpers/synchronous-child-outcome.ts';
 
 test('focused runner retains both canonical implicit-else branch arms', async () => {
-  const root = await createRunnerCandidate();
-  let passed = false;
-
-  try {
+  await withRunnerCandidate((root) => {
     write(
       root,
       'src/runtime-kernel.ts',
@@ -53,22 +56,14 @@ console.log(${JSON.stringify(completion)});\n`,
     });
     expect(existsSync(path.join(outputRoot, 'coverage-final.json'))).toBe(false);
     expect(existsSync(path.join(outputRoot, 'coverage-run.lock'))).toBe(false);
-    passed = true;
-  } finally {
-    if (passed) {
-      restoreOwnedCoverageDirectoryWrites(root);
-      rmSync(root, { recursive: true, force: true });
-    } else console.error(`Retained failed focused implicit-else fixture: ${root}`);
-  }
+    restoreOwnedCoverageDirectoryWrites(root);
+  });
 });
 
 test.each(['sdk', 'launcher-sdk', 'no-sdk', 'review'] as const)(
   'focused SDK preparation follows test selection: %s',
   async (mode) => {
-    const root = await createRunnerCandidate();
-    let passed = false;
-
-    try {
+    await withRunnerCandidate((root) => {
       const prepared = path.join(root, 'sdk-preparation.json');
       const capture = path.join(root, 'coverage-capture-probe.json');
       const typecheck = path.join(root, 'typecheck.marker');
@@ -76,17 +71,21 @@ test.each(['sdk', 'launcher-sdk', 'no-sdk', 'review'] as const)(
       write(root, 'tests/paused-replacement-entrypoint.test.ts', 'export const launcher = true;\n');
       write(root, 'tests/configured-workflow.test.ts', 'export const sourceOnly = true;\n');
 
-      const captureSdkGuard =
-        mode === 'no-sdk'
-          ? ''
-          : `
+      const preload = writeCaptureProbe(
+        root,
+        `
+          if (evidence.selectedTestsRequireSdkArtifacts(selection.tests)) {
             if (!prepareSdkInputs) throw new Error('SDK preparation callback is missing');
-            await prepareSdkInputs({ root: capturedRoot, tests: selection.tests,
-              selectedInputs: new Map([['src/probe.ts', Buffer.from('captured-source')]]) });
-            if (!existsSync(${JSON.stringify(prepared)})) throw new Error('SDK preparation did not complete');
-          `;
+            await prepareSdkInputs({
+              root: capturedRoot,
+              tests: selection.tests,
+              selectedInputs: new Map([['src/probe.ts', Buffer.from('captured-source')]]),
+            });
+          }
+          throw new Error('focused SDK capture stop');
+        `,
+      );
 
-      const preload = writeCaptureProbe(root, `${captureSdkGuard}\nthrow new Error('focused SDK capture stop');\n`);
       const entrypoint = 'tooling/focused-sdk-options-probe.ts';
       write(
         root,
@@ -112,42 +111,35 @@ test.each(['sdk', 'launcher-sdk', 'no-sdk', 'review'] as const)(
     `,
       );
       const result = launchRunner(root, preload, {}, [], { entrypoint, timeoutMs: 4_000 });
-      expect(result.error).toBeUndefined();
-      expect(result.signal).toBeNull();
-      expect(result.status).toBe(1);
 
-      if (mode === 'sdk' || mode === 'launcher-sdk') {
-        expect(result.stderr).toContain('focused SDK capture stop');
-        const preparation: unknown = JSON.parse(readFileSync(prepared, 'utf8'));
-        expect(preparation).toEqual({
-          root,
-          typecheck_seen: true,
-          capture_seen: true,
-          captured_source: 'captured-source',
-        });
-        expect(existsSync(typecheck)).toBe(true);
-        const captured: unknown = JSON.parse(readFileSync(capture, 'utf8'));
-        expect(captured).toMatchObject({ calls: 1 });
-      } else if (mode === 'no-sdk') {
-        expect(result.stderr).toContain('focused SDK capture stop');
-        expect(existsSync(prepared)).toBe(false);
-        expect(existsSync(typecheck)).toBe(true);
-        const captured: unknown = JSON.parse(readFileSync(capture, 'utf8'));
-        expect(captured).toMatchObject({ calls: 1 });
-      } else {
-        expect(result.stderr).toContain(
+      if (mode === 'review') {
+        expectRunnerFailure(
+          result,
           'Focused coverage diagnostics cannot use historical selection or input review callbacks.',
         );
         expect(existsSync(prepared)).toBe(false);
         expect(existsSync(typecheck)).toBe(false);
         expect(existsSync(capture)).toBe(false);
+      } else {
+        expectRunnerFailure(result, 'focused SDK capture stop');
+        expect(existsSync(typecheck)).toBe(true);
+        const captured: unknown = JSON.parse(readFileSync(capture, 'utf8'));
+        expect(captured).toMatchObject({ calls: 1 });
+
+        if (mode === 'no-sdk') expect(existsSync(prepared)).toBe(false);
+        else {
+          const preparation: unknown = JSON.parse(readFileSync(prepared, 'utf8'));
+          expect(preparation).toEqual({
+            root,
+            typecheck_seen: true,
+            capture_seen: true,
+            captured_source: 'captured-source',
+          });
+        }
       }
 
+      expect(existsSync(path.join(root, 'coverage/bun-unified/coverage-run.lock'))).toBe(false);
       expect(existsSync(path.join(root, 'coverage/bun-unified/coverage-final.json'))).toBe(false);
-      passed = true;
-    } finally {
-      if (passed) rmSync(root, { recursive: true, force: true });
-      else console.error(`Retained failed focused SDK preparation fixture: ${root}`);
-    }
+    });
   },
 );

@@ -72,12 +72,13 @@ test('captured preload accepts bootstrap dependencies held as measured sources',
         VIDA_BUN_COVERAGE_TEST_SELECTION_MODE: manifest.test_selection.mode,
         VIDA_BUN_COVERAGE_ACTIVE_ARGV: JSON.stringify(manifest.active_argv),
       },
-      stdout: 'pipe',
+      stdout: 'ignore',
       stderr: 'pipe',
     });
 
     const [status, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
 
+    expect(child.signalCode).toBeNull();
     expect(status).toBe(1);
     expect(stderr).toContain('Captured module input closure differs from manifest inputs.');
     expect(stderr).not.toContain('Coverage bootstrap dependency is absent');

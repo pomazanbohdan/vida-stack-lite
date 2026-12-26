@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { expect } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { linkCoverageDependencies, prepareCoverageRunnerInputs } from './coverage-fixture.ts';
+import { linkCoverageDependencies, captureCoverageRunnerInputs } from './coverage-fixture.ts';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -21,11 +22,34 @@ export function write(root: string, relative: string, bytes: string | Uint8Array
   writeFileSync(target, bytes);
 }
 
+let runnerInputs: ReturnType<typeof captureCoverageRunnerInputs> | undefined;
+
+export async function withRunnerCandidate(check: (root: string) => void | Promise<void>) {
+  const root = await createRunnerCandidate();
+
+  try {
+    await check(root);
+    rmSync(root, { recursive: true, force: true });
+  } catch (error) {
+    console.error('Preserved failed coverage runner fixture at ' + root);
+    throw error;
+  }
+}
+
+export function expectRunnerFailure(result: ReturnType<typeof launchRunner>, diagnostic: string) {
+  expect(result.error).toBeUndefined();
+  expect(result.signal).toBeNull();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(diagnostic);
+}
+
 export async function createRunnerCandidate(): Promise<string> {
   const root = mkdtempSync(path.join(os.tmpdir(), 'coverage-runner-lock-candidate-'));
 
   try {
-    await prepareCoverageRunnerInputs(root, packageRoot, ['src/**', 'bin/**']);
+    runnerInputs ??= captureCoverageRunnerInputs(packageRoot);
+    const materialize = await runnerInputs;
+    materialize(root, ['src/**', 'bin/**']);
 
     for (const source of maintainedSources) write(root, source, 'export const fixture = true;\n');
     write(
@@ -197,18 +221,7 @@ await mock.module('node:child_process', () => ({
 `,
   );
 
-  return spawnSync(
-    process.execPath,
-    ['--preload', path.join(root, 'tooling/inert-timeout-preload.ts'), path.join(root, 'tooling/run-bun-coverage.ts')],
-    {
-      cwd: root,
-      encoding: 'utf8',
-      timeout: 60_000,
-      maxBuffer: 2 * 1024 * 1024,
-      windowsHide: true,
-      env: { ...process.env, BUN_OPTIONS: '' },
-    },
-  );
+  return launchRunner(root, path.join(root, 'tooling/inert-timeout-preload.ts'));
 }
 
 export function launchRunner(

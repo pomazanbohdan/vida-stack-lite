@@ -1,19 +1,18 @@
 import { expect, test } from 'bun:test';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/predicate-primitives.ts';
 import {
   createRunnerCandidate,
+  withRunnerCandidate,
+  expectRunnerFailure,
   launchInertTimeoutFixture,
   launchRunner,
   writeCaptureProbe,
 } from './helpers/coverage-runner-fixture.ts';
 
 test('real Bun coverage runner preserves a foreign lock and artifacts before staging a run', async () => {
-  const root = await createRunnerCandidate();
-  let passed = false;
-
-  try {
+  await withRunnerCandidate((root) => {
     const outputRoot = path.join(root, 'coverage', 'bun-unified');
     const runs = path.join(outputRoot, 'runs');
     mkdirSync(runs, { recursive: true });
@@ -36,10 +35,7 @@ test('real Bun coverage runner preserves a foreign lock and artifacts before sta
     const preload = writeCaptureProbe(root, "throw new Error('capture should not run under a foreign lock');");
     const result = launchRunner(root, preload);
 
-    expect(result.error).toBeUndefined();
-    expect(result.signal).toBeNull();
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Bun coverage run is already locked; preserve existing custody.');
+    expectRunnerFailure(result, 'Bun coverage run is already locked; preserve existing custody.');
     expect(readFileSync(reportPath)).toEqual(reportBytes);
     expect(readFileSync(stagingPath)).toEqual(stagingBytes);
     expect(readFileSync(lockPath)).toEqual(lockBytes);
@@ -55,26 +51,16 @@ test('real Bun coverage runner preserves a foreign lock and artifacts before sta
 
     expect(readdirSync(runs).sort()).toEqual(priorRuns);
     expect(existsSync(path.join(root, 'coverage-capture-probe.json'))).toBe(false);
-    expect(existsSync(path.join(outputRoot, '.coverage-final.json.tmp-' + process.pid))).toBe(false);
-    passed = true;
-  } finally {
-    if (passed) rmSync(root, { recursive: true, force: true });
-    else console.error(`Preserved failed coverage runner lock fixture at ${root}`);
-  }
+    expect(readdirSync(outputRoot).filter((name) => /^\.?coverage-final\.json\.tmp-/u.test(name))).toEqual([]);
+  });
 });
 
 test('real Bun coverage runner captures once under its owned lock and cleans up after capture failure', async () => {
-  const root = await createRunnerCandidate();
-  let passed = false;
-
-  try {
+  await withRunnerCandidate((root) => {
     const outputRoot = path.join(root, 'coverage', 'bun-unified');
     const preload = writeCaptureProbe(root, "throw new Error('controlled capture failure');");
     const result = launchRunner(root, preload);
-    expect(result.error).toBeUndefined();
-    expect(result.signal).toBeNull();
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('controlled capture failure');
+    expectRunnerFailure(result, 'controlled capture failure');
     expect(readFileSync(path.join(root, 'typecheck.marker'), 'utf8')).toBe('ran');
     const observation: unknown = JSON.parse(readFileSync(path.join(root, 'coverage-capture-probe.json'), 'utf8'));
     expect(observation).toMatchObject({ calls: 1 });
@@ -101,18 +87,11 @@ test('real Bun coverage runner captures once under its owned lock and cleans up 
       quality_complete: false,
       original_error_diagnostic: { message: 'controlled capture failure' },
     });
-    passed = true;
-  } finally {
-    if (passed) rmSync(root, { recursive: true, force: true });
-    else console.error(`Preserved failed coverage single-capture fixture at ${root}`);
-  }
+  });
 });
 
 test('real Bun coverage runner preserves a foreign replacement lock after capture failure', async () => {
-  const root = await createRunnerCandidate();
-  let passed = false;
-
-  try {
+  await withRunnerCandidate((root) => {
     const outputRoot = path.join(root, 'coverage', 'bun-unified');
     const foreignPath = path.join(root, 'foreign-lock.json');
     const foreignBytes = Buffer.from('{"schema":"foreign-replacement"}\n');
@@ -127,10 +106,7 @@ test('real Bun coverage runner preserves a foreign replacement lock after captur
     );
 
     const result = launchRunner(root, preload);
-    expect(result.error).toBeUndefined();
-    expect(result.signal).toBeNull();
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('capture failed after foreign lock replacement');
+    expectRunnerFailure(result, 'capture failed after foreign lock replacement');
     expect(result.stderr).toContain('Coverage lock path no longer identifies the owned lock; preserve it.');
     const lockPath = path.join(outputRoot, 'coverage-run.lock');
     expect(readFileSync(lockPath)).toEqual(foreignBytes);
@@ -149,34 +125,20 @@ test('real Bun coverage runner preserves a foreign replacement lock after captur
     expect(String(current.dev)).toBe(foreignIdentity.dev);
     expect(String(current.ino)).toBe(foreignIdentity.ino);
     expect(existsSync(path.join(outputRoot, 'runs'))).toBe(false);
-    passed = true;
-  } finally {
-    if (passed) rmSync(root, { recursive: true, force: true });
-    else console.error(`Preserved failed coverage foreign-swap fixture at ${root}`);
-  }
+  });
 });
 
 test('real Bun coverage runner rejects captured pin drift before staging', async () => {
-  const root = await createRunnerCandidate();
-  let passed = false;
-
-  try {
+  await withRunnerCandidate((root) => {
     const outputRoot = path.join(root, 'coverage', 'bun-unified');
     const preload = writeCaptureProbe(root, "return { input_bytes: { '.bun-version': Buffer.from('0.0.0\\n') } };");
     const result = launchRunner(root, preload);
-    expect(result.error).toBeUndefined();
-    expect(result.signal).toBeNull();
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Captured Bun version differs from the selected runtime pin.');
+    expectRunnerFailure(result, 'Captured Bun version differs from the selected runtime pin.');
     const observation: unknown = JSON.parse(readFileSync(path.join(root, 'coverage-capture-probe.json'), 'utf8'));
     expect(observation).toMatchObject({ calls: 1 });
     expect(existsSync(path.join(outputRoot, 'coverage-run.lock'))).toBe(false);
     expect(existsSync(path.join(outputRoot, 'runs'))).toBe(false);
-    passed = true;
-  } finally {
-    if (passed) rmSync(root, { recursive: true, force: true });
-    else console.error(`Preserved failed coverage pin fixture at ${root}`);
-  }
+  });
 });
 
 test('an asynchronously observed coverage producer timeout retains the run but releases its reservation', async () => {
@@ -186,10 +148,7 @@ test('an asynchronously observed coverage producer timeout retains the run but r
   try {
     const result = launchInertTimeoutFixture(root);
 
-    expect(result.error).toBeUndefined();
-    expect(result.signal).toBeNull();
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Bun Test outcome is UNKNOWN');
+    expectRunnerFailure(result, 'Bun Test outcome is UNKNOWN');
     const outputRoot = path.join(root, 'coverage/bun-unified');
     const runs = readdirSync(path.join(outputRoot, 'runs'));
     expect(runs).toHaveLength(1);
@@ -209,8 +168,11 @@ test('an asynchronously observed coverage producer timeout retains the run but r
     expect(readdirSync(processDirectory)).toEqual(['observations']);
     expect(existsSync(path.join(outputRoot, 'coverage-final.json'))).toBe(false);
     const child: unknown = JSON.parse(readFileSync(path.join(root, 'direct-child-outcome.json'), 'utf8'));
-    expect(child).toMatchObject({ status: null, signal: 'SIGKILL' });
     expect(child).toMatchObject({
+      status: null,
+      signal: 'SIGKILL',
+      timeout_ms: 100,
+      error: null,
       stdio: ['ignore', 'inherit', 'inherit'],
       buffered_output: false,
       test_timeout: '5000',
@@ -247,11 +209,6 @@ test('an asynchronously observed coverage producer timeout retains the run but r
       reservationSafeToRelease: true,
       resourceSafeToAdvance: false,
     });
-    expect(child).toHaveProperty('timeout_ms');
-
-    if (!isObjectValue(child) || child === null || !('timeout_ms' in child))
-      throw new Error('Expected bounded native async producer timeout');
-    expect(child.timeout_ms).toBe(100);
     // The owner uses its explicit timer, rather than an opaque spawn timeout.
     expect(child).not.toHaveProperty('suite_timeout');
 
@@ -270,7 +227,6 @@ test('an asynchronously observed coverage producer timeout retains the run but r
       resource_safe_to_advance: false,
       producer_observations: [{ timeout_observed: false, sigkill_observed: true, unknown: true }],
     });
-    expect(child).toHaveProperty('error', null);
     expect(existsSync(path.join(outputRoot, 'coverage-run.lock'))).toBe(false);
     passed = true;
   } finally {
