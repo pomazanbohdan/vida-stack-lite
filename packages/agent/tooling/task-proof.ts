@@ -198,11 +198,13 @@ function inspectSuite(file: string, text: string, registrationsInSource = testRe
     });
 
     const title = node.arguments[0];
+    const alias = site.conditionalAlias ? registrationInput(callee, [ast.program]) : undefined;
 
     const identity = fingerprint([
       ...scopes.filter((scope) => scope?.type === 'StringLiteral' || scope?.type === 'TemplateLiteral'),
       ...expansion,
-      callee.type === 'Identifier' ? undefined : callee,
+      callee.type === 'Identifier' ? alias : callee,
+      ...(alias?.type === 'ConditionalExpression' ? [registrationInput(alias.test, [ast.program])] : []),
       ...registrationFactories(callee, ancestors),
       registrationInput(title, ancestors),
     ]);

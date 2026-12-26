@@ -227,20 +227,20 @@ test('a retirement declaration must match one staged removal', () => {
 test('body edits to an existing disabled suite keep its disabled registration identity', () => {
   const disabledHeader = "import {describe,expect,test} from 'bun:test';import {value} from '../src/value.js';";
   const before = disabledHeader + "describe.skipIf(flag)('group',()=>{test('existing',()=>expect(value).toBe(1));});";
-  const edited = before.replace('toBe(1)', 'toBe(2)');
-  const withNewDisabled = before + "\ntest.skipIf(flag)('new',()=>expect(value).toBe(1));";
-
   const alias = header + 'const run = flag ? test.skip : test;';
   const conditional = example.replace(header + 'test(', alias + 'run(');
+  const check = (old: string, next: string) => () => stagedTaskProof(reduceSuite(old, next));
 
-  expect(stagedTaskProof(reduceSuite(before, edited))).toBeUndefined();
-  expect(() => stagedTaskProof(reduceSuite(before, withNewDisabled))).toThrow(/New disabled tests/u);
+  for (const text of [before, conditional]) expect(check(text, text.replace('toBe(1)', 'toBe(2)'))()).toBeUndefined();
+  expect(check(before, before + "test.skipIf(flag)('new',()=>expect(value).toBe(1));")).toThrow(/New disabled tests/u);
 
   for (const text of [conditional, example.replace('test(', 'test.skipIf(flag)(')])
-    expect(() => stagedTaskProof(reduceSuite(example, text))).toThrow(/New disabled tests/u);
-  expect(stagedTaskProof(reduceSuite(conditional, conditional.replace('toBe(1)', 'toBe(2)')))).toBeUndefined();
+    expect(check(example, text)).toThrow(/New disabled tests/u);
+
+  for (const choice of ['true ? test.skip : test', 'flag ? test : test.skip'])
+    expect(check(conditional, conditional.replace('flag ? test.skip : test', choice))).toThrow(/New disabled tests/u);
   const shadow = alias + "function local(run){run('hidden',()=>{});}";
-  expect(() => stagedTaskProof(reduceSuite(example, shadow))).toThrow(/Missing Bun test registration/u);
+  expect(check(example, shadow)).toThrow(/Missing Bun test registration/u);
 });
 
 test('type-only tasks retain gate controls once without requesting mutation', () => {
