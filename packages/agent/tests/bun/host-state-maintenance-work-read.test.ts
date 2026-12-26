@@ -4,10 +4,11 @@ import { sha256Hex } from '../../src/contracts/check-primitives.ts';
 import { coordinationLedgerJson } from '../../src/contracts/envelopes.ts';
 import { acquireRolloverFence, rolloverStore, withRolloverReadBudget } from '../helpers/ledger-rollover-fixture.ts';
 import type { Database } from 'bun:sqlite';
-import { canonicalJson, canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
+import { canonicalJson, canonicalJsonDigest, MAX_CANONICAL_BYTES } from '../../src/contracts/public-ingress.ts';
 import type { HostStateStore } from '../../src/host-state.ts';
 import { fixture, maintenanceBinding, maintenanceStore, workspace } from '../helpers/host-state-test-shared.ts';
 import { registerHostStateFixtureHooks } from '../helpers/host-state-test-shared.ts';
+import { reserveRequiredOperation } from '../helpers/continuation-fixture.ts';
 
 let database!: Database;
 let store!: HostStateStore;
@@ -107,6 +108,58 @@ describe('maintenance fence Work read', () => {
     expect(sha256Hex(database.serialize())).toBe(before);
     database.exec('DROP TABLE agent_host_historical_terminal_synthesis_capture');
     expect(withRolloverReadBudget(database, commit).archived_head).toEqual(head);
+  });
+
+  test('maintenance streams governance once and verifies each store generation in every scan', async () => {
+    store = maintenanceStore();
+
+    for (const id of ['alpha', 'beta']) {
+      for (let i = 0; i < 12; i++) {
+        const token = reserveRequiredOperation(store, id, sha256Hex('operation-' + i), sha256Hex('request-' + i));
+        store.transitionOperation(token, 'commit_unknown');
+        store.transitionOperation(token, 'applied', sha256Hex('result-' + i));
+      }
+    }
+
+    const query = spyOn(database, 'query');
+    const binding = maintenanceBinding();
+
+    try {
+      const held = store.acquireMaintenanceFence(binding);
+      const reads = query.mock.calls.map(([sql]) => String(sql));
+
+      // Two producer checks plus one workspace scan.
+      expect(reads.filter((sql) => sql.includes(' FROM agent_host_governance WHERE'))).toHaveLength(3);
+      expect(reads.filter((sql) => sql.includes(' FROM agent_host_governance_stores WHERE'))).toHaveLength(2);
+      await store.releaseMaintenanceFence(held);
+    } finally {
+      query.mockRestore();
+    }
+
+    const original = database
+      .query<{ digest: string }, []>("SELECT digest FROM agent_host_governance_stores WHERE store_id='beta'")
+      .get()!;
+
+    const update = database.query("UPDATE agent_host_governance_stores SET digest=? WHERE store_id='beta'");
+    update.run('0'.repeat(64));
+    const before = sha256Hex(database.serialize());
+    expect(() => store.acquireMaintenanceFence(binding)).toThrow(/governance store identity mismatch/);
+    expect(sha256Hex(database.serialize())).toEqual(before);
+    update.run(original.digest);
+
+    const last = database
+      .query<{ record_key: string; payload: string }, []>(
+        "SELECT record_key,payload FROM agent_host_governance WHERE store_id='beta' ORDER BY record_key DESC LIMIT 1",
+      )
+      .get()!;
+
+    const replace = database.query("UPDATE agent_host_governance SET payload=? WHERE store_id='beta' AND record_key=?");
+    replace.run('{}', last.record_key);
+    expect(() => store.acquireMaintenanceFence(binding)).toThrow(/row integrity differs/);
+    replace.run('x'.repeat(MAX_CANONICAL_BYTES + 1), last.record_key);
+    expect(() => store.acquireMaintenanceFence(binding)).toThrow(/payload must be text/);
+    replace.run(last.payload, last.record_key);
+    expect(store.acquireMaintenanceFence(binding).fence.status).toBe('held');
   });
 
   const denials: Readonly<Record<Fault, RegExp>> = {

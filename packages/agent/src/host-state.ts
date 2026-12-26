@@ -64,6 +64,7 @@ import {
   readLatestWorkspaceMastraSqlRow,
   readSelectedWorkspaceMastraSqlRow,
   boundedWorkspacePayloadProjection,
+  type WorkspaceGovernanceSqlRow,
   type WorkspaceMastraSqlRow,
   type WorkspaceSqlRow,
   type WorkspaceStateSqlRow,
@@ -7346,6 +7347,15 @@ export class HostStateStore {
 
     return generation;
   }
+  #assertGovernanceNamespace(storeId: string, key: string): void {
+    requireState(
+      isStringValue(storeId) &&
+        /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(storeId) &&
+        isStringValue(key) &&
+        hashPattern.test(key),
+      'governance namespace invalid',
+    );
+  }
   #governanceRead(
     storeId: string,
     kind: 'operation' | 'approval',
@@ -7355,13 +7365,7 @@ export class HostStateStore {
     digest: string;
     record: OperationReservation | WorkflowApprovalConsumptionRecord;
   } | null {
-    requireState(
-      isStringValue(storeId) &&
-        /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(storeId) &&
-        isStringValue(key) &&
-        hashPattern.test(key),
-      'governance namespace invalid',
-    );
+    this.#assertGovernanceNamespace(storeId, key);
     this.#assertDatabaseSupport();
 
     const raw = queryWorkspaceRowUnknown(
@@ -7374,7 +7378,16 @@ export class HostStateStore {
 
     if (raw === null) return null;
     const row = decodeWorkspaceSqlRow('agent_host_governance', raw, this.#workspaceId, this.#database);
-    const generation = this.#governanceGeneration(storeId);
+
+    return this.#checkedGovernanceRow(row, storeId, kind, key, this.#governanceGeneration(storeId));
+  }
+  #checkedGovernanceRow(
+    row: WorkspaceGovernanceSqlRow,
+    storeId: string,
+    kind: 'operation' | 'approval',
+    key: string,
+    generation: string,
+  ) {
     const parsed = row.value;
     assertCanonicalJsonValue(parsed, '$');
 
@@ -10003,15 +10016,26 @@ export class HostStateStore {
       );
     }
 
-    const records = this.#database
-      .query<{ store_id: string; kind: string; record_key: string }, [string]>(
-        'SELECT store_id,kind,record_key FROM agent_host_governance WHERE workspace_id=?',
-      )
-      .all(this.#workspaceId);
+    const records = this.#database.query<{ store_id: string; kind: string; record_key: string }, [string]>(
+      'SELECT workspace_id,store_id,kind,record_key,revision,digest,' +
+        boundedWorkspacePayloadProjection +
+        ' FROM agent_host_governance WHERE workspace_id=? ORDER BY store_id,kind,record_key',
+    );
 
-    for (const record of records) {
-      requireState(record.kind === 'operation' || record.kind === 'approval', 'governance kind invalid');
-      const status = this.#governanceRead(record.store_id, record.kind, record.record_key)?.record.status;
+    let current: { storeId: string; generation: string } | undefined;
+
+    for (const record of records.iterate(this.#workspaceId)) {
+      const { store_id: storeId, kind, record_key: key } = record;
+      requireState(kind === 'operation' || kind === 'approval', 'governance kind invalid');
+      this.#assertGovernanceNamespace(storeId, key);
+
+      if (!current) this.#assertDatabaseSupport();
+
+      const row = decodeWorkspaceSqlRow('agent_host_governance', record, this.#workspaceId, this.#database);
+
+      if (current?.storeId !== storeId) current = { storeId, generation: this.#governanceGeneration(storeId) };
+
+      const status = this.#checkedGovernanceRow(row, storeId, kind, key, current.generation).record.status;
       requireState(status !== 'reserved' && status !== 'commit_unknown', 'governance is not quiescent for restore');
     }
   }
