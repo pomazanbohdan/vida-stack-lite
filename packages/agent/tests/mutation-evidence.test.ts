@@ -140,6 +140,23 @@ test.each(['unresolved', 'rejected'] as const)(
   },
 );
 
+function executableIdentity(root: string, executable: string) {
+  return {
+    executable,
+    cwd: root,
+    packageRoot: root,
+    sandboxRoot: root,
+    command: [],
+    tests: [],
+    sourceFingerprint: 'a'.repeat(64),
+    testFingerprint: 'b'.repeat(64),
+    toolFingerprint: 'c'.repeat(64),
+    bunVersion: process.versions.bun!,
+    platform: process.platform,
+    arch: process.arch,
+  };
+}
+
 test('parent invocation projection matches a fresh identity and isolates command/test/file metadata aliases', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'mutation-parent-identity-'));
   let passed = false;
@@ -150,20 +167,7 @@ test('parent invocation projection matches a fresh identity and isolates command
     bytes.fill(0x62, 4 * 1024 * 1024);
     await writeFile(executable, bytes);
 
-    const input = {
-      executable,
-      cwd: root,
-      packageRoot: root,
-      sandboxRoot: root,
-      command: [],
-      tests: [],
-      sourceFingerprint: 'a'.repeat(64),
-      testFingerprint: 'b'.repeat(64),
-      toolFingerprint: 'c'.repeat(64),
-      bunVersion: process.versions.bun!,
-      platform: process.platform,
-      arch: process.arch,
-    };
+    const input = executableIdentity(root, executable);
 
     const observation = await collectExecutionIdentity(input);
     expect(observation.bun_executable_sha256).toBe(createHash('sha256').update(bytes).digest('hex'));
@@ -196,20 +200,7 @@ test('fresh validation boundary detects both byte drift and same-byte inode repl
     const executable = path.join(root, 'fixture-executable');
     await writeFile(executable, 'original controlled image');
 
-    const input = {
-      executable,
-      cwd: root,
-      packageRoot: root,
-      sandboxRoot: root,
-      command: [],
-      tests: [],
-      sourceFingerprint: 'a'.repeat(64),
-      testFingerprint: 'b'.repeat(64),
-      toolFingerprint: 'c'.repeat(64),
-      bunVersion: process.versions.bun!,
-      platform: process.platform,
-      arch: process.arch,
-    };
+    const input = executableIdentity(root, executable);
 
     const original = await collectExecutionIdentity(input);
     await writeFile(executable, 'modified controlled image');
@@ -283,100 +274,63 @@ describe('mutation JUnit attribution', () => {
     }
   });
 
+  function assertionBody(file = 'tests/one.test.mjs', id = 1, source: 'bun-expect' | 'node-assert' = 'bun-expect') {
+    return {
+      schema: 'MutationBodyEvent/v1',
+      test_file: file,
+      kind: 'body',
+      body_id: id,
+      assertion_cause: true,
+      assertion_source: source,
+    } satisfies MutationBodyEvent;
+  }
+
+  function hookError(hook: string, file = 'tests/one.test.mjs'): MutationBodyEvent {
+    return { schema: 'MutationBodyEvent/v1', test_file: file, kind: 'hook', hook, error_observed: true };
+  }
+
+  function expectUnproven(result: ReturnType<typeof junitOutcome>, exitCode: number) {
+    expect(result.outcome).toBe('unproven');
+    expect(confirmedRunnerOutcome(exitCode, result.outcome)).toBe('unknown');
+  }
+
+  const singleFailure = (file: string, id: number, rootTests = 1, suiteTests = 1) =>
+    `<testsuites name="bun test" tests="${rootTests}" assertions="1" failures="1" skipped="0"><testsuite file="${file}" tests="${suiteTests}" assertions="1" failures="1" skipped="0"><testcase name="[mutation-body:${id}] assert" file="${file}" assertions="1"><failure type="AssertionError">expected value</failure></testcase></testsuite></testsuites>`;
+
+  function subset(xml: string, events: MutationBodyEvent[] = []) {
+    return junitOutcome(xml, ['tests/a.test.ts', 'tests/b.test.ts'], [], events, undefined, true);
+  }
+
   test('permits selected-suite subsets only for causally confirmed assertion kills', () => {
     const selected = ['tests/a.test.ts', 'tests/b.test.ts'];
-
-    const failing = (file: string, id: number) =>
-      `<testsuites name="bun test" tests="1" assertions="1" failures="1" skipped="0"><testsuite file="${file}" tests="1" assertions="1" failures="1" skipped="0"><testcase name="[mutation-body:${id}] assert" file="${file}" assertions="1"><failure type="AssertionError">expected value</failure></testcase></testsuite></testsuites>`;
 
     const passing = (file: string) =>
       `<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0"><testsuite file="${file}" tests="1" assertions="1" failures="0" skipped="0"><testcase name="ok" file="${file}" assertions="1"/></testsuite></testsuites>`;
 
-    const matchingBody = [
-      {
-        schema: 'MutationBodyEvent/v1' as const,
-        test_file: 'tests/a.test.ts',
-        kind: 'body' as const,
-        body_id: 7,
-        assertion_cause: true,
-        assertion_source: 'bun-expect' as const,
-      },
-    ];
+    const matchingBody = [assertionBody('tests/a.test.ts', 7)];
+    const failure = singleFailure('tests/a.test.ts', 7);
 
-    expect(() => junitOutcome(failing('tests/a.test.ts', 7), selected, [], matchingBody)).toThrow(
-      /selected test files/u,
-    );
-    const killed = junitOutcome(failing('tests/a.test.ts', 7), selected, [], matchingBody, undefined, true);
+    expect(() => junitOutcome(failure, selected, [], matchingBody)).toThrow(/selected test files/u);
+    const killed = subset(failure, matchingBody);
     expect(killed.outcome).toBe('killed');
     expect(confirmedRunnerOutcome(1, killed.outcome)).toBe('killed');
 
-    const partialPass = junitOutcome(passing('tests/a.test.ts'), selected, [], [], undefined, true);
-    expect(partialPass.outcome).toBe('unproven');
-    expect(confirmedRunnerOutcome(0, partialPass.outcome)).toBe('unknown');
+    expectUnproven(subset(passing('tests/a.test.ts')), 0);
   });
 
   test('subset mode retains foreign, duplicate, counter, body, hook, runtime and XML denials', () => {
-    const selected = ['tests/a.test.ts', 'tests/b.test.ts'];
-
-    const body = {
-      schema: 'MutationBodyEvent/v1' as const,
-      test_file: 'tests/a.test.ts',
-      kind: 'body' as const,
-      body_id: 7,
-      assertion_cause: true,
-      assertion_source: 'bun-expect' as const,
-    };
-
-    const singleFailure = (file: string, id: number, rootTests = 1, suiteTests = 1) =>
-      `<testsuites name="bun test" tests="${rootTests}" assertions="1" failures="1" skipped="0"><testsuite file="${file}" tests="${suiteTests}" assertions="1" failures="1" skipped="0"><testcase name="[mutation-body:${id}] assert" file="${file}" assertions="1"><failure type="AssertionError">expected value</failure></testcase></testsuite></testsuites>`;
-
-    expect(() =>
-      junitOutcome(singleFailure('tests/foreign.test.ts', 7), selected, [], [body], undefined, true),
-    ).toThrow(/selected test files/u);
+    const body = assertionBody('tests/a.test.ts', 7);
+    expect(() => subset(singleFailure('tests/foreign.test.ts', 7), [body])).toThrow(/selected test files/u);
     const duplicateSuite = `<testsuites name="bun test" tests="2" assertions="2" failures="0" skipped="0"><testsuite file="tests/a.test.ts" tests="1" assertions="1" failures="0" skipped="0"><testcase name="one" file="tests/a.test.ts" assertions="1"/></testsuite><testsuite file="tests/a.test.ts" tests="1" assertions="1" failures="0" skipped="0"><testcase name="two" file="tests/a.test.ts" assertions="1"/></testsuite></testsuites>`;
-    expect(() => junitOutcome(duplicateSuite, selected, [], [], undefined, true)).toThrow(/selected test files/u);
-    expect(() => junitOutcome(singleFailure('tests/a.test.ts', 7, 2), selected, [], [body], undefined, true)).toThrow(
-      /counter/u,
-    );
+    expect(() => subset(duplicateSuite)).toThrow(/selected test files/u);
+    expect(() => subset(singleFailure('tests/a.test.ts', 7, 2), [body])).toThrow(/counter/u);
 
-    const unmatched = { ...body, body_id: 8 };
-
-    const unmatchedResult = junitOutcome(
-      singleFailure('tests/a.test.ts', 7),
-      selected,
-      [],
-      [unmatched],
-      undefined,
-      true,
-    );
-
-    expect(unmatchedResult.outcome).toBe('unproven');
-    expect(confirmedRunnerOutcome(1, unmatchedResult.outcome)).toBe('unknown');
-
-    const hookResult = junitOutcome(
-      singleFailure('tests/a.test.ts', 7),
-      selected,
-      [],
-      [
-        body,
-        {
-          schema: 'MutationBodyEvent/v1',
-          test_file: 'tests/a.test.ts',
-          kind: 'hook',
-          hook: 'afterEach',
-          error_observed: true,
-        },
-      ],
-      undefined,
-      true,
-    );
-
-    expect(hookResult.outcome).toBe('unproven');
+    const failure = singleFailure('tests/a.test.ts', 7);
+    expectUnproven(subset(failure, [{ ...body, body_id: 8 }]), 1);
+    expect(subset(failure, [body, hookError('afterEach', 'tests/a.test.ts')]).outcome).toBe('unproven');
     const runtimeError = `<testsuites name="bun test" tests="1" assertions="0" failures="0" errors="1" skipped="0"><testsuite file="tests/a.test.ts" tests="1" assertions="0" failures="0" errors="1" skipped="0"><testcase name="runtime error" file="tests/a.test.ts" assertions="0"><error type="Error">runtime failed</error></testcase></testsuite></testsuites>`;
-    const errorResult = junitOutcome(runtimeError, selected, [], [], undefined, true);
-    expect(errorResult.outcome).toBe('unproven');
-    expect(confirmedRunnerOutcome(1, errorResult.outcome)).toBe('unknown');
-    expect(() => junitOutcome('<testsuites><', selected, [], [], undefined, true)).toThrow(/malformed/u);
+    expectUnproven(subset(runtimeError), 1);
+    expect(() => subset('<testsuites><')).toThrow(/malformed/u);
   });
 
   test('accepts a passing baseline with uninstrumented lifecycle hooks', () => {
@@ -385,78 +339,23 @@ describe('mutation JUnit attribution', () => {
     expect(confirmedRunnerOutcome(1, outcome.outcome)).toBe('unknown');
   });
 
+  const assertionReport = report({
+    failures: 1,
+    testcase:
+      '<testcase name="[mutation-body:1] assert" classname="" file="tests/one.test.mjs" assertions="1"><failure type="AssertionError">expected 2</failure></testcase>',
+  });
+
   test('keeps failed reports with uninstrumented lifecycle hooks unproven', () => {
-    const xml = report({
-      failures: 1,
-      testcase:
-        '<testcase name="[mutation-body:1] assert" classname="" file="tests/one.test.mjs" assertions="1"><failure type="AssertionError">expected 2</failure></testcase>',
-    });
-
-    const outcome = junitOutcome(
-      xml,
-      ['tests/one.test.mjs'],
-      ['tests/one.test.mjs'],
-      [
-        {
-          schema: 'MutationBodyEvent/v1',
-          test_file: 'tests/one.test.mjs',
-          kind: 'body',
-          body_id: 1,
-          assertion_cause: true,
-          assertion_source: 'bun-expect',
-        },
-      ],
-    );
-
-    expect(outcome.outcome).toBe('unproven');
-    expect(confirmedRunnerOutcome(1, outcome.outcome)).toBe('unknown');
+    expectUnproven(junitOutcome(assertionReport, ['tests/one.test.mjs'], ['tests/one.test.mjs'], [assertionBody()]), 1);
   });
 
   test('rejects an observed hook error even when JUnit reports passing cases', () => {
-    const outcome = junitOutcome(
-      report(),
-      ['tests/one.test.mjs'],
-      [],
-      [
-        {
-          schema: 'MutationBodyEvent/v1',
-          test_file: 'tests/one.test.mjs',
-          kind: 'hook',
-          hook: 'afterAll',
-          error_observed: true,
-        },
-      ],
-    );
-
-    expect(outcome.outcome).toBe('unproven');
-    expect(confirmedRunnerOutcome(0, outcome.outcome)).toBe('unknown');
+    expectUnproven(junitOutcome(report(), ['tests/one.test.mjs'], [], [hookError('afterAll')]), 0);
   });
 
   test('accepts only explicit Bun AssertionError failures as assertion evidence', () => {
-    const xml = report({
-      failures: 1,
-      testcase:
-        '<testcase name="[mutation-body:1] assert" classname="" file="tests/one.test.mjs" assertions="1"><failure type="AssertionError">expected 2</failure></testcase>',
-    });
-
-    expect(junitOutcome(xml, ['tests/one.test.mjs']).outcome).toBe('unproven');
-    expect(
-      junitOutcome(
-        xml,
-        ['tests/one.test.mjs'],
-        [],
-        [
-          {
-            schema: 'MutationBodyEvent/v1',
-            test_file: 'tests/one.test.mjs',
-            kind: 'body',
-            body_id: 1,
-            assertion_cause: true,
-            assertion_source: 'bun-expect',
-          },
-        ],
-      ).outcome,
-    ).toBe('killed');
+    expect(junitOutcome(assertionReport, ['tests/one.test.mjs']).outcome).toBe('unproven');
+    expect(junitOutcome(assertionReport, ['tests/one.test.mjs'], [], [assertionBody()]).outcome).toBe('killed');
 
     const nodeAssertionXml = report({
       assertions: 0,
@@ -465,23 +364,8 @@ describe('mutation JUnit attribution', () => {
         '<testcase name="[mutation-body:1] node assertion" classname="" file="tests/one.test.mjs" assertions="0"><failure type="AssertionError">node assertion failed</failure></testcase>',
     });
 
-    expect(
-      junitOutcome(
-        nodeAssertionXml,
-        ['tests/one.test.mjs'],
-        [],
-        [
-          {
-            schema: 'MutationBodyEvent/v1',
-            test_file: 'tests/one.test.mjs',
-            kind: 'body',
-            body_id: 1,
-            assertion_cause: true,
-            assertion_source: 'node-assert',
-          },
-        ],
-      ).outcome,
-    ).toBe('killed');
+    const nodeBody = assertionBody('tests/one.test.mjs', 1, 'node-assert');
+    expect(junitOutcome(nodeAssertionXml, ['tests/one.test.mjs'], [], [nodeBody]).outcome).toBe('killed');
   });
 
   test('keeps hook AssertionError outcomes unproven despite positive assertion counters', () => {
@@ -491,30 +375,17 @@ describe('mutation JUnit attribution', () => {
         '<testcase name="[mutation-body:1] body passes" classname="" file="tests/one.test.mjs" assertions="1"><failure type="AssertionError">hook expect failed</failure></testcase>',
     });
 
-    expect(
-      junitOutcome(
-        xml,
-        ['tests/one.test.mjs'],
-        [],
-        [
-          {
-            schema: 'MutationBodyEvent/v1',
-            test_file: 'tests/one.test.mjs',
-            kind: 'body',
-            body_id: 1,
-            assertion_cause: true,
-            assertion_source: 'bun-expect',
-          },
-          {
-            schema: 'MutationBodyEvent/v1',
-            test_file: 'tests/one.test.mjs',
-            kind: 'hook',
-            hook: 'afterEach',
-            error_observed: true,
-          },
-        ],
-      ).outcome,
-    ).toBe('unproven');
+    expect(junitOutcome(xml, ['tests/one.test.mjs'], [], [assertionBody(), hookError('afterEach')]).outcome).toBe(
+      'unproven',
+    );
+
+    // Bail can omit a selected suite from JUnit even though its hook reported an error.
+    const omitted = 'tests/two.test.mjs';
+    const selected = ['tests/one.test.mjs', omitted];
+    const partial = (events: MutationBodyEvent[]) => junitOutcome(xml, selected, [], events, undefined, true);
+
+    expect(partial([assertionBody()]).outcome).toBe('killed');
+    expectUnproven(partial([assertionBody(), hookError('beforeAll', omitted)]), 1);
   });
 
   test('admits only exact bounded body and hook events', () => {
@@ -529,32 +400,23 @@ describe('mutation JUnit attribution', () => {
 
   test('parses strict activation observations and binds native activation to the selected ID', () => {
     const event = {
-      schema: 'MutationBodyEvent/v1',
-      test_file: 'tests/one.test.mjs',
-      kind: 'body',
-      body_id: 1,
-      assertion_cause: true,
-      assertion_source: 'bun-expect',
+      ...assertionBody(),
       activation: { mutant_id: 'mutant-7', hit_count: 2 },
     } satisfies MutationBodyEvent;
 
-    const parsed = parseMutationBodyEvents(Buffer.from(`${JSON.stringify(event)}\n`), ['tests/one.test.mjs']);
+    const parse = (json: string) => parseMutationBodyEvents(Buffer.from(json + '\n'), ['tests/one.test.mjs']);
+
+    const parsed = parse(JSON.stringify(event));
     expect(parsed).toEqual([event]);
     expect(nativeMutationActivationHitCount(parsed, 'mutant-7')).toBe(2);
     expect(nativeMutationActivationHitCount([], 'mutant-7')).toBeUndefined();
     expect(nativeMutationActivationHitCount([], null)).toBeUndefined();
 
-    const inactive = parseMutationBodyEvents(
-      Buffer.from(`${JSON.stringify({ ...event, activation: { mutant_id: 'mutant-7', hit_count: 0 } })}\n`),
-      ['tests/one.test.mjs'],
-    );
+    const inactive = parse(JSON.stringify({ ...event, activation: { mutant_id: 'mutant-7', hit_count: 0 } }));
 
     expect(nativeMutationActivationHitCount(inactive, 'mutant-7')).toBe(0);
 
-    const foreign = parseMutationBodyEvents(
-      Buffer.from(`${JSON.stringify({ ...event, activation: { mutant_id: 'mutant-8', hit_count: 2 } })}\n`),
-      ['tests/one.test.mjs'],
-    );
+    const foreign = parse(JSON.stringify({ ...event, activation: { mutant_id: 'mutant-8', hit_count: 2 } }));
 
     expect(nativeMutationActivationHitCount(foreign, 'mutant-7', false)).toBeUndefined();
     expect(() => nativeMutationActivationHitCount(foreign, 'mutant-7')).toThrow(/foreign mutant activation/u);
@@ -571,9 +433,7 @@ describe('mutation JUnit attribution', () => {
       { ...event, activation: { mutant_id: 'mutant-7', hit_count: 1, extra: true } },
       { ...event, extra: true },
     ])
-      expect(() =>
-        parseMutationBodyEvents(Buffer.from(`${JSON.stringify(invalid)}\n`), ['tests/one.test.mjs']),
-      ).toThrow(/invalid body event/u);
+      expect(() => parse(JSON.stringify(invalid))).toThrow(/invalid body event/u);
   });
 
   test('follows relative test helpers when locating lifecycle hooks', () => {
@@ -735,6 +595,8 @@ describe('mutation execution receipts', () => {
     tool_fingerprint: identity.tool_fingerprint,
   };
 
+  const identityDigest = executionIdentityDigest(identity);
+
   const receipt = () => ({
     schema: 'MutationRunnerReceipt/v3',
     run_id: '123e4567-e89b-12d3-a456-426614174000',
@@ -745,8 +607,8 @@ describe('mutation execution receipts', () => {
     ...inputs,
     command: [...command.slice(0, -1), '--reporter-outfile=<one.xml>'],
     execution_identity: identity,
-    execution_identity_digest: executionIdentityDigest(identity),
-    execution_identity_after_digest: executionIdentityDigest(identity),
+    execution_identity_digest: identityDigest,
+    execution_identity_after_digest: identityDigest,
     spawn_error: null,
     timed_out: false,
     signal: null,
@@ -798,9 +660,10 @@ describe('mutation execution receipts', () => {
     };
 
     const captureReceipt = { ...receipt(), per_test_capture: capture };
+    const bound = { ...expected, perTestCapture: capture };
     expect(mutationReceiptMatches(captureReceipt, expected)).toBe(false);
-    expect(mutationReceiptMatches(receipt(), { ...expected, perTestCapture: capture })).toBe(false);
-    expect(mutationReceiptMatches(captureReceipt, { ...expected, perTestCapture: capture })).toBe(true);
+    expect(mutationReceiptMatches(receipt(), bound)).toBe(false);
+    expect(mutationReceiptMatches(captureReceipt, bound)).toBe(true);
 
     for (const malformed of [
       undefined,
@@ -813,17 +676,9 @@ describe('mutation execution receipts', () => {
       { ...capture, sha256: 'A'.repeat(64) },
       { ...capture, sha256: 'f'.repeat(63) },
       { ...capture, extra: true },
+      { ...capture, sha256: '8'.repeat(64) },
     ])
-      expect(
-        mutationReceiptMatches({ ...receipt(), per_test_capture: malformed }, { ...expected, perTestCapture: capture }),
-      ).toBe(false);
-
-    expect(
-      mutationReceiptMatches(
-        { ...receipt(), per_test_capture: { ...capture, sha256: '8'.repeat(64) } },
-        { ...expected, perTestCapture: capture },
-      ),
-    ).toBe(false);
+      expect(mutationReceiptMatches({ ...receipt(), per_test_capture: malformed }, bound)).toBe(false);
   });
 
   test('rejects a changed after-execution identity digest with the original identity otherwise intact', () => {
@@ -854,14 +709,18 @@ describe('mutation execution receipts', () => {
   test('requires a passing baseline and pinned Bun assertion exit result', () => {
     expect(confirmedRunnerOutcome(0, 'passed')).toBe('passed');
     expect(confirmedRunnerOutcome(1, 'killed')).toBe('killed');
-    expect(confirmedRunnerOutcome(2, 'killed')).toBe('unknown');
-    expect(confirmedRunnerOutcome(1, 'assertion-failure')).toBe('unknown');
-    expect(confirmedRunnerOutcome(2, 'assertion-failure')).toBe('unknown');
-    expect(confirmedRunnerOutcome(137, 'assertion-failure')).toBe('unknown');
-    expect(confirmedRunnerOutcome(1, 'passed')).toBe('unknown');
-    expect(confirmedRunnerOutcome(0, 'assertion-failure')).toBe('unknown');
-    expect(confirmedRunnerOutcome(null, 'assertion-failure')).toBe('unknown');
-    expect(confirmedRunnerOutcome(1, 'unproven')).toBe('unknown');
+
+    for (const [code, outcome] of [
+      [2, 'killed'],
+      [1, 'assertion-failure'],
+      [2, 'assertion-failure'],
+      [137, 'assertion-failure'],
+      [1, 'passed'],
+      [0, 'assertion-failure'],
+      [null, 'assertion-failure'],
+      [1, 'unproven'],
+    ] as const)
+      expect(confirmedRunnerOutcome(code, outcome)).toBe('unknown');
   });
 
   test('rejects stale IDs, changed selection, runtime/cwd drift, command and fingerprints', () => {

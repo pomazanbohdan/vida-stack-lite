@@ -27,8 +27,15 @@ import { isNumberValue, isObjectValue, isStringValue } from '../src/contracts/pr
 const preloadPath = fileURLToPath(new URL('../tooling/mutation-test-preload.ts', import.meta.url));
 const elapsedMatcher: unknown = expect.any(Number);
 
-async function withAdapterRoot(prefix: string, run: (root: string) => Promise<void>, retainOnFailure?: string | true) {
+async function adapterRoot(prefix: string) {
   const root = await mkdtemp(path.join(os.tmpdir(), prefix));
+  await mkdir(path.join(root, 'tests'));
+
+  return root;
+}
+
+async function withAdapterRoot(prefix: string, run: (root: string) => Promise<void>, retainOnFailure?: string | true) {
+  const root = await adapterRoot(prefix);
   let passed = false;
 
   try {
@@ -84,15 +91,15 @@ function generateAdapterImage(file: string, source: Buffer, partition: string, r
   );
 }
 
-async function copyRejectionHelper(root: string) {
-  const helperPath = fileURLToPath(new URL('./helpers/expect-rejection.ts', import.meta.url));
-  const copiedHelperPath = path.join(root, 'tests', 'helpers', 'expect-rejection.ts');
-  await mkdir(path.dirname(copiedHelperPath), { recursive: true });
-  const helperBytes = await readFile(helperPath);
-  await writeFile(copiedHelperPath, helperBytes);
-  expect(await readFile(copiedHelperPath)).toEqual(helperBytes);
+async function copyAdapterHelper(root: string, name: 'expect-rejection.ts' | 'synchronous-child-outcome.ts') {
+  const bytes = await readFile(new URL('./helpers/' + name, import.meta.url));
+  const file = path.join(root, 'tests', 'helpers', name);
 
-  return copiedHelperPath;
+  await mkdir(path.dirname(file));
+  await writeFile(file, bytes);
+  expect(await readFile(file)).toEqual(bytes);
+
+  return file;
 }
 
 async function checkModuleInitialization(root: string, localId: string) {
@@ -390,7 +397,6 @@ async function runAdapterChild(
 
   const receiptFile = path.join(root, `body-${suffix}.jsonl`);
   const junitFile = path.join(root, `junit-${suffix}.xml`);
-  await mkdir(path.join(root, 'tests'), { recursive: true });
 
   for (const entry of sourceFiles) await writeFile(entry.file, entry.body);
   await writeFile(receiptFile, '');
@@ -1056,6 +1062,19 @@ test('empty',()=>expect(true).toBe(true));`,
   );
 });
 
+async function checkUnsupported(root: string, body: string, suffix: string, message: string, ci?: 'false') {
+  const control = ci ? { ci } : {};
+  const ordinary = await runAdapterChild(root, body, 'ordinary', { exitCode: 0, ...control });
+  expect(childOutcome(ordinary).outcome).toBe('passed');
+  const unsupported = await runAdapterChild(root, body, suffix, { capture: true, ...control });
+  expect(unsupported.stderr).toContain(message);
+  expect(existsSync(path.join(root, 'adapters-' + suffix, 'per-test-coverage.json'))).toBe(false);
+  expect(() => childOutcome(unsupported)).toThrow();
+  expect(confirmedRunnerOutcome(unsupported.exitCode, 'unproven')).toBe('unknown');
+
+  return unsupported;
+}
+
 test.each([
   { label: 'todo', registration: "test.todo('planned');" },
   { label: 'it-todo', registration: "it.todo('planned');" },
@@ -1063,7 +1082,7 @@ test.each([
   { label: 'skip-if', registration: "test.skipIf(true)('planned');" },
   { label: 'each-skip', registration: "test.each([1,2]).skip('planned %i');" },
 ])('per-test capture refuses callback-less $label without changing ordinary execution', async ({ registration }) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-per-test-unsupported-'));
+  const root = await adapterRoot('vida-mutation-per-test-unsupported-');
   // A successful parent control does not dispose the child's expected UNKNOWN evidence.
   console.error('Retained unsupported per-test fixture: ' + root);
 
@@ -1071,16 +1090,14 @@ test.each([
 test('ordinary',()=>expect(true).toBe(true));
 ${registration}`;
 
-  const ordinary = await runAdapterChild(root, body, 'ordinary', { exitCode: 0 });
-  expect(childOutcome(ordinary)).toMatchObject({
-    outcome: 'passed',
-  });
-  const unsupported = await runAdapterChild(root, body, 'unsupported', { capture: true });
-  expect(unsupported.stderr).toContain('Mutation per-test capture requires a callback for every test registration.');
+  const unsupported = await checkUnsupported(
+    root,
+    body,
+    'unsupported',
+    'Mutation per-test capture requires a callback for every test registration.',
+  );
+
   expect(unsupported.events).toEqual([]);
-  expect(existsSync(path.join(root, 'adapters-unsupported', 'per-test-coverage.json'))).toBe(false);
-  expect(() => childOutcome(unsupported)).toThrow();
-  expect(confirmedRunnerOutcome(unsupported.exitCode, 'unproven')).toBe('unknown');
 });
 
 test('per-test capture accounts for skipped callbacks without rejecting conditional modifier setup', async () => {
@@ -1243,21 +1260,20 @@ test.each([
     registration: "describe('suite',async()=>{await Promise.resolve();test('body',()=>expect(true).toBe(true));});",
   },
 ])('per-test scope capture refuses unsupported describe $label', async ({ label, registration }) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-per-test-unsupported-describe-'));
+  const root = await adapterRoot('vida-mutation-per-test-unsupported-describe-');
   console.error('Retained unsupported describe fixture: ' + root);
 
   const body = `import { describe, test, expect } from 'bun:test';
 test('ordinary',()=>expect(true).toBe(true));
 ${registration}`;
 
-  const syntheticOnlyCI = label === 'only' ? { ci: 'false' as const } : {};
-  const ordinary = await runAdapterChild(root, body, 'ordinary', { exitCode: 0, ...syntheticOnlyCI });
-  expect(childOutcome(ordinary).outcome).toBe('passed');
-  const unsupported = await runAdapterChild(root, body, 'unsupported-describe', { capture: true, ...syntheticOnlyCI });
-  expect(unsupported.stderr).toContain('Mutation per-test capture does not support');
-  expect(existsSync(path.join(root, 'adapters-unsupported-describe', 'per-test-coverage.json'))).toBe(false);
-  expect(() => childOutcome(unsupported)).toThrow();
-  expect(confirmedRunnerOutcome(unsupported.exitCode, 'unproven')).toBe('unknown');
+  await checkUnsupported(
+    root,
+    body,
+    'unsupported-describe',
+    'Mutation per-test capture does not support',
+    label === 'only' ? 'false' : undefined,
+  );
 
   if (label === 'only') {
     const nativeGuard = await runAdapterChild(root, body, 'native-only-ci-guard', { capture: true, ci: 'true' });
@@ -1284,7 +1300,7 @@ ${registration}`;
 });
 
 test('per-test scope capture stays invalid after an unsupported registration error is caught', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-per-test-caught-scope-'));
+  const root = await adapterRoot('vida-mutation-per-test-caught-scope-');
   console.error('Retained caught unsupported describe fixture: ' + root);
 
   const child = await runAdapterChild(
@@ -1486,7 +1502,7 @@ test('second',async()=>{release();await detached;hit('second');expect(1).toBe(2)
 });
 
 test('per-test diagnostic preserves a timed-out pending body without claiming a kill', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'vida-mutation-per-test-pending-'));
+  const root = await adapterRoot('vida-mutation-per-test-pending-');
   // An expected timeout is retained evidence, even when this parent control passes.
   console.error('Retained expected-timeout per-test fixture: ' + root);
 
@@ -1867,7 +1883,7 @@ test.each(['false', 'runtime', 'skipped', 'interrupted'] as const)(
 
 test('real adapter confirms failure when the shared rejection helper receives fulfillment', async () => {
   await withAdapterRoot('vida-mutation-rejection-helper-', async (root) => {
-    const copiedHelperPath = await copyRejectionHelper(root);
+    const copiedHelperPath = await copyAdapterHelper(root, 'expect-rejection.ts');
 
     const child = await runAdapterChild(
       root,
@@ -1885,7 +1901,7 @@ test('real adapter observes node assert in shared async return helper for undefi
   await withAdapterRoot(
     'vida-mutation-async-returned-helper-',
     async (root) => {
-      const copiedHelperPath = await copyRejectionHelper(root);
+      const copiedHelperPath = await copyAdapterHelper(root, 'expect-rejection.ts');
 
       const child = await runAdapterChild(
         root,
@@ -1936,14 +1952,7 @@ test('real adapter attributes the maintained synchronous return helper through i
   await withAdapterRoot(
     'vida-mutation-sync-returned-helper-',
     async (root) => {
-      const sourceHelper = fileURLToPath(new URL('./helpers/expect-rejection.ts', import.meta.url));
-      const candidateHelper = path.join(root, 'tests', 'helpers', 'expect-rejection.ts');
-      await mkdir(path.dirname(candidateHelper), { recursive: true });
-      const original = await readFile(sourceHelper, 'utf8');
-      await writeFile(candidateHelper, original);
-      expect(await readFile(candidateHelper, 'utf8')).toBe(original);
-
-      const imported = JSON.stringify(candidateHelper);
+      const imported = JSON.stringify(await copyAdapterHelper(root, 'expect-rejection.ts'));
 
       const passing = await runAdapterChild(
         root,
@@ -1999,12 +2008,7 @@ test('real adapter attributes the maintained synchronous return helper through i
 
 test('child health failures never become assertion-confirmed mutation kills', async () => {
   await withAdapterRoot('vida-mutation-child-health-', async (root) => {
-    const helperPath = path.join(root, 'tests', 'helpers', 'synchronous-child-outcome.ts');
-    await mkdir(path.dirname(helperPath), { recursive: true });
-    await writeFile(
-      helperPath,
-      await readFile(fileURLToPath(new URL('./helpers/synchronous-child-outcome.ts', import.meta.url))),
-    );
+    const helperPath = await copyAdapterHelper(root, 'synchronous-child-outcome.ts');
 
     const cases = [
       { status: 1, signal: null, stdout: 'COMPLETE', stderr: '' },
@@ -2057,12 +2061,7 @@ test('real adapter keeps a consumed helper assertion unproven across module boun
 
 test('real adapter isolates overlapping helper assertion and runtime failures', async () => {
   await withAdapterRoot('vida-mutation-helper-overlap-', async (root) => {
-    const helperPath = path.join(root, 'tests', 'helpers', 'expect-rejection.ts');
-    await mkdir(path.dirname(helperPath), { recursive: true });
-    await writeFile(
-      helperPath,
-      await readFile(fileURLToPath(new URL('./helpers/expect-rejection.ts', import.meta.url))),
-    );
+    const helperPath = await copyAdapterHelper(root, 'expect-rejection.ts');
 
     const child = await runAdapterChild(
       root,
@@ -2071,20 +2070,12 @@ test('real adapter isolates overlapping helper assertion and runtime failures', 
     );
 
     expect(child.events).toHaveLength(2);
-    expect(child.events.find((event) => event.kind === 'body' && event.body_id === 1)).toMatchObject({
-      kind: 'body',
-      body_id: 1,
-      test_file: child.selectedTest,
-      assertion_cause: true,
-      assertion_source: 'bun-expect',
-    });
-    expect(child.events.find((event) => event.kind === 'body' && event.body_id === 2)).toMatchObject({
-      kind: 'body',
-      body_id: 2,
-      test_file: child.selectedTest,
-      assertion_cause: false,
-      assertion_source: null,
-    });
+
+    for (const expected of [bodyCause(1, 'bun-expect', true), bodyCause(2, null, false)]) {
+      const event = child.events.find((entry) => entry.kind === 'body' && entry.body_id === expected.body_id);
+      expect(event).toMatchObject({ ...expected, test_file: child.selectedTest });
+    }
+
     expectUnprovenFailure(child);
   });
 });
