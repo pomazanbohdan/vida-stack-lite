@@ -15,7 +15,9 @@ import { isStringValue } from '../src/contracts/predicate-primitives.ts';
 import { parseJsonUnknown, requireRecord } from './helpers/run-entrypoint-test-support.ts';
 import {
   closeUninitializedRunFixture,
-  common,
+  runArguments,
+  record,
+  blockedRun,
   invoke,
   launcher,
   packageRoot,
@@ -50,7 +52,7 @@ describe('vida-agent run entrypoint fast checks', () => {
   });
 
   test('unknown public child result retains the shared uninitialized fixture at cleanup', () => {
-    if (!existsSync(path.join(repositoryRoot, 'agent-runtime.config.v1.yaml'))) setupFixture();
+    setupFixture();
     const program = path.join(repositoryRoot, 'inert-timeout-fixture.ts');
     const configFile = path.join(repositoryRoot, 'agent-runtime.config.v1.yaml');
     const before = readFileSync(configFile);
@@ -151,7 +153,6 @@ describe('vida-agent run entrypoint fast checks', () => {
       currentMutableOutput: null,
     };
 
-    const record = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
     const recordDigest = (value: unknown) => createHash('sha256').update(record(value)).digest('hex');
     const activeMaintenancePath = path.join(root, 'maintenance-lock.v1.json');
 
@@ -187,7 +188,6 @@ describe('vida-agent run entrypoint fast checks', () => {
         schema: 'VidaCutoverMaintenanceRelease/v1',
         cutover_id: selectedGeneration.generation,
         operator: releasedLock.operator,
-        lock_sha256: recordDigest(releasedLock),
         status: 'released_by_explicit_operator_action',
       };
 
@@ -231,14 +231,12 @@ describe('vida-agent run entrypoint fast checks', () => {
   });
 
   test('validates operation and lease options before accepting a project root', async () => {
-    const args = [...common, '--workflow', 'information_research_light'].map((value, index) =>
-      common[index - 1] === '--project-root' ? 'relative-root' : value,
-    );
+    const args = [...runArguments('relative-root'), '--workflow', 'information_research_light'];
 
     const state = ['--expected-revision', '2', '--expected-digest', 'a'.repeat(64)];
     const recovery = ['--recover-expired-lease', 'true', '--rebind-current-bundle', 'true'];
     const renewal = ['--renew-lease', 'true'];
-    const intakePath = path.join(repositoryRoot, 'unused-intake.json');
+    const intakePath = path.resolve(tmpdir(), 'unused-intake.json');
     const owner = ['--native-session-handle', 'fixture-owner', '--lease-generation', '1'];
 
     for (const extra of [
@@ -250,14 +248,12 @@ describe('vida-agent run entrypoint fast checks', () => {
       ['--issue-wave', 'true', '--expected-revision', '9007199254740992', '--expected-digest', 'a'.repeat(64)],
       ['--expected-revision', '2'],
       ['--expected-digest', 'a'.repeat(64)],
-      [...recovery, ...state, '--native-session-handle', 'fixture-owner'],
-      [...recovery, ...state, '--native-session-handle', 'fixture-owner', '--lease-generation', '9007199254740992'],
-      [...recovery, ...state, '--native-session-handle', 'owner\n', '--lease-generation', '1'],
-      [...recovery, ...state, '--native-session-handle', 'a'.repeat(257), '--lease-generation', '1'],
-      [...renewal, ...state, '--native-session-handle', 'fixture-owner'],
-      [...renewal, ...state, '--native-session-handle', 'fixture-owner', '--lease-generation', '9007199254740992'],
-      [...renewal, ...state, '--native-session-handle', 'owner\n', '--lease-generation', '1'],
-      [...renewal, ...state, '--native-session-handle', 'a'.repeat(257), '--lease-generation', '1'],
+      ...[recovery, renewal].flatMap((mode) => [
+        [...mode, ...state, '--native-session-handle', 'fixture-owner'],
+        [...mode, ...state, '--native-session-handle', 'fixture-owner', '--lease-generation', '9007199254740992'],
+        [...mode, ...state, '--native-session-handle', 'owner\n', '--lease-generation', '1'],
+        [...mode, ...state, '--native-session-handle', 'a'.repeat(257), '--lease-generation', '1'],
+      ]),
       ['--native-session-handle', 'fixture-owner'],
       ['--lease-generation', '1'],
       ['--rebind-current-bundle', 'true'],
@@ -380,9 +376,8 @@ describe('vida-agent run entrypoint fast checks', () => {
       expect(requireRecord(parseJsonUnknown(chosenEqualMember.stderr), 'CLI result').code).toBe(
         'GAP-VIDA-RUN-WORKFLOW-001',
       );
-      const outsideRoot = invokeRoot([...base, '--project', 'alpha', '--work-path', 'wiki/skills/guide.md']);
-      expect(outsideRoot.status).toBe(1);
-      expect(requireRecord(parseJsonUnknown(outsideRoot.stderr), 'CLI result').code).toBe('GAP-VIDA-RUN-WORKFLOW-001');
+      const outsideRoot = await blockedRun([...base, '--project', 'alpha', '--work-path', 'wiki/skills/guide.md']);
+      expect(outsideRoot.code).toBe('GAP-VIDA-RUN-WORKFLOW-001');
 
       const ambiguous = invokeRoot([
         ...base,
@@ -396,9 +391,16 @@ describe('vida-agent run entrypoint fast checks', () => {
 
       expect(ambiguous.status).toBe(1);
       expect(requireRecord(parseJsonUnknown(ambiguous.stderr), 'CLI result').code).toBe('GAP-VIDA-RUN-CONTEXT-001');
-      const nestedForeign = invokeRoot([...base, '--project', 'broad', '--work-path', 'products/foreign/src/probe.ts']);
-      expect(nestedForeign.status).toBe(1);
-      expect(requireRecord(parseJsonUnknown(nestedForeign.stderr), 'CLI result').code).toBe('GAP-VIDA-RUN-CONTEXT-001');
+
+      const nestedForeign = await blockedRun([
+        ...base,
+        '--project',
+        'broad',
+        '--work-path',
+        'products/foreign/src/probe.ts',
+      ]);
+
+      expect(nestedForeign.code).toBe('GAP-VIDA-RUN-CONTEXT-001');
     } finally {
       if (preserveRoot) process.stderr.write(`Retained uncertain public run fixture: ${root}\n`);
       else rmSync(root, { recursive: true, force: true });

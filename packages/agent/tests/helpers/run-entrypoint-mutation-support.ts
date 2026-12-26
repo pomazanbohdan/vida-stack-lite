@@ -286,25 +286,3 @@ export const issueConfiguredFrontierWave = async (
 };
 
 /** Public CLI arguments for the fixture research Work. */
-export const mutationRunArguments = (repositoryRoot: string): string[] => [
-  '--project-root',
-  repositoryRoot,
-  '--repository',
-  'fixture-repository',
-  '--project',
-  'fixture-project',
-  '--work-path',
-  'agent-runtime-new',
-  '--work-id',
-  'work-17',
-  '--attempt',
-  '2',
-  '--scope-digest',
-  'a'.repeat(64),
-  '--team',
-  'default-development',
-  '--kind',
-  'research',
-  '--intent',
-  'information_research',
-];

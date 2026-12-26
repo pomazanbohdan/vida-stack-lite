@@ -1,85 +1,31 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import path from 'node:path';
-import { executionBudget } from '../bin/bun.ts';
 import { parseJsonUnknown, requireRecord } from './helpers/run-entrypoint-test-support.ts';
-import {
-  common,
-  invoke,
-  launcher,
-  repositoryRoot,
-  setupFixture,
-  teardownFixture,
-} from './helpers/run-entrypoint-shared.ts';
-
-setupFixture();
-
-afterAll(teardownFixture);
+import { blockedRun, runArguments, invoke, setupFixture, teardownFixture } from './helpers/run-entrypoint-shared.ts';
 
 const mutationMode = process.env.AGENT_RUNTIME_MUTATION_PART === 'bun';
 const ordinaryDescribe = mutationMode ? describe.skip : describe;
 
 ordinaryDescribe('vida-agent run entrypoint', () => {
-  test('requires every explicit argument', () => {
-    const childOptions = { budget: executionBudget(5_000, 250) };
-    const missing = invoke(common, {}, launcher, childOptions);
-    expect(missing.status).toBe(1);
-    expect(missing.stdout).toBe('');
-    expect(missing.stderr).toContain('GAP-VIDA-RUN-CLI-001');
+  const root = setupFixture();
+  afterAll(teardownFixture);
+  const common = runArguments(root);
+  const workflow = ['--workflow', 'information_research_light'];
+  const args = [...common, ...workflow];
+
+  test('requires every explicit argument', async () => {
+    expect((await blockedRun(common)).code).toBe('GAP-VIDA-RUN-CLI-001');
   });
-
-  test('rejects a raw thread authority input', () => {
-    const childOptions = { budget: executionBudget(5_000, 250) };
-
-    const rawThread = invoke(
-      [...common, '--workflow', 'information_research_light', '--thread-id', 'forged'],
-      {},
-      launcher,
-      childOptions,
-    );
-
-    expect(rawThread.status).toBe(1);
-    expect(rawThread.stderr).toContain('GAP-VIDA-RUN-CLI-001');
+  test('rejects a raw thread authority input', async () => {
+    expect((await blockedRun([...args, '--thread-id', 'forged'])).code).toBe('GAP-VIDA-RUN-CLI-001');
   });
-
-  test('rejects a legacy tenant authority input', () => {
-    const childOptions = { budget: executionBudget(5_000, 250) };
-
-    const legacyTenant = invoke(
-      [
-        '--project-root',
-        repositoryRoot,
-        '--tenant',
-        'legacy-tenant',
-        '--project',
-        'fixture-project',
-        '--work-path',
-        'agent-runtime-new',
-        '--work-id',
-        'work-17',
-        '--attempt',
-        '2',
-        '--scope-digest',
-        'a'.repeat(64),
-        '--team',
-        'default-development',
-        '--kind',
-        'research',
-        '--intent',
-        'information_research',
-        '--workflow',
-        'information_research_light',
-      ],
-      {},
-      launcher,
-      childOptions,
-    );
-
-    expect(legacyTenant.status).toBe(1);
-    expect(legacyTenant.stderr).toContain('GAP-VIDA-RUN-CLI-001');
+  test('rejects a legacy tenant authority input', async () => {
+    const candidate = [...args];
+    candidate.splice(candidate.indexOf('--repository'), 2, '--tenant', 'legacy-tenant');
+    expect((await blockedRun(candidate)).code).toBe('GAP-VIDA-RUN-CLI-001');
   });
-
   test('blocks before workflow selection when the trusted initialization binding is absent', () => {
-    const result = invoke([...common, '--workflow', 'information_research_light']);
+    const result = invoke(args);
     expect(result.status).toBe(1);
     const payload = requireRecord(parseJsonUnknown(result.stderr), 'CLI result');
     expect(payload).toMatchObject({
@@ -89,48 +35,19 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
     });
   });
 
-  test('accepts a repeatable exact project set before trusted-host binding', () => {
-    const result = invoke([
-      '--project-root',
-      repositoryRoot,
-      '--repository',
-      'fixture-repository',
-      '--project',
-      'fixture-project',
-      '--project',
-      'second-project',
-      '--work-path',
-      'agent-runtime-new',
-      '--work-id',
-      'work-17',
-      '--attempt',
-      '2',
-      '--scope-digest',
-      'a'.repeat(64),
-      '--team',
-      'default-development',
-      '--kind',
-      'research',
-      '--intent',
-      'information_research',
-      '--workflow',
-      'information_research_light',
-    ]);
-
-    expect(result.status).toBe(1);
-    expect(requireRecord(parseJsonUnknown(result.stderr), 'CLI result').code).toBe('GAP-VIDA-RUN-CONTEXT-001');
-    expect(result.stderr).not.toContain('GAP-VIDA-RUN-CLI-001');
+  test('accepts a repeatable exact project set before trusted-host binding', async () => {
+    const candidate = [...args];
+    candidate.splice(candidate.indexOf('--work-path'), 0, '--project', 'second-project');
+    const result = await blockedRun(candidate);
+    expect(result.code).toBe('GAP-VIDA-RUN-CONTEXT-001');
+    expect(JSON.stringify(result)).not.toContain('GAP-VIDA-RUN-CLI-001');
   });
-
-  test('does not bypass trusted initialization for a workflow ID that is not configured', () => {
-    const result = invoke([...common, '--workflow', 'task_execution']);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('GAP-VIDA-RUN-CONTEXT-001');
+  test('does not bypass trusted initialization for a workflow ID that is not configured', async () => {
+    expect((await blockedRun([...common, '--workflow', 'task_execution'])).code).toBe('GAP-VIDA-RUN-CONTEXT-001');
   });
-
   test('does not use process environment as project or thread authority', () => {
-    const result = invoke([...common, '--workflow', 'information_research_light'], {
-      VIDA_PROJECT_ROOT: repositoryRoot,
+    const result = invoke(args, {
+      VIDA_PROJECT_ROOT: root,
       CODEX_THREAD_ID: 'forged',
     });
 
@@ -141,33 +58,9 @@ ordinaryDescribe('vida-agent run entrypoint', () => {
 
   test('redacts absolute roots and config-derived diagnostics with a bounded stable error', () => {
     const secret = 'run-secret-' + 'x'.repeat(5000);
-    const invalidRoot = path.join(repositoryRoot, secret);
+    const invalidRoot = path.join(root, secret);
 
-    const result = invoke([
-      '--project-root',
-      invalidRoot,
-      '--repository',
-      'fixture-repository',
-      '--project',
-      'fixture-project',
-      '--work-path',
-      'agent-runtime-new',
-      '--work-id',
-      'work-17',
-      '--attempt',
-      '2',
-      '--scope-digest',
-      'a'.repeat(64),
-      '--team',
-      'default-development',
-      '--kind',
-      'research',
-      '--intent',
-      'information_research',
-      '--workflow',
-      'information_research_light',
-    ]);
-
+    const result = invoke([...runArguments(invalidRoot), ...workflow]);
     expect(result.status).toBe(1);
     const payload = requireRecord(parseJsonUnknown(result.stderr), 'CLI result');
     expect(payload).toMatchObject({

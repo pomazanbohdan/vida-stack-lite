@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { advanceCutoff, run } from '../../bin/run.ts';
+import { advanceCutoff, main, run } from '../../bin/run.ts';
 import { isFunctionValue, isObjectValue, isStringValue } from '../../src/contracts/predicate-primitives.ts';
 import type { HostStateStore, WorkIdentity, WorkState } from '../../src/host-state.ts';
 import { spawnSync } from 'node:child_process';
@@ -102,7 +102,47 @@ export const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.u
 
 export const launcher = path.join(packageRoot, 'bin', 'run.ts');
 
-export const common: string[] = [];
+export const runArguments = (root: string): string[] => [
+  '--project-root',
+  root,
+  '--repository',
+  'fixture-repository',
+  '--project',
+  'fixture-project',
+  '--work-path',
+  'agent-runtime-new',
+  '--work-id',
+  'work-17',
+  '--attempt',
+  '2',
+  '--scope-digest',
+  'a'.repeat(64),
+  '--team',
+  'default-development',
+  '--kind',
+  'research',
+  '--intent',
+  'information_research',
+];
+
+export async function blockedRun(args: string[]) {
+  const logged: string[] = [];
+  const errors: string[] = [];
+  const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
+  await main({
+    isMain: true,
+    args,
+    io: { log: (value: string) => logged.push(value), error: (value: string) => errors.push(value) },
+    exit,
+  });
+  expect(logged).toEqual([]);
+  expect(exit.exitCode).toBe(1);
+  expect(errors).toHaveLength(1);
+  const result = requireRecord(JSON.parse(errors[0]!), 'blocked CLI result');
+  expect(result).toMatchObject({ schema: 'VidaAgentRunResult/v1', status: 'blocked' });
+
+  return result;
+}
 
 export type ActiveSelectorState = Parameters<typeof advanceCutoff>[0];
 
@@ -163,30 +203,6 @@ export function setupFixture(): string {
   writeFileSync(path.join(repositoryRoot, 'AGENTS.md'), '# Uninitialized fixture\n');
 
   writeFileSync(path.join(repositoryRoot, 'AGENT.sidecar.md'), '# Uninitialized fixture\n');
-
-  common.length = 0;
-  common.push(
-    '--project-root',
-    repositoryRoot,
-    '--repository',
-    'fixture-repository',
-    '--project',
-    'fixture-project',
-    '--work-path',
-    'agent-runtime-new',
-    '--work-id',
-    'work-17',
-    '--attempt',
-    '2',
-    '--scope-digest',
-    'a'.repeat(64),
-    '--team',
-    'default-development',
-    '--kind',
-    'research',
-    '--intent',
-    'information_research',
-  );
 
   return repositoryRoot;
 }

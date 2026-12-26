@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -29,8 +29,6 @@ import {
   ownedMutationFixture,
   requireTypedFunction,
   runSuccessfully,
-  setupFixture,
-  teardownFixture,
 } from './helpers/run-entrypoint-shared.ts';
 import {
   repositoryRelative,
@@ -38,10 +36,6 @@ import {
   configuredFrontierRunArgs,
   issueConfiguredFrontierWave,
 } from './helpers/run-entrypoint-mutation-support.ts';
-
-setupFixture();
-
-afterAll(teardownFixture);
 
 describe('vida-agent run risk, scope and frontier observations', () => {
   for (const risk of ['medium', 'high'] as const) {
@@ -219,75 +213,8 @@ describe('vida-agent run risk, scope and frontier observations', () => {
     }, 'normal');
   }, 30_000);
 
-  test('rejects a reported_failed configured-frontier observation before resuming the wave', async () => {
-    await withConfiguredFrontierHostFixture(
-      async (fixture, setup) => {
-        const root = setup.root;
-
-        const {
-          request,
-          initial,
-          reportArgs,
-          stateVersion: issuedVersion,
-        } = await issueConfiguredFrontierWave(fixture, setup);
-
-        let stateVersion = issuedVersion;
-        const bridgeOpenSpy = spyOn(MastraSessionBridge, 'open');
-
-        try {
-          for (const [index, item] of initial.items.entries()) {
-            if (!isStringValue(item.issue_id)) throw new Error('Configured-frontier issue is missing its retained ID');
-            const summary = `Configured-frontier failed report ${index}`;
-
-            const observation = {
-              schema: 'VidaSessionObservation/v1',
-              action_id: item.request.action_id,
-              issue_id: item.issue_id,
-              agent_id: 'fixture:configured-frontier-failed-report',
-              tool_call_ref: 'fixture:configured-frontier-failed-report-' + index,
-              status: 'reported_failed',
-              summary,
-              output_digest: canonicalJsonDigest(summary),
-              evidence_refs: ['fixture:configured-frontier-failed-report-evidence'],
-            } as const;
-
-            const reportPath = path.join(root, `configured-frontier-failed-report-${index}.json`);
-            writeFileSync(reportPath, JSON.stringify(observation));
-            const reportArguments = reportArgs(stateVersion, reportPath);
-
-            if (index === initial.items.length - 1) {
-              await Promise.resolve(
-                expect(run(reportArguments)).rejects.toMatchObject({
-                  code: 'GAP-VIDA-RUN-CONTEXT-001',
-                  message: 'The current prewriter wave contains a failed or incomplete report.',
-                }),
-              );
-              expect(bridgeOpenSpy).not.toHaveBeenCalled();
-            } else await runSuccessfully(reportArguments);
-            const current = fixture.store.readDeliveredWorkContinuation(request.identity, request.attempt);
-
-            if (!current) throw new Error('Configured-frontier report removed its native continuation');
-            stateVersion = current.journal.version;
-          }
-        } finally {
-          bridgeOpenSpy.mockRestore();
-        }
-
-        const reported = fixture.store.readDeliveredWorkContinuation(request.identity, request.attempt);
-
-        if (!reported) throw new Error('Configured-frontier report did not remain in the native ledger');
-        expect(reported.action_status).toBe('reported');
-        expect(reported.items.map((item) => item.observation?.status)).toEqual(
-          initial.items.map(() => 'reported_failed'),
-        );
-        expect(reported.journal.state.completed).toEqual(initial.journal.state.completed);
-      },
-      'normal',
-      'unmatched-prewriter-report',
-    );
-  }, 30_000);
-
-  test('accepts a complete prewriter report before bridge resume', async () => {
+  async function verifyReports(status: 'reported_failed' | 'reported_complete') {
+    const complete = status === 'reported_complete';
     await withConfiguredFrontierHostFixture(
       async (fixture, setup) => {
         const root = setup.root;
@@ -301,39 +228,52 @@ describe('vida-agent run risk, scope and frontier observations', () => {
         } = await issueConfiguredFrontierWave(fixture, setup);
 
         let stateVersion = issuedVersion;
+        let reported = initial;
         const bridgeOpenSpy = spyOn(MastraSessionBridge, 'open');
 
         try {
-          bridgeOpenSpy.mockRejectedValue(new Error('configured-frontier-resume-sentinel'));
+          if (complete) bridgeOpenSpy.mockRejectedValue(new Error('configured-frontier-resume-sentinel'));
 
           for (const [index, item] of initial.items.entries()) {
             if (!isStringValue(item.issue_id)) throw new Error('Configured-frontier issue is missing its retained ID');
 
-            const preparation = createPrewriterPreparationObservation(
-              { issue_id: item.issue_id, request: item.request },
-              { work: successorWork, workId: request.identity.work_id },
-              request.attempt,
-            );
+            const preparation = complete
+              ? createPrewriterPreparationObservation(
+                  { issue_id: item.issue_id, request: item.request },
+                  { work: successorWork, workId: request.identity.work_id },
+                  request.attempt,
+                )
+              : undefined;
 
-            const summary = JSON.stringify(preparation);
+            const summary = preparation ? JSON.stringify(preparation) : 'Configured-frontier failed report ' + index;
+            const id = complete ? 'configured-frontier-complete-report' : 'configured-frontier-failed-report';
 
             const observation = {
               schema: 'VidaSessionObservation/v1',
               action_id: item.request.action_id,
               issue_id: item.issue_id,
-              agent_id: preparation.observer_id,
-              tool_call_ref: 'fixture:configured-frontier-complete-report-' + index,
-              status: 'reported_complete',
+              agent_id: preparation?.observer_id ?? 'fixture:configured-frontier-failed-report',
+              tool_call_ref: 'fixture:' + id + '-' + index,
+              status,
               summary,
               output_digest: canonicalJsonDigest(summary),
-              evidence_refs: preparation.evidence_refs,
+              evidence_refs: preparation?.evidence_refs ?? ['fixture:configured-frontier-failed-report-evidence'],
             } as const;
 
-            const reportPath = path.join(root, `configured-frontier-complete-report-${index}.json`);
+            const reportPath = path.join(root, `${id}-${index}.json`);
             writeFileSync(reportPath, JSON.stringify(observation));
             const reportArguments = reportArgs(stateVersion, reportPath);
 
-            if (index === initial.items.length - 1) {
+            if (index !== initial.items.length - 1) await runSuccessfully(reportArguments);
+            else if (!complete) {
+              await Promise.resolve(
+                expect(run(reportArguments)).rejects.toMatchObject({
+                  code: 'GAP-VIDA-RUN-CONTEXT-001',
+                  message: 'The current prewriter wave contains a failed or incomplete report.',
+                }),
+              );
+              expect(bridgeOpenSpy).not.toHaveBeenCalled();
+            } else {
               await Promise.resolve(
                 expect(run(reportArguments)).rejects.toThrow('configured-frontier-resume-sentinel'),
               );
@@ -341,30 +281,35 @@ describe('vida-agent run risk, scope and frontier observations', () => {
               expect(bridgeOpenSpy.mock.calls[0]?.[0]).toMatchObject({
                 configuredFrontier: { identity: request.identity, attempt: request.attempt },
               });
-            } else await runSuccessfully(reportArguments);
+            }
+
             const current = fixture.store.readDeliveredWorkContinuation(request.identity, request.attempt);
 
             if (!current) throw new Error('Configured-frontier report removed its native continuation');
+            reported = current;
             stateVersion = current.journal.version;
           }
         } finally {
           bridgeOpenSpy.mockRestore();
         }
 
-        const reported = fixture.store.readDeliveredWorkContinuation(request.identity, request.attempt);
-
-        if (!reported) throw new Error('Complete configured-frontier reports lost their native continuation');
+        expect(initial.items.length).toBeGreaterThan(0);
         expect(reported.action_status).toBe('reported');
-        expect(reported.items.map((item) => item.observation?.status)).toEqual(
-          initial.items.map(() => 'reported_complete'),
-        );
-        expect(reported.journal.state.items.map((item) => item.observation?.status)).toEqual(
-          initial.items.map(() => 'reported_complete'),
-        );
+        const statuses = initial.items.map(() => status);
+        expect(reported.items.map((item) => item.observation?.status)).toEqual(statuses);
+        expect(reported.journal.state.items.map((item) => item.observation?.status)).toEqual(statuses);
         expect(reported.journal.state.completed).toEqual(initial.journal.state.completed);
       },
       'normal',
       'unmatched-prewriter-report',
     );
+  }
+
+  test('rejects a reported_failed configured-frontier observation before resuming the wave', async () => {
+    await verifyReports('reported_failed');
+  }, 30_000);
+
+  test('accepts a complete prewriter report before bridge resume', async () => {
+    await verifyReports('reported_complete');
   }, 30_000);
 });

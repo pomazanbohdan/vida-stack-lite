@@ -133,15 +133,15 @@ test('ordinary run prepares, replays and later starts one proved pre-engine Jour
       issued_actions: [],
     });
     expect(prepared.state_version?.revision).toBe(1);
+    const journal = f.store.readWorkSessionJournal(identity);
     expect(prepared.state_version?.digest).toBe(
-      canonicalJsonDigest(requireRecord(f.store.readWorkSessionJournal(identity)?.state, 'prepared Journal state')),
+      canonicalJsonDigest(requireRecord(journal?.state, 'prepared Journal state')),
     );
-    expect(f.store.readWorkSessionJournal(identity)).toMatchObject({
+    expect(journal).toMatchObject({
       attempt: 1,
       version: prepared.state_version,
       state: { pre_engine_preparation: true, step_id: null, items: [], completed: [] },
     });
-    const journal = f.store.readWorkSessionJournal(identity);
     expect(journal?.state.work_id).toBe(s.id);
     expect(journal?.state.attempt).toBe(1);
     expect(journal?.state.run_id ?? null).toBe(host.work?.execution.run_id ?? null);

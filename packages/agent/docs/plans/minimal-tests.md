@@ -39,14 +39,11 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/runtime-config-rebind-limits.test.ts`
 - [ ] `tests/consumer-project-relocation.test.ts`
 - [ ] `tests/crap-gate-cli.test.ts`
-- [ ] `tests/run-entrypoint-fast-checks.test.ts`
 - [ ] `tests/local-work-item-hardening.test.ts`
-- [ ] `tests/run-entrypoint-mutation-frontier.test.ts`
 - [ ] `tests/writer-postimage-rollover.test.ts`
 - [ ] `tests/bun/terminal-assurance-atomic.test.ts`
 - [ ] `tests/completed-readonly-capture.test.ts`
 - [ ] `tests/safe-repository-large-file-custody.test.ts`
-- [ ] `tests/run-entrypoint-ordinary.test.ts`
 - [ ] `tests/coverage-runner-lock-custody.test.ts`
 - [ ] `tests/windows-exclusive-create.test.ts`
 - [ ] `tests/smoke.test.ts`
@@ -60,7 +57,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/consumer-configuration-frozen-relocation.test.ts`
 - [ ] `tests/host-prepared-start.test.ts`
 - [ ] `tests/property.test.ts`
-- [ ] `tests/run-entrypoint-mutation-intake.test.ts`
 - [ ] `tests/bun/ledger-schema-presence.test.ts`
 - [ ] `tests/bun/paused-resume-archive.test.ts`
 - [ ] `tests/coverage-runner-lock-selection.test.ts`
@@ -72,8 +68,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/bun/source-preflight-operations.model.test.ts`
 - [ ] `tests/product-config-adoption-v2.test.ts`
 - [ ] `tests/release-source-assurance.test.ts`
-- [ ] `tests/run-entrypoint-mutation-refusals.test.ts`
-- [ ] `tests/run-entrypoint-prepared-work.test.ts`
 - [ ] `tests/sdk-package-compatibility.test.ts`
 - [ ] `../../tests/agent/cloud-bootstrap.test.ts`
 - [ ] `tests/bun-pack-metadata.test.ts`
@@ -83,7 +77,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/implementation-scope.test.ts`
 - [ ] `tests/project-configuration-rebind-binding.test.ts`
 - [ ] `tests/project-source-domain-contract.test.ts`
-- [ ] `tests/run-entrypoint-cli-main.test.ts`
 - [ ] `tests/safe-repository-directory-custody.test.ts`
 - [ ] `tests/audit-package-context.test.ts`
 - [ ] `tests/audit-state-replay-regressions.test.ts`

@@ -5,8 +5,17 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+const source = pathToFileURL(path.resolve(packageRoot, 'bin/run.ts')).href;
+
+const blocked = {
+  schema: 'VidaAgentRunResult/v1',
+  status: 'blocked',
+  code: 'GAP-VIDA-RUN-EXECUTION-001',
+  message:
+    'The requested run was blocked by runtime validation. Next action: inspect the exact work and check its issued contract before retrying.',
+};
+
 test('run CLI main fails when the result reader closes stdout', async () => {
-  const source = pathToFileURL(path.resolve(packageRoot, 'bin/run.ts')).href;
   const program = `import { main } from ${JSON.stringify(source)}; await main({ isMain: true, execute: () => ({ status: 'fixture-success' }) });`;
 
   const child = Bun.spawn([process.execPath, '-e', program], {
@@ -37,20 +46,12 @@ const defaultRunOutputCases = [
     body: "throw new Error('fixture-private-marker');",
     status: 1,
     stdout: '',
-    stderr:
-      JSON.stringify({
-        schema: 'VidaAgentRunResult/v1',
-        status: 'blocked',
-        code: 'GAP-VIDA-RUN-EXECUTION-001',
-        message:
-          'The requested run was blocked by runtime validation. Next action: inspect the exact work and check its issued contract before retrying.',
-      }) + '\n',
+    stderr: JSON.stringify(blocked) + '\n',
   },
 ];
 
 for (const entry of defaultRunOutputCases) {
   test(`run CLI main writes complete default ${entry.name} output`, () => {
-    const source = pathToFileURL(path.resolve(packageRoot, 'bin/run.ts')).href;
     const program = `import { main } from ${JSON.stringify(source)}; await main({ isMain: true, execute: () => { ${entry.body} } });`;
     const child = spawnSync(process.execPath, ['-e', program], { encoding: 'utf8', timeout: 4000 });
     expect(child.error).toBeUndefined();
@@ -62,7 +63,6 @@ for (const entry of defaultRunOutputCases) {
 }
 
 test('run CLI main remains failed when the error reader closes stderr', async () => {
-  const source = pathToFileURL(path.resolve(packageRoot, 'bin/run.ts')).href;
   const program = `import { main } from ${JSON.stringify(source)}; await main({ isMain: true, execute: () => { throw Error('fixture failure'); } });`;
 
   const child = Bun.spawn([process.execPath, '-e', program], {
@@ -150,12 +150,6 @@ test('run CLI main sanitizes non-Error failures into one blocked diagnostic', as
     expect(logged).toEqual([]);
     expect(errors).toHaveLength(1);
     const payload: unknown = JSON.parse(errors[0]!);
-    expect(payload).toEqual({
-      schema: 'VidaAgentRunResult/v1',
-      status: 'blocked',
-      code: 'GAP-VIDA-RUN-EXECUTION-001',
-      message:
-        'The requested run was blocked by runtime validation. Next action: inspect the exact work and check its issued contract before retrying.',
-    });
+    expect(payload).toEqual(blocked);
   }
 });

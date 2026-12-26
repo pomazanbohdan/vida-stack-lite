@@ -3,15 +3,21 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { main, run } from '../bin/run.ts';
+import { run } from '../bin/run.ts';
 import { deriveWorkspaceId } from '../src/index.ts';
 import { inspectHostWorkspaceDatabase } from '../src/host-state.ts';
 import { sessionHandoffDatabasePath } from '../src/orchestration/persistent-session-handoff.ts';
-import { createFixture, record, setupFixture, teardownFixture } from './helpers/run-entrypoint-shared.ts';
-import { repositoryRelative, mutationRunArguments } from './helpers/run-entrypoint-mutation-support.ts';
+import {
+  blockedRun,
+  runArguments,
+  createFixture,
+  record,
+  setupFixture,
+  teardownFixture,
+} from './helpers/run-entrypoint-shared.ts';
+import { repositoryRelative } from './helpers/run-entrypoint-mutation-support.ts';
 
-const repositoryRoot = setupFixture();
-const common = mutationRunArguments(repositoryRoot);
+const common = runArguments(setupFixture());
 
 afterAll(teardownFixture);
 
@@ -230,78 +236,64 @@ describe('vida-agent run request refusals', () => {
     return candidate;
   };
 
+  const staleContext = {
+    code: 'GAP-VIDA-RUN-CONTEXT-001',
+    message:
+      'Phase: context binding. Reason: configured context is unavailable or stale. Next action: Inspect project initialization and configured package resources before continuing.',
+  };
+
+  const invalidArguments = {
+    code: 'GAP-VIDA-RUN-CLI-001',
+    message:
+      'Launcher arguments are incomplete or contain an unsupported option. Next action: inspect the exact work and check its issued contract before retrying.',
+  };
+
+  const invalidOperation = {
+    code: 'GAP-VIDA-RUN-EXECUTION-001',
+    message:
+      'The requested run was blocked by runtime validation. Next action: inspect the exact work and check its issued contract before retrying.',
+  };
+
   const contextDenials = [
     {
       name: 'stale repository identity',
       changed: { repository_id: 'other-repository' },
-      expected: {
-        code: 'GAP-VIDA-RUN-CONTEXT-001',
-        message:
-          'Phase: context binding. Reason: configured context is unavailable or stale. Next action: Inspect project initialization and configured package resources before continuing.',
-      },
+      expected: staleContext,
     },
     {
       name: 'stale project identity',
       changed: { project_ids: ['other-project'] },
-      expected: {
-        code: 'GAP-VIDA-RUN-CONTEXT-001',
-        message:
-          'Phase: context binding. Reason: configured context is unavailable or stale. Next action: Inspect project initialization and configured package resources before continuing.',
-      },
+      expected: staleContext,
     },
     {
       name: 'stale integrations digest',
       changed: { integrations_digest: 'b'.repeat(64) },
-      expected: {
-        code: 'GAP-VIDA-RUN-CONTEXT-001',
-        message:
-          'Phase: context binding. Reason: configured context is unavailable or stale. Next action: Inspect project initialization and configured package resources before continuing.',
-      },
+      expected: staleContext,
     },
     {
       name: 'stale config digest',
       changed: { config_digest: 'b'.repeat(64) },
-      expected: {
-        code: 'GAP-VIDA-RUN-CONTEXT-001',
-        message:
-          'Phase: context binding. Reason: configured context is unavailable or stale. Next action: Inspect project initialization and configured package resources before continuing.',
-      },
+      expected: staleContext,
     },
     {
       name: 'stale workspace identity',
       changed: { workspace_id: 'other-workspace' },
-      expected: {
-        code: 'GAP-VIDA-RUN-CONTEXT-001',
-        message:
-          'Phase: context binding. Reason: configured context is unavailable or stale. Next action: Inspect project initialization and configured package resources before continuing.',
-      },
+      expected: staleContext,
     },
     {
       name: 'stale schema digest',
       changed: { schema_sha256: 'b'.repeat(64) },
-      expected: {
-        code: 'GAP-VIDA-RUN-CONTEXT-001',
-        message:
-          'Phase: context binding. Reason: configured context is unavailable or stale. Next action: Inspect project initialization and configured package resources before continuing.',
-      },
+      expected: staleContext,
     },
     {
       name: 'incomplete CLI arguments',
       candidate: (args: readonly string[]) => args.slice(0, -2),
-      expected: {
-        code: 'GAP-VIDA-RUN-CLI-001',
-        message:
-          'Launcher arguments are incomplete or contain an unsupported option. Next action: inspect the exact work and check its issued contract before retrying.',
-      },
+      expected: invalidArguments,
     },
     {
       name: 'forged thread authority',
       candidate: (args: readonly string[]) => [...args, '--thread-id', 'forged'],
-      expected: {
-        code: 'GAP-VIDA-RUN-CLI-001',
-        message:
-          'Launcher arguments are incomplete or contain an unsupported option. Next action: inspect the exact work and check its issued contract before retrying.',
-      },
+      expected: invalidArguments,
     },
     {
       name: 'unsupported workflow',
@@ -315,20 +307,12 @@ describe('vida-agent run request refusals', () => {
     {
       name: 'invalid workflow kind',
       candidate: (args: readonly string[]) => withRunOption(args, '--kind', 'not-a-work-item-kind'),
-      expected: {
-        code: 'GAP-VIDA-RUN-EXECUTION-001',
-        message:
-          'The requested run was blocked by runtime validation. Next action: inspect the exact work and check its issued contract before retrying.',
-      },
+      expected: invalidOperation,
     },
     {
       name: 'invalid workflow intent',
       candidate: (args: readonly string[]) => withRunOption(args, '--intent', 'not-a-work-item-intent'),
-      expected: {
-        code: 'GAP-VIDA-RUN-EXECUTION-001',
-        message:
-          'The requested run was blocked by runtime validation. Next action: inspect the exact work and check its issued contract before retrying.',
-      },
+      expected: invalidOperation,
     },
   ] as const;
 
@@ -342,23 +326,10 @@ describe('vida-agent run request refusals', () => {
 
         if ('changed' in denial) writeFileSync(initializationPath, record({ ...initialization, ...denial.changed }));
         const candidate = 'candidate' in denial ? denial.candidate(args) : args;
-        const logged: string[] = [];
-        const errors: string[] = [];
-        const exit: Partial<Pick<NodeJS.Process, 'exitCode'>> = {};
-        await main({
-          isMain: true,
-          args: candidate,
-          execute: run,
-          io: {
-            log: (value: string) => logged.push(value),
-            error: (value: string) => errors.push(value),
-          },
-          exit,
-        });
-        expect(logged).toEqual([]);
-        expect(exit.exitCode).toBe(1);
-        expect(errors).toHaveLength(1);
-        expect(JSON.parse(errors[0] ?? 'null')).toEqual({
+        const before = readFileSync(initializationPath);
+        const payload = await blockedRun(candidate);
+        expect(readFileSync(initializationPath)).toEqual(before);
+        expect(payload).toEqual({
           schema: 'VidaAgentRunResult/v1',
           status: 'blocked',
           ...denial.expected,

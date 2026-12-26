@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { Database } from 'bun:sqlite';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,23 +11,20 @@ import { HostStateStore, inspectHostWorkspaceDatabase, type WorkIdentity } from 
 import { sessionHandoffDatabasePath } from '../src/orchestration/persistent-session-handoff.ts';
 import { completeOwnedCleanup } from '../tooling/owned-cleanup-completion.ts';
 import { parseTestRunPayload, requireNextActions, requireRecord } from './helpers/run-entrypoint-test-support.ts';
-import {
-  createFixture,
-  ownedMutationFixture,
-  record,
-  requireTypedFunction,
-  setupFixture,
-  teardownFixture,
-} from './helpers/run-entrypoint-shared.ts';
+import { createFixture, ownedMutationFixture, record, requireTypedFunction } from './helpers/run-entrypoint-shared.ts';
 import {
   repositoryRelative,
   observeOwnedDatabaseLifetime,
   prepareMutationIntake,
 } from './helpers/run-entrypoint-mutation-support.ts';
 
-setupFixture();
-
-afterAll(teardownFixture);
+function expectEmptyAdmission(database: ReturnType<typeof inspectHostWorkspaceDatabase>) {
+  expect({ work: database.work, journals: database.journals, attempts: database.admission_attempts }).toEqual({
+    work: [],
+    journals: [],
+    attempts: [],
+  });
+}
 
 describe('vida-agent run intake admission ledgers', () => {
   test('closes the intake ledger when a secondary project path profile fails', async () => {
@@ -90,11 +87,7 @@ describe('vida-agent run intake admission ledgers', () => {
         deriveWorkspaceId(activeConfig.repository.repository_id, root),
       );
 
-      expect({
-        work: afterFailure.work,
-        journals: afterFailure.journals,
-        attempts: afterFailure.admission_attempts,
-      }).toEqual({ work: [], journals: [], attempts: [] });
+      expectEmptyAdmission(afterFailure);
       expect(existsSync(path.join(root, missingPolicyPath))).toBe(false);
       completed = true;
     } finally {
@@ -193,11 +186,7 @@ describe('vida-agent run intake admission ledgers', () => {
         deriveWorkspaceId(config.repository.repository_id, root),
       );
 
-      expect({
-        work: after.work,
-        journals: after.journals,
-        attempts: after.admission_attempts,
-      }).toEqual({ work: [], journals: [], attempts: [] });
+      expectEmptyAdmission(after);
       completed = true;
     } finally {
       restoreDatabaseCloseSpy?.();
@@ -352,11 +341,7 @@ describe('vida-agent run intake admission ledgers', () => {
         deriveWorkspaceId(config.repository.repository_id, root),
       );
 
-      expect({
-        work: after.work,
-        journals: after.journals,
-        attempts: after.admission_attempts,
-      }).toEqual({ work: [], journals: [], attempts: [] });
+      expectEmptyAdmission(after);
       completed = true;
     } finally {
       restoreAdmissionSpy?.();
@@ -437,11 +422,7 @@ describe('vida-agent run intake admission ledgers', () => {
         deriveWorkspaceId(config.repository.repository_id, root),
       );
 
-      expect({
-        work: afterFailure.work,
-        journals: afterFailure.journals,
-        attempts: afterFailure.admission_attempts,
-      }).toEqual({ work: [], journals: [], attempts: [] });
+      expectEmptyAdmission(afterFailure);
       completed = true;
     } finally {
       restoreSnapshotSpy?.();
