@@ -1,11 +1,3 @@
-// ISC shared fixture machinery, extracted verbatim from
-// tests/initial-source-continuation.test.ts (lane B-E20bz116, S10-P2 foundation).
-// Test bodies and registrations remain byte-identical in the test file.
-// Relocation adjustments (resolved paths unchanged): bundle depth '../..';
-// sibling preload and the re-run test file referenced explicitly instead of via
-// this module's own import.meta.url; grandchild template and dynamic import
-// specifiers resolve '../../src/...' instead of '../src/...'.
-
 import { qualifiedRuntimeCodeEndpointFixture } from './qualified-runtime-code-fixture.ts';
 import {
   createInitialSourceWorkFixture,
@@ -29,7 +21,7 @@ import {
   type InitialWorkFixture,
 } from './initial-source-work-fixture.ts';
 import { expectRejection, rejectionReason } from './expect-rejection.ts';
-import { test, expect, setSystemTime, spyOn } from 'bun:test';
+import { expect, setSystemTime, spyOn } from 'bun:test';
 import { runBoundedSubprocess, subprocessFailure } from './bounded-subprocess.ts';
 import { pinnedEnvironment } from '../../bin/bun.ts';
 import { Database } from 'bun:sqlite';
@@ -378,15 +370,25 @@ async function expectRejectedMessage(pending: Promise<unknown>, pattern: RegExp)
     throw new Error('The operation rejected with an unexpected error', { cause: rejection });
 }
 
-export function expectNoChange(f: InitialWorkFixture, request: InitialSourceContinuationRequest, expire = true) {
+export function expectNoChange(
+  f: InitialWorkFixture,
+  request: InitialSourceContinuationRequest,
+  expire = true,
+  diagnostic?: RegExp,
+) {
   const beforeHost = completeHostState(hostStore(f).readHostStateSnapshot(f.identity));
   const beforeJournal = currentJournal(f);
   const invoke = () => hostStore(f).continueInitialSource(request, (state) => currentProof(f, state));
-  expect(() => (expire ? withExpiredOwner(f, invoke) : invoke())).toThrow();
+  const attempt = () => (expire ? withExpiredOwner(f, invoke) : invoke());
+
+  if (diagnostic) expect(attempt).toThrow(diagnostic);
+  else expect(attempt).toThrow();
   expect(completeHostState(hostStore(f).readHostStateSnapshot(f.identity))).toEqual(beforeHost);
   expect(currentJournal(f)).toEqual(beforeJournal);
   expect(hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1)).toBeNull();
 }
+
+const completedCase = 'INITIAL_SOURCE_CASE_COMPLETE:';
 
 async function runOwnedInitialSourceFixture(name: string, childTarget: string) {
   const root = mkdtempSync(path.join(tmpdir(), 'vida-initial-source-owned-'));
@@ -417,7 +419,12 @@ async function runOwnedInitialSourceFixture(name: string, childTarget: string) {
         },
       );
 
-      successfulExitObserved =
+      const passed = Buffer.from(result.stdout)
+        .toString('utf8')
+        .split(/\r?\n/u)
+        .filter((line) => line.startsWith(completedCase));
+
+      const exitedCleanly =
         result.closeObserved &&
         !result.timedOut &&
         result.exitCode === 0 &&
@@ -427,9 +434,15 @@ async function runOwnedInitialSourceFixture(name: string, childTarget: string) {
         result.stderrForwardingError === null &&
         !result.stdoutTruncated &&
         !result.stderrTruncated;
+
       process.stderr.write(result.stderr);
 
-      if (!successfulExitObserved) throw new Error(subprocessFailure('initial-source fixture subprocess', result));
+      if (!exitedCleanly) throw new Error(subprocessFailure('initial-source fixture subprocess', result));
+
+      if (passed.length !== 1 || passed[0] !== completedCase + name)
+        throw new Error('Expected exactly one completed Initial Source child case: ' + name);
+
+      successfulExitObserved = true;
 
       return result;
     },
@@ -441,15 +454,21 @@ async function runOwnedInitialSourceFixture(name: string, childTarget: string) {
   );
 }
 
-// Each real Host case owns its child and cleanup; existing case/child bounds stay fixed.
+export const fixtureTimeout = fixtureChild ? 60_000 : 190_000;
 
-export function registerFixtureTest(
-  name: string,
-  operation: () => Promise<void>,
-  childTarget = fileURLToPath(new URL('../initial-source-continuation.test.ts', import.meta.url)),
-) {
-  if (fixtureChild) test(name, operation);
-  else test(name, () => runOwnedInitialSourceFixture(name, childTarget), 190_000);
+export function ownedFixture(childTarget: string, operation: () => Promise<void>) {
+  return async () => {
+    const name = requireString(expect.getState().currentTestName, 'Initial Source test name');
+
+    if (fixtureChild) {
+      await operation();
+      process.stdout.write(completedCase + name + '\n');
+
+      return;
+    }
+
+    await runOwnedInitialSourceFixture(name, childTarget);
+  };
 }
 
 /** Public inspect/apply preparation stops at the real same-run unissued wave-1 frontier. */
@@ -760,6 +779,9 @@ export function withoutFrontierCodeBinding(work: WorkState) {
 }
 
 export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'crash-before' | 'crash-after') {
+  // The full recovery case owns shared refusal and replay probes before plan refresh diverges.
+  const verifyRecovery = refreshOnly === 'none';
+
   return async () => {
     await withInitialWork(async (f) => {
       holdExpiredOwnerClockForFixture(f);
@@ -958,12 +980,6 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
 
       expect(changedPaths).toEqual([changedPath]);
 
-      await expectRejectedMessage(
-        runAgent([...args, ...expectedRunVersion(writerStateVersion), '--issue-wave', 'true']),
-        /Initial Source continuation does not match the current scoped Source snapshot/,
-      );
-      expect(continuationState(f)).toEqual(beforeDrift);
-
       const writerSummary = 'The authorized source writer updated one implementation path.';
 
       const writerObservation: SessionBridgeObservation = {
@@ -988,26 +1004,34 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
         'initial-source-writer-report.json',
       );
 
-      const scopeMismatch = /Initial Source continuation does not match the current scoped Source snapshot/;
-      const issuanceMismatch = /task source writer report differs from the open authorized issuance/;
+      if (verifyRecovery) {
+        const scopeMismatch = /Initial Source continuation does not match the current scoped Source snapshot/;
+        const issuanceMismatch = /task source writer report differs from the open authorized issuance/;
 
-      const invalidReports = [
-        [{ ...writerObservation, action_id: canonicalJsonDigest('foreign initial-source action') }, scopeMismatch],
-        [{ ...writerObservation, issue_id: randomUUID() }, issuanceMismatch],
-        [
-          { ...writerObservation, host_attempt_id: canonicalJsonDigest('foreign initial-source attempt') },
-          issuanceMismatch,
-        ],
-        [{ ...writerObservation, changed_paths: [...changedPaths, 'docs/outside-scope.md'].sort() }, scopeMismatch],
-      ] as const;
-
-      for (const [invalid, diagnostic] of invalidReports) {
-        writeFileSync(writerReportPath, record(invalid));
         await expectRejectedMessage(
-          runAgent([...args, ...expectedRunVersion(writerStateVersion), '--report', writerReportPath]),
-          diagnostic,
+          runAgent([...args, ...expectedRunVersion(writerStateVersion), '--issue-wave', 'true']),
+          scopeMismatch,
         );
         expect(continuationState(f)).toEqual(beforeDrift);
+
+        const invalidReports = [
+          [{ ...writerObservation, action_id: canonicalJsonDigest('foreign initial-source action') }, scopeMismatch],
+          [{ ...writerObservation, issue_id: randomUUID() }, issuanceMismatch],
+          [
+            { ...writerObservation, host_attempt_id: canonicalJsonDigest('foreign initial-source attempt') },
+            issuanceMismatch,
+          ],
+          [{ ...writerObservation, changed_paths: [...changedPaths, 'docs/outside-scope.md'].sort() }, scopeMismatch],
+        ] as const;
+
+        for (const [invalid, diagnostic] of invalidReports) {
+          writeFileSync(writerReportPath, record(invalid));
+          await expectRejectedMessage(
+            runAgent([...args, ...expectedRunVersion(writerStateVersion), '--report', writerReportPath]),
+            diagnostic,
+          );
+          expect(continuationState(f)).toEqual(beforeDrift);
+        }
       }
 
       writeFileSync(writerReportPath, record(writerObservation));
@@ -1034,46 +1058,41 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
         commit = (candidate = request, verifyCurrent = recoveryFixture.verifyCurrent) =>
           hostStore(f).commitCompletedSourceReportRecovery(candidate, verifyCurrent);
 
-      expect(() => commit()).toThrow(/completed Source report recovery original Source ticket or claim differs/);
-      expect(continuationState(f)).toEqual(beforeRecovery);
+      if (verifyRecovery) {
+        expect(() => commit()).toThrow(/completed Source report recovery original Source ticket or claim differs/);
+        expect(continuationState(f)).toEqual(beforeRecovery);
+      }
+
       holdExpiredOwnerClockForFixture(f);
 
-      const retainedReportBytes = readFileSync(writerReportPath);
+      if (verifyRecovery) {
+        const rejectTampering = (file: string, change: (bytes: Buffer) => string) => {
+          const original = readFileSync(file);
 
-      try {
-        writeFileSync(writerReportPath, record({ ...writerObservation, summary: 'altered report body' }));
+          try {
+            writeFileSync(file, change(original));
+            expect(() => commit()).toThrow();
+          } finally {
+            writeFileSync(file, original);
+          }
+
+          expect(continuationState(f)).toEqual(beforeRecovery);
+        };
+
+        rejectTampering(writerReportPath, () => record({ ...writerObservation, summary: 'altered report body' }));
+        rejectTampering(path.join(f.root, changedPath), (bytes) => bytes.toString('utf8') + 'tampered before report\n');
+
+        const alteredProof: CompletedSourceReportRecoveryVerifyCurrent = (candidate, state) => ({
+          ...recoveryFixture.verifyCurrent(candidate, state),
+          nativeSelfAttestationDigest: canonicalJsonDigest('altered fixture proof'),
+        });
+
         expect(() => {
-          commit();
+          commit(request, alteredProof);
         }).toThrow();
-      } finally {
-        writeFileSync(writerReportPath, retainedReportBytes);
+        expect(continuationState(f)).toEqual(beforeRecovery);
       }
 
-      expect(continuationState(f)).toEqual(beforeRecovery);
-
-      const sourceFile = path.join(f.root, changedPath);
-      const evolvedSourceBytes = readFileSync(sourceFile);
-
-      try {
-        writeFileSync(sourceFile, evolvedSourceBytes.toString('utf8') + 'tampered before report\n');
-        expect(() => {
-          commit();
-        }).toThrow();
-      } finally {
-        writeFileSync(sourceFile, evolvedSourceBytes);
-      }
-
-      expect(continuationState(f)).toEqual(beforeRecovery);
-
-      const alteredProof: CompletedSourceReportRecoveryVerifyCurrent = (candidate, state) => ({
-        ...recoveryFixture.verifyCurrent(candidate, state),
-        nativeSelfAttestationDigest: canonicalJsonDigest('altered fixture proof'),
-      });
-
-      expect(() => {
-        commit(request, alteredProof);
-      }).toThrow();
-      expect(continuationState(f)).toEqual(beforeRecovery);
       const recovery = validateCompletedSourceReportRecoveryReceipt(commit());
       expect(recovery.status).toBe('completed_report_recovered');
       expect(recovery.source_write_rights).toBe(false);
@@ -1147,18 +1166,23 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
       expect(hostStore(f).readCompletedSourceReportRecoveryReceipt(f.identity, 1)).toEqual(recovery);
       expectHistorySnapshotAfterOwner(hostStore(f), afterRecovery.work);
 
-      // Exact retry models a lost acknowledgement; it returns the same immutable receipt once.
-      expect(commit()).toEqual(recovery);
-      expect(continuationState(f)).toEqual(afterRecovery);
-
-      for (const altered of [
-        { ...request, expectedJournal: { ...request.expectedJournal, revision: request.expectedJournal.revision + 1 } },
-        { ...request, nativeSessionHandle: 'fixture:foreign-controller' },
-        { ...request, reportDigest: canonicalJsonDigest('altered report identity') },
-        { ...request, currentRuntimeCodeDigest: canonicalJsonDigest('altered current code') },
-      ]) {
-        expect(() => commit(altered)).toThrow();
+      if (verifyRecovery) {
+        // Exact retry models a lost acknowledgement; it returns the same immutable receipt once.
+        expect(commit()).toEqual(recovery);
         expect(continuationState(f)).toEqual(afterRecovery);
+
+        for (const altered of [
+          {
+            ...request,
+            expectedJournal: { ...request.expectedJournal, revision: request.expectedJournal.revision + 1 },
+          },
+          { ...request, nativeSessionHandle: 'fixture:foreign-controller' },
+          { ...request, reportDigest: canonicalJsonDigest('altered report identity') },
+          { ...request, currentRuntimeCodeDigest: canonicalJsonDigest('altered current code') },
+        ]) {
+          expect(() => commit(altered)).toThrow();
+          expect(continuationState(f)).toEqual(afterRecovery);
+        }
       }
 
       // These injected endpoint proofs exercise Host consistency only, not native qualification.
@@ -1208,7 +1232,7 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
       const beforeCodeAdoption = continuationState(f),
         codeRequest = codeFixtureRequest(canonicalJsonDigest('fixture-next-code'), 'next-code');
 
-      if (refreshOnly !== 'none') {
+      if (!verifyRecovery) {
         holdExpiredOwnerClockForFixture(f);
 
         const expiredTicket = beforeCodeAdoption.ledger.tickets.find(
@@ -1257,10 +1281,10 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
           const childFile = path.join(f.root, '.tmp/refresh-publication-child.mjs');
           mkdirSync(path.dirname(childFile), { recursive: true });
 
-          for (const phase of [refreshOnly === 'crash-before' ? 'before-replacement' : 'after-replacement']) {
-            writeFileSync(path.join(f.root, planPath), oldPlanBytes);
+          const phase = refreshOnly === 'crash-before' ? 'before-replacement' : 'after-replacement';
+          writeFileSync(path.join(f.root, planPath), oldPlanBytes);
 
-            const childCode = `
+          const childCode = `
             import { Database } from 'bun:sqlite';
             import {HostStateStore} from ${JSON.stringify(new URL('../../src/host-state.ts', import.meta.url).href)};
             import {deriveWorkspaceId} from ${JSON.stringify(new URL('../../src/workspace-identity.ts', import.meta.url).href)};
@@ -1279,33 +1303,32 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
             throw Error('Crash injection was not reached');
           `;
 
-            writeFileSync(childFile, childCode);
+          writeFileSync(childFile, childCode);
 
-            const child = await runBoundedSubprocess(process.execPath, [childFile], {
-              cwd: f.root,
-              env: pinnedEnvironment(process.execPath, process.env, bundle),
-              timeoutMs: 10_000,
-            });
+          const child = await runBoundedSubprocess(process.execPath, [childFile], {
+            cwd: f.root,
+            env: pinnedEnvironment(process.execPath, process.env, bundle),
+            timeoutMs: 10_000,
+          });
 
-            expect(child.timedOut).toBe(false);
-            expect(child.signal).toBeNull();
-            expect(child.exitCode, Buffer.from(child.stderr).toString()).toBe(phase === 'before-replacement' ? 31 : 32);
-            expect(child.stderrTruncated || child.stdoutTruncated).toBe(false);
-            expect(planAccess.readBytes(historyPath, 'terminated child history')).toEqual(oldPlanBytes);
+          expect(child.timedOut).toBe(false);
+          expect(child.signal).toBeNull();
+          expect(child.exitCode, Buffer.from(child.stderr).toString()).toBe(phase === 'before-replacement' ? 31 : 32);
+          expect(child.stderrTruncated || child.stdoutTruncated).toBe(false);
+          expect(planAccess.readBytes(historyPath, 'terminated child history')).toEqual(oldPlanBytes);
 
-            const expectedBytes =
-              phase === 'before-replacement' ? oldPlanBytes : Buffer.from(JSON.stringify(newTarget, null, 2) + '\n');
+          const expectedBytes =
+            phase === 'before-replacement' ? oldPlanBytes : Buffer.from(JSON.stringify(newTarget, null, 2) + '\n');
 
-            expect(planAccess.readBytes(planPath, 'terminated child plan')).toEqual(expectedBytes);
-            expect(continuationState(f)).toEqual(beforeCodeAdoption);
-            await refreshQualifiedRuntimeCodePreparedPlan(refreshInput);
-            expect(planAccess.readBytes(planPath, 'interrupted exact retry')).toEqual(
-              Buffer.from(JSON.stringify(newTarget, null, 2) + '\n'),
-            );
-            expect(planAccess.readBytes(historyPath, 'retained interrupted history')).toEqual(oldPlanBytes);
-            expect(continuationState(f)).toEqual(beforeCodeAdoption);
-            expect(snapshotDeclaredSources(planAccess, f.documents)).toEqual(sourceBeforeRefresh);
-          }
+          expect(planAccess.readBytes(planPath, 'terminated child plan')).toEqual(expectedBytes);
+          expect(continuationState(f)).toEqual(beforeCodeAdoption);
+          await refreshQualifiedRuntimeCodePreparedPlan(refreshInput);
+          expect(planAccess.readBytes(planPath, 'interrupted exact retry')).toEqual(
+            Buffer.from(JSON.stringify(newTarget, null, 2) + '\n'),
+          );
+          expect(planAccess.readBytes(historyPath, 'retained interrupted history')).toEqual(oldPlanBytes);
+          expect(continuationState(f)).toEqual(beforeCodeAdoption);
+          expect(snapshotDeclaredSources(planAccess, f.documents)).toEqual(sourceBeforeRefresh);
 
           return;
         }
@@ -1639,50 +1662,46 @@ export function completedSourceRecoveryCase(refreshOnly: 'none' | 'guards' | 'cr
 
       let expiredRecoveryValue: unknown;
 
-      if (refreshOnly === 'none') {
-        const nativeAccess = runtimePackageAccess();
-        const originalReadBytes = nativeAccess.readBytes;
-        const originalVerifiedRead = nativeAccess.readVerifiedCaptureBytes;
+      const nativeAccess = runtimePackageAccess();
+      const originalReadBytes = nativeAccess.readBytes;
+      const originalVerifiedRead = nativeAccess.readVerifiedCaptureBytes;
 
-        if (!originalVerifiedRead)
-          throw new Error('Expired recovery caller requires the native verified package-byte reader');
-        let rawSchemaReads = 0;
-        const verifiedSchemaReads: Buffer[] = [];
+      if (!originalVerifiedRead)
+        throw new Error('Expired recovery caller requires the native verified package-byte reader');
+      let rawSchemaReads = 0;
+      const verifiedSchemaReads: Buffer[] = [];
 
-        const accessSpy = spyOn(runtimeConfig, 'runtimePackageAccess').mockImplementation(() => ({
-          ...nativeAccess,
-          readBytes(target: string, label: string): Buffer {
-            if (target === 'schemas/agent-runtime-config.v1.schema.json' && label === 'expired lease recovery schema')
-              rawSchemaReads += 1;
+      const accessSpy = spyOn(runtimeConfig, 'runtimePackageAccess').mockImplementation(() => ({
+        ...nativeAccess,
+        readBytes(target: string, label: string): Buffer {
+          if (target === 'schemas/agent-runtime-config.v1.schema.json' && label === 'expired lease recovery schema')
+            rawSchemaReads += 1;
 
-            return originalReadBytes.call(nativeAccess, target, label);
-          },
-          readVerifiedCaptureBytes(target: string, label: string, maxBytes?: number): Buffer {
-            const bytes = originalVerifiedRead.call(nativeAccess, target, label, maxBytes);
+          return originalReadBytes.call(nativeAccess, target, label);
+        },
+        readVerifiedCaptureBytes(target: string, label: string, maxBytes?: number): Buffer {
+          const bytes = originalVerifiedRead.call(nativeAccess, target, label, maxBytes);
 
-            if (target === 'schemas/agent-runtime-config.v1.schema.json' && label === 'expired lease recovery schema')
-              verifiedSchemaReads.push(Buffer.from(bytes));
+          if (target === 'schemas/agent-runtime-config.v1.schema.json' && label === 'expired lease recovery schema')
+            verifiedSchemaReads.push(Buffer.from(bytes));
 
-            return bytes;
-          },
-        }));
+          return bytes;
+        },
+      }));
 
-        try {
-          expiredRecoveryValue = await runAgent(expiredRecoveryArgs);
-        } finally {
-          accessSpy.mockRestore();
-        }
-
-        expect(verifiedSchemaReads).toHaveLength(1);
-        const verifiedSchemaBytes = verifiedSchemaReads[0];
-
-        if (!verifiedSchemaBytes) throw new Error('Expired recovery schema bytes were not observed');
-        expect(sha256(verifiedSchemaBytes)).toBe(beforeExpiredRecovery.work.binding.schema_digest);
-        expect(rawSchemaReads).toBe(0);
-        expect(snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), f.documents)).toEqual(sourceAfter);
-      } else {
+      try {
         expiredRecoveryValue = await runAgent(expiredRecoveryArgs);
+      } finally {
+        accessSpy.mockRestore();
       }
+
+      expect(verifiedSchemaReads).toHaveLength(1);
+      const verifiedSchemaBytes = verifiedSchemaReads[0];
+
+      if (!verifiedSchemaBytes) throw new Error('Expired recovery schema bytes were not observed');
+      expect(sha256(verifiedSchemaBytes)).toBe(beforeExpiredRecovery.work.binding.schema_digest);
+      expect(rawSchemaReads).toBe(0);
+      expect(snapshotDeclaredSources(requireSafeRepositoryAccess(f.root), f.documents)).toEqual(sourceAfter);
 
       const expiredRecoveryResult = requireRecord(
         expiredRecoveryValue,

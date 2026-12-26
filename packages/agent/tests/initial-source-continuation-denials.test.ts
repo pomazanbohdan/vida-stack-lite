@@ -1,4 +1,3 @@
-import { fileURLToPath } from 'node:url';
 import { qualifiedRuntimeCodeEndpointFixture } from './helpers/qualified-runtime-code-fixture.ts';
 import * as fixture from './helpers/initial-source-work-fixture.ts';
 import {
@@ -7,7 +6,8 @@ import {
   fixtureChild,
   isUnknownCallable,
   prepareInitialSourceWaveOne,
-  registerFixtureTest,
+  ownedFixture,
+  fixtureTimeout,
   withInitialWork,
   withoutFrontierCodeBinding,
 } from './helpers/initial-source-continuation-shared.ts';
@@ -199,9 +199,9 @@ function continueCode(f: Fixture, after: State, request: ReturnType<typeof fixtu
   expect(later.work.lease).toEqual(after.work.lease);
 }
 
-registerFixtureTest(
+test(
   'rebinds code at the real unissued readonly frontier without changing source authority',
-  () =>
+  ownedFixture(import.meta.path, () =>
     withInitialWork(async (f) => {
       const { request, proof, before, commit, authorization } = await prepareFrontier(f);
       const store = fixture.hostStore(f);
@@ -253,12 +253,13 @@ registerFixtureTest(
       continueCode(f, after, request);
       expect(stored()).toEqual(receipt);
     }),
-  fileURLToPath(import.meta.url),
+  ),
+  fixtureTimeout,
 );
 
-registerFixtureTest(
+test(
   'keeps an expired exact owner claim expired during code-only recovery control',
-  () =>
+  ownedFixture(import.meta.path, () =>
     withInitialWork(async (f) => {
       const { before, commit } = await prepareFrontier(f);
       const receipt = fixture.withExpiredOwner(f, () => commit());
@@ -269,12 +270,13 @@ registerFixtureTest(
       expect(after.journal).toEqual(before.journal);
       expect(receipt.rights_granted).toBe(false);
     }),
-  fileURLToPath(import.meta.url),
+  ),
+  fixtureTimeout,
 );
 
-registerFixtureTest(
+test(
   'denies changed or stale frontier proof and an issued current wave without writes',
-  () =>
+  ownedFixture(import.meta.path, () =>
     withInitialWork(async (f) => {
       const { request: base, commit, before, authorization } = await prepareFrontier(f);
       const reject = (request: typeof base) => expect(() => commit(request)).toThrow();
@@ -316,12 +318,13 @@ registerFixtureTest(
       expect(() => commit(issuedRequest, fixture.fixtureFrontierProof(issuedRequest))).toThrow();
       expect(fixture.continuationState(f)).toEqual(issuedState);
     }),
-  fileURLToPath(import.meta.url),
+  ),
+  fixtureTimeout,
 );
 
-registerFixtureTest(
+test(
   'denies a changed owner, a live owner, and an overlapping queued waiter without writes',
-  async () => {
+  ownedFixture(import.meta.path, async () => {
     for (const scenario of ['foreign', 'live', 'queued'])
       await withInitialWork(async (f) => {
         fixture.changeOneAcceptedDocument(f);
@@ -369,8 +372,8 @@ registerFixtureTest(
         const foreign = { ...request, nativeSessionHandle: 'foreign-thread' };
         expectNoChange(f, scenario === 'foreign' ? foreign : request, scenario !== 'live');
       });
-  },
-  fileURLToPath(import.meta.url),
+  }),
+  fixtureTimeout,
 );
 
 type ForgedItem = Omit<State['journal']['items'][number], 'host_reservation'> & {
@@ -396,9 +399,9 @@ function expectJournalDenial(f: Fixture, baseline: State, journal: DeniedJournal
   expect(fixture.hostStore(f).readInitialSourceContinuationReceipt(f.identity, 1)).toBeNull();
 }
 
-registerFixtureTest(
+test(
   'denies preparation and possible exposure on an unissued initial wave',
-  async () => {
+  ownedFixture(import.meta.path, async () => {
     for (const marker of ['preparing', 'possible'] as const)
       await withInitialWork(async (f) => {
         fixture.changeOneAcceptedDocument(f);
@@ -406,13 +409,13 @@ registerFixtureTest(
         const journal: State['journal'] = { ...baseline.journal, research_wave_exposure: marker };
         expectJournalDenial(f, baseline, journal);
       });
-  },
-  fileURLToPath(import.meta.url),
+  }),
+  fixtureTimeout,
 );
 
-registerFixtureTest(
+test(
   'denies an issued unknown wave, a reserved wave, and any observed first action',
-  async () => {
+  ownedFixture(import.meta.path, async () => {
     for (const scenario of ['issued', 'reserved', 'observed'])
       await withInitialWork(async (f) => {
         fixture.changeOneAcceptedDocument(f);
@@ -490,6 +493,6 @@ registerFixtureTest(
 
         expectNoChange(f, fixture.initialRequest(f));
       });
-  },
-  fileURLToPath(import.meta.url),
+  }),
+  fixtureTimeout,
 );

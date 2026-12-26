@@ -31,9 +31,6 @@ title: Ревізія тестів Agent у межах лімітів
 
 - [ ] `tests/automatic-work-correction.test.ts`
 - [ ] `tests/documentation-policy-transition.test.ts`
-- [ ] `tests/initial-source-continuation-recovery-tail.test.ts`
-- [ ] `tests/initial-source-continuation-recovery-none.test.ts`
-- [ ] `tests/initial-source-continuation-recovery-guards.test.ts`
 - [ ] `tests/bun/host-state-session-producer.test.ts`
 - [ ] `tests/git-quality-custody.test.ts`
 - [ ] `tests/git-precommit-entrypoint.test.ts`
@@ -222,7 +219,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/function-inventory.test.ts`
 - [ ] `tests/fuzz-envelopes.test.ts`
 - [ ] `tests/fuzz-public-ingress.test.ts`
-- [ ] `tests/gate-parallel.test.ts`
 - [ ] `tests/host-capability-boundary.test.ts`
 - [ ] `tests/host-persisted-row-differential.test.ts`
 - [ ] `tests/host-persisted-row-payload-differential.test.ts`

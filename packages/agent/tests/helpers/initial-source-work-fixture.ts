@@ -737,7 +737,7 @@ export function continuationState(f: InitialWorkFixture): InitialSourceContinuat
   };
 }
 
-function appendAcceptedDocument(f: InitialWorkFixture): void {
+export function appendAcceptedDocument(f: InitialWorkFixture): void {
   const relative = f.documents[1];
   writeFileSync(path.join(f.root, relative), readFileSync(path.join(f.root, relative), 'utf8') + 'authorized update\n');
 }
