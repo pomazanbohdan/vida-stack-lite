@@ -40,7 +40,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/readonly-bookkeeping-archive.test.ts`
 - [ ] `tests/automatic-work-admission-context.test.ts`
 - [ ] `tests/runtime-config-rebind-limits.test.ts`
-- [ ] `tests/bun/host-state-source-host-continuation.test.ts`
 - [ ] `tests/consumer-project-relocation.test.ts`
 - [ ] `tests/crap-gate-cli.test.ts`
 - [ ] `tests/run-entrypoint-fast-checks.test.ts`
@@ -48,8 +47,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/automatic-work-absorption.test.ts`
 - [ ] `tests/run-entrypoint-mutation-frontier.test.ts`
 - [ ] `tests/writer-postimage-rollover.test.ts`
-- [ ] `tests/bun/host-state-prewriter.test.ts`
-- [ ] `tests/bun/host-state-synthesis-correction.test.ts`
 - [ ] `tests/automatic-work-source-writer.test.ts`
 - [ ] `tests/bun/terminal-assurance-atomic.test.ts`
 - [ ] `tests/completed-readonly-capture.test.ts`
@@ -64,7 +61,6 @@ title: Ревізія тестів Agent у межах лімітів
 - [ ] `tests/fuzz-install-toolchain.test.ts`
 - [ ] `tests/admitted-runtime-canonical-intake.test.ts`
 - [ ] `tests/bounded-subprocess.test.ts`
-- [ ] `tests/bun/host-state-configured-continuation.test.ts`
 - [ ] `tests/coverage-runner-lock-focused.test.ts`
 - [ ] `tests/quality-execution-image.test.ts`
 - [ ] `tests/automatic-work-state-repair.test.ts`

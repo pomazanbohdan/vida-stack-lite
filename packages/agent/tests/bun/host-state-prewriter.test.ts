@@ -1,11 +1,8 @@
 import { expect, test } from 'bun:test';
-import type { Database } from 'bun:sqlite';
 import { canonicalJson } from '../../src/contracts/public-ingress.ts';
-import type { HostStateStore } from '../../src/host-state.ts';
 import {
   failedFinalHostCaseTimeoutMs,
   readFixtureHostRows,
-  registerHostStateFixtureHooks,
   withFixtureCleanup,
 } from '../helpers/host-state-test-shared.ts';
 import { currentJournal as initialSourceJournal } from '../helpers/initial-source-work-fixture.ts';
@@ -31,77 +28,9 @@ import {
 } from '../helpers/readonly-dispatch-host-fixture.ts';
 import { readonlyDispatchRepairRows } from '../helpers/host-state-sql-readers.ts';
 
-let database!: Database;
-let store!: HostStateStore;
-let preserveHostFixtureRoot: boolean | 'expected UNKNOWN' | 'case failed or timed out' = false;
-
-registerHostStateFixtureHooks({
-  getStore: () => store,
-  setStore: (value) => {
-    store = value;
-  },
-  getDatabase: () => database,
-  setDatabase: (value) => {
-    database = value;
-  },
-  getPreserveHostFixtureRoot: () => preserveHostFixtureRoot,
-  setPreserveHostFixtureRoot: (value) => {
-    preserveHostFixtureRoot = value;
-  },
-});
-
-test(
-  'failed prewriter transition fences stale CAS expectations and synchronous proof failures without persisting recovery',
-  async () => {
-    preserveHostFixtureRoot = 'case failed or timed out';
-    await withPrewriterStage((stage) => {
-      runCasAndProofDenials(stage);
-    });
-    preserveHostFixtureRoot = false;
-  },
-  failedFinalHostCaseTimeoutMs,
-);
-
-test(
-  'failed prewriter transition rolls back a controlled journal write and persists the exact recovery view',
-  async () => {
-    preserveHostFixtureRoot = 'case failed or timed out';
-    await withPrewriterStage(async (stage) => {
-      const denials = runCasAndProofDenials(stage);
-
-      await runInvalidVerifiersAndTrigger(stage, denials);
-      runHappyTransition(stage);
-
-      runRecoveryViews(stage);
-    });
-    preserveHostFixtureRoot = false;
-  },
-  failedFinalHostCaseTimeoutMs,
-);
-
-test(
-  'failed prewriter transition retains the archived failure corpus and exact recovery receipt fields',
-  async () => {
-    preserveHostFixtureRoot = 'case failed or timed out';
-    await withPrewriterStage(async (stage) => {
-      const denials = runCasAndProofDenials(stage);
-
-      await runInvalidVerifiersAndTrigger(stage, denials);
-      const result = runHappyTransition(stage);
-      const views = runRecoveryViews(stage);
-
-      runArchiveCorpus(stage, views);
-      runRecoveryFields(stage, views, result);
-    });
-    preserveHostFixtureRoot = false;
-  },
-  failedFinalHostCaseTimeoutMs,
-);
-
 test(
   'Host failed prewriter transition atomically retains failed reports and original receipt while binding fresh requests',
   async () => {
-    preserveHostFixtureRoot = 'case failed or timed out';
     await withPrewriterStage(async (stage) => {
       const denials = runCasAndProofDenials(stage);
 
@@ -114,7 +43,6 @@ test(
       runEngineAndArchiveLoops(stage, views);
       runStaleRetryDenial(stage, denials);
     });
-    preserveHostFixtureRoot = false;
   },
   failedFinalHostCaseTimeoutMs,
 );
@@ -208,18 +136,6 @@ test('native readonly dispatch repair retains its issued UNKNOWN through determi
     expect(performance.now()).toBeLessThan(deadline);
   });
 });
-
-test(
-  'native readonly replacement activation resumes the paused owner and admits one current source approval',
-  async () => {
-    await withReadonlyReplacementStage((stage) => {
-      const prepared = prepareReadonlyReplacement(stage);
-
-      runResumeAndApprovals(prepared);
-    });
-  },
-  failedFinalHostCaseTimeoutMs,
-);
 
 test(
   'native readonly replacement runtime rebind retires only its admitted source approval and retains UNKNOWN history',

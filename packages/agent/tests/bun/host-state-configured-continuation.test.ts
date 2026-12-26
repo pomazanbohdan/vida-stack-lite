@@ -1,6 +1,4 @@
 import { expect, mock, test } from 'bun:test';
-import type { Database } from 'bun:sqlite';
-import type { HostStateStore } from '../../src/host-state.ts';
 import {
   bindFrontierContractReferences,
   seedFrontierHostFixture,
@@ -26,65 +24,19 @@ import {
   withConfiguredContinuationStage,
 } from '../helpers/configured-continuation-stages.ts';
 import { qualifiedRuntimeCodeEndpointFixture } from '../helpers/qualified-runtime-code-fixture.ts';
-import {
-  readFixtureHostRows,
-  readPresentSnapshot,
-  registerHostStateFixtureHooks,
-  requiredValue,
-} from '../helpers/host-state-test-shared.ts';
-
-let database!: Database;
-let store!: HostStateStore;
-let preserveHostFixtureRoot: boolean | 'expected UNKNOWN' | 'case failed or timed out' = false;
-
-registerHostStateFixtureHooks({
-  getStore: () => store,
-  setStore: (value) => {
-    store = value;
-  },
-  getDatabase: () => database,
-  setDatabase: (value) => {
-    database = value;
-  },
-  getPreserveHostFixtureRoot: () => preserveHostFixtureRoot,
-  setPreserveHostFixtureRoot: (value) => {
-    preserveHostFixtureRoot = value;
-  },
-});
-
-test('configured continuation lookup baseline freezes wave custody and refuses qualified code adoption', async () => {
-  preserveHostFixtureRoot = 'case failed or timed out';
-  await withConfiguredContinuationStage((stage) => {
-    prepareLookupPrefix(stage);
-  });
-  preserveHostFixtureRoot = false;
-});
-
-test('configured continuation lookup exposes controlled journal variants and lookup denials', async () => {
-  preserveHostFixtureRoot = 'case failed or timed out';
-  await withConfiguredContinuationStage((stage) => {
-    const prefix = prepareLookupPrefix(stage);
-    const variants = runControlledJournalVariants(prefix);
-
-    runLookupDenials(variants);
-  });
-  preserveHostFixtureRoot = false;
-});
+import { readFixtureHostRows, readPresentSnapshot, requiredValue } from '../helpers/host-state-test-shared.ts';
 
 test('configured continuation lookup exposes the complete prewriter wave and each retained issue status', async () => {
-  preserveHostFixtureRoot = 'case failed or timed out';
-  await withConfiguredContinuationStage(async (stage) => {
+  await withConfiguredContinuationStage((stage) => {
     const prefix = prepareLookupPrefix(stage);
     const variants = runControlledJournalVariants(prefix);
 
     runLookupDenials(variants);
     runNativeIssueReportArc(variants);
   });
-  preserveHostFixtureRoot = false;
 });
 
 test('configured code adoption refuses retained Source ownership before endpoint verification', async () => {
-  preserveHostFixtureRoot = 'case failed or timed out';
   await withConfiguredFrontierHostFixture((f, { input }) => {
     bindFrontierContractReferences(input);
     seedFrontierHostFixture(f, input);
@@ -109,36 +61,9 @@ test('configured code adoption refuses retained Source ownership before endpoint
     expect(f.store.readHostStateSnapshot(f.identity)).toEqual(before);
     expect(f.db.inTransaction).toBe(false);
   });
-  preserveHostFixtureRoot = false;
-});
-
-test('configured continuation digest repair fences invalid plans and native producers before reserving repair', async () => {
-  preserveHostFixtureRoot = 'case failed or timed out';
-  await withConfiguredContinuationStage((stage) => {
-    const prefix = prepareDigestRepairPrefix(stage);
-    const planned = buildDigestRepairPlan(prefix);
-
-    runInvalidRepairPlanBattery(planned);
-  });
-  preserveHostFixtureRoot = false;
-});
-
-test('configured continuation digest repair reserves exactly and fences the controlled trigger into UNKNOWN', async () => {
-  preserveHostFixtureRoot = 'case failed or timed out';
-  await withConfiguredContinuationStage((stage) => {
-    const prefix = prepareDigestRepairPrefix(stage);
-    const planned = buildDigestRepairPlan(prefix);
-
-    runInvalidRepairPlanBattery(planned);
-    const fenced = runProducerFence(planned);
-
-    runTriggerUnknownArc(fenced);
-  });
-  preserveHostFixtureRoot = false;
 });
 
 test('configured continuation digest repair preserves linked state, fences native producers and resumes exact UNKNOWN', async () => {
-  preserveHostFixtureRoot = 'case failed or timed out';
   await withConfiguredContinuationStage((stage) => {
     const prefix = prepareDigestRepairPrefix(stage);
     const planned = buildDigestRepairPlan(prefix);
@@ -149,54 +74,18 @@ test('configured continuation digest repair preserves linked state, fences nativ
     runTriggerUnknownArc(fenced);
     runAppliedRepairArc(fenced);
   });
-  preserveHostFixtureRoot = false;
 });
 
-test.each(['applied', 'reserved'] as const)(
+test.each(['applied', 'reserved', 'unknown', 'different-plan'] as const)(
   'configured continuation repair serializes peer %s between reservation transactions',
   async (peerState) => {
-    preserveHostFixtureRoot = 'case failed or timed out';
     await withConfiguredContinuationStage((stage) => {
       runPeerSerialization(stage, peerState);
     });
-    preserveHostFixtureRoot = false;
   },
 );
-
-test.each(['unknown', 'different-plan'] as const)(
-  'configured continuation repair serializes peer %s between reservation transactions',
-  async (peerState) => {
-    preserveHostFixtureRoot = 'case failed or timed out';
-    await withConfiguredContinuationStage((stage) => {
-      runPeerSerialization(stage, peerState);
-    });
-    preserveHostFixtureRoot = false;
-  },
-);
-
-test('failed prewriter owner recovery fences version, proof and verifier denials without mutating the committed rows', async () => {
-  preserveHostFixtureRoot = 'case failed or timed out';
-  await withConfiguredContinuationStage((stage) => {
-    const prefix = prepareOwnerRecoveryPrefix(stage);
-
-    runOwnerRecoveryDenials(prefix);
-  });
-  preserveHostFixtureRoot = false;
-});
-
-test('failed prewriter owner recovery rolls back the controlled journal write failure atomically', async () => {
-  preserveHostFixtureRoot = 'case failed or timed out';
-  await withConfiguredContinuationStage((stage) => {
-    const prefix = prepareOwnerRecoveryPrefix(stage);
-
-    runOwnerRecoveryDenials(prefix);
-    runOwnerRecoveryTrigger(prefix);
-  });
-  preserveHostFixtureRoot = false;
-});
 
 test('failed prewriter owner recovery atomically reacquires full resources without changing reports, bindings or the original receipt', async () => {
-  preserveHostFixtureRoot = 'case failed or timed out';
   await withConfiguredContinuationStage((stage) => {
     const prefix = prepareOwnerRecoveryPrefix(stage);
 
@@ -204,5 +93,4 @@ test('failed prewriter owner recovery atomically reacquires full resources witho
     runOwnerRecoveryTrigger(prefix);
     runOwnerRecoveryArc(prefix);
   });
-  preserveHostFixtureRoot = false;
 });

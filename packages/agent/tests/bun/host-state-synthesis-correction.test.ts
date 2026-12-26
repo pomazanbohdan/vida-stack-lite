@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import type { Database } from 'bun:sqlite';
 import { rm } from 'node:fs/promises';
 import { canonicalJsonDigest } from '../../src/contracts/public-ingress.ts';
 import { HostStateStore, type RuntimeCodeRebindRequest } from '../../src/host-state.ts';
@@ -20,30 +19,10 @@ import {
   parseJsonRecord,
   presentSnapshot,
   readFixtureHostRows,
-  registerHostStateFixtureHooks,
   requiredValue,
   type PresentHostSnapshot,
 } from '../helpers/host-state-test-shared.ts';
 import { prepareNativeUnnormalizedSynthesis } from '../helpers/native-synthesis-correction-fixture.ts';
-
-let database!: Database;
-let store!: HostStateStore;
-let preserveHostFixtureRoot: boolean | 'expected UNKNOWN' | 'case failed or timed out' = false;
-
-registerHostStateFixtureHooks({
-  getStore: () => store,
-  setStore: (value) => {
-    store = value;
-  },
-  getDatabase: () => database,
-  setDatabase: (value) => {
-    database = value;
-  },
-  getPreserveHostFixtureRoot: () => preserveHostFixtureRoot,
-  setPreserveHostFixtureRoot: (value) => {
-    preserveHostFixtureRoot = value;
-  },
-});
 
 type SynthesisStage = {
   current: InitialWorkFixture;
@@ -336,23 +315,6 @@ async function runSynthesisRebindCommit(
   await expectRejection(checked.rebindRuntimeCode(request), 'state compare-and-swap conflict');
   expect(checked.readHostStateSnapshot(current.identity)).toEqual(rebound);
 }
-
-test('native synthesis correction fixture suspends the completed research item under its correction pointer', async () => {
-  await withSynthesisStage(async (stage) => {
-    runSynthesisSuspension(stage);
-  });
-}, 20_000);
-
-test('native synthesis correction applies the observed correction and resumes under a stale-digest-denied rebind request', async () => {
-  await withSynthesisStage(async (stage) => {
-    const suspension = runSynthesisSuspension(stage);
-    const plan = buildCorrectionPlan(stage, suspension);
-    const resumed = runCorrectionAndResume(stage, suspension, plan);
-    const rebind = prepareSynthesisRebind(stage, suspension, plan, resumed);
-
-    await runSynthesisRebindDenial(stage, plan, rebind);
-  });
-}, 20_000);
 
 test('native synthesis correction runtime rebind preserves admitted research and exact corrected history', async () => {
   await withSynthesisStage(async (stage) => {
